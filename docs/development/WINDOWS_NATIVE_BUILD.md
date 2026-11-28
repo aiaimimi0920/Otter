@@ -31,9 +31,10 @@ value before packaging. This allows isolated test processes to request focus
 without a human clicking through Windows Terminal. Tests must still obtain and
 verify the actual foreground HWND; no assertion, test or product policy is replaced.
 On an elevated GitHub-hosted Windows runner, the native Nextest step builds the
-full workspace inventory, then executes the same binaries under a temporary
-standard local account. This keeps the ordinary-token worker boundary enabled
-without filtering its tests. To run its three-mode end-to-end check locally:
+full workspace inventory once. It runs worker and integration suites under a
+temporary standard local account and their exact complement on the runner's
+original interactive desktop. Both must pass. To run the worker's three-mode
+end-to-end check locally:
 
 ```powershell
 cargo nextest run --locked --offline --manifest-path native/Cargo.toml -p otter-media --lib -E 'test(=bounded_worker_process::session::tests::terminal_boundary_requires_successful_exit_and_no_extra_output)'

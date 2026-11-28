@@ -2,6 +2,10 @@ param([switch]$Child)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $root '.tmp-ci-runner'
+# These suites exercise the real ordinary-user compute/integration boundary.
+# Run all other tests on the runner's original interactive desktop. The second
+# selection is the exact complement, not a separately maintained allowlist.
+$ordinary = '(package(otter-media) | test(javascript) | test(local_art) | test(art_local) | test(worker) | test(shader) | test(surface_image) | test(surface_webp) | test(projection) | test(authorization)) - test(foreground_guard)'
 $admin = ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($Child) {
     if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw 'Native tests require the provisioned standard account' }
@@ -17,7 +21,7 @@ if ($Child) {
     $env:TEMP = $env:TMP = Join-Path $env:LOCALAPPDATA 'Temp'
     $env:PATH = "$tools;$($context.rustBin);$env:PATH"
     Set-Location -LiteralPath $root
-    & $context.python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile default --test-threads 1 --no-tests=fail --fail-fast
+    & $context.python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile default --test-threads 1 --no-tests=fail --fail-fast -E $ordinary
     exit $LASTEXITCODE
 }
 if (!$admin -or $env:GITHUB_ACTIONS -ne 'true' -or $env:OTTER_CI_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
@@ -58,6 +62,8 @@ try {
     $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
     Get-Content -LiteralPath $stdout,$stderr
     if ($process.ExitCode -ne 0) { throw "Standard-user test gate failed: $($process.ExitCode)" }
+    python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile default --test-threads 1 --no-tests=fail --fail-fast -E "not ($ordinary)"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Remove-LocalUser -SID $account.SID
     # Only remove the four files this launcher created, never recurse a fixture tree.

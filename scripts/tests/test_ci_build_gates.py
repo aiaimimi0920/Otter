@@ -121,8 +121,10 @@ class BuildGateTests(unittest.TestCase):
         self.assertIn("--test-threads 1 --no-tests=fail --fail-fast", launcher)
         self.assertIn("if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw", launcher)
         self.assertIn("$process.ExitCode -ne 0", launcher)
-        for text in (tests, launcher):
-            self.assertNotRegex(text, r"(?:^|\s)(?:-E|--skip|--filter-expr)(?:\s|$)")
+        self.assertNotIn(" -E ", tests)
+        self.assertEqual(launcher.count(" -E "), 2)
+        self.assertIn('--fail-fast -E $ordinary', launcher)
+        self.assertIn('--fail-fast -E "not ($ordinary)"', launcher)
         self.assertLess(candidate.index("cargo test --doc"), candidate.index("build-native-candidate.ps1"))
 
     def test_foreground_priority_changes_order_not_selection_or_isolation(self):
