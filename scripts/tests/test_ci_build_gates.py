@@ -126,18 +126,37 @@ class BuildGateTests(unittest.TestCase):
             "'--profile', [string]$context.profile",
             "if ($context.filter)",
             "if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw",
-            "$process.ExitCode -ne 0",
+            "$standardExit -notin 0, 100",
+            "test(art_prepare)",
+            "if ($standardExit) { exit $standardExit }",
+            "--no-fail-fast",
             '"($FilterExpr) & ($ordinary)"',
             '"($FilterExpr) - ($ordinary)"',
             '"not ($ordinary)"',
         ):
             self.assertIn(required, launcher)
 
+    def test_preflight_does_not_replace_or_relax_normal_gates(self):
+        candidate = job("build-windows-candidate")
+        warmup = candidate.index("Retest previous failed native cases")
+        slim = candidate.index("Run slim native tests")
+        full = candidate.index("Run full native tests")
+        package = candidate.index("Build and verify the native Windows internal package")
+        self.assertLess(warmup, slim)
+        self.assertLess(slim, full)
+        self.assertLess(full, package)
+        self.assertIn("--no-tests=warn", candidate[warmup:slim])
+        self.assertNotIn("--no-tests=warn", candidate[slim:])
+        self.assertNotIn("PRIOR_FAILURES", candidate[slim:])
+        self.assertIn("steps.full.outcome == 'failure'", candidate[full:package])
+        self.assertNotIn("--fail-fast", candidate)
+
     def test_nextest_profiles_parallelize_pure_tests_and_serialize_win32_handles(self):
         config = tomllib.loads((ROOT / "native/.config/nextest.toml").read_text(encoding="utf-8"))
         self.assertEqual(config["test-groups"]["win32-serial"]["max-threads"], 1)
         for profile_name, min_threads in (("default", 6), ("ci", 4)):
             profile = config["profile"][profile_name]
+            self.assertFalse(profile["fail-fast"])
             self.assertNotIn("default-filter", profile)
             self.assertGreaterEqual(profile["test-threads"], min_threads)
             priority = [entry for entry in profile["overrides"] if "priority" in entry]

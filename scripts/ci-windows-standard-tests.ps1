@@ -1,13 +1,14 @@
 param(
     [switch]$Child,
     [string]$NextestProfile = 'ci',
-    [string]$FilterExpr = ''
+    [string]$FilterExpr = '',
+    [switch]$Preflight
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $root '.tmp-ci-runner'
 # Complementary partitions of one tier and one metadata snapshot.
-$ordinary = '(binary(integration) | package(otter-media) | test(javascript) | test(local_art) | test(art_local) | test(worker) | test(shader) | test(surface_image) | test(surface_webp) | test(projection) | test(authorization)) - test(foreground_guard)'
+$ordinary = '(binary(integration) | package(otter-media) | test(javascript) | test(local_art) | test(art_local) | test(art_prepare) | test(worker) | test(shader) | test(surface_image) | test(surface_webp) | test(projection) | test(authorization)) - test(foreground_guard)'
 $admin = ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($Child) {
     if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw 'Native tests require the provisioned standard account' }
@@ -30,8 +31,8 @@ if ($Child) {
         '--config-file', 'native/.config/nextest.toml',
         '--profile', [string]$context.profile,
         '--status-level', 'pass',
-        '--no-tests=fail',
-        '--fail-fast'
+        [string]$context.emptyPolicy,
+        '--no-fail-fast'
     )
     if ($context.filter) {
         $nextestArgs += @('-E', [string]$context.filter)
@@ -62,6 +63,7 @@ $context = @{
     python = (Get-Command python.exe).Source
     rustBin = (Split-Path -Parent $cargo)
     profile = $NextestProfile
+    emptyPolicy = if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }
     filter = if ($FilterExpr) { "($FilterExpr) & ($ordinary)" } else { $ordinary }
 }
 [IO.File]::WriteAllText("$tools/context.json", ($context | ConvertTo-Json), $utf8)
@@ -97,11 +99,21 @@ try {
     }
     $process.WaitForExit()
     Get-Content -LiteralPath $stdout,$stderr
-    if ($process.ExitCode -ne 0) { throw "Standard-user test gate failed: $($process.ExitCode)" }
+    # Nextest 100 means test failure. Collect the other partition, but never
+    # continue after provisioning, discovery, foreground or runner failure.
+    $standardExit = $process.ExitCode
+    # Nextest validates binary_id() against today's graph. A removed binary can
+    # invalidate yesterday's exact filter (94); the normal tier remains mandatory.
+    if ($Preflight -and $standardExit -eq 94) {
+        Write-Warning 'Prior filter no longer matches the test graph; falling back to normal gates.'
+        exit 0
+    }
+    if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
     $interactive = if ($FilterExpr) { "($FilterExpr) - ($ordinary)" } else { "not ($ordinary)" }
-    Write-Host 'Standard-account partition passed. Starting original-desktop Nextest partition.'
-    python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --status-level pass --no-tests=fail --fail-fast -E $interactive
+    Write-Host "Standard-account exit=$standardExit. Starting original-desktop Nextest partition."
+    python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --status-level pass $context.emptyPolicy --no-fail-fast -E $interactive
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($standardExit) { exit $standardExit }
 } finally {
     Remove-LocalUser -SID $account.SID
     # Only remove the files this launcher created, never recurse a fixture tree.

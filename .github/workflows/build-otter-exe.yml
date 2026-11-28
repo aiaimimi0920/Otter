@@ -18,12 +18,16 @@ permissions:
 
 jobs:
   change-scope:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       full: ${{ steps.scope.outputs.full }}
       test_tier: ${{ steps.tier.outputs.tier }}
       nextest_filter: ${{ steps.tier.outputs.filter }}
+      previous_failures: ${{ steps.previous.outputs.filter }}
     steps:
       - name: Checkout complete change history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +53,13 @@ jobs:
       - name: Validate documentation-only changes
         if: steps.scope.outputs.full == 'false'
         run: python3 scripts/check_changed_docs.py
+      - name: Find previous main-push test failures
+        id: previous
+        if: github.event_name == 'push' && github.repository == 'aiaimimi0920/Otter' && steps.scope.outputs.full == 'true'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_previous_failures.py
   build-windows-candidate:
     needs: change-scope
     if: needs.change-scope.outputs.full == 'true'
@@ -124,6 +135,22 @@ jobs:
           cargo fmt --all --check --manifest-path native/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Retest previous failed native cases before the normal tier
+        if: needs.change-scope.outputs.previous_failures != ''
+        shell: powershell
+        env:
+          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PRIOR_FAILURES: ${{ needs.change-scope.outputs.previous_failures }}
+        run: |
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          if (([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -Preflight -FilterExpr $env:PRIOR_FAILURES
+          } else {
+            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=warn --no-fail-fast -E $env:PRIOR_FAILURES
+            if ($LASTEXITCODE -eq 94) { Write-Warning 'Prior filter no longer applies; running normal gates.'; exit 0 }
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Run slim native tests with the locked graph
         id: slim
         if: needs.change-scope.outputs.test_tier == 'slim'
@@ -140,7 +167,7 @@ jobs:
             & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -FilterExpr $env:OTTER_NEXTEST_FILTER
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --fail-fast -E $env:OTTER_NEXTEST_FILTER
+            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --no-fail-fast -E $env:OTTER_NEXTEST_FILTER
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -158,10 +185,14 @@ jobs:
             & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --fail-fast
+            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --no-fail-fast
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          cargo test --doc --locked --offline --workspace --manifest-path native/Cargo.toml -- --test-threads=1
+      - name: Run full-tier doctests even when native tests failed
+        if: "!cancelled() && (steps.full.outcome == 'success' || steps.full.outcome == 'failure')"
+        shell: powershell
+        run: |
+          cargo test --doc --locked --offline --workspace --no-fail-fast --manifest-path native/Cargo.toml -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and verify the native Windows internal package

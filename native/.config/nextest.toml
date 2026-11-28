@@ -24,7 +24,7 @@ test-group = 'win32-serial'
 [profile.ci]
 # Run pure library/layout/codec/protocol tests in parallel on 4-vCPU CI VMs while serializing Win32 UI/handle tests.
 test-threads = 4
-fail-fast = true
+fail-fast = false
 slow-timeout = { period = "30s", terminate-after = 3 }
 status-level = "fail"
 final-status-level = "flaky"

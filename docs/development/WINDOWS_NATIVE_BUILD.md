@@ -26,8 +26,13 @@ domains). Missing diffs, unknown paths, shared crates, build and CI inputs use `
 select the desktop namespace rather than guessing Rust module names from filenames.
 Local `npm run verify:local`, manual dispatches and every 5th public `vx.y.z`
 milestone release run the `full` 100% workspace inventory plus Cargo doctests.
-Real-foreground smoke cases run first. CI stops on the first failed test without
-retrying or promoting a package.
+Real-foreground smoke cases have scheduling priority. The normal tier collects all
+Nextest failures in its selected inventory across both accounts; the full tier also
+runs doctests. Any failure still blocks packaging. On an official `main` repair push,
+CI first retests identifiable failed Nextest cases from the immediately preceding
+commit's failed product run. A failed preflight stops early; a passing or empty
+preflight cannot replace the normal tier. Missing logs, non-test failures, PRs and
+manual dispatches use the normal gates directly. No history token is passed to tests.
 On disposable GitHub-hosted Windows runners only, the Nextest step temporarily
 sets the **in-memory** foreground lock timeout to zero and restores the previous
 value before packaging. This allows isolated test processes to request focus
