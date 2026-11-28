@@ -1,8 +1,8 @@
-"""Protect the product check identity and the present packaging gates."""
+"""Protect the product check identity, tiered test selection, and packaging gates."""
 from pathlib import Path
 from unittest.mock import patch
-import re
 import os
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -10,10 +10,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/build-otter-exe.yml").read_text(encoding="utf-8")
+PUBLIC_WORKFLOW = (ROOT / ".github/workflows/public-portable.yml").read_text(encoding="utf-8")
 
 
-def job(name):
-    match = re.search(r"(?ms)^  " + re.escape(name) + r":\n(.*?)(?=^  [\w-]+:|\Z)", WORKFLOW)
+def job(name, text=WORKFLOW):
+    match = re.search(r"(?ms)^  " + re.escape(name) + r":\n(.*?)(?=^  [\w-]+:|\Z)", text)
     if not match:
         raise AssertionError(f"Missing job: {name}")
     return match[1]
@@ -55,6 +56,7 @@ class BuildGateTests(unittest.TestCase):
     def test_docs_lane_is_offline_and_never_promotes_a_package(self):
         docs = job("change-scope")
         self.assertIn("python3 -m unittest discover", docs)
+        self.assertIn("python3 scripts/ci_test_tier.py", docs)
         self.assertIn("if: steps.scope.outputs.full == 'false'", docs)
         self.assertIn("python3 scripts/check_changed_docs.py", docs)
         for command in ("npm ci", "node_modules", "cargo test", "cargo nextest", "upload-artifact"):
@@ -78,71 +80,75 @@ class BuildGateTests(unittest.TestCase):
                 env = dict(os.environ, SCOPE=scope, FULL=full, BUILD=build,
                            GITHUB_STEP_SUMMARY=(Path(directory) / "summary").as_posix())
                 result = subprocess.run([aggregate_bash(), "-e", "-c", script], env=env)
-                self.assertEqual(result.returncode == 0, success,
-                                 (scope, full, build))
+                self.assertEqual(result.returncode == 0, success, (scope, full, build))
 
-    def test_cache_never_skips_native_build_or_test_gates(self):
+    def test_tiered_gates_and_release_cache_preserve_verification(self):
         candidate = job("build-windows-candidate")
-        for command in ("assert-release-version.ps1", "cargo fetch --locked",
-                        "cargo nextest run --locked --offline --workspace",
-                        "cargo test --doc --locked --offline --workspace", "build-native-candidate.ps1",
-                        "package-native-candidate.ps1", "verify-native-package.ps1",
-                        "native-package-runtime.py", "test_native_package_runtime.py",
-                        "cargo fmt", "--mode strict"):
-            self.assertIn(command, candidate)
-        self.assertNotIn("build-local-otter-exe.ps1", candidate)
-        self.assertIn("workspaces: native", candidate)
+        for required in (
+            "assert-release-version.ps1",
+            "cargo fetch --locked",
+            "cargo fmt --all --check",
+            "Run slim native tests with the locked graph",
+            "Run full native tests with the locked graph",
+            "cargo test --doc --locked --offline --workspace",
+            "build-native-candidate.ps1",
+            "package-native-candidate.ps1",
+            "verify-native-package.ps1",
+            "native-package-runtime.py",
+            "test_native_package_runtime.py",
+            "--mode strict",
+            "native -> ../../otter-ci-release-target",
+            "Split-Path -Parent $env:GITHUB_WORKSPACE",
+        ):
+            self.assertIn(required, candidate)
         self.assertNotIn("cache-hit", candidate)
         self.assertNotIn("npm ci", candidate)
-        self.assertIn("candidate/*-internal.zip", job("build-windows-exe"))
-        self.assertNotIn("candidate/otter.exe", job("build-windows-exe"))
+        # Filter expressions must flow via environment variables rather than raw expression interpolation in shell code.
+        self.assertIn("OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}", candidate)
+        run_blocks = [step.split("run: |\n", 1)[1] for step in candidate.split("      - name:") if "run: |\n" in step]
+        self.assertGreaterEqual(len(run_blocks), 5)
+        for block in run_blocks:
+            self.assertNotIn("${{ needs.change-scope.outputs.nextest_filter }}", block)
+        # Public portable workflow enforces 5-release milestone full runs and never overrides release LTO.
+        self.assertIn('scripts/ci_test_tier.py --check-tag "$GITHUB_REF_NAME"', job("source", PUBLIC_WORKFLOW))
+        self.assertIn("cache-targets: false", job("portable", PUBLIC_WORKFLOW))
+        self.assertNotIn("cache-directories:", PUBLIC_WORKFLOW + WORKFLOW)
+        self.assertIn('case "$PRODUCT:$TIER" in false:skip|true:slim|true:full)', job("change-scope"))
+        self.assertIn("Run full native tests with the locked graph", job("source", PUBLIC_WORKFLOW))
+        self.assertIn("Run slim native tests with the locked graph", job("source", PUBLIC_WORKFLOW))
+        self.assertNotIn("CARGO_PROFILE_", job("portable", PUBLIC_WORKFLOW))
 
-    def test_isolated_runner_runs_worker_tests_as_standard_user_and_propagates_failure(self):
-        candidate = job("build-windows-candidate")
-        self.assertIn("tool: cargo-nextest@0.9.140", candidate)
-        self.assertRegex(candidate, r"uses: taiki-e/install-action@[0-9a-f]{40}")
-        tests = candidate.split("name: Run native tests with the locked graph", 1)[1]
-        tests = tests.split("      - name:", 1)[0]
-        for command in ("cargo nextest run", "cargo test --doc"):
-            self.assertRegex(tests, re.escape(command) + r"[^\n]+\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}")
-        self.assertIn("--config-file native/.config/nextest.toml --profile default", tests)
-        self.assertIn("--test-threads 1 --no-tests=fail", tests)
-        self.assertIn("--fail-fast", tests)
-        for excluded in ("--profile headless", "--features", "--filter", "--skip", "--retries"):
-            self.assertNotIn(excluded, tests)
-        self.assertIn("OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}", tests)
-        self.assertIn("$env:GITHUB_ACTIONS -eq 'true' -and $env:OTTER_CI_RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:RUNNER_OS -eq 'Windows'", tests)
-        self.assertIn("IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)", tests)
-        self.assertIn("if ($hostedWindows -and $administrator)", tests)
-        self.assertIn("ci-windows-standard-tests.ps1", tests)
+    def test_standard_user_launcher_preserves_token_boundary_and_tier_forwarding(self):
         launcher = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
-        self.assertIn("cargo nextest list --locked --offline --workspace", launcher)
-        self.assertIn("cargo nextest run --binaries-metadata", launcher)
-        self.assertIn("--test-threads 1 --no-tests=fail --fail-fast", launcher)
-        self.assertIn("if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw", launcher)
-        self.assertIn("$process.ExitCode -ne 0", launcher)
-        self.assertNotIn(" -E ", tests)
-        self.assertEqual(launcher.count(" -E "), 2)
-        self.assertIn('--fail-fast -E $ordinary', launcher)
-        self.assertIn('--fail-fast -E "not ($ordinary)"', launcher)
-        self.assertLess(candidate.index("cargo test --doc"), candidate.index("build-native-candidate.ps1"))
+        for required in (
+            "cargo nextest list --locked --offline --workspace",
+            "'--binaries-metadata'",
+            "'--profile', [string]$context.profile",
+            "if ($context.filter)",
+            "if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw",
+            "$process.ExitCode -ne 0",
+            '"($FilterExpr) & ($ordinary)"',
+            '"($FilterExpr) - ($ordinary)"',
+            '"not ($ordinary)"',
+        ):
+            self.assertIn(required, launcher)
 
-    def test_foreground_priority_changes_order_not_selection_or_isolation(self):
+    def test_nextest_profiles_parallelize_pure_tests_and_serialize_win32_handles(self):
         config = tomllib.loads((ROOT / "native/.config/nextest.toml").read_text(encoding="utf-8"))
-        profile = config["profile"]["default"]
-        self.assertNotIn("default-filter", profile)
-        priority = [entry for entry in profile["overrides"] if "priority" in entry]
-        self.assertEqual(len(priority), 1)
-        self.assertEqual(set(priority[0]), {"filter", "priority"})
-        self.assertEqual(priority[0]["priority"], 100)
-        self.assertIn("uia_select_system_relocation_preserves_selection_expand_and_change_queue",
-                      priority[0]["filter"])
-        self.assertIn("javascript_foreground_guard_restores_owned_foreground_on_unwind",
-                      priority[0]["filter"])
         self.assertEqual(config["test-groups"]["win32-serial"]["max-threads"], 1)
-        self.assertTrue(any(entry.get("test-group") == "win32-serial"
-                            and "package(otter-native)" in entry["filter"]
-                            for entry in profile["overrides"]))
+        for profile_name, min_threads in (("default", 6), ("ci", 4)):
+            profile = config["profile"][profile_name]
+            self.assertNotIn("default-filter", profile)
+            self.assertGreaterEqual(profile["test-threads"], min_threads)
+            priority = [entry for entry in profile["overrides"] if "priority" in entry]
+            self.assertEqual(len(priority), 1)
+            self.assertEqual(priority[0]["priority"], 100)
+            serial = [entry for entry in profile["overrides"] if entry.get("test-group") == "win32-serial"]
+            self.assertEqual(len(serial), 1)
+            # Pure otter-native tests must not be blanket-forced into max-threads=1; desktop/Win32 suites must stay serialized.
+            self.assertNotIn("package(otter-native)", serial[0]["filter"])
+            for guarded in ("binary(integration)", "desktop::", "clipboard", "capture", "window", "focus", "uia"):
+                self.assertIn(guarded, serial[0]["filter"])
 
 
 if __name__ == "__main__":

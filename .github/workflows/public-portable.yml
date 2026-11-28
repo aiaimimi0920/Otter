@@ -14,7 +14,12 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Require the official tag and a full successful product run on its exact commit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the official tag and a verified product run on its exact commit
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -23,16 +28,25 @@ jobs:
           test "$GITHUB_REPOSITORY" = aiaimimi0920/Otter
           test "$GITHUB_REF_TYPE" = tag
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
+          decision=$(python3 scripts/ci_test_tier.py --check-tag "$GITHUB_REF_NAME")
+          ordinal=$(jq -er '.ordinal' <<< "$decision")
+          milestone=$(jq -er 'if .milestone == true then 1 elif .milestone == false then 0 else error("missing milestone") end' <<< "$decision")
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-otter-exe.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success&per_page=100")
           ids=$(jq -r --arg sha "$GITHUB_SHA" '.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main") | .id' <<< "$runs")
           for id in $ids; do
             jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100")
-            if jq -e 'any(.jobs[]; .name == "build-windows-candidate" and .conclusion == "success" and any(.steps[]; .name == "Run native tests with the locked graph" and .conclusion == "success")) and any(.jobs[]; .name == "build-windows-exe" and .conclusion == "success")' <<< "$jobs"; then
-              echo "Full product tests and package gates: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
+            if jq -e --argjson milestone "$milestone" '
+              any(.jobs[]; .name == "build-windows-candidate" and .conclusion == "success" and (
+                any(.steps[]; (.name == "Run full native tests with the locked graph" or .name == "Run native tests with the locked graph") and .conclusion == "success")
+                or ($milestone == 0 and any(.steps[]; .name == "Run slim native tests with the locked graph" and .conclusion == "success"))
+              )) and any(.jobs[]; .name == "build-windows-exe" and .conclusion == "success")
+            ' <<< "$jobs"; then
+              echo "Product tests (release #$ordinal, milestone=$milestone) and package gates: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           done
-          echo "No successful full product run for the release commit" >&2
+          echo "No qualifying product run for release #$ordinal (milestone=$milestone) on commit $GITHUB_SHA" >&2
           exit 1
 
   dependency-security:
@@ -61,6 +75,12 @@ jobs:
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+      - name: Cache public release Rust dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          shared-key: public-portable-release
+          workspaces: native
+          cache-targets: false
       - name: Build, verify and start the exact public portable ZIP
         shell: powershell
         run: |
@@ -73,7 +93,8 @@ jobs:
           $candidate = Join-Path $env:RUNNER_TEMP 'candidate'
           $package = Join-Path $env:RUNNER_TEMP 'package'
           $runtime = Join-Path $env:RUNNER_TEMP 'runtime'
-          & .\scripts\build-native-candidate.ps1 -PublicRelease -OutputDirectory $candidate -TargetDirectory (Join-Path $env:RUNNER_TEMP 'release-target')
+          $target = Join-Path $env:RUNNER_TEMP 'public-release-target'
+          & .\scripts\build-native-candidate.ps1 -PublicRelease -OutputDirectory $candidate -TargetDirectory $target
           & .\scripts\package-native-candidate.ps1 -PublicRelease -CandidateDirectory $candidate -OutputDirectory $package
           $name = "Otter-native-$env:GITHUB_REF_NAME-windows-x64.zip"
           $zip = Join-Path $package $name

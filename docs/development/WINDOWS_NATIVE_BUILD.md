@@ -14,17 +14,20 @@ npm run verify:local
 ```
 
 `npm run dev` builds both the main program and its companion Live DLL. `check:fast` requires
-an installed nightly toolchain; `test:nextest` requires `cargo-nextest`. Ordinary builds and
-`verify:local` require neither. Select focused regressions by their actual owning crate
+an installed nightly toolchain; `test:nextest`, `test:full` and `verify:local` require `cargo-nextest`.
+Ordinary builds require neither. Select focused regressions by their actual owning crate
 to avoid zero matches after tests move:
 
-The product CI uses a pinned Nextest runner with the full default test selection,
-one test process at a time, followed by Cargo doctests. Process isolation prevents
-a failed shared test lock from poisoning unrelated cases; original failures still
-block the same-run package and runtime gates.
+The product CI uses a pinned Nextest runner (`profile = ci`) with process isolation: pure library,
+layout, codec and protocol cases run concurrently across runner cores, while desktop/window/clipboard/UIA
+cases serialize in `win32-serial`. Daily pushes, pull requests and ordinary releases run the `slim`
+test tier (all foundational workspace crates, `integration` startup contracts and diff-impacted host
+domains). Missing diffs, unknown paths, shared crates, build and CI inputs use `full`; desktop files
+select the desktop namespace rather than guessing Rust module names from filenames.
+Local `npm run verify:local`, manual dispatches and every 5th public `vx.y.z`
+milestone release run the `full` 100% workspace inventory plus Cargo doctests.
 Real-foreground smoke cases run first. CI stops on the first failed test without
-retrying or promoting a package; a successful run still requires the complete
-default inventory, doctests and all subsequent gates.
+retrying or promoting a package.
 On disposable GitHub-hosted Windows runners only, the Nextest step temporarily
 sets the **in-memory** foreground lock timeout to zero and restores the previous
 value before packaging. This allows isolated test processes to request focus
@@ -60,8 +63,7 @@ python -m unittest discover -s scripts/tests -p 'test_ci_*.py'
 
 ## Compilation-only CI
 
-`Compile Windows (no package)` (`.github/workflows/compile-windows.yml`) runs on pushes
-to `main` or by manual dispatch. It executes `npm run build`'s locked Release workspace
+`Compile Windows (no package)` (`.github/workflows/compile-windows.yml`) runs by manual dispatch (`workflow_dispatch`) so pushes to `main` do not duplicate `Build Otter EXE` compilations. It executes `npm run build`'s locked Release workspace
 command with Rust 1.95.0, compiling both `otter-native.exe` and `otter_live_hover_hook.dll`.
 Only a JSON receipt is uploaded: the exact GitHub/checkout commit, lockfile digest and
 the nonempty EXE/DLL sizes and SHA-256 digests. No executable, ZIP or Release is uploaded.

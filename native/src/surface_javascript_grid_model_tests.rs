@@ -1,9 +1,10 @@
 //! Real QuickJS with production bootstrap; protect declaration expansion, cascade, reflection, and fields consumed natively.
 use super::document_model_tests::collect;
+
 #[test]
-fn javascript_grid_model_generic_fixture_uses_same_native_grid_keys() {
-    let value = collect(include_str!("../tests/fixtures/javascript-grid.js"));
-    let root = &value["scene"];
+fn javascript_grid_model_cascade_shorthands_reflection_and_alignment() {
+    let generic = collect(include_str!("../tests/fixtures/javascript-grid.js"));
+    let root = &generic["scene"];
     assert_eq!(root["type"], "grid");
     assert_eq!(root["layout"]["gridTemplateColumns"], "40px minmax(0,1fr)");
     assert_eq!(root["layout"]["gridTemplateRows"], "30px 30px");
@@ -12,10 +13,8 @@ fn javascript_grid_model_generic_fixture_uses_same_native_grid_keys() {
     assert_eq!(root["layout"]["alignContent"], "start");
     assert_eq!(root["children"][0]["layout"]["width"], "auto");
     assert_eq!(root["children"][2]["layout"]["gridColumn"], "1 / -1");
-}
-#[test]
-fn javascript_grid_model_shorthand_resets_longhands_before_independent_cascade() {
-    let value = collect(
+
+    let shorthand = collect(
         r#"NeuroSurface.define({mount({root}){
       root.innerHTML='<button>x</button>';
       const s=new CSSStyleSheet();s.replaceSync(`
@@ -24,7 +23,7 @@ fn javascript_grid_model_shorthand_resets_longhands_before_independent_cascade()
       `);document.adoptedStyleSheets=[s];
     }});"#,
     );
-    let root = &value["scene"];
+    let root = &shorthand["scene"];
     assert_eq!(root["layout"]["rowGap"], "2px");
     assert_eq!(root["layout"]["columnGap"], "2px");
     assert_eq!(root["layout"]["align"], "center");
@@ -34,10 +33,8 @@ fn javascript_grid_model_shorthand_resets_longhands_before_independent_cascade()
     assert_eq!(root["children"][0]["layout"]["gridColumn"], "2 / auto");
     assert_eq!(root["children"][0]["layout"]["alignSelf"], "end");
     assert_eq!(root["children"][0]["layout"]["justifySelf"], "center");
-}
-#[test]
-fn javascript_grid_model_inline_reflection_removal_priority_and_atomic_setter() {
-    let value = collect(
+
+    let inline_reflect = collect(
         r#"NeuroSurface.define({mount({root}){
       const s=new CSSStyleSheet();s.replaceSync(':root{display:grid;gap:7px 9px;place-items:end}');document.adoptedStyleSheets=[s];
       root.style.cssText='row-gap:8px!important;gap:2px;place-items:start center';
@@ -51,39 +48,60 @@ fn javascript_grid_model_inline_reflection_removal_priority_and_atomic_setter() 
       b.style.gridRow='2 span / -1';
     }});"#,
     );
-    let root = &value["scene"];
+    let root = &inline_reflect["scene"];
     assert_eq!(root["layout"]["rowGap"], "7px");
     assert_eq!(root["layout"]["columnGap"], "9px");
     assert_eq!(root["layout"]["justifyItems"], "end");
     assert_eq!(root["children"][0]["layout"]["gridRow"], "span 2 / -1");
+
+    for (direction, expected) in [("row", "5px"), ("column", "3px")] {
+        let value = collect(&format!(
+            r#"NeuroSurface.define({{mount({{root}}){{root.style.cssText='display:flex;flex-direction:{direction};gap:3px 5px;align-items:normal;justify-content:start';}}}});"#
+        ));
+        assert_eq!(value["scene"]["layout"]["gap"], expected);
+        assert_eq!(value["scene"]["layout"]["align"], "stretch");
+        assert_eq!(value["scene"]["layout"]["justify"], "flex-start");
+    }
+
+    let self_align = collect(
+        r#"NeuroSurface.define({mount({root}){
+      root.style.cssText='display:grid;place-items:center';root.innerHTML='<div></div><div></div>';
+      root.children[0].style.placeSelf='normal';root.children[1].style.placeSelf='auto';
+    }});"#,
+    );
+    let children = &self_align["scene"]["children"];
+    assert_eq!(children[0]["layout"]["alignSelf"], "stretch");
+    assert_eq!(children[0]["layout"]["justifySelf"], "stretch");
+    assert_eq!(children[1]["layout"]["alignSelf"], "auto");
+    assert_eq!(children[1]["layout"]["justifySelf"], "auto");
 }
+
 #[test]
-fn javascript_grid_model_parser_preserves_old_declarations_on_rejection() {
-    let value = collect(include_str!(
+fn javascript_grid_model_rejection_integrity_and_track_budgets() {
+    let rejected = collect(include_str!(
         "../tests/fixtures/javascript-grid-rejection.js"
     ));
-    assert_eq!(value["scene"]["layout"]["rowGap"], "8px");
-    assert_eq!(value["scene"]["layout"]["columnGap"], "4px");
-    assert_eq!(value["scene"]["layout"]["gridTemplateColumns"], "40px auto");
-}
-#[test]
-fn javascript_grid_model_intrinsic_pollution_cannot_change_parser_or_reflection() {
-    let value = collect(include_str!(
+    assert_eq!(rejected["scene"]["layout"]["rowGap"], "8px");
+    assert_eq!(rejected["scene"]["layout"]["columnGap"], "4px");
+    assert_eq!(
+        rejected["scene"]["layout"]["gridTemplateColumns"],
+        "40px auto"
+    );
+
+    let integrity = collect(include_str!(
         "../tests/fixtures/javascript-grid-integrity.js"
     ));
     assert_eq!(
-        value["scene"]["layout"]["gridTemplateColumns"],
+        integrity["scene"]["layout"]["gridTemplateColumns"],
         "minmax(0,0.75fr) minmax(0,0.75fr)"
     );
-    assert_eq!(value["scene"]["layout"]["rowGap"], "3px");
+    assert_eq!(integrity["scene"]["layout"]["rowGap"], "3px");
     assert_eq!(
-        value["scene"]["children"][0]["layout"]["gridColumn"],
+        integrity["scene"]["children"][0]["layout"]["gridColumn"],
         "span 2 / auto"
     );
-}
-#[test]
-fn javascript_grid_model_track_limit_and_large_valid_list_keep_original_budgets() {
-    let value = collect(
+
+    let limits = collect(
         r#"NeuroSurface.define({mount({root}){
       root.style.display='grid';root.style.gridTemplateColumns=Array(64).fill('minmax(0,1fr)').join(' ');
       if(root.style.gridTemplateColumns.length<=256)throw Error('not a long list');
@@ -94,37 +112,12 @@ fn javascript_grid_model_track_limit_and_large_valid_list_keep_original_budgets(
     }});"#,
     );
     assert_eq!(
-        value["scene"]["layout"]["gridTemplateColumns"]
+        limits["scene"]["layout"]["gridTemplateColumns"]
             .as_str()
             .unwrap()
             .split_whitespace()
             .count(),
         64
     );
-    assert_eq!(value["scene"]["layout"]["gridAutoRows"], "minmax(0,0.5fr)");
-}
-#[test]
-fn javascript_grid_model_flex_main_axis_gap_and_alignment_remain_consumed() {
-    for (direction, expected) in [("row", "5px"), ("column", "3px")] {
-        let value = collect(&format!(
-            r#"NeuroSurface.define({{mount({{root}}){{root.style.cssText='display:flex;flex-direction:{direction};gap:3px 5px;align-items:normal;justify-content:start';}}}});"#
-        ));
-        assert_eq!(value["scene"]["layout"]["gap"], expected);
-        assert_eq!(value["scene"]["layout"]["align"], "stretch");
-        assert_eq!(value["scene"]["layout"]["justify"], "flex-start");
-    }
-}
-#[test]
-fn javascript_grid_model_self_normal_stretches_while_auto_inherits_parent_items() {
-    let value = collect(
-        r#"NeuroSurface.define({mount({root}){
-      root.style.cssText='display:grid;place-items:center';root.innerHTML='<div></div><div></div>';
-      root.children[0].style.placeSelf='normal';root.children[1].style.placeSelf='auto';
-    }});"#,
-    );
-    let children = &value["scene"]["children"];
-    assert_eq!(children[0]["layout"]["alignSelf"], "stretch");
-    assert_eq!(children[0]["layout"]["justifySelf"], "stretch");
-    assert_eq!(children[1]["layout"]["alignSelf"], "auto");
-    assert_eq!(children[1]["layout"]["justifySelf"], "auto");
+    assert_eq!(limits["scene"]["layout"]["gridAutoRows"], "minmax(0,0.5fr)");
 }

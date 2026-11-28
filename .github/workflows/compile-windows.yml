@@ -1,9 +1,6 @@
 name: Compile Windows (no package)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:

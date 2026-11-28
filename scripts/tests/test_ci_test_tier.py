@@ -1,0 +1,156 @@
+"""Behavioral tests for CI test-tier selection and 5-release full-suite cadence."""
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("ci_test_tier", ROOT / "scripts/ci_test_tier.py")
+TIER = importlib.util.module_from_spec(SPEC)
+with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+    SPEC.loader.exec_module(TIER)
+
+TAGS_4 = ["v0.2.30", "v0.2.31", "v0.2.32", "v0.2.33", "V0.2.1", "V0.1.5", "archive/webview-main"]
+TAGS_5 = [*TAGS_4, "v0.3.1"]
+TAGS_9 = [*TAGS_5, "v0.3.2", "v0.3.3", "v0.3.4", "v0.3.5"]
+
+
+class ReleaseMilestoneTests(unittest.TestCase):
+    def test_counts_only_official_lowercase_semver_tags_across_minor_bumps(self):
+        # 5th public release (v0.2.30..v0.2.33 -> v0.3.1) triggers milestone even though patch == 1.
+        self.assertEqual(TIER.release_ordinal("0.3.1", TAGS_4), (5, True))
+        self.assertEqual(TIER.release_ordinal("v0.3.1", TAGS_5), (5, True))
+        # Ordinary releases #6..#9 run slim.
+        self.assertEqual(TIER.release_ordinal("0.3.2", TAGS_5), (6, False))
+        self.assertEqual(TIER.release_ordinal("0.3.5", TAGS_9), (9, False))
+        # 10th release triggers milestone whether patch bumps (0.3.6) or minor bumps (0.4.0).
+        self.assertEqual(TIER.release_ordinal("0.3.6", TAGS_9), (10, True))
+        self.assertEqual(TIER.release_ordinal("0.4.0", TAGS_9), (10, True))
+
+    def test_historical_tag_ordinal_is_idempotent_when_newer_tags_exist(self):
+        # Re-evaluating v0.3.1 after v0.3.2..v0.3.5 exist still yields ordinal 5 (milestone=True).
+        self.assertEqual(TIER.release_ordinal("0.3.1", TAGS_9), (5, True))
+        self.assertEqual(TIER.release_ordinal("0.3.2", TAGS_9), (6, False))
+
+    def test_rejects_malformed_or_four_part_versions(self):
+        for bad in ("", "V0.3.1", "0.3.1.2", "v01.2.3", "0.3", "main"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                TIER.parse_semver(bad)
+
+
+class TierDecisionTests(unittest.TestCase):
+    def test_docs_only_skips_native_tests_even_at_milestone_version(self):
+        result = TIER.decide_tier(
+            {"docs_only": True, "paths": ["README.md"]},
+            {"publicVersion": "0.3.1", "internalRevision": 0},
+            TAGS_4,
+        )
+        self.assertEqual(result["tier"], "skip")
+        self.assertEqual(result["filter"], "")
+
+    def test_internal_revisions_run_slim_unless_manually_forced(self):
+        scope = {"docs_only": False, "paths": ["native/src/surface_svg_tests.rs"]}
+        version = {"publicVersion": "0.3.1", "internalRevision": 10}
+        slim = TIER.decide_tier(scope, version, TAGS_5, force_full=False)
+        self.assertEqual(slim["tier"], "slim")
+        self.assertIn("package(otter-core)", slim["filter"])
+        self.assertIn("binary(integration)", slim["filter"])
+        self.assertIn("surface_", slim["filter"])
+
+        forced = TIER.decide_tier(scope, version, TAGS_5, force_full=True)
+        self.assertEqual(forced["tier"], "full")
+        self.assertEqual(forced["filter"], "")
+
+    def test_public_release_runs_full_every_fifth_release_and_slim_otherwise(self):
+        scope = {"docs_only": False, "paths": ["version-state.json"]}
+        sixth = TIER.decide_tier(scope, {"publicVersion": "0.3.2", "internalRevision": 0}, TAGS_5)
+        self.assertEqual(sixth["tier"], "slim")
+        self.assertFalse(sixth["milestoneRelease"])
+        self.assertEqual(sixth["releaseOrdinal"], 6)
+
+        tenth = TIER.decide_tier(scope, {"publicVersion": "0.4.0", "internalRevision": 0}, TAGS_9)
+        self.assertEqual(tenth["tier"], "full")
+        self.assertTrue(tenth["milestoneRelease"])
+        self.assertEqual(tenth["releaseOrdinal"], 10)
+        self.assertEqual(tenth["filter"], "")
+
+    def test_diff_domain_mapping_scopes_desktop_and_falls_back_cleanly(self):
+        filt = TIER.slim_filter_for_paths([
+            "native/src/loom_bridge_client.rs",
+            "native/src/desktop/export_tests.rs",
+            "native/src/desktop/pin_escape_tests.rs",
+        ])
+        for expected in ("loom_|art_", "capture_|clipboard_|export_", "desktop::"):
+            self.assertIn(expected, filt)
+
+        many_desktop = [f"native/src/desktop/mod_{idx}.rs" for idx in range(25)]
+        broad = TIER.slim_filter_for_paths(many_desktop)
+        self.assertIn("desktop::", broad)
+        self.assertNotIn("desktop::mod_24", broad)
+
+    def test_real_nested_names_are_selected_without_filename_inference(self):
+        for path, name in (
+            ("native/src/surface_svg_bidi_tests.rs", "image_decode::surface::tests::svg::bidi::case"),
+            ("native/src/desktop/parameter_panel_transaction_tests.rs",
+             "desktop::document_window::parameter_panel::tests::transactions::ports_run_json_validation_and_external_refresh_enforce_stamps"),
+        ):
+            filt = TIER.slim_filter_for_paths([path])
+            self.assertRegex(name, re.search(r"test\(/(.*?)/\)", filt)[1])
+
+    def test_uncertain_scope_and_mixed_shared_inputs_force_full(self):
+        version = {"publicVersion": "0.3.1", "internalRevision": 11}
+        for bad in (None, {}, {"paths": []}, {"docs_only": "false", "paths": ["README.md"]},
+                    {"docs_only": True, "paths": ["README.md", "native/src/lib.rs"]},
+                    {"docs_only": False, "paths": [3]}, {"docs_only": False, "paths": ["docs/a.md"]}):
+            with self.subTest(bad=bad):
+                self.assertEqual(TIER.decide_tier(bad, version, [])["tier"], "full")
+        for path in ("native/Cargo.toml", "native/Cargo.lock", "native/build.rs", "native/src/lib.rs",
+                     "native/otter-core/src/lib.rs", "scripts/ci_test_tier.py", ".github/workflows/public-portable.yml"):
+            with self.subTest(path=path):
+                scope = {"docs_only": False, "paths": ["native/src/surface_svg_tests.rs", path]}
+                self.assertEqual(TIER.decide_tier(scope, version, [])["tier"], "full")
+        for rev in (True, "0", 0.5, -1):
+            with self.assertRaises(ValueError):
+                TIER.decide_tier({"docs_only": True, "paths": ["README.md"]},
+                                 dict(version, internalRevision=rev), [])
+
+    def test_cli_writes_github_output_and_supports_check_tag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scope_file = root / "scope.json"
+            ver_file = root / "version.json"
+            out_file = root / "gh_out.txt"
+            scope_file.write_text(json.dumps({"docs_only": False, "paths": ["native/src/live_job.rs"]}))
+            ver_file.write_text(json.dumps({"publicVersion": "0.3.2", "internalRevision": 1}))
+            old_cwd = Path.cwd()
+            os.chdir(root)
+            try:
+                with patch.object(os, "environ", dict(os.environ, GITHUB_OUTPUT=str(out_file))), \
+                        patch("sys.stdin", io.StringIO("\n".join(TAGS_5))):
+                    rc = TIER.main([
+                        "--scope-file", str(scope_file),
+                        "--version-file", str(ver_file),
+                        "--tags-stdin",
+                    ])
+                self.assertEqual(rc, 0)
+                text = out_file.read_text(encoding="utf-8")
+                self.assertIn("tier=slim\n", text)
+                self.assertIn("live_", text)
+
+                buf = io.StringIO()
+                with patch("sys.stdin", io.StringIO("\n".join(TAGS_9))), patch("sys.stdout", buf):
+                    TIER.main(["--check-tag", "v0.4.0", "--tags-stdin"])
+                checked = json.loads(buf.getvalue())
+                self.assertEqual(checked, {"tag": "v0.4.0", "ordinal": 10, "milestone": True})
+            finally:
+                os.chdir(old_cwd)
+
+
+if __name__ == "__main__":
+    unittest.main()

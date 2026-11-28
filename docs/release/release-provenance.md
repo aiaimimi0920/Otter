@@ -30,11 +30,14 @@ package or runtime gates, and does not authorize a formal release.
 ## Public Windows x64 portable release
 
 1. With maintainer approval, align the product versions and set `internalRevision` to zero.
-   Push the reviewed commit to `main`. Require a full successful `Build Otter EXE` on that SHA,
-   not a documentation-only or compilation-only check. Its `vx.y.z.0` artifact is still internal.
+   Push the reviewed commit to `main`. Require a successful `Build Otter EXE` on that SHA,
+   not a documentation-only or compilation-only check (`slim` product gates on ordinary public releases,
+   or `full` for unknown/shared inputs, and `full` native + doctest gates on every 5th public
+   `vx.y.z` milestone release). Its `vx.y.z.0` artifact is still internal.
 2. Create a new lowercase three-part tag at that commit. Dispatch `public-portable.yml` **on the tag**.
    The workflow checks the full product run, enforces the OSV verdict on the exact lock, then builds the
-   EXE and DLL afresh from a clean tag reachable from `origin/main`. There is no internal ZIP input.
+   EXE and DLL afresh from a clean tag reachable from `origin/main`, without restoring a compiled
+   target. Only internal CI uses the cleaned, reusable ThinLTO target. There is no internal ZIP input.
 3. The workflow independently validates the archive, starts its extracted EXE, and attests its SHA-256
    using GitHub build provenance. The static manifest grants no publication approval; the runtime receipt and
    successful workflow are separate evidence. Windows binaries are unsigned and do not request UIAccess.

@@ -54,8 +54,10 @@ class PathOracleTests(unittest.TestCase):
 class GitScopeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.old_cwd = Path.cwd()
+        self.addCleanup(os.chdir, self.old_cwd)
         os.chdir(self.root)
         self.git('init', '-q')
         self.git('config', 'user.email', 'ci@example.invalid')
@@ -63,10 +65,6 @@ class GitScopeTests(unittest.TestCase):
         self.write('README.md', '# Otter\n')
         self.write('src/code.ts', 'export const value = 1;\n')
         self.base = self.commit()
-
-    def tearDown(self):
-        os.chdir(self.old_cwd)
-        self.temp.cleanup()
 
     def git(self, *args):
         return subprocess.check_output(['git', *args], stderr=subprocess.PIPE).decode().strip()
@@ -185,8 +183,10 @@ class GitScopeTests(unittest.TestCase):
         self.write('README.md', '# Updated\n')
         head = self.commit()
         self.write('event.json', json.dumps({'before': self.base, 'after': head}))
-        with patch.dict(os.environ, GITHUB_EVENT_PATH='event.json',
-                        GITHUB_EVENT_NAME='push', GITHUB_OUTPUT='output'):
+        # Do not clear/repopulate the Windows process environment on mock exit:
+        # the CRT can lose inherited empty GIT_CONFIG_VALUE_* entries.
+        with patch.object(os, "environ", dict(os.environ, GITHUB_EVENT_PATH='event.json',
+                                              GITHUB_EVENT_NAME='push', GITHUB_OUTPUT='output')):
             scope.main()
             self.assertEqual(Path('output').read_text(), 'full=false\n')
             self.write('event.json', '{invalid')

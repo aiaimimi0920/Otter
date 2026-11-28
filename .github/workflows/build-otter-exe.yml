@@ -6,6 +6,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      full_tests:
+        description: "Run the complete 100% native test suite and doctests"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -16,6 +22,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       full: ${{ steps.scope.outputs.full }}
+      test_tier: ${{ steps.tier.outputs.tier }}
+      nextest_filter: ${{ steps.tier.outputs.filter }}
     steps:
       - name: Checkout complete change history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,6 +35,17 @@ jobs:
       - name: Classify immutable event diff
         id: scope
         run: python3 scripts/ci_change_scope.py
+      - name: Select native test tier
+        id: tier
+        env:
+          FORCE_FULL: ${{ inputs.full_tests }}
+        run: python3 scripts/ci_test_tier.py --scope-file .ci-change-scope.json --force-full "$FORCE_FULL"
+      - name: Require a consistent gate selection
+        env:
+          PRODUCT: ${{ steps.scope.outputs.full }}
+          TIER: ${{ steps.tier.outputs.tier }}
+        run: |
+          case "$PRODUCT:$TIER" in false:skip|true:slim|true:full) ;; *) exit 1 ;; esac
       - name: Validate documentation-only changes
         if: steps.scope.outputs.full == 'false'
         run: python3 scripts/check_changed_docs.py
@@ -64,7 +83,10 @@ jobs:
       - name: Cache native Rust dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
-          workspaces: native
+          key: internal-thin-cgu16-v1
+          workspaces: |
+            native
+            native -> ../../otter-ci-release-target
 
       - name: Fetch locked native dependencies
         shell: powershell
@@ -96,21 +118,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/effective-code-lines.mjs --mode strict
 
-      - name: Run native tests with the locked graph
+      - name: Check native formatting
         shell: powershell
-        env:
-          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           cargo fmt --all --check --manifest-path native/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run slim native tests with the locked graph
+        id: slim
+        if: needs.change-scope.outputs.test_tier == 'slim'
+        shell: powershell
+        env:
+          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}
+        run: |
+          if (-not $env:OTTER_NEXTEST_FILTER) { throw 'Slim test tier requires a non-empty Nextest filter' }
           $hostedWindows = $env:GITHUB_ACTIONS -eq 'true' -and $env:OTTER_CI_RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:RUNNER_OS -eq 'Windows'
           $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
           $administrator = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
           if ($hostedWindows -and $administrator) {
-            & .\scripts\ci-windows-standard-tests.ps1
+            & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -FilterExpr $env:OTTER_NEXTEST_FILTER
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile default --test-threads 1 --no-tests=fail --fail-fast
+            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --fail-fast -E $env:OTTER_NEXTEST_FILTER
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run full native tests with the locked graph
+        id: full
+        if: needs.change-scope.outputs.test_tier == 'full'
+        shell: powershell
+        env:
+          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $hostedWindows = $env:GITHUB_ACTIONS -eq 'true' -and $env:OTTER_CI_RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:RUNNER_OS -eq 'Windows'
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $administrator = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          if ($hostedWindows -and $administrator) {
+            & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --fail-fast
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           cargo test --doc --locked --offline --workspace --manifest-path native/Cargo.toml -- --test-threads=1
@@ -118,9 +166,17 @@ jobs:
 
       - name: Build and verify the native Windows internal package
         shell: powershell
+        env:
+          SLIM_OUTCOME: ${{ steps.slim.outcome }}
+          FULL_OUTCOME: ${{ steps.full.outcome }}
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
+          if ("$env:SLIM_OUTCOME/$env:FULL_OUTCOME" -notin 'success/skipped', 'skipped/success') {
+            throw 'Exactly one successful native test tier is required before packaging.'
+          }
           $candidate = Join-Path $env:RUNNER_TEMP 'otter-native-candidate'
-          $target = Join-Path $env:RUNNER_TEMP 'otter-native-release-target'
+          $target = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) 'otter-ci-release-target'
           $package = Join-Path $env:RUNNER_TEMP 'otter-native-package'
           & .\scripts\build-native-candidate.ps1 -OutputDirectory $candidate -TargetDirectory $target
           & .\scripts\package-native-candidate.ps1 -CandidateDirectory $candidate -OutputDirectory $package

@@ -25,8 +25,9 @@ A repository language-aware checker, when present, is authoritative.
 
 - Target about 150 effective lines; 100-250 is the preferred design range.
 - 251-500 is acceptable only for one clear responsibility.
-- 501-700 is a soft-limit exception. Record why another split would harm
-  cohesion/readability/verification and identify protecting tests.
+- For new or changed files at 501-700 lines, prose alone is not an exception:
+  the checker requires a current exception. If the task sets a lower cap, that
+  cap wins; a green `--mode strict` is not proof that every file is <= 500.
 - A new file or new extraction result at 701-1500 is not complete; split it.
 - More than 1500 is a hard violation with no waiver; split again.
 
@@ -72,6 +73,47 @@ Release and dependency changes must also follow `docs/release/release-provenance
 `docs/security/DEPENDENCY_SECURITY.md`; a dirty candidate is evidence, not a publishable
 formal release.
 
+## How to write and change tests
+
+- **Start with a behavior, not a test count.** For a bug, write a case that fails for
+  the original reason and passes with the fix. Assert the observable contract: for
+  example, “one click creates exactly one item numbered 1” requires checking both
+  the count and the value. For a rejected operation, check what must remain unchanged.
+- **Test at the lowest layer that can prove the contract.** Keep tests with the
+  implementation, including Win32 or worker behavior owned by a library crate.
+  Use the host for host behavior. Put product EXE/startup contracts under
+  `native/tests/suites/` and register them
+  through `native/tests/integration.rs`, not a new top-level test binary per scenario.
+- **Use a table when only the data varies.** Give each row a meaningful case name
+  and include it in assertion failures. Share immutable input or baseline renders,
+  not mutable editor state. When merging tests, account for each old input, assertion
+  and cleanup boundary. Keep separate `#[test]` entries when cases need different
+  privileges, process isolation, failure handling or an independently runnable smoke test.
+- **Give each case its own resources.** Scope a fixture so its HWNDs, COM guards and
+  workers are released before the next case; shadowing `let fixture` does not drop the
+  previous one. Read the foreground HWND at the start of each scenario that needs it.
+  Prefer unique temporary directories and OS-assigned ports. If a case must touch
+  shared desktop state (clipboard, foreground, cursor, global hotkeys), prefer
+  an isolated desktop or disposable account. Release owned resources on success
+  and failure; do not overwrite newer user state during cleanup. Verify the test
+  is assigned to `win32-serial`: a process-local mutex cannot guard against other
+  Nextest processes. Do not serialize a whole
+  crate, add sleeps/retries, or ignore a failing assertion to make CI green.
+- **Prove CI selects the test.** After adding, moving or renaming a host test, use
+  the unscoped workspace inventory from the repository root:
+  `cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci`.
+  For `slim`, append `-E` with the filter produced by `scripts/ci_test_tier.py`
+  for the actual changed paths; for `full`, omit `-E` (do not pass an empty filter).
+  Find the **exact test name** among the selected cases:
+  a filename is not a Rust module path, and a nonempty list can contain only unrelated
+  smoke tests. If a `slim` mapping misses it, fix the mapping and its Python regression;
+  use `full` when the impact cannot be bounded. Preserve the `OtterTestUser` worker/token
+  boundary and the original interactive desktop for tests that need real foreground.
+- **List membership is not execution.** Run the affected cases with `cargo nextest run`
+  and `--no-tests=fail`. Report what actually ran and any ignored or environment-blocked
+  cases separately. Use `npm run test:full` for the default workspace suite plus doctests;
+  a headless or synthetic pass is not evidence of real desktop or cross-machine behavior.
+
 ## Fast iteration and build-cache discipline
 
 - Read related Rust modules and build/test scripts in parallel, plan 150-500
@@ -85,7 +127,8 @@ formal release.
   When iterating on host (`otter-native`) code, use opt-in scoped test features
   (`--features test-live`, `test-surface`, `test-save`, `test-capture`, `test-loom`,
   or `test-canvas`) for fast targeted inner-loop runs while keeping default
-  unflagged `cargo nextest` / CI runs covering 100% of unit tests.
+  unflagged full-suite runs able to discover every non-ignored unit test. Daily CI
+  may select only the `slim` tier; see `docs/development/WINDOWS_NATIVE_BUILD.md`.
 - Respect unified `CARGO_BUILD_JOBS=6` and `CARGO_INCREMENTAL=1` concurrency
   (`~/.cargo/config.toml` enables `lld-link`, `debug = 0`, `build-override`
   `opt-level = 3`, and heavy image/crypto crate `opt-level = 2`); use
@@ -108,9 +151,11 @@ Any stricter repository-local checker or CI gate overrides this common floor.
 ## Public and internal versions
 
 - Public releases use `vx.y.z`; internal iterations use `vx.y.z.n`.
-- For an internal development iteration, run `npm run version:internal` once
-  and commit `version-state.json` with that iteration. Do not increment the
-  public package or Cargo version for internal work.
+- For an internal development iteration, check `version-state.json` and the
+  pending diff before running `npm run version:internal`; do not bump twice for
+  the same iteration. Include the change when a commit is requested. A version
+  bump is not authorization to commit, push, tag or publish. Do not increment
+  the public package or Cargo version for internal work.
 - Advance the public three-part version only for an explicitly requested public
   release, align all package metadata, and reset `internalRevision` to zero.
 - Cargo and npm retain three-part SemVer; the fourth part is a Otter build

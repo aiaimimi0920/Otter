@@ -1,6 +1,7 @@
 use super::*;
+
 #[test]
-fn actual_ports_button_commits_drafts_then_rebinds_only_its_successor_stamp() {
+fn ports_run_json_validation_and_external_refresh_enforce_stamps() {
     unsafe {
         let f = Fixture::new();
         let mut catalog = crate::desktop::application::chrome::tests::catalog();
@@ -17,7 +18,6 @@ fn actual_ports_button_commits_drafts_then_rebinds_only_its_successor_stamp() {
         ));
         f.tick();
         assert_eq!(f.value("text"), "先提交");
-        // The fixture deliberately has no chrome binding, proving rejection is not from an old configuration Stamp; real menus/single-slot behavior are tested separately.
         assert_eq!(
             &*f.panel.ui.message.borrow(),
             crate::ui_text::text("parameter-ports-unavailable")
@@ -37,9 +37,6 @@ fn actual_ports_button_commits_drafts_then_rebinds_only_its_successor_stamp() {
             crate::ui_text::text("parameter-config-changed")
         );
     }
-}
-#[test]
-fn draft_then_run_is_ordered_once_and_promotes_only_its_parameter_trigger() {
     unsafe {
         let f = Fixture::new();
         f.text("text:edit", "中文🙂 draft");
@@ -55,9 +52,6 @@ fn draft_then_run_is_ordered_once_and_promotes_only_its_parameter_trigger() {
         assert!(f.panel.ui.pending.borrow().is_empty());
         assert!(f.panel.exit_idle());
     }
-}
-#[test]
-fn invalid_json_keeps_draft_blocks_run_and_explicit_reload_is_local() {
     unsafe {
         let f = Fixture::new();
         let edit = f.text("json:edit", "{invalid");
@@ -71,9 +65,6 @@ fn invalid_json_keeps_draft_blocks_run_and_explicit_reload_is_local() {
         assert!(f.panel.exit_idle());
         assert!(f.state.pending_start.borrow().is_none());
     }
-}
-#[test]
-fn external_configuration_and_linked_value_refresh_preserve_dirty_edit_but_reject_commit() {
     unsafe {
         let f = Fixture::new();
         let edit = f.text("text:edit", "未提交");
@@ -108,8 +99,9 @@ fn external_configuration_and_linked_value_refresh_preserve_dirty_edit_but_rejec
         assert_eq!(f.value("n"), 4);
     }
 }
+
 #[test]
-fn combo_keeps_scalar_types_and_number_step_uses_existing_spec() {
+fn controls_bounded_queue_and_multi_field_draft_batches_remain_atomic() {
     unsafe {
         let f = Fixture::new();
         let combo = f.binding("mode:options").hwnd;
@@ -126,9 +118,6 @@ fn combo_keeps_scalar_types_and_number_step_uses_existing_spec() {
         f.tick();
         assert_eq!(f.value("n"), 3.5);
     }
-}
-#[test]
-fn bounded_pending_queue_does_not_overwrite_accepted_actions() {
     unsafe {
         let f = Fixture::new();
         for _ in 0..6 {
@@ -144,9 +133,6 @@ fn bounded_pending_queue_does_not_overwrite_accepted_actions() {
         f.tick();
         assert!(f.panel.ui.pending.borrow().is_empty());
     }
-}
-#[test]
-fn multiple_drafts_are_atomic_and_a_following_choice_is_not_stale() {
     unsafe {
         let f = Fixture::new();
         f.text("text:edit", "两个字段🙂");
@@ -160,9 +146,6 @@ fn multiple_drafts_are_atomic_and_a_following_choice_is_not_stale() {
         assert_eq!(f.value("enabled"), true);
         assert!(f.panel.exit_idle());
     }
-}
-#[test]
-fn focus_loss_then_step_coalesces_the_final_value_instead_of_dropping_it() {
     unsafe {
         let f = Fixture::new();
         f.text("n:edit", "7");
@@ -173,9 +156,6 @@ fn focus_loss_then_step_coalesces_the_final_value_instead_of_dropping_it() {
         assert_eq!(f.value("n"), 7.5);
         assert!(f.panel.exit_idle());
     }
-}
-#[test]
-fn invalid_later_draft_cannot_publish_an_earlier_valid_field() {
     unsafe {
         let f = Fixture::new();
         f.text("text:edit", "必须保留");
@@ -189,9 +169,6 @@ fn invalid_later_draft_cannot_publish_an_earlier_valid_field() {
         );
         assert!(!f.panel.exit_idle());
     }
-}
-#[test]
-fn local_text_batch_keeps_linked_parameter_read_only_through_successor_choice() {
     unsafe {
         let f = Fixture::new();
         let mut values = serde_json::Map::new();
@@ -203,14 +180,14 @@ fn local_text_batch_keeps_linked_parameter_read_only_through_successor_choice() 
         f.tick();
         assert_eq!(f.value("text"), "本地");
         assert_eq!(f.value("n"), 3);
-        // Non-text Choices await Application's existing effective-value refresh; do not unlock the old linked field first.
         let binding = f.binding("n:edit");
         assert!(!IsWindowEnabled(binding.hwnd).as_bool());
         assert_eq!(controls::text(binding.hwnd).unwrap(), "8");
     }
 }
+
 #[test]
-fn all_sixteen_dirty_fields_fit_one_bounded_batch_before_run() {
+fn max_dirty_batch_multiline_endings_and_compact_json_preserve_idle_and_indices() {
     unsafe {
         let params = (0..16)
             .map(|i| serde_json::json!({"id":format!("p{i}"),"type":"string","default":""}))
@@ -227,9 +204,6 @@ fn all_sixteen_dirty_fields_fit_one_bounded_batch_before_run() {
         }
         assert!(f.panel.exit_idle());
     }
-}
-#[test]
-fn untouched_multiline_lf_and_crlf_do_not_create_drafts_or_block_session_end() {
     unsafe {
         for value in ["a\nb", "a\r\nb", "中文🙂\r\n"] {
             let f = Fixture::with_parameters(
@@ -240,11 +214,7 @@ fn untouched_multiline_lf_and_crlf_do_not_create_drafts_or_block_session_end() {
             f.tick();
             assert_eq!(f.value("body"), value);
         }
-    }
-}
-#[test]
-fn compact_json_expansion_cannot_reinterpret_a_following_choice_index() {
-    unsafe {
+
         let f = Fixture::with_parameters(serde_json::json!([
             {"id":"payload","type":"json","multiline":true,"default":{}},
             {"id":"flag","type":"boolean","default":false},

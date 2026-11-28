@@ -51,6 +51,9 @@ try {
     $dirtyLines = @(& $commands['git'] status --porcelain --untracked-files=all)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source dirty state.' }
     if ($PublicRelease) {
+        if (@(Get-ChildItem Env:CARGO_PROFILE_* -ErrorAction SilentlyContinue).Count -gt 0) {
+            throw 'Public portable build forbids CARGO_PROFILE_* environment overrides.'
+        }
         if ($dirtyLines.Count -or $version.internalRevision -ne 0 -or $env:GITHUB_SHA -cne $commit -or
             $env:GITHUB_REPOSITORY -cne 'aiaimimi0920/Otter' -or $env:GITHUB_REF -cne "refs/tags/$($version.buildVersion)" -or
             $env:GITHUB_RUN_ID -cnotmatch '^[1-9]\d*$' -or $env:GITHUB_RUN_ATTEMPT -cnotmatch '^[1-9]\d*$') {

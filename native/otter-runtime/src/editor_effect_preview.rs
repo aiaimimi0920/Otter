@@ -52,6 +52,12 @@ impl Stroke {
         for &point in &original.points {
             validate(translated(point, offset))?;
         }
+        // Non-lens previews have no fallible reanchoring after point validation.
+        // Keep their existing allocation across pointer moves.
+        if original.tool != Tool::Magnifier {
+            self.apply_valid_translation_preview(original, offset);
+            return Ok(());
+        }
         let mut candidate = self.clone();
         candidate.apply_valid_translation_preview(original, offset);
         candidate.reanchor_translated_lens(original)?;

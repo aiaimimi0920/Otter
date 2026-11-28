@@ -1,0 +1,178 @@
+"""Select CI native test tier ('skip', 'slim', or 'full') and Nextest filterset."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from ci_change_scope import is_documentation
+
+SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+SEMVER_TAG_RE = re.compile("v" + SEMVER_RE.pattern)
+FULL_RELEASE_CADENCE = 5
+
+BASE_SLIM_CLAUSES = (
+    "package(otter-core)",
+    "package(otter-media)",
+    "package(otter-runtime)",
+    "package(otter-live-hover-hook)",
+    "binary(integration)",
+)
+ALWAYS_HOST_SMOKE = (
+    "uia_select_system_relocation_preserves_selection_expand_and_change_queue",
+    "javascript_foreground_guard_restores_owned_foreground_on_unwind",
+    "device_authorization",
+    "art_issuer_trust",
+    "session_file_guard",
+)
+DOMAIN_RULES = (
+    (("native/src/surface_", "native/src/desktop/surface_", "third_party/resvg", "third_party/usvg",
+      "third_party/tiny-skia", "third_party/roxmltree"), "surface_|image_decode::surface::"),
+    (("native/src/live_", "native/src/desktop/composition_live", "native/hover-hook/"), "live_"),
+    (("native/src/loom_", "native/src/art_"), "loom_|art_"),
+    (("native/src/projection_", "native/src/device_"), "projection_|device_"),
+    (("native/src/session_", "native/src/app_settings", "native/src/settings_"), "session_|settings_"),
+    (("native/src/capture_", "native/src/clipboard_", "native/src/desktop/capture_",
+      "native/src/desktop/export_"), "capture_|clipboard_|export_"),
+    (("native/src/shader_",), "shader_"),
+    (("native/src/tile_", "native/src/desktop/tile_"), "tile_"),
+    (("native/src/native_menu",), "native_menu"),
+)
+
+
+def parse_semver(version_text):
+    text = version_text[1:] if version_text.startswith("v") else version_text
+    match = SEMVER_RE.fullmatch(text)
+    if not match:
+        raise ValueError(f"Invalid three-part SemVer: {version_text!r}")
+    return tuple(int(part) for part in match.groups())
+
+
+def git_public_tags(repo_root):
+    raw = subprocess.check_output(
+        ["git", "tag", "--list", "v*"], cwd=repo_root, stderr=subprocess.PIPE, timeout=30
+    ).decode("utf-8")
+    return [line.strip() for line in raw.splitlines() if SEMVER_TAG_RE.fullmatch(line.strip())]
+
+
+def release_ordinal(public_version, existing_tags, cadence=FULL_RELEASE_CADENCE):
+    target = parse_semver(public_version)
+    versions = {target}
+    for tag in existing_tags:
+        if SEMVER_TAG_RE.fullmatch(tag):
+            parsed = parse_semver(tag)
+            if parsed <= target:
+                versions.add(parsed)
+    ordered = sorted(versions)
+    ordinal = ordered.index(target) + 1
+    return ordinal, (ordinal % cadence == 0)
+
+
+def slim_filter_for_paths(paths):
+    host_patterns = list(ALWAYS_HOST_SMOKE)
+    if not paths:
+        return None
+    for norm in paths:
+        if is_documentation(norm) or norm == "version-state.json":
+            continue
+        matched = False
+        for prefixes, pattern in DOMAIN_RULES:
+            if any(norm.startswith(prefix) for prefix in prefixes):
+                matched = True
+                if pattern not in host_patterns:
+                    host_patterns.append(pattern)
+        # #[path] and nested module aliases break filename -> test-name inference.
+        if norm.startswith("native/src/desktop/"):
+            matched = True
+            if "desktop::" not in host_patterns:
+                host_patterns.append("desktop::")
+        if not matched:
+            return None
+    joined = "|".join(host_patterns)
+    clauses = [*BASE_SLIM_CLAUSES, f"(package(otter-native) & test(/{joined}/))"]
+    return " | ".join(clauses)
+
+
+def decide_tier(scope_data, version_data, existing_tags, force_full=False):
+    pub_ver = version_data["publicVersion"]
+    internal_rev = version_data["internalRevision"]
+    if not isinstance(pub_ver, str) or not SEMVER_RE.fullmatch(pub_ver):
+        raise ValueError("publicVersion must be an unprefixed three-part SemVer")
+    if type(internal_rev) is not int or internal_rev < 0:
+        raise ValueError("internalRevision must be a non-negative integer")
+    paths = scope_data.get("paths") if isinstance(scope_data, dict) else None
+    valid = isinstance(paths, list) and bool(paths) and all(isinstance(p, str) and p for p in paths)
+    docs = valid and all(map(is_documentation, paths))
+    if not force_full and docs and scope_data.get("docs_only") is True:
+        return {
+            "tier": "skip",
+            "reason": "documentation-only",
+            "filter": "",
+            "publicVersion": version_data["publicVersion"],
+            "internalRevision": version_data["internalRevision"],
+            "releaseOrdinal": None,
+            "milestoneRelease": False,
+        }
+    filt = slim_filter_for_paths(paths) if valid and not docs and scope_data.get("docs_only") is False else None
+    ordinal, milestone = (release_ordinal(pub_ver, existing_tags) if internal_rev == 0 else (None, False))
+    if force_full:
+        tier, reason = "full", "manual-force-full"
+    elif internal_rev == 0 and milestone:
+        tier, reason = "full", f"fifth-public-release-milestone(#{ordinal})"
+    elif not filt:
+        tier, reason = "full", "unknown-or-shared-impact"
+    else:
+        tier = "slim"
+        reason = f"ordinary-public-release(#{ordinal})" if internal_rev == 0 else "daily-incremental-slim"
+    return {
+        "tier": tier,
+        "reason": reason,
+        "filter": filt if tier == "slim" else "",
+        "publicVersion": pub_ver,
+        "internalRevision": internal_rev,
+        "releaseOrdinal": ordinal,
+        "milestoneRelease": milestone,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scope-file", default=".ci-change-scope.json", type=Path)
+    parser.add_argument("--version-file", default="version-state.json", type=Path)
+    parser.add_argument("--force-full", default="")
+    parser.add_argument("--check-tag", default="")
+    parser.add_argument("--tags-stdin", action="store_true")
+    args = parser.parse_args(argv)
+    repo_root = Path.cwd()
+    tags = (
+        [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
+        if args.tags_stdin
+        else git_public_tags(repo_root)
+    )
+    if args.check_tag:
+        if not SEMVER_TAG_RE.fullmatch(args.check_tag):
+            raise SystemExit(f"Invalid public release tag: {args.check_tag}")
+        ordinal, milestone = release_ordinal(args.check_tag, tags)
+        print(json.dumps({"tag": args.check_tag, "ordinal": ordinal, "milestone": milestone}))
+        return 0
+    try:
+        scope_data = json.loads(args.scope_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        scope_data = {"docs_only": False, "paths": []}
+    version_data = json.loads(args.version_file.read_text(encoding="utf-8-sig"))
+    force = str(args.force_full).strip().lower() in {"true", "1", "yes"}
+    decision = decide_tier(scope_data, version_data, tags, force_full=force)
+    Path(".ci-test-tier.json").write_text(json.dumps(decision, indent=2) + "\n", encoding="utf-8")
+    gh_out = os.environ.get("GITHUB_OUTPUT")
+    if gh_out:
+        with open(gh_out, "a", encoding="utf-8") as handle:
+            handle.write(f"tier={decision['tier']}\n")
+            handle.write(f"reason={decision['reason']}\n")
+            handle.write(f"filter={decision['filter']}\n")
+    print(f"Selected test tier: {decision['tier']} ({decision['reason']})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

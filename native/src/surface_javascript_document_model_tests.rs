@@ -1,5 +1,6 @@
 //! Locate semantic failures directly in the same real QuickJS model; independent process gates still verify child/product budgets.
 use super::*;
+
 pub(super) fn collect(source: &str) -> serde_json::Value {
     let runtime = Runtime::new().unwrap();
     runtime.set_memory_limit(32 * 1024 * 1024);
@@ -32,16 +33,18 @@ pub(super) fn collect(source: &str) -> serde_json::Value {
         }
     })
 }
+
 #[test]
-fn javascript_document_model_rejections_preserve_original_tree() {
-    let value = collect(include_str!(
+fn javascript_document_model_rejections_capacity_and_conversion_ordering() {
+    let rejected = collect(include_str!(
         "../tests/fixtures/javascript-document-rejection.js"
     ));
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "original");
-}
-#[test]
-fn javascript_document_model_markup_rejection_preserves_node_and_event_capacity() {
-    let value = collect(
+    assert_eq!(
+        rejected["scene"]["children"][0]["props"]["text"],
+        "original"
+    );
+
+    let capacity = collect(
         r#"NeuroSurface.define({mount({root}){
       root.innerHTML='<span>original</span>';
       const old=root.firstChild, long='x'.repeat(65537);
@@ -53,9 +56,7 @@ fn javascript_document_model_markup_rejection_preserves_node_and_event_capacity(
         reject(long); reject('x\0'); reject('<span></div>');
       }
       if(root.firstChild!==old)throw Error('lost identity');
-      // Root plus the first Fragment, span and Text used four identities.
       for(let i=0;i<2040;i++)document.createElement('span');
-      // This reaches the node boundary mid-construction before the final insert.
       reject('<span>one</span><span>two</span>');
       root.innerHTML='<span>next</span>';
       const probe=document.createElement('span');
@@ -63,11 +64,9 @@ fn javascript_document_model_markup_rejection_preserves_node_and_event_capacity(
       reject('<span></span>');
     }});"#,
     );
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "next");
-}
-#[test]
-fn javascript_document_model_markup_converts_before_private_transaction() {
-    let value = collect(
+    assert_eq!(capacity["scene"]["children"][0]["props"]["text"], "next");
+
+    let converted = collect(
         r#"NeuroSurface.define({mount({root}){
       const append=Node.prototype.appendChild, replace=Node.prototype.replaceChildren;
       const attr=Element.prototype.setAttribute, exec=RegExp.prototype.exec;
@@ -97,35 +96,33 @@ fn javascript_document_model_markup_converts_before_private_transaction() {
     }});"#,
     );
     assert_eq!(
-        value["scene"]["children"][0]["props"]["text"],
+        converted["scene"]["children"][0]["props"]["text"],
         "&A😀&UNKNOWN;"
     );
-}
-#[test]
-fn javascript_document_model_generic_fragment_fixture() {
-    let value = collect(include_str!("../tests/fixtures/javascript-document.js"));
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "ready");
-}
-#[test]
-fn javascript_document_model_valid_depth_boundary_uses_no_recursive_js_walks() {
-    let value = collect(
+
+    let depth = collect(
         r#"NeuroSurface.define({mount({root}){
       root.innerHTML='<div>'.repeat(30)+'x'+'</div>'.repeat(30);
       if(root.textContent!=='x'||root.querySelectorAll('div').length!==30||!root.innerHTML.endsWith('</div>'))throw Error('valid boundary');
     }});"#,
     );
-    assert_eq!(value["scene"]["children"].as_array().unwrap().len(), 1);
+    assert_eq!(depth["scene"]["children"].as_array().unwrap().len(), 1);
 }
+
 #[test]
-fn javascript_document_model_integrity_survives_through_collect() {
-    let value = collect(include_str!(
+fn javascript_document_model_fragments_collections_and_intrinsic_isolation() {
+    let generic = collect(include_str!("../tests/fixtures/javascript-document.js"));
+    assert_eq!(generic["scene"]["children"][0]["props"]["text"], "ready");
+
+    let integrity = collect(include_str!(
         "../tests/fixtures/javascript-document-integrity.js"
     ));
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "integrity");
-}
-#[test]
-fn javascript_document_model_repeated_fragment_and_individual_nodes_preserve_order() {
-    let value = collect(
+    assert_eq!(
+        integrity["scene"]["children"][0]["props"]["text"],
+        "integrity"
+    );
+
+    let repeated = collect(
         r#"NeuroSurface.define({mount({root}){
       const fragment=document.createDocumentFragment(),a=document.createElement('span'),b=document.createElement('span');
       a.textContent='a';b.textContent='b';fragment.append(a,b);
@@ -137,12 +134,10 @@ fn javascript_document_model_repeated_fragment_and_individual_nodes_preserve_ord
       if(root.textContent!=='ba'||root.lastChild!==a)throw Error('individual before fragment');
     }});"#,
     );
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "b");
-    assert_eq!(value["scene"]["children"][1]["props"]["text"], "a");
-}
-#[test]
-fn javascript_document_model_mutable_intrinsics_cannot_observe_private_tree() {
-    let value = collect(
+    assert_eq!(repeated["scene"]["children"][0]["props"]["text"], "b");
+    assert_eq!(repeated["scene"]["children"][1]["props"]["text"], "a");
+
+    let isolated = collect(
         r#"NeuroSurface.define({mount({root}){
       const originals=[WeakMap.prototype.get,WeakMap.prototype.set,Map.prototype.get,Map.prototype.set,
         Array.prototype.map,Array.prototype.filter,Array.prototype[Symbol.iterator]];
@@ -164,12 +159,21 @@ fn javascript_document_model_mutable_intrinsics_cannot_observe_private_tree() {
       }
     }});"#,
     );
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "safe");
-    assert_eq!(value["scene"]["children"][1]["props"]["label"], "next");
+    assert_eq!(isolated["scene"]["children"][0]["props"]["text"], "safe");
+    assert_eq!(isolated["scene"]["children"][1]["props"]["label"], "next");
+
+    let collections = collect(include_str!(
+        "../tests/fixtures/javascript-document-collections.js"
+    ));
+    assert_eq!(
+        collections["scene"]["children"][0]["props"]["text"],
+        "collections"
+    );
 }
+
 #[test]
-fn javascript_document_model_first_selector_matches_static_tree_order() {
-    let value = collect(
+fn javascript_document_model_selectors_short_circuit_and_query_bounds() {
+    let order = collect(
         r#"NeuroSurface.define({mount({root}){
       root.innerHTML='<section><span id="same" class="hit" data-x="v">first</span></section><span id="same" class="hit" data-x="v">last</span>';
       const fragment=document.createDocumentFragment();
@@ -187,11 +191,9 @@ fn javascript_document_model_first_selector_matches_static_tree_order() {
       root.textContent='selectors';
     }});"#,
     );
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "selectors");
-}
-#[test]
-fn javascript_document_model_first_selector_stops_after_match() {
-    let value = collect(
+    assert_eq!(order["scene"]["children"][0]["props"]["text"], "selectors");
+
+    let short_circuit = collect(
         r#"NeuroSurface.define({mount({root}){
       root.innerHTML='<span data-hit="yes">first</span><span data-hit="yes">last</span>';
       const original=Element.prototype.hasAttribute;let visits=0;
@@ -209,13 +211,11 @@ fn javascript_document_model_first_selector_stops_after_match() {
     }});"#,
     );
     assert_eq!(
-        value["scene"]["children"][0]["props"]["text"],
+        short_circuit["scene"]["children"][0]["props"]["text"],
         "short-circuit"
     );
-}
-#[test]
-fn javascript_document_model_selector_validation_and_conversion_keep_timing() {
-    let value = collect(
+
+    let conversion = collect(
         r#"NeuroSurface.define({mount({root}){
       const fragment=document.createDocumentFragment();
       for(const owner of [document,root,fragment])for(const method of ['querySelector','querySelectorAll']){
@@ -228,22 +228,13 @@ fn javascript_document_model_selector_validation_and_conversion_keep_timing() {
       root.textContent='conversion';
     }});"#,
     );
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "conversion");
-}
-#[test]
-fn javascript_document_model_query_bounds_and_static_collection_integrity() {
-    let value = collect(include_str!(
+    assert_eq!(
+        conversion["scene"]["children"][0]["props"]["text"],
+        "conversion"
+    );
+
+    let bounds = collect(include_str!(
         "../tests/fixtures/javascript-document-query.js"
     ));
-    assert_eq!(value["scene"]["children"][0]["props"]["text"], "queries");
-}
-#[test]
-fn javascript_document_model_live_children_mutation_and_reentrant_item() {
-    let value = collect(include_str!(
-        "../tests/fixtures/javascript-document-collections.js"
-    ));
-    assert_eq!(
-        value["scene"]["children"][0]["props"]["text"],
-        "collections"
-    );
+    assert_eq!(bounds["scene"]["children"][0]["props"]["text"], "queries");
 }

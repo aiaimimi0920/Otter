@@ -20,9 +20,9 @@ SPEC.loader.exec_module(COMPILATION)
 
 
 class CompilationWorkflowTests(unittest.TestCase):
-    def test_manual_and_main_build_are_independent_of_product_checks(self):
+    def test_manual_compilation_lane_is_independent_and_not_duplicated_on_push(self):
         self.assertIn("  workflow_dispatch:", WORKFLOW)
-        self.assertIn("  push:\n    branches:\n      - main", WORKFLOW)
+        self.assertNotIn("  push:", WORKFLOW)
         self.assertIn("  compile-windows:\n    runs-on: windows-latest", WORKFLOW)
         self.assertNotIn("build-windows-exe:", WORKFLOW)
         for forbidden in ("needs:", "workflow_run:", "workflow_call:", "continue-on-error",
