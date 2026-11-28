@@ -116,6 +116,17 @@ fn menu_reports_each_independent_secondary_degradation_on_every_document() {
     other.hotkey_enabled = owner.hotkey_enabled.clone();
     other.live_hotkey_enabled = owner.live_hotkey_enabled.clone();
     other.long_hotkey_enabled = owner.long_hotkey_enabled.clone();
+    // update() simulates only the three capture registrations, not pin restoration.
+    for state in [&owner, &other] {
+        state
+            .shortcut_policy
+            .borrow_mut()
+            .bindings
+            .push(crate::shortcut_policy::Binding {
+                action: "pin.restore-input".into(),
+                chord: None,
+            });
+    }
     for (language, normal, prefix, suffix) in [
         (
             DisplayLanguage::English,
@@ -149,12 +160,10 @@ fn menu_reports_each_independent_secondary_degradation_on_every_document() {
                 }
             })
             .unwrap();
-            // Fluent isolates the shortcut argument; assert full text instead of stripping it.
+            // Check the exact Win32 label, including the accelerator column.
             let expected = missing.map_or_else(
                 || normal.clone(),
-                |shortcuts| {
-                    format!("{prefix}\u{2068}{shortcuts}\u{2069}{suffix}\tCtrl+1 / Ctrl+2 / Ctrl+3")
-                },
+                |shortcuts| format!("{prefix}{shortcuts}{suffix}\tCtrl+1 / Ctrl+2 / Ctrl+3"),
             );
             assert_eq!(label(&owner), expected, "{language:?}, mask {mask}");
             assert_eq!(label(&other), expected, "{language:?}, mask {mask}");

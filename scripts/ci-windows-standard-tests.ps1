@@ -29,6 +29,7 @@ if ($Child) {
         '--cargo-metadata', "$tools/cargo.json",
         '--config-file', 'native/.config/nextest.toml',
         '--profile', [string]$context.profile,
+        '--status-level', 'pass',
         '--no-tests=fail',
         '--fail-fast'
     )
@@ -81,11 +82,25 @@ try {
     $credentials = [PSCredential]::new("$env:COMPUTERNAME\$user", $password)
     $stdout = Join-Path $env:RUNNER_TEMP 'standard-tests.out'
     $stderr = Join-Path $env:RUNNER_TEMP 'standard-tests.err'
-    $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+    Write-Host 'Test binaries compiled. Starting standard-account Nextest partition.'
+    $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $process.WaitForExit(60000)) {
+        $progress = 'no recent test counter'
+        foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
+            if ($line -match '^\s*(?:PASS|FAIL|SLOW)\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)') {
+                $progress = "$($Matches[1])/$($Matches[2])"
+            }
+        }
+        Write-Host "Standard-account Nextest: $progress; $([int]$timer.Elapsed.TotalSeconds)s elapsed."
+    }
+    $process.WaitForExit()
     Get-Content -LiteralPath $stdout,$stderr
     if ($process.ExitCode -ne 0) { throw "Standard-user test gate failed: $($process.ExitCode)" }
     $interactive = if ($FilterExpr) { "($FilterExpr) - ($ordinary)" } else { "not ($ordinary)" }
-    python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --no-tests=fail --fail-fast -E $interactive
+    Write-Host 'Standard-account partition passed. Starting original-desktop Nextest partition.'
+    python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --status-level pass --no-tests=fail --fail-fast -E $interactive
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Remove-LocalUser -SID $account.SID

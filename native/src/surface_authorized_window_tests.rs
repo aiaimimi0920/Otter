@@ -125,11 +125,11 @@ fn admission_retains_unconfirmed_results_and_returns_full_capacity_input() {
     for (language, expected_status) in [
         (
             DisplayLanguage::English,
-            "Surface did not open: \u{2068}An attachment record already exists; duplicate mount result retained\u{2069}",
+            "Surface did not open: An attachment record already exists; duplicate mount result retained",
         ),
         (
             DisplayLanguage::SimplifiedChinese,
-            "Surface 未打开：\u{2068}附件已有持有记录，保留重复挂载结果\u{2069}",
+            "Surface 未打开：附件已有持有记录，保留重复挂载结果",
         ),
     ] {
         ui_text::set_language(language);

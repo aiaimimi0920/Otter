@@ -22,20 +22,20 @@ fn assert_high_risk_confirmation(text: &str) {
     let expected = match ui_text::current_language() {
         DisplayLanguage::English => concat!(
             "Allow this remote action?\n\n",
-            "Service: \u{2068}https://localhost:1234\u{2069}\n",
-            "Action: \u{2068}run\u{2069}\n",
-            "Risk: \u{2068}High\u{2069}\n\n",
+            "Service: https://localhost:1234\n",
+            "Action: run\n",
+            "Risk: High\n\n",
             "Parameters provided by the remote service (untrusted data):\n",
-            "\u{2068}Not provided\u{2069}\n\n",
+            "Not provided\n\n",
             "Yes: approve. No: reject. Cancel: decide later.",
         ),
         DisplayLanguage::SimplifiedChinese => concat!(
             "是否允许此远端操作？\n\n",
-            "服务：\u{2068}https://localhost:1234\u{2069}\n",
-            "操作：\u{2068}run\u{2069}\n",
-            "风险：\u{2068}高\u{2069}\n\n",
+            "服务：https://localhost:1234\n",
+            "操作：run\n",
+            "风险：高\n\n",
             "远端提供的参数（不可信数据）：\n",
-            "\u{2068}未提供\u{2069}\n\n",
+            "未提供\n\n",
             "是：批准；否：拒绝；取消：暂不决定。",
         ),
     };

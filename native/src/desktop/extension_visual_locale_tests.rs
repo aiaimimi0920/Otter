@@ -70,17 +70,17 @@ fn generated_scene_and_badge_switch_languages_without_changing_business_metadata
         (
             DisplayLanguage::English,
             "Extension view unavailable",
-            format!("Extension data unavailable · \u{2068}{type_id}\u{2069}"),
+            format!("Extension data unavailable · {type_id}"),
         ),
         (
             DisplayLanguage::SimplifiedChinese,
             "扩展视图不可用",
-            format!("扩展数据不可用 · \u{2068}{type_id}\u{2069}"),
+            format!("扩展数据不可用 · {type_id}"),
         ),
         (
             DisplayLanguage::English,
             "Extension view unavailable",
-            format!("Extension data unavailable · \u{2068}{type_id}\u{2069}"),
+            format!("Extension data unavailable · {type_id}"),
         ),
     ] {
         views.refresh_language(language).unwrap();
