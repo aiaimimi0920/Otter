@@ -8,7 +8,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $root '.tmp-ci-runner'
 # Complementary partitions of one tier and one metadata snapshot.
-$ordinary = '(binary(integration) | package(otter-media) | test(javascript) | test(local_art) | test(art_local) | test(art_prepare) | test(worker) | test(shader) | test(surface_image) | test(surface_webp) | test(projection) | test(authorization)) - test(foreground_guard)'
+$restrictedMedia = 'test(/^image_decode::surface::tests::svg::/) | test(=image_decode::sticker::tests::sticker_webp_missing_codec_uses_bounded_child_and_preserves_errors) | test(=desktop::sticker_input::tests::webp_and_bmp_are_real_decodable_uploads_not_merely_extension_filters) | test(/application_images_(webp|svg)_/)'
+$restrictedUia = 'test(/::live_source::observation::source_observation_/) | test(/^live_source_uia::process::tests::source_uia_(owned_edit|stalled_child)_/)'
+$ordinary = "(binary(integration) | package(otter-media) | test(javascript) | test(local_art) | test(art_local) | test(art_prepare) | test(worker) | test(shader) | test(surface_image) | test(surface_webp) | test(projection) | test(authorization) | $restrictedMedia | $restrictedUia) - test(foreground_guard)"
 $admin = ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($Child) {
     if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw 'Native tests require the provisioned standard account' }

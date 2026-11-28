@@ -14,7 +14,7 @@ impl Fixture {
         let owner = Window(
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
+                w!("Otter.Native.Workspace"),
                 w!("hidden panel layout fixture"),
                 WS_POPUP,
                 0,
@@ -23,12 +23,11 @@ impl Fixture {
                 480,
                 None,
                 None,
-                None,
-                None,
+                Some(crate::desktop::workspace_window_fixture::register()),
+                Some((&*state as *const State).cast()),
             )
             .unwrap(),
         );
-        SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&*state as *const State) as isize);
         let panel = create(owner.0, &state, false).unwrap();
         Self {
             panel,
