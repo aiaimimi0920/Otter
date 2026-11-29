@@ -24,6 +24,46 @@ fn finish(preview: &mut Preview) -> Pixels {
 }
 
 #[test]
+fn beautify_controls_recompute_exact_saved_bytes_without_changing_source() {
+    use super::super::beautify::{Controls, ASPECT, TOGGLE};
+    let mut controls = Controls::default();
+    let mut preview = Preview::new(source());
+    let original = finish(&mut preview);
+    assert!(controls.command(TOGGLE));
+    assert!(controls.command(ASPECT));
+    controls.request(&mut preview).unwrap();
+    let dir = std::env::temp_dir().join(format!("otter-beautify-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    for fmt in [
+        Format::Png,
+        Format::Jpeg(85),
+        Format::WebpLossless,
+        Format::WebpLossy(85),
+    ] {
+        preview.request(fmt);
+        let encoded = finish(&mut preview);
+        assert_ne!(original, encoded);
+        if fmt == Format::Png {
+            let size = |index| u32::from_be_bytes(encoded[index..index + 4].try_into().unwrap());
+            assert_eq!((size(16), size(20)), (96, 54));
+        }
+        let path = dir.join(format!("{fmt:?}.{}", fmt.ext()));
+        let stop = AtomicBool::new(false);
+        crate::session_file_write::Staged::prepare_bytes(&path, encoded.clone(), &stop)
+            .unwrap()
+            .commit_new(&stop)
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), &*encoded);
+        std::fs::remove_file(path).unwrap();
+    }
+    assert!(controls.command(TOGGLE));
+    controls.request(&mut preview).unwrap();
+    preview.request(Format::Png);
+    assert_eq!(finish(&mut preview), original);
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_retirement() {
     let mut a = Preview::new(source());
     let first = Format::WebpLossy(25);

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[path = "export_base_draw.rs"]
 mod base_draw;
 #[path = "export_beautify.rs"]
-mod beautify;
+pub(in crate::desktop) mod beautify;
 #[path = "export_source_content.rs"]
 mod content;
 #[path = "export_projection_history_mapping.rs"]

@@ -65,6 +65,12 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 }
             }
             let guard = CloseOnDrop(dialog);
+            for id in [beautify::TOGGLE, beautify::BACKGROUND, beautify::ASPECT] {
+                let button = GetDlgItem(Some(dialog), id).unwrap();
+                assert!(IsWindowVisible(button).as_bool());
+                SendMessageW(button, BM_CLICK, None, None);
+            }
+            assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
             // Wait for initial PNG size to settle so label 201 shows exact encoded size.
             let pending_text = crate::ui_text::text("export-size-pending");
             for _ in 0..300 {

@@ -32,6 +32,7 @@ impl Drop for Slot {
 pub(super) struct Preview {
     source: Arc<Source>,
     pub desired: Format,
+    wrapper: Option<crate::desktop::export::source_resolution::beautify::Settings>,
     job: Option<(Format, Arc<AtomicBool>, JoinHandle<Result<Pixels, String>>)>,
     pub result: Option<Result<Pixels, String>>,
 }
@@ -40,6 +41,7 @@ impl Preview {
         Self {
             source: Arc::new(source),
             desired: Format::Png,
+            wrapper: None,
             job: None,
             result: None,
         }
@@ -47,10 +49,22 @@ impl Preview {
     pub fn request(&mut self, next: Format) {
         if self.desired != next {
             self.desired = next;
-            self.result = None;
-            if let Some((_, stop, _)) = &self.job {
-                stop.store(true, Ordering::Release);
-            }
+            self.invalidate();
+        }
+    }
+    pub fn wrap(
+        &mut self,
+        next: Option<crate::desktop::export::source_resolution::beautify::Settings>,
+    ) {
+        if self.wrapper != next {
+            self.wrapper = next;
+            self.invalidate();
+        }
+    }
+    fn invalidate(&mut self) {
+        self.result = None;
+        if let Some((_, stop, _)) = &self.job {
+            stop.store(true, Ordering::Release);
         }
     }
     /// No waiting in the modal loop. A request superseded and then reinstated
@@ -80,6 +94,7 @@ impl Preview {
             };
             let source = self.source.clone();
             let fmt = self.desired;
+            let wrapper = self.wrapper;
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
             match std::thread::Builder::new()
@@ -87,7 +102,9 @@ impl Preview {
                 .spawn(move || {
                     let _slot = slot;
                     let _permit = permit;
-                    source.encode(fmt, &flag).map_err(|e| e.to_string())
+                    source
+                        .encode_wrapped(fmt, wrapper.as_ref(), &flag)
+                        .map_err(|e| e.to_string())
                 }) {
                 Ok(job) => self.job = Some((fmt, stop, job)),
                 Err(e) => self.result = Some(Err(e.to_string())),

@@ -47,6 +47,14 @@ fn check(stop: &AtomicBool) -> Result<()> {
 }
 impl Source {
     pub fn encode(&self, fmt: Format, stop: &AtomicBool) -> Result<Pixels> {
+        self.encode_wrapped(fmt, None, stop)
+    }
+    pub(in crate::desktop) fn encode_wrapped(
+        &self,
+        fmt: Format,
+        wrapper: Option<&source_resolution::beautify::Settings>,
+        stop: &AtomicBool,
+    ) -> Result<Pixels> {
         check(stop)?;
         let _apt = Apartment::new()?;
         let wic: IWICImagingFactory =
@@ -58,6 +66,26 @@ impl Source {
             self.opacity,
             crate::pixels::reserve,
         )?;
+        let composed = if let Some(settings) = wrapper {
+            let wrapped = source_resolution::beautify::apply(&composed.bitmap, settings, stop)?;
+            drop(composed);
+            let lease = crate::pixels::reserve(wrapped.pixels.len()).ok_or_else(budget)?;
+            let bitmap = unsafe {
+                wic.CreateBitmapFromMemory(
+                    wrapped.width,
+                    wrapped.height,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    wrapped.width * 4,
+                    &wrapped.pixels,
+                )?
+            };
+            ComposedImage {
+                bitmap,
+                _lease: lease,
+            }
+        } else {
+            composed
+        };
         let (mut w, mut h) = (0, 0);
         unsafe {
             composed.bitmap.GetSize(&mut w, &mut h)?;

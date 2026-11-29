@@ -1,6 +1,8 @@
 //! Match baseline beautification presets/layout; unknown backgrounds default to sunset, and pixel budgets still constrain output dimensions.
 use super::*;
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::desktop) struct Settings {
+    pub ratio: otter_core::beautify_layout::Ratio,
     pub padding: u32,
     pub radius: f64,
     pub shadow: bool,
@@ -32,6 +34,7 @@ impl Settings {
             _ => ([255, 126, 95], [254, 180, 123]),
         };
         Ok(Some(Self {
+            ratio: Default::default(),
             padding: padding as u32,
             radius: value["cornerRadius"].as_f64().unwrap_or(0.0).max(0.0),
             shadow: value["shadow"].as_bool().unwrap_or(false),

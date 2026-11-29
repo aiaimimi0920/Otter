@@ -1,6 +1,7 @@
 //! Otter core geometry, pixels, brushes, and basic wire-protocol models without Win32-window coupling.
 pub mod alpha_region;
 pub mod arrow_geometry;
+pub mod beautify_layout;
 pub mod bezier_arrow;
 pub mod bezier_geometry;
 pub mod blur;

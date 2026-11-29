@@ -22,6 +22,8 @@ use windows::{
     },
 };
 
+#[path = "beautify_panel.rs"]
+mod beautify;
 #[path = "export_save_template.rs"]
 mod layout;
 #[path = "export_preview.rs"]
@@ -43,6 +45,7 @@ pub(super) struct Choice {
 }
 
 struct Panel {
+    beautify: beautify::Controls,
     preview: worker::Preview,
     slider: Option<layout::QualitySlider>,
     quality: u8,
@@ -72,6 +75,7 @@ pub(super) unsafe fn choose(
         .unwrap_or(default_dir);
     let template = layout::template();
     let mut panel = Panel {
+        beautify: Default::default(),
         preview: worker::Preview::new(source),
         slider: None,
         quality: 85,
@@ -308,6 +312,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     let result = (|| -> Result<bool> {
         match msg {
             WM_INITDIALOG => {
+                panel.beautify.render(hwnd)?;
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
                 for btn_id in [101, 102, 103, 104, layout::BROWSE_ID, IDOK.0, IDCANCEL.0] {
                     if let Ok(btn) = GetDlgItem(Some(hwnd), btn_id) {
@@ -336,6 +341,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if let Ok(edit) = GetDlgItem(Some(hwnd), layout::FILE_EDIT_ID) {
                     let _ = SetFocus(Some(edit));
                 }
+            }
+            WM_COMMAND if panel.beautify.command(id) => {
+                panel.beautify.request(&mut panel.preview)?;
+                panel.beautify.render(hwnd)?;
+                panel.custom_status = None;
+                panel.settled_size_text = None;
+                panel.pending_since = Some(std::time::Instant::now());
             }
             WM_COMMAND if (101..=104).contains(&id) => {
                 panel.custom_status = None;

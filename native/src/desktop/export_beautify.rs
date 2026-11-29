@@ -40,7 +40,7 @@ fn allocate(size: (u32, u32)) -> Result<(Vec<u8>, crate::byte_budget::Lease)> {
     Ok((bytes, lease))
 }
 
-pub(super) fn apply(
+pub(in crate::desktop) fn apply(
     bitmap: &IWICBitmap,
     settings: &Settings,
     cancel: &AtomicBool,
@@ -87,6 +87,7 @@ fn shadow(
     inner: &Image,
     settings: &Settings,
     size: (u32, u32),
+    origin: (u32, u32),
     cancel: &AtomicBool,
 ) -> Result<Option<crate::pixels::Pixels>> {
     if !settings.shadow {
@@ -104,8 +105,7 @@ fn shadow(
     for y in 0..inner.height {
         check(cancel)?;
         for x in 0..inner.width {
-            let at = (((y + settings.padding + offset) * size.0 + x + settings.padding) * 4 + 3)
-                as usize;
+            let at = (((y + origin.1 + offset) * size.0 + x + origin.0) * 4 + 3) as usize;
             bytes[at] =
                 (255.0 * coverage(x, y, inner.width, inner.height, settings.radius)).round() as u8;
         }
@@ -144,19 +144,22 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
     if checked_image_bytes(inner.width, inner.height) != Some(inner.pixels.len()) {
         return Err(Error::new(E_INVALIDARG, "Invalid beautify source"));
     }
-    let twice = settings
-        .padding
-        .checked_mul(2)
-        .ok_or_else(|| Error::new(E_INVALIDARG, "Beautify padding overflow"))?;
-    let size = (
-        inner.width.checked_add(twice),
-        inner.height.checked_add(twice),
-    );
-    let (Some(width), Some(height)) = size else {
-        return Err(Error::new(E_INVALIDARG, "Beautify dimensions overflow"));
-    };
+    let canvas = otter_core::beautify_layout::Canvas::fit(
+        (inner.width, inner.height),
+        settings.padding,
+        0,
+        settings.ratio,
+    )
+    .ok_or_else(|| Error::new(E_INVALIDARG, "Beautify dimensions exceed pixel limits"))?;
+    let (width, height) = (canvas.width, canvas.height);
     let (mut bytes, lease) = allocate((width, height))?;
-    let shadow = shadow(inner, settings, (width, height), cancel)?;
+    let shadow = shadow(
+        inner,
+        settings,
+        (width, height),
+        (canvas.left, canvas.top),
+        cancel,
+    )?;
     let denominator = (width as f64).powi(2) + (height as f64).powi(2);
     for y in 0..height {
         check(cancel)?;
@@ -176,13 +179,13 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
                     .round() as u8;
             }
             bytes[at + 3] = 255;
-            if x >= settings.padding
-                && y >= settings.padding
-                && x - settings.padding < inner.width
-                && y - settings.padding < inner.height
+            if x >= canvas.left
+                && y >= canvas.top
+                && x - canvas.left < inner.width
+                && y - canvas.top < inner.height
             {
-                let ix = x - settings.padding;
-                let iy = y - settings.padding;
+                let ix = x - canvas.left;
+                let iy = y - canvas.top;
                 let from = ((iy * inner.width + ix) * 4) as usize;
                 let cover = coverage(ix, iy, inner.width, inner.height, settings.radius);
                 for channel in 0..3 {
