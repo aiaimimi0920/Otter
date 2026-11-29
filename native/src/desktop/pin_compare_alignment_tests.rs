@@ -35,7 +35,7 @@ unsafe fn add(app: &mut Application, small: bool) -> UnitId {
     app.documents.push(d);
     id
 }
-unsafe fn samples(win: &Window, points: &[(i32, i32)]) -> Vec<COLORREF> {
+pub(super) unsafe fn samples(win: &Window, points: &[(i32, i32)]) -> Vec<COLORREF> {
     let dc = CreateCompatibleDC(None);
     let image = CreateBitmap(100, 80, 1, 32, None);
     assert!(!dc.is_invalid() && !image.is_invalid());

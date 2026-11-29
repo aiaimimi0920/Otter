@@ -7,6 +7,8 @@ use crate::desktop::{
 use std::time::{Duration, Instant};
 #[path = "pin_compare_alignment_tests.rs"]
 mod alignment;
+#[path = "pin_compare_hardware_tests.rs"]
+mod hardware;
 unsafe fn click(app: &mut Application, id: &UnitId, cmd: usize, enabled: bool) {
     let doc = document(app, id).unwrap();
     SendMessageW(
