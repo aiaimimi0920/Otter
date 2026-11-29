@@ -4,6 +4,8 @@
 
 ## Setup
 
+Finish redacting and annotating a static pin, then right-click **Copy flattened PNG path for AI**. This copies a local cache path, not an image or command. Otter does not connect to an assistant. Ordinary `Ctrl+C` still copies the image.
+
 On a static local pin, enable **Hover pixel ruler** from the context menu. Hover in browse or edit mode for visible run dimensions and margins in ordinary export pixels. Cycle tolerance between 0, 8 and 24 in the same menu. Measurements round at fractional zoom; drafts and unsupported display states suppress the readout.
 
 For a leader bubble, enable **Leader bubble** in the text tool. Drag from the target to the top-left of the box, then type inline. Drag the selected center to move the box while keeping its target fixed, or drag the tip to retarget it.

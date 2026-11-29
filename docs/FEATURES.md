@@ -1,6 +1,9 @@
 # Otter features and shortcuts
 
 Quick reference for the current main branch; older downloads follow their own release notes.
+
+Static pins can [copy a local flattened PNG path](features/DESKTOP_CAPTURE_EDIT_EXPORT.md) for a CLI without sending the image to a service.
+
 OCR and translation use shortcut bindings supplied by Loom's capability catalog, not built-in
 features available without installation. Loom actions depend on current device authorization,
 the capability catalog, and installed capabilities.

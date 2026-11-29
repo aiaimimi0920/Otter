@@ -65,6 +65,7 @@ and repository `AGENTS.md` for development and verification requirements.
 | Display export | Desktop `export_style` composes the frame; `export_save_dialog`, `export_save_template`, `export_preview` and `export_codec` own one-stop themed format/destination selection, bounded encoding and exact-size bytes. `capture_window_meta` samples only opted-in fields; `naming_context` consumes volatile capture identity, not current foreground state. |
 | Export watermark | `watermark_dialog` edits a draft; `export_beautify_preference` commits both styles against one profile baseline. `export_watermark` and `watermark_glyphs` shape and stroke the safe expanded text on the final WIC surface. |
 | Pin copy publication | `copy_job` prepares one result and admits at most one successor. `copy_publication` owns timer-driven contention recovery and confirmed receipts; `clipboard` alone transfers external formats. |
+| Local CLI handoff | Desktop `ai_clipboard_handoff` binds one explicit pin-menu selection to its document, clipboard sequence and cache lease; `export_style` and `clipboard_cache` own PNG composition and admission. No Loom transport or editable clipboard publication. |
 
 Keep detailed cancellation, capacity, input-validation and resource-lifetime constraints in the
 owning modules and adjacent tests, not a running fix log here. NeuroDesign owns shared control

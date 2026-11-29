@@ -14,6 +14,9 @@ pub(super) unsafe fn dispatch(
     lp: LPARAM,
 ) -> Option<LRESULT> {
     match message {
+        WM_TIMER if wp.0 == super::ai_clipboard_handoff::TIMER => {
+            super::ai_clipboard_handoff::poll(hwnd, state)
+        }
         WM_TIMER if wp.0 == super::copy_job::TIMER => super::copy_job::poll(hwnd, state),
         WM_KEYDOWN if wp.0 == 0x43 && GetKeyState(VK_CONTROL.0 as i32) < 0 => {
             if lp.0 & (1 << 30) != 0 {

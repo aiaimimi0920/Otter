@@ -103,6 +103,7 @@ mod record_entry;
 mod ruler_surface;
 mod whiteboard_overlay;
 use capture_input::thumbnail_display;
+mod ai_clipboard_handoff;
 pub mod drag_prepare;
 pub mod drag_preview;
 pub mod drag_transport;
@@ -438,6 +439,7 @@ pub(super) struct State {
     tool_panel_enabled: Cell<u64>,
     tool_panel_wheel: Cell<[i64; 2]>,
     copy_job: RefCell<Option<copy_job::Job>>,
+    ai_path: RefCell<ai_clipboard_handoff::Owner>,
     file_dialog: std::rc::Rc<Cell<bool>>,
     inline_text: std::rc::Rc<RefCell<Option<std::rc::Rc<text_input::inline::Session>>>>,
     modals: modal_scope::Scope,

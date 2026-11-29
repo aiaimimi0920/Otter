@@ -136,6 +136,9 @@ impl Application {
             .unwrap()
             .state;
         match selected {
+            popup::Selection::Command(crate::desktop::ai_clipboard_handoff::COMMAND) => {
+                crate::desktop::ai_clipboard_handoff::start(hwnd, state)
+            }
             popup::Selection::Command(command) => ui::execute(hwnd, state, command),
             popup::Selection::History(entry) => popup::deliver_history(hwnd, state, entry, || {
                 pending.target.matches(&state.canvas.borrow())

@@ -9,6 +9,7 @@ pub(super) struct Retired {
 }
 
 enum Job {
+    AiPath(crate::desktop::ai_clipboard_handoff::Job),
     Copy(copy_job::Job),
     Drag(drag_prepare::Job),
     Export(export_job::ExportJob),
@@ -17,6 +18,7 @@ enum Job {
 impl Job {
     fn finished(&self) -> bool {
         match self {
+            Self::AiPath(job) => job.is_finished(),
             Self::Copy(job) => job.is_finished(),
             Self::Drag(job) => job.is_finished(),
             Self::Export(job) => job.is_finished(),
@@ -34,6 +36,10 @@ impl Job {
 
 impl Retired {
     pub(super) fn take_from(&mut self, state: &State) {
+        if let Some(job) = state.ai_path.take().job {
+            job.cancel();
+            self.jobs.push(Job::AiPath(job));
+        }
         if let Some(copy) = state.copy_job.take() {
             copy.cancel();
             self.jobs.push(Job::Copy(copy));

@@ -174,7 +174,7 @@ pub(super) unsafe fn dispatch(
     }
     Some(LRESULT(0))
 }
-fn profile() -> Result<PathBuf, String> {
+pub(super) fn profile() -> Result<PathBuf, String> {
     let root = std::env::var_os("OTTER_NATIVE_PROFILE_DIR");
     let local = std::env::var_os("LOCALAPPDATA");
     crate::settings_profile::select(None, root.as_deref(), local.as_deref(), false)

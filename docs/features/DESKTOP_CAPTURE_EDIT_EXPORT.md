@@ -3,6 +3,8 @@
 These controls are in the internal development tree; this is not a public release or
 a hardware acceptance record.
 
+* **Local path for a CLI:** Right-click a settled static pin and choose **Copy flattened PNG path for AI**. Only the absolute path is published as text. The PNG contains the committed composite, not editable layers or OCR metadata. The latest path from each pin has a deny-write/delete lease until that pin closes or replaces it. After release, normal receipt-verified cache quota/retention applies; this is not a permanent read-only archive. No command is executed, and no network or Loom context slot is opened.
+
 * **Hover pixel ruler:** The local static pin's context menu enables measurement in browse and edit mode. Sample only the visible part of the submitted presentation; offscreen content is never extrapolated. Distances use the ordinary cropped export grid, not monitor coordinates. The HUD is not included in export. Live, mirrored, minified, extension-overlay and translucent pins are not measured.
 * **Leader bubbles:** The text tool's leader mode opens its existing wrapped inline editor on release. The rounded box and triangular tail share the annotation fill, session and export path; cancel leaves no annotation or history entry.
 * **Review stamps:** Select the number tool (`N`) and cycle its badge control

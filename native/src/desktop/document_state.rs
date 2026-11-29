@@ -175,6 +175,7 @@ impl State {
             error: RefCell::new(None),
             export: RefCell::new(None),
             copy_job: RefCell::new(None),
+            ai_path: Default::default(),
             file_dialog: std::rc::Rc::new(Cell::new(false)),
             inline_text: Default::default(),
             modals: Default::default(),

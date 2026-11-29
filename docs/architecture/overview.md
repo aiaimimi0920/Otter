@@ -1,5 +1,7 @@
 # Otter architecture
 
+The pin menu's local CLI handoff exports a single flattened PNG to the managed cache. It does not grant an AI client access to the desktop or to a Loom context slot.
+
 Otter is a Windows desktop application built from the `native/Cargo.toml` Cargo workspace (`otter-core`,
 `otter-media`, `otter-runtime`, `otter-live-hover-hook`, and host crate `otter-native`, with unified process contract tests in
 `native/tests/integration.rs`). The process uses Win32 windows, WIC image codecs, Direct2D and DirectComposition.

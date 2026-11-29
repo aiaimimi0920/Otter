@@ -13,6 +13,14 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
     super::super::reference_ui::append_menu(menu.0, state)?;
     if state.canvas.borrow().pinned {
         super::super::extension_structured_input::append(menu.0, state)?;
+        if super::super::ai_clipboard_handoff::eligible(state) {
+            label(
+                menu.0,
+                super::super::ai_clipboard_handoff::COMMAND,
+                crate::ui_text::text("ai-path-copy"),
+                MF_STRING,
+            )?;
+        }
         if available && state.resolved_display.borrow().is_none() && !state.canvas.borrow().live_pin
         {
             use crate::desktop::pixel_ruler_hud::{TOGGLE, TOLERANCE};
