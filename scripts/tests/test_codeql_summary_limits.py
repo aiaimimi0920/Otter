@@ -13,6 +13,24 @@ from scripts.tests.test_ci_build_gates import aggregate_bash
 from scripts.tests.test_codeql_summary import _payload, _write
 
 
+def test_error_evidence_is_bounded_and_does_not_copy_scanner_prose(tmp_path):
+    payload = _payload()
+    run = payload["runs"][0]
+    sample = {
+        "level": "error", "descriptor": {"id": "rust/diagnostics/extraction-errors"},
+        "message": {"text": "PRIVATE token"}, "locations": run["results"][0]["locations"],
+    }
+    run["invocations"][0]["toolConfigurationNotifications"] = [sample] * 22
+    _write(tmp_path, payload)
+    report = summary.summarize(tmp_path)
+    assert not report["analysis_complete"] and report["omitted_scanner_errors"] == 2
+    assert report["scanner_errors"] == [{
+        "rule_id": "rust/diagnostics/extraction-errors", "message": "scanner configuration error",
+        "path": "src/example.py", "line": 12,
+    }] * 20
+    assert "PRIVATE" not in json.dumps(report)
+
+
 @pytest.mark.parametrize("size", [22_246_573, 32 * 1024 * 1024])
 def test_full_sized_rust_inventory_preserves_every_finding(
     tmp_path: Path, size: int

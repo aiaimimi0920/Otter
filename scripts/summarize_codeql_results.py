@@ -250,7 +250,25 @@ def _result_rule(result: dict, components: list[RuleComponent]) -> tuple[str, di
     return identifier, rule
 
 
-def _check_execution(run: dict) -> Counter:
+def _error_detail(notification: dict, run: dict, channel: str) -> dict:
+    # Diagnostic prose can contain source, subprocess arguments and credentials.
+    # Emit a fixed message plus structured identifiers, never the original prose.
+    descriptor = notification.get("descriptor")
+    identifier = descriptor.get("id") if isinstance(descriptor, dict) else None
+    safe = isinstance(identifier, str) and len(identifier) <= 160 and RULE_ID.fullmatch(identifier)
+    detail = {
+        "rule_id": identifier if safe else None,
+        "message": "scanner configuration error" if channel == "toolConfigurationNotifications"
+        else "scanner execution error",
+    }
+    try:
+        detail["path"], detail["line"] = _location(notification, run)
+    except SummaryError:
+        pass  # Scanner-wide errors need not refer to a repository file.
+    return detail
+
+
+def _check_execution(run: dict, errors: list) -> Counter:
     invocations = run.get("invocations", [])
     _require(isinstance(invocations, list))
     _limit("invocations_per_run", len(invocations), MAX_DIAGNOSTICS)
@@ -280,6 +298,8 @@ def _check_execution(run: dict) -> Counter:
                     isinstance(level, str) and level in LEVELS, "invalid_diagnostic"
                 )
                 counts[f"{level}_count"] += 1
+                if level == "error" and len(errors) < 20:
+                    errors.append(_error_detail(notification, run, key))
     return counts
 
 
@@ -347,6 +367,7 @@ def summarize(directory: Path, max_results: int = 500) -> dict:
         _limit("files", len(files), MAX_FILES)
     _require(bool(files), "missing_sarif")
     rows, by_rule, by_severity, diagnostics = [], Counter(), Counter(), Counter()
+    errors = []
     total = runs_count = total_bytes = 0
     for path in sorted(files):
         payload, size = _read_sarif(path)
@@ -358,7 +379,7 @@ def summarize(directory: Path, max_results: int = 500) -> dict:
         _limit("runs", runs_count, MAX_RUNS)
         for run in runs:
             _require(isinstance(run, dict))
-            diagnostics.update(_check_execution(run))
+            diagnostics.update(_check_execution(run, errors))
             _limit("total_notifications", diagnostics["notification_count"], MAX_DIAGNOSTICS)
             _limit("total_invocations", diagnostics["invocation_count"], MAX_DIAGNOSTICS)
             rules = _run_rules(run)
@@ -401,6 +422,8 @@ def summarize(directory: Path, max_results: int = 500) -> dict:
     }
     if not complete:
         report.update(error="analysis_incomplete", error_kind="scanner_diagnostics")
+        report["scanner_errors"] = errors
+        report["omitted_scanner_errors"] = diagnostics["error_count"] - len(errors)
     return report
 
 
