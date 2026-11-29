@@ -27,7 +27,7 @@ fn external_editor_clipboard_creates_a_new_editable_text_pin() {
 #[path = "redaction_station_tests.rs"]
 mod redaction;
 
-fn private_station(roles: [&str; 2]) {
+fn private_station<const N: usize>(roles: [&str; N]) {
     struct Station(HWINSTA);
     impl Drop for Station {
         fn drop(&mut self) {
@@ -74,7 +74,7 @@ fn private_text_station_child() {
     assert!(suffix.len() == 36 && suffix.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'));
     assert!(matches!(
         role.as_str(),
-        "writer" | "reader" | "solidwriter" | "solidreader"
+        "writer" | "reader" | "solidwriter" | "solidreader" | "baselinewriter" | "baselinereader"
     ));
     assert!(std::env::args().any(|arg| arg == "private_text_station_child"));
     unsafe {

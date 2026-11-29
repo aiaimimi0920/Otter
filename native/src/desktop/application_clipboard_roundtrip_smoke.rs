@@ -1,6 +1,9 @@
 //! Verify the real system clipboard only in a newly created noninteractive window station; ordinary smoke tests never access the clipboard.
 use super::*;
-use crate::desktop::{clipboard_placement::Origin, copy_job, image::Image};
+use crate::desktop::{clipboard_placement::Origin, copy_job};
+#[path = "clipboard_roundtrip_oracle.rs"]
+pub(in crate::desktop) mod oracle;
+use oracle::Sample;
 use windows::Win32::System::{DataExchange::*, StationsAndDesktops::*};
 
 unsafe fn isolated() -> Result<bool> {
@@ -19,7 +22,18 @@ unsafe fn isolated() -> Result<bool> {
     let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
     let actual = String::from_utf16(&name[..end])
         .map_err(|_| Error::new(E_FAIL, "Invalid test window station name"))?;
-    if actual.eq_ignore_ascii_case("WinSta0") || std::ffi::OsStr::new(&actual) != expected {
+    let mut flags = USEROBJECTFLAGS::default();
+    GetUserObjectInformationW(
+        HANDLE(station.0),
+        UOI_FLAGS,
+        Some((&mut flags as *mut USEROBJECTFLAGS).cast()),
+        std::mem::size_of_val(&flags) as u32,
+        None,
+    )?;
+    if flags.dwFlags & WSF_VISIBLE as u32 != 0
+        || actual.eq_ignore_ascii_case("WinSta0")
+        || std::ffi::OsStr::new(&actual) != expected
+    {
         return Err(Error::new(
             E_ACCESSDENIED,
             "Clipboard test requires an isolated window station",
@@ -38,11 +52,7 @@ pub(in crate::desktop) unsafe fn run(app: &mut Application) -> Result<()> {
     let source = app.documents.len();
     app.add_prepared(
         vec![crate::desktop::open_image::PreparedDocument::from_image(
-            Image {
-                width: 8,
-                height: 8,
-                pixels: bytes(&[255; 256])?,
-            },
+            Sample::A.image()?,
             false,
         )?],
         false,
@@ -62,20 +72,32 @@ pub(in crate::desktop) unsafe fn run(app: &mut Application) -> Result<()> {
     let base = origin.frame;
     let source_id = origin.unit.clone();
     // Inject cursor sampling and omit the file-cache plan; PNG/DIBV5 workers, system publication, and reads still follow product paths.
-    copy_job::start_guarded_at(
-        doc.window.0,
-        &doc.state,
-        None,
-        Some(GetClipboardSequenceNumber()),
-        Some(origin),
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while doc.state.copy_job.borrow().is_some() {
-        if std::time::Instant::now() >= deadline {
-            return Err(Error::new(E_FAIL, "Clipboard publication worker timed out"));
+    for sample in [Sample::A, Sample::B] {
+        if sample == Sample::B {
+            doc.state
+                .canvas
+                .borrow_mut()
+                .replace_image(sample.image()?)?;
         }
-        copy_job::poll(doc.window.0, &doc.state);
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        copy_job::start_guarded_at(
+            doc.window.0,
+            &doc.state,
+            None,
+            Some(GetClipboardSequenceNumber()),
+            Some(origin.clone()),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while doc.state.copy_job.borrow().is_some() {
+            if std::time::Instant::now() >= deadline {
+                return Err(Error::new(E_FAIL, "Clipboard publication worker timed out"));
+            }
+            copy_job::poll(doc.window.0, &doc.state);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        OpenClipboard(Some(doc.window.0))?;
+        let verified = oracle::verify_locked(sample);
+        CloseClipboard()?;
+        verified?;
     }
     // In a noninteractive station, even WS_VISIBLE does not satisfy IsWindowVisible; do not fabricate a landing point inside a visible image.
     // Protect source continuity from the actual read through window delivery here; private-desktop regressions protect cumulative coordinates for visible A.
@@ -115,6 +137,14 @@ pub(in crate::desktop) unsafe fn run(app: &mut Application) -> Result<()> {
         open_job::finish(doc.window.0, &doc.state, true);
         app.pending_windows(false)?;
         let pin = app.documents.last().unwrap();
+        Sample::B.verify(
+            pin.state
+                .canvas
+                .borrow()
+                .image
+                .as_ref()
+                .ok_or_else(|| Error::new(E_FAIL, "Missing pasted image"))?,
+        )?;
         let mut rect = RECT::default();
         GetWindowRect(pin.window.0, &mut rect)?;
         if pin.state.unit_id == source_id
