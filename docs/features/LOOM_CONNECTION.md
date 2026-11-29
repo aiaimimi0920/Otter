@@ -118,3 +118,25 @@ See [display language](DISPLAY_LANGUAGE.md) for request lifetime, revision confl
   then session. Receiving policy is not a substitute for connection diagnosis.
 
 These checks do not replace actual pin dialogs, physical-network discovery or manual user acceptance.
+
+### Paired does not mean authorized to share a pin with an AI
+
+At Loom `d76c71fb7ba47ca5f53155550a26e864933282f3` (workspace `0.2.2`),
+no explicit AI context-slot grant or submission contract was found.
+`apps/daemon/src/runtime/device_auth.rs` (`device_session_route_allowed`)
+allows specific routes, including AI chat; it does not grant a destination
+slot for a selected pin. `apps/daemon/src/mcp_share_tokens.rs` (`McpShareScope`)
+and `apps/daemon/src/runtime/mcp_share_server.rs` (`build_outbound_mcp_tools`)
+describe separately scoped MCP tools, not a paired-device image handoff. The
+remote-device discovery flow in the inspected working copy of Loom's
+`docs/OTTER_INTEGRATION.md` explicitly lists tools without invoking them.
+Neither tool discovery, a generic extension command, nor projection substitutes
+for the user's authorization to send a particular image to a particular slot.
+
+Otter therefore offers only the local managed PNG path for this feature.
+Before wiring push, require a Loom-owned, versioned contract identifying the
+destination, binding approval to the paired session and selected pin, and
+defining expiry, revocation and acknowledgement. Then test with a synthetic
+redacted PNG and an isolated receiver: a matching, explicit grant accepts
+only the selected image; missing, revoked, stale and wrong-slot grants send
+nothing. This is a future acceptance gate, not an implemented endpoint.

@@ -29,6 +29,20 @@ matching data-type declaration. It does not request recognition or send an image
 Unlike a renderer contribution, neither reserved type can supply a scene, a command
 or a clipboard action. Live pins and derived display frames are not eligible.
 
+**Provider check:** At Loom `d76c71fb7ba47ca5f53155550a26e864933282f3`
+(workspace `0.2.2`, official OCR package `1.3.1`), the package declares
+`ocr.result.v1` and `ocr.codes.v1`, not the table or formula types below.
+See Loom `capability-packages/ocr/capability.manifest.json` (`dataTypes`),
+`apps/ocr-host/src/commands.rs` (`RESULT_TYPE_ID`, `CODES_TYPE_ID`), and
+`docs/OCR_CONTRACT.md` (geometry and text spans). Text block bounds and
+recognition-aligned character/word spans are not cell outlines or merged-cell
+spans. Do not subdivide a block or infer a table from these coordinates.
+Before enabling an on-image grid, require a versioned provider declaration
+**and emitted attachment** binding each cell's source-pixel geometry and
+logical spans to the same source revision and dimensions. Verify with a
+synthetic unequal-width, merged-cell table; reject stale revisions, overlapping
+logical spans and out-of-image geometry. Until then selection is preview-only.
+
 Each attachment describes **one** result. Its payload must carry `sourceRevision`,
 `sourceWidth`, `sourceHeight` matching the current source and a positive, in-image
 `bounds` object (`left`, `top`, `width`, `height`, in source pixels).
