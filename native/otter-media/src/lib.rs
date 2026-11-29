@@ -85,6 +85,7 @@ pub mod profile_directory;
 pub mod record_anim_encode;
 #[cfg(windows)]
 pub mod record_mf_mp4;
+pub mod record_webp;
 #[cfg(windows)]
 pub mod session_file_recovery;
 #[cfg(windows)]

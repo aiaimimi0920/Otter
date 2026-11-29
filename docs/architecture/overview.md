@@ -9,8 +9,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
-- The recording GIF encoder consumes already-flattened opaque frames. It retains
-  only the previous frame for delta comparison and cannot open a capture device.
+- The GIF and animated WebP encoders compare already-flattened opaque frames,
+  retain only the previous frame between calls, and cannot open a capture device.
+  Lossless WebP rounds dirty origins to even pixels and extends stationary holds.
   Finishing an encoded stream is not publication of a recording file.
   The silent MP4 sink accepts a writable, seekable Media Foundation byte
   stream and pads odd physical dimensions without sampling outside the input.

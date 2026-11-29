@@ -32,12 +32,14 @@ pub fn even_extent([w, h]: [u32; 2]) -> Option<[u32; 2]> {
     Some(size)
 }
 const MAX_PIXELS: usize = 3840 * 2160;
-pub fn index(
+/// Visit changed opaque pixels once. The returned bounds use canvas pixels.
+pub fn changes(
     size: [u16; 2],
     previous: Option<&[u8]>,
     current: &[u8],
     stop: impl Fn() -> bool,
-) -> Result<Option<Indexed>, Error> {
+    mut changed: impl FnMut(&[u8]),
+) -> Result<Option<Rect>, Error> {
     let [w, h] = size.map(usize::from);
     let len = w
         .checked_mul(h)
@@ -49,9 +51,6 @@ pub fn index(
     }
     let mut min = [w, h];
     let mut end = [0, 0];
-    let mut exact = HashMap::new();
-    let mut palette = vec![[0, 0, 0]];
-    let mut cube = false;
     for (y, row) in current.chunks_exact(w * 4).enumerate() {
         if stop() {
             return Err(Error::Cancelled);
@@ -66,22 +65,47 @@ pub fn index(
             }
             min = [min[0].min(x), min[1].min(y)];
             end = [end[0].max(x + 1), end[1].max(y + 1)];
-            if !cube {
-                let rgb = [p[2], p[1], p[0]];
-                if !exact.contains_key(&rgb) {
-                    if palette.len() == 256 {
-                        cube = true;
-                    } else {
-                        exact.insert(rgb, palette.len() as u8);
-                        palette.push(rgb);
-                    }
+            changed(p);
+        }
+    }
+    Ok((end[0] != 0).then(|| Rect {
+        x: min[0] as u16,
+        y: min[1] as u16,
+        width: (end[0] - min[0]) as u16,
+        height: (end[1] - min[1]) as u16,
+    }))
+}
+pub fn index(
+    size: [u16; 2],
+    previous: Option<&[u8]>,
+    current: &[u8],
+    stop: impl Fn() -> bool,
+) -> Result<Option<Indexed>, Error> {
+    let mut exact = HashMap::new();
+    let mut palette = vec![[0, 0, 0]];
+    let mut cube = false;
+    let rect = changes(size, previous, current, &stop, |p| {
+        if !cube {
+            let rgb = [p[2], p[1], p[0]];
+            if !exact.contains_key(&rgb) {
+                if palette.len() == 256 {
+                    cube = true;
+                } else {
+                    exact.insert(rgb, palette.len() as u8);
+                    palette.push(rgb);
                 }
             }
         }
-    }
-    if end[0] == 0 {
+    })?;
+    let Some(rect) = rect else {
         return Ok(None);
-    }
+    };
+    let w = usize::from(size[0]);
+    let min = [usize::from(rect.x), usize::from(rect.y)];
+    let end = [
+        min[0] + usize::from(rect.width),
+        min[1] + usize::from(rect.height),
+    ];
     if cube {
         palette.truncate(1);
         for r in 0..6 {
@@ -130,12 +154,7 @@ pub fn index(
         }
     }
     Ok(Some(Indexed {
-        rect: Rect {
-            x: min[0] as _,
-            y: min[1] as _,
-            width: rw as _,
-            height: rh as _,
-        },
+        rect,
         palette,
         indices: Pixels::from_reserved(indices, lease),
     }))
