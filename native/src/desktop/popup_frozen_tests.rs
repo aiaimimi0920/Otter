@@ -92,12 +92,20 @@ fn favorite_search_window_filters_rows_and_returns_the_original_entry() {
             return true.into();
         }
         let _ = SetDlgItemTextW(h, 410, w!("source-73"));
+        use windows::Win32::UI::Controls::*;
+        let correct = search::full_profile::first_virtual_label(list).as_deref() == Some("row 73");
         ROW.set(Some((
-            SendMessageW(list, LB_GETCOUNT, None, None).0,
-            SendMessageW(list, LB_GETITEMDATA, Some(WPARAM(0)), None).0,
+            SendMessageW(list, LVM_GETITEMCOUNT, None, None).0,
+            SendMessageW(
+                list,
+                LVM_GETNEXTITEM,
+                Some(WPARAM(usize::MAX)),
+                Some(LPARAM(LVNI_SELECTED as isize)),
+            )
+            .0,
         )));
         // Cancel if no match: a failing fixture must not strand the modal loop.
-        let command = if ROW.get() == Some((1, 73)) {
+        let command = if correct && ROW.get() == Some((1, 0)) {
             IDOK
         } else {
             IDCANCEL
@@ -134,7 +142,7 @@ fn favorite_search_window_filters_rows_and_returns_the_original_entry() {
         let result = model(80).search(owner);
         KillTimer(Some(owner), id).unwrap();
         DestroyWindow(owner).unwrap();
-        assert_eq!(ROW.get(), Some((1, 73)));
+        assert_eq!(ROW.get(), Some((1, 0)));
         let choice = result.unwrap().unwrap();
         assert_eq!(choice.entry_id, "1-73");
         assert!(!choice.remove);

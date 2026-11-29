@@ -1,7 +1,7 @@
 //! The filter stores only indices. Even an 8 MiB history doesn't clone
 //! thumbnails or replace entry identities as the user types.
 use super::*;
-use otter_core::library_search_filter::{date, Query};
+use otter_core::library_search_filter::Query;
 pub(super) const ID: usize = 401;
 #[derive(Default)]
 pub(super) struct Filter {
@@ -106,17 +106,6 @@ pub(super) unsafe fn refresh(hwnd: HWND, state: &State) {
     let q = Query::new(&String::from_utf16_lossy(&buf[..len]));
     let data = state.data.borrow();
     let mut f = state.filter.borrow_mut();
-    f.colors.clear();
-    f.shots.clear();
-    f.colors.extend(
-        data.colors
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| q.matches(&format!("{} {}", c.hex, date(c.at))).then_some(i)),
-    );
-    f.shots
-        .extend(data.screenshots.iter().enumerate().filter_map(|(i, s)| {
-            q.matches(&format!("{} {}×{} {}", s.id, s.width, s.height, date(s.at)))
-                .then_some(i)
-        }));
+    let Filter { colors, shots } = &mut *f;
+    data.filter(&q, colors, shots);
 }

@@ -42,6 +42,27 @@ pub(crate) struct Data {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 impl Data {
+    /// Return only stable slots; filtering must not clone or decode thumbnails.
+    pub fn filter(
+        &self,
+        q: &otter_core::library_search_filter::Query,
+        colors: &mut Vec<usize>,
+        shots: &mut Vec<usize>,
+    ) {
+        use otter_core::library_search_filter::date;
+        colors.clear();
+        shots.clear();
+        colors.extend(
+            self.colors
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| q.matches(&format!("{} {}", c.hex, date(c.at))).then_some(i)),
+        );
+        shots.extend(self.screenshots.iter().enumerate().filter_map(|(i, s)| {
+            q.matches(&format!("{} {}×{} {}", s.id, s.width, s.height, date(s.at)))
+                .then_some(i)
+        }));
+    }
     pub fn color(&mut self, color: Color, at: u64) {
         let hex = format!("#{:02x}{:02x}{:02x}", color.0, color.1, color.2);
         self.colors.retain(|old| old.hex != hex);

@@ -1,5 +1,5 @@
-//! Native search over the already loaded favorite index. List item data is
-//! the original index, not the filtered row. No preview/image worker is used.
+//! Native search over the already loaded favorite index. Filtered rows map
+//! to original slots; no preview/image worker is used.
 use super::index::Entry;
 use otter_core::library_search_filter::Query;
 use windows::{
@@ -14,14 +14,21 @@ use windows::{
     },
 };
 const EDIT: i32 = 410;
+#[path = "favorite_result_list.rs"]
+mod results;
+use results::Picker;
+use windows::Win32::UI::Controls::{
+    LVN_GETDISPINFOW, LVS_NOCOLUMNHEADER, LVS_OWNERDATA, LVS_REPORT, LVS_SINGLESEL, NMHDR,
+    NMLVDISPINFOW, NM_DBLCLK,
+};
 const LIST: i32 = 411;
+#[cfg(test)]
+#[path = "favorite_full_profile_tests.rs"]
+pub(super) mod full_profile;
 const USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
-struct Picker<'a> {
-    entries: &'a [Entry],
-}
 pub(super) fn select(owner: HWND, entries: &[Entry]) -> Result<Option<usize>> {
-    let picker = Picker { entries };
+    let picker = Picker::new(entries);
     // A zero-child DLGTEMPLATE; create standard system controls after the font
     // and client rectangle are known. DWORD storage guarantees native alignment.
     let template = [
@@ -112,16 +119,23 @@ unsafe fn controls(h: HWND) -> Result<()> {
         Some(WPARAM(1)),
         Some(LPARAM(label.as_ptr() as isize)),
     );
-    create(
-        w!("LISTBOX"),
+    results::init()?;
+    let list = create(
+        w!("SysListView32"),
         "",
         LIST,
-        WS_BORDER.0 | WS_VSCROLL.0 | LBS_NOTIFY as u32,
+        WS_BORDER.0
+            | WS_VSCROLL.0
+            | LVS_REPORT
+            | LVS_OWNERDATA
+            | LVS_SINGLESEL
+            | LVS_NOCOLUMNHEADER,
         scale(8),
         scale(40),
         r.right - scale(16),
         r.bottom - scale(82),
     )?;
+    results::column(list, (r.right - scale(40)).max(1))?;
     create(
         w!("BUTTON"),
         crate::ui_text::text("library-copy-pin"),
@@ -144,45 +158,11 @@ unsafe fn controls(h: HWND) -> Result<()> {
     )?;
     Ok(())
 }
-unsafe fn refresh(h: HWND, entries: &[Entry]) -> Result<()> {
-    let mut text = [0u16; 257];
-    let len = GetDlgItemTextW(h, EDIT, &mut text) as usize;
-    let q = Query::new(&String::from_utf16_lossy(&text[..len]));
-    let list = GetDlgItem(Some(h), LIST)?;
-    let _hold = neuro_mini_ui::paint_batch::Hold::new(list);
-    SendMessageW(list, LB_RESETCONTENT, None, None);
-    for (slot, entry) in entries.iter().enumerate() {
-        if !entry.keywords.matches(&q) {
-            continue;
-        }
-        let label = HSTRING::from(&entry.label);
-        let row = SendMessageW(
-            list,
-            LB_ADDSTRING,
-            None,
-            Some(LPARAM(label.as_ptr() as isize)),
-        )
-        .0;
-        if row < 0
-            || SendMessageW(
-                list,
-                LB_SETITEMDATA,
-                Some(WPARAM(row as usize)),
-                Some(LPARAM(slot as isize)),
-            )
-            .0 < 0
-        {
-            return Err(Error::new(E_OUTOFMEMORY, "Favorite result capacity"));
-        }
-    }
-    SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
-    Ok(())
-}
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, USER, lp.0);
         if controls(h)
-            .and_then(|()| refresh(h, (*(lp.0 as *const Picker)).entries))
+            .and_then(|()| (*(lp.0 as *const Picker)).refresh(h))
             .is_err()
         {
             let _ = EndDialog(h, -2);
@@ -198,24 +178,31 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         let _ = EndDialog(h, 0);
         return 1;
     }
-    if msg != WM_COMMAND {
+    let mut activate = false;
+    if msg == WM_NOTIFY && lp.0 != 0 {
+        let header = &*(lp.0 as *const NMHDR);
+        if header.idFrom == LIST as usize && GetDlgItem(Some(h), LIST).ok() == Some(header.hwndFrom)
+        {
+            if header.code == LVN_GETDISPINFOW {
+                p.display(&mut *(lp.0 as *mut NMLVDISPINFOW));
+                return 1;
+            }
+            activate = header.code == NM_DBLCLK
+                && (*(lp.0 as *const windows::Win32::UI::Controls::NMITEMACTIVATE)).iItem >= 0;
+        }
+    }
+    if msg != WM_COMMAND && !activate {
         return 0;
     }
     if id == EDIT && notify == EN_CHANGE as usize {
-        if refresh(h, p.entries).is_err() {
+        if p.refresh(h).is_err() {
             let _ = EndDialog(h, -2);
         }
         return 1;
     }
-    if id == IDOK.0 || (id == LIST && notify == LBN_DBLCLK as usize) {
-        if let Ok(list) = GetDlgItem(Some(h), LIST) {
-            let row = SendMessageW(list, LB_GETCURSEL, None, None).0;
-            if row >= 0 {
-                let slot = SendMessageW(list, LB_GETITEMDATA, Some(WPARAM(row as usize)), None).0;
-                if slot >= 0 && (slot as usize) < p.entries.len() {
-                    let _ = EndDialog(h, slot + 1);
-                }
-            }
+    if id == IDOK.0 || activate {
+        if let Some(slot) = p.selected(h) {
+            let _ = EndDialog(h, slot as isize + 1);
         }
         return 1;
     }
