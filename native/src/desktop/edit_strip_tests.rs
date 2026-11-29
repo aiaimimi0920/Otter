@@ -183,6 +183,61 @@ fn group_remembers_actual_tool_and_body_click_uses_original_command_without_edit
     }
 }
 #[test]
+fn beautify_button_opens_expanded_native_export_without_editing_the_pin() {
+    use std::cell::Cell;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    thread_local! { static SEEN: Cell<Option<bool>> = const { Cell::new(None) }; }
+    unsafe extern "system" fn inspect(hwnd: HWND, _: LPARAM) -> windows::core::BOOL {
+        let mut class = [0; 16];
+        let len = GetClassNameW(hwnd, &mut class);
+        if &class[..len as usize] != "#32770".encode_utf16().collect::<Vec<_>>() {
+            return true.into();
+        }
+        // DialogBox may pump a timer before its first ShowWindow. Test the
+        // visible user surface, not WS_VISIBLE inherited from a hidden parent.
+        if !IsWindowVisible(hwnd).as_bool() {
+            return true.into();
+        }
+        SEEN.set(Some(
+            GetDlgItem(Some(hwnd), 303).is_ok_and(|b| IsWindowVisible(b).as_bool()),
+        ));
+        let _ = PostMessageW(
+            Some(hwnd),
+            WM_COMMAND,
+            WPARAM(IDCANCEL.0 as usize),
+            LPARAM(0),
+        );
+        false.into()
+    }
+    unsafe extern "system" fn timer(_: HWND, _: u32, _: usize, _: u32) {
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(inspect), LPARAM(0));
+    }
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(true);
+        let stamp = f.state.canvas.borrow().editor.document_stamp();
+        let button = GetDlgItem(Some(f.panel.0), i32::from(catalog::BEAUTIFY)).unwrap();
+        assert!(IsWindowEnabled(button).as_bool());
+        SendMessageW(button, BM_CLICK, None, None);
+        let mut msg = MSG::default();
+        assert!(PeekMessageW(
+            &mut msg,
+            Some(f.owner.0),
+            super::super::EXECUTE,
+            super::super::EXECUTE,
+            PM_REMOVE
+        )
+        .as_bool());
+        assert_eq!(msg.wParam.0, usize::from(catalog::BEAUTIFY));
+        let id = SetTimer(Some(f.owner.0), 0xBEA0, 20, Some(timer));
+        assert_ne!(id, 0);
+        DispatchMessageW(&msg);
+        KillTimer(Some(f.owner.0), id).unwrap();
+        assert_eq!(SEEN.get(), Some(true));
+        assert!(stamp.matches(&f.state.canvas.borrow().editor));
+    });
+}
+#[test]
 fn undo_redo_reflect_actual_history_and_busy_stale_click_does_not_mutate() {
     unsafe {
         let f = Fixture::new();

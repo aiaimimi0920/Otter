@@ -42,6 +42,9 @@ pub(super) fn icon(command: usize) -> Icon {
         0x1023 => svg!("RasterizeAllTool"),
         0x6108 => svg!("Ocr"),
         0x6109 => svg!("Translate"),
+        0x610a => Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="18" rx="2"/><rect x="6" y="7" width="12" height="10" rx="1"/></svg>"#,
+        ),
         _ => svg!("Settings"),
     }
 }

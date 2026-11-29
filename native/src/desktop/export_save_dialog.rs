@@ -68,6 +68,7 @@ pub(super) unsafe fn choose(
     source: Source,
     stem: String,
     default_dir: PathBuf,
+    expanded: bool,
 ) -> Result<Option<Choice>> {
     let initial_dir = LAST_DIR
         .with_borrow(|d| d.clone())
@@ -92,6 +93,10 @@ pub(super) unsafe fn choose(
         value: None,
         fatal: None,
     };
+    if expanded {
+        panel.beautify.command(beautify::TOGGLE);
+        panel.beautify.request(&mut panel.preview)?;
+    }
     let result = DialogBoxIndirectParamW(
         None,
         template.as_ptr().cast(),

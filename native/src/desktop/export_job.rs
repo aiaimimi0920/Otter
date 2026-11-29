@@ -76,6 +76,9 @@ impl Drop for ExportJob {
 }
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
+    start_with_beautify(hwnd, state, false);
+}
+pub(super) unsafe fn start_with_beautify(hwnd: HWND, state: &State, expanded: bool) {
     if state.export.borrow().is_some()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
     {
@@ -112,7 +115,7 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
         .and_then(|s| s.strip_suffix(".png").map(str::to_owned))
         .unwrap_or_else(|| "Otter_export".to_owned());
     let default_dir = default_export_directory();
-    let choice = match options_panel::choose(hwnd, source, stem, default_dir) {
+    let choice = match options_panel::choose(hwnd, source, stem, default_dir, expanded) {
         Ok(Some(choice)) => choice,
         Ok(None) => return,
         Err(e) => {

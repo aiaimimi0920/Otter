@@ -134,7 +134,7 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
             style: Default::default(),
             opacity: 1.0,
         };
-        let picked = choose(owner, source, "Otter_unit".into(), temp_dir.clone());
+        let picked = choose(owner, source, "Otter_unit".into(), temp_dir.clone(), false);
         worker.join().unwrap();
         let _ = DestroyWindow(owner);
         let _ = std::fs::remove_dir_all(&temp_dir);
