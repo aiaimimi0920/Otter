@@ -105,7 +105,8 @@ pub(super) unsafe fn reconcile_scene(hwnd: HWND, state: &State, javascript: bool
             _ => eligible = false,
         }
     }
-    eligible &= state.keyboard.borrow().focused == focused;
+    let focus_unchanged = state.keyboard.borrow().focused == focused;
+    let eligible = eligible && focus_unchanged;
     if javascript {
         pointer::invalidate_soft(hwnd, state);
         state.keyboard.borrow_mut().clear();

@@ -46,7 +46,7 @@ fn text_card_worker_inline_edit_checkpoint_and_reopen_keep_one_editable_layer() 
                     .to_uppercase(),
                 "EDIT"
             );
-            let changed = "\tfn 编辑() {\r\n    return \"🦦\";\r\n}";
+            let changed = concat!("\tfn 编辑() {\r\n", "    return \"", "🦦", "\";\r\n}");
             SetWindowTextW(edit, &windows::core::HSTRING::from(changed)).unwrap();
             text_input::inline::finish(doc.window.0, &doc.state, true).unwrap();
             let (geometry, fill) = {
