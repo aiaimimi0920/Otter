@@ -31,6 +31,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   and a separate folder choice authorizes saving, never clipboard publication.
   Transcoding reads only the sealed lossless recording. The MP4 writer seeks
   within the same exclusive staging handle and may not grow it past quota.
+  The recording export stage is created with delete-on-close. Publication adds
+  a no-replace hard link to the completed file in the very same directory;
+  process exit drops the temporary name without scanning user folders. An
+  unsupported filesystem fails closed; this is not a power-loss guarantee.
 
 - Pixel comparison freezes settled display snapshots on confirmation, including
   the effect node’s own overlays. The protected modeless observer retains flattened

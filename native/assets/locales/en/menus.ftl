@@ -6,6 +6,7 @@ record-pause = Pause
 record-resume = Resume
 record-folder = Save the recording in this folder
 record-export-title = Export recording · Choose format
+record-link-unsupported = This folder does not support hard links. Nothing was published. Choose a local NTFS folder for the next export.
 record-audio-off = Audio: Off (all formats)
 record-audio-system = MP4: system audio from all apps on the default output, not just the selected window
 record-audio-mic = MP4 with microphone · starts when you press Start

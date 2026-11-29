@@ -6,6 +6,7 @@ record-pause = 暂停
 record-resume = 继续
 record-folder = 选择保存录像的文件夹
 record-export-title = 导出录像 · 选择格式
+record-link-unsupported = 此文件夹不支持硬链接，录像未发布。下次导出时请选择本机 NTFS 文件夹。
 record-audio-off = 声音：关闭（所有格式）
 record-audio-system = MP4：默认播放设备上所有应用的系统声音，不只所选窗口
 record-audio-mic = MP4 麦克风 · 按开始后采集

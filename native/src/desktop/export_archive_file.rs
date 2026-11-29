@@ -1,5 +1,5 @@
-//! Stage under the consented directory object, then rename the same open file
-//! by basename. No part of publication or cleanup resolves a DOS path again.
+//! Stage under the consented directory object. Publish by basename on the
+//! same open file; neither publication nor cleanup resolves a DOS path again.
 use std::{
     fs::File,
     io::{self, Write},
@@ -43,25 +43,25 @@ impl Staged {
         choice: crate::desktop::record_entry::codec::Choice,
         cancel: &AtomicBool,
     ) -> io::Result<Self> {
-        let mut staged = Self::open(directory, FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE)?;
-        // During the potentially long copy, process death must discard the
-        // unpublished file even if Rust destructors never run.
-        otter_media::session_file_rename::retire(&staged.file)?;
+        let mut staged = Self::recording_file(directory)?;
         crate::desktop::record_entry::codec::encode(source, &mut staged.file, choice, cancel)?;
         staged.file.sync_all()?;
         staged.recording = Some(choice.format);
         Ok(staged)
     }
     pub(in crate::desktop) fn commit_recording(mut self) -> io::Result<()> {
-        let keep = FILE_DISPOSITION_INFO { DeleteFile: false };
-        unsafe {
-            SetFileInformationByHandle(
-                HANDLE(self.file.as_raw_handle()),
-                FileDispositionInfo,
-                (&keep as *const FILE_DISPOSITION_INFO).cast(),
-                size_of::<FILE_DISPOSITION_INFO>() as u32,
-            )?;
-        }
+        self.link_recording()
+            .map_err(|err| match err.raw_os_error() {
+                Some(1 | 50) => io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    crate::ui_text::text("record-link-unsupported"),
+                ),
+                _ => err,
+            })?;
+        self.published = true;
+        Ok(())
+    }
+    fn link_recording(&self) -> io::Result<()> {
         crate::file_naming::allocate::allocate_with(
             Path::new(""),
             "Recording",
@@ -71,15 +71,32 @@ impl Staged {
                     .extension(),
             ),
             &AtomicBool::new(false),
-            |name| self.rename(name),
+            |name| self.publish_name(name, true),
         )?;
-        self.published = true;
         Ok(())
     }
-    pub(super) fn new(directory: &File) -> io::Result<Self> {
-        Self::open(directory, FILE_GENERIC_WRITE | DELETE)
+    fn recording_file(directory: &File) -> io::Result<Self> {
+        // This creation option belongs to the temporary NAME for its entire
+        // lifetime. A crash on either side of the final hard-link creation
+        // removes that name. Never clear disposition or rename a pending file.
+        Self::open(
+            directory,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,
+            FILE_DELETE_ON_CLOSE,
+        )
     }
-    fn open(directory: &File, access: FILE_ACCESS_RIGHTS) -> io::Result<Self> {
+    pub(super) fn new(directory: &File) -> io::Result<Self> {
+        Self::open(
+            directory,
+            FILE_GENERIC_WRITE | DELETE,
+            NTCREATEFILE_CREATE_OPTIONS(0),
+        )
+    }
+    fn open(
+        directory: &File,
+        access: FILE_ACCESS_RIGHTS,
+        lifetime: NTCREATEFILE_CREATE_OPTIONS,
+    ) -> io::Result<Self> {
         let id = unsafe { CoCreateGuid() }?;
         let mut name: Vec<_> = format!(".otter-archive-{id:?}.tmp")
             .encode_utf16()
@@ -109,7 +126,10 @@ impl Staged {
                 FILE_ATTRIBUTE_NORMAL,
                 FILE_SHARE_MODE(0),
                 FILE_CREATE,
-                FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                FILE_NON_DIRECTORY_FILE
+                    | FILE_OPEN_REPARSE_POINT
+                    | FILE_SYNCHRONOUS_IO_NONALERT
+                    | lifetime,
                 None,
                 0,
             )
@@ -134,13 +154,13 @@ impl Staged {
             stem,
             Some("png"),
             cancel,
-            |name| self.rename(name),
+            |name| self.publish_name(name, false),
         )?;
         self.published = true;
         Ok(())
     }
 
-    fn rename(&self, name: &Path) -> io::Result<()> {
+    fn publish_name(&self, name: &Path, link: bool) -> io::Result<()> {
         if name.file_name() != Some(name.as_os_str()) || name.as_os_str().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -149,6 +169,17 @@ impl Staged {
         }
         let wide: Vec<_> = name.as_os_str().encode_wide().collect();
         let offset = offset_of!(FILE_RENAME_INFORMATION, FileName);
+        const {
+            assert!(
+                offset_of!(FILE_LINK_INFORMATION, FileName)
+                    == offset_of!(FILE_RENAME_INFORMATION, FileName)
+            );
+            assert!(
+                offset_of!(FILE_LINK_INFORMATION, FileNameLength)
+                    == offset_of!(FILE_RENAME_INFORMATION, FileNameLength)
+            );
+            assert!(size_of::<FILE_LINK_INFORMATION>() == size_of::<FILE_RENAME_INFORMATION>());
+        }
         let size = (offset + 2 * wide.len()).max(size_of::<FILE_RENAME_INFORMATION>());
         let mut buf = vec![0usize; size.div_ceil(size_of::<usize>())];
         let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
@@ -163,11 +194,18 @@ impl Staged {
                 &mut IO_STATUS_BLOCK::default(),
                 info.cast(),
                 size as u32,
-                FileRenameInformation,
+                if link {
+                    FileLinkInformation
+                } else {
+                    FileRenameInformation
+                },
             ))
         }
     }
 }
+#[cfg(test)]
+#[path = "record_publish_exit_tests.rs"]
+mod recording_exit;
 impl Drop for Staged {
     fn drop(&mut self) {
         if !self.published {
