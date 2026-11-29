@@ -24,6 +24,7 @@ const USER: WINDOW_LONG_PTR_INDEX =
 const IDLE: u32 = 15_000;
 const MAX_MS: u64 = 60_000;
 struct Board {
+    handoff: handoff::Origin,
     bounds: RECT,
     clock: Instant,
     trail: RefCell<Trail>,
@@ -39,6 +40,7 @@ struct Board {
 impl Board {
     fn new(bounds: RECT) -> Self {
         Self {
+            handoff: Default::default(),
             bounds,
             clock: Instant::now(),
             trail: Default::default(),
@@ -112,6 +114,10 @@ impl Board {
 }
 #[path = "whiteboard_ink.rs"]
 mod ink;
+// No capture command is wired until platform display identity is verified.
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "whiteboard_handoff.rs"]
+mod handoff;
 #[path = "whiteboard_laser.rs"]
 mod laser;
 #[path = "whiteboard_toolbar.rs"]

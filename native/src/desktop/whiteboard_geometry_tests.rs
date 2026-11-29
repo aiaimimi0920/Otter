@@ -136,11 +136,13 @@ unsafe fn run(h: HWND, case: u32) -> Option<Receipt> {
 pub(in crate::desktop::whiteboard_overlay) unsafe fn confirmed_tile(
     target: Target,
     requested: RECT,
-) -> Option<RECT> {
+    current: &dyn Fn() -> Option<Target>,
+    case: u32,
+) -> Option<Receipt> {
     let h = owner();
     CURRENT.set(target);
     CLOCK.set(100);
-    CASE.set(0);
+    CASE.set(case);
     DRAG.set((
         (requested.right - 1 - target.bounds.left).try_into().ok()?,
         (requested.bottom - 1 - target.bounds.top).try_into().ok()?,
@@ -150,12 +152,12 @@ pub(in crate::desktop::whiteboard_overlay) unsafe fn confirmed_tile(
     let receipt = select(
         h.0,
         target,
-        &|| Some(CURRENT.get()),
+        &|| current().filter(|t| *t == CURRENT.get()),
         &|| CLOCK.get(),
         Some(drive),
-    )?;
+    );
     assert!(!IsWindow(Some(OPEN.get())).as_bool());
-    receipt.consume(Some(CURRENT.get()), CLOCK.get())
+    receipt
 }
 #[test]
 fn geometry_dialog_returns_only_a_fresh_single_use_confirmed_physical_region() {

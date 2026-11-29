@@ -10,8 +10,8 @@ use crate::{
 };
 use toolbar::Action;
 
-const SHAPES: usize = 48;
-const POINTS: usize = 256;
+pub(super) const SHAPES: usize = 48;
+pub(super) const POINTS: usize = 256;
 #[derive(Default)]
 pub(super) struct Ink {
     pub(super) editor: Editor,

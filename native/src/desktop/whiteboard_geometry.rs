@@ -3,25 +3,7 @@
 use super::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Target {
-    pub display: u64,
-    pub bounds: RECT,
-    pub dpi: u32,
-    pub generation: u64,
-}
-pub(super) struct Receipt {
-    target: Target,
-    region: RECT,
-    issued: u64,
-    expires: u64,
-}
-impl Receipt {
-    pub(super) fn consume(self, current: Option<Target>, now: u64) -> Option<RECT> {
-        (current == Some(self.target) && (self.issued..self.expires).contains(&now))
-            .then_some(self.region)
-    }
-}
+use super::handoff::{Receipt, Target};
 struct Selector<'a> {
     target: Target,
     current: &'a dyn Fn() -> Option<Target>,
@@ -162,15 +144,7 @@ unsafe extern "system" fn dialog(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isi
                 region.top += r.top;
                 region.bottom += r.top;
                 let issued = (s.now)();
-                s.finish(
-                    h,
-                    Some(Receipt {
-                        target: s.target,
-                        region,
-                        issued,
-                        expires: s.until.min(issued.saturating_add(2000)),
-                    }),
-                );
+                s.finish(h, Receipt::issue(s.target, region, issued, s.until));
             }
         }
         _ => return 0,
@@ -219,7 +193,7 @@ unsafe fn select(
         return None;
     }
     let receipt = s.receipt.take()?;
-    (current() == Some(t) && now() < receipt.expires).then_some(receipt)
+    receipt.fresh(current(), now()).then_some(receipt)
 }
 #[path = "whiteboard_geometry_tests.rs"]
 pub(super) mod tests;

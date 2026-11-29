@@ -14,21 +14,6 @@ struct Sheet {
     vectors: Editor,
 }
 impl Sheet {
-    fn freeze(board: &Board, dpi: u32) -> Option<Self> {
-        let ink = board.ink.borrow();
-        if board.closed.get()
-            || board.pass.get().is_some()
-            || dpi == 0
-            || ink.editor.draft().is_some()
-        {
-            return None;
-        }
-        Some(Self {
-            screen: board.bounds,
-            dpi,
-            vectors: ink.editor.export_overlay_snapshot(),
-        })
-    }
     fn flatten(
         mut self,
         confirmed: Option<RECT>,
@@ -81,7 +66,11 @@ fn tile(w: u32, h: u32) -> Image {
 #[test]
 fn cancelled_stale_or_outside_sheet_never_requests_a_tile() {
     let bounds = rect(-144, 32, 128, 96);
-    let b = Board::new(bounds);
+    let sheet = || Sheet {
+        screen: bounds,
+        dpi: 120,
+        vectors: Editor::default(),
+    };
     let valid = rect(-120, 44, 30, 24);
     for (selection, current) in [
         (None, (bounds, 120)),
@@ -91,13 +80,11 @@ fn cancelled_stale_or_outside_sheet_never_requests_a_tile() {
         (Some(rect(-30, 44, 30, 24)), (bounds, 120)),
         (Some(rect(-120, 44, 0, 8)), (bounds, 120)),
     ] {
-        assert!(Sheet::freeze(&b, 120)
-            .unwrap()
+        assert!(sheet()
             .flatten(selection, current, |_| panic!("unauthorized tile request"))
             .is_none());
     }
-    assert!(Sheet::freeze(&b, 120)
-        .unwrap()
+    assert!(sheet()
         .flatten(Some(valid), (bounds, 120), |_| tile(128, 96))
         .is_none());
 }
@@ -106,7 +93,7 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
     with_private_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let baseline = Lease::used_for_test();
-        for (generation, dpi) in [96, 120, 144].into_iter().enumerate() {
+        for dpi in [96, 120, 144] {
             let px = |dip: i32| dip * dpi as i32 / 96;
             let bounds = rect(-320, -100, px(128), px(96));
             let board = Board::new(bounds);
@@ -119,31 +106,45 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
             ink.select(toolbar::Action::Rect);
             ink.input(WM_LBUTTONDOWN, p(8, 16)).unwrap();
             drop(ink);
-            assert!(Sheet::freeze(&board, dpi).is_none(), "unfinished gesture");
+            let target = board.handoff_target(17, dpi).unwrap();
+            assert!(handoff::transfer(
+                &board,
+                target,
+                || Some(target),
+                || 100,
+                || panic!("draft retired"),
+                |_| panic!("draft selected")
+            )
+            .is_none());
             board
                 .ink
                 .borrow_mut()
                 .input(WM_LBUTTONUP, p(40, 36))
                 .unwrap();
-            let sheet = Sheet::freeze(&board, dpi).unwrap();
-            let target = geometry::Target {
-                display: 17,
-                bounds: board.bounds,
-                dpi,
-                generation: generation as u64 + 1,
-            };
-            board.end(h);
-            completed(h, &board, baseline);
             let selection = rect(bounds.left + px(24), bounds.top + px(8), px(40), px(40));
+            let (confirmed, vectors) = handoff::transfer(
+                &board,
+                target,
+                || Some(target),
+                || 100,
+                || {
+                    board.end(h);
+                    completed(h, &board, baseline);
+                    !IsWindow(Some(h)).as_bool()
+                },
+                |valid| geometry::tests::confirmed_tile(target, selection, valid, 0),
+            )
+            .unwrap();
+            let sheet = Sheet {
+                screen: bounds,
+                dpi,
+                vectors,
+            };
             let frame = sheet
-                .flatten(
-                    geometry::tests::confirmed_tile(target, selection),
-                    (bounds, dpi),
-                    |r| {
-                        assert_eq!(r, selection);
-                        tile(px(40) as u32, px(40) as u32)
-                    },
-                )
+                .flatten(Some(confirmed), (bounds, dpi), |r| {
+                    assert_eq!(r, selection);
+                    tile(px(40) as u32, px(40) as u32)
+                })
                 .unwrap();
             assert_eq!((frame.width, frame.height), (px(40) as u32, px(40) as u32));
             let pin = DocumentWindow::create(
@@ -168,4 +169,43 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
             drop(pin);
         }
     })
+}
+
+#[test]
+fn cancelled_private_second_modal_cannot_reuse_the_retired_sheet() {
+    with_private_desktop(|| unsafe {
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let baseline = Lease::used_for_test();
+        let b = board();
+        let h = open(&b);
+        let target = b.handoff_target(21, 120).unwrap();
+        {
+            let mut ink = b.ink.borrow_mut();
+            ink.select(toolbar::Action::Arrow);
+            ink.input(WM_LBUTTONDOWN, Point { x: 3., y: 3. }).unwrap();
+            ink.input(WM_LBUTTONUP, Point { x: 12., y: 19. }).unwrap();
+        }
+        let result = handoff::transfer(
+            &b,
+            target,
+            || Some(target),
+            || 100,
+            || {
+                b.end(h);
+                completed(h, &b, baseline);
+                !IsWindow(Some(h)).as_bool()
+            },
+            |valid| geometry::tests::confirmed_tile(target, rect(20, 20, 12, 10), valid, 1),
+        );
+        assert!(result.is_none());
+        assert!(handoff::transfer(
+            &b,
+            target,
+            || Some(target),
+            || 101,
+            || panic!("second teardown"),
+            |_| panic!("second selection")
+        )
+        .is_none());
+    });
 }
