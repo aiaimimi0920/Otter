@@ -1,6 +1,13 @@
 ## Menus, toolbars, and property panels.
 record-title = 区域录屏
-whiteboard-laser = 屏幕激光笔 · 拖动画线，E 清除，Esc 退出
+whiteboard-laser = 屏幕画板 · 按住 Shift 短暂穿透，Esc 退出
+board-tool-laser = 激光笔 (1)
+board-tool-pen = 画笔 (B)
+board-tool-arrow = 箭头 (L)
+board-tool-rect = 矩形 (R)
+board-tool-spot = 聚光灯 (O)
+board-tool-clear = 清除 (E)
+board-tool-exit = 退出 (Esc)
 record-hints = 本地操作提示
 record-hint-started = ◎ 已开始录制
 record-hint-resumed = ◎ 已继续录制

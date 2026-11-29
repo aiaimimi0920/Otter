@@ -1,5 +1,5 @@
 //! Explicit modal laser session. The only geometry source is the owner's
-//! monitor; the surface contains transparent black and our own trail only.
+//! monitor; only local vectors, the trail and toolbar enter the surface.
 use super::{composition::Composition, State};
 use crate::laser_trail::Trail;
 use std::{
@@ -27,6 +27,9 @@ struct Board {
     bounds: RECT,
     clock: Instant,
     trail: RefCell<Trail>,
+    ink: RefCell<ink::Ink>,
+    bar: RefCell<Option<toolbar::Bar>>,
+    pass: Cell<Option<(super::pin_click_through::Styles, u64)>>,
     surface: RefCell<Option<Composition>>,
     period: Cell<u32>,
     idle_until: Cell<Option<u64>>,
@@ -39,6 +42,9 @@ impl Board {
             bounds,
             clock: Instant::now(),
             trail: Default::default(),
+            ink: Default::default(),
+            bar: Default::default(),
+            pass: Default::default(),
             surface: Default::default(),
             period: Cell::new(0),
             idle_until: Cell::new(None),
@@ -65,6 +71,9 @@ impl Board {
             let _ = KillTimer(Some(h), TIMER);
         }
         self.trail.borrow_mut().clear();
+        self.ink.replace(Default::default());
+        self.bar.take();
+        self.pass.take(); // styles belong to this HWND, which is being destroyed
         self.surface.borrow_mut().take();
     }
     unsafe fn end(&self, h: HWND) {
@@ -96,12 +105,17 @@ impl Board {
                 height: height as u32,
             },
         )?));
+        self.bar.replace(Some(toolbar::Bar::new()?));
         self.paint(0)?;
         self.idle(h, self.now())
     }
 }
+#[path = "whiteboard_ink.rs"]
+mod ink;
 #[path = "whiteboard_laser.rs"]
 mod laser;
+#[path = "whiteboard_toolbar.rs"]
+mod toolbar;
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, USER, lp.0);

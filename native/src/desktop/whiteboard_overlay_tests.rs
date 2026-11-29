@@ -6,6 +6,8 @@ use crate::desktop::{
     workspace_window_fixture::with_private_input_desktop as with_private_desktop,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, SetFocus};
+#[path = "whiteboard_tools_tests.rs"]
+mod tools;
 fn board() -> Board {
     Board::new(RECT {
         left: 10,

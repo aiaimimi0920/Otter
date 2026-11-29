@@ -22,11 +22,9 @@ impl Board {
         let c = surface.as_ref().ok_or_else(|| Error::from(E_ABORT))?;
         c.draw(|t| {
             t.Clear(Some(&D2D1_COLOR_F::default()));
-            let trail = self.trail.borrow();
-            if trail.points().next().is_none() {
-                return Ok(());
-            }
             let brush = t.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
+            self.ink.borrow_mut().draw(t, &brush)?;
+            let trail = self.trail.borrow();
             for (width, r, g, b, factor) in [(9., 1., 0.08, 0.02, 0.30), (3., 1., 0.84, 0.42, 1.)] {
                 let mut last = None;
                 for p in trail.points() {
@@ -53,6 +51,15 @@ impl Board {
                     );
                     last = Some(pt);
                 }
+            }
+            if let Some(bar) = self.bar.borrow().as_ref() {
+                bar.draw(
+                    t,
+                    &brush,
+                    self.bounds.right - self.bounds.left,
+                    self.bounds.bottom - self.bounds.top,
+                    self.ink.borrow().action,
+                );
             }
             Ok(())
         })?;
@@ -81,34 +88,45 @@ impl Board {
             WM_POWERBROADCAST if wp.0 == PBT_APMSUSPEND as usize => self.end(h),
             WM_COMMAND if wp.0 == IDCANCEL.0 as usize => self.end(h),
             WM_KEYDOWN if GetFocus() == h && wp.0 == 27 => self.end(h),
-            WM_KEYDOWN if GetFocus() == h && wp.0 == usize::from(b'E') => {
-                self.trail.borrow_mut().clear();
-                self.paint(now)?;
-                self.idle(h, now)?;
-            }
-            WM_LBUTTONUP => self.trail.borrow_mut().lift(),
-            WM_LBUTTONDOWN | WM_MOUSEMOVE if GetFocus() == h => {
-                let (x, y) = (lp.0 as i16, (lp.0 >> 16) as i16);
-                let r = self.bounds;
-                let mut t = self.trail.borrow_mut();
-                if x < 0
-                    || y < 0
-                    || i32::from(x) >= r.right - r.left
-                    || i32::from(y) >= r.bottom - r.top
-                    || (msg == WM_MOUSEMOVE && wp.0 & 1 == 0)
+            _ if self.pass.get().is_some() => {
+                let (saved, deadline) = self.pass.get().unwrap();
+                if now >= deadline {
+                    self.end(h);
+                } else if msg == WM_KEYUP && wp.0 == 0x10 && GetFocus() == h {
+                    saved.restore(h, &|| self.owns(h))?;
+                    if self.owns(h) {
+                        self.pass.take();
+                        self.refresh(h)?;
+                    }
+                } else if msg == WM_NCHITTEST {
+                    SetWindowLongPtrW(
+                        h,
+                        WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32),
+                        HTTRANSPARENT as isize,
+                    );
+                } else if !matches!(msg, WM_MOUSEFIRST..=WM_MOUSELAST | WM_KEYFIRST..=WM_KEYLAST | WM_TIMER)
                 {
-                    t.lift();
-                    return Ok(1);
+                    return Ok(0);
                 }
-                if msg == WM_LBUTTONDOWN {
-                    t.begin(x, y, now)
+            }
+            WM_KEYDOWN if GetFocus() == h => {
+                if wp.0 == 0x10 && lp.0 & (1 << 30) == 0 {
+                    let styles =
+                        crate::desktop::pin_click_through::Styles::snapshot(h, &|| self.owns(h))?;
+                    self.trail.borrow_mut().clear();
+                    self.ink.borrow_mut().editor.cancel();
+                    self.paint(now)?;
+                    self.pass.set(Some((styles, MAX_MS.min(now + 2000))));
+                    self.arm(h, 2000.min((MAX_MS - now) as u32))?;
+                    crate::desktop::pin_click_through::Styles::enable(h, &|| self.owns(h))?;
+                } else if let Some(a) = toolbar::Bar::key(wp.0) {
+                    self.select(h, a)?;
                 } else {
-                    t.motion(x, y, now)
+                    return Ok(0);
                 }
-                if t.points().next().is_some() {
-                    self.idle_until.set(None);
-                    self.arm(h, 16)?;
-                }
+            }
+            WM_LBUTTONUP | WM_LBUTTONDOWN | WM_MOUSEMOVE if GetFocus() == h => {
+                self.pointer(h, msg, wp, lp, now)?
             }
             WM_TIMER if wp.0 == TIMER => {
                 if let Some(deadline) = self.idle_until.get() {
@@ -127,5 +145,8 @@ impl Board {
             _ => return Ok(0),
         }
         Ok(1)
+    }
+    unsafe fn owns(&self, h: HWND) -> bool {
+        !self.closed.get() && GetWindowLongPtrW(h, USER) == self as *const _ as isize
     }
 }
