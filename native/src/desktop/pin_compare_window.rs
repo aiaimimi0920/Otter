@@ -152,11 +152,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     v.diff = true;
                     v.blink = None;
                 }
-                0xbb | 0x6b | 0xbd | 0x6d => {
+                0x41 if l.0 & (1 << 30) != 0 => return LRESULT(0),
+                0x41 | 0xbb | 0x6b | 0xbd | 0x6d => {
                     if SetTimer(Some(h), 1, 32, None) == 0 {
                         v.failed = true;
                     } else {
-                        v.adjust(if matches!(w.0, 0xbb | 0x6b) { 1 } else { -1 });
+                        if w.0 == 0x41 {
+                            v.toggle_alignment();
+                        } else {
+                            v.adjust(if matches!(w.0, 0xbb | 0x6b) { 1 } else { -1 });
+                        }
                         if v.heat.is_some() || v.failed {
                             let _ = KillTimer(Some(h), 1);
                         }

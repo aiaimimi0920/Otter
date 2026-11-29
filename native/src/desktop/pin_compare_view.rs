@@ -12,6 +12,15 @@ enum Event {
     Frames(Arc<[Flat; 2]>),
     Heat(u8, Heat),
 }
+// One atomic request identifies both settings, including stale queued results.
+const CENTER: u8 = 64;
+fn alignment(request: u8) -> Alignment {
+    if request & CENTER == 0 {
+        Alignment::TopLeft
+    } else {
+        Alignment::Center
+    }
+}
 pub(super) struct View {
     pub frames: Option<Arc<[Flat; 2]>>,
     pub heat: Option<(u8, Heat)>,
@@ -25,16 +34,16 @@ pub(super) struct View {
     pub failed: bool,
     events: mpsc::Receiver<Result<Event>>,
     wake: mpsc::SyncSender<()>,
-    threshold: Arc<AtomicU8>,
+    request: Arc<AtomicU8>,
     stop: Arc<AtomicBool>,
 }
 impl View {
     pub(super) fn new(sources: [stitch::Source; 2]) -> Result<Self> {
         let (tx, events) = mpsc::sync_channel(2);
         let (wake, wait) = mpsc::sync_channel(1);
-        let threshold = Arc::new(AtomicU8::new(0));
+        let request = Arc::new(AtomicU8::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let (level, cancel) = (threshold.clone(), stop.clone());
+        let (level, cancel) = (request.clone(), stop.clone());
         std::thread::Builder::new()
             .name("otter-display-compare".into())
             .spawn(move || {
@@ -57,8 +66,8 @@ impl View {
                         match image_diff::compare(
                             frame(0)?,
                             frame(1)?,
-                            Alignment::TopLeft,
-                            t,
+                            alignment(t),
+                            t & !CENTER,
                             || cancel.load(Ordering::Acquire) || level.load(Ordering::Acquire) != t,
                         ) {
                             Ok(h) => {
@@ -93,7 +102,7 @@ impl View {
             failed: false,
             events,
             wake,
-            threshold,
+            request,
             stop,
         })
     }
@@ -102,7 +111,9 @@ impl View {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Ok(Event::Frames(f)) => self.frames = Some(f),
-                Ok(Event::Heat(t, h)) if t == self.level() => self.heat = Some((t, h)),
+                Ok(Event::Heat(t, h)) if t == self.request.load(Ordering::Acquire) => {
+                    self.heat = Some((t & !CENTER, h))
+                }
                 Ok(_) => continue,
                 Err(_) => self.failed = true,
             }
@@ -111,29 +122,40 @@ impl View {
         changed
     }
     pub fn level(&self) -> u8 {
-        self.threshold.load(Ordering::Acquire)
+        self.request.load(Ordering::Acquire) & !CENTER
     }
     pub fn adjust(&mut self, delta: i32) {
         let t = (self.level() as i32 + delta).clamp(0, 32) as u8;
-        if self.threshold.swap(t, Ordering::AcqRel) != t {
+        self.update((self.request.load(Ordering::Acquire) & CENTER) | t);
+        self.blink = None;
+        self.diff = true;
+    }
+    fn update(&mut self, t: u8) {
+        if self.request.swap(t, Ordering::AcqRel) != t {
             self.heat = None;
             let _ = self.wake.try_send(());
         }
-        self.blink = None;
-        self.diff = true;
+    }
+    pub fn toggle_alignment(&mut self) {
+        self.update(self.request.load(Ordering::Acquire) ^ CENTER);
     }
     pub fn title(&self) -> String {
         let hint = crate::ui_text::text("compare-controls");
         if self.failed {
             return crate::ui_text::text("compare-unavailable").into();
         }
+        let mode = crate::ui_text::text(if self.request.load(Ordering::Acquire) & CENTER == 0 {
+            "compare-top-left"
+        } else {
+            "compare-center"
+        });
         if !self.diff {
-            return hint.into();
+            return format!("{mode} · {hint}");
         }
         let ratio = self.heat.as_ref().map_or("…".into(), |(_, h)| {
             format!("{:.2}%", 100. * h.changed as f64 / h.covered.max(1) as f64)
         });
-        format!("{hint} | Δ {}: {ratio}", self.level())
+        format!("{mode} | Δ {}: {ratio} · {hint}", self.level())
     }
     pub unsafe fn paint(&self, dc: HDC, r: RECT) {
         FillRect(dc, &r, HBRUSH(GetStockObject(BLACK_BRUSH).0));
@@ -143,7 +165,15 @@ impl View {
             * self.zoom;
         let ox = (r.right - (f[0].width.max(f[1].width) as f64 * fit) as i32) / 2 + self.pan[0];
         let oy = (r.bottom - (f[0].height.max(f[1].height) as f64 * fit) as i32) / 2 + self.pan[1];
+        let size = [f[0].width.max(f[1].width), f[0].height.max(f[1].height)];
         let draw = |w: u32, h: u32, p: &[u8]| {
+            let [x, y] = image_diff::offsets(
+                size,
+                [w, h],
+                alignment(self.request.load(Ordering::Acquire)),
+            )
+            .unwrap();
+            let edge = |n: u32| (n as f64 * fit).round() as i32;
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as _,
@@ -157,10 +187,10 @@ impl View {
             };
             StretchDIBits(
                 dc,
-                ox,
-                oy,
-                (w as f64 * fit).round() as _,
-                (h as f64 * fit).round() as _,
+                ox + edge(x),
+                oy + edge(y),
+                edge(x + w) - edge(x),
+                edge(y + h) - edge(y),
                 0,
                 0,
                 w as _,

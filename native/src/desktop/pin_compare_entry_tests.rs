@@ -5,6 +5,8 @@ use crate::desktop::{
     edit_properties::redaction_output_tests, workspace_window_fixture, Apartment,
 };
 use std::time::{Duration, Instant};
+#[path = "pin_compare_alignment_tests.rs"]
+mod alignment;
 unsafe fn click(app: &mut Application, id: &UnitId, cmd: usize, enabled: bool) {
     let doc = document(app, id).unwrap();
     SendMessageW(
