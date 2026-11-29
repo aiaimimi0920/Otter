@@ -27,6 +27,7 @@ pub(super) use long_capture_dialog::preview as thumbnail_display;
 #[path = "capture_route.rs"]
 mod route;
 use dynamic::Delivery;
+use otter_core::capture_commit_intent::Intent;
 #[path = "capture_info.rs"]
 pub(super) mod info;
 // Common capture entry points preserve current edits; replacement remains only in explicitly named menu commands.
@@ -115,15 +116,22 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
         let _hidden = (!route.quick_region).then(|| Hidden::for_state(hwnd, state));
         DwmFlush()?;
         if route.quick_region {
-            return dynamic::acquire_with(
-                || {
-                    let last = state.capture_history.borrow().last_region.clone();
-                    super::capture_region::select_realtime(
-                        super::capture_windows::snapshot()?,
-                        last,
-                    )
-                },
-                |screen| dynamic::prepare(hwnd, state, screen),
+            let last = state.capture_history.borrow().last_region.clone();
+            let Some((screen, intent)) = super::capture_region::select_with_intent(
+                super::capture_windows::snapshot()?,
+                last,
+                super::capture_region::docked(),
+            )?
+            else {
+                return Ok(None);
+            };
+            return Ok(
+                dynamic::prepare(hwnd, state, screen)?.map(|delivery| match delivery {
+                    Delivery::Prepared(p, o, m) if intent != Intent::Pin => {
+                        Delivery::Action(p, o, intent, m)
+                    }
+                    other => other,
+                }),
             );
         }
         if command == LONG_RECORDING {
@@ -286,8 +294,37 @@ unsafe fn run_delivery(
                 super::open_job::start_image(hwnd, state, image, origin)
             }
         }
-        Delivery::Prepared(prepared, origin, meta) => {
-            super::open_job::start_capture_destination(hwnd, state, new_pin, || {
+        Delivery::Action(
+            prepared,
+            origin,
+            intent @ (Intent::CopyOnly | Intent::ExportDialog),
+            _,
+        ) => {
+            let frame = prepared.into_preview();
+            let image = Image {
+                width: frame.width,
+                height: frame.height,
+                pixels: frame.pixels,
+            };
+            if intent == Intent::CopyOnly {
+                let rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: image.width as i32,
+                    bottom: image.height as i32,
+                };
+                super::clipboard::copy_region(hwnd, &image, rect, origin)
+            } else {
+                super::export_job::capture_dialog(hwnd, state, image)
+            }
+        }
+        Delivery::Prepared(..) | Delivery::Action(..) => {
+            let (prepared, origin, meta, edit) = match delivery {
+                Delivery::Prepared(p, o, m) => (p, o, m, false),
+                Delivery::Action(p, o, _, m) => (p, o, m, true),
+                _ => unreachable!(),
+            };
+            super::open_job::start_capture_destination(hwnd, state, new_pin || edit, || {
                 let captured = super::smoke_timing::run("capture-commit", || {
                     prepared.commit(&std::sync::atomic::AtomicBool::new(false), || {
                         IsWindow(Some(hwnd)).as_bool()
@@ -303,7 +340,18 @@ unsafe fn run_delivery(
                 Ok(super::open_job::Input::Ordinary(
                     captured, origin, last, meta,
                 ))
-            })
+            })?;
+            if edit {
+                if let Some(pin) = state
+                    .new_pin
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(|pins| pins.first_mut())
+                {
+                    pin.edit_on_open = true;
+                }
+            }
+            Ok(())
         }
     }
 }

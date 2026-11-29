@@ -9,6 +9,7 @@ pub mod blur_image;
 pub mod brush_dynamics;
 pub mod brush_reduction;
 pub mod byte_budget;
+pub mod capture_commit_intent;
 pub mod capture_drag_gesture;
 pub mod capture_last_region;
 pub mod capture_loupe_layout;

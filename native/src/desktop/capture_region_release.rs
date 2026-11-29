@@ -1,11 +1,16 @@
 //! Ordinary capture selects rectangles using only a nearly transparent input layer and click-through decoration layer; no desktop freezing or pixel reads.
 use super::*;
+use otter_core::capture_commit_intent::Intent;
+#[path = "capture_action_bar.rs"]
+pub(in crate::desktop) mod bar;
 #[path = "capture_region_release_paint.rs"]
 mod paint;
 
 const NON_RUDE: windows::core::PCWSTR = w!("NonRudeHWND");
 
 struct Selection {
+    intent: Cell<Intent>,
+    dock: bool,
     last: Option<crate::capture_last_region::Last>,
     adjusting: Cell<bool>,
     hud: crate::desktop::capture_loupe_window::Selector,
@@ -46,10 +51,11 @@ impl Drop for Class {
     }
 }
 
-pub(super) fn select(
+pub(in crate::desktop) fn select(
     windows: Vec<RECT>,
     last: Option<crate::capture_last_region::Last>,
-) -> Result<Option<RECT>> {
+    dock: bool,
+) -> Result<Option<(RECT, Intent)>> {
     let screen = unsafe {
         let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
         let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -62,7 +68,7 @@ pub(super) fn select(
             bottom: bottom.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop height overflow"))?,
         }
     };
-    select_region(screen, windows, last, true, |_| {})
+    select_intent(screen, windows, last, true, dock, |_| {})
 }
 #[cfg(test)]
 fn select_with(
@@ -73,6 +79,7 @@ fn select_with(
 ) -> Result<Option<RECT>> {
     select_region(screen, windows, None, visible, ready)
 }
+#[cfg(test)]
 fn select_region(
     screen: RECT,
     windows: Vec<RECT>,
@@ -80,6 +87,16 @@ fn select_region(
     visible: bool,
     ready: impl FnOnce(HWND),
 ) -> Result<Option<RECT>> {
+    select_intent(screen, windows, last, visible, false, ready).map(|s| s.map(|(r, _)| r))
+}
+fn select_intent(
+    screen: RECT,
+    windows: Vec<RECT>,
+    last: Option<crate::capture_last_region::Last>,
+    visible: bool,
+    dock: bool,
+    ready: impl FnOnce(HWND),
+) -> Result<Option<(RECT, Intent)>> {
     let width = screen
         .right
         .checked_sub(screen.left)
@@ -95,6 +112,8 @@ fn select_region(
     };
     let _paint = super::super::buffered_paint::Session::new()?;
     let state = Selection {
+        intent: Cell::new(Intent::Pin),
+        dock,
         last,
         adjusting: Cell::new(false),
         hud: Default::default(),
@@ -228,6 +247,7 @@ fn select_region(
         .rect
         .map(|rect| super::super::capture_crop::screen_rectangle(origin, rect))
         .transpose()
+        .map(|r| r.map(|r| (r, state.intent.get())))
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -278,6 +298,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     ) {
         return LRESULT(0);
     }
+    if message == WM_LBUTTONDOWN && bar::click(hwnd, state, point) {
+        return LRESULT(0);
+    }
     let mut model = state.model.get();
     if model.modifier(message, wp, state.pointer.get()) {
         state.model.set(model);
@@ -325,7 +348,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             let after = state.preview();
             state.hud.schedule(hwnd);
             if before != after {
-                state.redraw_change(before, after);
+                if state.dock {
+                    state.redraw();
+                } else {
+                    state.redraw_change(before, after);
+                }
             }
         }
         WM_LBUTTONUP if GetCapture() == hwnd => {
@@ -337,8 +364,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             state.model.set(model);
             if model.rect.is_some() && !state.adjusting.get() {
-                state.accepted.set(true);
-                state.done.set(true);
+                if state.dock {
+                    state.adjusting.set(true);
+                } else {
+                    state.intent.set(Intent::release(
+                        wp.0 & 8 != 0,
+                        GetKeyState(VK_MENU.0 as i32) < 0,
+                        wp.0 & 4 != 0,
+                    ));
+                    state.accepted.set(true);
+                    state.done.set(true);
+                }
             }
             let _ = ReleaseCapture();
             state.redraw();

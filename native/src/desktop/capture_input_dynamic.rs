@@ -1,6 +1,12 @@
 //! Final capture after release selection; ordinary selections do not pre-capture pixels, preserving original dynamic range and delivery transactions.
 use super::*;
 pub(super) enum Delivery {
+    Action(
+        Box<crate::capture_job::PreparedCapture>,
+        POINT,
+        otter_core::capture_commit_intent::Intent,
+        Option<crate::desktop::capture_window_meta::Meta>,
+    ),
     Delayed(Image, POINT),
     Recording(super::long_capture_dialog::Output),
     Image(Image, Option<POINT>),

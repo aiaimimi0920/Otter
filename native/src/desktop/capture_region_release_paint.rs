@@ -40,5 +40,6 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
         state.adjusting.get(),
         true,
     )?;
+    super::bar::draw(hwnd, state, frame.dc)?;
     frame.commit()
 }

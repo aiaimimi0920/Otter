@@ -34,6 +34,10 @@ pub struct Captured {
     pub diagnostic: Option<String>,
 }
 impl PreparedCapture {
+    /// Direct outputs consume the color-managed preview without publishing a cached HDR original.
+    pub(crate) fn into_preview(self) -> SdrFrame {
+        self.preview
+    }
     pub(crate) fn prepare(
         outcome: Outcome,
         profile: &Path,

@@ -9,8 +9,10 @@ pub(super) fn select_realtime(
     windows: Vec<RECT>,
     last: Option<crate::capture_last_region::Last>,
 ) -> Result<Option<RECT>> {
-    release::select(windows, last)
+    release::select(windows, last, false).map(|s| s.map(|(r, _)| r))
 }
+pub(super) use release::bar::{docked, toggle_dock};
+pub(super) use release::select as select_with_intent;
 use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{

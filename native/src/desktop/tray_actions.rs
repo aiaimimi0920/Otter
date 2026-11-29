@@ -35,6 +35,17 @@ pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()
         append_action(menu, state, command, label)?;
     }
     super::delay::append(menu, state)?;
+    AppendMenuW(
+        menu,
+        MF_STRING
+            | if crate::desktop::capture_region::docked() {
+                MF_CHECKED
+            } else {
+                MF_UNCHECKED
+            },
+        DOCK,
+        &windows::core::HSTRING::from(crate::ui_text::text("capture-action-dock")),
+    )?;
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
     append_pass(menu, state)?;
     let sub = Menu(CreatePopupMenu()?);
@@ -87,6 +98,7 @@ unsafe fn append_pass(menu: HMENU, state: &State) -> Result<()> {
     )
 }
 const RESTORE_SHAKE: usize = 0x21c1;
+const DOCK: usize = 0x21cf;
 pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
     let slots = state
         .shortcut_display
@@ -125,6 +137,10 @@ pub(in crate::desktop) fn execute_with(
     true
 }
 pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> bool {
+    if command == DOCK {
+        crate::desktop::capture_region::toggle_dock();
+        return true;
+    }
     if command == crate::desktop::pin_click_through::RESTORE {
         state.click.signals.toggle_all.set(true);
         return true;

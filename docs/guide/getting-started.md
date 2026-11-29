@@ -9,6 +9,9 @@ When selecting a region, use the arrows to position the cursor before dragging
 to move the whole rectangle. After capture, the export dialog remembers the
 last successfully exported beautify style; Cancel leaves it unchanged.
 
+Release to pin, Ctrl-release to copy, Alt-release to pin and edit, or
+Ctrl+Shift-release to export. The tray can switch to adjustment before capture.
+
 - This guide uses English control names. Right-click the tray icon and choose **Language / 语言 → English / 简体中文** to change Otter's display language; no capability package is required.
 - Windows 10 or 11 x64. Download the portable ZIP from GitHub Releases, verify its SHA-256, extract it completely and run `otter-native.exe`. Keep `otter_live_hover_hook.dll` in the same directory. The portable EXE is not Authenticode signed; `-internal.zip` files are development builds, not public releases.
 - Capture, pins and annotations work without Loom. OCR, translation and Art require current Loom, installed capabilities and authorization.

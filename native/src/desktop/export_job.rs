@@ -171,6 +171,43 @@ fn default_export_directory() -> PathBuf {
     std::env::temp_dir()
 }
 
+/// The region owner already holds its modal guard. Never install a temporary pin
+/// or borrow the host's editable document to export an independent capture.
+pub(super) unsafe fn capture_dialog(
+    hwnd: HWND,
+    state: &State,
+    image: super::image::Image,
+) -> windows::core::Result<()> {
+    use windows::{core::Error, Win32::Foundation::E_FAIL};
+    if state.export.borrow().is_some() {
+        return Err(Error::new(
+            E_FAIL,
+            crate::ui_text::text("export-start-busy"),
+        ));
+    }
+    let preference =
+        options_panel::preference::Preference::current().map_err(|e| Error::new(E_FAIL, e))?;
+    let source = export::codec::Source {
+        image,
+        editor: Default::default(),
+        opacity: 1.0,
+        style: Default::default(),
+    };
+    if let Some(choice) = options_panel::choose(
+        hwnd,
+        source,
+        "Otter_capture".into(),
+        default_export_directory(),
+        false,
+        &preference,
+    )? {
+        if IsWindow(Some(hwnd)).as_bool() {
+            spawn(hwnd, state, move || choice.commit(preference));
+        }
+    }
+    Ok(())
+}
+
 unsafe fn spawn(
     hwnd: HWND,
     state: &State,

@@ -26,6 +26,7 @@ a hardware acceptance record.
 * **Solid redaction:** Under Mosaic, enable **Solid redaction** to overwrite covered pixels, including fractional edges. Unlike an opaque-looking vector shape, the public clipboard publishes only flat pixels. Otter can paste an editable copy while the clipboard still belongs to that copy operation.
 * **Beautified export:** Choose **Beautify…** on the pin's edit strip (`Ctrl+E`), or open the export dialog (`Ctrl+S`) and expand **Beautify…**. Click the background or aspect button to cycle choices; Custom provides two color pickers. Padding, radius, shadow and optional title-bar decorations change the outer canvas only. The thumbnail shows transparent areas on a checkerboard; the checkerboard is not exported. Export uses the current preview's encoded bytes. Disable beautification for the original tight bounds.
   After a successful export the next dialog restores your style. Cancelling or failing to write the image leaves the previous style unchanged.
+* **Region release:** Release normally to pin, hold Ctrl to copy without a pin, Alt to pin and edit, or Ctrl+Shift to open export. Enable **Adjust region before capture** in the tray to resize first and choose an action on the selector.
 * **Static editing:** Rectangular Blur/Mosaic use the same effects as their brush
   counterparts. Text boxes have wrapping and padding; serial arrows keep the number's
   circle separate from its tip. Plain Unicode text pasted as a *new pin* becomes

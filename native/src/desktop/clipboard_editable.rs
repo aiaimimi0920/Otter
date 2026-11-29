@@ -129,6 +129,7 @@ impl Content {
             cancelled,
         )?;
         Ok(PreparedDocument {
+            edit_on_open: false,
             ordinary_region: None,
             ordinary_capture: false,
             record_history: false,
