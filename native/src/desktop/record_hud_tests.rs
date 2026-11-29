@@ -145,8 +145,17 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
                 || bounds.left >= hud.rect.right
         );
         let press = |id| SendMessageW(h, WM_COMMAND, Some(WPARAM(id)), Some(LPARAM(0)));
+        use otter_runtime::record_session::audio::Source;
+        assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Silent);
+        for next in [Source::Loopback, Source::Microphone, Source::Silent] {
+            press(14);
+            assert_eq!(*hud.flags.audio.lock().unwrap(), next);
+            assert!(hud.job.borrow().is_none());
+        }
         press(11);
         press(12);
+        press(14);
+        assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Silent);
         assert_eq!(observed.load(Ordering::Acquire), 60);
         press(12);
         assert!(hud.flags.pause.load(Ordering::Acquire));

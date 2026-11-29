@@ -27,6 +27,24 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
         return Ok(());
     }
     match id {
+        14 if s.job.borrow().is_none() => {
+            use otter_runtime::record_session::audio::Source;
+            let next = {
+                let mut value = s
+                    .flags
+                    .audio
+                    .lock()
+                    .map_err(|_| fail("audio control unavailable"))?;
+                let (next, key) = match *value {
+                    Source::Silent => (Source::Loopback, "record-audio-system"),
+                    Source::Loopback => (Source::Microphone, "record-audio-mic"),
+                    Source::Microphone => (Source::Silent, "record-audio-off"),
+                };
+                *value = next;
+                key
+            };
+            SetDlgItemTextW(h, 14, &HSTRING::from(ui_text::text(next)))?;
+        }
         2 => {
             s.closing.set(true);
             if let Some(job) = s.job.borrow().as_ref() {
@@ -45,6 +63,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             status(h, s)?;
         }
         12 if s.job.borrow().is_none() => {
+            let _ = EnableWindow(GetDlgItem(Some(h), 14)?, false);
             let _ = EnableWindow(GetDlgItem(Some(h), 11)?, false);
             let _ = EnableWindow(GetDlgItem(Some(h), 13)?, true);
             SetDlgItemTextW(h, 12, &HSTRING::from(ui_text::text("record-pause")))?;
@@ -54,6 +73,8 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
         }
         12 => {
             let prev = s.flags.pause.fetch_xor(true, Ordering::AcqRel);
+            s.flags
+                .edge(if prev { Edge::Resume } else { Edge::Pause })?;
             SetDlgItemTextW(
                 h,
                 12,
@@ -65,6 +86,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             )?;
         }
         13 if s.job.borrow().is_some() => {
+            s.flags.edge(Edge::Stop)?;
             s.flags.finish.store(true, Ordering::Release);
             let _ = EnableWindow(GetDlgItem(Some(h), 12)?, false);
         }

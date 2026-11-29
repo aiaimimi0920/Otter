@@ -43,7 +43,7 @@ impl Stage {
     pub(super) fn seal(mut self, fps: u32) -> io::Result<Recording> {
         self.flush()?;
         self.seek(SeekFrom::Start(0))?;
-        Ok(Recording(self, fps))
+        Ok(Recording(self, fps, None))
     }
 }
 impl Write for Stage {
@@ -78,8 +78,18 @@ impl Seek for Stage {
 }
 /// Read-only preview/export capability. No filename, writable handle or
 /// reopen-by-path is exposed, and dropping it discards the staging artifact.
-pub struct Recording(Stage, u32);
+pub struct Recording(Stage, u32, Option<super::audio::Track>);
 impl Recording {
+    pub fn with_audio(mut self, track: Option<super::audio::Track>) -> Self {
+        self.2 = track;
+        self
+    }
+    pub fn has_audio(&self) -> bool {
+        self.2.is_some()
+    }
+    pub fn take_audio(&mut self) -> Option<super::audio::Track> {
+        self.2.take()
+    }
     pub fn fps(&self) -> u32 {
         self.1
     }

@@ -6,7 +6,7 @@ pub(super) fn template() -> Vec<u32> {
     let text = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
     dw(&mut v, WS_POPUP.0 | WS_BORDER.0 | DS_SETFONT as u32);
     dw(&mut v, WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
-    v.extend([5, 0, 0, 232, 48, 0, 0]);
+    v.extend([6, 0, 0, 232, 71, 0, 0]);
     text(&mut v, ui_text::text("record-title"));
     v.push(9);
     text(&mut v, "Segoe UI");
@@ -16,6 +16,7 @@ pub(super) fn template() -> Vec<u32> {
         (12, 0x80, 61, 23, 55, ui_text::text("record-start")),
         (13, 0x80, 118, 23, 54, ui_text::text("record-stop")),
         (2, 0x80, 174, 23, 54, ui_text::text("common-cancel")),
+        (14, 0x80, 4, 46, 224, ui_text::text("record-audio-off")),
     ] {
         if v.len() % 2 != 0 {
             v.push(0)

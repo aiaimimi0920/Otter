@@ -35,6 +35,8 @@ fn worker_skips_before_readback_excludes_pause_and_preserves_delayed_slots() {
         let mut s = Session::start(&dir.0, [1, 1], fps, 1000, 4096, 5000, &stop).unwrap();
         s = s.tick(5000, || color(1)).unwrap();
         s = s.tick(5001, || panic!("throttled producer")).unwrap();
+        s = s.tick_if(5090, || Ok(None)).unwrap(); // pause arrived during readback
+        assert_eq!(s.admitted_frames(), 1);
         s = s.pause(5100, true).unwrap();
         s = s.tick(5300, || panic!("paused producer")).unwrap();
         s = s.pause(5400, false).unwrap();

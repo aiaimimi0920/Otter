@@ -12,6 +12,8 @@ use windows::{
         Media::MediaFoundation::*,
     },
 };
+#[path = "record_mp4_audio.rs"]
+mod audio;
 #[path = "record_mp4_disk.rs"]
 mod disk;
 #[cfg(test)]
@@ -20,6 +22,7 @@ mod tests;
 pub struct Mp4 {
     writer: IMFSinkWriter,
     track: u32,
+    audio: Option<audio::Stream>,
     size: [u32; 2],
     padded: [u32; 2],
     fps: i64,
@@ -99,6 +102,26 @@ impl Mp4 {
         fps: u32,
         stop: &AtomicBool,
     ) -> Result<Self> {
+        Self::configured(destination, size, fps, stop, false)
+    }
+    pub fn audio_on_disk(
+        file: &std::fs::File,
+        limit: u64,
+        size: [u32; 2],
+        fps: u32,
+        stop: &AtomicBool,
+    ) -> Result<Self> {
+        running(stop)?;
+        let _runtime = Runtime::start()?;
+        Self::configured(&disk::stream(file, limit)?, size, fps, stop, true)
+    }
+    fn configured(
+        destination: &IMFByteStream,
+        size: [u32; 2],
+        fps: u32,
+        stop: &AtomicBool,
+        with_audio: bool,
+    ) -> Result<Self> {
         running(stop)?;
         let padded = even_extent(size).ok_or_else(invalid)?;
         if !matches!(fps, 15 | 30 | 60)
@@ -136,10 +159,14 @@ impl Mp4 {
             writer
                 .SetInputMediaType(track, &media(padded, fps, false)?, None)
                 .map_err(stage("negotiate NV12 input"))?;
+            let audio = with_audio
+                .then(|| audio::Stream::new(&writer))
+                .transpose()?;
             writer.BeginWriting().map_err(stage("begin MP4"))?;
             Ok(Self {
                 writer,
                 track,
+                audio,
                 size,
                 padded,
                 fps: fps.into(),
@@ -151,7 +178,10 @@ impl Mp4 {
     }
     /// One frame per accepted presentation tick. Paused/dropped wall time is
     /// not inferred here. Derive both endpoints to avoid rounded-duration drift.
-    pub fn frame(mut self, bgra: &[u8], stop: &AtomicBool) -> Result<Self> {
+    pub fn frame(self, bgra: &[u8], stop: &AtomicBool) -> Result<Self> {
+        self.frame_until(bgra, stop, i64::MAX)
+    }
+    pub fn frame_until(mut self, bgra: &[u8], stop: &AtomicBool, end_hns: i64) -> Result<Self> {
         running(stop)?;
         if self.frames >= self.fps * 3600
             || bgra.len() != (self.size[0] * self.size[1] * 4) as usize
@@ -183,7 +213,10 @@ impl Mp4 {
             &pad
         };
         let time = self.frames * 10_000_000 / self.fps;
-        let next = (self.frames + 1) * 10_000_000 / self.fps;
+        let next = ((self.frames + 1) * 10_000_000 / self.fps).min(end_hns);
+        if next <= time {
+            return Err(invalid());
+        }
         let sample = pixels::input(input, self.padded, time, stop)?;
         unsafe {
             sample.SetSampleDuration(next - time)?;
@@ -193,9 +226,15 @@ impl Mp4 {
         self.frames += 1;
         Ok(self)
     }
+    pub fn pcm(&mut self, data: &[u8], stop: &AtomicBool) -> Result<()> {
+        self.audio
+            .as_mut()
+            .ok_or_else(invalid)?
+            .write(&self.writer, data, stop)
+    }
     pub fn finish(self, stop: &AtomicBool) -> Result<()> {
         running(stop)?;
-        if self.frames == 0 {
+        if self.frames == 0 || self.audio.as_ref().is_some_and(|a| a.samples == 0) {
             return Err(invalid());
         }
         unsafe {

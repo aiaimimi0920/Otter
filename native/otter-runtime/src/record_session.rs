@@ -6,6 +6,8 @@ use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
+#[path = "record_audio_session.rs"]
+pub mod audio;
 #[path = "record_stage.rs"]
 mod stage;
 pub use stage::Recording;
@@ -84,16 +86,27 @@ impl<'a> Session<'a> {
     /// invoke it for skipped/paused ticks. A failed transition discards the
     /// stage rather than offering a partial or reversible artifact.
     pub fn tick(
-        mut self,
+        self,
         now_ms: u64,
         produce: impl FnOnce() -> io::Result<Pixels>,
+    ) -> io::Result<Self> {
+        self.tick_if(now_ms, || produce().map(Some))
+    }
+    /// A control edge during readback invalidates this candidate, not the
+    /// previously admitted frame or its elapsed time.
+    pub fn tick_if(
+        mut self,
+        now_ms: u64,
+        produce: impl FnOnce() -> io::Result<Option<Pixels>>,
     ) -> io::Result<Self> {
         self.advance(now_ms)?;
         let slot = self.elapsed * u64::from(self.fps) / 1000;
         if self.paused || self.at_limit() || self.last_slot == Some(slot) {
             return Ok(self);
         }
-        let pixels = produce()?;
+        let Some(pixels) = produce()? else {
+            return Ok(self);
+        };
         if pixels.len() != usize::from(self.size[0]) * usize::from(self.size[1]) * 4
             || !pixels.chunks_exact(4).all(|p| p[3] == 255)
         {
@@ -119,6 +132,13 @@ impl<'a> Session<'a> {
     }
     pub fn admitted_frames(&self) -> u32 {
         self.admitted
+    }
+    /// A stop in the final frame's first millisecond still displays it for
+    /// one millisecond. Audio uses the same exclusive presentation endpoint.
+    pub fn presentation_end(&self) -> u64 {
+        self.pending
+            .as_ref()
+            .map_or(self.elapsed, |(t, _)| self.elapsed.max(t + 1))
     }
     pub fn finish(mut self, now_ms: u64) -> io::Result<Recording> {
         self.advance(now_ms)?;

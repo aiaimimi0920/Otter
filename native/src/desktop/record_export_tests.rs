@@ -9,6 +9,8 @@ use std::{
 };
 use windows::Win32::{Graphics::Imaging::*, Media::MediaFoundation::*, System::Com::*};
 struct Dir(PathBuf, Vec<fs::File>);
+#[path = "record_audio_export_tests.rs"]
+mod audio;
 impl Dir {
     fn new() -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -39,8 +41,13 @@ fn movie(d: &Dir, stop: &AtomicBool) -> Recording {
         .unwrap()
 }
 unsafe fn click(id: u16, d: &Dir, span: Option<[&str; 2]>) -> Option<Choice> {
+    click_with(id, d, span, false)
+}
+unsafe fn click_with(id: u16, d: &Dir, span: Option<[&str; 2]>, sound: bool) -> Option<Choice> {
     let stop = AtomicBool::new(false);
-    let (source, p) = preview::prepare(movie(d, &stop), &stop).unwrap();
+    let recording = movie(d, &stop)
+        .with_audio(sound.then(otter_runtime::record_session::audio::fixture::tones));
+    let (source, p) = preview::prepare(recording, &stop).unwrap();
     drop(source);
     assert_eq!(&p.at(0).pixels[..4], &[1, 12, 33, 255]);
     assert_eq!(&p.at(100).pixels[..4], &[22, 77, 88, 255]);

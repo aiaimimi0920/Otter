@@ -29,74 +29,45 @@ mod preview;
 pub(super) const COMMAND: usize = 0x230b;
 #[derive(Default)]
 struct Controls {
+    edges: std::sync::Mutex<Vec<(u64, Edge)>>,
+    audio: std::sync::Mutex<otter_runtime::record_session::audio::Source>,
     pause: AtomicBool,
     finish: AtomicBool,
     elapsed: AtomicU64,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Pause,
+    Resume,
+    Stop,
+}
+impl Controls {
+    fn edge(&self, edge: Edge) -> Result<()> {
+        use otter_runtime::record_session::audio;
+        if *self
+            .audio
+            .lock()
+            .map_err(|_| fail("audio control unavailable"))?
+            != audio::Source::Silent
+        {
+            let mut q = self
+                .edges
+                .lock()
+                .map_err(|_| fail("record control unavailable"))?;
+            if q.len() >= 32 {
+                return Err(fail("record control queue full"));
+            }
+            q.push((audio::now().map_err(fail)?, edge));
+        }
+        Ok(())
+    }
+}
 use otter_runtime::{
     capture_wgc::recording as window_capture, live_window_target::Target as WindowTarget,
 };
-fn worker(
-    rect: RECT,
-    window: Option<WindowTarget>,
-    fps: u32,
-    flags: Arc<Controls>,
-) -> io::Result<CaptureJob<Recording>> {
-    CaptureJob::spawn(move |cancel| {
-        let (w, h) =
-            otter_runtime::capture_target::dimensions(rect).map_err(|e| format!("{e:?}"))?;
-        let size = [
-            w.try_into().map_err(|_| "width")?,
-            h.try_into().map_err(|_| "height")?,
-        ];
-        let frame: Box<dyn Fn() -> io::Result<crate::pixels::Pixels>> = match window {
-            Some(target) => {
-                let source = window_capture::Window::open(target).map_err(|e| e.to_string())?;
-                Box::new(move || source.frame(size, cancel))
-            }
-            None => {
-                let region = Target::resolve(rect).map_err(|e| format!("{e:?}"))?;
-                Box::new(move || {
-                    let p = region
-                        .capture_sdr(cancel)
-                        .map_err(|e| io::Error::other(format!("{e:?}")))?;
-                    if (p.width, p.height) != (w, h) {
-                        return Err(io::Error::other("recording target changed"));
-                    }
-                    Ok(p.pixels)
-                })
-            }
-        };
-        let start = Instant::now();
-        let clock = || start.elapsed().as_millis() as u64;
-        let mut s = Session::start(
-            &std::env::temp_dir(),
-            size,
-            fps,
-            60_000,
-            256 << 20,
-            0,
-            cancel,
-        )
-        .map_err(|e| e.to_string())?;
-        loop {
-            let now = clock();
-            s = s
-                .pause(now, flags.pause.load(Ordering::Acquire))
-                .map_err(|e| e.to_string())?;
-            if flags.finish.load(Ordering::Acquire) || s.at_limit() {
-                return s.finish(now).map_err(|e| e.to_string());
-            }
-            s = s.tick(now, &frame).map_err(|e| e.to_string())?;
-            flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
-            // Bound idle wakeups. Capture time counts toward the next slot.
-            let interval = Duration::from_micros(1_000_000 / u64::from(fps));
-            std::thread::park_timeout(
-                interval.saturating_sub(Duration::from_millis(clock() - now)),
-            );
-        }
-    })
-}
+#[path = "record_worker.rs"]
+mod recording_worker;
+use recording_worker::worker;
 fn fail(e: impl ToString) -> Error {
     Error::new(E_FAIL, e.to_string())
 }

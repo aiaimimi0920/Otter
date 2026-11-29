@@ -5,6 +5,7 @@ use crate::{desktop::image::Image, pixels};
 use std::io::{BufReader, Seek};
 
 pub(super) struct Preview {
+    pub audio: bool,
     pub duration: u32,
     pub bytes: u64,
     frames: Vec<(u32, Image)>,
@@ -98,9 +99,11 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
     drop(decoder);
     check(stop)?;
     movie.rewind()?;
+    let audio = movie.has_audio();
     Ok((
         movie,
         Preview {
+            audio,
             duration,
             bytes,
             frames,

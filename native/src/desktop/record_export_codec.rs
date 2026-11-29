@@ -61,6 +61,8 @@ impl Sink<'_> {
         to: u32,
         fps: u32,
         stop: &AtomicBool,
+        audio: Option<&[u8]>,
+        end_ms: u32,
     ) -> io::Result<Self> {
         // Count time-grid points in a half-open span, relative to the trim
         // origin. A held frame preserves its elapsed time without accumulating
@@ -73,8 +75,22 @@ impl Sink<'_> {
                 Self::Gif(if n == 0 { g } else { g.frame(p, n as u16)? })
             }
             Self::Mp4(mut m) => {
-                for _ in 0..ticks(fps) {
-                    m = m.frame(&p, stop).map_err(io::Error::other)?;
+                let mut sent = 0;
+                for tick in (from * fps).div_ceil(1000)..(to * fps).div_ceil(1000) {
+                    m = m
+                        .frame_until(&p, stop, i64::from(end_ms) * 10_000)
+                        .map_err(io::Error::other)?;
+                    if let Some(data) = audio {
+                        // Interleave a held canvas and its samples without
+                        // accumulating a long queue on either encoder input.
+                        let next =
+                            (((tick + 1) * 48000 / fps - from * 48) as usize * 2).min(data.len());
+                        m.pcm(&data[sent..next], stop).map_err(io::Error::other)?;
+                        sent = next;
+                    }
+                }
+                if let Some(data) = audio {
+                    m.pcm(&data[sent..], stop).map_err(io::Error::other)?;
                 }
                 Self::Mp4(m)
             }
@@ -101,6 +117,10 @@ pub(in crate::desktop) fn encode(
 ) -> io::Result<()> {
     check(stop)?;
     source.rewind()?;
+    let audio = source.take_audio();
+    if audio.is_some() && choice.format != Format::Mp4 {
+        return Err(io::Error::other("audio grant requires MP4"));
+    }
     if out.metadata()?.len() != 0
         || out.stream_position()? != 0
         || source.encoded_len() > LIMIT as u64
@@ -149,7 +169,12 @@ pub(in crate::desktop) fn encode(
         Format::Webp => Sink::Webp(Webp::start(out, size, LIMIT as u64, stop)?),
         Format::Gif => Sink::Gif(Gif::start(out, size, LIMIT, stop)?),
         Format::Mp4 => {
-            Sink::Mp4(Mp4::on_disk(out, LIMIT as u64, [w, h], fps, stop).map_err(io::Error::other)?)
+            let open = if audio.is_some() {
+                Mp4::audio_on_disk
+            } else {
+                Mp4::on_disk
+            };
+            Sink::Mp4(open(out, LIMIT as u64, [w, h], fps, stop).map_err(io::Error::other)?)
         }
     };
     let mut time = 0u32;
@@ -180,6 +205,8 @@ pub(in crate::desktop) fn encode(
                 b - start,
                 fps,
                 stop,
+                audio.as_ref().map(|t| t.slice(a, b)).transpose()?,
+                end - start,
             )?;
         }
         time = next;

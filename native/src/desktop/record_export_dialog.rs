@@ -150,6 +150,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         WM_INITDIALOG => {
             match protect(h) {
                 Ok(()) => {
+                    if s.preview.audio {
+                        for id in [20, 21] {
+                            if let Ok(button) = GetDlgItem(Some(h), id) {
+                                let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                                    button, false,
+                                );
+                            }
+                        }
+                    }
                     s.ready.set(true);
                     let _ = SetDlgItemTextW(h, 34, &HSTRING::from(s.preview.duration.to_string()));
                     update(h, s);
@@ -164,6 +173,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         WM_COMMAND if s.ready.get() => {
             let id = wp.0 as u16;
             if let Some((_, format, _)) = FORMATS.iter().find(|f| f.0 == id) {
+                if s.preview.audio && *format != Format::Mp4 {
+                    return 1;
+                }
                 let Some(span) = range(h, s) else { return 1 };
                 let mut choice = Choice::full(*format);
                 if span != [0, s.preview.duration] {
