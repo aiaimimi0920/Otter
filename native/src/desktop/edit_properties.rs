@@ -16,6 +16,16 @@ mod fields;
 mod font_picker;
 #[path = "edit_property_menus.rs"]
 mod menus;
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-capture",
+        feature = "test-canvas"
+    )
+))]
+#[path = "redaction_output_tests.rs"]
+pub(super) mod redaction_output_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "edit_property_tests.rs"]
 mod tests;
@@ -46,6 +56,8 @@ pub(super) const BOX_PAD: u16 = 24;
 pub(super) const SPOT_DENSITY: u16 = 25;
 pub(super) const LENS_ZOOM: u16 = 26;
 pub(super) const SHAPE: u16 = 27;
+pub(super) const SOLID_MASK: u16 = 28;
+pub(super) const SOLID_COLOR: u16 = 29;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,

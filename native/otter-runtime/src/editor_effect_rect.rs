@@ -2,6 +2,22 @@
 //! document transforms. They never fall back to a polyline mask.
 use super::*;
 impl Editor {
+    /// Replace only the preview geometry; mouse release still owns the single undo entry.
+    pub fn snap_effect_rect(&mut self, a: Point, b: Point) -> Result<bool, EditError> {
+        validate(a)?;
+        validate(b)?;
+        if a.x >= b.x || a.y >= b.y {
+            return Err(EditError::InvalidPoint);
+        }
+        if !self.draft.as_ref().is_some_and(|s| s.effect_rect) {
+            self.mark_effect_rect()?;
+        }
+        let s = self.draft.as_mut().ok_or(EditError::InvalidPoint)?;
+        let next = [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }];
+        let changed = s.points != next;
+        s.points.copy_from_slice(&next);
+        Ok(changed)
+    }
     pub fn mark_effect_rect(&mut self) -> Result<(), EditError> {
         if self.retained_points + 4 > MAX_TOTAL_POINTS {
             self.cancel();

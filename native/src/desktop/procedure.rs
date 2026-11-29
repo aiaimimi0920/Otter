@@ -225,7 +225,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let started = {
                 let mut canvas = state.canvas.borrow_mut();
                 let time = canvas.message_clock.start(message_time);
-                super::edit_mode::pointer_down(&mut canvas, logical_point(hwnd, lp), time)
+                super::edit_mode::pointer_down(state, &mut canvas, logical_point(hwnd, lp), time)
             };
             if started {
                 SetCapture(hwnd);

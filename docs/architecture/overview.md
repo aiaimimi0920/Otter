@@ -33,8 +33,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   its exclusive temporary file handle. It does not change workspace or settings autosave.
   A magnifier samples only the lower layers of the same draw transaction; the
   compatible bitmap and its lease are held through the output frame's `EndDraw`.
-  The core solid-mask rasterizer works on a caller-owned pixel buffer. It
-  replaces partially covered edge pixels rather than blending the original color.
+  The core solid-mask rasterizer emits device-pixel spans. WIC export and desktop
+  drawing both replace partially covered edge pixels before the magnifier samples.
+  Editable copies are sequence-bound in-process; public bitmap formats use the composite.
   Spotlight holes share one union mask, not one darkening operation per hole.
   Fixed-width text boxes shape glyphs in document units before zoom is applied.
   The draft view uses this annotation layout for drawing and hit testing; the

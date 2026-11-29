@@ -189,6 +189,8 @@ fn element(
         Tool::Text => "text",
         Tool::Serial if stroke.serial_arrow_tip.is_some() => "serial-arrow",
         Tool::Serial => "serial",
+        Tool::Mosaic if stroke.solid_mask.is_some() && stroke.effect_rect => "solid-rect",
+        Tool::Mosaic if stroke.solid_mask.is_some() => "solid",
         Tool::Mosaic if stroke.effect_rect => "mosaic-rect",
         Tool::Blur if stroke.effect_rect => "blur-rect",
         Tool::Mosaic => "mosaic",
@@ -209,6 +211,7 @@ fn element(
         "fontSize",
         "fontFamily",
         "strength",
+        "solidRgb",
         "brushWidth",
         "serialArrowTip",
         "sourceOffset",
@@ -384,18 +387,22 @@ fn element(
             )?;
             object.insert("brushWidth".into(), finite(stroke.width)?);
             object.insert("rotation".into(), finite(stroke.rotation)?);
-            let strength = if stroke.tool == Tool::Blur {
-                stroke.blur.as_ref().ok_or(Error::Shape)?.strength()
+            if let Some(Color(r, g, b)) = stroke.solid_mask {
+                object.insert("solidRgb".into(), json!([r, g, b]));
             } else {
-                // Mainline reads round strength to an integer; reject rather than silently change fractional native-transformed values.
-                if !stroke.effect_rect
-                    && (stroke.mosaic_cell < 2.0 || stroke.mosaic_cell.fract() != 0.0)
-                {
-                    return Err(Error::Unsupported);
-                }
-                stroke.mosaic_cell
-            };
-            object.insert("strength".into(), finite(strength)?);
+                let strength = if stroke.tool == Tool::Blur {
+                    stroke.blur.as_ref().ok_or(Error::Shape)?.strength()
+                } else {
+                    // Mainline reads round strength to an integer; reject rather than silently change fractional native-transformed values.
+                    if !stroke.effect_rect
+                        && (stroke.mosaic_cell < 2.0 || stroke.mosaic_cell.fract() != 0.0)
+                    {
+                        return Err(Error::Unsupported);
+                    }
+                    stroke.mosaic_cell
+                };
+                object.insert("strength".into(), finite(strength)?);
+            }
         } else {
             object.insert(
                 "showArrowHead".into(),

@@ -16,6 +16,18 @@ const SAMPLE: &str = "\tfn 你好() {\r\n\r\n    let value = \"🦦\";\r\n}";
 #[test]
 #[ignore = "requires permission to create a private window station; run explicitly on the isolated desktop acceptance host"]
 fn external_editor_clipboard_creates_a_new_editable_text_pin() {
+    private_station(["writer", "reader"]);
+}
+
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-capture",
+    feature = "test-canvas"
+))]
+#[path = "redaction_station_tests.rs"]
+mod redaction;
+
+fn private_station(roles: [&str; 2]) {
     struct Station(HWINSTA);
     impl Drop for Station {
         fn drop(&mut self) {
@@ -32,7 +44,7 @@ fn external_editor_clipboard_creates_a_new_editable_text_pin() {
         )
         .unwrap()
     });
-    for role in ["writer", "reader"] {
+    for role in roles {
         let out = crate::test_process::run(
             Command::new(std::env::current_exe().unwrap())
                 .args(["private_text_station_child", "--ignored", "--nocapture"])
@@ -60,7 +72,10 @@ fn private_text_station_child() {
     let role = std::env::var(ROLE).unwrap();
     let suffix = name.strip_prefix(PREFIX).unwrap();
     assert!(suffix.len() == 36 && suffix.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'));
-    assert!(matches!(role.as_str(), "writer" | "reader"));
+    assert!(matches!(
+        role.as_str(),
+        "writer" | "reader" | "solidwriter" | "solidreader"
+    ));
     assert!(std::env::args().any(|arg| arg == "private_text_station_child"));
     unsafe {
         let station =
@@ -133,8 +148,21 @@ fn private_text_station_child() {
                 before,
                 "native EDIT did not copy"
             );
-        } else {
+        } else if role == "reader" {
             read_pin();
+        } else {
+            #[cfg(any(
+                not(feature = "scoped-tests"),
+                feature = "test-capture",
+                feature = "test-canvas"
+            ))]
+            redaction::child(&role, suffix);
+            #[cfg(not(any(
+                not(feature = "scoped-tests"),
+                feature = "test-capture",
+                feature = "test-canvas"
+            )))]
+            panic!("redaction acceptance not compiled");
         }
     }
     println!("private-text-clipboard: {role} complete");

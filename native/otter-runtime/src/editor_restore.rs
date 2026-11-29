@@ -190,6 +190,7 @@ impl Editor {
             text: None,
             mosaic_cell: self.style.mosaic_cell(),
             effect_rect: false,
+            solid_mask: self.style.solid_mask().filter(|_| tool == Tool::Mosaic),
             serial_arrow_tip: None,
             lens: (tool == Tool::Magnifier).then(Lens::default),
             blur: None,

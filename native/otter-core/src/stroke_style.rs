@@ -42,6 +42,7 @@ pub struct StrokeStyle {
     sides: u8,
     arrow: bool,
     mosaic_cell: f32,
+    solid_mask: Option<Color>,
 }
 
 impl Default for StrokeStyle {
@@ -57,11 +58,19 @@ impl Default for StrokeStyle {
             sides: 6,
             arrow: false,
             mosaic_cell: 12.0,
+            solid_mask: None,
         }
     }
 }
 
 impl StrokeStyle {
+    pub fn solid_mask(self) -> Option<Color> {
+        self.solid_mask
+    }
+    pub fn with_solid_mask(mut self, color: Option<Color>) -> Self {
+        self.solid_mask = color;
+        self
+    }
     pub fn mosaic_cell(self) -> f32 {
         self.mosaic_cell
     }

@@ -86,6 +86,7 @@ impl Editor {
             blur: None,
             mosaic_cell: style.mosaic_cell(),
             effect_rect: false,
+            solid_mask: None,
             serial_arrow_tip: None,
             lens: None,
         };

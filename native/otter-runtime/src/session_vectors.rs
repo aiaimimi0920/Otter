@@ -187,6 +187,7 @@ pub fn restore_with_resources(
             "polyline" => (Tool::Polyline, false),
             "bezier" => (Tool::Bezier, false),
             "mosaic" | "mosaic-rect" => (Tool::Mosaic, false),
+            "solid" | "solid-rect" => (Tool::Mosaic, false),
             "blur" | "blur-rect" => (Tool::Blur, false),
             "brush" => (
                 match element["style"].get("brushTip").and_then(Value::as_str) {
@@ -243,7 +244,7 @@ pub fn restore_with_resources(
             }
             points.iter().map(point).collect::<Result<Vec<_>, _>>()?
         };
-        let rectangular = matches!(kind, "mosaic-rect" | "blur-rect");
+        let rectangular = matches!(kind, "mosaic-rect" | "blur-rect" | "solid-rect");
         if rectangular && !crate::editor::effect_rect::valid(&points) {
             return Err(Error::Geometry);
         }
@@ -253,6 +254,12 @@ pub fn restore_with_resources(
             element["showArrowHead"].as_bool().unwrap_or(false),
         )?;
         if matches!(tool, Tool::Mosaic | Tool::Blur) {
+            if matches!(kind, "solid" | "solid-rect") {
+                let [r, g, b]: [u8; 3] = serde_json::from_value(element["solidRgb"].clone())
+                    .map_err(|_| Error::Style)?;
+                restored_style =
+                    restored_style.with_solid_mask(Some(crate::stroke_style::Color(r, g, b)));
+            }
             let width = element
                 .get("brushWidth")
                 .map(number)
@@ -265,12 +272,14 @@ pub fn restore_with_resources(
                 .transpose()?
                 .filter(|value| *value != 0.0)
                 .unwrap_or(12.0);
-            let strength = if rectangular {
+            let strength = if matches!(kind, "solid" | "solid-rect") {
+                12.0
+            } else if rectangular {
                 number(&element["strength"])?
             } else {
                 strength.round().max(2.0)
             };
-            restored_style = if rectangular {
+            restored_style = if rectangular || kind == "solid" {
                 restored_style.with_width_value(number(&element["brushWidth"])?)
             } else {
                 restored_style.with_width(width)

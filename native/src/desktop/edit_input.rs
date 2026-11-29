@@ -290,6 +290,9 @@ impl Canvas {
             return false;
         };
         let raw_point = image_point;
+        if let Some(snap) = self.redaction_snap.as_mut() {
+            return snap.update(&mut self.editor, image_point);
+        }
         if let Some(draft) = self.editor.draft() {
             if matches!(draft.tool, Tool::Line | Tool::Arrow) {
                 image_point = crate::linear_constraint::configured_endpoint(
@@ -406,6 +409,7 @@ impl Canvas {
         }
         self.drag = None;
         self.draft_pointer = None;
+        self.redaction_snap = None;
         let committed = self
             .editor
             .commit_smoothed(self.tool_profiles.smoothing(self.tool) as f32);
@@ -416,6 +420,7 @@ impl Canvas {
     }
 
     pub fn cancel_gesture(&mut self) -> bool {
+        self.redaction_snap = None;
         let marquee = self.marquee.take().is_some();
         let cropped = self.crop_drag.take().is_some();
         let pending_scale = self.scale_pending.take().is_some();

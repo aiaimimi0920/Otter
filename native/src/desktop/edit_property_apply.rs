@@ -90,6 +90,21 @@ pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result
     let style = v.style;
     let tool = v.tool;
     let next = match id {
+        SOLID_MASK if tool == Tool::Mosaic => {
+            Some(style.with_solid_mask(if style.solid_mask().is_some() {
+                None
+            } else {
+                Some(Color(0, 0, 0))
+            }))
+        }
+        SOLID_COLOR if tool == Tool::Mosaic => {
+            let color = match style.solid_mask().ok_or_else(invalid)? {
+                Color(0, 0, 0) => Color(255, 255, 255),
+                Color(255, 255, 255) => Color(64, 64, 64),
+                _ => Color(0, 0, 0),
+            };
+            Some(style.with_solid_mask(Some(color)))
+        }
         LENS_ZOOM if tool == Tool::Magnifier => {
             let percent = number(raw, 150, 800)? as u16;
             c.tool_profiles.lens.percent = percent;

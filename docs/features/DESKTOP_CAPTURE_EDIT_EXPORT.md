@@ -23,6 +23,7 @@ a hardware acceptance record.
   the copy or close the new pin. Ordinary exit waits for admitted archive writes;
   an already saved workspace does not allow system logoff while an output is
   pending. Archiving is not a copy of editable workspace history.
+* **Solid redaction:** Under Mosaic, enable **Solid redaction** to overwrite covered pixels, including fractional edges. Unlike an opaque-looking vector shape, the public clipboard publishes only flat pixels. Otter can paste an editable copy while the clipboard still belongs to that copy operation.
 * **Static editing:** Rectangular Blur/Mosaic use the same effects as their brush
   counterparts. Text boxes have wrapping and padding; serial arrows keep the number's
   circle separate from its tip. Plain Unicode text pasted as a *new pin* becomes

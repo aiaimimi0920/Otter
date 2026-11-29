@@ -1,5 +1,7 @@
 //! Selection toggle and silent hit testing; only current annotation handles/modifiers initiate transforms, without separate transform-mode state.
 use super::{canvas::Canvas, State};
+#[path = "redaction_ocr_snap.rs"]
+pub(super) mod redaction_snap;
 use crate::{editor::Tool, viewport::Point};
 use windows::{
     core::Result,
@@ -32,14 +34,15 @@ pub(super) unsafe fn toolbar_mode(hwnd: HWND, state: &State, editing: bool) -> R
         .select_tool(if editing { Tool::Select } else { Tool::Pan });
     super::menu_transition::finish(hwnd, state)
 }
-pub(super) unsafe fn pointer_down(c: &mut Canvas, point: Point, time: f64) -> bool {
+pub(super) unsafe fn pointer_down(state: &State, c: &mut Canvas, point: Point, time: f64) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
-    c.pointer_down_modified_at(
-        point,
-        time,
-        GetKeyState(VK_CONTROL.0 as i32) < 0,
-        GetKeyState(VK_MENU.0 as i32) < 0,
-    )
+    let alt = GetKeyState(VK_MENU.0 as i32) < 0;
+    let started =
+        c.pointer_down_modified_at(point, time, GetKeyState(VK_CONTROL.0 as i32) < 0, alt);
+    if started && alt && matches!(c.tool, Tool::Blur | Tool::Mosaic) {
+        redaction_snap::begin(c, point, &state.extension_document.borrow().store);
+    }
+    started
 }
 
 /// Empty/silent hits pass through to system window dragging; handles on newly created annotations still belong to annotation input.

@@ -8,7 +8,7 @@ the capability catalog, and installed capabilities.
 | Feature | Controls |
 | --- | --- |
 | Region, Live and scrolling capture | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
-| Pin editing | `Ctrl+E` for crop, brush, text, shapes, blur and mosaic; `Ctrl+Z`/`Ctrl+Y` to undo/redo |
+| Pin editing | `Ctrl+E` for crop, brush, text, shapes, blur, mosaic and opaque redaction; `Ctrl+Z`/`Ctrl+Y` to undo/redo |
 | Parameters and nodes | With a pin focused, `Tab` opens parameters and `Shift+1` opens the Art menu. `F6` enters/leaves the endpoint strip; use `Tab`/arrow keys within it, `Ctrl+Enter` to connect valid endpoints, and `F2` to focus the corresponding public parameter. |
 | OCR and translation | With the required authorization, `Ctrl+4`/`Ctrl+5` execute commands and `Alt+4`/`Alt+5` toggle results. |
 | Save and export | `Ctrl+S` saves; in browse/pan mode, hold `Shift` and drag a pin out to export a PNG copy. |

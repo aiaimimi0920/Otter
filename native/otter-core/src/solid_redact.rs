@@ -18,24 +18,20 @@ pub enum Error {
     InvalidMask,
 }
 
-struct Surface<'a> {
-    bytes: &'a mut [u8],
+struct Surface<F> {
+    emit: F,
     width: u32,
     height: u32,
-    pixel: [u8; 4],
 }
 
-impl Surface<'_> {
+impl<F: FnMut(u32, u32, u32)> Surface<F> {
     fn span(&mut self, y: u32, left: f64, right: f64) {
         let x0 = (left.floor() as u32).min(self.width);
         let x1 = (right.ceil() as u32).min(self.width);
         if x0 >= x1 {
             return;
         }
-        let row = y as usize * self.width as usize * 4;
-        for p in self.bytes[row + x0 as usize * 4..row + x1 as usize * 4].chunks_exact_mut(4) {
-            p.copy_from_slice(&self.pixel);
-        }
+        (self.emit)(y, x0, x1);
     }
 
     fn polygon(&mut self, quad: [Vertex; 4]) {
@@ -84,12 +80,26 @@ pub fn overwrite(
     if checked_image_bytes(size.0, size.1) != Some(bytes.len()) {
         return Err(Error::InvalidSurface);
     }
+    let pixel = [rgb[2], rgb[1], rgb[0], 255];
+    spans(size, mask, |y, x0, x1| {
+        let row = y as usize * size.0 as usize * 4;
+        for p in bytes[row + x0 as usize * 4..row + x1 as usize * 4].chunks_exact_mut(4) {
+            p.copy_from_slice(&pixel);
+        }
+    })
+}
+
+/// Device-pixel spans shared by CPU and native opaque render targets.
+pub fn spans(
+    size: (u32, u32),
+    mask: Mask<'_>,
+    emit: impl FnMut(u32, u32, u32),
+) -> Result<(), Error> {
     let finite = |p: &Point| p.x.is_finite() && p.y.is_finite();
     let mut surface = Surface {
-        bytes,
+        emit,
         width: size.0,
         height: size.1,
-        pixel: [rgb[2], rgb[1], rgb[0], 255],
     };
     match mask {
         Mask::Quad(points) => {

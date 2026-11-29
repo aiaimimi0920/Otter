@@ -77,6 +77,7 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
         WIDTH => svg!("PropertyLineWidth"),
         RADIUS => svg!("PropertyRadius"),
         EFFECT_RECT | TEXT_BOX => svg!("PropertyConstrain"),
+        SOLID_MASK => svg!("RectTool"),
         SERIAL_RADIUS => svg!("PropertySerialRadius"),
         STEP => svg!("PropertyStep"),
         OPACITY => svg!("PropertyOpacity"),
@@ -179,6 +180,7 @@ fn action(id: u16, label: &'static str, value: &str, active: bool) -> Field {
             active,
             width: match id {
                 FONT => 110,
+                SOLID_COLOR => 84,
                 DASH => 46,
                 _ => 28,
             },
@@ -459,12 +461,11 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
             }
             f
         }
-        Tool::Mosaic | Tool::Blur => vec![
-            action(EFFECT_RECT, "edit-rect-mask", "", profiles.effect_rect),
-            number(WIDTH, "edit-brush-size", style.width(), 4, 200),
-            if tool == Tool::Mosaic {
-                number(CELL, "edit-mosaic-cell", style.mosaic_cell(), 2, 64)
-            } else {
+        Tool::Mosaic | Tool::Blur => {
+            let shape = action(EFFECT_RECT, "edit-rect-mask", "", profiles.effect_rect);
+            let brush = number(WIDTH, "edit-brush-size", style.width(), 4, 200);
+            let solid = style.solid_mask();
+            let parameter = if tool == Tool::Blur {
                 number(
                     STRENGTH,
                     "edit-blur-strength",
@@ -472,8 +473,18 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
                     2,
                     64,
                 )
-            },
-        ],
+            } else if let Some(Color(r, g, b)) = solid {
+                let hex = format!("#{r:02X}{g:02X}{b:02X}");
+                action(SOLID_COLOR, "edit-solid-color", &hex, false)
+            } else {
+                number(CELL, "edit-mosaic-cell", style.mosaic_cell(), 2, 64)
+            };
+            let mut fields = vec![shape, brush, parameter];
+            if tool == Tool::Mosaic {
+                fields.push(action(SOLID_MASK, "edit-solid-mask", "", solid.is_some()));
+            }
+            fields
+        }
         Tool::Eraser => vec![
             number(WIDTH, "edit-eraser-size", style.width(), 4, 96),
             action(

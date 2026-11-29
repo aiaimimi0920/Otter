@@ -263,6 +263,9 @@ unsafe fn draw_stroke(
     }
     // Obscuring tools do not inherit ordinary brush opacity/dashes, preventing shared styles from accidentally exposing the base image.
     if stroke.tool == Tool::Mosaic {
+        if let Some(color) = stroke.solid_mask {
+            return solid::draw(target, stroke, viewport, color);
+        }
         return super::annotation_mosaic::draw(target, stroke, viewport, &mut cache.mosaic);
     }
     if stroke.tool == Tool::Paintbrush {
@@ -288,6 +291,9 @@ unsafe fn draw_stroke(
     drop(layer);
     result
 }
+
+#[path = "annotation_solid.rs"]
+mod solid;
 
 unsafe fn draw_opaque_stroke(
     target: &ID2D1RenderTarget,

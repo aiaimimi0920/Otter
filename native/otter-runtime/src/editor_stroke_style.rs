@@ -19,6 +19,7 @@ impl Stroke {
             .with_mosaic_cell_value(self.mosaic_cell)
             .unwrap()
             .with_paint_alpha(self.paint_alpha)
+            .with_solid_mask(self.solid_mask)
     }
     pub fn apply_style(&mut self, style: StrokeStyle) -> StrokeStyle {
         let previous = self.style();
@@ -32,6 +33,7 @@ impl Stroke {
         self.sides = style.sides();
         self.arrow = style.arrow();
         self.mosaic_cell = style.mosaic_cell();
+        self.solid_mask = style.solid_mask().filter(|_| self.tool == Tool::Mosaic);
         previous
     }
 }

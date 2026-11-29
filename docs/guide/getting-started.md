@@ -30,6 +30,11 @@ UAC secure-desktop capture and overlays are unsupported. Live capture does not g
 4. Press **`Esc`** to cancel the current gesture, selection or dialog first. When the pin is idle, Esc closes it; this is not deletion of the source file. Use **`Delete`** to delete a selected annotation.
 5. Press **`Ctrl+S`** to save the selected image. In browse/pan mode, hold **`Shift`** to drag a PNG copy into File Explorer; editing tools may use Shift for their own actions.
 
+To cover text completely, choose **Mosaic → Solid redaction**. Drag a brush stroke
+or enable **Rectangular mask**. The default is opaque black; **Mask color**
+cycles through white, dark gray and black. Hold `Alt` when starting on a cached OCR
+line to cover its whole box without asking Loom to recognize it again.
+
 Read more: [brush and Bézier editing](../features/BEZIER_EDITING.md) · [features and shortcuts](../FEATURES.md).
 
 ## 3. Use OCR, translation and Art nodes

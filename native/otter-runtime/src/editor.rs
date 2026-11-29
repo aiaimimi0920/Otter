@@ -146,6 +146,7 @@ pub struct Stroke {
     pub brush_weights: Vec<f32>,
     pub text: Option<crate::text_annotation::TextAnnotation>,
     pub mosaic_cell: f32,
+    pub solid_mask: Option<Color>,
     pub effect_rect: bool,
     /// Local offset from the circle center in radii. Box geometry stays exactly two points.
     pub serial_arrow_tip: Option<Point>,
@@ -239,6 +240,7 @@ impl Editor {
             blur: None,
             mosaic_cell: self.style.mosaic_cell(),
             effect_rect: false,
+            solid_mask: self.style.solid_mask().filter(|_| tool == Tool::Mosaic),
             serial_arrow_tip: None,
             lens: (tool == Tool::Magnifier).then(Lens::default),
             arrow: self.style.arrow(),
