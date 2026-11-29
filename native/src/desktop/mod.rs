@@ -139,6 +139,7 @@ mod extension_notices;
 mod extension_ocr_input;
 mod extension_overlay;
 mod extension_shortcuts;
+mod extension_structured_input;
 mod extension_visuals;
 mod file_dialog;
 mod file_drop;

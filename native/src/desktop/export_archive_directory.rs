@@ -68,6 +68,25 @@ fn finish(path: &Path, pins: Vec<File>) -> io::Result<Arc<Target>> {
 }
 
 impl Target {
+    pub(in crate::desktop) fn structured_text(
+        &self,
+        text: &str,
+        format: crate::structured_ocr_export::Format,
+    ) -> io::Result<()> {
+        use crate::structured_ocr_export::Format::*;
+        let ext = match format {
+            Csv => "csv",
+            Tsv => "tsv",
+            Markdown => "md",
+            Text => "txt",
+        };
+        self.begin_file()?.publish_bytes(
+            text.as_bytes(),
+            "OCR",
+            ext,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    }
     pub(super) fn begin_file(&self) -> io::Result<super::archive_file::Staged> {
         // Recheck the same object without following a newly installed junction.
         // Deny concurrent reparse mutation only for the relative staging open;

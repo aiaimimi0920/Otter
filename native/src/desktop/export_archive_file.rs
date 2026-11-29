@@ -141,10 +141,14 @@ impl Staged {
         })
     }
 
-    pub(super) fn publish(
+    pub(super) fn publish(self, bytes: &[u8], stem: &str, cancel: &AtomicBool) -> io::Result<()> {
+        self.publish_bytes(bytes, stem, "png", cancel)
+    }
+    pub(super) fn publish_bytes(
         mut self,
         bytes: &[u8],
         stem: &str,
+        extension: &str,
         cancel: &AtomicBool,
     ) -> io::Result<()> {
         self.file.write_all(bytes)?;
@@ -152,7 +156,7 @@ impl Staged {
         crate::file_naming::allocate::allocate_with(
             Path::new(""),
             stem,
-            Some("png"),
+            Some(extension),
             cancel,
             |name| self.publish_name(name, false),
         )?;

@@ -9,6 +9,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- The structured OCR reader consumes declared table/formula attachments for the current static pin. Only validated result fields enter a protected local preview or an explicitly selected file. Recognition, image transfer and command execution are not part of this path.
+
 - `canvas.whiteboard` opens a transparent composition surface on the owner's monitor from the tray or an explicitly assigned shortcut. Only focused client input draws a laser trail or bounded local editor vectors. Holding Shift makes just this HWND pass pointer hits through; a focused release restores it, while focus loss or a missing release closes the session. Closing drops the editor, toolbar, timer and graph. No desktop pixels enter a document or an export.
 
 - The GIF and animated WebP encoders compare already-flattened opaque frames,

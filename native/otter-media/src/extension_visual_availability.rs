@@ -47,7 +47,8 @@ pub(super) fn unavailable(
         .items()
         .iter()
         .filter(|item| {
-            !visuals.iter().any(|v| v.attachment == item.attachment.id())
+            !structured::reserved(item.attachment.type_id())
+                && !visuals.iter().any(|v| v.attachment == item.attachment.id())
                 && catalog.is_none_or(|c| {
                     !available(c, item)
                         || !c

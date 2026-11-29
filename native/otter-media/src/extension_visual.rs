@@ -8,6 +8,8 @@ use serde_json::Value;
 pub mod availability;
 #[path = "extension_visual_scene.rs"]
 pub mod scene;
+#[path = "extension_visual_structured.rs"]
+pub mod structured;
 pub const OCR: &str = "neuro.official/ocr";
 pub const OCR_RESULT: &str = "neuro.official/ocr.result.v1";
 pub const TRANSLATE: &str = "neuro.official/text-translation";
@@ -248,7 +250,11 @@ pub fn project(catalog: Option<&Snapshot>, store: &Store, revision: u64) -> Vec<
 }
 fn project_available(catalog: &Snapshot, store: &Store, revision: u64) -> Vec<Visual> {
     let mut candidates = Vec::new();
-    for item in store.items().iter().filter(|i| i.is_visible()) {
+    for item in store
+        .items()
+        .iter()
+        .filter(|i| i.is_visible() && !structured::reserved(i.attachment.type_id()))
+    {
         let renderer = catalog
             .visual_declarations("renderers")
             .take(32)

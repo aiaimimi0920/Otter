@@ -55,6 +55,7 @@ pub mod shape_value;
 pub mod shortcut_policy;
 pub mod solid_redact;
 pub mod stroke_style;
+pub mod structured_ocr_export;
 pub mod transform_gesture;
 pub mod unit_attachment_json;
 pub mod viewport;
