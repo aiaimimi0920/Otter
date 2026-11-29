@@ -62,8 +62,11 @@ pages of up to six rows by six columns. Drag within a page to select a rectangle
 the status shows one-based row and column ranges. Click a numbered column header,
 or tab to it and press Space, to select that entire logical column across all rows.
 These controls are column indices, not recognized headings. Selecting does not copy
-or export. Changing page selects that
-page; **Whole table** resets the selection. An interrupted drag cannot export.
+or export. Normally changing page selects that page. To span pages, click one cell,
+activate **Extend across pages**, navigate by rows or columns and click the opposite
+corner. The range includes both endpoints, in either direction. Export stays disabled
+until the second gesture finishes. **Whole table** resets the selection; switching
+results forgets the anchor. An interrupted drag cannot export.
 File buttons publish the selected range to a separately chosen local directory.
 No filename is derived from the payload and existing files are not overwritten.
 Only the formula preview's **Copy LaTeX** button requests clipboard publication.

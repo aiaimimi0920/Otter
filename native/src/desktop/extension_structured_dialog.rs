@@ -17,6 +17,13 @@ mod layout;
 use layout::{refresh, template};
 #[path = "extension_structured_grid.rs"]
 mod grid;
+impl Dialog<'_> {
+    fn discard(&self) {
+        let mut s = self.sheet.get();
+        s.discard();
+        self.sheet.set(s);
+    }
+}
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, USER, lp.0);
@@ -30,6 +37,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
             return Ok(0);
         }
         if msg == WM_CLOSE || msg == WM_COMMAND && wp.0 == 2 {
+            d.discard();
             EndDialog(h, 0)?;
             return Ok(1);
         }
@@ -97,7 +105,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     }
                 }
             }
-            WM_COMMAND if (10..14).contains(&wp.0) => {
+            WM_COMMAND if wp.0 == 25 && lp.0 == GetDlgItem(Some(h), 25)?.0 as isize => {
+                let mut s = d.sheet.get();
+                if matches!(d.blocks[d.index.get()], Block::Table(_)) {
+                    if let Some(cell) = s.start_cell() {
+                        s.corner = Some(cell);
+                        d.sheet.set(s);
+                        layout::status(h, d)?;
+                    }
+                }
+            }
+            WM_COMMAND
+                if (10..14).contains(&wp.0)
+                    && lp.0 == GetDlgItem(Some(h), wp.0 as i32)?.0 as isize =>
+            {
                 if d.sheet.get().ready()
                     && (wp.0 == 10 || matches!(d.blocks[d.index.get()], Block::Table(_)))
                 {
@@ -109,6 +130,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         Ok(1)
     })();
     result.unwrap_or_else(|e| {
+        d.discard();
         d.error.set(Some(e));
         let _ = EndDialog(h, 0);
         1

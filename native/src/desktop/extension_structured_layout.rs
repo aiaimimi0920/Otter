@@ -9,7 +9,7 @@ pub(super) fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     word(&mut v, 0);
-    v.extend([14 + grid::PAGE as u16, 0, 0, 350, 215, 0, 0]);
+    v.extend([15 + grid::PAGE as u16, 0, 0, 350, 215, 0, 0]);
     string(&mut v, text("ocr-structured-title"));
     v.push(9);
     string(&mut v, "Segoe UI");
@@ -36,6 +36,7 @@ pub(super) fn template() -> Vec<u32> {
         (22, 88, 78, "ocr-grid-cols"),
         (23, 170, 78, "ocr-grid-all"),
         (24, 170, 90, "ocr-formula-copy"),
+        (25, 252, 91, "ocr-grid-extend"),
     ] {
         item(id, 0x80, WS_TABSTOP.0, x, 158, w, 16, text(key));
     }
@@ -147,6 +148,7 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
         (21, table),
         (22, table),
         (23, table),
+        (25, table),
         (24, !table),
     ] {
         let _ = ShowWindow(
@@ -170,6 +172,7 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
 pub(super) unsafe fn status(h: HWND, d: &Dialog<'_>) -> Result<()> {
     let s = d.sheet.get();
     let table = matches!(d.blocks[d.index.get()], Block::Table(_));
+    let _ = EnableWindow(GetDlgItem(Some(h), 25)?, table && s.start_cell().is_some());
     for cmd in 10..=13 {
         let _ = EnableWindow(GetDlgItem(Some(h), cmd)?, s.ready() && (table || cmd == 10));
     }
@@ -179,7 +182,16 @@ pub(super) unsafe fn status(h: HWND, d: &Dialog<'_>) -> Result<()> {
         let span =
             |r: usize, c: usize, b: usize, e: usize| format!("{}–{} × {}–{}", r + 1, b, c + 1, e);
         let page = span(r, c, (r + grid::PAGE).min(rows), (c + grid::PAGE).min(cols));
-        let selection = if !s.ready() {
+        let selection = if let Some([row, col]) = s.corner {
+            crate::ui_text::format(
+                "ocr-grid-opposite",
+                &[
+                    ("row", ((row + 1) as i64).into()),
+                    ("column", ((col + 1) as i64).into()),
+                ],
+            )
+            .to_string()
+        } else if !s.ready() {
             text("ocr-grid-incomplete").to_owned()
         } else if let Some([r, c, b, e]) = s.range {
             span(r, c, b, e)

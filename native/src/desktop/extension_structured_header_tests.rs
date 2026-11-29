@@ -109,7 +109,12 @@ unsafe extern "system" fn cancel_after_select(h: HWND, msg: u32, wp: WPARAM, lp:
         if let Ok(b) = GetDlgItem(Some(h), 40) {
             SendMessageW(b, BM_CLICK, None, None);
         }
-        SendMessageW(h, WM_COMMAND, Some(WPARAM(2)), None);
+        let d = &*(lp.0 as *const Dialog);
+        if d.sheet.get().range == Some([0, 0, 3, 1]) {
+            SendMessageW(h, WM_COMMAND, Some(WPARAM(2)), None);
+        } else {
+            let _ = EndDialog(h, -2);
+        }
     }
     r
 }
@@ -134,7 +139,7 @@ fn cancel_after_header_activation_returns_no_export_format() {
             LPARAM(&d as *const _ as isize),
         );
         assert!(d.error.take().is_none());
-        assert_eq!(d.sheet.get().range, Some([0, 0, 3, 1]));
+        assert!(d.sheet.get().range.is_none() && !d.sheet.get().ready());
         assert_eq!(code, 0);
     });
 }

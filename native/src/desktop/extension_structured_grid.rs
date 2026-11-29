@@ -11,16 +11,28 @@ pub(super) struct Sheet {
     pub offset: [usize; 2],
     pub range: Option<[usize; 4]>,
     anchor: Option<[usize; 2]>,
+    pub(super) corner: Option<[usize; 2]>,
     invalid: bool,
 }
 impl Sheet {
+    pub fn discard(&mut self) {
+        *self = Self {
+            invalid: true,
+            ..Default::default()
+        };
+    }
+    pub fn start_cell(self) -> Option<[usize; 2]> {
+        let [r, c, b, e] = self.range?;
+        (self.ready() && b == r + 1 && e == c + 1).then_some([r, c])
+    }
     pub fn select_column(&mut self, rows: usize, col: usize) {
         self.range = Some([0, col, rows, col + 1]);
         self.invalid = false;
         self.anchor = None;
+        self.corner = None;
     }
     pub fn ready(self) -> bool {
-        !self.invalid && self.anchor.is_none()
+        !self.invalid && self.anchor.is_none() && self.corner.is_none()
     }
     pub fn page(&mut self, size: [usize; 2], axis: usize) {
         self.offset[axis] += PAGE;
@@ -28,7 +40,11 @@ impl Sheet {
             self.offset[axis] = 0;
         }
         let [r, c] = self.offset;
-        self.range = Some([r, c, (r + PAGE).min(size[0]), (c + PAGE).min(size[1])]);
+        self.range = if let Some([y, x]) = self.corner {
+            Some([y, x, y + 1, x + 1])
+        } else {
+            Some([r, c, (r + PAGE).min(size[0]), (c + PAGE).min(size[1])])
+        };
         self.anchor = None;
         self.invalid = false;
     }
@@ -52,19 +68,25 @@ impl Sheet {
     }
     fn gesture(&mut self, msg: u32, point: Option<[usize; 2]>, held: bool) {
         if msg == WM_LBUTTONDOWN {
-            self.anchor = point;
+            self.anchor = point.map(|p| self.corner.unwrap_or(p));
             self.invalid = point.is_none();
+            if self.invalid {
+                self.corner = None;
+                self.range = None;
+            }
         }
         let Some([r, c]) = self.anchor else { return };
         if let Some([y, x]) = point.filter(|_| msg != WM_MOUSEMOVE || held) {
             self.range = Some([r.min(y), c.min(x), r.max(y) + 1, c.max(x) + 1]);
             if msg == WM_LBUTTONUP {
                 self.anchor = None;
+                self.corner = None;
             }
         } else {
             self.anchor = None;
             self.range = None;
             self.invalid = true;
+            self.corner = None;
         }
     }
 }
@@ -77,12 +99,12 @@ pub(super) unsafe fn install(h: HWND, d: &Dialog<'_>) -> Result<()> {
     )
     .ok()
 }
-unsafe fn paint(h: HWND, d: &Dialog<'_>, bounds: RECT) {
+unsafe fn paint(h: HWND, d: &Dialog<'_>, bounds: RECT, current: bool) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(h, &mut ps);
     if !dc.is_invalid() {
         FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
-        if (d.current)() {
+        if current {
             if let Block::Table(g) = &d.blocks[d.index.get()] {
                 let sheet = d.sheet.get();
                 let (rows, cols) = g.size();
@@ -152,24 +174,32 @@ unsafe extern "system" fn proc(
         return DefSubclassProc(h, msg, wp, lp);
     }
     let d = &*(data as *const Dialog);
+    if msg != WM_PAINT && msg != WM_LBUTTONDOWN && d.sheet.get().anchor.is_none() {
+        return LRESULT(0);
+    }
     let mut bounds = RECT::default();
     if GetClientRect(h, &mut bounds).is_err() {
         return DefSubclassProc(h, msg, wp, lp);
     }
+    let current = (d.current)();
     if msg == WM_PAINT {
-        paint(h, d, bounds);
+        paint(h, d, bounds, current);
+    }
+    if !current {
+        if let Ok(parent) = GetParent(h) {
+            d.discard();
+            d.error.set(Some(stale()));
+            let _ = EndDialog(parent, 0);
+        }
+        return LRESULT(0);
+    }
+    if msg == WM_PAINT {
         return LRESULT(0);
     }
     let Block::Table(g) = &d.blocks[d.index.get()] else {
         return LRESULT(0);
     };
     let mut sheet = d.sheet.get();
-    if msg != WM_LBUTTONDOWN && sheet.anchor.is_none() {
-        return LRESULT(0);
-    }
-    if !(d.current)() {
-        return LRESULT(0);
-    }
     let xy = [i32::from(lp.0 as i16), i32::from((lp.0 >> 16) as i16)];
     let (r, c) = g.size();
     let mut point = sheet

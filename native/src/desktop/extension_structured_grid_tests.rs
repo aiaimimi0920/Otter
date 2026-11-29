@@ -1,5 +1,7 @@
 //! Isolated native preview, selection and clipboard seam.
 use super::*;
+#[path = "extension_structured_cross_page_tests.rs"]
+mod cross_page;
 #[path = "extension_structured_header_tests.rs"]
 mod headers;
 #[test]
