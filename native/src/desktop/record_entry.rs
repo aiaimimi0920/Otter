@@ -24,6 +24,8 @@ pub(super) mod codec;
 mod export_dialog;
 #[path = "record_hud_window.rs"]
 mod hud;
+#[path = "record_preview.rs"]
+mod preview;
 pub(super) const COMMAND: usize = 0x230b;
 #[derive(Default)]
 struct Controls {
@@ -126,7 +128,17 @@ unsafe fn run(owner: HWND) -> Result<()> {
     if !IsWindow(Some(owner)).as_bool() {
         return Ok(());
     }
-    let Some(choice) = export_dialog::choose(owner)? else {
+    let Some((movie, preview)) = super::capture::stage_worker(owner, move |stop| {
+        preview::prepare(movie, stop).map_err(|e| e.to_string())
+    })
+    .map_err(fail)?
+    else {
+        return Ok(());
+    };
+    if !IsWindow(Some(owner)).as_bool() {
+        return Ok(());
+    }
+    let Some(choice) = export_dialog::choose(owner, preview)? else {
         return Ok(());
     };
     let Some(path) =

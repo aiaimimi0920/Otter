@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use std::cell::Cell;
+use windows::Win32::{System::SystemServices::SS_OWNERDRAW, UI::Controls::DRAWITEMSTRUCT};
 const USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
 const FORMATS: [(u16, Format, &str); 3] = [
@@ -13,13 +14,15 @@ const FORMATS: [(u16, Format, &str); 3] = [
     (22, Format::Mp4, "MP4 (H.264)"),
 ];
 struct State {
+    preview: preview::Preview,
     ready: Cell<bool>,
     choice: Cell<Option<Choice>>,
     error: Cell<Option<Error>>,
 }
 impl State {
-    fn new() -> Self {
+    fn new(preview: preview::Preview) -> Self {
         Self {
+            preview,
             ready: Cell::new(false),
             choice: Cell::new(None),
             error: Cell::new(None),
@@ -35,22 +38,57 @@ fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dw(&mut v, 0);
-    v.extend([4, 0, 0, 230, 58, 0, 0]);
+    v.extend([10, 0, 0, 260, 188, 0, 0]);
     text(&mut v, ui_text::text("record-export-title"));
     v.push(9);
     text(&mut v, "Segoe UI");
-    for (id, x, y, w, label) in [
-        (20, 5, 5, 70, FORMATS[0].2),
-        (21, 80, 5, 70, FORMATS[1].2),
-        (22, 155, 5, 70, FORMATS[2].2),
-        (2, 155, 33, 70, ui_text::text("common-cancel")),
+    let button = WS_TABSTOP.0;
+    let edit = WS_TABSTOP.0 | WS_BORDER.0 | ES_NUMBER as u32;
+    for (id, x, y, w, h, class, style, label) in [
+        (30, 5, 4, 250, 65, 0x82, SS_OWNERDRAW.0, ""),
+        (
+            31,
+            5,
+            76,
+            60,
+            14,
+            0x82,
+            0,
+            ui_text::text("record-trim-start"),
+        ),
+        (32, 66, 73, 51, 16, 0x81, edit, "0"),
+        (
+            33,
+            130,
+            76,
+            60,
+            14,
+            0x82,
+            0,
+            ui_text::text("record-trim-end"),
+        ),
+        (34, 193, 73, 62, 16, 0x81, edit, ""),
+        (35, 5, 94, 250, 36, 0x82, 0, ""),
+        (20, 5, 133, 78, 19, 0x80, button, FORMATS[0].2),
+        (21, 89, 133, 78, 19, 0x80, button, FORMATS[1].2),
+        (22, 173, 133, 82, 19, 0x80, button, FORMATS[2].2),
+        (
+            2,
+            173,
+            160,
+            82,
+            19,
+            0x80,
+            button,
+            ui_text::text("common-cancel"),
+        ),
     ] {
         if v.len() % 2 != 0 {
             v.push(0)
         }
-        dw(&mut v, WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0);
+        dw(&mut v, WS_CHILD.0 | WS_VISIBLE.0 | style);
         dw(&mut v, 0);
-        v.extend([x, y, w, 19, id, 0xffff, 0x80]);
+        v.extend([x, y, w, h, id, 0xffff, class]);
         text(&mut v, label);
         v.push(0);
     }
@@ -60,6 +98,37 @@ fn template() -> Vec<u32> {
     v.chunks_exact(2)
         .map(|p| u32::from(p[0]) | (u32::from(p[1]) << 16))
         .collect()
+}
+unsafe fn value(h: HWND, id: i32) -> Option<u32> {
+    let mut buf = [0u16; 7];
+    let n = GetDlgItemTextW(h, id, &mut buf) as usize;
+    if !(1..=5).contains(&n) {
+        return None;
+    }
+    buf[..n].iter().try_fold(0u32, |v, &c| {
+        (48..=57).contains(&c).then(|| v * 10 + u32::from(c - 48))
+    })
+}
+unsafe fn range(h: HWND, s: &State) -> Option<[u32; 2]> {
+    let (a, b) = (value(h, 32)?, value(h, 34)?);
+    (a < b && b <= s.preview.duration).then_some([a, b])
+}
+unsafe fn update(h: HWND, s: &State) {
+    let text = match range(h, s) {
+        Some([a, b]) => ui_text::format(
+            "record-trim-info",
+            &[
+                ("selected", (b - a).to_string().into()),
+                ("total", s.preview.duration.to_string().into()),
+                ("bytes", s.preview.bytes.to_string().into()),
+            ],
+        ),
+        None => ui_text::text("record-trim-invalid").to_string(),
+    };
+    let _ = SetDlgItemTextW(h, 35, &HSTRING::from(text));
+    if let Ok(panel) = GetDlgItem(Some(h), 30) {
+        let _ = InvalidateRect(Some(panel), None, false);
+    }
 }
 unsafe fn protect(h: HWND) -> Result<()> {
     SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
@@ -80,7 +149,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     match msg {
         WM_INITDIALOG => {
             match protect(h) {
-                Ok(()) => s.ready.set(true),
+                Ok(()) => {
+                    s.ready.set(true);
+                    let _ = SetDlgItemTextW(h, 34, &HSTRING::from(s.preview.duration.to_string()));
+                    update(h, s);
+                }
                 Err(e) => {
                     s.error.set(Some(e));
                     let _ = EndDialog(h, 0);
@@ -91,8 +164,16 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         WM_COMMAND if s.ready.get() => {
             let id = wp.0 as u16;
             if let Some((_, format, _)) = FORMATS.iter().find(|f| f.0 == id) {
-                s.choice.set(Some(Choice::full(*format)));
+                let Some(span) = range(h, s) else { return 1 };
+                let mut choice = Choice::full(*format);
+                if span != [0, s.preview.duration] {
+                    choice.range = Some(span);
+                }
+                s.choice.set(Some(choice));
                 let _ = EndDialog(h, 1);
+                1
+            } else if matches!(id, 32 | 34) && (wp.0 >> 16) as u32 == EN_CHANGE {
+                update(h, s);
                 1
             } else if id == 2 {
                 s.choice.set(None);
@@ -101,6 +182,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
             } else {
                 0
             }
+        }
+        WM_DRAWITEM if wp.0 == 30 && s.ready.get() => {
+            if let Some(item) = (lp.0 as *const DRAWITEMSTRUCT).as_ref() {
+                capture_input::thumbnail_display::paint(
+                    item,
+                    range(h, s).map(|span| s.preview.at(span[0])),
+                );
+            }
+            1
         }
         WM_CLOSE => {
             s.choice.set(None);
@@ -114,8 +204,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         _ => 0,
     }
 }
-pub(super) unsafe fn choose(owner: HWND) -> Result<Option<Choice>> {
-    let s = State::new();
+pub(super) unsafe fn choose(owner: HWND, preview: preview::Preview) -> Result<Option<Choice>> {
+    let s = State::new(preview);
     let code = DialogBoxIndirectParamW(
         None,
         template().as_ptr().cast(),

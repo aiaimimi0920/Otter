@@ -6,6 +6,10 @@ record-pause = Pause
 record-resume = Resume
 record-folder = Save the recording in this folder
 record-export-title = Export recording · Choose format
+record-trim-start = Start (ms)
+record-trim-end = End (ms)
+record-trim-info = Sampled preview · Selected { $selected } of { $total } ms. Source: { $bytes } bytes. Export limit: 256 MiB.
+record-trim-invalid = Enter a start before the end, within the recording.
 record-status = { $seconds } s / 60 s · { $fps } fps · Silent
 record-no-space = There is no room outside the selected region for the protected controls.
 ## Native tool names include their existing keyboard shortcut.

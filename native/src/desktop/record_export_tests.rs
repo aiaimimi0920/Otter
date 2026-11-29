@@ -38,8 +38,13 @@ fn movie(d: &Dir, stop: &AtomicBool) -> Recording {
         .finish(300)
         .unwrap()
 }
-unsafe fn click(id: u16) -> Option<Choice> {
-    let s = State::new();
+unsafe fn click(id: u16, d: &Dir, span: Option<[&str; 2]>) -> Option<Choice> {
+    let stop = AtomicBool::new(false);
+    let (source, p) = preview::prepare(movie(d, &stop), &stop).unwrap();
+    drop(source);
+    assert_eq!(&p.at(0).pixels[..4], &[1, 12, 33, 255]);
+    assert_eq!(&p.at(100).pixels[..4], &[22, 77, 88, 255]);
+    let s = State::new(p);
     let h = CreateDialogIndirectParamW(
         None,
         template().as_ptr().cast(),
@@ -53,6 +58,10 @@ unsafe fn click(id: u16) -> Option<Choice> {
     let mut affinity = 0;
     GetWindowDisplayAffinity(h, &mut affinity).unwrap();
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+    if let Some([a, b]) = span {
+        SetDlgItemTextW(h, 32, &HSTRING::from(a)).unwrap();
+        SetDlgItemTextW(h, 34, &HSTRING::from(b)).unwrap();
+    }
     let child = GetDlgItem(Some(h), i32::from(id)).unwrap();
     SendMessageW(
         h,
@@ -62,9 +71,14 @@ unsafe fn click(id: u16) -> Option<Choice> {
     );
     s.choice.get()
 }
-unsafe fn inspect_gif(path: &Path) {
+unsafe fn inspect_gif(path: &Path, delays: [u8; 2]) {
     let mut b = fs::read(path).unwrap();
     assert_eq!(&b[..6], b"GIF89a");
+    for delay in delays {
+        assert!(b
+            .windows(8)
+            .any(|v| v == [0x21, 0xf9, 4, 5, delay, 0, 0, 0]));
+    }
     let wic: IWICImagingFactory =
         CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
     let stream = wic.CreateStream().unwrap();
@@ -87,7 +101,7 @@ unsafe fn inspect_gif(path: &Path) {
     drop(stream);
     b.clear();
 }
-unsafe fn inspect_mp4(path: &Path) {
+unsafe fn inspect_mp4(path: &Path, expected: usize) {
     let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None).unwrap();
     let v = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
     let t = reader.GetNativeMediaType(v, 0).unwrap();
@@ -114,7 +128,7 @@ unsafe fn inspect_mp4(path: &Path) {
             break;
         }
     }
-    assert_eq!(samples, 9);
+    assert_eq!(samples, expected);
 }
 #[test]
 fn protected_format_buttons_publish_matching_decodable_files_without_overwrite() {
@@ -133,38 +147,80 @@ fn protected_format_buttons_publish_matching_decodable_files_without_overwrite()
             }
         }
         let _runtime = Runtime;
-        assert!(click(2).is_none());
+        assert!(click(2, &d, None).is_none());
         for (id, fmt, _) in FORMATS {
-            let c = click(id).unwrap();
-            assert_eq!(c.format, fmt);
-            let movie = movie(&d, &stop);
-            let leases = crate::install_file_leases::directories(&d.0, |_, _| Ok(())).unwrap();
-            let old = d.0.join(format!("Recording.{}", fmt.extension()));
-            fs::write(&old, b"previous").unwrap();
-            Staged::prepare_recording(leases.last().unwrap(), movie, c, &stop)
-                .unwrap()
-                .commit_recording()
-                .unwrap();
-            assert_eq!(fs::read(&old).unwrap(), b"previous");
-            let out = fs::read_dir(&d.0)
-                .unwrap()
-                .map(|e| e.unwrap().path())
-                .find(|p| p != &old)
-                .unwrap();
-            assert_eq!(out.extension().unwrap(), fmt.extension());
-            match fmt {
-                Format::Webp => {
-                    let dec =
-                        image_webp::WebPDecoder::new(Cursor::new(fs::read(&out).unwrap())).unwrap();
-                    assert_eq!((dec.loop_duration(), dec.num_frames()), (300, 2));
+            for span in [None, Some(["50", "200"])] {
+                let c = click(id, &d, span).unwrap();
+                assert_eq!(c.format, fmt);
+                assert_eq!(c.range, span.map(|_| [50, 200]));
+                let movie = movie(&d, &stop);
+                let leases = crate::install_file_leases::directories(&d.0, |_, _| Ok(())).unwrap();
+                let old = d.0.join(format!("Recording.{}", fmt.extension()));
+                fs::write(&old, b"previous").unwrap();
+                Staged::prepare_recording(leases.last().unwrap(), movie, c, &stop)
+                    .unwrap()
+                    .commit_recording()
+                    .unwrap();
+                assert_eq!(fs::read(&old).unwrap(), b"previous");
+                let out = fs::read_dir(&d.0)
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .find(|p| p != &old)
+                    .unwrap();
+                assert_eq!(out.extension().unwrap(), fmt.extension());
+                match fmt {
+                    Format::Webp => {
+                        let mut dec =
+                            image_webp::WebPDecoder::new(Cursor::new(fs::read(&out).unwrap()))
+                                .unwrap();
+                        let ms = if span.is_some() {
+                            [50, 100]
+                        } else {
+                            [100, 200]
+                        };
+                        assert_eq!(
+                            (dec.loop_duration(), dec.num_frames()),
+                            (u64::from(ms[0] + ms[1]), 2)
+                        );
+                        let mut px = vec![0; dec.output_buffer_size().unwrap()];
+                        for (delay, color) in ms.into_iter().zip([[33, 12, 1], [88, 77, 22]]) {
+                            assert_eq!(dec.read_frame(&mut px).unwrap(), delay);
+                            assert_eq!(&px[..3], &color);
+                        }
+                    }
+                    Format::Gif => {
+                        inspect_gif(&out, if span.is_some() { [5, 10] } else { [10, 20] })
+                    }
+                    Format::Mp4 => inspect_mp4(&out, if span.is_some() { 5 } else { 9 }),
                 }
-                Format::Gif => inspect_gif(&out),
-                Format::Mp4 => inspect_mp4(&out),
+                fs::remove_file(out).unwrap();
+                fs::remove_file(old).unwrap();
             }
-            fs::remove_file(out).unwrap();
-            fs::remove_file(old).unwrap();
         }
     }
+}
+#[test]
+fn invalid_trim_and_cancel_leave_no_publishable_choice_or_files() {
+    let d = Dir::new();
+    unsafe {
+        for bad in [
+            ["", "300"],
+            ["100", "100"],
+            ["200", "50"],
+            ["0", "301"],
+            ["123456", "300"],
+        ] {
+            assert!(click(20, &d, Some(bad)).is_none(), "{bad:?}");
+        }
+        assert!(click(2, &d, Some(["100", "300"])).is_none());
+        assert_eq!(
+            click(20, &d, Some(["100", "300"])).unwrap().range,
+            Some([100, 300])
+        );
+    }
+    let m = movie(&d, &AtomicBool::new(false));
+    assert!(preview::prepare(m, &AtomicBool::new(true)).is_err());
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0);
 }
 #[test]
 fn cancelled_format_export_never_returns_publishable_stage() {

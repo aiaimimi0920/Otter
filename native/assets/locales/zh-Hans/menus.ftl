@@ -6,6 +6,10 @@ record-pause = 暂停
 record-resume = 继续
 record-folder = 选择保存录像的文件夹
 record-export-title = 导出录像 · 选择格式
+record-trim-start = 起点（毫秒）
+record-trim-end = 终点（毫秒）
+record-trim-info = 抽样预览 · 已选 { $selected } 毫秒，总长 { $total } 毫秒。源文件 { $bytes } 字节，导出上限 256 MiB。
+record-trim-invalid = 起点必须早于终点，且两者均须在录像范围内。
 record-status = { $seconds } 秒 / 60 秒 · { $fps } fps · 静音
 record-no-space = 所选区域外没有足够空间放置受保护的控制条。
 ## Native tool names include their existing keyboard shortcut.
