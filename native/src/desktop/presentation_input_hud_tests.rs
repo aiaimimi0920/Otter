@@ -1,6 +1,8 @@
 //! Only hidden dialogs and explicit local button messages. The synthetic
 //! worker never opens a source; tests inject its accepted-frame receipt.
 use super::*;
+#[path = "record_hint_badge_tests.rs"]
+mod badge_frames;
 fn state() -> Hud {
     Hud {
         hint: Default::default(),
@@ -184,6 +186,7 @@ fn stop_cancel_suspend_loss_of_proof_and_exit_clear_local_feedback() {
                 _ => click(h, 15),
             }
             assert!(text(h).is_empty() && p.ticket() == 0, "{edge}");
+            assert!(s.hint.symbol(h, p, Instant::now()).is_none(), "{edge}");
             assert_eq!(
                 SendDlgItemMessageW(h, 15, BM_GETCHECK, WPARAM(0), LPARAM(0)).0,
                 0

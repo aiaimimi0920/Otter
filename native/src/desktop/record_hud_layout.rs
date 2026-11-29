@@ -6,7 +6,7 @@ pub(super) fn template() -> Vec<u32> {
     let text = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
     dw(&mut v, WS_POPUP.0 | WS_BORDER.0 | DS_SETFONT as u32);
     dw(&mut v, WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
-    v.extend([8, 0, 0, 232, 105, 0, 0]);
+    v.extend([9, 0, 0, 232, 105, 0, 0]);
     text(&mut v, ui_text::text("record-title"));
     v.push(9);
     text(&mut v, "Segoe UI");
@@ -18,7 +18,8 @@ pub(super) fn template() -> Vec<u32> {
         (2, 0x80, 174, 23, 54, ui_text::text("common-cancel")),
         (14, 0x80, 4, 46, 224, ui_text::text("record-audio-off")),
         (15, 0x80, 4, 82, 114, ui_text::text("record-hints")),
-        (16, 0x82, 120, 83, 108, ""),
+        (17, 0x82, 119, 83, 14, ""),
+        (16, 0x82, 135, 83, 93, ""),
     ] {
         if v.len() % 2 != 0 {
             v.push(0)
@@ -74,6 +75,7 @@ pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
         return Err(Error::from(E_ACCESSDENIED));
     }
     position(h, s.rect, s.work)?;
+    badge::install(h, s)?;
     let _ = EnableWindow(GetDlgItem(Some(h), 13)?, false);
     if SetTimer(Some(h), TIMER, 100, None) == 0 {
         return Err(Error::from_win32());

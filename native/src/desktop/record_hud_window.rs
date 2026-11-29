@@ -18,6 +18,8 @@ struct Hud {
     job: RefCell<Option<CaptureJob<Recording>>>,
     output: RefCell<Option<Result<Option<Recording>>>>,
 }
+#[path = "record_hint_badge.rs"]
+pub(super) mod badge;
 #[path = "record_hud_layout.rs"]
 mod layout;
 #[cfg(test)]

@@ -49,10 +49,23 @@ pub(super) unsafe fn own_button(h: HWND, wp: WPARAM, lp: LPARAM) -> bool {
     GetDlgItem(Some(h), id as i32)
         .is_ok_and(|b| b.0 as isize == lp.0 && IsWindowEnabled(b).as_bool())
 }
-fn label(id: usize) -> Option<&'static str> {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Action {
+    Start,
+    Resume,
+}
+impl Action {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Start => "record-hint-started",
+            Self::Resume => "record-hint-resumed",
+        }
+    }
+}
+fn action(id: usize) -> Option<Action> {
     match id {
-        COMMAND => Some("record-hint-started"),
-        RESUMED => Some("record-hint-resumed"),
+        COMMAND => Some(Action::Start),
+        RESUMED => Some(Action::Resume),
         _ => None,
     }
 }
@@ -68,10 +81,23 @@ unsafe fn protected(h: HWND) -> Result<()> {
 pub(super) struct Display {
     enabled: Cell<bool>,
     sequence: Cell<u64>,
-    pulse: Cell<Option<(&'static str, Instant)>>,
+    pulse: Cell<Option<(Action, Instant)>>,
     shown: Cell<bool>,
 }
 impl Display {
+    pub(super) unsafe fn symbol(&self, h: HWND, p: &Proof, now: Instant) -> Option<Action> {
+        let (a, since) = self.pulse.get()?;
+        let ticket = p.ticket();
+        (self.enabled.get()
+            && self.shown.get()
+            && !p.ended()
+            && ticket != 0
+            && ticket == self.sequence.get()
+            && p.confirmed.load(Ordering::Acquire) == ticket
+            && now.checked_duration_since(since)? < Duration::from_millis(900)
+            && self.require_proof(h, p, protected(h)).is_ok())
+        .then_some(a)
+    }
     pub(super) unsafe fn require_proof(
         &self,
         h: HWND,
@@ -99,6 +125,7 @@ impl Display {
         self.pulse.set(None);
         if self.shown.replace(false) {
             let _ = SetDlgItemTextW(h, 16, w!(""));
+            hud::badge::refresh(h);
         }
     }
     pub(super) unsafe fn revoke(&self, h: HWND, p: &Proof) {
@@ -109,7 +136,7 @@ impl Display {
         }
     }
     pub(super) unsafe fn executed(&self, h: HWND, p: &Proof, id: usize) -> Result<()> {
-        let Some(key) = label(id) else { return Ok(()) };
+        let Some(key) = action(id) else { return Ok(()) };
         if !self.enabled.get() || p.ended() {
             return Ok(());
         }
@@ -141,7 +168,8 @@ impl Display {
                 && p.confirmed.load(Ordering::Acquire) == self.sequence.get()
             {
                 self.shown.set(true);
-                SetDlgItemTextW(h, 16, &HSTRING::from(ui_text::text(key)))?;
+                SetDlgItemTextW(h, 16, &HSTRING::from(ui_text::text(key.label())))?;
+                hud::badge::refresh(h);
             }
         }
         Ok(())
