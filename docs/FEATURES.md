@@ -11,7 +11,7 @@ the capability catalog, and installed capabilities.
 | Region element snapping | Before dragging in ordinary region capture, hover over a control. Wheel up to its parent, down to its child, then click the highlighted rectangle. |
 | Lock one pin | Press `L` in browse mode, or toggle the lock in the pin menu. Unlike mouse pass-through, this keeps the context menu and copy available. |
 | Find saved items | Type in the history window or choose **Search favorites…** in the pin menu. Search uses saved metadata, not image pixels. |
-| Stitch selected pins | Select 2–16 static pins and use their context menu to create a new horizontal, vertical or grid image. The source pins remain editable. |
+| Stitch selected pins | Select 2–16 static pins. Configure stitch offers equal-size alignment, spacing, background, and direct PNG export without creating a pin. The source pins remain editable. |
 | Beautify | From the `Ctrl+E` edit strip or `Ctrl+S` export dialog; the last successfully exported style is remembered. |
 | Pin editing | `Ctrl+E` for crop, brush, text, shapes, blur, mosaic and opaque redaction; `Ctrl+Z`/`Ctrl+Y` to undo/redo |
 | Parameters and nodes | With a pin focused, `Tab` opens parameters and `Shift+1` opens the Art menu. `F6` enters/leaves the endpoint strip; use `Tab`/arrow keys within it, `Ctrl+Enter` to connect valid endpoints, and `F2` to focus the corresponding public parameter. |

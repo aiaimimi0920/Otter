@@ -19,6 +19,8 @@ the window highlight in place; manual dragging works as before.
 
 Ctrl-select two or more static pins, right-click one and choose a stitch
 direction to make a new image without changing the originals.
+Use **Configure stitch** for equal-width/height alignment, spacing, or a custom
+background. To save without adding a pin, enter a new PNG path and choose **Export PNG**.
 
 Press `L` on a pin in browse mode to lock its size and position. To unlock it,
 press `L` again or use its context menu. In history, type a dimension or date

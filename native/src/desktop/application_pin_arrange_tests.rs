@@ -28,6 +28,8 @@ unsafe fn pins() -> Application {
     }
     app
 }
+#[path = "pin_stitch_entry_tests.rs"]
+mod stitch_entry;
 #[test]
 fn two_selected_pins_menu_stitches_only_flat_pixels_into_a_new_pin() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {

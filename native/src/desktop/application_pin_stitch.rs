@@ -9,6 +9,8 @@ use crate::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::{Graphics::Imaging::*, System::Com::*};
 pub(super) const BASE: usize = 0x21d5;
+#[path = "pin_stitch_dialog.rs"]
+mod dialog;
 const ACTIONS: [(Stitch, &str); 3] = [
     (Stitch::Horizontal, "pin-stitch-horizontal"),
     (Stitch::Vertical, "pin-stitch-vertical"),
@@ -26,10 +28,15 @@ pub(super) unsafe fn append(root: HMENU, count: usize) -> Result<()> {
             &HSTRING::from(crate::ui_text::text(key)),
         )?;
     }
-    Ok(())
+    AppendMenuW(
+        root,
+        MF_STRING,
+        BASE + ACTIONS.len(),
+        &HSTRING::from(crate::ui_text::text("stitch-configure")),
+    )
 }
 pub(super) fn handles(cmd: usize) -> bool {
-    (BASE..BASE + ACTIONS.len()).contains(&cmd)
+    (BASE..=BASE + ACTIONS.len()).contains(&cmd)
 }
 struct Source {
     image: Image,
@@ -51,6 +58,7 @@ pub(super) unsafe fn start(
         return Err(stale());
     }
     let mut sources = Vec::with_capacity(selected.len());
+    let mut stamps = Vec::new();
     for target in selected {
         if app.layout_target(&target.id).as_ref() != Some(target) {
             return Err(stale());
@@ -66,6 +74,7 @@ pub(super) unsafe fn start(
         }
         let canvas = s.canvas.borrow();
         let frame = s.resolved_display.borrow();
+        stamps.push(display_snapshot::Stamp::capture(&canvas, frame.as_ref()));
         let (image, editor) =
             display_snapshot::capture(&canvas, frame.as_ref()).ok_or_else(stale)?;
         sources.push(Source {
@@ -80,18 +89,63 @@ pub(super) unsafe fn start(
         .iter()
         .find(|d| &d.state.unit_id == anchor)
         .ok_or_else(stale)?;
-    let options = Options {
-        layout: ACTIONS[cmd - BASE].0,
-        fit: false,
-        gap: 0,
-        background: [255; 3],
+    let choice = if cmd == BASE + ACTIONS.len() {
+        let identity = app.workspace.identity_stamp();
+        let gate =
+            crate::desktop::file_dialog::Guard::begin(&d.state.file_dialog).ok_or_else(stale)?;
+        let choice = dialog::choose(d.window.0)?;
+        drop(gate);
+        let Some(choice) = choice else { return Ok(()) };
+        if !identity.matches(&app.workspace)
+            || menu::Snapshot::capture(app, anchor).selected_targets() != selected
+            || !selected.iter().zip(&stamps).all(|(t, stamp)| {
+                app.documents
+                    .iter()
+                    .find(|doc| doc.state.unit_id == t.id)
+                    .is_some_and(|doc| {
+                        display_snapshot::ready(&doc.state)
+                            && stamp.matches(
+                                &doc.state.canvas.borrow(),
+                                doc.state.resolved_display.borrow().as_ref(),
+                            )
+                    })
+            })
+        {
+            return Err(stale());
+        }
+        choice
+    } else {
+        dialog::Choice {
+            options: Options {
+                layout: ACTIONS[cmd - BASE].0,
+                fit: false,
+                gap: 0,
+                background: [255; 3],
+            },
+            destination: None,
+        }
     };
-    open_job::start_destination(
-        d.window.0,
-        &d.state,
-        open_job::Input::Stitch(Job { sources, options }),
-        true,
-    )
+    let job = Job {
+        sources,
+        options: choice.options,
+    };
+    if let Some(path) = choice.destination {
+        if d.state.export.borrow().is_some() {
+            return Err(failure("export-start-busy"));
+        }
+        crate::desktop::export_job::spawn(d.window.0, &d.state, move || {
+            let _apt = crate::desktop::Apartment::new().map_err(|e| e.to_string())?;
+            let stop = AtomicBool::new(false);
+            let image = job.render(&stop).map_err(|e| e.to_string())?;
+            let bytes = export::png_raw(&image, &stop).map_err(|e| e.to_string())?;
+            crate::session_file_write::Staged::prepare_bytes(&path, bytes, &stop)
+                .and_then(|s| s.commit_new(&stop))
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        return Ok(());
+    }
+    open_job::start_destination(d.window.0, &d.state, open_job::Input::Stitch(job), true)
 }
 impl Job {
     pub(in crate::desktop) fn render(self, cancel: &AtomicBool) -> Result<Image> {

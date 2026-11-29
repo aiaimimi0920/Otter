@@ -10,9 +10,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 ## 1. Runtime boundaries
 
 - Stitching captures the selected pins' committed displays. The existing
-  import worker renders their annotations and masks first, passes only
-  flattened buffers to the core layout, and publishes a new pin without
-  editable source layers or capture provenance.
+  import and export workers share a compositor that applies annotations and masks
+  before layout. They publish either a flat pin or an exclusively created PNG,
+  without editable source layers or capture provenance.
 
 - Ordinary region capture gets element bounds from a separate ordinary-token,
   Job-limited UI Automation worker. The selector never waits for COM or child

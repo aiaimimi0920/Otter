@@ -208,7 +208,7 @@ pub(super) unsafe fn capture_dialog(
     Ok(())
 }
 
-unsafe fn spawn(
+pub(super) unsafe fn spawn(
     hwnd: HWND,
     state: &State,
     operation: impl FnOnce() -> Result<(), String> + Send + 'static,
