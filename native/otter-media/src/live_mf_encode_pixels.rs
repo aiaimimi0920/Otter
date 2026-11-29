@@ -1,6 +1,6 @@
 //! BGRA -> BT709 limited NV12 directly into this MF buffer, without another full-frame Vec, checking cancellation per row.
 use super::*;
-pub(super) fn input(
+pub(crate) fn input(
     bgra: &[u8],
     size: [u32; 2],
     timestamp: i64,

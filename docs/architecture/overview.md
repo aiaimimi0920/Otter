@@ -12,6 +12,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 - The recording GIF encoder consumes already-flattened opaque frames. It retains
   only the previous frame for delta comparison and cannot open a capture device.
   Finishing an encoded stream is not publication of a recording file.
+  The silent MP4 sink accepts a writable, seekable Media Foundation byte
+  stream and pads odd physical dimensions without sampling outside the input.
 
 - Pixel comparison freezes settled display snapshots on confirmation, including
   the effect node’s own overlays. The protected modeless observer retains flattened

@@ -45,9 +45,9 @@ impl Drop for Permit {
     }
 }
 
-struct Runtime(PhantomData<Rc<()>>);
+pub(crate) struct Runtime(PhantomData<Rc<()>>);
 impl Runtime {
-    fn start() -> Result<Self> {
+    pub(crate) fn start() -> Result<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
