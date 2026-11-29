@@ -53,7 +53,7 @@ fn bounded_disk_sink_finalizes_movie_and_rejects_writes_past_quota() {
 unsafe fn private_stream() -> IMFByteStream {
     MFCreateMFByteStreamOnStreamEx(&InMemoryRandomAccessStream::new().unwrap()).unwrap()
 }
-unsafe fn bytes(stream: &IMFByteStream, len: u64) -> Vec<u8> {
+pub(super) unsafe fn bytes(stream: &IMFByteStream, len: u64) -> Vec<u8> {
     assert!((1..1_000_000).contains(&len));
     stream.SetCurrentPosition(0).unwrap();
     let mut data = vec![0; len as usize];

@@ -12,6 +12,9 @@ use windows::{
         Media::MediaFoundation::*,
     },
 };
+#[cfg(test)]
+#[path = "record_aac_extent_tests.rs"]
+mod aac_extent;
 #[path = "record_mp4_audio.rs"]
 mod audio;
 #[path = "record_mp4_disk.rs"]
@@ -27,6 +30,7 @@ pub struct Mp4 {
     padded: [u32; 2],
     fps: i64,
     frames: i64,
+    video_end_hns: i64,
     // Keep a conservative reservation for in-flight conversion surfaces. The
     // synchronous writer keeps its default throttling; never queue raw frames.
     _lease: crate::byte_budget::Lease,
@@ -171,6 +175,7 @@ impl Mp4 {
                 padded,
                 fps: fps.into(),
                 frames: 0,
+                video_end_hns: 0,
                 _lease: lease,
                 _runtime: runtime,
             })
@@ -214,7 +219,7 @@ impl Mp4 {
         };
         let time = self.frames * 10_000_000 / self.fps;
         let next = ((self.frames + 1) * 10_000_000 / self.fps).min(end_hns);
-        if next <= time {
+        if next <= time || time != self.video_end_hns {
             return Err(invalid());
         }
         let sample = pixels::input(input, self.padded, time, stop)?;
@@ -224,6 +229,7 @@ impl Mp4 {
             self.writer.WriteSample(self.track, &sample)?;
         }
         self.frames += 1;
+        self.video_end_hns = next;
         Ok(self)
     }
     pub fn pcm(&mut self, data: &[u8], stop: &AtomicBool) -> Result<()> {
@@ -234,7 +240,14 @@ impl Mp4 {
     }
     pub fn finish(self, stop: &AtomicBool) -> Result<()> {
         running(stop)?;
-        if self.frames == 0 || self.audio.as_ref().is_some_and(|a| a.samples == 0) {
+        // Validate submitted media, not AAC packet duration (which may include padding).
+        let expected_samples = ((self.video_end_hns * 48_000 + 5_000_000) / 10_000_000) as u64;
+        if self.frames == 0
+            || self
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.samples == 0 || a.samples != expected_samples)
+        {
             return Err(invalid());
         }
         unsafe {
