@@ -23,6 +23,65 @@ fn placement_rejects_overlap_and_uses_signed_physical_bounds() {
     }
 }
 #[test]
+fn private_recording_window_moves_minimizes_closes_and_rejects_protection() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        use windows::Win32::UI::HiDpi::*;
+        struct Dpi(DPI_AWARENESS_CONTEXT);
+        impl Drop for Dpi {
+            fn drop(&mut self) {
+                unsafe {
+                    SetThreadDpiAwarenessContext(self.0);
+                }
+            }
+        }
+        let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        assert!(!previous.0.is_null());
+        let _dpi = Dpi(previous);
+        let make = || {
+            crate::desktop::Window(
+                CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    w!("recording fixture"),
+                    WS_POPUP,
+                    -400,
+                    -300,
+                    80,
+                    48,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+        let source = make();
+        SetLayeredWindowAttributes(source.0, COLORREF(0), 255, LWA_ALPHA).unwrap();
+        let _ = ShowWindow(source.0, SW_SHOWNOACTIVATE);
+        let target = WindowTarget::bind(source.0).unwrap();
+        for (x, y) in [(-400, -300), (-200, -50)] {
+            SetWindowPos(source.0, None, x, y, 80, 48, SWP_NOACTIVATE | SWP_NOZORDER).unwrap();
+            assert_eq!(
+                window_capture::bounds(&target).unwrap(),
+                rect(x, y, x + 80, y + 48)
+            );
+        }
+        let _ = ShowWindow(source.0, SW_SHOWMINNOACTIVE);
+        assert!(IsIconic(source.0).as_bool() && window_capture::bounds(&target).is_err());
+        let _ = ShowWindow(source.0, SW_SHOWNOACTIVATE);
+        assert!(window_capture::bounds(&target).is_ok());
+        SetWindowDisplayAffinity(source.0, WDA_EXCLUDEFROMCAPTURE).unwrap();
+        assert!(window_capture::bounds(&target).is_err());
+        assert!(window_capture::Window::open(target.clone()).is_err());
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(source.0, &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+        drop(source);
+        assert!(window_capture::bounds(&target).is_err());
+    });
+}
+#[test]
 fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("record-hud-{:?}", unsafe {
@@ -39,6 +98,7 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
     let observed = Arc::new(AtomicU32::new(0));
     let o = observed.clone();
     let hud = Hud {
+        window: None,
         rect: rect(-100, -60, -50, 0),
         work: rect(-2000, -1200, 0, 0),
         launch: Box::new(move |_, fps, flags| {

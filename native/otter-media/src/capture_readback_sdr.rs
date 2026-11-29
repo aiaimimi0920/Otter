@@ -8,6 +8,25 @@ pub unsafe fn region(
     area: Region,
     cancel: &AtomicBool,
 ) -> Result<SdrFrame, Error> {
+    read(context, source, area, cancel, false)
+}
+/// HWND frames may have transparent pixels carrying unrelated RGB. Never
+/// turn those bytes into visible content when flattening for a recording.
+pub unsafe fn window(
+    context: &ID3D11DeviceContext,
+    source: &ID3D11Texture2D,
+    area: Region,
+    cancel: &AtomicBool,
+) -> Result<SdrFrame, Error> {
+    read(context, source, area, cancel, true)
+}
+unsafe fn read(
+    context: &ID3D11DeviceContext,
+    source: &ID3D11Texture2D,
+    area: Region,
+    cancel: &AtomicBool,
+    window: bool,
+) -> Result<SdrFrame, Error> {
     read_mapped(
         context,
         source,
@@ -16,7 +35,15 @@ pub unsafe fn region(
         cancel,
         crate::pixels::reserve,
         |data, width, height, stride| {
-            copy(data, width, height, stride, cancel, crate::pixels::reserve)
+            copy(
+                data,
+                width,
+                height,
+                stride,
+                cancel,
+                window,
+                crate::pixels::reserve,
+            )
         },
     )
 }
@@ -27,6 +54,7 @@ fn copy(
     height: u32,
     stride: usize,
     cancel: &AtomicBool,
+    window: bool,
     reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
 ) -> Result<SdrFrame, Error> {
     check(cancel)?;
@@ -44,7 +72,11 @@ fn copy(
     for row in data.chunks_exact(stride).take(height as usize) {
         check(cancel)?;
         for px in row[..row_bytes].chunks_exact(4) {
-            bytes.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            if window && px[3] != 255 {
+                bytes.extend_from_slice(&[0, 0, 0, 255]);
+            } else {
+                bytes.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
         }
     }
     check(cancel)?;
@@ -64,18 +96,32 @@ mod tests {
         let budget = crate::byte_budget::Budget::new(8);
         let data = [1, 2, 3, 0, 9, 9, 9, 9, 4, 5, 6, 128, 9, 9, 9, 9];
         let cancel = AtomicBool::new(false);
-        let output = copy(&data, 1, 2, 8, &cancel, |n| budget.reserve(n)).unwrap();
+        let output = copy(&data, 1, 2, 8, &cancel, false, |n| budget.reserve(n)).unwrap();
         assert_eq!((output.width, output.height), (1, 2));
         assert_eq!(&*output.pixels, &[1, 2, 3, 255, 4, 5, 6, 255]);
         assert_eq!(budget.used(), 8);
         drop(output);
         assert!(matches!(
-            copy(&data, 1, 2, 8, &cancel, |n| {
+            copy(&data, 1, 2, 8, &cancel, false, |n| {
                 cancel.store(true, Ordering::Release);
                 budget.reserve(n)
             }),
             Err(Error::Cancelled)
         ));
         assert_eq!(budget.used(), 0);
+    }
+    #[test]
+    fn window_recording_never_exposes_rgb_hidden_by_alpha() {
+        let out = copy(
+            &[1, 2, 3, 0, 4, 5, 6, 128, 7, 8, 9, 255],
+            3,
+            1,
+            12,
+            &AtomicBool::new(false),
+            true,
+            crate::pixels::reserve,
+        )
+        .unwrap();
+        assert_eq!(&*out.pixels, &[0, 0, 0, 255, 0, 0, 0, 255, 7, 8, 9, 255]);
     }
 }

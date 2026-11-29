@@ -12,6 +12,7 @@ pub(super) fn select_realtime(
     release::select(windows, vec![], last, false).map(|s| s.map(|(r, _)| r))
 }
 pub(super) use release::bar::{docked, toggle_dock};
+pub(super) use release::record as select_record_target;
 pub(super) fn select_with_intent(
     last: Option<crate::capture_last_region::Last>,
     dock: bool,

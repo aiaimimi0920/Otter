@@ -6,6 +6,7 @@ record-pause = Pause
 record-resume = Resume
 record-folder = Save the recording in this folder
 record-export-title = Export recording · Choose format
+record-select-title = Record: drag a fixed region or double-click a window to follow it
 record-trim-start = Start (ms)
 record-trim-end = End (ms)
 record-trim-info = Sampled preview · Selected { $selected } of { $total } ms. Source: { $bytes } bytes. Export limit: 256 MiB.

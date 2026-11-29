@@ -6,6 +6,7 @@ record-pause = 暂停
 record-resume = 继续
 record-folder = 选择保存录像的文件夹
 record-export-title = 导出录像 · 选择格式
+record-select-title = 录屏：拖动选择固定区域，或双击跟随一个窗口
 record-trim-start = 起点（毫秒）
 record-trim-end = 终点（毫秒）
 record-trim-info = 抽样预览 · 已选 { $selected } 毫秒，总长 { $total } 毫秒。源文件 { $bytes } 字节，导出上限 256 MiB。

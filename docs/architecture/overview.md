@@ -19,7 +19,11 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   the producer. Its lossless preview uses an exclusive, quota-limited disk
   stream deleted by Windows on final handle close, including process exit.
   The region recorder starts sampling only after an explicit Start in the
-  protected out-of-region control strip. Stops return private WebP recordings;
+  protected out-of-region control strip. A drag grants fixed physical coordinates;
+  a double-click binds one WGC window item and never falls back to monitor pixels.
+  Window minimization, disappearance or unreadable capture protection fails closed.
+  Window frames fit the original encoding canvas after DPI/size changes.
+  Stops return private WebP recordings;
   a protected format chooser selects GIF, silent H.264 MP4 or animated WebP,
   and a separate folder choice authorizes saving, never clipboard publication.
   Transcoding reads only the sealed lossless recording. The MP4 writer seeks

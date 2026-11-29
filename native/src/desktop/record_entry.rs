@@ -33,14 +33,40 @@ struct Controls {
     finish: AtomicBool,
     elapsed: AtomicU64,
 }
-fn worker(rect: RECT, fps: u32, flags: Arc<Controls>) -> io::Result<CaptureJob<Recording>> {
+use otter_runtime::{
+    capture_wgc::recording as window_capture, live_window_target::Target as WindowTarget,
+};
+fn worker(
+    rect: RECT,
+    window: Option<WindowTarget>,
+    fps: u32,
+    flags: Arc<Controls>,
+) -> io::Result<CaptureJob<Recording>> {
     CaptureJob::spawn(move |cancel| {
-        let target = Target::resolve(rect).map_err(|e| format!("{e:?}"))?;
-        let r = target.region();
+        let (w, h) =
+            otter_runtime::capture_target::dimensions(rect).map_err(|e| format!("{e:?}"))?;
         let size = [
-            r.width.try_into().map_err(|_| "width")?,
-            r.height.try_into().map_err(|_| "height")?,
+            w.try_into().map_err(|_| "width")?,
+            h.try_into().map_err(|_| "height")?,
         ];
+        let frame: Box<dyn Fn() -> io::Result<crate::pixels::Pixels>> = match window {
+            Some(target) => {
+                let source = window_capture::Window::open(target).map_err(|e| e.to_string())?;
+                Box::new(move || source.frame(size, cancel))
+            }
+            None => {
+                let region = Target::resolve(rect).map_err(|e| format!("{e:?}"))?;
+                Box::new(move || {
+                    let p = region
+                        .capture_sdr(cancel)
+                        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+                    if (p.width, p.height) != (w, h) {
+                        return Err(io::Error::other("recording target changed"));
+                    }
+                    Ok(p.pixels)
+                })
+            }
+        };
         let start = Instant::now();
         let clock = || start.elapsed().as_millis() as u64;
         let mut s = Session::start(
@@ -61,17 +87,7 @@ fn worker(rect: RECT, fps: u32, flags: Arc<Controls>) -> io::Result<CaptureJob<R
             if flags.finish.load(Ordering::Acquire) || s.at_limit() {
                 return s.finish(now).map_err(|e| e.to_string());
             }
-            s = s
-                .tick(now, || {
-                    let p = target
-                        .capture_sdr(cancel)
-                        .map_err(|e| io::Error::other(format!("{e:?}")))?;
-                    if (p.width, p.height) != (r.width, r.height) {
-                        return Err(io::Error::other("recording target changed"));
-                    }
-                    Ok(p.pixels)
-                })
-                .map_err(|e| e.to_string())?;
+            s = s.tick(now, &frame).map_err(|e| e.to_string())?;
             flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
             // Bound idle wakeups. Capture time counts toward the next slot.
             let interval = Duration::from_micros(1_000_000 / u64::from(fps));
@@ -113,8 +129,33 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
     }
 }
 unsafe fn run(owner: HWND) -> Result<()> {
-    let Some(rect) = capture_region::select_realtime(capture_windows::snapshot()?, None)? else {
+    let candidates = capture_windows::candidates()?;
+    let Some((rect, whole)) =
+        capture_region::select_record_target(candidates.iter().map(|c| c.0).collect())?
+    else {
         return Ok(());
+    };
+    let window = if whole {
+        let &(_, raw, pid) = candidates
+            .iter()
+            .find(|c| {
+                c.0.left <= rect.left
+                    && c.0.top <= rect.top
+                    && c.0.right >= rect.right
+                    && c.0.bottom >= rect.bottom
+            })
+            .ok_or_else(|| Error::from(E_ABORT))?;
+        let hwnd = HWND(raw as *mut _);
+        if hwnd == GetShellWindow() || hwnd == GetDesktopWindow() {
+            return Err(Error::from(E_ACCESSDENIED));
+        }
+        let target = WindowTarget::bind(hwnd)?;
+        if target.process_id() != pid || window_capture::bounds(&target).map_err(fail)? != rect {
+            return Err(Error::from(E_ABORT));
+        }
+        Some(target)
+    } else {
+        None
     };
     let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);
     let mut info = MONITORINFO {
@@ -122,7 +163,7 @@ unsafe fn run(owner: HWND) -> Result<()> {
         ..Default::default()
     };
     GetMonitorInfoW(monitor, &mut info).ok()?;
-    let Some(movie) = hud::show(owner, rect, info.rcWork)? else {
+    let Some(movie) = hud::show(owner, rect, info.rcWork, window)? else {
         return Ok(());
     };
     if !IsWindow(Some(owner)).as_bool() {
