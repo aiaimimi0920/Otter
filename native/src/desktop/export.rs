@@ -16,6 +16,8 @@ pub(super) mod projection;
 mod raw;
 #[path = "export_style.rs"]
 pub(super) mod style;
+#[path = "export_watermark.rs"]
+pub(super) mod watermark;
 use crate::{
     editor::Editor,
     viewport::{checked_image_bytes, Point, Viewport},

@@ -167,6 +167,7 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 temp_dir.clone(),
                 pass == 2,
                 &preference,
+                &|| None,
             )
             .unwrap();
             worker.join().unwrap();

@@ -1,0 +1,181 @@
+//! Drive both real export modals on a private desktop. Use only synthetic
+//! pixels and a unique local profile; never populate the system clipboard.
+use super::*;
+use crate::desktop::image::Image;
+use windows::core::w;
+unsafe fn modal(tid: u32, owner: isize) -> HWND {
+    unsafe extern "system" fn find(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+        let (owner, out) = &mut *(lp.0 as *mut (isize, HWND));
+        if GetWindow(h, GW_OWNER).is_ok_and(|w| w.0 as isize == *owner)
+            && IsWindowVisible(h).as_bool()
+        {
+            *out = h;
+            return false.into();
+        }
+        true.into()
+    }
+    for _ in 0..500 {
+        let mut state = (owner, HWND::default());
+        let _ = EnumThreadWindows(tid, Some(find), LPARAM(&mut state as *mut _ as isize));
+        if !state.1.is_invalid() {
+            return state.1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("owned modal did not appear");
+}
+struct Guard(HWND);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+unsafe fn drive(tid: u32, owner: isize, pass: usize) {
+    let dialog = modal(tid, owner);
+    let _outer = Guard(dialog);
+    PostMessageW(Some(dialog), WM_COMMAND, WPARAM(330), LPARAM(0)).unwrap();
+    let h = modal(tid, dialog.0 as isize);
+    let _inner = Guard(h);
+    let mut affinity = WINDOW_DISPLAY_AFFINITY::default();
+    GetWindowDisplayAffinity(h, &mut affinity.0).unwrap();
+    assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE);
+    if pass == 0 {
+        assert_eq!(
+            SendDlgItemMessageW(h, 10, BM_GETCHECK, WPARAM(0), LPARAM(0)).0,
+            0
+        );
+        SendDlgItemMessageW(h, 10, BM_CLICK, WPARAM(0), LPARAM(0));
+        label(h, 11, "{sourceApp}").unwrap();
+        label(h, 18, "81").unwrap();
+        SendMessageW(h, WM_COMMAND, Some(WPARAM(1)), None);
+        assert_eq!(read_field(h, 19), crate::ui_text::text("watermark-invalid"));
+        label(h, 18, "80").unwrap();
+    } else {
+        assert_eq!(read_field(h, 11), "{sourceApp}");
+        assert_eq!(read_field(h, 18), "80");
+        assert_eq!(
+            SendDlgItemMessageW(h, 10, BM_GETCHECK, WPARAM(0), LPARAM(0)).0,
+            1
+        );
+        label(h, 11, "unsaved").unwrap();
+    }
+    SendMessageW(
+        h,
+        WM_COMMAND,
+        Some(WPARAM(if pass == 1 { 2 } else { 1 })),
+        None,
+    );
+    SendMessageW(
+        dialog,
+        WM_COMMAND,
+        Some(WPARAM(if pass == 0 { 1 } else { 2 })),
+        None,
+    );
+}
+#[test]
+fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join(".tmp")
+            .join(format!("wm-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let owner = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("synthetic"),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let tid = windows::Win32::System::Threading::GetCurrentThreadId();
+        let raw = owner.0 as isize;
+        for pass in 0..3 {
+            let mut pixels = Vec::new();
+            for _ in 0..96 {
+                for x in 0..192 {
+                    let v = if x % 16 < 8 { 0 } else { 255 };
+                    pixels.extend([v, v, v, 255]);
+                }
+            }
+            let source = Source {
+                image: Image {
+                    width: 192,
+                    height: 96,
+                    pixels: pixels.into(),
+                },
+                editor: Default::default(),
+                style: Default::default(),
+                opacity: 1.,
+            };
+            let pref = preference::Preference::load(Some(&root)).unwrap();
+            let worker = std::thread::spawn(move || drive(tid, raw, pass));
+            let calls = std::cell::Cell::new(0);
+            let picked = choose(
+                owner,
+                source,
+                "mark".into(),
+                root.clone(),
+                false,
+                &pref,
+                &|| {
+                    calls.set(calls.get() + 1);
+                    Some("SYNTHETIC".into())
+                },
+            )
+            .unwrap();
+            worker.join().unwrap();
+            assert_eq!(calls.get(), 1);
+            if pass != 0 {
+                assert!(picked.is_none());
+                continue;
+            }
+            let choice = picked.unwrap();
+            assert_eq!(choice.path.parent(), Some(root.as_path()));
+            let path = choice.path.clone();
+            choice.commit(pref).unwrap();
+            let image = crate::desktop::export::decode_png(std::fs::read(path).unwrap());
+            let (mut light, mut dark) = (0, 0);
+            for (i, p) in image.pixels.chunks_exact(4).enumerate() {
+                let x = i % 192;
+                let y = i / 192;
+                if y < 40 {
+                    assert_eq!(p[0], if x % 16 < 8 { 0 } else { 255 });
+                    continue;
+                }
+                if x % 16 < 8 && p[0] > 145 {
+                    light += 1;
+                }
+                if x % 16 >= 8 && p[0] < 110 {
+                    dark += 1;
+                }
+            }
+            assert!(
+                light > 30 && dark > 30,
+                "fill on black={light}, outline on white={dark}"
+            );
+            let json = std::fs::read_to_string(root.join("beautify-style-v1.json")).unwrap();
+            assert!(!json.contains("SYNTHETIC"));
+        }
+        assert_eq!(
+            preference::Preference::load(Some(&root))
+                .unwrap()
+                .mark
+                .pattern,
+            "{sourceApp}"
+        );
+        DestroyWindow(owner).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}

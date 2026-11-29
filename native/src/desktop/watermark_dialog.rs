@@ -1,0 +1,238 @@
+//! Transactional modal. Edits belong to this dialog until OK; the outer
+//! export still owns the final file/preference commit.
+use super::{label, read_field, Mark, USER};
+use crate::ui_text::text;
+use windows::{
+    core::{Result, HSTRING},
+    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+};
+
+const POSITIONS: [&str; 6] = [
+    "watermark-tile",
+    "watermark-tl",
+    "watermark-tr",
+    "watermark-bl",
+    "watermark-br",
+    "watermark-bc",
+];
+fn template() -> Vec<u32> {
+    let mut v = Vec::new();
+    let dw = |v: &mut Vec<u16>, n: u32| v.extend([n as u16, (n >> 16) as u16]);
+    let string = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
+    dw(
+        &mut v,
+        WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
+    );
+    dw(&mut v, 0);
+    v.extend([20, 0, 0, 310, 229, 0, 0]);
+    string(&mut v, text("watermark-title"));
+    v.push(9);
+    string(&mut v, "Microsoft YaHei UI");
+    let mut item = |id, class, style, x, y, w, h, s: &str| {
+        if v.len() % 2 != 0 {
+            v.push(0);
+        }
+        dw(&mut v, style | WS_CHILD.0 | WS_VISIBLE.0);
+        dw(&mut v, 0);
+        v.extend([x, y, w, h, id, 0xffff, class]);
+        string(&mut v, s);
+        v.push(0);
+    };
+    item(
+        10,
+        0x80,
+        WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+        8,
+        6,
+        286,
+        16,
+        text("watermark-enable"),
+    );
+    for (i, key) in [
+        "watermark-pattern",
+        "watermark-position",
+        "watermark-angle",
+        "watermark-step-x",
+        "watermark-step-y",
+        "watermark-size",
+        "watermark-color",
+        "watermark-opacity",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = 26 + i as u16 * 20;
+        item(40 + i as u16, 0x82, 0, 8, y + 2, 158, 15, text(key));
+        if i == 1 {
+            item(
+                12,
+                0x85,
+                WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWNLIST as u32,
+                170,
+                y,
+                130,
+                100,
+                "",
+            );
+        } else {
+            item(
+                11 + i as u16,
+                0x81,
+                WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
+                170,
+                y,
+                130,
+                16,
+                "",
+            );
+        }
+    }
+    item(19, 0x82, 0, 8, 187, 292, 18, "");
+    item(
+        1,
+        0x80,
+        WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
+        160,
+        208,
+        65,
+        16,
+        text("common-ok"),
+    );
+    item(
+        2,
+        0x80,
+        WS_TABSTOP.0,
+        234,
+        208,
+        65,
+        16,
+        text("common-cancel"),
+    );
+    v.push(0);
+    v.chunks_exact(2)
+        .map(|p| p[0] as u32 | ((p[1] as u32) << 16))
+        .collect()
+}
+unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
+    SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
+    SendDlgItemMessageW(h, 10, BM_SETCHECK, WPARAM(s.enabled as usize), LPARAM(0));
+    for key in POSITIONS {
+        let label = HSTRING::from(text(key));
+        if SendDlgItemMessageW(
+            h,
+            12,
+            CB_ADDSTRING,
+            WPARAM(0),
+            LPARAM(label.as_ptr() as isize),
+        )
+        .0 < 0
+        {
+            return Err(windows::core::Error::new(
+                E_FAIL,
+                "Watermark layout control",
+            ));
+        }
+    }
+    SendDlgItemMessageW(h, 12, CB_SETCURSEL, WPARAM(s.position as usize), LPARAM(0));
+    for (id, val) in [
+        (11, s.pattern.clone()),
+        (13, s.angle.to_string()),
+        (14, s.step[0].to_string()),
+        (15, s.step[1].to_string()),
+        (16, s.size.to_string()),
+        (17, format!("#{:06X}", s.rgb)),
+        (18, s.opacity.to_string()),
+    ] {
+        SendDlgItemMessageW(
+            h,
+            id,
+            0x00c5,
+            WPARAM(if id == 11 { 256 } else { 12 }),
+            LPARAM(0),
+        );
+        label(h, id, &val)?;
+    }
+    Ok(())
+}
+unsafe fn read(h: HWND) -> Option<Mark> {
+    let color = read_field(h, 17);
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let s = Mark {
+        enabled: SendDlgItemMessageW(h, 10, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1,
+        pattern: read_field(h, 11),
+        position: SendDlgItemMessageW(h, 12, CB_GETCURSEL, WPARAM(0), LPARAM(0))
+            .0
+            .try_into()
+            .ok()?,
+        angle: read_field(h, 13).parse().ok()?,
+        step: [
+            read_field(h, 14).parse().ok()?,
+            read_field(h, 15).parse().ok()?,
+        ],
+        size: read_field(h, 16).parse().ok()?,
+        rgb: u32::from_str_radix(hex, 16).ok()?,
+        opacity: read_field(h, 18).parse().ok()?,
+    };
+    s.valid().then_some(s)
+}
+struct Session {
+    value: Mark,
+    error: Option<windows::core::Error>,
+}
+unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if msg == WM_INITDIALOG {
+        SetWindowLongPtrW(h, USER, lp.0);
+        let session = &mut *(lp.0 as *mut Session);
+        if let Err(e) = init(h, &session.value) {
+            session.error = Some(e);
+            let _ = EndDialog(h, 0);
+        }
+        return 1;
+    }
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(h, USER, 0);
+        return 0;
+    }
+    let id = (wp.0 & 0xffff) as i32;
+    if msg == WM_CLOSE || (msg == WM_COMMAND && id == 2) {
+        let _ = EndDialog(h, 0);
+        return 1;
+    }
+    if msg == WM_COMMAND && id == 1 {
+        if let Some(value) = read(h) {
+            let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
+            if !ptr.is_null() {
+                (*ptr).value = value;
+                let _ = EndDialog(h, 1);
+            }
+        } else {
+            let _ = label(h, 19, text("watermark-invalid"));
+        }
+        return 1;
+    }
+    0
+}
+pub(super) unsafe fn choose(owner: HWND, current: &Mark) -> Result<Option<Mark>> {
+    let mut session = Session {
+        value: current.clone(),
+        error: None,
+    };
+    let result = DialogBoxIndirectParamW(
+        None,
+        template().as_ptr().cast(),
+        Some(owner),
+        Some(proc),
+        LPARAM(&mut session as *mut _ as isize),
+    );
+    if let Some(e) = session.error {
+        return Err(e);
+    }
+    match result {
+        -1 => Err(windows::core::Error::from_win32()),
+        1 => Ok(Some(session.value)),
+        _ => Ok(None),
+    }
+}

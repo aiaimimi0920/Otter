@@ -48,12 +48,13 @@ fn check(stop: &AtomicBool) -> Result<()> {
 impl Source {
     #[cfg(test)]
     pub fn encode(&self, fmt: Format, stop: &AtomicBool) -> Result<Pixels> {
-        self.encode_wrapped(fmt, None, stop, |_, _| Ok(()))
+        self.encode_wrapped(fmt, None, None, stop, |_, _| Ok(()))
     }
     pub(in crate::desktop) fn encode_wrapped(
         &self,
         fmt: Format,
         wrapper: Option<&source_resolution::beautify::Settings>,
+        mark: Option<(&watermark::Settings, Option<&str>)>,
         stop: &AtomicBool,
         thumbnail: impl FnOnce(&IWICImagingFactory, &IWICBitmap) -> Result<()>,
     ) -> Result<Pixels> {
@@ -88,6 +89,9 @@ impl Source {
         } else {
             composed
         };
+        if let Some((settings, app)) = mark {
+            unsafe { watermark::paint(&composed.bitmap, settings, app, stop)? };
+        }
         thumbnail(&wic, &composed.bitmap)?;
         let (mut w, mut h) = (0, 0);
         unsafe {

@@ -35,8 +35,11 @@ use destination::{swap_extension, unique_filename};
 pub(super) mod preference;
 #[path = "export_split.rs"]
 mod split;
+#[path = "watermark_dialog.rs"]
+mod watermark;
 #[path = "export_preview.rs"]
 mod worker;
+use crate::desktop::export::watermark::Settings as Mark;
 
 const USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
@@ -48,6 +51,7 @@ thread_local! {
 }
 
 pub(super) struct Choice {
+    mark: Mark,
     split: Option<crate::image_smart_split::Page>,
     controls: beautify::Controls,
     pub format: Format,
@@ -55,7 +59,9 @@ pub(super) struct Choice {
     pub path: PathBuf,
 }
 
-struct Panel {
+struct Panel<'a> {
+    mark: Mark,
+    resolve: &'a dyn Fn() -> Option<String>,
     beautify: beautify::Controls,
     preview: worker::Preview,
     slider: Option<layout::QualitySlider>,
@@ -81,6 +87,7 @@ pub(super) unsafe fn choose(
     default_dir: PathBuf,
     expanded: bool,
     preference: &preference::Preference,
+    resolve: &dyn Fn() -> Option<String>,
 ) -> Result<Option<Choice>> {
     let initial_dir = LAST_DIR
         .with_borrow(|d| d.clone())
@@ -90,6 +97,8 @@ pub(super) unsafe fn choose(
     let template =
         template::template(dimensions.0.max(dimensions.1) > crate::image_smart_split::THRESHOLD);
     let mut panel = Panel {
+        mark: preference.mark.clone(),
+        resolve,
         beautify: preference.controls,
         preview: worker::Preview::new(source),
         slider: None,
@@ -111,6 +120,7 @@ pub(super) unsafe fn choose(
         panel.beautify.expand();
     }
     panel.beautify.request(&mut panel.preview)?;
+    panel.preview.mark(&panel.mark, resolve);
     let result = DialogBoxIndirectParamW(
         None,
         template.as_ptr().cast(),
@@ -295,6 +305,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     let _ = SetFocus(Some(edit));
                 }
             }
+            WM_COMMAND if id == 330 => {
+                if let Some(mark) = watermark::choose(hwnd, &panel.mark)? {
+                    panel.preview.mark(&mark, panel.resolve);
+                    panel.mark = mark;
+                    panel.custom_status = None;
+                    panel.settled_size_text = None;
+                    panel.pending_since = Some(std::time::Instant::now());
+                    let _ = InvalidateRect(
+                        Some(GetDlgItem(Some(hwnd), layout::PREVIEW_ID)?),
+                        None,
+                        false,
+                    );
+                }
+            }
             WM_COMMAND if panel.beautify.command(id) || panel.beautify.choose_color(hwnd, id) => {
                 panel.beautify.request(&mut panel.preview)?;
                 panel.beautify.render(hwnd)?;
@@ -413,3 +437,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 #[cfg(test)]
 #[path = "export_save_dialog_tests.rs"]
 mod tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+#[path = "watermark_window_tests.rs"]
+mod watermark_window_tests;

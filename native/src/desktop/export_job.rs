@@ -122,17 +122,21 @@ pub(super) unsafe fn start_with_beautify(hwnd: HWND, state: &State, expanded: bo
             return;
         }
     };
-    let choice = match options_panel::choose(hwnd, source, stem, default_dir, expanded, &preference)
-    {
-        Ok(Some(choice)) => choice,
-        Ok(None) => return,
-        Err(e) => {
-            if IsWindow(Some(hwnd)).as_bool() {
-                report(hwnd, &e.to_string());
-            }
-            return;
-        }
+    let app = || match state.resolved_display.borrow().as_ref() {
+        Some(frame) => frame.naming.as_ref().map(|n| n.app.clone()),
+        None => state.canvas.borrow().source_naming().map(|n| n.app.clone()),
     };
+    let choice =
+        match options_panel::choose(hwnd, source, stem, default_dir, expanded, &preference, &app) {
+            Ok(Some(choice)) => choice,
+            Ok(None) => return,
+            Err(e) => {
+                if IsWindow(Some(hwnd)).as_bool() {
+                    report(hwnd, &e.to_string());
+                }
+                return;
+            }
+        };
     if !IsWindow(Some(hwnd)).as_bool() {
         return;
     }
@@ -200,6 +204,7 @@ pub(super) unsafe fn capture_dialog(
         default_export_directory(),
         false,
         &preference,
+        &|| None,
     )? {
         if IsWindow(Some(hwnd)).as_bool() {
             spawn(hwnd, state, move || choice.commit(preference));

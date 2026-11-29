@@ -115,6 +115,7 @@ pub(super) unsafe fn confirm(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
                 LAST_DIR.with_borrow_mut(|slot| *slot = Some(parent.to_path_buf()));
             }
             panel.value = Some(Choice {
+                mark: panel.mark.clone(),
                 split,
                 controls: panel.beautify,
                 format: panel.preview.desired,

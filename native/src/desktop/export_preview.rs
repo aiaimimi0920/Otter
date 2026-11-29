@@ -34,6 +34,7 @@ type Candidate = (Pixels, Option<Image>);
 pub(super) struct Preview {
     source: Arc<Source>,
     pub desired: Format,
+    mark: Option<(crate::desktop::export::watermark::Settings, Option<String>)>,
     wrapper: Option<crate::desktop::export::source_resolution::beautify::Settings>,
     job: Option<(
         Format,
@@ -48,6 +49,7 @@ impl Preview {
         Self {
             source: Arc::new(source),
             desired: Format::Png,
+            mark: None,
             wrapper: None,
             job: None,
             result: None,
@@ -74,6 +76,19 @@ impl Preview {
         self.thumbnail = None;
         if let Some((_, stop, _)) = &self.job {
             stop.store(true, Ordering::Release);
+        }
+    }
+    pub fn mark(
+        &mut self,
+        settings: &crate::desktop::export::watermark::Settings,
+        resolve: &dyn Fn() -> Option<String>,
+    ) {
+        let next = settings
+            .enabled
+            .then(|| (settings.clone(), settings.app(resolve)));
+        if self.mark != next {
+            self.mark = next;
+            self.invalidate();
         }
     }
     /// No waiting in the modal loop. A request superseded and then reinstated
@@ -107,6 +122,7 @@ impl Preview {
             let source = self.source.clone();
             let fmt = self.desired;
             let wrapper = self.wrapper;
+            let mark = self.mark.clone();
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
             match std::thread::Builder::new()
@@ -116,25 +132,32 @@ impl Preview {
                     let _permit = permit;
                     let mut image = None;
                     source
-                        .encode_wrapped(fmt, wrapper.as_ref(), &flag, |wic, bitmap| {
-                            if wrapper.is_some() {
-                                let scaled = crate::desktop::drag_preview::prepare(wic, bitmap)?;
-                                image = Some(
-                                    crate::desktop::thumbnail_display::prepare(Image {
-                                        width: scaled.width,
-                                        height: scaled.height,
-                                        pixels: scaled.pixels,
-                                    })
-                                    .map_err(|e| {
-                                        windows::core::Error::new(
-                                            windows::Win32::Foundation::E_FAIL,
-                                            format!("Export preview: {e:?}"),
-                                        )
-                                    })?,
-                                );
-                            }
-                            Ok(())
-                        })
+                        .encode_wrapped(
+                            fmt,
+                            wrapper.as_ref(),
+                            mark.as_ref().map(|(s, a)| (s, a.as_deref())),
+                            &flag,
+                            |wic, bitmap| {
+                                if wrapper.is_some() || mark.is_some() {
+                                    let scaled =
+                                        crate::desktop::drag_preview::prepare(wic, bitmap)?;
+                                    image = Some(
+                                        crate::desktop::thumbnail_display::prepare(Image {
+                                            width: scaled.width,
+                                            height: scaled.height,
+                                            pixels: scaled.pixels,
+                                        })
+                                        .map_err(|e| {
+                                            windows::core::Error::new(
+                                                windows::Win32::Foundation::E_FAIL,
+                                                format!("Export preview: {e:?}"),
+                                            )
+                                        })?,
+                                    );
+                                }
+                                Ok(())
+                            },
+                        )
                         .map(|bytes| (bytes, image))
                         .map_err(|e| e.to_string())
                 }) {

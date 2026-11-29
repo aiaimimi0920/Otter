@@ -22,7 +22,7 @@ pub(super) fn template(long: bool) -> Vec<u32> {
     );
     dword(&mut v, 0);
     let extra = if long { 24 } else { 0 };
-    v.extend([if long { 26 } else { 24 }, 0, 0, 324, 314 + extra, 0, 0]);
+    v.extend([if long { 27 } else { 25 }, 0, 0, 324, 314 + extra, 0, 0]);
     text(&mut v, tr("export-title"));
     v.push(9);
     text(&mut v, "Microsoft YaHei UI");
@@ -79,6 +79,16 @@ pub(super) fn template(long: bool) -> Vec<u32> {
         (308, 0x80, WS_TABSTOP.0, 176, 200, 66, 18, ""),
         (309, 0x80, WS_TABSTOP.0, 246, 200, 66, 18, ""),
         (PREVIEW_ID as u16, 0x82, 0x000D, 12, 222, 300, 64, ""),
+        (
+            330,
+            0x80,
+            WS_TABSTOP.0,
+            12,
+            290 + extra,
+            126,
+            18,
+            tr("watermark-title"),
+        ),
         (
             IDOK.0 as u16,
             0x80,

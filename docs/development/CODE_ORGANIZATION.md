@@ -55,6 +55,7 @@ and repository `AGENTS.md` for development and verification requirements.
 | Local path leases | Media `install_file_leases` pins files and ancestor directories for archive output, checkpoint inspection and shader payload checks. |
 | Desktop arrangement | Core `pin_arrange_math`, `pin_shake_gesture`; desktop `application_pin_arrange` and `pin_arrange_palette` validate stable window owners, custom gap spacing, and position undo, while `application_pin_shake` and `pin_shake_input` own temporary visibility. |
 | Display export | Desktop `export_style` composes the frame; `export_save_dialog`, `export_save_template`, `export_preview` and `export_codec` own one-stop themed format/destination selection, bounded encoding and exact-size bytes. `capture_window_meta` samples only opted-in fields; `naming_context` consumes volatile capture identity, not current foreground state. |
+| Export watermark | `watermark_dialog` edits a draft; `export_beautify_preference` commits both styles against one profile baseline. `export_watermark` and `watermark_glyphs` shape and stroke the safe expanded text on the final WIC surface. |
 
 Keep detailed cancellation, capacity, input-validation and resource-lifetime constraints in the
 owning modules and adjacent tests, not a running fix log here. NeuroDesign owns shared control

@@ -1,6 +1,6 @@
 //! A dialog borrows one profile baseline. Only a successfully committed image
 //! can advance that baseline; competing windows never overwrite newer choices.
-use super::{beautify::Controls, Choice};
+use super::{beautify::Controls, Choice, Mark};
 use crate::ui_text::text;
 use std::{
     path::{Path, PathBuf},
@@ -8,10 +8,17 @@ use std::{
 };
 
 const FILE: &str = "beautify-style-v1.json";
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Styles {
+    controls: Controls,
+    mark: Mark,
+}
 pub(in crate::desktop::export_job) struct Preference {
     root: Option<PathBuf>,
     before: Option<Vec<u8>>,
     pub(super) controls: Controls,
+    pub(super) mark: Mark,
 }
 
 impl Preference {
@@ -28,6 +35,7 @@ impl Preference {
             root: root.map(Path::to_owned),
             before: None,
             controls: Controls::default(),
+            mark: Mark::default(),
         };
         let Some(root) = root else { return Ok(state) };
         crate::profile_directory::validate(root).map_err(|e| e.to_string())?;
@@ -48,22 +56,30 @@ impl Preference {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(state),
             Err(e) => return Err(e.to_string()),
         };
-        state.controls = serde_json::from_slice::<Controls>(&bytes)
+        let styles = serde_json::from_slice::<Styles>(&bytes)
+            .or_else(|_| {
+                serde_json::from_slice::<Controls>(&bytes).map(|controls| Styles {
+                    controls,
+                    mark: Mark::default(),
+                })
+            })
             .ok()
-            .filter(Controls::valid)
+            .filter(|s| s.controls.valid() && s.mark.valid())
             .ok_or_else(|| text("beautify-preference-invalid").to_owned())?;
+        state.controls = styles.controls;
+        state.mark = styles.mark;
         state.before = Some(bytes);
         Ok(state)
     }
 
-    fn save(self, controls: Controls, stop: &AtomicBool) -> Result<(), String> {
+    fn save(self, controls: Controls, mark: Mark, stop: &AtomicBool) -> Result<(), String> {
         let Some(root) = self.root else { return Ok(()) };
-        if self.controls == controls {
+        if self.controls == controls && self.mark == mark {
             return Ok(());
         }
         let _pins = crate::profile_directory::pin(&root).map_err(|e| e.to_string())?;
         let path = root.join(FILE);
-        let bytes = serde_json::to_vec(&controls).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec(&Styles { controls, mark }).map_err(|e| e.to_string())?;
         let lease =
             crate::pixels::reserve(bytes.capacity()).ok_or("Style byte budget exhausted")?;
         let bytes = crate::pixels::Pixels::from_reserved(bytes, lease);
@@ -94,11 +110,13 @@ impl Choice {
                 .and_then(|s| s.commit_new(&stop))
                 .map_err(|e| e.to_string())?;
         }
-        preference.save(self.controls, &stop).map_err(|error| {
-            crate::ui_text::format(
-                "beautify-preference-after-export",
-                &[("error", error.into())],
-            )
-        })
+        preference
+            .save(self.controls, self.mark, &stop)
+            .map_err(|error| {
+                crate::ui_text::format(
+                    "beautify-preference-after-export",
+                    &[("error", error.into())],
+                )
+            })
     }
 }
