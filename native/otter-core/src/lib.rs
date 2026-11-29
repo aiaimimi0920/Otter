@@ -34,6 +34,7 @@ pub mod pin_geometry;
 pub mod pin_lock_policy;
 pub mod pin_shake_gesture;
 pub mod pixel_alpha;
+pub mod pixel_edge_measure;
 pub mod pixels;
 pub mod polygon_geometry;
 pub mod projection_receive_policy;
