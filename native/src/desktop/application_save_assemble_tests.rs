@@ -32,6 +32,7 @@ pub(super) fn doc(unit: &str) -> Document {
         minified: None,
         transition: None,
         normal_opacity: 1.0,
+        pin_locked: false,
         mini_opacity: 0.9,
         frame_style: None,
         node_settings: Some(Default::default()),
@@ -68,6 +69,22 @@ pub(super) fn data(documents: Vec<Document>) -> Data {
 }
 fn plain(_: Document, fields: Map<String, Value>) -> Result<WindowCandidate, Error> {
     Ok(WindowCandidate::new(fields))
+}
+#[test]
+fn per_pin_position_lock_survives_workspace_encode_decode_and_unlock_removes_old_flag() {
+    for locked in [true, false] {
+        let mut pin = doc("pin");
+        pin.pin_locked = locked;
+        pin.pinned = true;
+        let mut snapshot = data(vec![pin]);
+        snapshot.original = Source::from(
+            br#"{"stickers":[{"id":"pin","x":0,"y":0,"w":20,"h":20,"pinLocked":true}],"links":[]}"#
+                .to_vec(),
+        );
+        let candidate = snapshot.assemble(&AtomicBool::new(false), plain).unwrap();
+        let decoded = crate::session_document::decode(&candidate.bytes).unwrap();
+        assert_eq!(decoded.windows[0].pin_locked, locked);
+    }
 }
 #[test]
 fn current_output_snapshot_replaces_history_and_empty_map_clears_it() {

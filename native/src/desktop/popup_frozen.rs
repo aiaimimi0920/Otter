@@ -8,6 +8,9 @@ use crate::{
 use windows::core::Result;
 #[path = "popup_frozen_index.rs"]
 mod index;
+#[path = "favorite_search.rs"]
+mod search;
+pub(super) const SEARCH: usize = 0x21cd;
 #[path = "popup_frozen_preview.rs"]
 mod preview;
 #[path = "popup_frozen_remove.rs"]
@@ -45,6 +48,7 @@ pub(super) struct LibraryMenu {
     previews: preview::Previews,
     thumbnail_slots: [Vec<usize>; 2],
     roots: [usize; 2],
+    search_slot: usize,
     source: Option<Source>,
     loaded: [usize; 2],
     data: Option<index::Index>,
@@ -94,7 +98,14 @@ impl LibraryMenu {
                 tree.push(parent);
             }
         }
+        let search_slot = tree.len();
+        tree.push(row(
+            SEARCH,
+            crate::ui_text::text("library-search-favorites").into(),
+            false,
+        ));
         Self {
+            search_slot,
             previews: preview::Previews::new(workers.previews.clone(), workers.notify.clone()),
             thumbnail_slots: Default::default(),
             roots,
@@ -225,6 +236,12 @@ impl LibraryMenu {
         Ok(())
     }
     fn update_reference(&self, menu: &mut Cascade) -> Result<()> {
+        menu.replace_action(
+            self.search_slot,
+            SEARCH,
+            crate::ui_text::text("library-search-favorites"),
+            !self.removing && self.entries(1).is_some_and(|e| !e.is_empty()),
+        )?;
         use super::super::reference_ui::{CLEAR_RECYCLE, CLEAR_REFERENCE};
         for (library, (command, label)) in [
             (CLEAR_RECYCLE, "library-empty-recycle-bin"),
@@ -341,6 +358,20 @@ impl LibraryMenu {
             kind: [Kind::RecycleBin, Kind::ReferenceLibrary][library],
             entry_id: entry.id.clone(),
         })
+    }
+    pub fn search(&self, owner: windows::Win32::Foundation::HWND) -> Result<Option<Choice>> {
+        let (Some(entries), Some(source)) = (self.entries(1), self.source.as_ref()) else {
+            return Ok(None);
+        };
+        if self.removing {
+            return Ok(None);
+        }
+        Ok(search::select(owner, entries)?.map(|slot| Choice {
+            remove: false,
+            source: source.clone(),
+            kind: Kind::ReferenceLibrary,
+            entry_id: entries[slot].id.clone(),
+        }))
     }
 }
 fn row(command: usize, label: String, enabled: bool) -> Item {

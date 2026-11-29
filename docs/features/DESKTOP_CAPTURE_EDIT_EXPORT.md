@@ -3,6 +3,14 @@
 These controls are in the internal development tree; this is not a public release or
 a hardware acceptance record.
 
+* **Lock one pin:** In browse mode press `L` or toggle the lock in its context
+  menu. The workspace remembers this lock. Dragging, resizing, wheel zoom,
+  edit entry and Escape dismissal are blocked; it does not enable pass-through.
+* **Search stored items:** History matches stored color, ID, dimensions and UTC date.
+  In the pin menu, **Search favorites…** also matches notes, source labels or
+  OCR summaries when already saved. Multiple words must all match; searching
+  does not run OCR or load full-resolution images.
+
 * **Built-in shortcuts:** Choose the authorized Otter device in Loom, edit its
   policy, and wait for the device's reply. Queued is not applied. Otter reads the
   saved policy locally on its next offline start. The master switch is separate;

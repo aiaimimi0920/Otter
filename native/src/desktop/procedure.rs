@@ -79,6 +79,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != WM_WINDOWPOSCHANGED {
         super::application::chrome::geometry(&state.chrome, hwnd, msg);
     }
+    if let Some(result) = super::group_lock::pin::dispatch(hwnd, state, msg, wp, lp) {
+        return result;
+    }
     if let Some(result) = geometry::before_dispatch(hwnd, state, msg, wp, lp) {
         return result;
     }

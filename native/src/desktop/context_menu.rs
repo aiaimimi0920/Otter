@@ -126,6 +126,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     if state.group_locked.get() && !super::group_lock::allows(command) {
         return Ok(());
     }
+    if command == super::group_lock::pin::COMMAND {
+        super::group_lock::pin::toggle(hwnd, state);
+        return Ok(());
+    }
     // Snapshot consumers must inspect the actual draft. Preparing the menu
     // first would silently cancel a redaction before Copy/Export checks it.
     if !matches!(command, EXPORT | super::copy_job::COMMAND) {

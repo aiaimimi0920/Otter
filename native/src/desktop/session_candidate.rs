@@ -50,6 +50,7 @@ pub struct Placement {
     pub crop: Option<crate::session_crop::Restored>,
     pub rasterized_full: bool,
     pub opacity_normal: f64,
+    pub pin_locked: bool,
     pub opacity_mini: f64,
     pub frame_style: crate::pin_frame_style::Style,
     pub(crate) mirror: crate::editor::MirrorState,

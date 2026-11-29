@@ -103,6 +103,9 @@ impl Canvas {
                             (size, dpi),
                         )?;
                     }
+                    if self.show_lock_marks {
+                        crate::desktop::group_lock::pin::marks(target, &resources.brush);
+                    }
                     Ok(())
                 },
             )

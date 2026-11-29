@@ -64,6 +64,8 @@ pub struct Window<'a> {
     #[serde(default)]
     pub opacity_normal: Option<f64>,
     #[serde(default)]
+    pub pin_locked: bool,
+    #[serde(default)]
     pub opacity_mini: Option<f64>,
     #[serde(
         default,

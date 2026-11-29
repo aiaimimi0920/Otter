@@ -187,6 +187,7 @@ impl Snapshot {
             minified: None,
             transition: None,
             normal_opacity: self.guard.opacity,
+            pin_locked: false,
             mini_opacity: 0.9,
             frame_style: None,
             node_settings: None,

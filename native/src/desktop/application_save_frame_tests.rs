@@ -20,6 +20,7 @@ fn style_save_restore_preserves_source_crop_extensions_and_source_resolution_bak
         Style::read(&serde_json::json!({"borderWidth":4,"borderColor":"red","cornerRadius":5}))
             .unwrap();
     let mut document = doc("styled");
+    document.pin_locked = true;
     document.frame.height = 20;
     document.frame_style = Some(expected);
     document.editor = Editor::with_layers(crate::erase_layers::Layers {
@@ -52,6 +53,7 @@ fn style_save_restore_preserves_source_crop_extensions_and_source_resolution_bak
         .prepare_states(&cancel)
         .unwrap();
     let canvas = prepared.states[0].canvas.borrow();
+    assert!(prepared.states[0].pin_locked.get());
     assert_eq!(canvas.frame_style, expected);
     assert!(canvas
         .editor

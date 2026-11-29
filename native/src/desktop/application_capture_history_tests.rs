@@ -43,6 +43,25 @@ fn prepared(captured: bool) -> crate::desktop::open_image::PreparedDocument {
     prepared
 }
 #[test]
+fn capture_edit_intent_shows_one_new_pin_with_prepared_edit_strip() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let env = Environment::new();
+        let mut app = env.app();
+        let mut pin = prepared(true);
+        pin.edit_on_open = true;
+        app.add_prepared(vec![pin], true).unwrap();
+        assert_eq!(app.documents.len(), 2);
+        let target = &app.documents[1];
+        assert!(target.state.canvas.borrow().pinned);
+        assert!(IsWindowVisible(target.panel.0).as_bool());
+        assert!(neuro_mini_ui::is_toolbar(target.panel.0));
+        assert_eq!(
+            target.state.canvas.borrow().tool,
+            crate::editor::Tool::Select
+        );
+    })
+}
+#[test]
 fn committed_capture_records_original_size_and_reuse_creates_only_240_thumbnail_without_reentering_history(
 ) {
     unsafe {

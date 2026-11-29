@@ -9,6 +9,12 @@ fn model(count: usize) -> LibraryMenu {
                 id: format!("{library}-{i}"),
                 label: format!("row {i}"),
                 source_unit: format!("source-{i}"),
+                keywords: otter_core::library_search_filter::IndexText::favorite(
+                    &format!("row {i}"),
+                    &format!("{library}-{i}"),
+                    &format!("source-{i}"),
+                    "",
+                ),
             })
             .collect())
     }));
@@ -69,6 +75,70 @@ fn trailing_batch_never_reuses_an_old_slot_or_exposes_an_unloaded_entry() {
     assert_eq!(model.take(BASE + 64).unwrap().entry_id, "0-64");
     assert_eq!(model.take(BASE + CAPACITY).unwrap().entry_id, "1-0");
     assert!(model.take(BASE + 65).is_none());
+}
+
+#[test]
+fn favorite_search_window_filters_rows_and_returns_the_original_entry() {
+    use windows::{
+        core::w,
+        Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    };
+    thread_local! { static ROW: std::cell::Cell<Option<(isize,isize)>> = const { std::cell::Cell::new(None) }; }
+    unsafe extern "system" fn inspect(h: HWND, _: LPARAM) -> windows::core::BOOL {
+        let Ok(list) = GetDlgItem(Some(h), 411) else {
+            return true.into();
+        };
+        if !IsWindowVisible(h).as_bool() {
+            return true.into();
+        }
+        let _ = SetDlgItemTextW(h, 410, w!("source-73"));
+        ROW.set(Some((
+            SendMessageW(list, LB_GETCOUNT, None, None).0,
+            SendMessageW(list, LB_GETITEMDATA, Some(WPARAM(0)), None).0,
+        )));
+        // Cancel if no match: a failing fixture must not strand the modal loop.
+        let command = if ROW.get() == Some((1, 73)) {
+            IDOK
+        } else {
+            IDCANCEL
+        };
+        let _ = PostMessageW(Some(h), WM_COMMAND, WPARAM(command.0 as usize), LPARAM(0));
+        false.into()
+    }
+    unsafe extern "system" fn timer(_: HWND, _: u32, _: usize, _: u32) {
+        let _ = EnumThreadWindows(
+            windows::Win32::System::Threading::GetCurrentThreadId(),
+            Some(inspect),
+            LPARAM(0),
+        );
+    }
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _sta = crate::desktop::Apartment::new().unwrap();
+        let owner = CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            w!("Synthetic favorites"),
+            WS_OVERLAPPED,
+            0,
+            0,
+            100,
+            100,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let id = SetTimer(Some(owner), 0x73, 20, Some(timer));
+        assert_ne!(id, 0);
+        let result = model(80).search(owner);
+        KillTimer(Some(owner), id).unwrap();
+        DestroyWindow(owner).unwrap();
+        assert_eq!(ROW.get(), Some((1, 73)));
+        let choice = result.unwrap().unwrap();
+        assert_eq!(choice.entry_id, "1-73");
+        assert!(!choice.remove);
+    });
 }
 #[test]
 fn bad_library_is_isolated_from_valid_library_and_worker_is_reaped() {

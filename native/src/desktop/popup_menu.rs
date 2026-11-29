@@ -162,7 +162,14 @@ fn choose_contents(
         crate::native_menu::cascade::track_live(hwnd, tree, point, update)?
     }
     .unwrap_or(0);
-    let selection = if history::History::is_history(command) {
+    let selection = if command == frozen::SEARCH {
+        match &contents.frozen {
+            Some(f) => f
+                .search(hwnd)?
+                .map_or(Selection::Command(0), Selection::Frozen),
+            None => Selection::Command(0),
+        }
+    } else if history::History::is_history(command) {
         contents
             .history
             .as_mut()

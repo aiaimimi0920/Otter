@@ -231,6 +231,11 @@ fn merge_document(
     };
     // Without the current session owner, do not carry old snapshots unchanged from source content and revive them after deletion/reset.
     fields.remove(crate::projection_edit::workspace::FIELD);
+    if doc.pin_locked {
+        fields.insert("pinLocked".into(), Value::Bool(true));
+    } else {
+        fields.remove("pinLocked");
+    }
     if let Some(extensions) = &doc.extensions {
         extensions.write(&mut fields).map_err(|_| Error::Window)?;
     }

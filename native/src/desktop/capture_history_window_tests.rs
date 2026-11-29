@@ -98,6 +98,13 @@ fn owned_buttons_display_both_lists_queue_stable_actions_and_close_without_quitt
         assert!(Arc::ptr_eq(&snapshot, &shared.borrow().data));
         let hwnd = window.handle().unwrap();
         let color = GetDlgItem(Some(hwnd), 100).unwrap();
+        let edit = GetDlgItem(Some(hwnd), search::ID as i32).unwrap();
+        SetWindowTextW(edit, &HSTRING::from("480 1970")).unwrap();
+        assert!(window.state.filter.borrow().contains(200));
+        assert!(!window.state.filter.borrow().contains(100));
+        SendMessageW(color, BM_CLICK, None, None);
+        assert!(shared.borrow().action.is_none());
+        SetWindowTextW(edit, w!("")).unwrap();
         let screenshot = GetDlgItem(Some(hwnd), 200).unwrap();
         assert!(IsChild(hwnd, color).as_bool());
         assert!(IsChild(hwnd, screenshot).as_bool());

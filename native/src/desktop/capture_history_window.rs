@@ -17,7 +17,10 @@ use windows::{
 mod draw;
 #[path = "capture_history_window_layout.rs"]
 mod layout;
+#[path = "capture_history_search.rs"]
+mod search;
 struct State {
+    filter: RefCell<search::Filter>,
     view: Shared,
     origin: Origin,
     data: RefCell<Arc<crate::capture_history::Data>>,
@@ -38,6 +41,7 @@ impl Window {
         unsafe {
             register()?;
             let state = Box::new(State {
+                filter: Default::default(),
                 view,
                 origin,
                 data: Default::default(),
@@ -71,6 +75,7 @@ impl Window {
             };
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
             layout::create(hwnd, &window.state)?;
+            search::create(hwnd)?;
             window.state.view.borrow_mut().previews.open();
             window.update()?;
             Ok(window)
@@ -128,6 +133,7 @@ impl Window {
         // Status text is painted by the parent; it never changes button geometry or identity.
         unsafe {
             if data_changed {
+                search::refresh(hwnd, &self.state);
                 layout::update(hwnd, &self.state)?;
             }
             if data_changed || previews_changed {
@@ -153,6 +159,9 @@ impl Window {
             )?;
             // Presentation never replaces entries, moves controls, or clamps the current scroll.
             layout::labels(&self.state, language)?;
+            if let Ok(edit) = GetDlgItem(Some(hwnd), search::ID as i32) {
+                search::cue(edit, language);
+            }
             self.state.language.set(language);
             let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
@@ -268,6 +277,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let id = wp.0 & 0xffff;
             let code = (wp.0 >> 16) as u32;
             let child = HWND(lp.0 as *mut _);
+            if id == search::ID
+                && code == EN_CHANGE
+                && GetDlgItem(Some(hwnd), id as i32).ok() == Some(child)
+            {
+                search::refresh(hwnd, state);
+                state.scroll.set(0);
+                if let Err(error) = layout::update(hwnd, state) {
+                    eprintln!("native-history-search: {error}");
+                }
+                return LRESULT(0);
+            }
             if !state.children.borrow().contains(&child) || GetDlgCtrlID(child) as usize != id {
                 return LRESULT(0);
             }
@@ -275,6 +295,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 layout::focus(hwnd, state, HWND(lp.0 as *mut _));
             }
             if code == BN_CLICKED {
+                if !state.filter.borrow().contains(id) {
+                    return LRESULT(0);
+                }
                 let action = {
                     let data = state.data.borrow();
                     match id {

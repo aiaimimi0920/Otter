@@ -102,11 +102,9 @@ unsafe fn geometry(
     let width = client.right.max(scale(240));
     let margin = scale(12);
     let row = scale(126);
-    let shot_top = scale(224);
-    let (colors, shots) = {
-        let data = state.data.borrow();
-        (data.colors.len(), data.screenshots.len())
-    };
+    super::search::position(hwnd);
+    let shot_top = scale(252);
+    let shots = state.filter.borrow().shots.len();
     let content = shot_top + row * shots.div_ceil(3) as i32 + scale(48);
     let max_scroll = (content - client.bottom).max(0);
     let current = state.scroll.get();
@@ -135,17 +133,23 @@ unsafe fn geometry(
     for (slot, child) in children.into_iter().enumerate() {
         let index = slot % 24;
         let base = slot / 24;
-        if index >= if base == 0 { colors } else { shots } {
+        let rank = {
+            let f = state.filter.borrow();
+            (if base == 0 { &f.colors } else { &f.shots })
+                .iter()
+                .position(|&i| i == index)
+        };
+        let Some(index) = rank else {
             if refresh_visibility {
                 let _ = ShowWindow(child, SW_HIDE);
             }
             continue;
-        }
+        };
         let (x, y, w, h) = if base == 0 {
             let cell = (width - 2 * margin) / 6;
             (
                 margin + index as i32 % 6 * cell,
-                scale(44) + index as i32 / 6 * scale(34),
+                scale(72) + index as i32 / 6 * scale(34),
                 cell - 4,
                 scale(30),
             )

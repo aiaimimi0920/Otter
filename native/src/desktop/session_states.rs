@@ -172,6 +172,9 @@ impl Parts {
                         )?);
                 }
             }
+            state
+                .pin_locked
+                .set(placement.pin_locked && state.canvas.borrow().pinned);
             if placement.art {
                 let entry = arts
                     .next()

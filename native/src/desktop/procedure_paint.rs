@@ -36,6 +36,7 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
     let dpi = GetDpiForWindow(hwnd);
     let display = state.resolved_display.borrow();
     let mut canvas = state.canvas.borrow_mut();
+    canvas.show_lock_marks = state.pin_locked.get();
     let normal = display.is_none() && canvas.minified.is_none();
     if display.is_some() {
         canvas.paint_display(hwnd, width, height, dpi, display.as_ref())?;

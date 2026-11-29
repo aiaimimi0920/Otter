@@ -128,6 +128,7 @@ impl Target<'_> {
             saved_rect: None,
             crop_offset: None,
             opacity_normal: None,
+            pin_locked: false,
             opacity_mini: None,
             src: None,
             preview_src: None,

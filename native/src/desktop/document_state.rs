@@ -81,6 +81,7 @@ impl State {
             group_catalog: Default::default(),
             group_id: RefCell::new(None),
             group_locked: Cell::new(false),
+            pin_locked: Cell::new(false),
             group_hidden: Cell::new(false),
             group_request: RefCell::new(None),
             execution_results: RefCell::new(super::loom_result_state::Results::new(

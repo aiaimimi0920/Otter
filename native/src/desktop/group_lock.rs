@@ -1,5 +1,7 @@
 //! Group locks block user-editing input, not lifecycle/drawing/task reclamation; applications lock only while editing tasks are idle.
 use super::{context_menu as menu, State};
+#[path = "pin_lock_input.rs"]
+pub(super) mod pin;
 use windows::Win32::{
     Foundation::*,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},

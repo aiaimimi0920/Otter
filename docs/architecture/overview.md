@@ -12,6 +12,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 - Both region selectors share the same physical-pixel gesture model. Modifier
   changes update the preview; only the selector owns capture and submission.
 
+- Pin position locks are workspace state, not group permissions. The canvas
+  draws their marks as window chrome. History and favorites search use their
+  existing metadata indices without opening images or asking Loom to run OCR.
+
 - **Export styles:** The native dialog edits a private draft. The export worker commits
   its encoded image first, then conditionally replaces the style-only profile baseline.
 

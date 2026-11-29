@@ -121,8 +121,8 @@ pub(super) unsafe fn paint(hwnd: HWND, state: &State) {
         text(
             dc,
             RECT {
-                top: scale(8) - scroll,
-                bottom: scale(36) - scroll,
+                top: scale(36) - scroll,
+                bottom: scale(64) - scroll,
                 ..rect
             },
             if empty_colors {
@@ -135,8 +135,8 @@ pub(super) unsafe fn paint(hwnd: HWND, state: &State) {
         text(
             dc,
             RECT {
-                top: scale(184) - scroll,
-                bottom: scale(216) - scroll,
+                top: scale(212) - scroll,
+                bottom: scale(244) - scroll,
                 ..rect
             },
             if empty_shots {

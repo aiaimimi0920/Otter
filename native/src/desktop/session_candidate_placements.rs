@@ -95,6 +95,7 @@ pub(super) fn prepare(
             crop,
             rasterized_full,
             opacity_normal: window.opacity(false),
+            pin_locked: window.pin_locked,
             opacity_mini: window.opacity(true),
         });
     }

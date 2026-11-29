@@ -137,6 +137,7 @@ impl Application {
                 let _ = ShowWindow(document.window.0, SW_SHOWNORMAL);
                 // Screenshots and pasted images default to free dragging; ordinary file imports retain the original display rules.
                 if edit {
+                    crate::desktop::tool_panel::prepare(document.panel.0, &document.state)?;
                     crate::desktop::edit_mode::toolbar_mode(
                         document.window.0,
                         &document.state,

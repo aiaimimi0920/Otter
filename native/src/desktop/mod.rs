@@ -341,6 +341,7 @@ pub(super) struct State {
     group_catalog: std::rc::Rc<RefCell<Vec<crate::workspace::Group>>>,
     group_id: RefCell<Option<crate::workspace_id::UnitId>>,
     group_locked: Cell<bool>,
+    pin_locked: Cell<bool>,
     group_hidden: Cell<bool>,
     group_request: RefCell<Option<group_menu::Request>>,
     unit_id: crate::workspace_id::UnitId,

@@ -5,11 +5,13 @@ use crate::{
     session_library::{self, Kind},
     session_source::Source,
 };
+use otter_core::library_search_filter::{IndexText, Snippet};
 use std::sync::atomic::Ordering;
 pub(super) struct Entry {
     pub id: String,
     pub label: String,
     pub source_unit: String,
+    pub keywords: IndexText,
 }
 pub(super) type Index = [Result<Vec<Entry>, String>; 2];
 pub(super) struct Job(worker::Job<Index>);
@@ -36,15 +38,22 @@ impl Job {
                         .take(48)
                         .map(|ch| if ch.is_control() { ' ' } else { ch })
                         .collect();
+                    let label = format!(
+                        "{} × {} · {}",
+                        entry.window.w,
+                        entry.window.h,
+                        date.replace('&', "&&")
+                    );
                     entries.push(Entry {
+                        keywords: IndexText::favorite(
+                            &label,
+                            &entry.entry_id,
+                            &entry.source_sticker_id,
+                            keywords(entry).as_str(),
+                        ),
                         id: entry.entry_id.to_string(),
                         source_unit: entry.source_sticker_id.to_string(),
-                        label: format!(
-                            "{} × {} · {}",
-                            entry.window.w,
-                            entry.window.h,
-                            date.replace('&', "&&")
-                        ),
+                        label,
                     });
                 }
                 Ok(entries)
@@ -59,4 +68,47 @@ impl Job {
                 .unwrap_or_else(|_| [Err("Worker failed".into()), Err("Worker failed".into())]),
         )
     }
+}
+
+fn keywords(entry: &crate::session_library::Entry<'_>) -> Snippet {
+    // Inspect only already saved metadata on the index worker. Skip oversized
+    // optional attachments; never deserialize or decode a snapshot's image URLs.
+    let window = &entry.window;
+    let legacy = crate::sticker_extra_text::Legacy::restore(
+        window.ocr_result.filter(|v| v.get().len() <= 65536),
+        None,
+    );
+    let store = crate::unit_attachment_store::Store::restore(
+        window.extension_state.filter(|v| v.get().len() <= 65536),
+    );
+    let ocr = crate::sticker_extra_text::text(
+        crate::sticker_extra_text::Kind::Ocr,
+        &store,
+        None,
+        &legacy,
+    );
+    let mut words = Snippet::from_saved(ocr.as_deref());
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Notes {
+        name: Option<String>,
+        note: Option<String>,
+        source_app: Option<String>,
+        window_title: Option<String>,
+    }
+    for raw in [window.params, window.capture_meta]
+        .into_iter()
+        .flatten()
+        .filter(|v| v.get().len() <= 8192)
+    {
+        if let Ok(n) = serde_json::from_str::<Notes>(raw.get()) {
+            for s in [n.name, n.note, n.source_app, n.window_title]
+                .into_iter()
+                .flatten()
+            {
+                words.add_label(&s);
+            }
+        }
+    }
+    words
 }

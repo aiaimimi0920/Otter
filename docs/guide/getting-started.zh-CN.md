@@ -11,6 +11,9 @@
 普通框选松手默认钉图；按住 Ctrl 松手只复制，Alt 钉图并打开编辑栏，
 Ctrl+Shift 打开保存框。托盘的“框选后停靠微调”可改为先调整再选择动作。
 
+浏览钉图时按 `L` 锁定位置和尺寸；再按 `L` 或用右键菜单解锁。在历史记录顶部
+输入尺寸或日期即可筛选。在钉图菜单选择“搜索收藏夹…”还可按已存备注或已有 OCR 摘要查找。
+
 - Windows 10 或 11 x64。从 GitHub Releases 下载便携 ZIP，核对 SHA-256 后完整解压，运行 `otter-native.exe`，并保留同目录的 `otter_live_hover_hook.dll`。便携版 EXE 未做 Windows 代码签名；以 `-internal.zip` 结尾的是开发包，不是公开发行版。
 - 截图、钉图、标注可独立使用。OCR、翻译和 Art 需要当前 Loom、对应能力包及授权。
 - 默认工作区和设置位于 `%LOCALAPPDATA%/OtterNative`，与历史版目录独立。测试可用 `OTTER_NATIVE_PROFILE_DIR` 指定独立的绝对路径；不要覆盖使用中的目录或转移设备凭据。

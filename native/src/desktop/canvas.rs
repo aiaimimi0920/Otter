@@ -123,6 +123,7 @@ pub struct Canvas {
     pub(super) window_opacity: f32,
     /// Baseline opacityNormal: output affects only the base image, not the opacity used by minified presentation.
     pub(super) normal_opacity: f32,
+    pub(super) show_lock_marks: bool,
     pub(super) frame_style: crate::pin_frame_style::Style,
     pub(super) extension_views: Option<super::extension_visuals::Bound>,
     pub(super) minified: Option<minified::Presentation>,
@@ -148,121 +149,10 @@ pub struct Canvas {
     pub(super) tool_profiles: crate::tool_profiles::ToolProfiles,
 }
 
-thread_local! {
-    static CANVAS_FACTORY: std::cell::RefCell<std::rc::Weak<ID2D1Factory>> =
-        const { std::cell::RefCell::new(std::rc::Weak::new()) };
-}
-
-fn acquire_canvas_factory() -> Result<std::rc::Rc<ID2D1Factory>> {
-    CANVAS_FACTORY.with(|slot| {
-        if let Some(existing) = slot.borrow().upgrade() {
-            return Ok(existing);
-        }
-        let created = std::rc::Rc::new(super::smoke_timing::run("canvas-factory", || unsafe {
-            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
-        })?);
-        *slot.borrow_mut() = std::rc::Rc::downgrade(&created);
-        Ok(created)
-    })
-}
+#[path = "canvas_document.rs"]
+mod document;
 
 impl Canvas {
-    pub fn new(image: Option<Image>) -> Result<Self> {
-        let editor = raster::editor(image.as_ref())?;
-        let shared_factory = acquire_canvas_factory()?;
-        Ok(Self {
-            live_pin: false,
-            target: None,
-            creation_admission: Default::default(),
-            recovery: Default::default(),
-            primary: super::render_surface::Primary::SharedD3d11,
-            compatibility_renderer: false,
-            software_renderer: false,
-            factory: (*shared_factory).clone(),
-            _shared_factory: shared_factory,
-            image,
-            capture_source: None,
-            live_naming: None,
-            blur_ready: None,
-            viewport: Viewport::default(),
-            client_size: None,
-            crop_mode: false,
-            crop_pending: None,
-            applied_crop: None,
-            crop_drag: None,
-            drag: None,
-            draft_pointer: None,
-            redaction_snap: None,
-            motion_epoch: std::time::Instant::now(),
-            message_clock: crate::message_clock::MessageClock::default(),
-            last_pointer_time: 0.0,
-            path_drag: None,
-            erase_gesture: None,
-            erase_pending: None,
-            erase_display: None,
-            erase_annotations_only: false,
-            paints: 0,
-            confirmed_paints: 0,
-            editor,
-            tool: Tool::Pan,
-            selection_enabled: true,
-            pinned: false,
-            window_opacity: 1.0,
-            normal_opacity: 1.0,
-            frame_style: Default::default(),
-            extension_views: None,
-            minified: None,
-            minified_source: None,
-            minified_opacity: 0.9,
-            minified_restore: None,
-            selected: None,
-            multi_selection: None,
-            transform_own: false,
-            move_axis: Default::default(),
-            rotation_axis: Default::default(),
-            scale_axis: Default::default(),
-            rotation_drag: None,
-            scale_drag: None,
-            scale_pending: None,
-            scale_display_revision: None,
-            selection_drag: None,
-            marquee: None,
-            selection_effect_preview: None,
-            inline_text_hidden: None,
-            display_waiting: false,
-            group_preview: Vec::new(),
-            group_translation: None,
-            tool_profiles: crate::tool_profiles::ToolProfiles::default(),
-        })
-    }
-
-    pub fn discard_device(&mut self) {
-        self.target = None;
-    }
-
-    /// Accept only fully decoded images; the caller prepares discard confirmation and pin hit-region transactions.
-    pub fn replace_image(&mut self, image: Image) -> Result<()> {
-        let editor = raster::editor(Some(&image))?;
-        let style = self.editor.style();
-        self.cancel_gesture();
-        self.clear_scale_display();
-        self.discard_device();
-        self.minified_source = None;
-        self.capture_source = None;
-        self.image = Some(image);
-        self.crop_mode = false;
-        self.crop_pending = None;
-        self.applied_crop = None;
-        self.erase_display = None;
-        self.blur_ready = None;
-        self.selected = None;
-        self.multi_selection = None;
-        self.editor = editor;
-        self.editor.set_style(style);
-        self.viewport = Viewport::default();
-        Ok(())
-    }
-
     pub fn paint(&mut self, hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<()> {
         self.paint_display(hwnd, width, height, dpi, None)
     }
@@ -478,6 +368,9 @@ impl Canvas {
                             }
                         }
                         super::rotation_handle::draw(target, &resources.brush, rotation_handle);
+                        if self.show_lock_marks && !pass.lower() {
+                            super::group_lock::pin::marks(target, &resources.brush);
+                        }
                         super::marquee::draw(
                             target,
                             &resources.brush,
