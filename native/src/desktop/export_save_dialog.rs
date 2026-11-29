@@ -26,6 +26,8 @@ use windows::{
 mod beautify;
 #[path = "export_save_template.rs"]
 mod layout;
+#[path = "export_beautify_preference.rs"]
+pub(super) mod preference;
 #[path = "export_preview.rs"]
 mod worker;
 
@@ -39,6 +41,7 @@ thread_local! {
 }
 
 pub(super) struct Choice {
+    controls: beautify::Controls,
     pub format: Format,
     pub bytes: Pixels,
     pub path: PathBuf,
@@ -69,6 +72,7 @@ pub(super) unsafe fn choose(
     stem: String,
     default_dir: PathBuf,
     expanded: bool,
+    preference: &preference::Preference,
 ) -> Result<Option<Choice>> {
     let initial_dir = LAST_DIR
         .with_borrow(|d| d.clone())
@@ -76,7 +80,7 @@ pub(super) unsafe fn choose(
         .unwrap_or(default_dir);
     let template = layout::template();
     let mut panel = Panel {
-        beautify: Default::default(),
+        beautify: preference.controls,
         preview: worker::Preview::new(source),
         slider: None,
         quality: 85,
@@ -94,9 +98,9 @@ pub(super) unsafe fn choose(
         fatal: None,
     };
     if expanded {
-        panel.beautify.command(beautify::TOGGLE);
-        panel.beautify.request(&mut panel.preview)?;
+        panel.beautify.expand();
     }
+    panel.beautify.request(&mut panel.preview)?;
     let result = DialogBoxIndirectParamW(
         None,
         template.as_ptr().cast(),
@@ -456,6 +460,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             LAST_DIR.with_borrow_mut(|slot| *slot = Some(parent.to_path_buf()));
                         }
                         panel.value = Some(Choice {
+                            controls: panel.beautify,
                             format: panel.preview.desired,
                             bytes,
                             path,

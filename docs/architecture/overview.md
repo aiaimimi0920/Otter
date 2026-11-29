@@ -9,6 +9,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- **Export styles:** The native dialog edits a private draft. The export worker commits
+  its encoded image first, then conditionally replaces the style-only profile baseline.
+
 - **Privilege:** Windows selects the desktop token at launch. The same workspace lock
   applies to ordinary and manually elevated sessions; Otter never hands off the lock
   or schedules elevation. Loom discovery, device authorization and projection remain

@@ -115,7 +115,15 @@ pub(super) unsafe fn start_with_beautify(hwnd: HWND, state: &State, expanded: bo
         .and_then(|s| s.strip_suffix(".png").map(str::to_owned))
         .unwrap_or_else(|| "Otter_export".to_owned());
     let default_dir = default_export_directory();
-    let choice = match options_panel::choose(hwnd, source, stem, default_dir, expanded) {
+    let preference = match options_panel::preference::Preference::current() {
+        Ok(value) => value,
+        Err(error) => {
+            report(hwnd, &error);
+            return;
+        }
+    };
+    let choice = match options_panel::choose(hwnd, source, stem, default_dir, expanded, &preference)
+    {
         Ok(Some(choice)) => choice,
         Ok(None) => return,
         Err(e) => {
@@ -141,15 +149,7 @@ pub(super) unsafe fn start_with_beautify(hwnd: HWND, state: &State, expanded: bo
         report(hwnd, crate::ui_text::text("export-document-changed"));
         return;
     };
-    let path = choice.path;
-    let bytes = choice.bytes;
-    spawn(hwnd, state, move || {
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        crate::session_file_write::Staged::prepare_bytes(&path, bytes, &stop)
-            .and_then(|file| file.commit_new(&stop))
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    });
+    spawn(hwnd, state, move || choice.commit(preference));
 }
 
 fn default_export_directory() -> PathBuf {

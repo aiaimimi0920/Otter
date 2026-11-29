@@ -9,7 +9,8 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let temp_dir =
             std::env::temp_dir().join(format!("otter-export-dialog-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&temp_dir);
+        std::fs::create_dir(&temp_dir).unwrap();
+        let profile = temp_dir.join("profile");
         let owner = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("STATIC"),
@@ -27,120 +28,174 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
         .unwrap();
         let tid = windows::Win32::System::Threading::GetCurrentThreadId();
         let owner_raw = owner.0 as isize;
-        let worker = std::thread::spawn(move || {
-            unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
-                let slot = &mut *(lp.0 as *mut (isize, HWND));
-                if hwnd.0 as isize != slot.0 && IsWindowVisible(hwnd).as_bool() {
-                    let mut class = [0u16; 16];
-                    let len = GetClassNameW(hwnd, &mut class) as usize;
-                    if len == 6 && String::from_utf16_lossy(&class[..len]) == "#32770" {
-                        slot.1 = hwnd;
-                        return false.into();
+        for pass in 0..3 {
+            let worker = std::thread::spawn(move || {
+                unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
+                    let slot = &mut *(lp.0 as *mut (isize, HWND));
+                    if hwnd.0 as isize != slot.0 && IsWindowVisible(hwnd).as_bool() {
+                        let mut class = [0u16; 16];
+                        let len = GetClassNameW(hwnd, &mut class) as usize;
+                        if len == 6 && String::from_utf16_lossy(&class[..len]) == "#32770" {
+                            slot.1 = hwnd;
+                            return false.into();
+                        }
+                    }
+                    true.into()
+                }
+                let mut dialog = HWND::default();
+                for _ in 0..300 {
+                    let mut state = (owner_raw, HWND::default());
+                    let _ =
+                        EnumThreadWindows(tid, Some(find), LPARAM(&mut state as *mut _ as isize));
+                    if !state.1.is_invalid() {
+                        dialog = state.1;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert!(!dialog.is_invalid(), "export dialog did not open");
+                struct CloseOnDrop(HWND);
+                impl Drop for CloseOnDrop {
+                    fn drop(&mut self) {
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(self.0),
+                                WM_COMMAND,
+                                WPARAM(IDCANCEL.0 as usize),
+                                LPARAM(0),
+                            );
+                        }
                     }
                 }
-                true.into()
-            }
-            let mut dialog = HWND::default();
-            for _ in 0..300 {
-                let mut state = (owner_raw, HWND::default());
-                let _ = EnumThreadWindows(tid, Some(find), LPARAM(&mut state as *mut _ as isize));
-                if !state.1.is_invalid() {
-                    dialog = state.1;
-                    break;
+                let guard = CloseOnDrop(dialog);
+                if pass != 0 {
+                    assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
+                    assert_eq!(
+                        read_field(dialog, beautify::HEADER),
+                        crate::ui_text::text("beautify-header-mac")
+                    );
+                    SendMessageW(
+                        GetDlgItem(Some(dialog), beautify::ASPECT).unwrap(),
+                        BM_CLICK,
+                        None,
+                        None,
+                    );
+                    assert_eq!(read_field(dialog, beautify::ASPECT), "4:3");
+                    if pass == 1 {
+                        return;
+                    } // CloseOnDrop sends IDCANCEL.
+                    let _ =
+                        PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
+                    std::mem::forget(guard);
+                    return;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            assert!(!dialog.is_invalid(), "export dialog did not open");
-            struct CloseOnDrop(HWND);
-            impl Drop for CloseOnDrop {
-                fn drop(&mut self) {
-                    unsafe {
-                        let _ = PostMessageW(
-                            Some(self.0),
-                            WM_COMMAND,
-                            WPARAM(IDCANCEL.0 as usize),
-                            LPARAM(0),
-                        );
-                    }
+                for id in [beautify::TOGGLE, beautify::BACKGROUND, beautify::ASPECT] {
+                    let button = GetDlgItem(Some(dialog), id).unwrap();
+                    assert!(IsWindowVisible(button).as_bool());
+                    SendMessageW(button, BM_CLICK, None, None);
                 }
-            }
-            let guard = CloseOnDrop(dialog);
-            for id in [beautify::TOGGLE, beautify::BACKGROUND, beautify::ASPECT] {
-                let button = GetDlgItem(Some(dialog), id).unwrap();
-                assert!(IsWindowVisible(button).as_bool());
-                SendMessageW(button, BM_CLICK, None, None);
-            }
-            assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
-            let header = GetDlgItem(Some(dialog), beautify::HEADER).unwrap();
-            SendMessageW(header, BM_CLICK, None, None);
-            assert_eq!(
-                read_field(dialog, beautify::HEADER),
-                crate::ui_text::text("beautify-header-mac")
-            );
-            for _ in 0..7 {
-                SendMessageW(
-                    GetDlgItem(Some(dialog), beautify::BACKGROUND).unwrap(),
-                    BM_CLICK,
-                    None,
-                    None,
+                assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
+                let header = GetDlgItem(Some(dialog), beautify::HEADER).unwrap();
+                SendMessageW(header, BM_CLICK, None, None);
+                assert_eq!(
+                    read_field(dialog, beautify::HEADER),
+                    crate::ui_text::text("beautify-header-mac")
                 );
-            }
-            assert!(
-                IsWindowVisible(GetDlgItem(Some(dialog), beautify::FIRST_COLOR).unwrap()).as_bool()
-            );
-            // Wait for initial PNG size to settle so label 201 shows exact encoded size.
-            let pending_text = crate::ui_text::text("export-size-pending");
-            for _ in 0..300 {
-                let status = read_field(dialog, 201);
-                if !status.is_empty() && status != pending_text {
-                    break;
+                for _ in 0..7 {
+                    SendMessageW(
+                        GetDlgItem(Some(dialog), beautify::BACKGROUND).unwrap(),
+                        BM_CLICK,
+                        None,
+                        None,
+                    );
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            for cmd in [103usize, 104, 102] {
-                let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(cmd)), None);
+                assert!(
+                    IsWindowVisible(GetDlgItem(Some(dialog), beautify::FIRST_COLOR).unwrap())
+                        .as_bool()
+                );
+                // Wait for initial PNG size to settle so label 201 shows exact encoded size.
+                let pending_text = crate::ui_text::text("export-size-pending");
+                for _ in 0..300 {
+                    let status = read_field(dialog, 201);
+                    if !status.is_empty() && status != pending_text {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                for cmd in [103usize, 104, 102] {
+                    let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(cmd)), None);
+                    let ok_enabled = GetDlgItem(Some(dialog), IDOK.0).is_ok_and(|btn| {
+                        windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(btn).as_bool()
+                    });
+                    assert!(
+                        ok_enabled,
+                        "IDOK must stay enabled without flicker across format switch"
+                    );
+                    let status = read_field(dialog, 201);
+                    assert_ne!(
+                        status, pending_text,
+                        "size label must not flash back to pending during format switch"
+                    );
+                }
+                let file_name = read_field(dialog, layout::FILE_EDIT_ID);
+                assert!(
+                    file_name.ends_with(".jpg"),
+                    "expected .jpg filename, got {file_name}"
+                );
                 let ok_enabled = GetDlgItem(Some(dialog), IDOK.0).is_ok_and(|btn| {
                     windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(btn).as_bool()
                 });
-                assert!(
-                    ok_enabled,
-                    "IDOK must stay enabled without flicker across format switch"
-                );
-                let status = read_field(dialog, 201);
-                assert_ne!(
-                    status, pending_text,
-                    "size label must not flash back to pending during format switch"
-                );
-            }
-            let file_name = read_field(dialog, layout::FILE_EDIT_ID);
-            assert!(
-                file_name.ends_with(".jpg"),
-                "expected .jpg filename, got {file_name}"
-            );
-            let ok_enabled = GetDlgItem(Some(dialog), IDOK.0).is_ok_and(|btn| {
-                windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(btn).as_bool()
+                assert!(ok_enabled, "export IDOK remained disabled");
+                std::mem::forget(guard);
+                let _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
             });
-            assert!(ok_enabled, "export IDOK remained disabled");
-            std::mem::forget(guard);
-            let _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
-        });
-        let source = Source {
-            image: Image {
-                width: 8,
-                height: 8,
-                pixels: vec![255; 8 * 8 * 4].into(),
-            },
-            editor: crate::editor::Editor::default(),
-            style: Default::default(),
-            opacity: 1.0,
-        };
-        let picked = choose(owner, source, "Otter_unit".into(), temp_dir.clone(), false);
-        worker.join().unwrap();
-        let _ = DestroyWindow(owner);
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let choice = picked.unwrap().unwrap();
-        assert_eq!(choice.format, Format::Jpeg(85));
-        assert!(!choice.bytes.is_empty());
-        assert_eq!(choice.path.file_name().unwrap(), "Otter_unit.jpg");
+            let source = Source {
+                image: Image {
+                    width: 8,
+                    height: 8,
+                    pixels: vec![255; 8 * 8 * 4].into(),
+                },
+                editor: crate::editor::Editor::default(),
+                style: Default::default(),
+                opacity: 1.0,
+            };
+            let preference = preference::Preference::load(Some(&profile)).unwrap();
+            let picked = choose(
+                owner,
+                source,
+                "Otter_unit".into(),
+                temp_dir.clone(),
+                pass == 2,
+                &preference,
+            )
+            .unwrap();
+            worker.join().unwrap();
+            if pass == 1 {
+                assert!(picked.is_none());
+                continue;
+            }
+            let choice = picked.unwrap();
+            if pass == 2 {
+                let saved = preference.controls;
+                std::fs::write(&choice.path, b"synthetic conflict").unwrap();
+                assert!(choice.commit(preference).is_err());
+                assert!(
+                    preference::Preference::load(Some(&profile))
+                        .unwrap()
+                        .controls
+                        == saved
+                );
+                continue;
+            }
+            assert_eq!(choice.format, Format::Jpeg(85));
+            assert!(!choice.bytes.is_empty());
+            assert_eq!(choice.path.file_name().unwrap(), "Otter_unit.jpg");
+            let expected = choice.bytes.clone();
+            let path = choice.path.clone();
+            choice.commit(preference).unwrap();
+            assert_eq!(std::fs::read(path).unwrap().as_slice(), &*expected);
+        }
+        DestroyWindow(owner).unwrap();
+        std::fs::remove_dir_all(temp_dir).unwrap();
     });
 }

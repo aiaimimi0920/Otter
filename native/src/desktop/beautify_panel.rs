@@ -40,7 +40,8 @@ const RATIOS: [(Ratio, &str); 5] = [
     (Ratio::Portrait, "9:16"),
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Controls {
     enabled: bool,
     background: usize,
@@ -68,6 +69,18 @@ impl Default for Controls {
 }
 
 impl Controls {
+    pub(super) fn expand(&mut self) {
+        self.enabled = true;
+    }
+    pub(super) fn valid(&self) -> bool {
+        self.background < BACKGROUNDS.len()
+            && self.ratio < RATIOS.len()
+            && self.padding <= 256
+            && self.padding % 8 == 0
+            && self.radius <= 48
+            && self.radius % 4 == 0
+            && matches!(self.strength, 0 | 20 | 35 | 60)
+    }
     pub(super) unsafe fn choose_color(&mut self, hwnd: HWND, id: i32) -> bool {
         if !self.enabled
             || BACKGROUNDS[self.background] != "custom"
