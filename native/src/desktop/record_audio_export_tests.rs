@@ -2,6 +2,20 @@
 //! timestamps AND decode the selected part of a two-tone synthetic signal.
 use super::*;
 use otter_runtime::record_session::audio::fixture::tones;
+pub(super) unsafe fn assert_half_source_estimate(h: HWND, bytes: u64) {
+    let mut buf = [0u16; 256];
+    let n = GetDlgItemTextW(h, 35, &mut buf);
+    let expected = ui_text::format(
+        "record-trim-info",
+        &[
+            ("selected", "150".into()),
+            ("total", "300".into()),
+            ("bytes", bytes.to_string().into()),
+            ("estimate", bytes.div_ceil(2).to_string().into()),
+        ],
+    );
+    assert_eq!(String::from_utf16(&buf[..n as usize]).unwrap(), expected);
+}
 struct Runtime;
 impl Runtime {
     unsafe fn new() -> Self {
@@ -89,6 +103,14 @@ unsafe fn inspect(path: &Path, expected_ms: i64, hz: usize) {
         af.abs() <= 220_000 && (ae - target).abs() <= 440_000,
         "audio {durations:?}"
     );
+    let last = expected_ms as usize * 48;
+    let tail = &data[last - 480..last];
+    let crossings = tail.windows(2).filter(|p| (p[0] < 0) != (p[1] < 0)).count();
+    assert!(crossings.abs_diff(hz / 50) < 5, "last 10 ms: {crossings}");
+    eprintln!(
+        "decoded_samples={} requested_samples={last} last_10ms_crossings={crossings}",
+        data.len()
+    );
     let middle = data.get(2400..4800).unwrap();
     let transitions = middle
         .windows(2)
@@ -126,4 +148,39 @@ fn protected_audio_choice_reads_trimmed_aac_tone_and_rejects_image_formats_and_c
         inspect(&p, 150, 1500);
         fs::remove_file(p).unwrap();
     }
+}
+
+#[test]
+fn child_exit_before_publication_reclaims_all_three_encoded_files() {
+    const KEY: &str = "OTTER_F11_UNPUBLISHED_FIXTURE";
+    if let Ok(id) = std::env::var(KEY) {
+        let guid = id.strip_prefix("record-export-").unwrap();
+        assert_eq!(guid.len(), 36);
+        assert!(guid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(id);
+        let pins = crate::install_file_leases::directories(&path, |_, _| Ok(())).unwrap();
+        let d = Dir(path, pins);
+        let stop = AtomicBool::new(false);
+        let mut prepared = Vec::new();
+        for (_, fmt, _) in FORMATS {
+            let m = movie(&d, &stop).with_audio((fmt == Format::Mp4).then(tones));
+            prepared.push(
+                Staged::prepare_recording(d.1.last().unwrap(), m, Choice::full(fmt), &stop)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 3);
+        std::process::exit(73); // no Rust drops, including the three staged handles
+    }
+    let d = Dir::new();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "desktop::record_entry::export_dialog::tests::audio::child_exit_before_publication_reclaims_all_three_encoded_files","--nocapture"])
+        .env(KEY, d.0.file_name().unwrap()).output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(73),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0);
 }

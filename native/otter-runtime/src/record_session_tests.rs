@@ -41,6 +41,7 @@ fn worker_skips_before_readback_excludes_pause_and_preserves_delayed_slots() {
         s = s.tick(5300, || panic!("paused producer")).unwrap();
         s = s.pause(5400, false).unwrap();
         s = s.tick(5500, || color(2)).unwrap();
+        assert!(s.staged_bytes() > 44 && s.staged_bytes() < 4096);
         s = s.tick(8000, || panic!("past deadline")).unwrap();
         assert!(s.at_limit());
         assert_eq!((s.admitted_frames(), s.elapsed_ms()), (2, 1000));

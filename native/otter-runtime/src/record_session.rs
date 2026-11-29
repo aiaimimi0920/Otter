@@ -73,6 +73,9 @@ impl<'a> Session<'a> {
     pub fn elapsed_ms(&self) -> u64 {
         self.elapsed
     }
+    pub fn staged_bytes(&self) -> u64 {
+        self.stream.encoded_len()
+    }
     pub fn at_limit(&self) -> bool {
         self.elapsed == self.limit_ms
     }

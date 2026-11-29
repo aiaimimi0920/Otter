@@ -70,6 +70,9 @@ unsafe fn click_with(id: u16, d: &Dir, span: Option<[&str; 2]>, sound: bool) -> 
         SetDlgItemTextW(h, 34, &HSTRING::from(b)).unwrap();
     }
     let child = GetDlgItem(Some(h), i32::from(id)).unwrap();
+    if span == Some(["100", "250"]) {
+        audio::assert_half_source_estimate(h, s.preview.bytes);
+    }
     SendMessageW(
         h,
         WM_COMMAND,

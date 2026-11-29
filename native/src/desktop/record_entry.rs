@@ -34,6 +34,7 @@ struct Controls {
     pause: AtomicBool,
     finish: AtomicBool,
     elapsed: AtomicU64,
+    staged: AtomicU64,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Edge {

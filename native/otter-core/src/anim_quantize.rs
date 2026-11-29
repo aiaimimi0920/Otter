@@ -84,9 +84,14 @@ pub fn index(
     let mut exact = HashMap::new();
     let mut palette = vec![[0, 0, 0]];
     let mut cube = false;
+    let (mut low, mut high) = ([255u8; 3], [0u8; 3]);
     let rect = changes(size, previous, current, &stop, |p| {
+        let rgb = [p[2], p[1], p[0]];
+        for k in 0..3 {
+            low[k] = low[k].min(rgb[k]);
+            high[k] = high[k].max(rgb[k]);
+        }
         if !cube {
-            let rgb = [p[2], p[1], p[0]];
             if !exact.contains_key(&rgb) {
                 if palette.len() == 256 {
                     cube = true;
@@ -108,14 +113,14 @@ pub fn index(
     ];
     if cube {
         palette.truncate(1);
+        // Fit the dither cube to the changed pixels, not the entire RGB gamut.
+        let color = |k: usize, i: u16, steps: u16| {
+            low[k] + ((u16::from(high[k] - low[k]) * i + steps / 2) / steps) as u8
+        };
         for r in 0..6 {
             for g in 0..7 {
                 for b in 0..6 {
-                    palette.push([
-                        (r * 255 / 5) as u8,
-                        (g * 255 / 6) as u8,
-                        (b * 255 / 5) as u8,
-                    ]);
+                    palette.push([color(0, r, 5), color(1, g, 6), color(2, b, 5)]);
                 }
             }
         }
@@ -143,10 +148,12 @@ pub fn index(
                 // Anchor ordered dithering to the canvas, not to a moving dirty rectangle.
                 const BAYER: [[usize; 4]; 4] =
                     [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-                let level = |v: u8, steps| {
-                    (v as usize * steps * 32 + (2 * BAYER[y % 4][x % 4] + 1) * 255) / (255 * 32)
+                let level = |k: usize, v: u8, steps: usize| {
+                    let span = usize::from(high[k] - low[k]).max(1);
+                    (usize::from(v - low[k]) * steps * 32 + (2 * BAYER[y % 4][x % 4] + 1) * span)
+                        / (span * 32)
                 };
-                (1 + level(p[2], 5) * 42 + level(p[1], 6) * 6 + level(p[0], 5)) as u8
+                (1 + level(0, p[2], 5) * 42 + level(1, p[1], 6) * 6 + level(2, p[0], 5)) as u8
             } else {
                 exact[&[p[2], p[1], p[0]]]
             };
@@ -214,5 +221,16 @@ mod tests {
             .indices
             .iter()
             .all(|&i| i > 0 && usize::from(i) < d.palette.len()));
+    }
+    #[test]
+    fn overflow_palette_preserves_narrow_range_detail() {
+        let data: Vec<_> = (0..512)
+            .flat_map(|i| [96 + (i % 32) as u8, 100 + (i / 32) as u8, 117, 255])
+            .collect();
+        let d = index([32, 16], None, &data, || false).unwrap().unwrap();
+        for (&i, p) in d.indices.iter().zip(data.chunks_exact(4)) {
+            let [r, g, b] = d.palette[usize::from(i)];
+            assert!(i != 0 && r == 117 && g.abs_diff(p[1]) <= 3 && b.abs_diff(p[0]) <= 7);
+        }
     }
 }

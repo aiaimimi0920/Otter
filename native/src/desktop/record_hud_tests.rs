@@ -150,6 +150,14 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
         for next in [Source::Loopback, Source::Microphone, Source::Silent] {
             press(14);
             assert_eq!(*hud.flags.audio.lock().unwrap(), next);
+            if next == Source::Loopback {
+                let mut label = [0u16; 160];
+                let n = GetDlgItemTextW(h, 14, &mut label);
+                assert_eq!(
+                    String::from_utf16(&label[..n as usize]).unwrap(),
+                    ui_text::text("record-audio-system")
+                );
+            }
             assert!(hud.job.borrow().is_none());
         }
         press(11);

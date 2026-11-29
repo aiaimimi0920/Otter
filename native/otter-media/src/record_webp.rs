@@ -59,6 +59,10 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             Ok(())
         }
     }
+    /// Committed bytes in the working animation, not a forecast of another codec.
+    pub fn encoded_len(&self) -> u64 {
+        self.end
+    }
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.check()?;
         self.end += bytes.len() as u64;

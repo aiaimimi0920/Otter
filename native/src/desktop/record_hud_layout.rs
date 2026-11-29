@@ -6,7 +6,7 @@ pub(super) fn template() -> Vec<u32> {
     let text = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
     dw(&mut v, WS_POPUP.0 | WS_BORDER.0 | DS_SETFONT as u32);
     dw(&mut v, WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
-    v.extend([6, 0, 0, 232, 71, 0, 0]);
+    v.extend([6, 0, 0, 232, 82, 0, 0]);
     text(&mut v, ui_text::text("record-title"));
     v.push(9);
     text(&mut v, "Segoe UI");
@@ -21,12 +21,21 @@ pub(super) fn template() -> Vec<u32> {
         if v.len() % 2 != 0 {
             v.push(0)
         }
+        let multiline = if id == 14 { BS_MULTILINE as u32 } else { 0 };
         dw(
             &mut v,
-            WS_CHILD.0 | WS_VISIBLE.0 | if class == 0x80 { WS_TABSTOP.0 } else { 0 },
+            WS_CHILD.0 | WS_VISIBLE.0 | multiline | if class == 0x80 { WS_TABSTOP.0 } else { 0 },
         );
         dw(&mut v, 0);
-        v.extend([x, y, width, 18, id, 0xffff, class]);
+        v.extend([
+            x,
+            y,
+            width,
+            if id == 14 { 31 } else { 18 },
+            id,
+            0xffff,
+            class,
+        ]);
         text(&mut v, label);
         v.push(0);
     }
@@ -111,6 +120,15 @@ pub(super) unsafe fn status(h: HWND, s: &Hud) -> Result<()> {
                         .into(),
                 ),
                 ("fps", s.fps.get().to_string().into()),
+                (
+                    "kib",
+                    s.flags
+                        .staged
+                        .load(Ordering::Relaxed)
+                        .div_ceil(1024)
+                        .to_string()
+                        .into(),
+                ),
             ],
         )),
     )

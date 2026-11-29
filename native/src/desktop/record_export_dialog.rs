@@ -121,6 +121,15 @@ unsafe fn update(h: HWND, s: &State) {
                 ("selected", (b - a).to_string().into()),
                 ("total", s.preview.duration.to_string().into()),
                 ("bytes", s.preview.bytes.to_string().into()),
+                // Only an estimate for the lossless source, never a prediction
+                // of GIF/H.264 size or a substitute for the sink quota.
+                (
+                    "estimate",
+                    (s.preview.bytes * u64::from(b - a))
+                        .div_ceil(u64::from(s.preview.duration))
+                        .to_string()
+                        .into(),
+                ),
             ],
         ),
         None => ui_text::text("record-trim-invalid").to_string(),

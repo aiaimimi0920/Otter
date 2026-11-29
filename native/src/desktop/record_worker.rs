@@ -147,6 +147,7 @@ pub(super) fn worker(
                 }
             }
             flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
+            flags.staged.store(s.staged_bytes(), Ordering::Relaxed);
             // Bound idle wakeups. Capture time counts toward the next slot.
             let interval = Duration::from_micros(1_000_000 / u64::from(fps));
             std::thread::park_timeout(
