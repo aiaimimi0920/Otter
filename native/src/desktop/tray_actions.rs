@@ -10,6 +10,10 @@ const ENTRIES: &[(usize, &str)] = &[
     (capture_input::live::COMMAND, "tray-live-capture"),
     (capture_input::LONG_RECORDING, "tray-long-capture"),
     (crate::desktop::record_entry::COMMAND, "record-title"),
+    (
+        crate::desktop::whiteboard_overlay::COMMAND,
+        "whiteboard-laser",
+    ),
     (context_menu::OPEN, "tray-open-image"),
 ];
 fn known(command: usize) -> bool {
@@ -111,6 +115,7 @@ pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
         capture_input::live::COMMAND if slots[1] => Some("capture.live"),
         capture_input::LONG_RECORDING if slots[2] => Some("capture.scroll"),
         crate::desktop::record_entry::COMMAND if slots[6] => Some("capture.record"),
+        crate::desktop::whiteboard_overlay::COMMAND if slots[7] => Some("canvas.whiteboard"),
         crate::desktop::capture_countdown::THREE if slots[3] => Some("capture.delay"),
         crate::desktop::pin_click_through::RESTORE if slots[4] => Some("pin.restore-input"),
         _ => None,

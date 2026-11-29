@@ -90,6 +90,10 @@ impl Drop for Hidden {
     }
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
+    if command == super::whiteboard_overlay::COMMAND {
+        super::whiteboard_overlay::start(hwnd, state);
+        return;
+    }
     if command == super::record_entry::COMMAND {
         super::record_entry::start(hwnd, state);
         return;

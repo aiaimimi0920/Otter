@@ -70,11 +70,11 @@ fn occupied_primary_aborts_edits_but_restore_registers_other_available_keys() {
     };
     assert!(transition(&mut actual, want, true, apply).is_err());
     assert_eq!(actual.map(|v| v.map(|(_, c)| c)), chords());
-    actual = [None; 7];
+    actual = [None; GLOBAL.len()];
     transition(&mut actual, want, false, apply).unwrap();
     assert_eq!(
         actual.map(|v| v.is_some()),
-        [false, true, true, false, false, false, false]
+        [false, true, true, false, false, false, false, false]
     );
 }
 
@@ -93,7 +93,7 @@ fn rollback_checks_previously_held_auxiliaries_without_requiring_suspended_or_un
 #[test]
 fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
     let mut p = Policy::default();
-    for (i, key) in [(3, b'6'), (4, b'7'), (5, b'8'), (6, b'9')] {
+    for (i, key) in [(3, b'6'), (4, b'7'), (5, b'8'), (6, b'9'), (7, b'0')] {
         p.bindings.push(crate::shortcut_policy::Binding {
             action: GLOBAL[i].0.into(),
             chord: Some(Chord { key, modifiers: 2 }),
@@ -104,11 +104,38 @@ fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
         for scroll in [false, true] {
             assert_eq!(
                 wanted(&p, true, enabled, suppressed, scroll).map(|c| c.is_some()),
-                [false, false, scroll, false, true, true, false]
+                [false, false, scroll, false, true, true, false, false]
             );
-            assert_eq!(wanted(&p, false, enabled, suppressed, scroll), [None; 7]);
+            assert_eq!(
+                wanted(&p, false, enabled, suppressed, scroll),
+                [None; GLOBAL.len()]
+            );
         }
     }
+}
+#[test]
+fn whiteboard_binding_is_unbound_until_explicit_registration_and_rejects_stale_delivery() {
+    let mut p = Policy::default();
+    assert_eq!(wanted(&p, true, true, false, false)[7], None);
+    let chord = Chord {
+        key: b'0',
+        modifiers: 2,
+    };
+    p.bindings.push(crate::shortcut_policy::Binding {
+        action: "canvas.whiteboard".into(),
+        chord: Some(chord),
+    });
+    p.validate().unwrap();
+    assert_eq!(wanted(&p, true, true, false, false)[7], Some(chord));
+    let mut slots = fixture_defaults();
+    let msg = LPARAM(((u32::from(chord.key) << 16) | 2) as isize);
+    assert_eq!(match_binding(slots, WPARAM(991), msg), None);
+    slots[7] = Some((991, chord));
+    assert_eq!(
+        match_binding(slots, WPARAM(991), msg),
+        Some(super::super::whiteboard_overlay::COMMAND)
+    );
+    assert_eq!(match_binding(slots, WPARAM(992), msg), None);
 }
 
 #[test]

@@ -9,6 +9,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- `canvas.whiteboard` opens a transparent composition surface on the owner's monitor from the tray or an explicitly assigned shortcut. Only focused client input draws a transient trail. Closing the surface releases the timer and graph; desktop pixels never enter the trail, a document, or an export.
+
 - The GIF and animated WebP encoders compare already-flattened opaque frames,
   retain only the previous frame between calls, and cannot open a capture device.
   Lossless WebP rounds dirty origins to even pixels and extends stationary holds.

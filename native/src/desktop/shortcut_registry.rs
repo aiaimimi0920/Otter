@@ -17,8 +17,9 @@ pub(super) struct Host {
     #[cfg(test)]
     fixture: Cell<bool>,
 }
-type Slots = [Option<(i32, Chord)>; 7];
-pub(super) type Chords = [Option<Chord>; 7];
+type Slots = [Option<(i32, Chord)>; GLOBAL.len()];
+pub(super) type Chords = [Option<Chord>; GLOBAL.len()];
+pub(super) type Registered = [bool; GLOBAL.len()];
 pub(super) fn held(state: &State) -> Chords {
     state.shortcut_host.actual.get().map(|b| b.map(|(_, c)| c))
 }
@@ -40,7 +41,7 @@ fn restored(before: Chords, after: Chords, desired: Chords) -> bool {
             && (before[i].is_none() || before[i] != desired[i] || before[i] == after[i])
     })
 }
-pub(super) fn registered(state: &State) -> [bool; 7] {
+pub(super) fn registered(state: &State) -> Registered {
     state.shortcut_host.actual.get().map(|b| b.is_some())
 }
 
@@ -75,6 +76,7 @@ fn command(i: usize) -> usize {
         super::pin_click_through::RESTORE,
         super::global_capture::COMMAND,
         super::record_entry::COMMAND,
+        super::whiteboard_overlay::COMMAND,
     ][i]
 }
 pub(super) fn route(state: &State, wp: WPARAM, lp: LPARAM) -> Option<usize> {

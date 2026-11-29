@@ -1,0 +1,187 @@
+//! Explicit modal laser session. The only geometry source is the owner's
+//! monitor; the surface contains transparent black and our own trail only.
+use super::{composition::Composition, State};
+use crate::laser_trail::Trail;
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
+use windows::{
+    core::{w, Error, Result, HSTRING},
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            Gdi::*,
+        },
+        UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
+    },
+};
+pub(super) const COMMAND: usize = 0x230c;
+const TIMER: usize = 0x230c;
+const USER: WINDOW_LONG_PTR_INDEX =
+    WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
+const IDLE: u32 = 15_000;
+const MAX_MS: u64 = 60_000;
+struct Board {
+    bounds: RECT,
+    clock: Instant,
+    trail: RefCell<Trail>,
+    surface: RefCell<Option<Composition>>,
+    period: Cell<u32>,
+    idle_until: Cell<Option<u64>>,
+    closed: Cell<bool>,
+    error: Cell<Option<Error>>,
+}
+impl Board {
+    fn new(bounds: RECT) -> Self {
+        Self {
+            bounds,
+            clock: Instant::now(),
+            trail: Default::default(),
+            surface: Default::default(),
+            period: Cell::new(0),
+            idle_until: Cell::new(None),
+            closed: Cell::new(false),
+            error: Default::default(),
+        }
+    }
+    fn now(&self) -> u64 {
+        self.clock.elapsed().as_millis() as u64
+    }
+    unsafe fn arm(&self, h: HWND, ms: u32) -> Result<()> {
+        if self.period.get() != ms {
+            if SetTimer(Some(h), TIMER, ms, None) == 0 {
+                return Err(Error::from_win32());
+            }
+            self.period.set(ms);
+        }
+        Ok(())
+    }
+    unsafe fn release(&self, h: HWND) {
+        self.idle_until.set(None);
+        self.closed.set(true);
+        if self.period.replace(0) != 0 {
+            let _ = KillTimer(Some(h), TIMER);
+        }
+        self.trail.borrow_mut().clear();
+        self.surface.borrow_mut().take();
+    }
+    unsafe fn end(&self, h: HWND) {
+        if !self.closed.get() {
+            self.release(h);
+            let _ = EndDialog(h, 1);
+        }
+    }
+    unsafe fn initialize(&self, h: HWND) -> Result<()> {
+        let r = self.bounds;
+        let (w, hgt) = (r.right.checked_sub(r.left), r.bottom.checked_sub(r.top));
+        let (Some(width), Some(height)) = (w.filter(|w| *w > 0), hgt.filter(|h| *h > 0)) else {
+            return Err(E_INVALIDARG.into());
+        };
+        SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
+        SetWindowPos(
+            h,
+            Some(HWND_TOPMOST),
+            r.left,
+            r.top,
+            width,
+            height,
+            SWP_NOACTIVATE,
+        )?;
+        self.surface.replace(Some(Composition::new(
+            h,
+            D2D_SIZE_U {
+                width: width as u32,
+                height: height as u32,
+            },
+        )?));
+        self.paint(0)?;
+        self.idle(h, self.now())
+    }
+}
+#[path = "whiteboard_laser.rs"]
+mod laser;
+unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if msg == WM_INITDIALOG {
+        SetWindowLongPtrW(h, USER, lp.0);
+    }
+    let Some(s) = (GetWindowLongPtrW(h, USER) as *const Board).as_ref() else {
+        return 0;
+    };
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(h, USER, 0);
+        s.release(h);
+        return 0;
+    }
+    let result = if msg == WM_INITDIALOG {
+        s.initialize(h).map(|_| 1)
+    } else {
+        s.event(h, msg, wp, lp, s.now())
+    };
+    result.unwrap_or_else(|e| {
+        s.error.set(Some(e));
+        s.end(h);
+        1
+    })
+}
+// DLGTEMPLATE without background controls, fonts, border, or redirected GDI bitmap.
+fn template() -> [u32; 6] {
+    [
+        WS_POPUP.0,
+        (WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP).0,
+        0,
+        1 << 16,
+        1,
+        0,
+    ]
+}
+pub(super) unsafe fn start(owner: HWND, state: &State) {
+    if !super::capture_input::exclusive_available(state)
+        || !super::tool_panel_availability::Availability::capture(state)
+            .is_some_and(|a| a.allows(COMMAND))
+    {
+        return;
+    }
+    let Some(_modal) = super::file_dialog::Guard::begin(&state.file_dialog) else {
+        return;
+    };
+    super::capture_countdown::cancel();
+    let run = || -> Result<()> {
+        let mut monitor = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(
+            MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        )
+        .ok()?;
+        let board = Board::new(monitor.rcMonitor);
+        let code = DialogBoxIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            Some(owner),
+            Some(proc),
+            LPARAM(&board as *const _ as isize),
+        );
+        if let Some(e) = board.error.take() {
+            return Err(e);
+        }
+        if code == -1 {
+            return Err(Error::from_win32());
+        }
+        Ok(())
+    };
+    if let Err(e) = run() {
+        MessageBoxW(
+            Some(owner),
+            &HSTRING::from(e.to_string()),
+            &HSTRING::from(crate::ui_text::text("whiteboard-laser")),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+#[cfg(test)]
+#[path = "whiteboard_overlay_tests.rs"]
+mod tests;

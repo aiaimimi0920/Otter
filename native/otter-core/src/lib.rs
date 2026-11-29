@@ -25,6 +25,7 @@ pub mod image_diff;
 pub mod image_projection;
 pub mod image_smart_split;
 pub mod image_stitch;
+pub mod laser_trail;
 pub mod library_search_filter;
 pub mod linear_constraint;
 pub mod long_capture;

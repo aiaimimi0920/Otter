@@ -1,5 +1,6 @@
 ## Menus, toolbars, and property panels.
 record-title = Record region
+whiteboard-laser = Screen laser · drag to draw, E to clear, Esc to exit
 record-hints = Local action hints
 record-hint-started = ◎ Recording started
 record-hint-resumed = ◎ Recording resumed

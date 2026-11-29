@@ -90,6 +90,7 @@ pub const GLOBAL: &[(&str, u8)] = &[
     ("pin.restore-input", b'4'),
     ("shortcuts.toggle", 0),
     ("capture.record", 0),
+    ("canvas.whiteboard", 0),
 ];
 pub const CANVAS: &[(&str, u8)] = &[
     ("tool.pan", b'V'),
