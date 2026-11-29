@@ -295,7 +295,17 @@ unsafe extern "system" fn procedure(
     {
         return LRESULT(0);
     }
+    let mut model = state.model.get();
+    if !state.done.get() && model.modifier(message, wparam, state.pointer.get()) {
+        state.model.set(model);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        return LRESULT(0);
+    }
     match message {
+        WM_KEYDOWN
+            if !model.is_dragging()
+                && model.rect.is_none()
+                && super::capture_selection::step_pointer(hwnd, wparam) => {}
         WM_LBUTTONDOWN => {
             state.press.set(Some(point()));
             state.pointer.set(Some(point()));
@@ -325,7 +335,7 @@ unsafe extern "system" fn procedure(
             state.hover.set(hover);
             if GetCapture() == hwnd {
                 let mut model = state.model.get();
-                model.update(next);
+                model.mouse(next, wparam);
                 state.model.set(model);
             }
             // Continued dragging beyond bounds may leave the rectangle unchanged; redraw the frozen frame only when visible selection changes.
@@ -343,7 +353,8 @@ unsafe extern "system" fn procedure(
         WM_LBUTTONUP if GetCapture() == hwnd => {
             state.pointer.set(Some(point()));
             let mut model = state.model.get();
-            model.finish(point());
+            model.mouse(point(), wparam);
+            model.release();
             let press = state.press.take();
             let dragged = model.rect.is_some() && press.is_some_and(|start| start != point());
             if model.rect.is_none() && (state.mode != Mode::Quick || press == Some(point())) {

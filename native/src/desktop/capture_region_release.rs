@@ -278,7 +278,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     ) {
         return LRESULT(0);
     }
+    let mut model = state.model.get();
+    if model.modifier(message, wp, state.pointer.get()) {
+        state.model.set(model);
+        state.redraw();
+        return LRESULT(0);
+    }
     match message {
+        WM_KEYDOWN
+            if !state.adjusting.get()
+                && !model.is_dragging()
+                && super::super::capture_selection::step_pointer(hwnd, wp) => {}
         WM_KEYDOWN if region_keys(state, wp) => {}
         WM_LBUTTONDOWN => {
             state.pointer.set(Some(point));
@@ -309,7 +319,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 .set(super::super::capture_windows::pick(&state.windows, point));
             if GetCapture() == hwnd {
                 let mut model = state.model.get();
-                model.update(point);
+                model.mouse(point, wp);
                 state.model.set(model);
             }
             let after = state.preview();
@@ -320,7 +330,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
         WM_LBUTTONUP if GetCapture() == hwnd => {
             let mut model = state.model.get();
-            model.finish(point);
+            model.mouse(point, wp);
+            model.release();
             if state.press.take() == Some(point) && model.rect.is_none() {
                 model.rect = state.hover.get();
             }

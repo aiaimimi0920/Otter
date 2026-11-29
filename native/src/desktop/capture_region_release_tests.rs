@@ -64,6 +64,40 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
 }
 
 #[test]
+fn shift_drag_on_release_selector_previews_without_committing() {
+    let rect = select_with(screen(), vec![], false, |hwnd| unsafe {
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(70, 80));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(4)), at(40, 65));
+        let selection = state(hwnd);
+        assert_eq!(
+            selection.preview().unwrap(),
+            RECT {
+                left: 40,
+                top: 50,
+                right: 70,
+                bottom: 80
+            }
+        );
+        assert!(!selection.done.get());
+        SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(VK_SHIFT.0 as usize)), None);
+        assert_eq!(selection.preview().unwrap().top, 65);
+        assert!(!selection.done.get());
+        SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(4)), at(40, 65));
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        rect,
+        RECT {
+            left: -260,
+            top: -50,
+            right: -230,
+            bottom: -20
+        }
+    );
+}
+
+#[test]
 fn transparent_selection_returns_release_bounds_and_destroys_both_layers() {
     let input = Cell::new(HWND::default());
     let outline = Cell::new(HWND::default());

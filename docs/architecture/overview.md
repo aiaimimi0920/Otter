@@ -9,6 +9,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- Both region selectors share the same physical-pixel gesture model. Modifier
+  changes update the preview; only the selector owns capture and submission.
+
 - **Export styles:** The native dialog edits a private draft. The export worker commits
   its encoded image first, then conditionally replaces the style-only profile baseline.
 

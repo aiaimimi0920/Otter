@@ -4,6 +4,10 @@
 
 ## 准备与启动
 
+开始框选前可用方向键微调光标，每次 1 像素，按住 Shift 则为 10 像素。
+拖动中按住 Shift 可锁定正方形，按住空格可整体平移选框。导出框记住上次
+成功导出的美化样式；取消不会覆盖上次样式。
+
 - Windows 10 或 11 x64。从 GitHub Releases 下载便携 ZIP，核对 SHA-256 后完整解压，运行 `otter-native.exe`，并保留同目录的 `otter_live_hover_hook.dll`。便携版 EXE 未做 Windows 代码签名；以 `-internal.zip` 结尾的是开发包，不是公开发行版。
 - 截图、钉图、标注可独立使用。OCR、翻译和 Art 需要当前 Loom、对应能力包及授权。
 - 默认工作区和设置位于 `%LOCALAPPDATA%/OtterNative`，与历史版目录独立。测试可用 `OTTER_NATIVE_PROFILE_DIR` 指定独立的绝对路径；不要覆盖使用中的目录或转移设备凭据。

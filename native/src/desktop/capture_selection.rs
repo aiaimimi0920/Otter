@@ -1,9 +1,41 @@
 //! Bounded selection gestures on frozen frames; retain only rectangles/current transactions, without image/history allocation.
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::{
+    Foundation::{HWND, POINT, RECT, WPARAM},
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+
+pub(super) unsafe fn step_pointer(hwnd: HWND, key: WPARAM) -> bool {
+    if !(0x25..=0x28).contains(&key.0)
+        || GetFocus() != hwnd
+        || GetForegroundWindow() != hwnd
+        || !IsWindowEnabled(hwnd).as_bool()
+    {
+        return false;
+    }
+    let mut point = POINT::default();
+    if GetCursorPos(&mut point).is_err() {
+        return false;
+    }
+    let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    let bounds = [
+        x,
+        y,
+        x.saturating_add(GetSystemMetrics(SM_CXVIRTUALSCREEN)),
+        y.saturating_add(GetSystemMetrics(SM_CYVIRTUALSCREEN)),
+    ];
+    otter_core::capture_drag_gesture::cursor_step(
+        [point.x, point.y],
+        bounds,
+        key.0 as u16,
+        GetKeyState(VK_SHIFT.0 as i32) < 0,
+    )
+    .is_some_and(|[x, y]| SetCursorPos(x, y).is_ok())
+}
 
 #[derive(Clone, Copy)]
 enum Kind {
-    New,
+    New(otter_core::capture_drag_gesture::Gesture),
     Move,
     Resize(usize),
 }
@@ -49,6 +81,27 @@ impl Selection {
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
+    pub unsafe fn mouse(&mut self, point: POINT, flags: WPARAM) {
+        self.motion(point, GetKeyState(VK_SPACE.0 as i32) < 0, flags.0 & 4 != 0);
+    }
+    pub unsafe fn modifier(&mut self, message: u32, key: WPARAM, point: Option<POINT>) -> bool {
+        if !self.is_dragging()
+            || !matches!(message, WM_KEYDOWN | WM_KEYUP)
+            || ![VK_SHIFT.0 as usize, VK_SPACE.0 as usize].contains(&key.0)
+        {
+            return false;
+        }
+        let Some(point) = point else { return false };
+        let down = |vk: VIRTUAL_KEY| {
+            if key.0 == vk.0 as usize {
+                message == WM_KEYDOWN
+            } else {
+                GetKeyState(vk.0 as i32) < 0
+            }
+        };
+        self.motion(point, down(VK_SPACE), down(VK_SHIFT));
+        true
+    }
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             width,
@@ -58,7 +111,10 @@ impl Selection {
         }
     }
     pub fn begin(&mut self, point: POINT, tolerance: i32) {
-        let kind = self.rect.map_or(Kind::New, |rect| {
+        let new = Kind::New(otter_core::capture_drag_gesture::Gesture::new([
+            point.x, point.y,
+        ]));
+        let kind = self.rect.map_or(new, |rect| {
             let handle = handles(rect)
                 .iter()
                 .enumerate()
@@ -80,7 +136,7 @@ impl Selection {
             {
                 Kind::Move
             } else {
-                Kind::New
+                new
             }
         });
         self.drag = Some(Drag {
@@ -88,16 +144,36 @@ impl Selection {
             before: self.rect,
             kind,
         });
-        if matches!(kind, Kind::New) {
+        if matches!(kind, Kind::New(_)) {
             self.rect = None;
         }
     }
     pub fn update(&mut self, point: POINT) {
+        self.motion(point, false, false);
+    }
+    pub fn motion(&mut self, point: POINT, pan: bool, square: bool) {
         let Some(drag) = self.drag else {
             return;
         };
         self.rect = match drag.kind {
-            Kind::New => super::capture_crop::rectangle(drag.point, point, self.width, self.height),
+            Kind::New(mut g) => {
+                let rect = g.update(
+                    [point.x, point.y],
+                    [self.width as i32, self.height as i32],
+                    pan,
+                    square,
+                );
+                self.drag = Some(Drag {
+                    kind: Kind::New(g),
+                    ..drag
+                });
+                rect.map(|[left, top, right, bottom]| RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                })
+            }
             Kind::Move => drag
                 .before
                 .map(|rect| self.moved(rect, point.x - drag.point.x, point.y - drag.point.y)),
@@ -133,6 +209,9 @@ impl Selection {
     }
     pub fn finish(&mut self, point: POINT) {
         self.update(point);
+        self.release();
+    }
+    pub fn release(&mut self) {
         self.drag = None;
     }
     pub fn cancel_drag(&mut self) {
