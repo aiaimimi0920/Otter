@@ -94,11 +94,22 @@ impl Session {
 fn stale() -> Error {
     Error::new(E_ABORT, text("ocr-structured-stale"))
 }
-fn publish(block: &Block, format: Format, path: &Path, current: impl Fn() -> bool) -> Result<()> {
+fn publish(
+    block: &Block,
+    format: Format,
+    range: Option<[usize; 4]>,
+    path: &Path,
+    current: impl Fn() -> bool,
+) -> Result<()> {
     if !current() {
         return Err(stale());
     }
-    let output = block.export(format).ok_or_else(stale)?;
+    let output = match (block, range) {
+        (Block::Table(g), Some(bounds)) => g.render(format, bounds),
+        (_, None) => block.export(format),
+        _ => None,
+    }
+    .ok_or_else(stale)?;
     let dir = export_image_autosave::grant(path)
         .map_err(|_| Error::new(E_ACCESSDENIED, text("ocr-structured-save-error")))?;
     if !current() {
@@ -112,8 +123,8 @@ pub(super) unsafe fn open(hwnd: HWND, state: &State) -> Result<()> {
         return Ok(());
     };
     let session = Session::collect(state).ok_or_else(stale)?;
-    let current = || IsWindow(Some(hwnd)).as_bool() && session.current(state);
-    let Some((index, format)) = dialog::choose(hwnd, &session.blocks, &current)? else {
+    let current = || state.lifetime.owns(hwnd) && session.current(state);
+    let Some((index, format, range)) = dialog::choose(hwnd, &session.blocks, &current)? else {
         return Ok(());
     };
     if !current() {
@@ -123,7 +134,7 @@ pub(super) unsafe fn open(hwnd: HWND, state: &State) -> Result<()> {
     else {
         return Ok(());
     };
-    publish(&session.blocks[index], format, &path, current)
+    publish(&session.blocks[index], format, range, &path, current)
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 mod tests {
@@ -140,14 +151,18 @@ mod tests {
             .canonicalize()
             .unwrap()
             .starts_with(project.canonicalize().unwrap()));
-        let mut grid = crate::structured_ocr_export::Grid::new(1, 2).unwrap();
+        let mut grid = crate::structured_ocr_export::Grid::new(2, 2).unwrap();
+        grid.place(1, 0, 1, 1, "outside").unwrap();
         grid.place(0, 0, 1, 1, "+1").unwrap();
         grid.place(0, 1, 1, 1, "合成").unwrap();
         let block = Block::Table(grid);
-        publish(&block, Format::Csv, &root, || true).unwrap();
-        publish(&block, Format::Csv, &root, || true).unwrap();
+        let range = Some([0, 0, 1, 2]);
+        publish(&block, Format::Csv, range, &root, || true).unwrap();
+        publish(&block, Format::Csv, range, &root, || true).unwrap();
         let authorized = std::cell::Cell::new(true);
-        assert!(publish(&block, Format::Tsv, &root, || authorized.replace(false)).is_err());
+        assert!(publish(&block, Format::Tsv, range, &root, || authorized
+            .replace(false))
+        .is_err());
         let entries = std::fs::read_dir(&root)
             .unwrap()
             .collect::<std::io::Result<Vec<_>>>()

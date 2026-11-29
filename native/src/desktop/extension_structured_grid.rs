@@ -1,0 +1,196 @@
+//! Grid coordinates belong to the protected preview, never to the source image.
+use super::*;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::{
+    Graphics::Gdi::*,
+    UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+};
+pub(super) const PAGE: usize = 6;
+#[derive(Clone, Copy, Default)]
+pub(super) struct Sheet {
+    pub offset: [usize; 2],
+    pub range: Option<[usize; 4]>,
+    anchor: Option<[usize; 2]>,
+    invalid: bool,
+}
+impl Sheet {
+    pub fn ready(self) -> bool {
+        !self.invalid && self.anchor.is_none()
+    }
+    pub fn page(&mut self, size: [usize; 2], axis: usize) {
+        self.offset[axis] += PAGE;
+        if self.offset[axis] >= size[axis] {
+            self.offset[axis] = 0;
+        }
+        let [r, c] = self.offset;
+        self.range = Some([r, c, (r + PAGE).min(size[0]), (c + PAGE).min(size[1])]);
+        self.anchor = None;
+        self.invalid = false;
+    }
+    fn slots(self, size: [usize; 2], bounds: RECT) -> impl Iterator<Item = ([usize; 2], RECT)> {
+        let [r, c] = self.offset;
+        let (rows, cols) = ((size[0] - r).min(PAGE), (size[1] - c).min(PAGE));
+        let edge = |n, i, l| (i64::from(n) * i as i64 / l as i64) as i32;
+        (0..rows).flat_map(move |y| {
+            (0..cols).map(move |x| {
+                (
+                    [r + y, c + x],
+                    RECT {
+                        left: edge(bounds.right, x, cols),
+                        top: edge(bounds.bottom, y, rows),
+                        right: edge(bounds.right, x + 1, cols),
+                        bottom: edge(bounds.bottom, y + 1, rows),
+                    },
+                )
+            })
+        })
+    }
+    fn gesture(&mut self, msg: u32, point: Option<[usize; 2]>, held: bool) {
+        if msg == WM_LBUTTONDOWN {
+            self.anchor = point;
+            self.invalid = point.is_none();
+        }
+        let Some([r, c]) = self.anchor else { return };
+        if let Some([y, x]) = point.filter(|_| msg != WM_MOUSEMOVE || held) {
+            self.range = Some([r.min(y), c.min(x), r.max(y) + 1, c.max(x) + 1]);
+            if msg == WM_LBUTTONUP {
+                self.anchor = None;
+            }
+        } else {
+            self.anchor = None;
+            self.range = None;
+            self.invalid = true;
+        }
+    }
+}
+pub(super) unsafe fn install(h: HWND, d: &Dialog<'_>) -> Result<()> {
+    SetWindowSubclass(
+        GetDlgItem(Some(h), 33)?,
+        Some(proc),
+        1,
+        d as *const _ as usize,
+    )
+    .ok()
+}
+unsafe fn paint(h: HWND, d: &Dialog<'_>, bounds: RECT) {
+    let mut ps = PAINTSTRUCT::default();
+    let dc = BeginPaint(h, &mut ps);
+    if !dc.is_invalid() {
+        FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
+        if (d.current)() {
+            if let Block::Table(g) = &d.blocks[d.index.get()] {
+                let sheet = d.sheet.get();
+                let (rows, cols) = g.size();
+                let font = SendMessageW(h, WM_GETFONT, None, None);
+                let old = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
+                SetBkMode(dc, TRANSPARENT);
+                for ([r, c], rect) in sheet.slots([rows, cols], bounds) {
+                    let selected = sheet
+                        .range
+                        .is_some_and(|[t, l, b, e]| (t..b).contains(&r) && (l..e).contains(&c));
+                    let (bg, fg) = if selected {
+                        (COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT)
+                    } else {
+                        (COLOR_WINDOW, COLOR_WINDOWTEXT)
+                    };
+                    FillRect(dc, &rect, GetSysColorBrush(bg));
+                    FrameRect(dc, &rect, GetSysColorBrush(COLOR_GRAYTEXT));
+                    SetTextColor(dc, COLORREF(GetSysColor(fg)));
+                    let mut body = RECT {
+                        left: rect.left + 2,
+                        right: rect.right - 2,
+                        ..rect
+                    };
+                    let mut label = g
+                        .at(r, c)
+                        .unwrap()
+                        .chars()
+                        .take(64)
+                        .map(|v| if v.is_control() { ' ' } else { v })
+                        .collect::<String>()
+                        .encode_utf16()
+                        .collect::<Vec<_>>();
+                    DrawTextW(
+                        dc,
+                        &mut label,
+                        &mut body,
+                        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+                }
+                if !old.is_invalid() {
+                    SelectObject(dc, old);
+                }
+            }
+        }
+    }
+    let _ = EndPaint(h, &ps);
+}
+unsafe extern "system" fn proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(h, Some(proc), id);
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    if msg == WM_NCHITTEST {
+        return LRESULT(HTCLIENT as isize);
+    }
+    if !matches!(
+        msg,
+        WM_PAINT | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSELEAVE
+    ) {
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    let d = &*(data as *const Dialog);
+    let mut bounds = RECT::default();
+    if GetClientRect(h, &mut bounds).is_err() {
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    if msg == WM_PAINT {
+        paint(h, d, bounds);
+        return LRESULT(0);
+    }
+    let Block::Table(g) = &d.blocks[d.index.get()] else {
+        return LRESULT(0);
+    };
+    let mut sheet = d.sheet.get();
+    if msg != WM_LBUTTONDOWN && sheet.anchor.is_none() {
+        return LRESULT(0);
+    }
+    if !(d.current)() {
+        return LRESULT(0);
+    }
+    let xy = [i32::from(lp.0 as i16), i32::from((lp.0 >> 16) as i16)];
+    let (r, c) = g.size();
+    let mut point = sheet
+        .slots([r, c], bounds)
+        .find(|(_, b)| (b.left..b.right).contains(&xy[0]) && (b.top..b.bottom).contains(&xy[1]))
+        .map(|(p, _)| p);
+    if msg == WM_LBUTTONDOWN {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        let mut t = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: h,
+            ..Default::default()
+        };
+        if TrackMouseEvent(&mut t).is_err() {
+            point = None;
+        }
+    }
+    sheet.gesture(msg, point.filter(|_| msg != WM_MOUSELEAVE), wp.0 & 1 != 0);
+    d.sheet.set(sheet);
+    let _ = InvalidateRect(Some(h), None, false);
+    if let Ok(parent) = GetParent(h) {
+        if let Err(e) = layout::status(parent, d) {
+            d.error.set(Some(e));
+            let _ = EndDialog(parent, 0);
+        }
+    }
+    LRESULT(0)
+}

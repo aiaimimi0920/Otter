@@ -43,12 +43,18 @@ Each attachment describes **one** result. Its payload must carry `sourceRevision
 - `neuro.official/ocr.formulas.v1`: nonempty `latex` text and a Boolean `display`.
   Otter shows/exports literal `$…$` or `$$…$$` text; no TeX engine runs.
 
-The protected dialog previews up to eight rows by eight columns, and cycles
-through at most 32 accepted results. File buttons export the **whole selected
-result** to a separately chosen local directory. No filename is derived from the
-payload, existing files are not overwritten, and no clipboard write is performed.
+The protected preview cycles through at most 32 results. Tables show logical
+pages of up to six rows by six columns. Drag within a page to select a rectangle;
+the status shows one-based row and column ranges. Changing page selects that
+page; **Whole table** resets the selection. An interrupted drag cannot export.
+File buttons publish the selected range to a separately chosen local directory.
+No filename is derived from the payload and existing files are not overwritten.
+Only the formula preview's **Copy LaTeX** button requests clipboard publication.
+Opening or hovering over a result never copies it.
 CSV quotes every field; TSV/text use visible escapes for embedded tabs and line
 breaks. Spreadsheet-sensitive prefixes are apostrophe-guarded; Markdown escapes
 cell markup. Protected preview and file selection recheck source/catalog freshness.
-This reader does not yet provide an image-aligned grid, drag selection, or
-hover-to-copy. No live Loom package interoperability is implied.
+Block bounds bind the result to its source but do not locate individual cells:
+the contract supplies neither per-cell pixel bounds nor row/column edges.
+The preview grid is not an image-aligned overlay. No live Loom package
+interoperability is implied.
