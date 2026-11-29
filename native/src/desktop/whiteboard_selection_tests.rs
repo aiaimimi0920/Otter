@@ -106,7 +106,7 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
     with_private_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let baseline = Lease::used_for_test();
-        for dpi in [96, 120, 144] {
+        for (generation, dpi) in [96, 120, 144].into_iter().enumerate() {
             let px = |dip: i32| dip * dpi as i32 / 96;
             let bounds = rect(-320, -100, px(128), px(96));
             let board = Board::new(bounds);
@@ -126,14 +126,24 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
                 .input(WM_LBUTTONUP, p(40, 36))
                 .unwrap();
             let sheet = Sheet::freeze(&board, dpi).unwrap();
+            let target = geometry::Target {
+                display: 17,
+                bounds: board.bounds,
+                dpi,
+                generation: generation as u64 + 1,
+            };
             board.end(h);
             completed(h, &board, baseline);
             let selection = rect(bounds.left + px(24), bounds.top + px(8), px(40), px(40));
             let frame = sheet
-                .flatten(Some(selection), (bounds, dpi), |r| {
-                    assert_eq!(r, selection);
-                    tile(px(40) as u32, px(40) as u32)
-                })
+                .flatten(
+                    geometry::tests::confirmed_tile(target, selection),
+                    (bounds, dpi),
+                    |r| {
+                        assert_eq!(r, selection);
+                        tile(px(40) as u32, px(40) as u32)
+                    },
+                )
                 .unwrap();
             assert_eq!((frame.width, frame.height), (px(40) as u32, px(40) as u32));
             let pin = DocumentWindow::create(

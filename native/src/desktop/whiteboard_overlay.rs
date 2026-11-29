@@ -197,5 +197,8 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
     }
 }
 #[cfg(test)]
+#[path = "whiteboard_geometry.rs"]
+mod geometry;
+#[cfg(test)]
 #[path = "whiteboard_overlay_tests.rs"]
 mod tests;
