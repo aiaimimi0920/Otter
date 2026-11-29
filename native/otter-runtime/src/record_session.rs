@@ -128,7 +128,11 @@ impl<'a> Session<'a> {
             .ok_or_else(|| io::Error::other("empty recording session"))?;
         // A stop in the first sample's millisecond is still one visible frame.
         let duration = (self.elapsed - start).max(1) as u32;
-        let preview = self.stream.frame(pixels, duration)?.finish()?.seal()?;
+        let preview = self
+            .stream
+            .frame(pixels, duration)?
+            .finish()?
+            .seal(self.fps)?;
         if self.stop.load(Ordering::Acquire) {
             return Err(io::Error::other("recording cancelled"));
         }

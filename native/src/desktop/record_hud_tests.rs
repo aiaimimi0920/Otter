@@ -116,6 +116,7 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
         crate::desktop::export_image_autosave::archive_file::Staged::prepare_recording(
             grant.last().unwrap(),
             movie,
+            codec::Choice::full(codec::Format::Webp),
             &AtomicBool::new(false),
         )
         .unwrap()

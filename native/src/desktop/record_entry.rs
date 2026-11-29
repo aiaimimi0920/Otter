@@ -18,6 +18,10 @@ use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
 };
+#[path = "record_export_codec.rs"]
+pub(super) mod codec;
+#[path = "record_export_dialog.rs"]
+mod export_dialog;
 #[path = "record_hud_window.rs"]
 mod hud;
 pub(super) const COMMAND: usize = 0x230b;
@@ -122,6 +126,9 @@ unsafe fn run(owner: HWND) -> Result<()> {
     if !IsWindow(Some(owner)).as_bool() {
         return Ok(());
     }
+    let Some(choice) = export_dialog::choose(owner)? else {
+        return Ok(());
+    };
     let Some(path) =
         super::session_asset_dialog::choose_path(owner, ui_text::text("record-folder"))?
     else {
@@ -132,6 +139,7 @@ unsafe fn run(owner: HWND) -> Result<()> {
         super::export_image_autosave::archive_file::Staged::prepare_recording(
             dirs.last().expect("leased directory"),
             movie,
+            choice,
             cancel,
         )
         .map_err(|e| e.to_string())

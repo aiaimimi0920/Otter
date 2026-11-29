@@ -40,10 +40,10 @@ impl Stage {
             quota,
         })
     }
-    pub(super) fn seal(mut self) -> io::Result<Recording> {
+    pub(super) fn seal(mut self, fps: u32) -> io::Result<Recording> {
         self.flush()?;
         self.seek(SeekFrom::Start(0))?;
-        Ok(Recording(self))
+        Ok(Recording(self, fps))
     }
 }
 impl Write for Stage {
@@ -78,8 +78,11 @@ impl Seek for Stage {
 }
 /// Read-only preview/export capability. No filename, writable handle or
 /// reopen-by-path is exposed, and dropping it discards the staging artifact.
-pub struct Recording(Stage);
+pub struct Recording(Stage, u32);
 impl Recording {
+    pub fn fps(&self) -> u32 {
+        self.1
+    }
     pub fn encoded_len(&self) -> u64 {
         self.0.length
     }
@@ -109,7 +112,7 @@ mod tests {
         assert_eq!(disk.stream_position().unwrap(), 3);
         disk.seek(SeekFrom::Current(-2)).unwrap();
         disk.write_all(b"BCde").unwrap();
-        let mut preview = disk.seal().unwrap();
+        let mut preview = disk.seal(30).unwrap();
         let mut bytes = Vec::new();
         preview.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"aBCde");

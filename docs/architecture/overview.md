@@ -20,7 +20,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   stream deleted by Windows on final handle close, including process exit.
   The region recorder starts sampling only after an explicit Start in the
   protected out-of-region control strip. Stops return private WebP recordings;
-  a separate folder choice authorizes saving, never clipboard publication.
+  a protected format chooser selects GIF, silent H.264 MP4 or animated WebP,
+  and a separate folder choice authorizes saving, never clipboard publication.
+  Transcoding reads only the sealed lossless recording. The MP4 writer seeks
+  within the same exclusive staging handle and may not grow it past quota.
 
 - Pixel comparison freezes settled display snapshots on confirmation, including
   the effect node’s own overlays. The protected modeless observer retains flattened

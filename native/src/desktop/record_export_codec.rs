@@ -1,0 +1,194 @@
+//! Transcode only the sealed, private lossless animation. One decoded canvas
+//! at a time; timestamps refer to displayed pixels (not to WGC arrival slots).
+use otter_runtime::{
+    pixels::{self, Pixels},
+    record_anim_encode::Gif,
+    record_mf_mp4::Mp4,
+    record_session::Recording,
+    record_webp::Webp,
+};
+use std::{
+    fs::File,
+    io::{self, BufReader, Read, Seek, Write},
+    sync::atomic::{AtomicBool, Ordering},
+};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::desktop) enum Format {
+    Webp,
+    Gif,
+    Mp4,
+}
+impl Format {
+    pub(in crate::desktop) fn extension(self) -> &'static str {
+        match self {
+            Self::Webp => "webp",
+            Self::Gif => "gif",
+            Self::Mp4 => "mp4",
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(in crate::desktop) struct Choice {
+    pub format: Format,
+    pub range: Option<[u32; 2]>,
+}
+impl Choice {
+    pub fn full(format: Format) -> Self {
+        Self {
+            format,
+            range: None,
+        }
+    }
+}
+const LIMIT: usize = 256 << 20;
+fn check(stop: &AtomicBool) -> io::Result<()> {
+    if stop.load(Ordering::Acquire) {
+        Err(io::Error::other("recording export cancelled"))
+    } else {
+        Ok(())
+    }
+}
+enum Sink<'a> {
+    Webp(Webp<'a, &'a mut File>),
+    Gif(Gif<'a, &'a mut File>),
+    Mp4(Mp4),
+}
+impl Sink<'_> {
+    fn append(
+        self,
+        p: Pixels,
+        from: u32,
+        to: u32,
+        fps: u32,
+        stop: &AtomicBool,
+    ) -> io::Result<Self> {
+        // Count time-grid points in a half-open span, relative to the trim
+        // origin. A held frame preserves its elapsed time without accumulating
+        // per-input-frame rounding errors or buffering duplicate images.
+        let ticks = |rate: u32| (to * rate).div_ceil(1000) - (from * rate).div_ceil(1000);
+        Ok(match self {
+            Self::Webp(w) => Self::Webp(w.frame(p, to - from)?),
+            Self::Gif(g) => {
+                let n = ticks(100);
+                Self::Gif(if n == 0 { g } else { g.frame(p, n as u16)? })
+            }
+            Self::Mp4(mut m) => {
+                for _ in 0..ticks(fps) {
+                    m = m.frame(&p, stop).map_err(io::Error::other)?;
+                }
+                Self::Mp4(m)
+            }
+        })
+    }
+    fn finish(self, stop: &AtomicBool) -> io::Result<()> {
+        match self {
+            Self::Webp(w) => {
+                w.finish()?;
+            }
+            Self::Gif(g) => {
+                g.finish()?;
+            }
+            Self::Mp4(m) => m.finish(stop).map_err(io::Error::other)?,
+        }
+        check(stop)
+    }
+}
+pub(in crate::desktop) fn encode(
+    mut source: Recording,
+    out: &mut File,
+    choice: Choice,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    check(stop)?;
+    source.rewind()?;
+    if out.metadata()?.len() != 0
+        || out.stream_position()? != 0
+        || source.encoded_len() > LIMIT as u64
+    {
+        return Err(io::Error::other("invalid recording extent"));
+    }
+    if choice.format == Format::Webp && choice.range.is_none() {
+        let mut buf = [0; 65536];
+        loop {
+            check(stop)?;
+            let n = source.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+        }
+        return check(stop);
+    }
+    let fps = source.fps();
+    let mut dec = image_webp::WebPDecoder::new(BufReader::new(source)).map_err(io::Error::other)?;
+    let (w, h) = dec.dimensions();
+    let duration = dec.loop_duration();
+    if !dec.is_animated()
+        || !(1..=60_000).contains(&duration)
+        || !(1..=3600).contains(&dec.num_frames())
+        || w == 0
+        || h == 0
+        || w.max(h) > 16384
+        || w * h > 3840 * 2160
+    {
+        return Err(io::Error::other("invalid recording timeline"));
+    }
+    let [start, end] = choice.range.unwrap_or([0, duration as u32]);
+    if start >= end || u64::from(end) > duration {
+        return Err(io::Error::other("invalid recording trim"));
+    }
+    let count = (w * h) as usize;
+    let stride = if dec.has_alpha() { 4 } else { 3 };
+    let working = count * stride + count * 4;
+    let _lease =
+        pixels::reserve(working).ok_or_else(|| io::Error::other("recording decoder budget"))?;
+    dec.set_memory_limit(LIMIT);
+    let mut rgb = vec![0; count * stride];
+    let size = [w as u16, h as u16];
+    let mut sink = match choice.format {
+        Format::Webp => Sink::Webp(Webp::start(out, size, LIMIT as u64, stop)?),
+        Format::Gif => Sink::Gif(Gif::start(out, size, LIMIT, stop)?),
+        Format::Mp4 => {
+            Sink::Mp4(Mp4::on_disk(out, LIMIT as u64, [w, h], fps, stop).map_err(io::Error::other)?)
+        }
+    };
+    let mut time = 0u32;
+    for _ in 0..dec.num_frames() {
+        check(stop)?;
+        let ms = dec.read_frame(&mut rgb).map_err(io::Error::other)?;
+        let next = time
+            .checked_add(ms)
+            .filter(|&t| ms > 0 && u64::from(t) <= duration)
+            .ok_or_else(|| io::Error::other("invalid frame duration"))?;
+        let (a, b) = (time.max(start), next.min(end));
+        if a < b {
+            let lease = pixels::reserve(count * 4)
+                .ok_or_else(|| io::Error::other("recording conversion budget"))?;
+            let mut bgra = Vec::with_capacity(count * 4);
+            for row in rgb.chunks_exact(w as usize * stride) {
+                check(stop)?;
+                for p in row.chunks_exact(stride) {
+                    if stride == 4 && p[3] != 255 {
+                        return Err(io::Error::other("unexpected translucent recording"));
+                    }
+                    bgra.extend_from_slice(&[p[2], p[1], p[0], 255]);
+                }
+            }
+            sink = sink.append(
+                Pixels::from_reserved(bgra, lease),
+                a - start,
+                b - start,
+                fps,
+                stop,
+            )?;
+        }
+        time = next;
+        if time >= end {
+            break;
+        }
+    }
+    if time < end {
+        return Err(io::Error::other("incomplete recording timeline"));
+    }
+    sink.finish(stop)
+}

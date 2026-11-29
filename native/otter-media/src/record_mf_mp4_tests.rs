@@ -2,6 +2,53 @@
 //! clipboard, global input, user file or display is consulted by the fixture.
 use super::*;
 use windows::Storage::Streams::InMemoryRandomAccessStream;
+#[test]
+fn bounded_disk_sink_finalizes_movie_and_rejects_writes_past_quota() {
+    use std::{
+        fs::OpenOptions,
+        io::{Read, Seek},
+        os::windows::fs::OpenOptionsExt,
+        path::Path,
+    };
+    use windows::Win32::{
+        Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE, System::Com::CoCreateGuid,
+    };
+    unsafe {
+        let _runtime = Runtime::start().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let _dirs = crate::install_file_leases::directories(root, |_, _| Ok(())).unwrap();
+        let path = root.join(format!("record-mf-{:?}.tmp", CoCreateGuid().unwrap()));
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
+            .open(&path)
+            .unwrap();
+        {
+            let s = disk::stream(&file, 64).unwrap();
+            assert!(s.SetLength(65).is_err());
+            s.Write(&[7; 64]).unwrap();
+            assert!(s.Write(&[11]).is_err());
+            assert_eq!(file.metadata().unwrap().len(), 64);
+        }
+        file.set_len(0).unwrap();
+        let stop = AtomicBool::new(false);
+        let enc = Mp4::on_disk(&file, 1 << 20, [63, 61], 30, &stop).unwrap();
+        enc.frame(&[9, 14, 77, 255].repeat(63 * 61), &stop)
+            .unwrap()
+            .finish(&stop)
+            .unwrap();
+        file.rewind().unwrap();
+        let mut data = vec![];
+        file.read_to_end(&mut data).unwrap();
+        let atoms = top_level_atoms(&data);
+        assert!(atoms.contains(b"moov") && atoms.contains(b"mdat"));
+        drop(file);
+        assert!(!path.exists());
+    }
+}
 
 unsafe fn private_stream() -> IMFByteStream {
     MFCreateMFByteStreamOnStreamEx(&InMemoryRandomAccessStream::new().unwrap()).unwrap()

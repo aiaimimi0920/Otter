@@ -34,30 +34,22 @@ fn status(s: NTSTATUS) -> io::Result<()> {
 pub(in crate::desktop) struct Staged {
     file: File,
     published: bool,
+    recording: Option<crate::desktop::record_entry::codec::Format>,
 }
 impl Staged {
     pub(in crate::desktop) fn prepare_recording(
         directory: &File,
-        mut source: otter_runtime::record_session::Recording,
+        source: otter_runtime::record_session::Recording,
+        choice: crate::desktop::record_entry::codec::Choice,
         cancel: &AtomicBool,
     ) -> io::Result<Self> {
-        use std::io::Read;
-        let mut staged = Self::new(directory)?;
+        let mut staged = Self::open(directory, FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE)?;
         // During the potentially long copy, process death must discard the
         // unpublished file even if Rust destructors never run.
         otter_media::session_file_rename::retire(&staged.file)?;
-        let mut buffer = [0; 64 * 1024];
-        loop {
-            if cancel.load(std::sync::atomic::Ordering::Acquire) {
-                return Err(io::Error::other("recording export cancelled"));
-            }
-            let count = source.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            staged.file.write_all(&buffer[..count])?;
-        }
+        crate::desktop::record_entry::codec::encode(source, &mut staged.file, choice, cancel)?;
         staged.file.sync_all()?;
+        staged.recording = Some(choice.format);
         Ok(staged)
     }
     pub(in crate::desktop) fn commit_recording(mut self) -> io::Result<()> {
@@ -73,7 +65,11 @@ impl Staged {
         crate::file_naming::allocate::allocate_with(
             Path::new(""),
             "Recording",
-            Some("webp"),
+            Some(
+                self.recording
+                    .ok_or_else(|| io::Error::other("not a completed recording"))?
+                    .extension(),
+            ),
             &AtomicBool::new(false),
             |name| self.rename(name),
         )?;
@@ -81,6 +77,9 @@ impl Staged {
         Ok(())
     }
     pub(super) fn new(directory: &File) -> io::Result<Self> {
+        Self::open(directory, FILE_GENERIC_WRITE | DELETE)
+    }
+    fn open(directory: &File, access: FILE_ACCESS_RIGHTS) -> io::Result<Self> {
         let id = unsafe { CoCreateGuid() }?;
         let mut name: Vec<_> = format!(".otter-archive-{id:?}.tmp")
             .encode_utf16()
@@ -103,7 +102,7 @@ impl Staged {
         status(unsafe {
             NtCreateFile(
                 &mut handle,
-                FILE_GENERIC_WRITE | DELETE,
+                access,
                 &attributes,
                 &mut ios,
                 None,
@@ -118,6 +117,7 @@ impl Staged {
         Ok(Self {
             file: unsafe { File::from_raw_handle(handle.0) },
             published: false,
+            recording: None,
         })
     }
 

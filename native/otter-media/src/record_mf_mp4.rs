@@ -12,6 +12,8 @@ use windows::{
         Media::MediaFoundation::*,
     },
 };
+#[path = "record_mp4_disk.rs"]
+mod disk;
 #[cfg(test)]
 #[path = "record_mf_mp4_tests.rs"]
 mod tests;
@@ -75,6 +77,20 @@ fn media(size: [u32; 2], fps: u32, output: bool) -> Result<IMFMediaType> {
     }
 }
 impl Mp4 {
+    /// The export owner retains the original exclusive file handle. MF gets
+    /// only a quota-enforcing stream, never a path it can reopen or extend.
+    pub fn on_disk(
+        file: &std::fs::File,
+        limit: u64,
+        size: [u32; 2],
+        fps: u32,
+        stop: &AtomicBool,
+    ) -> Result<Self> {
+        running(stop)?;
+        let _runtime = Runtime::start()?;
+        let stream = disk::stream(file, limit)?;
+        Self::start(&stream, size, fps, stop)
+    }
     /// The stream must be empty, private, seekable and quota-controlled by its
     /// owner; never truncate or reopen a caller-selected destination here.
     pub fn start(

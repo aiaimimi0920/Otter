@@ -4,7 +4,8 @@ record-start = Start
 record-stop = Stop
 record-pause = Pause
 record-resume = Resume
-record-folder = Save animated WebP in this folder
+record-folder = Save the recording in this folder
+record-export-title = Export recording · Choose format
 record-status = { $seconds } s / 60 s · { $fps } fps · Silent
 record-no-space = There is no room outside the selected region for the protected controls.
 ## Native tool names include their existing keyboard shortcut.
