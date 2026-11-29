@@ -15,6 +15,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   Finishing an encoded stream is not publication of a recording file.
   The silent MP4 sink accepts a writable, seekable Media Foundation byte
   stream and pads odd physical dimensions without sampling outside the input.
+  The recording worker gates pixel acquisition by active time before calling
+  the producer. Its lossless preview uses an exclusive, quota-limited disk
+  stream deleted by Windows on final handle close, including process exit.
 
 - Pixel comparison freezes settled display snapshots on confirmation, including
   the effect node’s own overlays. The protected modeless observer retains flattened

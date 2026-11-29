@@ -56,6 +56,8 @@ pub mod loom_capability;
 pub mod loom_handshake;
 pub mod loom_parameter_state;
 pub mod parameter_file;
+#[cfg(windows)]
+pub mod record_session;
 pub mod resize_job;
 pub mod session_parameters;
 pub mod session_vectors;

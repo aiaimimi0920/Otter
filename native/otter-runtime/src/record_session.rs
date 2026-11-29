@@ -1,0 +1,140 @@
+//! Worker-owned silent recording. Admission runs before the pixel producer;
+//! late frames skip slots rather than causing a catch-up burst or an RGB queue.
+use crate::{pixels::Pixels, record_webp::Webp};
+use std::{
+    io,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+#[path = "record_stage.rs"]
+mod stage;
+pub use stage::Recording;
+
+pub struct Session<'a> {
+    stream: Webp<'a, stage::Stage>,
+    pending: Option<(u64, Pixels)>,
+    stop: &'a AtomicBool,
+    fps: u32,
+    limit_ms: u64,
+    elapsed: u64,
+    previous_tick: u64,
+    last_slot: Option<u64>,
+    paused: bool,
+    admitted: u32,
+    size: [u16; 2],
+}
+impl<'a> Session<'a> {
+    pub fn start(
+        directory: &Path,
+        size: [u16; 2],
+        fps: u32,
+        limit_ms: u64,
+        disk_bytes: u64,
+        now_ms: u64,
+        stop: &'a AtomicBool,
+    ) -> io::Result<Self> {
+        if !matches!(fps, 15 | 30 | 60)
+            || !(1..=60_000).contains(&limit_ms)
+            || stop.load(Ordering::Acquire)
+        {
+            return Err(io::Error::other("invalid or cancelled recording session"));
+        }
+        let disk = stage::Stage::create(directory, disk_bytes)?;
+        let stream = Webp::start(disk, size, disk_bytes, stop)?;
+        Ok(Self {
+            stream,
+            pending: None,
+            stop,
+            fps,
+            limit_ms,
+            elapsed: 0,
+            previous_tick: now_ms,
+            last_slot: None,
+            paused: false,
+            admitted: 0,
+            size,
+        })
+    }
+    fn advance(&mut self, now_ms: u64) -> io::Result<()> {
+        if self.stop.load(Ordering::Acquire) {
+            return Err(io::Error::other("recording cancelled"));
+        }
+        let delta = now_ms
+            .checked_sub(self.previous_tick)
+            .ok_or_else(|| io::Error::other("recording clock regressed"))?;
+        self.previous_tick = now_ms;
+        if !self.paused {
+            self.elapsed = self.elapsed.saturating_add(delta).min(self.limit_ms);
+        }
+        Ok(())
+    }
+    pub fn elapsed_ms(&self) -> u64 {
+        self.elapsed
+    }
+    pub fn at_limit(&self) -> bool {
+        self.elapsed == self.limit_ms
+    }
+    /// Owner supplies monotonic milliseconds, never wall-clock or key events.
+    pub fn pause(mut self, now_ms: u64, paused: bool) -> io::Result<Self> {
+        self.advance(now_ms)?;
+        self.paused = paused;
+        Ok(self)
+    }
+    /// Producer returns only the settled opaque display rectangle. Never
+    /// invoke it for skipped/paused ticks. A failed transition discards the
+    /// stage rather than offering a partial or reversible artifact.
+    pub fn tick(
+        mut self,
+        now_ms: u64,
+        produce: impl FnOnce() -> io::Result<Pixels>,
+    ) -> io::Result<Self> {
+        self.advance(now_ms)?;
+        let slot = self.elapsed * u64::from(self.fps) / 1000;
+        if self.paused || self.at_limit() || self.last_slot == Some(slot) {
+            return Ok(self);
+        }
+        let pixels = produce()?;
+        if pixels.len() != usize::from(self.size[0]) * usize::from(self.size[1]) * 4
+            || !pixels.chunks_exact(4).all(|p| p[3] == 255)
+        {
+            return Err(io::Error::other(
+                "expected flattened opaque recording surface",
+            ));
+        }
+        self.check_cancel()?;
+        if let Some((start, previous)) = self.pending.take() {
+            self.stream = self.stream.frame(previous, (self.elapsed - start) as u32)?;
+        }
+        self.pending = Some((self.elapsed, pixels));
+        self.last_slot = Some(slot);
+        self.admitted += 1;
+        Ok(self)
+    }
+    fn check_cancel(&self) -> io::Result<()> {
+        if self.stop.load(Ordering::Acquire) {
+            Err(io::Error::other("recording cancelled"))
+        } else {
+            Ok(())
+        }
+    }
+    pub fn admitted_frames(&self) -> u32 {
+        self.admitted
+    }
+    pub fn finish(mut self, now_ms: u64) -> io::Result<Recording> {
+        self.advance(now_ms)?;
+        let (start, pixels) = self
+            .pending
+            .take()
+            .ok_or_else(|| io::Error::other("empty recording session"))?;
+        // A stop in the first sample's millisecond is still one visible frame.
+        let duration = (self.elapsed - start).max(1) as u32;
+        let preview = self.stream.frame(pixels, duration)?.finish()?.seal()?;
+        if self.stop.load(Ordering::Acquire) {
+            return Err(io::Error::other("recording cancelled"));
+        }
+        Ok(preview)
+    }
+}
+#[cfg(test)]
+#[path = "record_session_tests.rs"]
+mod tests;
