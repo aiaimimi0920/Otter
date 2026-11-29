@@ -56,6 +56,23 @@ pub mod live;
 pub mod relay;
 
 impl Composition {
+    pub(in crate::desktop) fn ruler_frame(
+        &self,
+        strip: super::ruler_surface::Strip,
+    ) -> Result<super::ruler_surface::Flat> {
+        self.ensure_attached()?;
+        unsafe {
+            let desc = self.state.chain.GetDesc1()?;
+            if desc.BufferCount != 2 || desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL {
+                return Err(E_FAIL.into());
+            }
+            super::ruler_surface::texture(
+                &self.state.chain.GetDevice()?,
+                &self.state.chain.GetBuffer(1)?,
+                strip,
+            )
+        }
+    }
     pub fn new(hwnd: HWND, size: D2D_SIZE_U) -> Result<Self> {
         Self::new_candidate(hwnd, size).map_err(super::composition_creation::Failure::into_error)
     }

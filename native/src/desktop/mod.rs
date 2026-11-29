@@ -98,6 +98,8 @@ mod document_window;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 mod document_window_smoke;
 mod drag_input;
+mod pixel_ruler_hud;
+mod ruler_surface;
 use capture_input::thumbnail_display;
 pub mod drag_prepare;
 pub mod drag_preview;

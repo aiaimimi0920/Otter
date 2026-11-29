@@ -1,0 +1,248 @@
+//! Per-pin hover. Retain only scalar distances; read two strips from the
+//! confirmed clean presentation, never from an editor or capture source.
+use super::{canvas::Canvas, display_snapshot, State};
+use windows::{
+    core::w,
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            DirectWrite::*,
+            Gdi::*,
+        },
+        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+};
+#[path = "pixel_ruler_geometry.rs"]
+mod geometry;
+use geometry::{Geometry, Reading};
+pub(super) const TOGGLE: usize = 0x2ced;
+pub(super) const TOLERANCE: usize = 0x2cee;
+#[derive(Default)]
+pub(super) struct Hud {
+    pub enabled: bool,
+    pub tolerance: u8,
+    pointer: Option<[i32; 2]>,
+    view: Option<(display_snapshot::Stamp, Geometry, u64)>,
+    pub reading: Option<Reading>,
+}
+impl Hud {
+    fn clear(&mut self) {
+        self.view = None;
+        self.reading = None;
+    }
+    pub(super) unsafe fn paint(&self, t: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
+        let Some(r) = self.reading else { return };
+        let scale = 96. / r.dpi as f32;
+        let pt = |x: f32, y: f32| D2D_POINT_2F {
+            x: x * scale,
+            y: y * scale,
+        };
+        let [x, y] = r.point.map(|i| i as f32 + 0.5);
+        let [l, u, b, d] = r.edges.map(|n| n as f32);
+        let prev = brush.GetColor();
+        for (value, width) in [(0., 3.), (1., 1.)] {
+            brush.SetColor(&D2D1_COLOR_F {
+                r: value,
+                g: value,
+                b: value,
+                a: 1.,
+            });
+            t.DrawLine(pt(l, y), pt(b, y), brush, width, None);
+            t.DrawLine(pt(x, u), pt(x, d), brush, width, None);
+        }
+        let text = crate::ui_text::format(
+            "pin-ruler-reading",
+            &[
+                ("width", r.size[0].into()),
+                ("height", r.size[1].into()),
+                ("left", r.margins[0].into()),
+                ("top", r.margins[1].into()),
+                ("right", r.margins[2].into()),
+                ("bottom", r.margins[3].into()),
+            ],
+        );
+        if let Ok(fmt) = super::annotation_text::shared_factory().and_then(|f| {
+            f.CreateTextFormat(
+                w!("Segoe UI"),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                12.,
+                w!(""),
+            )
+        }) {
+            let size = t.GetSize();
+            let left = (x * scale + 8.).min(size.width - 230.).max(0.);
+            let top = (y * scale + 8.).min(size.height - 36.).max(0.);
+            let rect = D2D_RECT_F {
+                left,
+                top,
+                right: (left + 230.).min(size.width),
+                bottom: (top + 36.).min(size.height),
+            };
+            brush.SetColor(&D2D1_COLOR_F {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: 0.88,
+            });
+            t.FillRectangle(&rect, brush);
+            brush.SetColor(&D2D1_COLOR_F {
+                r: 1.,
+                g: 1.,
+                b: 1.,
+                a: 1.,
+            });
+            t.DrawText(
+                &text.encode_utf16().collect::<Vec<_>>(),
+                &fmt,
+                &rect,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+        brush.SetColor(&prev);
+    }
+}
+pub(super) unsafe fn command(hwnd: HWND, s: &State, id: usize) {
+    let mut c = s.canvas.borrow_mut();
+    if !c.pinned {
+        return;
+    }
+    if id == TOGGLE {
+        c.ruler.enabled = !c.ruler.enabled;
+    } else {
+        c.ruler.tolerance = match c.ruler.tolerance {
+            0 => 8,
+            8 => 24,
+            _ => 0,
+        };
+    }
+    c.ruler.clear();
+    let _ = InvalidateRect(Some(hwnd), None, false);
+}
+pub(super) unsafe fn shortcut(hwnd: HWND, s: &State, wp: WPARAM, lp: LPARAM) -> bool {
+    if wp.0 != b'R' as usize || lp.0 & (1 << 29) == 0 || !s.canvas.borrow().pinned {
+        return false;
+    }
+    if lp.0 & (1 << 30) == 0 && !s.group_locked.get() {
+        command(hwnd, s, TOGGLE);
+    }
+    true
+}
+pub(super) unsafe fn observe(hwnd: HWND, s: &State, msg: u32, lp: LPARAM) {
+    use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+    const WM_NCMOUSELEAVE: u32 = 0x02a2;
+    if !matches!(
+        msg,
+        WM_MOUSEMOVE
+            | WM_NCMOUSEMOVE
+            | WM_MOUSELEAVE
+            | WM_NCMOUSELEAVE
+            | WM_KILLFOCUS
+            | WM_CANCELMODE
+    ) {
+        return;
+    }
+    let Ok(mut c) = s.canvas.try_borrow_mut() else {
+        return;
+    };
+    if !c.ruler.enabled {
+        return;
+    }
+    let next = if matches!(msg, WM_MOUSEMOVE | WM_NCMOUSEMOVE) {
+        let mut p = POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        };
+        let nc = msg == WM_NCMOUSEMOVE;
+        if nc && !ScreenToClient(hwnd, &mut p).as_bool() {
+            None
+        } else if TrackMouseEvent(&mut TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            hwndTrack: hwnd,
+            dwFlags: if nc {
+                TME_NONCLIENT | TME_LEAVE
+            } else {
+                TME_LEAVE
+            },
+            ..Default::default()
+        })
+        .is_ok()
+        {
+            Some([p.x, p.y])
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if next != c.ruler.pointer {
+        c.ruler.pointer = next;
+        c.ruler.clear();
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+pub(super) fn prepare(c: &mut Canvas, admitted: bool, client: [u32; 2], dpi: u32) {
+    if !c.ruler.enabled || c.ruler.pointer.is_none() {
+        return;
+    }
+    // Other producers, multiplied opacity and transformed/minified/live views
+    // do not use this local static-pin coordinate system. Never substitute it.
+    let Some(g) = Geometry::local(c, client, dpi).filter(|_| {
+        admitted
+            && c.pinned
+            && !c.live_pin
+            && c.extension_views.is_none()
+            && c.minified.is_none()
+            && c.window_opacity == 1.
+            && c.normal_opacity == 1.
+            && display_snapshot::settled(c)
+    }) else {
+        c.ruler.clear();
+        return;
+    };
+    if c.ruler
+        .view
+        .as_ref()
+        .is_some_and(|(s, old, _)| s.matches(c, None) && *old == g)
+        && c.ruler.reading.is_some()
+    {
+        return;
+    }
+    c.ruler.reading = None;
+    c.ruler.view = Some((
+        display_snapshot::Stamp::capture(c, None),
+        g,
+        c.confirmed_paints,
+    ));
+}
+pub(super) unsafe fn submitted(hwnd: HWND, s: &State) {
+    if !s.canvas.borrow().ruler.enabled
+        || !display_snapshot::ready(s)
+        || s.resolved_display.borrow().is_some()
+    {
+        return;
+    }
+    let mut c = s.canvas.borrow_mut();
+    let Some((stamp, g, previous)) = &c.ruler.view else {
+        return;
+    };
+    if c.ruler.reading.is_some()
+        || c.confirmed_paints <= *previous
+        || !stamp.matches(&c, None)
+        || GetDpiForWindow(hwnd) != g.dpi
+    {
+        return;
+    }
+    if let Some(p) = c.ruler.pointer {
+        let reading = g.measure(p, c.ruler.tolerance, |strip| c.ruler_strip(strip));
+        if reading.is_some() {
+            c.ruler.reading = reading;
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+}

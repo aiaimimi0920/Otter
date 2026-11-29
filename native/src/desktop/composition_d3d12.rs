@@ -41,6 +41,28 @@ struct State {
     _lease: lifetime::Lease,
 }
 impl CompositionD3d12 {
+    pub(in crate::desktop) fn ruler_frame(
+        &self,
+        strip: super::ruler_surface::Strip,
+    ) -> Result<super::ruler_surface::Flat> {
+        use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+        let s = &*self.0;
+        s.ensure_attached()?;
+        if s.ready || s.buffers.len() != 2 {
+            return Err(E_FAIL.into());
+        }
+        let _frame = s.device.begin_frame()?;
+        unsafe {
+            let i = (s.chain.GetCurrentBackBufferIndex() as usize + 1) % 2;
+            let wrapped = [Some(s.buffers[i].wrapped.clone())];
+            let texture = s.buffers[i].wrapped.cast::<ID3D11Texture2D>()?;
+            s.device.bridge.AcquireWrappedResources(&wrapped);
+            let result = super::ruler_surface::texture(&s.device.device11, &texture, strip);
+            s.device.bridge.ReleaseWrappedResources(&wrapped);
+            s.device.immediate.Flush();
+            result
+        }
+    }
     #[cfg(test)]
     pub fn new(hwnd: HWND, size: D2D_SIZE_U) -> Result<Self> {
         Self::new_candidate(hwnd, size).map_err(super::composition_creation::Failure::into_error)

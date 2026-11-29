@@ -44,6 +44,16 @@ impl Pending {
     }
 }
 impl Canvas {
+    pub(in crate::desktop) fn ruler_strip(
+        &self,
+        strip: crate::desktop::ruler_surface::Strip,
+    ) -> Result<crate::desktop::ruler_surface::Flat> {
+        let target = self
+            .target
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
+        crate::desktop::ruler_surface::Flat::submitted(&target.surface, strip)
+    }
     pub(in crate::desktop) fn take_submission(&mut self, normal_document: bool) -> Option<Pending> {
         let target = self.target.as_mut()?;
         Some(Pending {

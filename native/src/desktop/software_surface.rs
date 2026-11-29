@@ -31,6 +31,18 @@ pub struct SoftwareSurface {
     failed: bool,
 }
 impl SoftwareSurface {
+    pub(in crate::desktop) fn ruler_frame(
+        &self,
+        strip: super::ruler_surface::Strip,
+    ) -> Result<super::ruler_surface::Flat> {
+        let size = self.bitmap.size;
+        if !strip.fits(size.width, size.height) {
+            return Err(E_INVALIDARG.into());
+        }
+        super::ruler_surface::Flat::copy([strip.w, strip.h], |out| {
+            self.bitmap.copy_rect(strip.x, strip.y, strip.w, out)
+        })
+    }
     #[cfg(test)]
     pub(in crate::desktop) fn readback_for_test(
         &self,

@@ -38,6 +38,12 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
     let mut canvas = state.canvas.borrow_mut();
     canvas.show_lock_marks = state.pin_locked.get();
     let normal = display.is_none() && canvas.minified.is_none();
+    super::super::pixel_ruler_hud::prepare(
+        &mut canvas,
+        normal && state.inline_text.borrow().is_none(),
+        [width, height],
+        dpi,
+    );
     if display.is_some() {
         canvas.paint_display(hwnd, width, height, dpi, display.as_ref())?;
     } else {
@@ -163,6 +169,7 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
     match result {
         Ok(false) => {}
         Ok(true) => {
+            super::super::pixel_ruler_hud::submitted(hwnd, state);
             if state.pin_resize.rect.get().is_some() {
                 state.pin_resize.prepared.set(true);
             }

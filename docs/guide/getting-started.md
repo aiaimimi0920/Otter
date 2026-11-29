@@ -4,6 +4,8 @@
 
 ## Setup
 
+On a static local pin, enable **Hover pixel ruler** from the context menu. Hover in browse or edit mode for visible run dimensions and margins in ordinary export pixels. Cycle tolerance between 0, 8 and 24 in the same menu. Measurements round at fractional zoom; drafts and unsupported display states suppress the readout.
+
 To review a pin, select the number tool (`N`). Its badge control cycles through
 ✓, ✗, !, ?, then back to numbers. Click to place or drag to size a stamp.
 

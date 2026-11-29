@@ -97,6 +97,7 @@ pub struct Canvas {
         Option<crate::image_projection::Projection>,
     )>,
     pub viewport: Viewport,
+    pub(super) ruler: super::pixel_ruler_hud::Hud,
     pub(super) client_size: Option<Point>,
     pub(super) crop_mode: bool,
     pub(super) crop_pending: Option<crate::editor::RasterRefreshPlan>,
@@ -392,6 +393,9 @@ impl Canvas {
                         );
                         if self.live_pin {
                             super::live_pin_document::draw(target, &resources.brush, size, dpi);
+                        }
+                        if !pass.lower() {
+                            self.ruler.paint(target, &resources.brush);
                         }
                         Ok(())
                     },

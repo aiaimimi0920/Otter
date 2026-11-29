@@ -75,6 +75,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         return result;
     }
     super::extension_shortcuts::observe(state, msg, wp);
+    super::pixel_ruler_hud::observe(hwnd, state, msg, lp);
     super::application::chrome::select_node(&state.chrome, hwnd, msg);
     if msg != WM_WINDOWPOSCHANGED {
         super::application::chrome::geometry(&state.chrome, hwnd, msg);
@@ -236,6 +237,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             LRESULT(0)
         }
+        WM_SYSKEYDOWN if super::pixel_ruler_hud::shortcut(hwnd, state, wp, lp) => LRESULT(0),
         WM_KEYDOWN if wp.0 == VK_F2.0 as usize => {
             super::text_input::edit_selected(hwnd, state);
             LRESULT(0)

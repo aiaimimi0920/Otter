@@ -3,6 +3,7 @@
 These controls are in the internal development tree; this is not a public release or
 a hardware acceptance record.
 
+* **Hover pixel ruler:** The local static pin's context menu enables measurement in browse and edit mode. Sample only the visible part of the submitted presentation; offscreen content is never extrapolated. Distances use the ordinary cropped export grid, not monitor coordinates. The HUD is not included in export. Live, mirrored, minified, extension-overlay and translucent pins are not measured.
 * **Review stamps:** Select the number tool (`N`) and cycle its badge control
   through ✓, ✗, !, ?, and back to numbering. Set the outline/glyph and fill
   colors as for a numbered badge. Click to stamp, or drag from its center to

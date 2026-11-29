@@ -12,6 +12,12 @@ pub struct Software {
     pinned: bool,
 }
 impl Software {
+    pub(in crate::desktop) fn ruler_frame(
+        &self,
+        strip: crate::desktop::ruler_surface::Strip,
+    ) -> Result<crate::desktop::ruler_surface::Flat> {
+        self.surface.ruler_frame(strip)
+    }
     #[cfg(test)]
     pub(in crate::desktop) fn readback_for_test(
         &self,

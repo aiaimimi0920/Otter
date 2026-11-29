@@ -12,6 +12,33 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
     )?;
     super::super::reference_ui::append_menu(menu.0, state)?;
     if state.canvas.borrow().pinned {
+        if available && state.resolved_display.borrow().is_none() && !state.canvas.borrow().live_pin
+        {
+            use crate::desktop::pixel_ruler_hud::{TOGGLE, TOLERANCE};
+            let c = state.canvas.borrow();
+            label(
+                menu.0,
+                TOGGLE,
+                crate::ui_text::text("pin-ruler-toggle"),
+                MF_STRING
+                    | if c.ruler.enabled {
+                        MF_CHECKED
+                    } else {
+                        MF_UNCHECKED
+                    },
+            )?;
+            if c.ruler.enabled {
+                label(
+                    menu.0,
+                    TOLERANCE,
+                    &crate::ui_text::format(
+                        "pin-ruler-tolerance",
+                        &[("value", c.ruler.tolerance.into())],
+                    ),
+                    MF_STRING,
+                )?;
+            }
+        }
         label(
             menu.0,
             super::super::group_lock::pin::COMMAND,

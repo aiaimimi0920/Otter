@@ -12,6 +12,8 @@ mod movement;
 mod overlays;
 #[path = "edit_property_window_tests.rs"]
 mod properties;
+#[path = "pixel_ruler_window_tests.rs"]
+mod ruler;
 #[path = "pin_settings_window_tests.rs"]
 mod settings;
 use windows::{

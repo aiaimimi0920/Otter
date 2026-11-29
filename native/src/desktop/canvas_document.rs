@@ -39,6 +39,7 @@ impl Canvas {
             live_naming: None,
             blur_ready: None,
             viewport: Viewport::default(),
+            ruler: Default::default(),
             client_size: None,
             crop_mode: false,
             crop_pending: None,

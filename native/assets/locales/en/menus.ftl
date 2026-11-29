@@ -166,3 +166,6 @@ clipboard-image-size = Image { $width } × { $height }
 clipboard-text-preview = Text: { $preview }
 clipboard-open-image-first = Open an image before importing text from history.
 clipboard-invalid-text = History text exceeds the content limit or has an invalid format.
+pin-ruler-toggle = Hover pixel ruler (Alt+R)
+pin-ruler-tolerance = Cycle ruler tolerance (current: { $value })
+pin-ruler-reading = { $width } × { $height } px · ← { $left } ↑ { $top } → { $right } ↓ { $bottom }

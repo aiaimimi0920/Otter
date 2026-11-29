@@ -9,6 +9,7 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- The hover ruler reads one horizontal and one vertical strip of the confirmed local pin presentation. It retains scalar distances only, never an original raster, and draws its HUD outside the magnifier's lower pass.
 - Review stamps reuse editable serial-badge geometry, text and paint. Their
   creation transactions add an annotation without advancing the number counter.
 

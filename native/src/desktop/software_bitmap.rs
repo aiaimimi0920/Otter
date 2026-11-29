@@ -98,6 +98,28 @@ impl Bitmap {
             .to_vec()
         }
     }
+    pub fn copy_rect(&self, x: u32, y: u32, width: u32, out: &mut [u8]) -> Result<()> {
+        let row = width as usize * 4;
+        if row == 0
+            || !out.len().is_multiple_of(row)
+            || x.checked_add(width).is_none_or(|v| v > self.size.width)
+            || y as usize + out.len() / row > self.size.height as usize
+        {
+            return Err(E_INVALIDARG.into());
+        }
+        unsafe {
+            GdiFlush().ok()?;
+            for (i, dst) in out.chunks_exact_mut(row).enumerate() {
+                let offset = ((y as usize + i) * self.size.width as usize + x as usize) * 4;
+                std::ptr::copy_nonoverlapping(
+                    self._bits.as_ptr().add(offset),
+                    dst.as_mut_ptr(),
+                    row,
+                );
+            }
+        }
+        Ok(())
+    }
 }
 impl Drop for Bitmap {
     fn drop(&mut self) {
