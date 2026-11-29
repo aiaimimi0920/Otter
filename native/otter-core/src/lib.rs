@@ -55,5 +55,7 @@ pub mod stroke_style;
 pub mod transform_gesture;
 pub mod unit_attachment_json;
 pub mod viewport;
+pub mod watermark_layout;
+pub mod watermark_text;
 pub mod window_priority;
 pub mod workspace_id;
