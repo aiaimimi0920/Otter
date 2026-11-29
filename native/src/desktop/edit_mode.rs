@@ -96,7 +96,8 @@ pub(super) unsafe fn hit_test(hwnd: HWND, state: &State, lp: LPARAM) -> i32 {
             }
         }
         if let Some(handles) = s
-            .text_handles()
+            .callout_handles()
+            .or_else(|| s.text_handles())
             .or_else(|| s.serial_handles())
             .or_else(|| s.lens_handles())
         {

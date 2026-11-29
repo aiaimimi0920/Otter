@@ -185,6 +185,7 @@ fn element(
         Tool::Polyline => "polyline",
         Tool::Brush | Tool::Paintbrush => "brush",
         Tool::Highlighter => "highlighter",
+        Tool::Text if stroke.text.as_ref().and_then(|t| t.callout()).is_some() => "text-callout",
         Tool::Text if stroke.text.as_ref().and_then(|t| t.geometry()).is_some() => "text-box",
         Tool::Text => "text",
         Tool::Serial if stroke.serial_arrow_tip.is_some() => "serial-arrow",
@@ -214,6 +215,7 @@ fn element(
         "solidRgb",
         "brushWidth",
         "serialArrowTip",
+        "calloutTip",
         "sourceOffset",
         "zoomTenths",
         "zoomPercent",
@@ -287,6 +289,12 @@ fn element(
                 return Err(Error::Unsupported);
             }
             object.insert("boxWidth".into(), finite(b.width())?);
+            if let Some(p) = text.callout() {
+                object.insert(
+                    "calloutTip".into(),
+                    json!({"x":finite(p.x)?,"y":finite(p.y)?}),
+                );
+            }
             object.insert("boxPadding".into(), finite(b.padding())?);
             object.insert("bold".into(), text.bold().into());
         } else if stroke.tool == Tool::Text && text.bold() {

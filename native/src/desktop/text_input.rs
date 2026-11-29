@@ -6,6 +6,8 @@ use windows::{
     core::{w, HSTRING},
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
 };
+#[path = "annotation_callout_paint.rs"]
+pub(super) mod callout;
 #[path = "text_inline.rs"]
 pub(super) mod inline;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
@@ -13,6 +15,7 @@ pub(super) mod inline;
 mod tests;
 
 pub(super) struct Pending {
+    tip: Option<Point>,
     index: Option<usize>,
     point: Point,
     pixels: crate::pixels::Pixels,
@@ -55,6 +58,7 @@ impl Pending {
             return None;
         }
         Some(Self {
+            tip: text.callout(),
             index: Some(index),
             point: stroke.points[0],
             pixels: canvas.image.as_ref()?.pixels.clone(),
@@ -165,6 +169,7 @@ pub(super) unsafe fn insert(hwnd: HWND, state: &State, point: Point) {
         canvas.cancel_gesture();
         canvas.image_point(point, false).and_then(|point| {
             canvas.image.as_ref().map(|image| Pending {
+                tip: None,
                 index: None,
                 point,
                 pixels: image.pixels.clone(),
@@ -226,6 +231,12 @@ unsafe fn commit_content(
         windows::core::Error::new(E_FAIL, crate::ui_text::text("action-text-draft-rejected"))
     })?;
     let text = text.with_geometry(pending.geometry);
+    let text = if let Some(tip) = pending.tip {
+        text.with_callout(tip)
+            .ok_or_else(|| edit_error(crate::editor::EditError::InvalidPoint))?
+    } else {
+        text
+    };
     let size = super::annotation_text::measure(&text)?;
     pending.commit(&mut state.canvas.borrow_mut(), text, size)?;
     Ok(())

@@ -47,6 +47,11 @@ pub(super) fn translate(element: &mut Value, origin: Point) -> Result<(), Error>
     // Process only coordinates just encoded, without recursively translating same-named keys in unknown extension fields.
     coordinate(object, "x", origin.x)?;
     coordinate(object, "y", origin.y)?;
+    if let Some(tip) = object.get_mut("calloutTip") {
+        let p = tip.as_object_mut().ok_or(Error::Shape)?;
+        coordinate(p, "x", origin.x)?;
+        coordinate(p, "y", origin.y)?;
+    }
     if let Some(points) = object.get_mut("points") {
         for point in points.as_array_mut().ok_or(Error::Shape)? {
             let point = point.as_object_mut().ok_or(Error::Shape)?;

@@ -142,6 +142,13 @@ impl Mapping {
             }
         }
         if let Some(text) = &stroke.text {
+            if let Some(tip) = text.callout() {
+                let p = self.point(tip)?;
+                object.insert(
+                    "calloutTip".into(),
+                    json!({"x":finite(p.x)?,"y":finite(p.y)?}),
+                );
+            }
             let text = text.scaled(self.scale).ok_or(Error::Unsupported)?;
             object.insert("fontSize".into(), finite(text.font_size())?);
             if let Some(b) = text.geometry() {

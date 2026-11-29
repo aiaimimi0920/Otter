@@ -3,6 +3,8 @@ use super::*;
 use crate::text_annotation::TextAnnotation;
 #[path = "editor_text_batch.rs"]
 pub mod batch;
+#[path = "editor_callout.rs"]
+mod callout;
 
 fn end(start: Point, size: Point) -> Result<Point, EditError> {
     validate(start)?;

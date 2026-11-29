@@ -40,6 +40,7 @@ impl Canvas {
             blur_ready: None,
             viewport: Viewport::default(),
             ruler: Default::default(),
+            callout_drag: None,
             client_size: None,
             crop_mode: false,
             crop_pending: None,

@@ -98,6 +98,7 @@ pub struct Canvas {
     )>,
     pub viewport: Viewport,
     pub(super) ruler: super::pixel_ruler_hud::Hud,
+    pub(super) callout_drag: Option<super::text_input::callout::Drag>,
     pub(super) client_size: Option<Point>,
     pub(super) crop_mode: bool,
     pub(super) crop_pending: Option<crate::editor::RasterRefreshPlan>,

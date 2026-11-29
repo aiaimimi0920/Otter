@@ -2,6 +2,8 @@
 use super::*;
 use crate::desktop::{edit_properties, tool_panel};
 use crate::editor::Tool;
+#[path = "callout_window_tests.rs"]
+mod callout;
 #[path = "review_stamp_window_tests.rs"]
 mod review_stamp;
 

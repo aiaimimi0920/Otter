@@ -33,7 +33,8 @@ pub(super) fn append(
         .get("fontFamily")
         .and_then(Value::as_str)
         .unwrap_or("Segoe UI");
-    let boxed = element["type"] == "text-box";
+    let callout = element["type"] == "text-callout";
+    let boxed = callout || element["type"] == "text-box";
     if !boxed && (element.get("boxWidth").is_some() || element.get("boxPadding").is_some()) {
         return Err(Error::Unsupported);
     }
@@ -60,6 +61,12 @@ pub(super) fn append(
     )
     .ok_or(Error::Style)?
     .with_geometry(geometry);
+    let text = if callout {
+        text.with_callout(point(&element["calloutTip"])?)
+            .ok_or(Error::Geometry)?
+    } else {
+        text
+    };
     let (start, size) = if serial {
         (
             Point {

@@ -302,6 +302,7 @@ fn quiet_text_creation_remains_editable_but_existing_text_cannot_be_picked() {
     let center = rotation::center(&c.editor.elements()[0].points);
     assert!(Pending::at_point(&mut c, center).unwrap().is_none());
     let pending = Pending {
+        tip: None,
         geometry: None,
         index: None,
         point: Point { x: 130.0, y: 130.0 },

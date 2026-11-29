@@ -14,6 +14,7 @@ pub struct TextAnnotation {
     content: Arc<content::Content>,
     font: TextFont,
     geometry: Option<TextBox>,
+    callout: Option<crate::viewport::Point>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextFont {
@@ -77,6 +78,7 @@ impl TextAnnotation {
             content: Arc::new(content::Content::restored(content)?),
             font: TextFont::restored(family, size, bold)?,
             geometry: None,
+            callout: None,
         })
     }
     pub fn new(content: &str, family: &str, font_size: f32, bold: bool) -> Option<Self> {
@@ -93,6 +95,7 @@ impl TextAnnotation {
             content: Arc::new(content::Content::new(content)?),
             font: TextFont::new(family, font_size, bold)?,
             geometry: None,
+            callout: None,
         })
     }
     pub fn content(&self) -> &str {
@@ -126,8 +129,25 @@ impl TextAnnotation {
         self.geometry.map_or(4.0, TextBox::padding)
     }
     pub fn with_geometry(mut self, geometry: Option<TextBox>) -> Self {
+        if geometry.is_none() {
+            self.callout = None;
+        }
         self.geometry = geometry;
         self
+    }
+    pub fn callout(&self) -> Option<crate::viewport::Point> {
+        self.callout
+    }
+    pub fn with_callout(mut self, tip: crate::viewport::Point) -> Option<Self> {
+        if self.geometry.is_none()
+            || ![tip.x, tip.y]
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= 1_000_000.)
+        {
+            return None;
+        }
+        self.callout = Some(tip);
+        Some(self)
     }
     pub fn scaled(&self, scale: f32) -> Option<Self> {
         let mut out = self.with_font_size(self.font_size() * scale)?;
@@ -141,6 +161,7 @@ impl TextAnnotation {
             content: Arc::clone(&self.content),
             font,
             geometry: self.geometry,
+            callout: self.callout,
         }
     }
 }

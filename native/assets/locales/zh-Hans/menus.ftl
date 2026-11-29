@@ -169,3 +169,4 @@ clipboard-invalid-text = 历史文字超出内容预算或格式无效。
 pin-ruler-toggle = 悬停像素标尺（Alt+R）
 pin-ruler-tolerance = 切换标尺容差（当前：{ $value }）
 pin-ruler-reading = { $width } × { $height } px · ← { $left } ↑ { $top } → { $right } ↓ { $bottom }
+edit-text-callout = 引线文字气泡

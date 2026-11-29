@@ -169,3 +169,4 @@ clipboard-invalid-text = History text exceeds the content limit or has an invali
 pin-ruler-toggle = Hover pixel ruler (Alt+R)
 pin-ruler-tolerance = Cycle ruler tolerance (current: { $value })
 pin-ruler-reading = { $width } × { $height } px · ← { $left } ↑ { $top } → { $right } ↓ { $bottom }
+edit-text-callout = Leader bubble

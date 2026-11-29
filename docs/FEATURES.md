@@ -14,6 +14,7 @@ the capability catalog, and installed capabilities.
 | Stitch selected pins | Select 2–16 static pins. Configure stitch offers equal-size alignment, spacing, background, and direct PNG export without creating a pin. The source pins remain editable. |
 | Split long pins | In PNG export, split a pin wider or taller than 2400 px into numbered pages. Completed pages survive a later collision. |
 | Review stamps | The number tool also places ✓, ✗, ! and ? badges. Click for the configured radius or drag to size. Stamps do not consume a number. |
+| Leader bubbles | Drag from a target to a text box, type inline, then move the box or retarget the tip independently. |
 | Hover pixel ruler | Static local pins can measure visible color runs in ordinary export pixels, using only the presented Otter surface. The guides do not become annotations. |
 | Beautify | From the `Ctrl+E` edit strip or `Ctrl+S` export dialog; the last successfully exported style is remembered. |
 | Pin editing | `Ctrl+E` for crop, brush, text, shapes, blur, mosaic and opaque redaction; `Ctrl+Z`/`Ctrl+Y` to undo/redo |

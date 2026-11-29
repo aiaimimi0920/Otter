@@ -89,6 +89,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = super::text_input::inline::dispatch(hwnd, state, msg, wp, lp) {
         return result;
     }
+    if super::text_input::callout::dispatch(hwnd, state, msg, lp) {
+        return LRESULT(0);
+    }
     if matches!(msg, WM_DESTROY | WM_NCDESTROY) {
         render_recovery::close(hwnd);
         super::open_job::cancel(state);
@@ -502,7 +505,7 @@ pub(super) unsafe fn focus_host(hwnd: HWND, state: &State) -> bool {
     state.lifetime.owns(hwnd)
 }
 
-unsafe fn logical_point(hwnd: HWND, lp: LPARAM) -> Point {
+pub(super) unsafe fn logical_point(hwnd: HWND, lp: LPARAM) -> Point {
     let scale = 96.0 / GetDpiForWindow(hwnd).max(1) as f32;
     Point {
         x: lp.0 as i16 as f32 * scale,

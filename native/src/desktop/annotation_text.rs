@@ -54,6 +54,7 @@ pub(super) unsafe fn draw_cached(
             b: f32::from(b) / 255.0,
             a: stroke.paint_alpha.fill(),
         });
+        super::text_input::callout::tail(target, brush, stroke, viewport)?;
         let rect = D2D_RECT_F {
             left: viewport.origin.x + start.x.min(end.x) * viewport.scale,
             top: viewport.origin.y + start.y.min(end.y) * viewport.scale,

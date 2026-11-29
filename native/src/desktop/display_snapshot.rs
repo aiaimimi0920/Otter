@@ -13,6 +13,7 @@ pub(super) fn settled(c: &Canvas) -> bool {
 // display. Including derived graph state here would make readiness order-dependent.
 pub(super) fn locally_settled(c: &Canvas) -> bool {
     !c.blocks_wheel()
+        && c.callout_drag.is_none()
         && c.erase_pending.is_none()
         && !c.erase_display.as_ref().is_some_and(|r| {
             r.revision == c.editor.revision()

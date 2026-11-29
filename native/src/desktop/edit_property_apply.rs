@@ -165,6 +165,13 @@ pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result
             c.tool_profiles.effect_rect = !c.tool_profiles.effect_rect;
             return Ok(());
         }
+        CALLOUT if tool == Tool::Text && v.selected.is_none() => {
+            c.tool_profiles.callout = !c.tool_profiles.callout;
+            if c.tool_profiles.callout && c.tool_profiles.text_box.is_none() {
+                c.tool_profiles.text_box = crate::text_annotation::TextBox::new(160., 6.);
+            }
+            return Ok(());
+        }
         TEXT_BOX | BOX_WIDTH | BOX_PAD if tool == Tool::Text => {
             let old = match v.selected {
                 Some(i) => c.editor.elements()[i]
@@ -194,6 +201,9 @@ pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result
                 c.selected = Some((i, c.editor.revision()));
             } else {
                 c.tool_profiles.text_box = b;
+                if b.is_none() {
+                    c.tool_profiles.callout = false;
+                }
             }
             return Ok(());
         }

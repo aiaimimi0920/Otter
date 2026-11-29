@@ -30,6 +30,7 @@ pub(super) struct Drag {
 enum Handle {
     Lens(usize, Point),
     Serial(usize),
+    Callout(usize),
     Text(usize),
     Point(usize),
     Extend(bool),
@@ -90,14 +91,20 @@ impl Canvas {
                     },
                 ))
             }
-        } else if let Some(p) = source.serial_handles().or_else(|| source.text_handles()) {
+        } else if let Some(p) = source
+            .callout_handles()
+            .or_else(|| source.serial_handles())
+            .or_else(|| source.text_handles())
+        {
             p.iter()
                 .enumerate()
                 .map(|(i, p)| (i, (p.x - local.x).hypot(p.y - local.y)))
                 .filter(|(_, d)| *d <= 6.0 / self.viewport.scale)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(i, _)| {
-                    if source.tool == Tool::Serial {
+                    if source.callout_handles().is_some() {
+                        Handle::Callout(i)
+                    } else if source.tool == Tool::Serial {
                         Handle::Serial(i)
                     } else {
                         Handle::Text(i)
@@ -178,6 +185,7 @@ impl Canvas {
                 },
             ),
             Handle::Serial(i) => source.preview_serial_handle(i, point),
+            Handle::Callout(i) => source.preview_callout_handle(i, point),
             Handle::Text(i) => source.preview_text_handle(i, point.x, measure),
             Handle::Shape(handle) => source.preview_shape_handle(handle, point),
             Handle::Point(handle) if source.tool != Tool::Bezier => {
@@ -217,6 +225,7 @@ impl Canvas {
                 },
             ),
             Handle::Serial(i) => self.editor.move_serial_handle(drag.index, i, drag.point),
+            Handle::Callout(i) => self.editor.move_callout_handle(drag.index, i, drag.point),
             Handle::Text(i) => self
                 .editor
                 .move_text_handle(drag.index, i, drag.point.x, measure),
@@ -374,7 +383,10 @@ pub(super) unsafe fn draw(
         return;
     }
     let shape_handles = stroke.shape_handles();
-    let label_handles = stroke.serial_handles().or_else(|| stroke.text_handles());
+    let label_handles = stroke
+        .callout_handles()
+        .or_else(|| stroke.serial_handles())
+        .or_else(|| stroke.text_handles());
     let handles = label_handles
         .as_ref()
         .map(|p| p.as_slice())

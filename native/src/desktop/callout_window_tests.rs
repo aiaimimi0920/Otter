@@ -1,0 +1,113 @@
+//! One native property click and a tip-to-box drag. Inspect the actual boxed
+//! EDIT and compare restored output, including pixels outside the text box.
+use super::*;
+use crate::{
+    desktop::{self, export, text_input},
+    viewport::Point,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+#[test]
+fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(true);
+        let hwnd = f.owner.0;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        f.state
+            .canvas
+            .borrow_mut()
+            .replace_image(crate::image_decode::Image {
+                width: 320,
+                height: 200,
+                pixels: [81, 91, 101, 255].repeat(320 * 200).into(),
+            })
+            .unwrap();
+        desktop::context_menu::execute(hwnd, &f.state, 0x58).unwrap();
+        refresh(&f.state);
+        let button = property(&f, edit_properties::CALLOUT);
+        SendMessageW(button, BM_CLICK, None, None);
+        dispatch_property(&f);
+        assert!(f.state.canvas.borrow().tool_profiles.callout);
+        let dpi = GetDpiForWindow(hwnd) as f32;
+        f.state.canvas.borrow_mut().viewport = crate::viewport::Viewport {
+            origin: Point::default(),
+            scale: 96. / dpi,
+        };
+        let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
+        let begin = || {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(12, 52));
+            assert!(f.state.inline_text.borrow().is_none());
+            SendMessageW(hwnd, WM_MOUSEMOVE, None, p(48, 44));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, p(72, 36));
+            let edit = GetFocus();
+            assert!(
+                GetWindow(edit, GW_CHILD).is_ok(),
+                "DirectWrite cover over real EDIT"
+            );
+            edit
+        };
+        begin();
+        text_input::inline::finish(hwnd, &f.state, false).unwrap();
+        assert!(f.state.canvas.borrow().editor.elements().is_empty());
+        let edit = begin();
+        let content = "Review 中文 text that wraps across multiple lines in a narrow balloon";
+        SetWindowTextW(edit, &windows::core::HSTRING::from(content)).unwrap();
+        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+        let mut c = f.state.canvas.borrow_mut();
+        let s = &c.editor.elements()[0];
+        let text = s.text.as_ref().unwrap();
+        assert_eq!(text.content(), content);
+        let tip = Point { x: 12., y: 52. };
+        assert_eq!(text.callout(), Some(tip));
+        assert!((s.points[0].x - 72.).abs() < 0.01);
+        assert!(s.points[1].y - s.points[0].y > 35.);
+        let baseline = |t: &crate::text_annotation::TextAnnotation| {
+            desktop::annotation_text::measure_flip_metrics(t)
+                .unwrap()
+                .baseline_from_top
+        };
+        let bytes =
+            crate::session_vector_write::encode(&c.editor, None, |t| Ok(baseline(t))).unwrap();
+        let raw =
+            serde_json::value::RawValue::from_string(String::from_utf8(bytes).unwrap()).unwrap();
+        let restored = crate::session_vectors::restore_with_text(Some(&raw), |t| {
+            Ok(crate::session_vectors::TextMetrics {
+                size: desktop::annotation_text::measure(t).unwrap(),
+                baseline: baseline(t),
+            })
+        })
+        .unwrap();
+        let render = |e: &crate::editor::Editor| {
+            let bytes = export::style::Snapshot::default()
+                .encoded_png(c.image.as_ref().unwrap(), e, 1.)
+                .unwrap();
+            export::decode_png(bytes.to_vec())
+        };
+        let orig = render(&c.editor);
+        let replay = render(&restored.editor);
+        assert_eq!(orig.pixels, replay.pixels);
+        // Wrapped font metrics determine the body's center and hence the
+        // attachment height. The tip-to-edge triangle is not horizontal.
+        let [a, t, b] = s.callout_triangle().unwrap();
+        let x = ((a.x + t.x + b.x) / 3.).floor() as usize;
+        let y = ((a.y + t.y + b.y) / 3.).floor() as usize;
+        assert!(x > 12 && x < 72 && y < orig.height as usize);
+        let offset = (y * orig.width as usize + x) * 4;
+        let crate::stroke_style::Color(red, green, blue) = s.fill.unwrap();
+        assert_eq!(
+            &orig.pixels[offset..offset + 4],
+            &[blue, green, red, 255],
+            "tail interior at {x},{y}"
+        );
+        let outside = ((y + 20) * orig.width as usize + x) * 4;
+        assert_eq!(&orig.pixels[outside..outside + 4], &[81, 91, 101, 255]);
+        assert!(c.editor.undo());
+        assert!(c.editor.elements().is_empty());
+        assert!(!c.editor.undo());
+        assert!(c.editor.redo());
+        assert_eq!(
+            c.editor.elements()[0].text.as_ref().unwrap().callout(),
+            Some(tip)
+        );
+    });
+}
