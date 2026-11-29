@@ -82,6 +82,7 @@ pub mod loom_tls_trust;
 pub mod pin_frame_style;
 #[cfg(windows)]
 pub mod profile_directory;
+pub mod record_anim_encode;
 #[cfg(windows)]
 pub mod session_file_recovery;
 #[cfg(windows)]

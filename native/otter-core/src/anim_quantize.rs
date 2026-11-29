@@ -1,0 +1,199 @@
+//! Animation receives only opaque, already composited BGRA. Transparent GIF
+//! index zero means "keep the previous displayed pixel", never hidden source RGB.
+use crate::{
+    pixels::{self, Pixels},
+    viewport::checked_image_bytes,
+};
+use std::collections::HashMap;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Layout,
+    Budget,
+    Cancelled,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+pub struct Indexed {
+    pub rect: Rect,
+    pub palette: Vec<[u8; 3]>,
+    pub indices: Pixels,
+}
+/// Padded video extent, not a rescale or an expansion of the capture region.
+pub fn even_extent([w, h]: [u32; 2]) -> Option<[u32; 2]> {
+    checked_image_bytes(w, h)?;
+    let size = [w.checked_add(w % 2)?, h.checked_add(h % 2)?];
+    checked_image_bytes(size[0], size[1])?;
+    Some(size)
+}
+const MAX_PIXELS: usize = 3840 * 2160;
+pub fn index(
+    size: [u16; 2],
+    previous: Option<&[u8]>,
+    current: &[u8],
+    stop: impl Fn() -> bool,
+) -> Result<Option<Indexed>, Error> {
+    let [w, h] = size.map(usize::from);
+    let len = w
+        .checked_mul(h)
+        .filter(|&n| n != 0 && n <= MAX_PIXELS)
+        .ok_or(Error::Layout)?
+        * 4;
+    if current.len() != len || previous.is_some_and(|p| p.len() != len) {
+        return Err(Error::Layout);
+    }
+    let mut min = [w, h];
+    let mut end = [0, 0];
+    let mut exact = HashMap::new();
+    let mut palette = vec![[0, 0, 0]];
+    let mut cube = false;
+    for (y, row) in current.chunks_exact(w * 4).enumerate() {
+        if stop() {
+            return Err(Error::Cancelled);
+        }
+        for (x, p) in row.chunks_exact(4).enumerate() {
+            if p[3] != 255 {
+                return Err(Error::Layout);
+            }
+            let i = (y * w + x) * 4;
+            if previous.is_some_and(|old| &old[i..i + 4] == p) {
+                continue;
+            }
+            min = [min[0].min(x), min[1].min(y)];
+            end = [end[0].max(x + 1), end[1].max(y + 1)];
+            if !cube {
+                let rgb = [p[2], p[1], p[0]];
+                if !exact.contains_key(&rgb) {
+                    if palette.len() == 256 {
+                        cube = true;
+                    } else {
+                        exact.insert(rgb, palette.len() as u8);
+                        palette.push(rgb);
+                    }
+                }
+            }
+        }
+    }
+    if end[0] == 0 {
+        return Ok(None);
+    }
+    if cube {
+        palette.truncate(1);
+        for r in 0..6 {
+            for g in 0..7 {
+                for b in 0..6 {
+                    palette.push([
+                        (r * 255 / 5) as u8,
+                        (g * 255 / 6) as u8,
+                        (b * 255 / 5) as u8,
+                    ]);
+                }
+            }
+        }
+    }
+    let rw = end[0] - min[0];
+    let rh = end[1] - min[1];
+    let mut lease = pixels::reserve(rw * rh).ok_or(Error::Budget)?;
+    let mut indices = Vec::new();
+    indices
+        .try_reserve_exact(rw * rh)
+        .map_err(|_| Error::Budget)?;
+    if !lease.grow_to(indices.capacity()) {
+        return Err(Error::Budget);
+    }
+    for y in min[1]..end[1] {
+        if stop() {
+            return Err(Error::Cancelled);
+        }
+        for x in min[0]..end[0] {
+            let i = (y * w + x) * 4;
+            let p = &current[i..i + 4];
+            let n = if previous.is_some_and(|old| &old[i..i + 4] == p) {
+                0
+            } else if cube {
+                // Anchor ordered dithering to the canvas, not to a moving dirty rectangle.
+                const BAYER: [[usize; 4]; 4] =
+                    [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+                let level = |v: u8, steps| {
+                    (v as usize * steps * 32 + (2 * BAYER[y % 4][x % 4] + 1) * 255) / (255 * 32)
+                };
+                (1 + level(p[2], 5) * 42 + level(p[1], 6) * 6 + level(p[0], 5)) as u8
+            } else {
+                exact[&[p[2], p[1], p[0]]]
+            };
+            indices.push(n);
+        }
+    }
+    Ok(Some(Indexed {
+        rect: Rect {
+            x: min[0] as _,
+            y: min[1] as _,
+            width: rw as _,
+            height: rh as _,
+        },
+        palette,
+        indices: Pixels::from_reserved(indices, lease),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dirty_bounds_keep_transparent_holes_and_exact_opaque_black() {
+        let old = [14, 17, 21, 255].repeat(20);
+        let mut next = old.clone();
+        next[24..28].copy_from_slice(&[0, 0, 0, 255]);
+        next[52..56].copy_from_slice(&[2, 3, 4, 255]);
+        let d = index([5, 4], Some(&old), &next, || false).unwrap().unwrap();
+        assert_eq!(
+            d.rect,
+            Rect {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2
+            }
+        );
+        assert_eq!(&*d.indices, &[1, 0, 0, 0, 0, 2]);
+        assert_eq!(d.palette, [[0, 0, 0], [0, 0, 0], [4, 3, 2]]);
+        assert!(index([5, 4], Some(&next), &next, || false)
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            index([5, 4], None, &next, || true),
+            Err(Error::Cancelled)
+        ));
+        next[3] = 0;
+        assert!(matches!(
+            index([5, 4], None, &next, || false),
+            Err(Error::Layout)
+        ));
+    }
+    #[test]
+    fn odd_extent_and_palette_overflow_are_bounded() {
+        for (size, out) in [
+            ([1, 1], Some([2, 2])),
+            ([63, 30], Some([64, 30])),
+            ([64, 32], Some([64, 32])),
+            ([0, 1], None),
+            ([u32::MAX, 2], None),
+        ] {
+            assert_eq!(even_extent(size), out);
+        }
+        let data: Vec<_> = (0..512u16)
+            .flat_map(|n| [n as u8, (n >> 8) as u8, 255, 255])
+            .collect();
+        let d = index([32, 16], None, &data, || false).unwrap().unwrap();
+        assert_eq!(d.palette.len(), 253);
+        assert!(d
+            .indices
+            .iter()
+            .all(|&i| i > 0 && usize::from(i) < d.palette.len()));
+    }
+}
