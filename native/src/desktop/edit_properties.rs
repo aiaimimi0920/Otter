@@ -16,14 +16,9 @@ mod fields;
 mod font_picker;
 #[path = "edit_property_menus.rs"]
 mod menus;
-#[cfg(all(
-    test,
-    any(
-        not(feature = "scoped-tests"),
-        feature = "test-capture",
-        feature = "test-canvas"
-    )
-))]
+// The shared ruler fixture is also consumed by the unconditionally built
+// edit-strip tests. Only its domain-specific test cases need feature gating.
+#[cfg(test)]
 #[path = "redaction_output_tests.rs"]
 pub(super) mod redaction_output_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]

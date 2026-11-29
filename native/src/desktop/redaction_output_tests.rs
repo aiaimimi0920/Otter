@@ -50,6 +50,11 @@ fn pixel(bytes: &[u8], x: usize, y: usize) -> &[u8] {
     &bytes[(64 * y + x) * 4..(64 * y + x + 1) * 4]
 }
 #[test]
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-canvas",
+    feature = "test-capture"
+))]
 fn solid_property_gesture_survives_session_and_sequence_bound_editable_paste() {
     let _apt = desktop::Apartment::new().unwrap();
     for rect in [false, true] {
@@ -86,6 +91,11 @@ fn solid_property_gesture_survives_session_and_sequence_bound_editable_paste() {
     }
 }
 #[test]
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-canvas",
+    feature = "test-capture"
+))]
 fn solid_published_bitmaps_and_lens_only_sample_flattened_pixels() {
     let _apt = desktop::Apartment::new().unwrap();
     let mut c = fixture(true);
@@ -108,6 +118,11 @@ fn solid_published_bitmaps_and_lens_only_sample_flattened_pixels() {
 }
 
 #[test]
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-canvas",
+    feature = "test-capture"
+))]
 fn solid_hidden_source_changes_do_not_change_export_drag_or_one_way_bytes() {
     use export::codec::{Format, Source};
     use std::sync::atomic::AtomicBool;
