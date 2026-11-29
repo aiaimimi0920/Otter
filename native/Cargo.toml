@@ -41,7 +41,7 @@ uuid = { version = "=1.29.3", default-features = false }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
 webpki-roots = "=1.0.11"
 ring = "=0.17.14"
-zeroize = "=1.9.1"
+zeroize = "=1.9.2"
 tungstenite = { version = "=0.24.0", default-features = false, features = ["handshake"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["raw_value", "float_roundtrip"] }
