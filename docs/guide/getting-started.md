@@ -4,6 +4,9 @@
 
 ## Setup
 
+To review a pin, select the number tool (`N`). Its badge control cycles through
+✓, ✗, !, ?, then back to numbers. Click to place or drag to size a stamp.
+
 When selecting a region, use the arrows to position the cursor before dragging
 (hold Shift for ten pixels). During the drag, hold Shift for a square or Space
 to move the whole rectangle. After capture, the export dialog remembers the

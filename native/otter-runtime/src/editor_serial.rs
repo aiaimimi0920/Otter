@@ -33,6 +33,16 @@ impl Editor {
         family: &str,
         fill: Option<Color>,
     ) -> Result<bool, EditError> {
+        self.begin_badge(center, radius, family, fill, None)
+    }
+    pub fn begin_badge(
+        &mut self,
+        center: Point,
+        radius: f32,
+        family: &str,
+        fill: Option<Color>,
+        stamp: Option<stamp::Mark>,
+    ) -> Result<bool, EditError> {
         validate(center)?;
         if !radius.is_finite() {
             return Err(EditError::InvalidPoint);
@@ -54,15 +64,22 @@ impl Editor {
         if self.elements.len() >= MAX_ELEMENTS || self.retained_points + 2 > MAX_TOTAL_POINTS {
             return Err(EditError::BudgetExceeded);
         }
-        let number = self
-            .serial_count
-            .checked_add(1)
-            .ok_or(EditError::BudgetExceeded)?;
+        let number;
+        let label = if let Some(mark) = stamp {
+            mark.glyph()
+        } else {
+            number = self
+                .serial_count
+                .checked_add(1)
+                .ok_or(EditError::BudgetExceeded)?
+                .to_string();
+            &number
+        };
         let text = TextAnnotation::new(
-            &number.to_string(),
+            label,
             family,
             (radius * 1.15).round().max(10.0),
-            false,
+            stamp.is_some(),
         )
         .ok_or(EditError::InvalidPoint)?;
         let style = self.style;

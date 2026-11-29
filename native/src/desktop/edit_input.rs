@@ -155,11 +155,12 @@ impl Canvas {
         if self.tool == Tool::Serial {
             let radius = self.tool_profiles.serial_radius() as f32;
             let fill = self.editor.style().fill();
-            return match self.editor.begin_serial(
+            return match self.editor.begin_badge(
                 image_point,
                 radius,
                 self.tool_profiles.serial_font_family(),
                 fill,
+                self.tool_profiles.review_mark,
             ) {
                 Ok(true) => {
                     self.draft_pointer = Some(point);

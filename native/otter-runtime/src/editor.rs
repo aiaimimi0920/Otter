@@ -33,6 +33,8 @@ pub mod document_stamp;
 pub mod effect_rect;
 #[path = "editor_serial_arrow.rs"]
 pub mod serial_arrow;
+#[path = "editor_stamp.rs"]
+pub mod stamp;
 #[path = "editor_text_box_resize.rs"]
 mod text_box_resize;
 pub use document_stamp::DocumentStamp;

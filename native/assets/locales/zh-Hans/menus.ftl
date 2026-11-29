@@ -66,6 +66,7 @@ edit-width = 粗细
 edit-smoothing = 平滑度
 edit-highlighter = 荧光开关
 edit-number-color = 描边/数字颜色
+edit-review-mark = 徽章：序号或审阅图章
 edit-text-color = 文字颜色
 edit-radius = 半径
 edit-font-size = 字号

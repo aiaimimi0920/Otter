@@ -90,6 +90,11 @@ pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result
     let style = v.style;
     let tool = v.tool;
     let next = match id {
+        REVIEW_MARK if tool == Tool::Serial && v.selected.is_none() => {
+            c.tool_profiles.review_mark =
+                crate::editor::stamp::Mark::next(c.tool_profiles.review_mark);
+            return Ok(());
+        }
         SOLID_MASK if tool == Tool::Mosaic => {
             Some(style.with_solid_mask(if style.solid_mask().is_some() {
                 None

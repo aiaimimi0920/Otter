@@ -9,6 +9,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- Review stamps reuse editable serial-badge geometry, text and paint. Their
+  creation transactions add an annotation without advancing the number counter.
+
 - Stitching captures the selected pins' committed displays. The existing
   import and export workers share a compositor that applies annotations and masks
   before layout. They publish either a flat pin or an exclusively created PNG,

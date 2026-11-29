@@ -74,7 +74,10 @@ fn creation_fields_match_real_tool_and_never_add_crop_or_generic_selection_prope
     assert!(!ids(&c).contains(&GLOW));
     assert!(ids(&c).contains(&SMOOTH));
     c.select_tool(Tool::Serial);
-    assert_eq!(ids(&c), vec![FILL, STROKE, SERIAL_RADIUS, FONT]);
+    assert_eq!(
+        ids(&c),
+        vec![FILL, STROKE, SERIAL_RADIUS, FONT, REVIEW_MARK]
+    );
     c.crop_mode = true;
     assert!(ids(&c).is_empty());
 }

@@ -53,7 +53,9 @@ impl Editor {
         self.retained_points += stroke.points.len();
         let index = self.elements.len();
         self.elements.push(stroke);
-        let entry = if self.elements[index].tool == Tool::Serial {
+        let entry = if self.elements[index].tool == Tool::Serial
+            && self.elements[index].review_mark().is_none()
+        {
             let old = self.serial_count;
             self.serial_count = old
                 .checked_add(1)

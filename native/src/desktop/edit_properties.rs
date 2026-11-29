@@ -58,6 +58,7 @@ pub(super) const LENS_ZOOM: u16 = 26;
 pub(super) const SHAPE: u16 = 27;
 pub(super) const SOLID_MASK: u16 = 28;
 pub(super) const SOLID_COLOR: u16 = 29;
+pub(super) const REVIEW_MARK: u16 = 30;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,

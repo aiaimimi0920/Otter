@@ -48,6 +48,9 @@ impl Stroke {
         Ok(())
     }
     pub(super) fn extend_serial(&mut self, p: Point, force: bool) -> Result<bool, EditError> {
+        if self.review_mark().is_some() {
+            return self.resize_stamp_draft(p);
+        }
         let (c, r) = self.serial_circle().ok_or(EditError::InvalidPoint)?;
         let before = self.serial_arrow_tip;
         if force || (p.x - c.x).hypot(p.y - c.y) >= 1.5 * r {

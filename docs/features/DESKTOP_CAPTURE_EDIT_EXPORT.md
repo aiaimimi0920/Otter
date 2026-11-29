@@ -3,6 +3,11 @@
 These controls are in the internal development tree; this is not a public release or
 a hardware acceptance record.
 
+* **Review stamps:** Select the number tool (`N`) and cycle its badge control
+  through ✓, ✗, !, ?, and back to numbering. Set the outline/glyph and fill
+  colors as for a numbered badge. Click to stamp, or drag from its center to
+  set its radius. Each stamp is one undoable vector annotation.
+
 * **Stitch selected pins:** Ctrl-select 2–16 static pins and right-click one
   of them. Choose horizontal, vertical or grid. Each pin's committed display
   is rendered separately, including redactions. The new pin contains only

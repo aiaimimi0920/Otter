@@ -66,6 +66,7 @@ edit-width = Width
 edit-smoothing = Smoothing
 edit-highlighter = Highlighter
 edit-number-color = Outline and number color
+edit-review-mark = Badge: number or review mark
 edit-text-color = Text color
 edit-radius = Radius
 edit-font-size = Font size

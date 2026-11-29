@@ -54,147 +54,12 @@ pub(super) fn view(c: &Canvas) -> Option<View> {
         style,
     })
 }
-fn field(id: u16, label: &'static str, kind: Kind) -> Field {
-    Field {
-        id,
-        label: crate::ui_text::text(label),
-        icon: icon(id),
-        kind,
-    }
-}
-fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
-    use neuro_mini_ui::Icon;
-    macro_rules! svg {
-        ($name:literal) => {
-            Some(Icon::svg(include_str!(concat!(
-                "../../assets/edit-strip/",
-                $name,
-                ".svg"
-            ))))
-        };
-    }
-    match id {
-        WIDTH => svg!("PropertyLineWidth"),
-        RADIUS => svg!("PropertyRadius"),
-        EFFECT_RECT | TEXT_BOX => svg!("PropertyConstrain"),
-        SOLID_MASK => svg!("RectTool"),
-        SERIAL_RADIUS => svg!("PropertySerialRadius"),
-        STEP => svg!("PropertyStep"),
-        OPACITY => svg!("PropertyOpacity"),
-        SIDES => svg!("PropertyPolygonSides"),
-        ARROW => svg!("PropertyArrowHead"),
-        ANGLE => svg!("PropertyAngleSnap"),
-        GLOW => svg!("PropertyHighlighterGlow"),
-        ONLY_MARKS => svg!("PropertyAnnotationsOnlyFocused"),
-        SIZE => svg!("PropertyTextSize"),
-        FONT => svg!("TextTool"),
-        CELL => svg!("MosaicTool"),
-        STRENGTH => svg!("BlurTool"),
-        SMOOTH => svg!("PropertySmoothing"),
-        CONSTRAIN => svg!("PropertyConstrain"),
-        RATIO => svg!("PropertyAspectRatio"),
-        SHAPE => svg!("RectTool"),
-        _ => None,
-    }
-}
-
-pub(super) fn shape_icon(index: usize) -> neuro_mini_ui::Icon {
-    use neuro_mini_ui::Icon;
-    match index {
-        1 => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="4.5" width="19" height="15" rx="4.2" /></svg>"#,
-        ),
-        2 => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="12" rx="9.5" ry="7.5" /></svg>"#,
-        ),
-        _ => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="4.5" width="19" height="15" /></svg>"#,
-        ),
-    }
-}
-
-pub(super) fn shape_button_icon(index: usize) -> neuro_mini_ui::Icon {
-    use neuro_mini_ui::Icon;
-    // Matches primary Shape tool button: 28x28 square button with centered shape + bottom-right corner dropdown caret.
-    match index {
-        1 => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="1.5" y="2.5" width="19" height="15" rx="4.5" /><path d="M20.5 22.5 25.5 27.5 30.5 22.5Z" fill="currentColor" stroke="none" /></svg>"#,
-        ),
-        2 => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><ellipse cx="11" cy="10" rx="9.5" ry="7.5" /><path d="M20.5 22.5 25.5 27.5 30.5 22.5Z" fill="currentColor" stroke="none" /></svg>"#,
-        ),
-        _ => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="1.5" y="2.5" width="19" height="15" /><path d="M20.5 22.5 25.5 27.5 30.5 22.5Z" fill="currentColor" stroke="none" /></svg>"#,
-        ),
-    }
-}
-
-fn shape_dropdown(index: usize) -> Field {
-    Field {
-        id: SHAPE,
-        label: crate::ui_text::text("tool-shape"),
-        icon: Some(shape_button_icon(index)),
-        kind: Kind::Action {
-            value: String::new(),
-            active: false,
-            width: 28,
-        },
-    }
-}
-fn number(id: u16, label: &'static str, value: f32, min: i32, max: i32) -> Field {
-    field(
-        id,
-        label,
-        Kind::Number {
-            value: (value.round() as i32).clamp(min, max),
-            min,
-            max,
-            suffix: if matches!(id, OPACITY | SPOT_DENSITY | LENS_ZOOM) {
-                "%"
-            } else {
-                ""
-            },
-        },
-    )
-}
-fn action(id: u16, label: &'static str, value: &str, active: bool) -> Field {
-    if matches!(id, FONT | DASH | SHAPE) {
-        return field(
-            id,
-            label,
-            Kind::Dropdown {
-                value: value.into(),
-                width: match id {
-                    FONT => 110,
-                    SHAPE => 56,
-                    _ => 46,
-                },
-            },
-        );
-    }
-    field(
-        id,
-        label,
-        Kind::Action {
-            value: value.into(),
-            active,
-            width: match id {
-                FONT => 110,
-                SOLID_COLOR => 84,
-                DASH => 46,
-                _ => 28,
-            },
-        },
-    )
-}
-fn color(id: u16, label: &'static str, c: Option<Color>, alpha: f32, stroke: bool) -> Field {
-    let rgb = if alpha == 0.0 {
-        None
-    } else {
-        c.map(|Color(r, g, b)| ((r as u32) << 16) | ((g as u32) << 8) | b as u32)
-    };
-    field(id, label, Kind::Color { rgb, stroke })
-}
+#[path = "edit_property_controls.rs"]
+mod controls;
+#[cfg(test)]
+pub(super) use controls::shape_button_icon;
+pub(super) use controls::shape_icon;
+use controls::{action, color, field, number, shape_dropdown};
 pub(super) fn fields(c: &Canvas) -> Vec<Field> {
     let Some(v) = view(c) else { return Vec::new() };
     let style = v.style;
@@ -447,6 +312,14 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
                 999,
             ));
             f.push(action(FONT, "edit-font", font, false));
+            if tool == Tool::Serial && v.selected.is_none() {
+                f.push(action(
+                    REVIEW_MARK,
+                    "edit-review-mark",
+                    profiles.review_mark.map_or("1", |m| m.glyph()),
+                    profiles.review_mark.is_some(),
+                ));
+            }
             if tool == Tool::Text {
                 let b = match text {
                     Some(t) => t.geometry(),
