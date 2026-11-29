@@ -10,6 +10,8 @@ use std::{
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "copy_isolated_board.rs"]
 mod board;
+#[path = "copy_receipt_timing_tests.rs"]
+pub(super) mod receipt_tests;
 use board::{expect_board, BOARD};
 pub(super) use board::{poll_private, start_private};
 unsafe fn finish_preparation(s: &State) {

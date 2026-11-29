@@ -127,10 +127,16 @@ fn prepare_with_plan(
     let signal = cancel.clone();
     let ready_to_join = Arc::new(AtomicBool::new(false));
     let prepared = ready_to_join.clone();
+    #[cfg(test)]
+    let gate = contention_tests::receipt_tests::take_encoder_gate();
     let worker = std::thread::Builder::new()
         .name("otter-copy".into())
         .spawn(move || {
             let outcome = (|| -> Output {
+                #[cfg(test)]
+                if let Some(gate) = gate {
+                    gate.wait()?;
+                }
                 if signal.load(Ordering::Acquire) {
                     return Ok(None);
                 }
@@ -200,6 +206,7 @@ fn eligible(canvas: &Canvas, frame: Option<&super::display_frame::Frame>, job: &
     !job.cancel.load(Ordering::Acquire) && job.stamp.matches(canvas, frame)
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
+    super::extension_notices::clear_image_receipt(state);
     if state.modals.blocked()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
     {

@@ -3,6 +3,7 @@ use super::State;
 use windows::{core::Result, Win32::Foundation::HWND};
 struct Entry {
     scope: Option<String>,
+    image_copy: bool,
     notice: neuro_mini_ui::Notice,
 }
 #[derive(Default)]
@@ -12,6 +13,13 @@ pub(super) struct Notices {
 }
 #[cfg(test)]
 impl Notices {
+    pub(super) fn image_receipt_window(&self) -> Option<HWND> {
+        self.entries
+            .iter()
+            .find(|entry| entry.image_copy)?
+            .notice
+            .window()
+    }
     pub(super) fn live_unscoped_count(&self) -> usize {
         self.entries
             .iter()
@@ -25,6 +33,35 @@ pub(super) unsafe fn show(
     scope: Option<&str>,
     title: &str,
     message: &str,
+) -> Result<()> {
+    show_kind(hwnd, state, scope, title, message, false)
+}
+// This is an acknowledgement of a completed operation, never a prediction
+// that an in-flight worker will win clipboard ownership.
+pub(super) unsafe fn copied_image(hwnd: HWND, state: &State) -> Result<()> {
+    show_kind(
+        hwnd,
+        state,
+        None,
+        crate::ui_text::text("pin-image-copy-confirmed"),
+        crate::ui_text::text("pin-image-copy-published"),
+        true,
+    )
+}
+pub(super) fn clear_image_receipt(state: &State) {
+    state
+        .extension_notices
+        .borrow_mut()
+        .entries
+        .retain(|n| !n.image_copy);
+}
+unsafe fn show_kind(
+    hwnd: HWND,
+    state: &State,
+    scope: Option<&str>,
+    title: &str,
+    message: &str,
+    image_copy: bool,
 ) -> Result<()> {
     let title: String = title
         .chars()
@@ -60,6 +97,7 @@ pub(super) unsafe fn show(
     notices.entries.insert(
         0,
         Entry {
+            image_copy,
             scope: scope.map(str::to_owned),
             notice,
         },

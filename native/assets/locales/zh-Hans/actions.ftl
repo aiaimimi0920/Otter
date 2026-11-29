@@ -145,3 +145,5 @@ tool-spot-ellipse = 椭圆聚光灯
 tool-spot-density = 聚光灯遮罩浓度
 tool-magnifier = 局部放大镜
 tool-lens-zoom = 放大倍率
+pin-image-copy-confirmed = 钉图已复制
+pin-image-copy-published = 本次钉图已写入剪贴板。

@@ -46,6 +46,8 @@ action-font-failed = Cannot apply the font.
 action-cache-failed = Cache settings were not changed.
     { $error }
 action-copy-unavailable = Cannot schedule copying. The clipboard is unchanged.
+pin-image-copy-confirmed = Pin image copied
+pin-image-copy-published = This image has been written to the clipboard.
 action-copy-failed = Copy did not complete.
     { $error }
 action-paste-failed = Cannot paste the image. The original document is unchanged.

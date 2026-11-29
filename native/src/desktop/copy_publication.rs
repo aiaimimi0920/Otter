@@ -130,6 +130,13 @@ pub(super) unsafe fn poll(
                 },
                 job.origin.take(),
             );
+            // Only explicit, sequence-guarded pin copies get a receipt. A
+            // notification failure cannot turn a committed copy into a retry.
+            if job.sequence.is_some() && state.lifetime.owns(hwnd) && state.canvas.borrow().pinned {
+                if let Err(e) = crate::desktop::extension_notices::copied_image(hwnd, state) {
+                    eprintln!("native-copy-notice: {}", e.code());
+                }
+            }
         }
         Ok(Attempt::Finished(None)) => {}
         Err(error) => report(hwnd, &error.to_string()),
