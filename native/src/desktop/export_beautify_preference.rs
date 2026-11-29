@@ -87,9 +87,13 @@ impl Choice {
         preference: Preference,
     ) -> Result<(), String> {
         let stop = AtomicBool::new(false);
-        crate::session_file_write::Staged::prepare_bytes(&self.path, self.bytes, &stop)
-            .and_then(|s| s.commit_new(&stop))
-            .map_err(|e| e.to_string())?;
+        if let Some(page) = self.split {
+            super::split::write_pages(&self.path, self.bytes, page, &stop)?;
+        } else {
+            crate::session_file_write::Staged::prepare_bytes(&self.path, self.bytes, &stop)
+                .and_then(|s| s.commit_new(&stop))
+                .map_err(|e| e.to_string())?;
+        }
         preference.save(self.controls, &stop).map_err(|error| {
             crate::ui_text::format(
                 "beautify-preference-after-export",

@@ -13,6 +13,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   import and export workers share a compositor that applies annotations and masks
   before layout. They publish either a flat pin or an exclusively created PNG,
   without editable source layers or capture provenance.
+  Paged export accepts the settled lossless PNG, not the editable source. The core
+  scores adjacent scanlines; the host stages and commits each page separately.
 
 - Ordinary region capture gets element bounds from a separate ordinary-token,
   Job-limited UI Automation worker. The selector never waits for COM or child

@@ -13,10 +13,13 @@ fn point(x: f32, y: f32) -> Point {
     Point { x, y }
 }
 pub(in crate::desktop) fn fixture(rect: bool) -> Canvas {
+    fixture_sized(rect, 64, 64)
+}
+pub(in crate::desktop) fn fixture_sized(rect: bool, width: u32, height: u32) -> Canvas {
     let mut c = Canvas::new(Some(Image {
-        width: 64,
-        height: 64,
-        pixels: [31, 77, 95, 255].repeat(4096).into(),
+        width,
+        height,
+        pixels: [31, 77, 95, 255].repeat((width * height) as usize).into(),
     }))
     .unwrap();
     c.pinned = true;

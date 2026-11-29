@@ -21,6 +21,7 @@ pub mod erase;
 pub mod erase_layers;
 pub mod extension_when;
 pub mod image_projection;
+pub mod image_smart_split;
 pub mod image_stitch;
 pub mod library_search_filter;
 pub mod linear_constraint;

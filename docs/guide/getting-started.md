@@ -21,6 +21,9 @@ Ctrl-select two or more static pins, right-click one and choose a stitch
 direction to make a new image without changing the originals.
 Use **Configure stitch** for equal-width/height alignment, spacing, or a custom
 background. To save without adding a pin, enter a new PNG path and choose **Export PNG**.
+On a pin wider or taller than 2400 px, press `Ctrl+S`, select PNG, then choose
+16:9, A4, or type a page length in pixels. Leave **Single file** selected to skip
+splitting. On a collision, earlier `_partNN.png` files stay in place.
 
 Press `L` on a pin in browse mode to lock its size and position. To unlock it,
 press `L` again or use its context menu. In history, type a dimension or date

@@ -24,10 +24,17 @@ use windows::{
 
 #[path = "beautify_panel.rs"]
 mod beautify;
+#[path = "export_panel_destination.rs"]
+mod destination;
 #[path = "export_save_template.rs"]
 mod layout;
+#[path = "export_panel_template.rs"]
+mod template;
+use destination::{swap_extension, unique_filename};
 #[path = "export_beautify_preference.rs"]
 pub(super) mod preference;
+#[path = "export_split.rs"]
+mod split;
 #[path = "export_preview.rs"]
 mod worker;
 
@@ -41,6 +48,7 @@ thread_local! {
 }
 
 pub(super) struct Choice {
+    split: Option<crate::image_smart_split::Page>,
     controls: beautify::Controls,
     pub format: Format,
     pub bytes: Pixels,
@@ -78,7 +86,9 @@ pub(super) unsafe fn choose(
         .with_borrow(|d| d.clone())
         .filter(|d| d.is_dir())
         .unwrap_or(default_dir);
-    let template = layout::template();
+    let dimensions = crate::desktop::export::dimensions(&source.image, Some(&source.editor))?;
+    let template =
+        template::template(dimensions.0.max(dimensions.1) > crate::image_smart_split::THRESHOLD);
     let mut panel = Panel {
         beautify: preference.controls,
         preview: worker::Preview::new(source),
@@ -115,42 +125,6 @@ pub(super) unsafe fn choose(
         return Err(windows::core::Error::from_win32());
     }
     Ok(panel.value)
-}
-
-fn unique_filename(dir: &Path, stem: &str, ext: &str) -> String {
-    let base = format!("{stem}.{ext}");
-    if dir.join(&base).symlink_metadata().is_err() {
-        return base;
-    }
-    for n in 2..=999 {
-        let candidate = format!("{stem}_{n}.{ext}");
-        if dir.join(&candidate).symlink_metadata().is_err() {
-            return candidate;
-        }
-    }
-    base
-}
-
-fn swap_extension(current_name: &str, new_ext: &str, dir: &Path, fallback_stem: &str) -> String {
-    let trimmed = current_name.trim();
-    if trimmed.is_empty() {
-        return unique_filename(dir, fallback_stem, new_ext);
-    }
-    let stem = ["png", "jpg", "jpeg", "webp"]
-        .into_iter()
-        .find_map(|ext| {
-            let suffix = format!(".{ext}");
-            trimmed
-                .get(..trimmed.len().checked_sub(suffix.len())?)
-                .filter(|_| trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(&suffix))
-        })
-        .unwrap_or(trimmed);
-    let candidate = format!("{stem}.{new_ext}");
-    if dir.join(&candidate).symlink_metadata().is_err() {
-        candidate
-    } else {
-        unique_filename(dir, stem, new_ext)
-    }
 }
 
 unsafe fn read_field(hwnd: HWND, id: i32) -> String {
@@ -245,49 +219,6 @@ unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<()> {
     Ok(())
 }
 
-fn validate_target(
-    dir_text: &str,
-    file_text: &str,
-    format: Format,
-) -> std::result::Result<PathBuf, &'static str> {
-    let dir_str = dir_text.trim();
-    let file_str = file_text.trim();
-    if dir_str.is_empty()
-        || file_str.is_empty()
-        || dir_str.len() > PATH_LIMIT
-        || file_str.len() > 240
-    {
-        return Err(crate::ui_text::text("export-path-invalid"));
-    }
-    if file_str.contains(['/', '\\', ':', '\0']) || file_str == "." || file_str == ".." {
-        return Err(crate::ui_text::text("export-path-invalid"));
-    }
-    let dir = PathBuf::from(dir_str);
-    if !dir.is_absolute() {
-        return Err(crate::ui_text::text("export-path-invalid"));
-    }
-    if !dir.exists() && std::fs::create_dir_all(&dir).is_err() {
-        return Err(crate::ui_text::text("export-path-invalid"));
-    }
-    if !dir.is_dir() {
-        return Err(crate::ui_text::text("export-path-invalid"));
-    }
-    let has_dot = Path::new(file_str).extension().is_some();
-    let final_name = if has_dot {
-        file_str.to_owned()
-    } else {
-        format!("{file_str}.{}", format.ext())
-    };
-    let full = dir.join(final_name);
-    if !format.accepts(&full) {
-        return Err(crate::ui_text::text("export-extension-mismatch"));
-    }
-    if full.symlink_metadata().is_ok() {
-        return Err(crate::ui_text::text("app-workspace-destination-exists"));
-    }
-    Ok(full)
-}
-
 unsafe fn active_format_id(fmt: Format) -> i32 {
     match fmt {
         Format::Png => 101,
@@ -333,6 +264,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     let result = (|| -> Result<bool> {
         match msg {
             WM_INITDIALOG => {
+                split::initialize(hwnd)?;
                 panel.beautify.render(hwnd)?;
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
                 for btn_id in [101, 102, 103, 104, layout::BROWSE_ID, IDOK.0, IDCANCEL.0] {
@@ -443,37 +375,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return Ok(true);
             }
             WM_TIMER if wp.0 == TIMER => {}
-            WM_COMMAND if id == IDOK.0 => {
-                if panel.preview.result.is_none() {
-                    panel.preview.settle();
-                }
-                let Some(Ok(bytes)) = panel.preview.result.as_ref() else {
-                    update(hwnd, panel)?;
-                    return Ok(true);
-                };
-                let bytes = bytes.clone();
-                let dir_text = read_field(hwnd, layout::DIR_EDIT_ID);
-                let file_text = read_field(hwnd, layout::FILE_EDIT_ID);
-                match validate_target(&dir_text, &file_text, panel.preview.desired) {
-                    Ok(path) => {
-                        if let Some(parent) = path.parent() {
-                            LAST_DIR.with_borrow_mut(|slot| *slot = Some(parent.to_path_buf()));
-                        }
-                        panel.value = Some(Choice {
-                            controls: panel.beautify,
-                            format: panel.preview.desired,
-                            bytes,
-                            path,
-                        });
-                        let _ = EndDialog(hwnd, 1);
-                    }
-                    Err(msg) => {
-                        panel.custom_status = Some(msg.to_owned());
-                        update(hwnd, panel)?;
-                    }
-                }
-                return Ok(true);
-            }
+            WM_COMMAND if id == IDOK.0 => return destination::confirm(hwnd, panel),
             _ => return Ok(false),
         }
         if msg != WM_TIMER {

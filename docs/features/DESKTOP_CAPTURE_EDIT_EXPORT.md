@@ -11,6 +11,12 @@ a hardware acceptance record.
   a hex background color. Enter an absolute PNG path and choose **Export PNG**
   to write directly without creating a pin or replacing an existing file.
 
+* **Split a long pin:** If either dimension exceeds 2400 px, the export panel
+  offers PNG pages. Select 16:9 (landscape), A4 (portrait), or enter the desired
+  page length in pixels. Otter searches near the ideal cut (up to 64 px) for a
+  quiet band across the long axis. `_part01.png` onward are new files; a failure
+  stops the batch and reports the completed count, last output and failed path.
+
 * **Element snapping in ordinary region capture:** Hover before dragging. Roll the wheel
   to expand or shrink the highlighted region by one ancestor and click to accept it.
   The selector starts with the cached window rectangle. Its optional worker reads
