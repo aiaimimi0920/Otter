@@ -73,3 +73,23 @@ fn disabled_cancelled_and_oversized_styles_do_not_produce_candidates() {
     assert!(compose(&inner, &style, &AtomicBool::new(true)).is_err());
     assert!(inner.pixels.iter().all(|byte| *byte == 255));
 }
+
+#[test]
+fn transparent_frame_keeps_premultiplied_source_and_header_outside_its_coordinates() {
+    let mut style = settings(json!({"enabled":true,"padding":2,"shadow":false}));
+    style.header = Header::Mac;
+    style.transparent = true;
+    let inner = Image {
+        width: 32,
+        height: 4,
+        pixels: [0, 32, 64, 128].repeat(128).into(),
+    };
+    let out = compose(&inner, &style, &AtomicBool::new(false)).unwrap();
+    assert_eq!((out.width, out.height), (36, 32));
+    let pixel = |x: usize, y: usize| &out.pixels[(y * 36 + x) * 4..(y * 36 + x + 1) * 4];
+    assert_eq!(pixel(0, 0), [0; 4]);
+    assert_eq!(pixel(14, 14), [95, 95, 255, 255]);
+    assert_eq!(pixel(2, 26), [0, 32, 64, 128]);
+    assert_eq!(pixel(33, 29), [0, 32, 64, 128]);
+    assert_eq!(pixel(33, 30), [0; 4]);
+}

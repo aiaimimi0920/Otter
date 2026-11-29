@@ -3,6 +3,9 @@ use super::*;
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::desktop) struct Settings {
     pub ratio: otter_core::beautify_layout::Ratio,
+    pub header: Header,
+    pub transparent: bool,
+    pub strength: f64,
     pub padding: u32,
     pub radius: f64,
     pub shadow: bool,
@@ -35,6 +38,9 @@ impl Settings {
         };
         Ok(Some(Self {
             ratio: Default::default(),
+            header: Header::None,
+            transparent: false,
+            strength: 0.35,
             padding: padding as u32,
             radius: value["cornerRadius"].as_f64().unwrap_or(0.0).max(0.0),
             shadow: value["shadow"].as_bool().unwrap_or(false),

@@ -245,7 +245,7 @@ pub(super) fn template() -> Vec<u32> {
             | DS_SETFONT as u32,
     );
     dword(&mut v, 0);
-    v.extend([20, 0, 0, 324, 224, 0, 0]);
+    v.extend([23, 0, 0, 324, 248, 0, 0]);
     text(&mut v, tr("export-title"));
     v.push(9);
     text(&mut v, "Microsoft YaHei UI");
@@ -298,12 +298,15 @@ pub(super) fn template() -> Vec<u32> {
         (304, 0x80, WS_TABSTOP.0, 190, 174, 59, 18, ""),
         (305, 0x80, WS_TABSTOP.0, 253, 174, 59, 18, ""),
         (306, 0x80, WS_TABSTOP.0, 12, 200, 74, 18, ""),
+        (307, 0x80, WS_TABSTOP.0, 90, 200, 82, 18, ""),
+        (308, 0x80, WS_TABSTOP.0, 176, 200, 66, 18, ""),
+        (309, 0x80, WS_TABSTOP.0, 246, 200, 66, 18, ""),
         (
             IDOK.0 as u16,
             0x80,
             owner_btn,
             176,
-            200,
+            224,
             66,
             18,
             tr("export-confirm-button"),
@@ -313,7 +316,7 @@ pub(super) fn template() -> Vec<u32> {
             0x80,
             owner_btn,
             246,
-            200,
+            224,
             66,
             18,
             tr("common-cancel"),

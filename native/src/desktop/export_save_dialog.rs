@@ -342,7 +342,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     let _ = SetFocus(Some(edit));
                 }
             }
-            WM_COMMAND if panel.beautify.command(id) => {
+            WM_COMMAND if panel.beautify.command(id) || panel.beautify.choose_color(hwnd, id) => {
                 panel.beautify.request(&mut panel.preview)?;
                 panel.beautify.render(hwnd)?;
                 panel.custom_status = None;

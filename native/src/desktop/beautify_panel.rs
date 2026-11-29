@@ -1,6 +1,6 @@
 //! Native export controls share the same immutable settings snapshot as the encoder.
 use super::{label, worker::Preview};
-use crate::desktop::export::source_resolution::beautify::Settings;
+use crate::desktop::export::source_resolution::beautify::{Header, Settings};
 use crate::ui_text::{format, text};
 use otter_core::beautify_layout::Ratio;
 use windows::{
@@ -17,9 +17,20 @@ pub(super) const ASPECT: i32 = 303;
 pub(super) const PADDING: i32 = 304;
 pub(super) const RADIUS: i32 = 305;
 pub(super) const SHADOW: i32 = 306;
+pub(super) const HEADER: i32 = 307;
+pub(super) const FIRST_COLOR: i32 = 308;
+pub(super) const LAST_COLOR: i32 = 309;
 
-const BACKGROUNDS: [&str; 7] = [
-    "sunset", "ocean", "violet", "mint", "slate", "white", "graphite",
+const BACKGROUNDS: [&str; 9] = [
+    "sunset",
+    "ocean",
+    "violet",
+    "mint",
+    "slate",
+    "white",
+    "graphite",
+    "transparent",
+    "custom",
 ];
 const RATIOS: [(Ratio, &str); 5] = [
     (Ratio::Auto, "Auto"),
@@ -36,7 +47,9 @@ pub(super) struct Controls {
     ratio: usize,
     padding: u32,
     radius: u32,
-    shadow: bool,
+    strength: u8,
+    header: Header,
+    colors: [[u8; 3]; 2],
 }
 
 impl Default for Controls {
@@ -47,12 +60,29 @@ impl Default for Controls {
             ratio: 0,
             padding: 24,
             radius: 8,
-            shadow: true,
+            strength: 35,
+            header: Header::None,
+            colors: [[255, 126, 95], [254, 180, 123]],
         }
     }
 }
 
 impl Controls {
+    pub(super) unsafe fn choose_color(&mut self, hwnd: HWND, id: i32) -> bool {
+        if !self.enabled
+            || BACKGROUNDS[self.background] != "custom"
+            || !(FIRST_COLOR..=LAST_COLOR).contains(&id)
+        {
+            return false;
+        }
+        use crate::{desktop::color_dialog, stroke_style::Color};
+        let slot = &mut self.colors[(id - FIRST_COLOR) as usize];
+        let [r, g, b] = *slot;
+        if let Some(Color(r, g, b)) = color_dialog::choose(hwnd, Color(r, g, b)) {
+            *slot = [r, g, b];
+        }
+        true
+    }
     pub(super) fn command(&mut self, id: i32) -> bool {
         if id == TOGGLE {
             self.enabled = !self.enabled;
@@ -66,7 +96,15 @@ impl Controls {
             ASPECT => self.ratio = (self.ratio + 1) % RATIOS.len(),
             PADDING => self.padding = (self.padding + 8) % 264,
             RADIUS => self.radius = (self.radius + 4) % 52,
-            SHADOW => self.shadow = !self.shadow,
+            SHADOW => {
+                self.strength = match self.strength {
+                    0 => 20,
+                    20 => 35,
+                    35 => 60,
+                    _ => 0,
+                }
+            }
+            HEADER => self.header = self.header.next(),
             _ => return false,
         }
         true
@@ -78,10 +116,16 @@ impl Controls {
             "backgroundId":BACKGROUNDS[self.background],
             "padding":self.padding,
             "cornerRadius":self.radius,
-            "shadow":self.shadow,
+            "shadow":self.strength > 0,
         }}))?;
         if let Some(value) = &mut settings {
             value.ratio = RATIOS[self.ratio].0;
+            value.transparent = BACKGROUNDS[self.background] == "transparent";
+            value.strength = f64::from(self.strength) / 100.;
+            value.header = self.header;
+            if BACKGROUNDS[self.background] == "custom" {
+                value.colors = (self.colors[0], self.colors[1]);
+            }
         }
         preview.wrap(settings);
         Ok(())
@@ -97,9 +141,11 @@ impl Controls {
                 "beautify-enable"
             }),
         )?;
-        for id in BACKGROUND..=SHADOW {
+        for id in BACKGROUND..=LAST_COLOR {
             let child = GetDlgItem(Some(hwnd), id)?;
-            let _ = ShowWindow(child, if self.enabled { SW_SHOW } else { SW_HIDE });
+            let visible =
+                self.enabled && (id < FIRST_COLOR || BACKGROUNDS[self.background] == "custom");
+            let _ = ShowWindow(child, if visible { SW_SHOW } else { SW_HIDE });
         }
         if self.enabled {
             let preset = text(match self.background {
@@ -109,7 +155,9 @@ impl Controls {
                 3 => "beautify-mint",
                 4 => "beautify-slate",
                 5 => "beautify-white",
-                _ => "beautify-graphite",
+                6 => "beautify-graphite",
+                7 => "beautify-transparent",
+                _ => "beautify-custom",
             });
             label(hwnd, BACKGROUND, preset)?;
             label(hwnd, ASPECT, RATIOS[self.ratio].1)?;
@@ -126,12 +174,30 @@ impl Controls {
             label(
                 hwnd,
                 SHADOW,
-                text(if self.shadow {
-                    "beautify-shadow-on"
-                } else {
-                    "beautify-shadow-off"
+                &format(
+                    "beautify-shadow-strength",
+                    &[("value", self.strength.to_string().into())],
+                ),
+            )?;
+            label(
+                hwnd,
+                HEADER,
+                text(match self.header {
+                    Header::None => "beautify-header-none",
+                    Header::Mac => "beautify-header-mac",
+                    Header::Windows => "beautify-header-windows",
                 }),
             )?;
+            for (id, key, [r, g, b]) in [
+                (FIRST_COLOR, "beautify-first-color", self.colors[0]),
+                (LAST_COLOR, "beautify-last-color", self.colors[1]),
+            ] {
+                label(
+                    hwnd,
+                    id,
+                    &format(key, &[("color", format!("#{r:02X}{g:02X}{b:02X}").into())]),
+                )?;
+            }
         }
         Ok(())
     }

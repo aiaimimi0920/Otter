@@ -71,6 +71,23 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 SendMessageW(button, BM_CLICK, None, None);
             }
             assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
+            let header = GetDlgItem(Some(dialog), beautify::HEADER).unwrap();
+            SendMessageW(header, BM_CLICK, None, None);
+            assert_eq!(
+                read_field(dialog, beautify::HEADER),
+                crate::ui_text::text("beautify-header-mac")
+            );
+            for _ in 0..7 {
+                SendMessageW(
+                    GetDlgItem(Some(dialog), beautify::BACKGROUND).unwrap(),
+                    BM_CLICK,
+                    None,
+                    None,
+                );
+            }
+            assert!(
+                IsWindowVisible(GetDlgItem(Some(dialog), beautify::FIRST_COLOR).unwrap()).as_bool()
+            );
             // Wait for initial PNG size to settle so label 201 shows exact encoded size.
             let pending_text = crate::ui_text::text("export-size-pending");
             for _ in 0..300 {

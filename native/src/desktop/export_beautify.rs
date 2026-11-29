@@ -1,7 +1,10 @@
 //! Beautification wrapper after composition; background-only processing, without changing internal annotation/crop coordinates.
 use super::*;
+#[path = "export_beautify_header.rs"]
+mod header;
 #[path = "export_beautify_style.rs"]
 mod style;
+pub(in crate::desktop) use header::Header;
 pub(in crate::desktop) use style::Settings;
 
 fn check(cancel: &AtomicBool) -> Result<()> {
@@ -102,12 +105,13 @@ fn shadow(
             .ok_or_else(|| Error::new(E_INVALIDARG, "Beautify shadow dimensions overflow"))?,
     );
     let (mut bytes, lease) = allocate(source_size)?;
-    for y in 0..inner.height {
+    let card_height = inner.height + settings.header.height();
+    for y in 0..card_height {
         check(cancel)?;
         for x in 0..inner.width {
             let at = (((y + origin.1 + offset) * size.0 + x + origin.0) * 4 + 3) as usize;
             bytes[at] =
-                (255.0 * coverage(x, y, inner.width, inner.height, settings.radius)).round() as u8;
+                (255.0 * coverage(x, y, inner.width, card_height, settings.radius)).round() as u8;
         }
     }
     let source = crate::pixels::Pixels::from_reserved(bytes, lease);
@@ -147,7 +151,7 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
     let canvas = otter_core::beautify_layout::Canvas::fit(
         (inner.width, inner.height),
         settings.padding,
-        0,
+        settings.header.height(),
         settings.ratio,
     )
     .ok_or_else(|| Error::new(E_INVALIDARG, "Beautify dimensions exceed pixel limits"))?;
@@ -157,7 +161,7 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
         inner,
         settings,
         (width, height),
-        (canvas.left, canvas.top),
+        (canvas.left, canvas.top - settings.header.height()),
         cancel,
     )?;
     let denominator = (width as f64).powi(2) + (height as f64).powi(2);
@@ -168,9 +172,9 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
             let t = (((x as f64 + 0.5) * width as f64 + (y as f64 + 0.5) * height as f64)
                 / denominator)
                 .clamp(0.0, 1.0);
-            let shade = shadow
-                .as_ref()
-                .map_or(1.0, |pixels| 1.0 - pixels[at + 3] as f64 / 255.0 * 0.35);
+            let shade = shadow.as_ref().map_or(1.0, |pixels| {
+                1.0 - pixels[at + 3] as f64 / 255.0 * settings.strength
+            });
             for channel in 0..3 {
                 let index = 2 - channel; // CSS RGB to premultiplied BGRA; the background is always opaque.
                 bytes[at + channel] = ((settings.colors.0[index] as f64 * (1.0 - t)
@@ -178,7 +182,33 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
                     * shade)
                     .round() as u8;
             }
-            bytes[at + 3] = 255;
+            if settings.transparent {
+                bytes[at..at + 3].fill(0);
+                bytes[at + 3] = (255. * (1. - shade)).round() as u8;
+            } else {
+                bytes[at + 3] = 255;
+            }
+            let bar_top = canvas.top - settings.header.height();
+            if x >= canvas.left
+                && x - canvas.left < inner.width
+                && (bar_top..canvas.top).contains(&y)
+            {
+                let (hx, hy) = (x - canvas.left, y - bar_top);
+                let cover = coverage(
+                    hx,
+                    hy,
+                    inner.width,
+                    inner.height + settings.header.height(),
+                    settings.radius,
+                );
+                let color = settings.header.pixel(inner.width, hx, hy);
+                for channel in 0..4 {
+                    let c = color.get(channel).copied().unwrap_or(255);
+                    bytes[at + channel] = (f64::from(c) * cover
+                        + f64::from(bytes[at + channel]) * (1. - cover))
+                        .round() as u8;
+                }
+            }
             if x >= canvas.left
                 && y >= canvas.top
                 && x - canvas.left < inner.width
@@ -187,7 +217,23 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
                 let ix = x - canvas.left;
                 let iy = y - canvas.top;
                 let from = ((iy * inner.width + ix) * 4) as usize;
-                let cover = coverage(ix, iy, inner.width, inner.height, settings.radius);
+                let cover = coverage(
+                    ix,
+                    iy + settings.header.height(),
+                    inner.width,
+                    inner.height + settings.header.height(),
+                    settings.radius,
+                );
+                if settings.transparent {
+                    for channel in 0..4 {
+                        let background = f64::from(bytes[at + channel]);
+                        let alpha = inner.pixels[from + 3] as f64 / 255.0 * cover;
+                        bytes[at + channel] = (inner.pixels[from + channel] as f64 * cover
+                            + background * (1. - alpha))
+                            .round() as u8;
+                    }
+                    continue;
+                }
                 for channel in 0..3 {
                     // Perform white-card fill and rounded-clipped image drawing separately, preserving edge semantics from two coverage passes.
                     let card = 255.0 * cover + bytes[at + channel] as f64 * (1.0 - cover);
