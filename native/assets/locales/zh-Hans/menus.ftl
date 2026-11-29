@@ -1,5 +1,8 @@
 ## Menus, toolbars, and property panels.
 record-title = 区域录屏
+record-hints = 本地操作提示
+record-hint-started = ◎ 已开始录制
+record-hint-resumed = ◎ 已继续录制
 record-start = 开始
 record-stop = 停止
 record-pause = 暂停

@@ -98,6 +98,7 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
     let observed = Arc::new(AtomicU32::new(0));
     let o = observed.clone();
     let hud = Hud {
+        hint: Default::default(),
         window: None,
         rect: rect(-100, -60, -50, 0),
         work: rect(-2000, -1200, 0, 0),
@@ -144,7 +145,14 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
                 || bounds.right <= hud.rect.left
                 || bounds.left >= hud.rect.right
         );
-        let press = |id| SendMessageW(h, WM_COMMAND, Some(WPARAM(id)), Some(LPARAM(0)));
+        let press = |id| {
+            SendMessageW(
+                h,
+                WM_COMMAND,
+                Some(WPARAM(id as usize)),
+                Some(LPARAM(GetDlgItem(Some(h), id).unwrap().0 as isize)),
+            )
+        };
         use otter_runtime::record_session::audio::Source;
         assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Silent);
         for next in [Source::Loopback, Source::Microphone, Source::Silent] {

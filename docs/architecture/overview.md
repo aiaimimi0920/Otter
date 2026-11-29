@@ -35,6 +35,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   a no-replace hard link to the completed file in the very same directory;
   process exit drops the temporary name without scanning user folders. An
   unsupported filesystem fails closed; this is not a power-loss guarantee.
+  Optional local action hints are confined to the excluded recording strip.
+  A confirmed Start/Resume activation pulses a fixed label after frame admission;
+  the hint is not a record of a keystroke and never enters the movie or Live.
 
 - Pixel comparison freezes settled display snapshots on confirmation, including
   the effect node’s own overlays. The protected modeless observer retains flattened

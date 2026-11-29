@@ -6,7 +6,7 @@ pub(super) fn template() -> Vec<u32> {
     let text = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
     dw(&mut v, WS_POPUP.0 | WS_BORDER.0 | DS_SETFONT as u32);
     dw(&mut v, WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
-    v.extend([6, 0, 0, 232, 82, 0, 0]);
+    v.extend([8, 0, 0, 232, 105, 0, 0]);
     text(&mut v, ui_text::text("record-title"));
     v.push(9);
     text(&mut v, "Segoe UI");
@@ -17,11 +17,17 @@ pub(super) fn template() -> Vec<u32> {
         (13, 0x80, 118, 23, 54, ui_text::text("record-stop")),
         (2, 0x80, 174, 23, 54, ui_text::text("common-cancel")),
         (14, 0x80, 4, 46, 224, ui_text::text("record-audio-off")),
+        (15, 0x80, 4, 82, 114, ui_text::text("record-hints")),
+        (16, 0x82, 120, 83, 108, ""),
     ] {
         if v.len() % 2 != 0 {
             v.push(0)
         }
-        let multiline = if id == 14 { BS_MULTILINE as u32 } else { 0 };
+        let multiline = match id {
+            14 => BS_MULTILINE as u32,
+            15 => BS_CHECKBOX as u32,
+            _ => 0,
+        };
         dw(
             &mut v,
             WS_CHILD.0 | WS_VISIBLE.0 | multiline | if class == 0x80 { WS_TABSTOP.0 } else { 0 },

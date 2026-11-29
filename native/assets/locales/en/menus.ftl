@@ -1,5 +1,8 @@
 ## Menus, toolbars, and property panels.
 record-title = Record region
+record-hints = Local action hints
+record-hint-started = ◎ Recording started
+record-hint-resumed = ◎ Recording resumed
 record-start = Start
 record-stop = Stop
 record-pause = Pause

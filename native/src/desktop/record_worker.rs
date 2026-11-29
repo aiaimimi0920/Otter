@@ -7,6 +7,7 @@ pub(super) fn worker(
     flags: Arc<Controls>,
 ) -> io::Result<CaptureJob<Recording>> {
     CaptureJob::spawn(move |cancel| {
+        let _proof = flags.proof.guard();
         let (w, h) =
             otter_runtime::capture_target::dimensions(rect).map_err(|e| format!("{e:?}"))?;
         let size = [
@@ -116,6 +117,7 @@ pub(super) fn worker(
                     .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
             }
             if done {
+                drop(_proof);
                 let track = sound
                     .map(|a| a.finish(s.presentation_end()))
                     .transpose()
@@ -125,6 +127,8 @@ pub(super) fn worker(
                     .map(|r| r.with_audio(track))
                     .map_err(|e| e.to_string());
             }
+            let ticket = flags.proof.ticket();
+            let previous = s.admitted_frames();
             s = s
                 .tick_if(now, || {
                     let p = frame()?;
@@ -141,6 +145,9 @@ pub(super) fn worker(
                     }
                 })
                 .map_err(|e| e.to_string())?;
+            if s.admitted_frames() != previous {
+                flags.proof.admitted(ticket);
+            }
             if s.admitted_frames() > 0 {
                 if let Some(a) = &mut sound {
                     a.first_frame(s.elapsed_ms());

@@ -7,6 +7,7 @@ const USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
 const TIMER: usize = 0x230b;
 struct Hud {
+    hint: hints::Display,
     launch: Box<dyn Fn(RECT, u32, Arc<Controls>) -> io::Result<CaptureJob<Recording>>>,
     rect: RECT,
     window: Option<WindowTarget>,
@@ -23,10 +24,11 @@ mod layout;
 use layout::outside;
 use layout::{init, status, template};
 unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
-    if s.closing.get() {
+    if s.closing.get() || (s.flags.finish.load(Ordering::Acquire) && id != 2) {
         return Ok(());
     }
     match id {
+        15 => s.hint.toggle(h, &s.flags.proof)?,
         14 if s.job.borrow().is_none() => {
             use otter_runtime::record_session::audio::Source;
             let next = {
@@ -46,6 +48,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             SetDlgItemTextW(h, 14, &HSTRING::from(ui_text::text(next)))?;
         }
         2 => {
+            s.hint.revoke(h, &s.flags.proof);
             s.closing.set(true);
             if let Some(job) = s.job.borrow().as_ref() {
                 job.cancel()
@@ -70,6 +73,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             s.job.replace(Some(
                 (s.launch)(s.rect, s.fps.get(), s.flags.clone()).map_err(fail)?,
             ));
+            s.hint.executed(h, &s.flags.proof, COMMAND)?;
         }
         12 => {
             let prev = s.flags.pause.fetch_xor(true, Ordering::AcqRel);
@@ -84,8 +88,14 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
                     "record-resume"
                 })),
             )?;
+            if prev {
+                s.hint.executed(h, &s.flags.proof, hints::RESUMED)?;
+            } else {
+                s.hint.clear(h, &s.flags.proof);
+            }
         }
         13 if s.job.borrow().is_some() => {
+            s.hint.revoke(h, &s.flags.proof);
             s.flags.edge(Edge::Stop)?;
             s.flags.finish.store(true, Ordering::Release);
             let _ = EnableWindow(GetDlgItem(Some(h), 12)?, false);
@@ -105,10 +115,24 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         WM_INITDIALOG => init(h, s),
         WM_DPICHANGED if s.window.is_some() => return 0,
         WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => command(h, s, 2),
-        WM_COMMAND => command(h, s, wp.0 & 0xffff),
+        WM_POWERBROADCAST if wp.0 == PBT_APMSUSPEND as usize => command(h, s, 2),
+        WM_ACTIVATEAPP if wp.0 == 0 => {
+            s.hint.revoke(h, &s.flags.proof);
+            Ok(())
+        }
+        WM_COMMAND if (wp.0 == 2 && lp.0 == 0) || hints::own_button(h, wp, lp) => {
+            command(h, s, wp.0 & 0xffff)
+        }
+        hints::ENDED => {
+            if s.flags.proof.ended() {
+                s.hint.revoke(h, &s.flags.proof);
+            }
+            Ok(())
+        }
         WM_TIMER if wp.0 == TIMER => {
             let result = s.job.borrow_mut().as_mut().and_then(CaptureJob::take_ready);
             if let Some(out) = result {
+                s.hint.revoke(h, &s.flags.proof);
                 if s.output.borrow().is_none() {
                     s.output.replace(Some(if s.closing.get() {
                         Ok(None)
@@ -118,18 +142,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                 }
                 EndDialog(h, 1)
             } else if !s.closing.get() {
-                status(h, s)
+                status(h, s).and_then(|()| s.hint.refresh(h, &s.flags.proof))
             } else {
                 Ok(())
             }
         }
         WM_NCDESTROY => {
+            s.hint.revoke(h, &s.flags.proof);
             SetWindowLongPtrW(h, USER, 0);
             return 0;
         }
         _ => return 0,
     };
     if let Err(e) = r {
+        s.hint.revoke(h, &s.flags.proof);
         s.output.replace(Some(Err(e)));
         if let Some(job) = s.job.borrow().as_ref() {
             s.closing.set(true);
@@ -148,6 +174,7 @@ pub(super) unsafe fn show(
 ) -> Result<Option<Recording>> {
     let source = window.clone();
     let hud = Hud {
+        hint: Default::default(),
         launch: Box::new(move |rect, fps, flags| worker(rect, source.clone(), fps, flags)),
         window,
         rect,
@@ -170,6 +197,9 @@ pub(super) unsafe fn show(
     }
     hud.output.into_inner().unwrap_or(Ok(None))
 }
+#[cfg(test)]
+#[path = "presentation_input_hud_tests.rs"]
+mod hint_tests;
 #[cfg(test)]
 #[path = "record_hud_tests.rs"]
 mod tests;

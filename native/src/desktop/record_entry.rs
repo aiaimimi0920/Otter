@@ -22,6 +22,8 @@ use windows::{
 pub(super) mod codec;
 #[path = "record_export_dialog.rs"]
 mod export_dialog;
+#[path = "presentation_input_hud.rs"]
+mod hints;
 #[path = "record_hud_window.rs"]
 mod hud;
 #[path = "record_preview.rs"]
@@ -29,6 +31,7 @@ mod preview;
 pub(super) const COMMAND: usize = 0x230b;
 #[derive(Default)]
 struct Controls {
+    proof: hints::Proof,
     edges: std::sync::Mutex<Vec<(u64, Edge)>>,
     audio: std::sync::Mutex<otter_runtime::record_session::audio::Source>,
     pause: AtomicBool,
