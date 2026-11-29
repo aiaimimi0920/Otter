@@ -1,0 +1,231 @@
+//! Exercise the published popup commands on synthetic private-desktop HWNDs;
+//! observe only the view's own immutable frames, never desktop pixels.
+use super::*;
+use crate::desktop::{
+    edit_properties::redaction_output_tests, workspace_window_fixture, Apartment,
+};
+use std::time::{Duration, Instant};
+unsafe fn click(app: &mut Application, id: &UnitId, cmd: usize, enabled: bool) {
+    let doc = document(app, id).unwrap();
+    SendMessageW(
+        doc.window.0,
+        WM_CONTEXTMENU,
+        Some(WPARAM(doc.window.0 .0 as usize)),
+        Some(LPARAM(0x100010)),
+    );
+    let pending = doc.state.frozen_library.borrow_mut().menu.take();
+    if let Some(request) = pending {
+        assert_eq!(&request.origin, id);
+    } else {
+        assert!(
+            !enabled && !display_snapshot::ready(&doc.state),
+            "only an unsettled display may reject the menu before construction: enabled={enabled}"
+        );
+    }
+    let snapshot = menu::Snapshot::capture(app, id);
+    let popup = crate::desktop::context_menu::build(&doc.state).unwrap();
+    snapshot.append(popup.0).unwrap();
+    assert_eq!(
+        GetMenuState(popup.0, cmd as u32, MF_BYCOMMAND) != u32::MAX,
+        enabled
+    );
+    if enabled {
+        assert!(snapshot.execute(app, id, cmd).unwrap());
+    } else {
+        assert!(snapshot.execute(app, id, cmd).is_err());
+    }
+}
+// A memory DC backed solely by a synthetic bitmap: never read an HWND or screen DC.
+unsafe fn wipe_samples(v: &view::View) -> [COLORREF; 2] {
+    let dc = CreateCompatibleDC(None);
+    let image = CreateBitmap(64, 64, 1, 32, None);
+    assert!(!dc.is_invalid() && !image.is_invalid());
+    let old = SelectObject(dc, image.into());
+    v.paint(
+        dc,
+        RECT {
+            right: 64,
+            bottom: 64,
+            ..Default::default()
+        },
+    );
+    let result = [GetPixel(dc, 2, 2), GetPixel(dc, 48, 2)];
+    SelectObject(dc, old);
+    let _ = DeleteObject(image.into());
+    let _ = DeleteDC(dc);
+    result
+}
+unsafe fn ready(window: &Window) {
+    let h = window.route.hwnd.get().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        SendMessageW(h, WM_TIMER, Some(WPARAM(1)), None);
+        let view = window.route.view.borrow();
+        let v = view.as_ref().unwrap();
+        assert!(!v.failed);
+        if v.heat.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+}
+#[test]
+fn two_pin_menu_wipe_pan_zoom_blink_diff_and_close_release_flat_frames() {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let mut app = super::super::super::tests::pins();
+        *app.documents[1].state.canvas.borrow_mut() = redaction_output_tests::fixture(true);
+        let id = app.documents[1].state.unit_id.clone();
+        let stamp = app.documents[1]
+            .state
+            .canvas
+            .borrow()
+            .editor
+            .document_stamp();
+        app.sync_workspace_chrome(true);
+        app.chrome.select_for_test(app.documents[1].window.0);
+        click(&mut app, &id, PINS, false);
+        app.chrome.select_for_test(app.documents[2].window.0);
+        click(&mut app, &id, PINS, true);
+        let win = app.pin_layout.comparison.as_ref().unwrap();
+        ready(win);
+        let h = win.route.hwnd.get().unwrap();
+        {
+            let slot = win.route.view.borrow();
+            let v = slot.as_ref().unwrap();
+            let frames = v.frames.as_ref().unwrap();
+            let color = |i: usize| {
+                if frames[i].width == 64 {
+                    COLORREF(31 << 16 | 77 << 8 | 95)
+                } else {
+                    COLORREF(0xffffff)
+                }
+            };
+            assert_eq!(wipe_samples(v), [color(0), color(1)]);
+        }
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(h, &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+        let send = |msg, w, l| SendMessageW(h, msg, Some(WPARAM(w)), Some(LPARAM(l)));
+        send(WM_KEYDOWN, 0x48, 0);
+        send(WM_LBUTTONDOWN, 1, 0);
+        send(WM_MOUSEMOVE, 1, 0x00200020);
+        send(WM_LBUTTONUP, 0, 0x00200020);
+        send(WM_MBUTTONDOWN, 0, 0);
+        send(WM_MOUSEMOVE, 0, 0x00040008);
+        send(WM_MBUTTONUP, 0, 0);
+        send(WM_MOUSEWHEEL, 120 << 16, 0);
+        send(WM_KEYDOWN, 0x20, 0);
+        let leases = {
+            let slot = win.route.view.borrow();
+            let v = slot.as_ref().unwrap();
+            assert!(v.horizontal && v.split > 0. && v.split < 0.5);
+            assert_eq!((v.pan, v.zoom, v.blink), ([8, 4], 1.25, Some(true)));
+            let f = v.frames.as_ref().unwrap();
+            let red = f.iter().find(|f| f.width == 64).unwrap();
+            let i = (16 * 64 + 16) * 4;
+            assert_eq!(&red.pixels[i..i + 4], &[64, 64, 64, 255]);
+            [f[0].pixels.downgrade(), f[1].pixels.downgrade()]
+        };
+        send(WM_KEYUP, 0x20, 0);
+        assert_eq!(win.route.view.borrow().as_ref().unwrap().blink, Some(false));
+        assert!(stamp.matches(&app.documents[1].state.canvas.borrow().editor));
+        DestroyWindow(app.documents[1].window.0).unwrap();
+        send(WM_KEYDOWN, 0xbb, 0);
+        ready(win);
+        let heat = {
+            let slot = win.route.view.borrow();
+            let v = slot.as_ref().unwrap();
+            let (level, heat) = v.heat.as_ref().unwrap();
+            assert!(v.diff && *level == 1 && heat.changed > 0 && heat.covered == 4096);
+            heat.pixels.downgrade()
+        };
+        let _ = UpdateWindow(h);
+        send(WM_CLOSE, 0, 0);
+        assert!(win.route.hwnd.get().is_none());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while leases.iter().chain([&heat]).any(|l| l.upgrade().is_some()) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        app.shutdown();
+    });
+}
+#[test]
+fn before_after_requires_primary_connected_image_and_formal_display() {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let mut app = super::super::super::tests::pins();
+        app.documents[2].state.local_art_id = Some("synthetic/compare".to_owned().into());
+        let id = app.documents[2].state.unit_id.clone();
+        let a = app.documents[1].state.unit_id.clone();
+        let link = crate::workspace::Link {
+            id: UnitId::parse("compare-link").unwrap(),
+            from_unit: a,
+            from_port: "output".into(),
+            to_unit: id.clone(),
+            to_port: "input_image".into(),
+        };
+        app.workspace.add_link(link.clone()).unwrap();
+        app.sync_display_frames();
+        click(&mut app, &id, EFFECT, false);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let image = crate::desktop::image::Image {
+            width: 1,
+            height: 1,
+            pixels: vec![8, 6, 4, 255].into(),
+        };
+        let png = crate::desktop::export::png_raw(&image, &stop).unwrap();
+        let url = crate::loom_base64::encode_png_data_url(&png, &stop).unwrap();
+        let raw =
+            serde_json::value::to_raw_value(&serde_json::json!({"output_image":url.as_str()}))
+                .unwrap();
+        app.documents[2]
+            .state
+            .execution_results
+            .borrow_mut()
+            .restore_outputs(&raw, &stop)
+            .unwrap();
+        app.sync_display_frames();
+        click(&mut app, &id, EFFECT, true);
+        let win = app.pin_layout.comparison.as_ref().unwrap();
+        ready(win);
+        {
+            let slot = win.route.view.borrow();
+            let f = slot.as_ref().unwrap().frames.as_ref().unwrap();
+            assert_eq!(f[0].width, 60);
+            assert_eq!(&f[1].pixels[..], &[8, 6, 4, 255]);
+        }
+        app.workspace.remove_link(&link.id);
+        click(&mut app, &id, EFFECT, false);
+        // Shader primary is explicit, not the first link or first image-like input.
+        let catalog = crate::desktop::node_menu::art_picker::tests::catalog(|raw| {
+            let art = &mut raw["capabilities"]["artDefinitions"][0];
+            art["metadata"] =
+                serde_json::json!({"capabilities":{"preview":"shader","shaderInput":"main"}});
+            art["inputs"] = serde_json::json!([{"name":"reference","type":"image"},{"name":"main","type":"image"}]);
+        });
+        let cap = catalog.handshake.capability(0).unwrap();
+        let selection = crate::desktop::capability_selection::Selection {
+            parameters: crate::loom_parameter_state::Parameters::new(&cap).unwrap(),
+            execution: cap.execution_config(None),
+            identity: UnitId::parse("compare-shader").unwrap(),
+            catalog,
+        };
+        app.documents[2].state.local_art_id = None;
+        *app.documents[2].state.selected_art.borrow_mut() = Some(selection);
+        let mut link = link;
+        link.to_port = "reference".into();
+        app.workspace.add_link(link.clone()).unwrap();
+        app.sync_display_frames();
+        click(&mut app, &id, EFFECT, false);
+        app.workspace.remove_link(&link.id);
+        link.to_port = "main".into();
+        app.workspace.add_link(link).unwrap();
+        app.sync_display_frames();
+        click(&mut app, &id, EFFECT, true);
+        ready(app.pin_layout.comparison.as_ref().unwrap());
+        app.shutdown();
+    });
+}

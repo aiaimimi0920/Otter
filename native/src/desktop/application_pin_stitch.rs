@@ -38,11 +38,28 @@ pub(super) unsafe fn append(root: HMENU, count: usize) -> Result<()> {
 pub(super) fn handles(cmd: usize) -> bool {
     (BASE..=BASE + ACTIONS.len()).contains(&cmd)
 }
-struct Source {
+pub(super) struct Source {
     image: Image,
     editor: Editor,
     style: export::style::Snapshot,
     opacity: f32,
+}
+impl Source {
+    pub(super) fn capture(s: &State) -> Result<Self> {
+        if !display_snapshot::ready(s) || s.pending_adoption.borrow().is_some() {
+            return Err(stale());
+        }
+        let canvas = s.canvas.borrow();
+        let frame = s.resolved_display.borrow();
+        let (image, editor) =
+            display_snapshot::capture(&canvas, frame.as_ref()).ok_or_else(stale)?;
+        Ok(Self {
+            image,
+            editor,
+            style: export::style::Snapshot::capture_with_frame(&canvas, frame.as_ref()),
+            opacity: canvas.normal_opacity,
+        })
+    }
 }
 pub(in crate::desktop) struct Job {
     sources: Vec<Source>,
@@ -69,20 +86,10 @@ pub(super) unsafe fn start(
             .find(|d| d.state.unit_id == target.id)
             .ok_or_else(stale)?;
         let s = &doc.state;
-        if !display_snapshot::ready(s) {
-            return Err(stale());
-        }
         let canvas = s.canvas.borrow();
         let frame = s.resolved_display.borrow();
         stamps.push(display_snapshot::Stamp::capture(&canvas, frame.as_ref()));
-        let (image, editor) =
-            display_snapshot::capture(&canvas, frame.as_ref()).ok_or_else(stale)?;
-        sources.push(Source {
-            image,
-            editor,
-            style: export::style::Snapshot::capture_with_frame(&canvas, frame.as_ref()),
-            opacity: canvas.normal_opacity,
-        });
+        sources.push(Source::capture(s)?);
     }
     let d = app
         .documents
@@ -147,6 +154,54 @@ pub(super) unsafe fn start(
     }
     open_job::start_destination(d.window.0, &d.state, open_job::Input::Stitch(job), true)
 }
+impl Source {
+    pub(super) fn flatten(self, cancel: &AtomicBool, wic: &IWICImagingFactory) -> Result<Flat> {
+        let stopped = || cancel.load(Ordering::Acquire);
+        let source = self;
+        if stopped() {
+            return Err(Error::from(E_ABORT));
+        }
+        let composed = source.style.compose(
+            &source.image,
+            &source.editor,
+            wic,
+            source.opacity,
+            crate::pixels::reserve,
+        )?;
+        let (mut width, mut height) = (0, 0);
+        unsafe { composed.bitmap.GetSize(&mut width, &mut height)? };
+        let count = crate::viewport::checked_image_bytes(width, height)
+            .ok_or_else(|| Error::from(E_INVALIDARG))?;
+        let mut lease = crate::pixels::reserve(count).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(count)
+            .map_err(|_| Error::from(E_OUTOFMEMORY))?;
+        if !lease.grow_to(bytes.capacity()) {
+            return Err(Error::from(E_OUTOFMEMORY));
+        }
+        bytes.resize(count, 0);
+        let stride = width * 4;
+        let rows = (262144 / stride).max(1);
+        for (i, strip) in bytes.chunks_mut((rows * stride) as usize).enumerate() {
+            if stopped() {
+                return Err(Error::from(E_ABORT));
+            }
+            let rect = WICRect {
+                X: 0,
+                Y: (i as u32 * rows) as i32,
+                Width: width as i32,
+                Height: (strip.len() / stride as usize) as i32,
+            };
+            unsafe { composed.bitmap.CopyPixels(&rect, stride, strip)? };
+        }
+        Ok(Flat {
+            width,
+            height,
+            pixels: crate::pixels::Pixels::from_reserved(bytes, lease),
+        })
+    }
+}
 impl Job {
     pub(in crate::desktop) fn render(self, cancel: &AtomicBool) -> Result<Image> {
         let stopped = || cancel.load(Ordering::Acquire);
@@ -154,49 +209,7 @@ impl Job {
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
         let mut flats = Vec::with_capacity(self.sources.len());
         for source in self.sources {
-            if stopped() {
-                return Err(Error::from(E_ABORT));
-            }
-            let composed = source.style.compose(
-                &source.image,
-                &source.editor,
-                &wic,
-                source.opacity,
-                crate::pixels::reserve,
-            )?;
-            let (mut width, mut height) = (0, 0);
-            unsafe { composed.bitmap.GetSize(&mut width, &mut height)? };
-            let count = crate::viewport::checked_image_bytes(width, height)
-                .ok_or_else(|| Error::from(E_INVALIDARG))?;
-            let mut lease =
-                crate::pixels::reserve(count).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
-            let mut bytes = Vec::new();
-            bytes
-                .try_reserve_exact(count)
-                .map_err(|_| Error::from(E_OUTOFMEMORY))?;
-            if !lease.grow_to(bytes.capacity()) {
-                return Err(Error::from(E_OUTOFMEMORY));
-            }
-            bytes.resize(count, 0);
-            let stride = width * 4;
-            let rows = (262144 / stride).max(1);
-            for (i, strip) in bytes.chunks_mut((rows * stride) as usize).enumerate() {
-                if stopped() {
-                    return Err(Error::from(E_ABORT));
-                }
-                let rect = WICRect {
-                    X: 0,
-                    Y: (i as u32 * rows) as i32,
-                    Width: width as i32,
-                    Height: (strip.len() / stride as usize) as i32,
-                };
-                unsafe { composed.bitmap.CopyPixels(&rect, stride, strip)? };
-            }
-            flats.push(Flat {
-                width,
-                height,
-                pixels: crate::pixels::Pixels::from_reserved(bytes, lease),
-            });
+            flats.push(source.flatten(cancel, &wic)?);
         }
         let f = self.options.compose(&flats, stopped).map_err(|e| match e {
             crate::image_stitch::Failure::Budget => Error::from(E_OUTOFMEMORY),

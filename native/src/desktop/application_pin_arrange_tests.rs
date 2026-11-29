@@ -1,7 +1,7 @@
 //! Isolated HWNDs on a private desktop, without registering real hotkeys or
 //! installing tray icons. Exercise actual moves, stale undo and visibility.
 use super::*;
-unsafe fn pins() -> Application {
+pub(super) unsafe fn pins() -> Application {
     let mut app = chrome::tests::app();
     for i in 0..3 {
         let image = crate::desktop::image::Image {

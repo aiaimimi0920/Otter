@@ -9,6 +9,8 @@ use crate::{
 use windows::Win32::{Graphics::Gdi::*, UI::HiDpi::GetDpiForWindow};
 #[path = "application_pin_click.rs"]
 mod click;
+#[path = "application_pin_compare.rs"]
+mod compare;
 #[path = "application_pin_arrange_menu.rs"]
 pub(super) mod menu;
 #[path = "pin_arrange_palette.rs"]
@@ -29,6 +31,7 @@ impl Drop for PaletteTransaction {
 }
 
 pub(super) struct Owner {
+    comparison: Option<compare::Window>,
     pub(super) click: std::rc::Rc<crate::desktop::pin_click_through::Signals>,
     undo: Vec<Move>,
     shake_origin: Option<Target>,
@@ -40,6 +43,7 @@ pub(super) struct Owner {
 impl Default for Owner {
     fn default() -> Self {
         Self {
+            comparison: None,
             click: Default::default(),
             undo: Vec::new(),
             shake_origin: None,

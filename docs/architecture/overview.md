@@ -9,6 +9,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- Pixel comparison freezes settled display snapshots on confirmation, including
+  the effect node’s own overlays. The protected modeless observer retains flattened
+  pixels independently of both source HWNDs; no Loom execution or clipboard is involved.
+
 - Manual export applies optional DirectWrite glyph outlines to the flattened,
   decorated WIC bitmap before preview and encoding. The profile stores the
   template only after a successful save, never its expanded source label.

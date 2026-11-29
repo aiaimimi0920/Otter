@@ -28,6 +28,7 @@ pub(in crate::desktop::application) struct Snapshot {
     undo: bool,
     shake_hidden: bool,
     can_hide_others: bool,
+    comparison: super::compare::Choices,
 }
 impl Snapshot {
     pub(in crate::desktop::application) fn all_count(&self) -> usize {
@@ -102,6 +103,7 @@ impl Snapshot {
                 && IsWindowVisible(d.window.0).as_bool()
         });
         Self {
+            comparison: super::compare::Choices::capture(app, id, &selected),
             instance: app.workspace.identity_stamp(),
             all,
             selected,
@@ -114,6 +116,7 @@ impl Snapshot {
     }
     pub(in crate::desktop::application) unsafe fn append(&self, root: HMENU) -> Result<()> {
         super::stitch::append(root, self.selected.len())?;
+        self.comparison.append(root)?;
         if self.shake_hidden {
             AppendMenuW(
                 root,
@@ -153,6 +156,14 @@ impl Snapshot {
         id: &UnitId,
         cmd: usize,
     ) -> Result<bool> {
+        if super::compare::handles(cmd) {
+            if !self.instance.matches(&app.workspace) {
+                return Err(stale());
+            }
+            return self
+                .comparison
+                .execute(app, id, &Self::capture(app, id).comparison, cmd);
+        }
         if super::stitch::handles(cmd) {
             if !self.instance.matches(&app.workspace)
                 || Self::capture(app, id).selected != self.selected
