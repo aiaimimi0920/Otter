@@ -1,4 +1,12 @@
 ## Menus, toolbars, and property panels.
+record-title = 区域录屏
+record-start = 开始
+record-stop = 停止
+record-pause = 暂停
+record-resume = 继续
+record-folder = 选择保存 WebP 动图的文件夹
+record-status = { $seconds } 秒 / 60 秒 · { $fps } fps · 静音
+record-no-space = 所选区域外没有足够空间放置受保护的控制条。
 ## Native tool names include their existing keyboard shortcut.
 tool-pan = 移动	V
 tool-select = 选择标注	S

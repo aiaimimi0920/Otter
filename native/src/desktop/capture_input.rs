@@ -90,6 +90,10 @@ impl Drop for Hidden {
     }
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
+    if command == super::record_entry::COMMAND {
+        super::record_entry::start(hwnd, state);
+        return;
+    }
     let Some(route) = route::Route::resolve(command) else {
         return;
     };

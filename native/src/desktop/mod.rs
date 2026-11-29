@@ -99,6 +99,7 @@ mod document_window;
 mod document_window_smoke;
 mod drag_input;
 mod pixel_ruler_hud;
+mod record_entry;
 mod ruler_surface;
 use capture_input::thumbnail_display;
 pub mod drag_prepare;
@@ -421,7 +422,7 @@ pub(super) struct State {
     global_capture: Cell<bool>,
     shortcut_policy: std::rc::Rc<RefCell<crate::shortcut_policy::Policy>>,
     shortcut_host: shortcut_registry::Host,
-    shortcut_display: std::rc::Rc<Cell<Option<(bool, [bool; 6])>>>,
+    shortcut_display: std::rc::Rc<Cell<Option<(bool, [bool; 7])>>>,
     global_long_capture: Cell<bool>,
     global_live_capture: Cell<bool>,
     tray: tray::Tray,

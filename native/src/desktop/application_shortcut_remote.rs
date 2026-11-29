@@ -197,7 +197,12 @@ impl Application {
                 enabled: self.hotkey_enabled.get(),
                 suppressed: host.is_some_and(|s| s.shortcut_host.suppressed.get()),
                 registered: host
-                    .map(|s| crate::desktop::shortcut_registry::registered(s))
+                    // v1 reports six positional flags. A new binding does not
+                    // silently change the shape of an existing Loom contract.
+                    .map(|s| {
+                        let slots = crate::desktop::shortcut_registry::registered(s);
+                        std::array::from_fn(|i| slots[i])
+                    })
                     .unwrap_or_default(),
                 result: owner.receipt.clone(),
             };

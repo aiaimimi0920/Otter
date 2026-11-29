@@ -94,6 +94,15 @@ pub unsafe fn show_cached(
     input.quiet = quiet;
     run(owner, input)
 }
+pub(in crate::desktop) unsafe fn stage<T: Send + 'static>(
+    owner: HWND,
+    work: impl FnOnce(&std::sync::atomic::AtomicBool) -> Result<T, String> + Send + 'static,
+) -> Result<Option<T>, String> {
+    run(
+        owner,
+        Input::new(Box::new(move || CaptureJob::spawn(work)), true),
+    )
+}
 unsafe fn run<T>(owner: HWND, input: Input<T>) -> Result<Option<T>, String> {
     if input.quiet {
         hidden::run(owner, &input)?;

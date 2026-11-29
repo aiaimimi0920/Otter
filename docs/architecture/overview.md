@@ -18,6 +18,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   The recording worker gates pixel acquisition by active time before calling
   the producer. Its lossless preview uses an exclusive, quota-limited disk
   stream deleted by Windows on final handle close, including process exit.
+  The region recorder starts sampling only after an explicit Start in the
+  protected out-of-region control strip. Stops return private WebP recordings;
+  a separate folder choice authorizes saving, never clipboard publication.
 
 - Pixel comparison freezes settled display snapshots on confirmation, including
   the effect node’s own overlays. The protected modeless observer retains flattened

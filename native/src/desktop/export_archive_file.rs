@@ -31,11 +31,55 @@ fn status(s: NTSTATUS) -> io::Result<()> {
     }
 }
 
-pub(super) struct Staged {
+pub(in crate::desktop) struct Staged {
     file: File,
     published: bool,
 }
 impl Staged {
+    pub(in crate::desktop) fn prepare_recording(
+        directory: &File,
+        mut source: otter_runtime::record_session::Recording,
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
+        use std::io::Read;
+        let mut staged = Self::new(directory)?;
+        // During the potentially long copy, process death must discard the
+        // unpublished file even if Rust destructors never run.
+        otter_media::session_file_rename::retire(&staged.file)?;
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(io::Error::other("recording export cancelled"));
+            }
+            let count = source.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            staged.file.write_all(&buffer[..count])?;
+        }
+        staged.file.sync_all()?;
+        Ok(staged)
+    }
+    pub(in crate::desktop) fn commit_recording(mut self) -> io::Result<()> {
+        let keep = FILE_DISPOSITION_INFO { DeleteFile: false };
+        unsafe {
+            SetFileInformationByHandle(
+                HANDLE(self.file.as_raw_handle()),
+                FileDispositionInfo,
+                (&keep as *const FILE_DISPOSITION_INFO).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )?;
+        }
+        crate::file_naming::allocate::allocate_with(
+            Path::new(""),
+            "Recording",
+            Some("webp"),
+            &AtomicBool::new(false),
+            |name| self.rename(name),
+        )?;
+        self.published = true;
+        Ok(())
+    }
     pub(super) fn new(directory: &File) -> io::Result<Self> {
         let id = unsafe { CoCreateGuid() }?;
         let mut name: Vec<_> = format!(".otter-archive-{id:?}.tmp")

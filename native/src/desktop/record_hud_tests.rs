@@ -1,0 +1,142 @@
+//! Hidden private HWND, direct button messages, no registered key, focus
+//! manipulation, monitor lookup, capture source or desktop geometry query.
+use super::*;
+use std::sync::atomic::AtomicU32;
+fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
+    RECT {
+        left: l,
+        top: t,
+        right: r,
+        bottom: b,
+    }
+}
+#[test]
+fn placement_rejects_overlap_and_uses_signed_physical_bounds() {
+    let b = rect(-1600, -900, 0, 0);
+    for (r, p) in [
+        (rect(-1500, -800, -100, -200), Some((-1500, -860))),
+        (rect(-1500, -900, -100, -100), Some((-1500, -100))),
+        (rect(-1000, -900, -800, 0), Some((-1400, -900))),
+        (b, None),
+    ] {
+        assert_eq!(outside(r, b, 400, 60), p);
+    }
+}
+#[test]
+fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("record-hud-{:?}", unsafe {
+            windows::Win32::System::Com::CoCreateGuid().unwrap()
+        }));
+    std::fs::create_dir(&dir).unwrap();
+    struct Empty(std::path::PathBuf);
+    impl Drop for Empty {
+        fn drop(&mut self) {
+            std::fs::remove_dir(&self.0).unwrap();
+        }
+    }
+    let _dir = Empty(dir.clone());
+    let observed = Arc::new(AtomicU32::new(0));
+    let o = observed.clone();
+    let hud = Hud {
+        rect: rect(-100, -60, -50, 0),
+        work: rect(-2000, -1200, 0, 0),
+        launch: Box::new(move |_, fps, flags| {
+            o.store(fps, Ordering::Release);
+            let dir = dir.clone();
+            CaptureJob::spawn(move |cancel| {
+                let s = Session::start(&dir, [1, 1], fps, 1000, 4096, 0, cancel)
+                    .map_err(|e| e.to_string())?;
+                let s = s
+                    .tick(0, || Ok(vec![9, 18, 29, 255].into()))
+                    .map_err(|e| e.to_string())?;
+                while !flags.finish.load(Ordering::Acquire) && !cancel.load(Ordering::Acquire) {
+                    std::thread::park_timeout(Duration::from_millis(1));
+                }
+                s.finish(50).map_err(|e| e.to_string())
+            })
+        }),
+        flags: Default::default(),
+        fps: Cell::new(30),
+        closing: Cell::new(false),
+        job: Default::default(),
+        output: Default::default(),
+    };
+    unsafe {
+        let h = CreateDialogIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&hud as *const _ as isize),
+        )
+        .unwrap();
+        let _window = crate::desktop::Window(h);
+        assert!(!IsWindowVisible(h).as_bool());
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(h, &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+        let mut bounds = RECT::default();
+        GetWindowRect(h, &mut bounds).unwrap();
+        assert!(
+            bounds.bottom <= hud.rect.top
+                || bounds.top >= hud.rect.bottom
+                || bounds.right <= hud.rect.left
+                || bounds.left >= hud.rect.right
+        );
+        let press = |id| SendMessageW(h, WM_COMMAND, Some(WPARAM(id)), Some(LPARAM(0)));
+        press(11);
+        press(12);
+        assert_eq!(observed.load(Ordering::Acquire), 60);
+        press(12);
+        assert!(hud.flags.pause.load(Ordering::Acquire));
+        press(12);
+        assert!(!hud.flags.pause.load(Ordering::Acquire));
+        press(13);
+        assert!(hud.flags.finish.load(Ordering::Acquire));
+        use std::os::windows::io::AsRawHandle;
+        let handle = hud
+            .job
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .completion_handle()
+            .unwrap()
+            .as_raw_handle();
+        assert_eq!(
+            windows::Win32::System::Threading::WaitForSingleObject(HANDLE(handle), 5000),
+            WAIT_OBJECT_0
+        );
+        SendMessageW(h, WM_TIMER, Some(WPARAM(TIMER)), Some(LPARAM(0)));
+        let movie = hud.output.take().unwrap().unwrap().unwrap();
+        assert!(movie.encoded_len() > 44);
+        let grant = crate::install_file_leases::directories(&_dir.0, |_, _| Ok(())).unwrap();
+        let existing = _dir.0.join("Recording.webp");
+        std::fs::write(&existing, b"old").unwrap();
+        crate::desktop::export_image_autosave::archive_file::Staged::prepare_recording(
+            grant.last().unwrap(),
+            movie,
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .commit_recording()
+        .unwrap();
+        assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+        let output = std::fs::read_dir(&_dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p != &existing)
+            .unwrap();
+        assert_eq!(output.extension().unwrap(), "webp");
+        let mut dec =
+            image_webp::WebPDecoder::new(std::io::Cursor::new(std::fs::read(&output).unwrap()))
+                .unwrap();
+        let mut bytes = vec![0; dec.output_buffer_size().unwrap()];
+        assert_eq!(dec.read_frame(&mut bytes).unwrap(), 50);
+        assert_eq!(bytes[..3], [29, 18, 9]);
+        std::fs::remove_file(output).unwrap();
+        std::fs::remove_file(existing).unwrap();
+        drop(grant);
+        assert_eq!(std::fs::read_dir(&_dir.0).unwrap().count(), 0);
+    }
+}

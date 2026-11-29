@@ -97,6 +97,7 @@ impl Availability {
         match command {
             menu::OPEN => true,
             super::capture_input::COMMAND
+            | super::record_entry::COMMAND
             | super::capture_input::FULL_SCREEN
             | super::capture_input::NEW_PIN
             | super::capture_input::NEW_FULL_PIN

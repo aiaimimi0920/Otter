@@ -1,8 +1,32 @@
 //! Differential registration, stale delivery, and controlled Win32 contention without synthesizing user input.
 use super::*;
 
-fn chords() -> [Option<Chord>; 6] {
+fn chords() -> Chords {
     fixture_defaults().map(|v| v.map(|(_, c)| c))
+}
+#[test]
+fn record_binding_is_opt_in_uses_its_own_command_and_honors_capture_suppression() {
+    let mut p = Policy::default();
+    assert_eq!(p.chord("capture.record"), None);
+    let chord = Chord {
+        key: b'9',
+        modifiers: 2,
+    };
+    p.bindings.push(crate::shortcut_policy::Binding {
+        action: "capture.record".into(),
+        chord: Some(chord),
+    });
+    p.validate().unwrap();
+    assert_eq!(wanted(&p, true, true, false, false)[6], Some(chord));
+    assert_eq!(wanted(&p, true, true, true, false)[6], None);
+    let mut slots = fixture_defaults();
+    slots[6] = Some((995, chord));
+    let msg = LPARAM(((u32::from(chord.key) << 16) | u32::from(chord.modifiers)) as isize);
+    assert_eq!(
+        match_binding(slots, WPARAM(995), msg),
+        Some(crate::desktop::record_entry::COMMAND)
+    );
+    assert_eq!(match_binding(slots, WPARAM(996), msg), None);
 }
 
 #[test]
@@ -46,11 +70,11 @@ fn occupied_primary_aborts_edits_but_restore_registers_other_available_keys() {
     };
     assert!(transition(&mut actual, want, true, apply).is_err());
     assert_eq!(actual.map(|v| v.map(|(_, c)| c)), chords());
-    actual = [None; 6];
+    actual = [None; 7];
     transition(&mut actual, want, false, apply).unwrap();
     assert_eq!(
         actual.map(|v| v.is_some()),
-        [false, true, true, false, false, false]
+        [false, true, true, false, false, false, false]
     );
 }
 
@@ -69,7 +93,7 @@ fn rollback_checks_previously_held_auxiliaries_without_requiring_suspended_or_un
 #[test]
 fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
     let mut p = Policy::default();
-    for (i, key) in [(3, b'6'), (4, b'7'), (5, b'8')] {
+    for (i, key) in [(3, b'6'), (4, b'7'), (5, b'8'), (6, b'9')] {
         p.bindings.push(crate::shortcut_policy::Binding {
             action: GLOBAL[i].0.into(),
             chord: Some(Chord { key, modifiers: 2 }),
@@ -80,9 +104,9 @@ fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
         for scroll in [false, true] {
             assert_eq!(
                 wanted(&p, true, enabled, suppressed, scroll).map(|c| c.is_some()),
-                [false, false, scroll, false, true, true]
+                [false, false, scroll, false, true, true, false]
             );
-            assert_eq!(wanted(&p, false, enabled, suppressed, scroll), [None; 6]);
+            assert_eq!(wanted(&p, false, enabled, suppressed, scroll), [None; 7]);
         }
     }
 }

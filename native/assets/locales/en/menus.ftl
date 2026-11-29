@@ -1,4 +1,12 @@
 ## Menus, toolbars, and property panels.
+record-title = Record region
+record-start = Start
+record-stop = Stop
+record-pause = Pause
+record-resume = Resume
+record-folder = Save animated WebP in this folder
+record-status = { $seconds } s / 60 s · { $fps } fps · Silent
+record-no-space = There is no room outside the selected region for the protected controls.
 ## Native tool names include their existing keyboard shortcut.
 tool-pan = Move	V
 tool-select = Select annotations	S

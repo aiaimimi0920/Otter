@@ -9,6 +9,7 @@ const ENTRIES: &[(usize, &str)] = &[
     (capture_input::NEW_PIN, "tray-capture"),
     (capture_input::live::COMMAND, "tray-live-capture"),
     (capture_input::LONG_RECORDING, "tray-long-capture"),
+    (crate::desktop::record_entry::COMMAND, "record-title"),
     (context_menu::OPEN, "tray-open-image"),
 ];
 fn known(command: usize) -> bool {
@@ -31,7 +32,7 @@ fn available(state: &State, command: usize) -> bool {
         }
 }
 pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()> {
-    for &(command, label) in &ENTRIES[..3] {
+    for &(command, label) in &ENTRIES[..ENTRIES.len() - 1] {
         append_action(menu, state, command, label)?;
     }
     super::delay::append(menu, state)?;
@@ -109,6 +110,7 @@ pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
         capture_input::NEW_PIN if slots[0] => Some("capture.region"),
         capture_input::live::COMMAND if slots[1] => Some("capture.live"),
         capture_input::LONG_RECORDING if slots[2] => Some("capture.scroll"),
+        crate::desktop::record_entry::COMMAND if slots[6] => Some("capture.record"),
         crate::desktop::capture_countdown::THREE if slots[3] => Some("capture.delay"),
         crate::desktop::pin_click_through::RESTORE if slots[4] => Some("pin.restore-input"),
         _ => None,

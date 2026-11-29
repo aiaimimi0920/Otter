@@ -17,8 +17,8 @@ pub(super) struct Host {
     #[cfg(test)]
     fixture: Cell<bool>,
 }
-type Slots = [Option<(i32, Chord)>; 6];
-pub(super) type Chords = [Option<Chord>; 6];
+type Slots = [Option<(i32, Chord)>; 7];
+pub(super) type Chords = [Option<Chord>; 7];
 pub(super) fn held(state: &State) -> Chords {
     state.shortcut_host.actual.get().map(|b| b.map(|(_, c)| c))
 }
@@ -40,7 +40,7 @@ fn restored(before: Chords, after: Chords, desired: Chords) -> bool {
             && (before[i].is_none() || before[i] != desired[i] || before[i] == after[i])
     })
 }
-pub(super) fn registered(state: &State) -> [bool; 6] {
+pub(super) fn registered(state: &State) -> [bool; 7] {
     state.shortcut_host.actual.get().map(|b| b.is_some())
 }
 
@@ -74,6 +74,7 @@ fn command(i: usize) -> usize {
         super::capture_countdown::THREE,
         super::pin_click_through::RESTORE,
         super::global_capture::COMMAND,
+        super::record_entry::COMMAND,
     ][i]
 }
 pub(super) fn route(state: &State, wp: WPARAM, lp: LPARAM) -> Option<usize> {
@@ -162,9 +163,9 @@ fn wanted(
     enabled: bool,
     suppressed: bool,
     scrolling: bool,
-) -> [Option<Chord>; 6] {
+) -> Chords {
     std::array::from_fn(|i| {
-        (attached && (i >= 4 || (i == 2 && scrolling) || (enabled && !suppressed)))
+        (attached && (matches!(i, 4 | 5) || (i == 2 && scrolling) || (enabled && !suppressed)))
             .then(|| policy.chord(GLOBAL[i].0))
             .flatten()
     })
@@ -172,14 +173,14 @@ fn wanted(
 
 fn transition(
     actual: &mut Slots,
-    wanted: [Option<Chord>; 6],
+    wanted: Chords,
     strict_primary: bool,
     mut apply: impl FnMut(usize, Option<Chord>, &mut Slots) -> Result<()>,
 ) -> Result<()> {
     let before = actual.map(|v| v.map(|(_, c)| c));
     let result = (|| {
         // Release obsolete chords before additions so swapping two actions is legal.
-        for i in [1, 2, 3, 4, 5, 0] {
+        for i in (1..actual.len()).chain([0]) {
             if before[i].is_some() && before[i] != wanted[i] {
                 apply(i, None, actual)?;
             }

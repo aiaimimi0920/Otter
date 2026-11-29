@@ -12,7 +12,7 @@ use std::{
 use windows::Win32::Foundation::{POINT, RECT};
 pub(super) type Shared = Rc<RefCell<Owner>>;
 #[path = "export_archive_file.rs"]
-mod archive_file;
+pub(super) mod archive_file;
 #[path = "export_archive_directory.rs"]
 mod directory;
 #[cfg(test)]

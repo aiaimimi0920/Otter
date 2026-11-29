@@ -282,7 +282,7 @@ pub(super) struct Application {
     instance: HINSTANCE,
     error: Option<Error>,
     hotkey_enabled: std::rc::Rc<std::cell::Cell<bool>>,
-    shortcut_display: std::rc::Rc<std::cell::Cell<Option<(bool, [bool; 6])>>>,
+    shortcut_display: std::rc::Rc<std::cell::Cell<Option<(bool, [bool; 7])>>>,
     tray_recovery: std::rc::Rc<std::cell::Cell<bool>>,
     shortcut_policy: std::rc::Rc<std::cell::RefCell<crate::shortcut_policy::Policy>>,
     long_hotkey_enabled: std::rc::Rc<std::cell::Cell<bool>>,

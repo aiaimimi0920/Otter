@@ -119,6 +119,7 @@ fn label(state: &State) -> String {
                     false,
                     false,
                     false,
+                    false,
                 ]),
         )
         .filter_map(|(s, on)| if on { None } else { s.as_deref() })
@@ -235,6 +236,7 @@ unsafe fn dispatch_with(
             && match command {
                 super::capture_input::LONG_RECORDING => state.global_long_capture.get(),
                 super::capture_input::live::COMMAND => state.global_live_capture.get(),
+                super::record_entry::COMMAND => super::shortcut_registry::registered(state)[6],
                 _ => state.global_capture.get(),
             }
             && IsWindowEnabled(hwnd).as_bool()
