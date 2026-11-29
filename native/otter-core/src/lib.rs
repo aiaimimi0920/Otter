@@ -41,6 +41,7 @@ pub mod settings_profile;
 pub mod shape_constraint;
 pub mod shape_value;
 pub mod shortcut_policy;
+pub mod solid_redact;
 pub mod stroke_style;
 pub mod transform_gesture;
 pub mod unit_attachment_json;

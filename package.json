@@ -22,6 +22,7 @@
     "build": "cargo build --locked --release --workspace --manifest-path native/Cargo.toml",
     "check:effective-lines": "node scripts/effective-code-lines.mjs --mode ratchet --json artifacts/effective-code-lines.json",
     "check:effective-lines:strict": "node scripts/effective-code-lines.mjs --mode strict --json artifacts/effective-code-lines-strict.json",
+    "verify:lines": "npm run check:effective-lines:strict",
     "verify:version": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\assert-release-version.ps1",
     "version:internal": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\bump-internal-version.ps1",
     "test:dependency-security": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\tests\\Test-DependencySecurityContract.ps1",
