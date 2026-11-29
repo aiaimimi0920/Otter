@@ -13,6 +13,12 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   decorated WIC bitmap before preview and encoding. The profile stores the
   template only after a successful save, never its expanded source label.
 
+- Explicit pin copy prepares flattened formats off the UI thread. If another
+  window briefly holds the clipboard before transfer, the same request may
+  resume on its timer. It must still own the document and clipboard sequence.
+  Partial transfers are never replayed; only a post-close receipt binds the
+  in-process editable cache.
+
 - The hover ruler reads one horizontal and one vertical strip of the confirmed local pin presentation. It retains scalar distances only, never an original raster, and draws its HUD outside the magnifier's lower pass.
 - Review stamps reuse editable serial-badge geometry, text and paint. Their
   creation transactions add an annotation without advancing the number counter.

@@ -166,35 +166,50 @@ pub(super) unsafe fn copy_region(
 }
 /// Callers must finish writing files and keep them valid; this layer transfers only clipboard memory and does not own disk-file lifetime.
 /// Publication after EmptyClipboard may be partial; even on failure, prepared files cannot therefore be deleted immediately.
+pub(super) enum Attempt {
+    Busy(Error),
+    Finished(Option<u32>),
+}
 pub(super) unsafe fn copy_formats_checked(
     owner: HWND,
     payload: &super::clipboard_bitmap::Payload,
     files: &[std::path::PathBuf],
     expected_sequence: Option<u32>,
-) -> Result<Option<u32>> {
-    let prepared = prepare_formats(payload, files)?;
+    staging: &mut Option<PreparedFormats>,
+) -> Result<Attempt> {
+    if staging.is_none() {
+        *staging = Some(prepare_formats(payload, files)?);
+    }
     let format = RegisterClipboardFormatW(windows::core::w!("PNG"));
     if format == 0 {
         return Err(Error::from_win32());
     }
-    OpenClipboard(Some(owner))?;
+    if let Err(error) = OpenClipboard(Some(owner)) {
+        // Only retry an acquisition failure with evidence of a current holder.
+        // No mutation has happened; in particular never retry a partial transfer.
+        return if error.code() == E_ACCESSDENIED
+            && GetOpenClipboardWindow().is_ok_and(|h| !h.is_invalid())
+        {
+            Ok(Attempt::Busy(error))
+        } else {
+            Err(error)
+        };
+    }
     let clipboard = Clipboard;
+    let prepared = staging.take().unwrap();
     // Recheck after locking to cover external changes during cache publication and HGLOBAL preparation.
     publish_checked(
         expected_sequence,
         || GetClipboardSequenceNumber(),
         || {
             EmptyClipboard()?;
-            prepared.png.transfer(format)?;
-            prepared.dib.transfer(17)?; // CF_DIBV5
-            if let Some(files) = prepared.files {
-                files.transfer(15)?; // CF_HDROP
-            }
+            prepared.deliver(format, |id, m| m.transfer(id))?;
             // Windows synthesizes additional image formats and advances the sequence on close; do not return a pre-close receipt.
             clipboard.close()
         },
         || publication_receipt(owner),
     )
+    .map(Attempt::Finished)
 }
 
 unsafe fn publication_receipt(owner: HWND) -> Result<Option<u32>> {
@@ -221,10 +236,51 @@ fn publish_checked(
     receipt()
 }
 
-struct PreparedFormats {
+pub(super) struct PreparedFormats {
     png: Prepared,
     dib: Prepared,
     files: Option<Prepared>,
+}
+impl PreparedFormats {
+    fn deliver(self, png_id: u32, mut put: impl FnMut(u32, Prepared) -> Result<()>) -> Result<()> {
+        put(png_id, self.png)?;
+        put(17, self.dib)?;
+        if let Some(files) = self.files {
+            put(15, files)?;
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+pub(super) unsafe fn isolated_formats(
+    payload: &super::clipboard_bitmap::Payload,
+    paths: &[std::path::PathBuf],
+) -> Result<(Vec<u8>, Vec<u8>, Vec<std::path::PathBuf>)> {
+    let sizes = [
+        payload.png.len(),
+        payload.dibv5.len(),
+        super::paste_input::file::encode(paths)?.len(),
+    ];
+    let mut bytes = Vec::new();
+    // Local stand-in for the dynamically registered PNG ID. Lock only
+    // HGLOBALs allocated by this request, never the station clipboard.
+    prepare_formats(payload, paths)?.deliver(0xc001, |id, m| {
+        let i = bytes.len();
+        if [0xc001, 17, 15].get(i) != Some(&id) {
+            return Err(Error::from(E_INVALIDARG));
+        }
+        let handle = m.memory.as_ref().unwrap().0;
+        let p = GlobalLock(handle);
+        if p.is_null() {
+            return Err(Error::from_win32());
+        }
+        let _locked = Locked(handle);
+        bytes.push(std::slice::from_raw_parts(p.cast::<u8>(), sizes[i]).to_vec());
+        Ok(())
+    })?;
+    let [png, dib, files]: [Vec<u8>; 3] =
+        bytes.try_into().map_err(|_| Error::from(E_INVALIDARG))?;
+    Ok((png, dib, super::paste_input::file::parse(&files)?))
 }
 fn sequence_allows(expected: Option<u32>, current: impl FnOnce() -> u32) -> bool {
     expected.is_none_or(|expected| current() == expected)

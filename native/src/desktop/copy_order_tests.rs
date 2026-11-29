@@ -85,10 +85,10 @@ fn queued_copy_never_overwrites_a_newer_external_clipboard_sequence() {
     unsafe {
         let f = Fixture::new();
         let s = state();
-        start_guarded(f.hwnd, &s, Some(f.plan()), Some(41));
+        start_guarded_at(f.hwnd, &s, Some(f.plan()), Some(41), None);
         wait_ready(&s);
         s.canvas.borrow_mut().normal_opacity = 0.5;
-        start_guarded(f.hwnd, &s, Some(f.plan()), Some(41));
+        start_guarded_at(f.hwnd, &s, Some(f.plan()), Some(41), None);
         poll_guarded(f.hwnd, &s, || 42, |_, _, _, _| panic!("stale publication"));
         if s.copy_job.borrow().is_some() {
             wait_ready(&s);

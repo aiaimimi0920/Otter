@@ -8,7 +8,7 @@ pub(super) const MAX_BYTES: usize = 128 * 1024;
 #[path = "clipboard_file_encode.rs"]
 mod output;
 pub(in crate::desktop) use output::encode;
-pub(super) fn parse(bytes: &[u8]) -> Result<Vec<PathBuf>> {
+pub(in crate::desktop) fn parse(bytes: &[u8]) -> Result<Vec<PathBuf>> {
     let invalid = || {
         Error::new(
             E_INVALIDARG,

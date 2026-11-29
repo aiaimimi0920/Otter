@@ -15,8 +15,13 @@ use windows::{
 pub(super) const TIMER: usize = 0x4F5C;
 pub(super) const COMMAND: usize = 0x1040;
 pub(super) type Authority = std::rc::Rc<std::cell::RefCell<Arc<AtomicBool>>>;
+#[cfg(test)]
+#[path = "copy_contention_tests.rs"]
+mod contention_tests;
 #[path = "copy_file_plan.rs"]
 mod file_plan;
+#[path = "copy_publication.rs"]
+mod publication;
 type Output = Result<Option<Ready>, String>;
 struct Ready {
     payload: super::clipboard_bitmap::Payload,
@@ -24,6 +29,8 @@ struct Ready {
     editable: Option<Arc<super::clipboard_editable::Content>>,
 }
 pub(super) struct Job {
+    ready_to_join: Arc<AtomicBool>,
+    pending: Option<publication::Pending>,
     permit: Option<crate::edit_worker_budget::Permit<'static>>,
     worker: Option<JoinHandle<Output>>,
     cancel: Arc<AtomicBool>,
@@ -55,6 +62,8 @@ pub(super) fn install_gated(
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
     *state.copy_job.borrow_mut() = Some(Job {
+        ready_to_join: Default::default(),
+        pending: None,
         permit: Some(crate::edit_worker_budget::Permit::acquire_output().unwrap()),
         worker: Some(std::thread::spawn(move || {
             let _ = release.recv_timeout(std::time::Duration::from_secs(5));
@@ -116,6 +125,8 @@ fn prepare_with_plan(
         .flatten();
     let cancel = Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
+    let ready_to_join = Arc::new(AtomicBool::new(false));
+    let prepared = ready_to_join.clone();
     let worker = std::thread::Builder::new()
         .name("otter-copy".into())
         .spawn(move || {
@@ -154,8 +165,9 @@ fn prepare_with_plan(
                     }
                 }
             })();
-            // Best-effort wake: the owner may poll before this thread returns. The timer
-            // remains armed until the worker can be joined and the document stamp checked.
+            // Nothing that can wait for the UI may follow this release. The
+            // posted wake is actionable even before JoinHandle::is_finished.
+            prepared.store(true, Ordering::Release);
             if !signal.load(Ordering::Acquire) {
                 if let Some(raw) = wake_hwnd {
                     let _ = unsafe {
@@ -172,6 +184,8 @@ fn prepare_with_plan(
         })
         .map_err(|error| error.to_string())?;
     Ok(Some(Job {
+        ready_to_join,
+        pending: None,
         permit: Some(permit),
         worker: Some(worker),
         cancel,
@@ -189,6 +203,10 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
     if state.modals.blocked()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
     {
+        return;
+    }
+    #[cfg(test)]
+    if contention_tests::start_private(hwnd, state) {
         return;
     }
     let sequence = windows::Win32::System::DataExchange::GetClipboardSequenceNumber();
@@ -291,12 +309,22 @@ pub(super) fn cancel(state: &State) {
     }
 }
 pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
-    poll_guarded(
+    #[cfg(test)]
+    if contention_tests::poll_private(hwnd, state) {
+        return;
+    }
+    publication::poll(
         hwnd,
         state,
         || windows::Win32::System::DataExchange::GetClipboardSequenceNumber(),
-        |owner, payload, paths, sequence| {
-            super::clipboard::copy_formats_checked(owner, payload, paths, sequence)
+        |owner, p, sequence| {
+            super::clipboard::copy_formats_checked(
+                owner,
+                &p.ready.payload,
+                &p.paths,
+                sequence,
+                &mut p.staging,
+            )
         },
     );
 }
@@ -337,96 +365,10 @@ unsafe fn poll_guarded(
         Option<u32>,
     ) -> windows::core::Result<Option<u32>>,
 ) {
-    if !state.copy_job.borrow().as_ref().is_some_and(|job| {
-        job.worker
-            .as_ref()
-            .is_some_and(|worker| worker.is_finished())
-    }) {
-        return;
-    }
-    let mut job = state.copy_job.borrow_mut().take().unwrap();
-    let _ = KillTimer(Some(hwnd), TIMER);
-    let result = job
-        .worker
-        .take()
-        .unwrap()
-        .join()
-        .unwrap_or_else(|_| Err("Copy worker failed".into()));
-    // The worker has been collected. A successor or an archive may need this last slot.
-    drop(job.permit.take());
-    if let Some(next) = job.next.take() {
-        drop(result);
-        // Continue only content still belonging to this keystroke; never overwrite later edits, other copies, or cancellation.
-        if IsWindow(Some(hwnd)).as_bool()
-            && !state.modals.blocked()
-            && !next.cancel.load(Ordering::Acquire)
-            && !next
-                .sequence
-                .is_some_and(|expected| current_sequence() != expected)
-            && state.inline_text.borrow().is_none()
-            && next.stamp.matches(
-                &state.canvas.borrow(),
-                state.resolved_display.borrow().as_ref(),
-            )
-        {
-            start_guarded_at(hwnd, state, next.plan, next.sequence, next.origin);
-        }
-        return;
-    }
-    if !IsWindow(Some(hwnd)).as_bool()
-        || state.inline_text.borrow().is_some()
-        || job
-            .sequence
-            .is_some_and(|expected| current_sequence() != expected)
-        || !eligible(
-            &state.canvas.borrow(),
-            state.resolved_display.borrow().as_ref(),
-            &job,
-        )
-    {
-        return;
-    }
-    match result {
-        Ok(Some(mut ready)) => {
-            if let Some(content) = ready.editable.as_mut().and_then(Arc::get_mut) {
-                content.origin = job.origin.clone();
-            }
-            let paths = match ready
-                .cache
-                .map(|cache| cache.commit(&job.cancel))
-                .transpose()
-            {
-                Ok(path) => path.into_iter().collect::<Vec<_>>(),
-                Err(error) => {
-                    report(hwnd, &error.to_string());
-                    return;
-                }
-            };
-            // After publication begins, failure may follow partial format transfer; retain backing files and never delete them here.
-            match publish(hwnd, &ready.payload, &paths, job.sequence) {
-                Ok(Some(sequence)) => {
-                    super::export_image_autosave::copied(
-                        state,
-                        job.stamp.clone(),
-                        ready.payload.png.clone(),
-                    );
-                    state.editable_clipboard.borrow_mut().published_at(
-                        sequence,
-                        if job.preserve_edits {
-                            ready.editable
-                        } else {
-                            None
-                        },
-                        job.origin.take(),
-                    )
-                }
-                Ok(None) => {} // Final-lock sequence mismatch: nothing was published.
-                Err(error) => report(hwnd, &error.to_string()),
-            }
-        }
-        Ok(None) => {}
-        Err(error) => report(hwnd, &error),
-    }
+    publication::poll(hwnd, state, current_sequence, |owner, p, expected| {
+        publish(owner, &p.ready.payload, &p.paths, expected)
+            .map(super::clipboard::Attempt::Finished)
+    });
 }
 unsafe fn report(hwnd: HWND, message: &str) {
     MessageBoxW(
