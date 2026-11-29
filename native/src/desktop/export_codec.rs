@@ -46,14 +46,16 @@ fn check(stop: &AtomicBool) -> Result<()> {
     }
 }
 impl Source {
+    #[cfg(test)]
     pub fn encode(&self, fmt: Format, stop: &AtomicBool) -> Result<Pixels> {
-        self.encode_wrapped(fmt, None, stop)
+        self.encode_wrapped(fmt, None, stop, |_, _| Ok(()))
     }
     pub(in crate::desktop) fn encode_wrapped(
         &self,
         fmt: Format,
         wrapper: Option<&source_resolution::beautify::Settings>,
         stop: &AtomicBool,
+        thumbnail: impl FnOnce(&IWICImagingFactory, &IWICBitmap) -> Result<()>,
     ) -> Result<Pixels> {
         check(stop)?;
         let _apt = Apartment::new()?;
@@ -86,6 +88,7 @@ impl Source {
         } else {
             composed
         };
+        thumbnail(&wic, &composed.bitmap)?;
         let (mut w, mut h) = (0, 0);
         unsafe {
             composed.bitmap.GetSize(&mut w, &mut h)?;

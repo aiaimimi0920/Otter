@@ -29,12 +29,19 @@ impl Drop for Slot {
     }
 }
 
+type Image = crate::desktop::image::Image;
+type Candidate = (Pixels, Option<Image>);
 pub(super) struct Preview {
     source: Arc<Source>,
     pub desired: Format,
     wrapper: Option<crate::desktop::export::source_resolution::beautify::Settings>,
-    job: Option<(Format, Arc<AtomicBool>, JoinHandle<Result<Pixels, String>>)>,
+    job: Option<(
+        Format,
+        Arc<AtomicBool>,
+        JoinHandle<Result<Candidate, String>>,
+    )>,
     pub result: Option<Result<Pixels, String>>,
+    pub thumbnail: Option<Image>,
 }
 impl Preview {
     pub fn new(source: Source) -> Self {
@@ -44,6 +51,7 @@ impl Preview {
             wrapper: None,
             job: None,
             result: None,
+            thumbnail: None,
         }
     }
     pub fn request(&mut self, next: Format) {
@@ -63,6 +71,7 @@ impl Preview {
     }
     fn invalidate(&mut self) {
         self.result = None;
+        self.thumbnail = None;
         if let Some((_, stop, _)) = &self.job {
             stop.store(true, Ordering::Release);
         }
@@ -80,7 +89,10 @@ impl Preview {
                 .join()
                 .unwrap_or_else(|_| Err("Image encoder stopped".into()));
             if self.desired == fmt && !stop.load(Ordering::Acquire) {
-                self.result = Some(value);
+                self.result = Some(value.map(|(bytes, image)| {
+                    self.thumbnail = image;
+                    bytes
+                }));
             }
         }
         if self.job.is_none() && self.result.is_none() {
@@ -102,8 +114,28 @@ impl Preview {
                 .spawn(move || {
                     let _slot = slot;
                     let _permit = permit;
+                    let mut image = None;
                     source
-                        .encode_wrapped(fmt, wrapper.as_ref(), &flag)
+                        .encode_wrapped(fmt, wrapper.as_ref(), &flag, |wic, bitmap| {
+                            if wrapper.is_some() {
+                                let scaled = crate::desktop::drag_preview::prepare(wic, bitmap)?;
+                                image = Some(
+                                    crate::desktop::thumbnail_display::prepare(Image {
+                                        width: scaled.width,
+                                        height: scaled.height,
+                                        pixels: scaled.pixels,
+                                    })
+                                    .map_err(|e| {
+                                        windows::core::Error::new(
+                                            windows::Win32::Foundation::E_FAIL,
+                                            format!("Export preview: {e:?}"),
+                                        )
+                                    })?,
+                                );
+                            }
+                            Ok(())
+                        })
+                        .map(|bytes| (bytes, image))
                         .map_err(|e| e.to_string())
                 }) {
                 Ok(job) => self.job = Some((fmt, stop, job)),

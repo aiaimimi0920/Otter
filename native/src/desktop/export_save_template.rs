@@ -15,6 +15,7 @@ use windows::{
 };
 
 pub(super) const QUALITY_ID: i32 = 105;
+pub(super) const PREVIEW_ID: i32 = 310;
 pub(super) const BROWSE_ID: i32 = 106;
 pub(super) const DIR_EDIT_ID: i32 = 107;
 pub(super) const FILE_EDIT_ID: i32 = 108;
@@ -245,7 +246,7 @@ pub(super) fn template() -> Vec<u32> {
             | DS_SETFONT as u32,
     );
     dword(&mut v, 0);
-    v.extend([23, 0, 0, 324, 248, 0, 0]);
+    v.extend([24, 0, 0, 324, 314, 0, 0]);
     text(&mut v, tr("export-title"));
     v.push(9);
     text(&mut v, "Microsoft YaHei UI");
@@ -301,12 +302,13 @@ pub(super) fn template() -> Vec<u32> {
         (307, 0x80, WS_TABSTOP.0, 90, 200, 82, 18, ""),
         (308, 0x80, WS_TABSTOP.0, 176, 200, 66, 18, ""),
         (309, 0x80, WS_TABSTOP.0, 246, 200, 66, 18, ""),
+        (PREVIEW_ID as u16, 0x82, 0x000D, 12, 222, 300, 64, ""),
         (
             IDOK.0 as u16,
             0x80,
             owner_btn,
             176,
-            224,
+            290,
             66,
             18,
             tr("export-confirm-button"),
@@ -316,7 +318,7 @@ pub(super) fn template() -> Vec<u32> {
             0x80,
             owner_btn,
             246,
-            224,
+            290,
             66,
             18,
             tr("common-cancel"),

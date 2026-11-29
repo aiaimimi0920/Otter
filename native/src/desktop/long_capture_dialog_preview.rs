@@ -2,7 +2,7 @@
 use crate::desktop::image::Image;
 use windows::Win32::{Graphics::Gdi::*, UI::Controls::DRAWITEMSTRUCT};
 /// Process transparency only upon new previews; preserve capture coverage data, and opaque images share original storage directly.
-pub(super) fn prepare(image: Image) -> Result<Image, crate::long_capture::Error> {
+pub(in crate::desktop) fn prepare(image: Image) -> Result<Image, crate::long_capture::Error> {
     prepare_with(image, crate::pixels::reserve)
 }
 fn prepare_with(
@@ -50,7 +50,7 @@ fn prepare_with(
         pixels: crate::pixels::Pixels::from_reserved(pixels, lease),
     })
 }
-pub(super) unsafe fn paint(item: &DRAWITEMSTRUCT, image: Option<&Image>) {
+pub(in crate::desktop) unsafe fn paint(item: &DRAWITEMSTRUCT, image: Option<&Image>) {
     paint_on(item, image, GetSysColorBrush(COLOR_WINDOW));
 }
 pub(super) unsafe fn paint_on(item: &DRAWITEMSTRUCT, image: Option<&Image>, background: HBRUSH) {

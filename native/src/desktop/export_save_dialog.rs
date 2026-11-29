@@ -155,7 +155,15 @@ unsafe fn label(hwnd: HWND, id: i32, s: &str) -> Result<()> {
 }
 
 unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<()> {
+    let previous_image = p.preview.thumbnail.is_some();
     let active = p.preview.poll();
+    if previous_image != p.preview.thumbnail.is_some() {
+        let _ = InvalidateRect(
+            Some(GetDlgItem(Some(hwnd), layout::PREVIEW_ID)?),
+            None,
+            false,
+        );
+    }
     let fmt = p.preview.desired;
     let slider_enabled = matches!(fmt, Format::Jpeg(_) | Format::WebpLossy(_));
     if p.shown_slider_enabled != Some(slider_enabled) {
@@ -299,6 +307,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     if msg == WM_DRAWITEM {
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
         let id = item.CtlID as i32;
+        if id == layout::PREVIEW_ID {
+            crate::desktop::thumbnail_display::paint(item, panel.preview.thumbnail.as_ref());
+            return 1;
+        }
         let active = id == IDOK.0 || id == active_format_id(panel.preview.desired);
         dialog_controls::draw_button(item, active);
         return 1;
@@ -346,6 +358,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 panel.beautify.request(&mut panel.preview)?;
                 panel.beautify.render(hwnd)?;
                 panel.custom_status = None;
+                let _ = InvalidateRect(
+                    Some(GetDlgItem(Some(hwnd), layout::PREVIEW_ID)?),
+                    None,
+                    false,
+                );
                 panel.settled_size_text = None;
                 panel.pending_since = Some(std::time::Instant::now());
             }

@@ -42,6 +42,8 @@ fn beautify_controls_recompute_exact_saved_bytes_without_changing_source() {
     ] {
         preview.request(fmt);
         let encoded = finish(&mut preview);
+        let image = preview.thumbnail.as_ref().unwrap();
+        assert_eq!((image.width, image.height), (96, 54));
         assert_ne!(original, encoded);
         if fmt == Format::Png {
             let size = |index| u32::from_be_bytes(encoded[index..index + 4].try_into().unwrap());
@@ -60,6 +62,7 @@ fn beautify_controls_recompute_exact_saved_bytes_without_changing_source() {
     controls.request(&mut preview).unwrap();
     preview.request(Format::Png);
     assert_eq!(finish(&mut preview), original);
+    assert!(preview.thumbnail.is_none());
     std::fs::remove_dir(dir).unwrap();
 }
 
@@ -75,7 +78,7 @@ fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_r
     let job = std::thread::spawn(move || {
         let _slot = slot;
         wait.recv_timeout(Duration::from_secs(15)).unwrap();
-        Ok(vec![99].into())
+        Ok((vec![99].into(), None))
     });
     a.job = Some((first, flag.clone(), job));
     a.request(Format::WebpLossy(99));
@@ -99,7 +102,7 @@ fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_r
         std::thread::spawn(move || {
             let _slot = old;
             wait.recv_timeout(Duration::from_secs(15)).unwrap();
-            Ok(vec![17].into())
+            Ok((vec![17].into(), None))
         }),
     ));
     drop(a);

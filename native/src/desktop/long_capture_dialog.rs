@@ -24,7 +24,7 @@ mod movement;
 #[path = "long_capture_outline.rs"]
 mod outline;
 #[path = "long_capture_dialog_preview.rs"]
-mod preview;
+pub(in crate::desktop) mod preview;
 #[path = "long_capture_dialog_controls.rs"]
 mod ui;
 use ui::{clear_preview, controls, frame_status, procedure, request_auto, status, waiting};

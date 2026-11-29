@@ -23,6 +23,7 @@ pub(super) mod finish_route;
 pub(super) mod live;
 #[path = "long_capture_dialog.rs"]
 mod long_capture_dialog;
+pub(super) use long_capture_dialog::preview as thumbnail_display;
 #[path = "capture_route.rs"]
 mod route;
 use dynamic::Delivery;
