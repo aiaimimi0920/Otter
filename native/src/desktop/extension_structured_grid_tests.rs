@@ -1,5 +1,7 @@
 //! Isolated native preview, selection and clipboard seam.
 use super::*;
+#[path = "extension_structured_header_tests.rs"]
+mod headers;
 #[test]
 fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {

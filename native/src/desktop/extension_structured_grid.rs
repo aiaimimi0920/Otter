@@ -14,6 +14,11 @@ pub(super) struct Sheet {
     invalid: bool,
 }
 impl Sheet {
+    pub fn select_column(&mut self, rows: usize, col: usize) {
+        self.range = Some([0, col, rows, col + 1]);
+        self.invalid = false;
+        self.anchor = None;
+    }
     pub fn ready(self) -> bool {
         !self.invalid && self.anchor.is_none()
     }

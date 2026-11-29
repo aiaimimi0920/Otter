@@ -9,7 +9,7 @@ pub(super) fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     word(&mut v, 0);
-    v.extend([14, 0, 0, 350, 215, 0, 0]);
+    v.extend([14 + grid::PAGE as u16, 0, 0, 350, 215, 0, 0]);
     string(&mut v, text("ocr-structured-title"));
     v.push(9);
     string(&mut v, "Segoe UI");
@@ -26,7 +26,10 @@ pub(super) fn template() -> Vec<u32> {
     const SS_NOPREFIX: u32 = 0x80; // WinUser.h: render '&' literally.
     item(31, 0x82, SS_NOPREFIX, 7, 6, 335, 12, "");
     item(32, 0x82, SS_NOPREFIX, 7, 22, 335, 110, "");
-    item(33, 0x82, 0x100, 7, 22, 335, 110, "");
+    for slot in 0..grid::PAGE {
+        item(40 + slot as u16, 0x80, WS_TABSTOP.0, 7, 22, 55, 16, "");
+    }
+    item(33, 0x82, 0x100, 7, 39, 335, 93, "");
     item(34, 0x82, SS_NOPREFIX, 7, 133, 335, 23, "");
     for (id, x, w, key) in [
         (21, 6, 78, "ocr-grid-rows"),
@@ -98,6 +101,46 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
         )),
     )?;
     let table = matches!(b, Block::Table(_));
+    let offset = d.sheet.get().offset[1];
+    let visible = match b {
+        Block::Table(g) => (g.size().1 - offset).min(grid::PAGE),
+        _ => 0,
+    };
+    for slot in 0..grid::PAGE {
+        let id = 40 + slot as i32;
+        let button = GetDlgItem(Some(h), id)?;
+        // Do not carry a pressed button across page changes.
+        SendMessageW(button, WM_CANCELMODE, None, None);
+        if slot < visible {
+            let edge = |i| 7 + (335 * i / visible) as i32;
+            let mut r = RECT {
+                left: edge(slot),
+                top: 22,
+                right: edge(slot + 1),
+                bottom: 38,
+            };
+            MapDialogRect(h, &mut r)?;
+            SetWindowPos(
+                button,
+                None,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            )?;
+            SetDlgItemTextW(
+                h,
+                id,
+                &HSTRING::from(crate::ui_text::format(
+                    "ocr-grid-column",
+                    &[("column", ((offset + slot + 1) as i64).into())],
+                )),
+            )?;
+        } else {
+            let _ = ShowWindow(button, SW_HIDE);
+        }
+    }
     for (id, visible) in [
         (32, !table),
         (33, table),

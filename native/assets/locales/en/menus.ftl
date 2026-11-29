@@ -16,6 +16,7 @@ ocr-grid-cols = Next columns
 ocr-grid-all = Whole table
 ocr-grid-incomplete = Select again
 ocr-grid-status = Rows × columns: { $page }. Export: { $selection }.
+ocr-grid-column = Column { $column }
 ocr-formula-copy = Copy LaTeX
 ai-path-copy = Copy flattened PNG path for AI
 ai-path-failed = The local PNG path was not copied. Check the pin, finish pending edits and try again.

@@ -16,6 +16,7 @@ ocr-grid-cols = 下一组列
 ocr-grid-all = 整张表
 ocr-grid-incomplete = 请重新选择
 ocr-grid-status = 行 × 列：{ $page }。导出范围：{ $selection }。
+ocr-grid-column = 第 { $column } 列
 ocr-formula-copy = 复制 LaTeX
 ai-path-copy = 复制扁平 PNG 路径供 AI 使用
 ai-path-failed = 未复制本地 PNG 路径。请检查钉图，完成待提交的编辑后重试。

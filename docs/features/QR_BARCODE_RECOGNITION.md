@@ -59,7 +59,10 @@ Each attachment describes **one** result. Its payload must carry `sourceRevision
 
 The protected preview cycles through at most 32 results. Tables show logical
 pages of up to six rows by six columns. Drag within a page to select a rectangle;
-the status shows one-based row and column ranges. Changing page selects that
+the status shows one-based row and column ranges. Click a numbered column header,
+or tab to it and press Space, to select that entire logical column across all rows.
+These controls are column indices, not recognized headings. Selecting does not copy
+or export. Changing page selects that
 page; **Whole table** resets the selection. An interrupted drag cannot export.
 File buttons publish the selected range to a separately chosen local directory.
 No filename is derived from the payload and existing files are not overwritten.

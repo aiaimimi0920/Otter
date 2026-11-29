@@ -77,6 +77,26 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     EndDialog(h, 0)?;
                 }
             }
+            WM_COMMAND
+                if (40..40 + grid::PAGE).contains(&wp.0)
+                    && lp.0 == GetDlgItem(Some(h), wp.0 as i32)?.0 as isize =>
+            {
+                if let Block::Table(g) = &d.blocks[d.index.get()] {
+                    let mut s = d.sheet.get();
+                    let col = s.offset[1] + wp.0 - 40;
+                    let (rows, cols) = g.size();
+                    if col < cols {
+                        s.select_column(rows, col);
+                        d.sheet.set(s);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(GetDlgItem(Some(h), 33)?),
+                            None,
+                            false,
+                        );
+                        layout::status(h, d)?;
+                    }
+                }
+            }
             WM_COMMAND if (10..14).contains(&wp.0) => {
                 if d.sheet.get().ready()
                     && (wp.0 == 10 || matches!(d.blocks[d.index.get()], Block::Table(_)))
