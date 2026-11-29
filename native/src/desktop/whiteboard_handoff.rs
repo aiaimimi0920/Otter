@@ -1,6 +1,8 @@
 //! Stack-owned transfer between two modal lifetimes. Holds committed vectors
 //! only; neither an HWND, desktop pixels, nor a capture provider is retained.
 use super::*;
+#[path = "whiteboard_pin_delivery.rs"]
+pub(super) mod delivery;
 use crate::editor::{Editor, Tool};
 use std::{
     cell::OnceCell,
@@ -138,11 +140,12 @@ impl Pending {
 pub(super) fn transfer(
     board: &Board,
     target: Target,
+    route: delivery::Route,
     current: impl Fn() -> Option<Target>,
     now: impl Fn() -> u64,
     retire: impl FnOnce() -> bool,
     select: impl FnOnce(&dyn Fn() -> Option<Target>) -> Option<Receipt>,
-) -> Option<(RECT, Editor)> {
+) -> Option<delivery::Confirmed> {
     if current() != Some(target) {
         return None;
     }
@@ -158,8 +161,16 @@ pub(super) fn transfer(
     if receipt.issued < p.start {
         return None;
     }
-    let r = receipt.consume(p.valid(target, finished), finished)?;
-    Some((r, p.vectors.into_inner()?))
+    if !receipt.fresh(p.valid(target, finished), finished) {
+        return None;
+    }
+    Some(delivery::Confirmed::new(
+        receipt,
+        route,
+        p.vectors.into_inner()?,
+        finished,
+        p.until,
+    ))
 }
 #[cfg(test)]
 #[path = "whiteboard_handoff_tests.rs"]

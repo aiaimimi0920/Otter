@@ -2,51 +2,12 @@
 //! hotkey. The only frame supplier in this module constructs a synthetic tile.
 use super::*;
 use crate::{
-    desktop::{display_composition, document_window::DocumentWindow, image::Image},
-    editor::Editor,
+    desktop::{document_window::DocumentWindow, image::Image},
     viewport::Point,
 };
-use std::sync::atomic::AtomicBool;
-
-struct Sheet {
-    screen: RECT,
-    dpi: u32,
-    vectors: Editor,
-}
-impl Sheet {
-    fn flatten(
-        mut self,
-        confirmed: Option<RECT>,
-        current: (RECT, u32),
-        tile: impl FnOnce(RECT) -> Image,
-    ) -> Option<Image> {
-        let r = confirmed?;
-        if current != (self.screen, self.dpi)
-            || r.left < self.screen.left
-            || r.top < self.screen.top
-            || r.right > self.screen.right
-            || r.bottom > self.screen.bottom
-        {
-            return None;
-        }
-        let w = u32::try_from(r.right.checked_sub(r.left)?).ok()?;
-        let h = u32::try_from(r.bottom.checked_sub(r.top)?).ok()?;
-        let bytes = crate::viewport::checked_image_bytes(w, h)?;
-        // WM_* client points and the screen RECT are physical pixels. DPI
-        // changes invalidate the handoff; applying another scale shifts ink.
-        let offset = Point {
-            x: self.screen.left.checked_sub(r.left)? as f32,
-            y: self.screen.top.checked_sub(r.top)? as f32,
-        };
-        for i in 0..self.vectors.elements().len() {
-            self.vectors.translate(i, offset).ok()?;
-        }
-        let frame = tile(r);
-        if (frame.width, frame.height, frame.pixels.len()) != (w, h, bytes) {
-            return None;
-        }
-        display_composition::compose(&frame, &self.vectors, &AtomicBool::new(false)).ok()
-    }
+use handoff::delivery::{FrameKey, NewPin};
+fn route(pin: &NewPin) -> handoff::delivery::Route {
+    pin.route(7u64.try_into().unwrap(), 9u64.try_into().unwrap())
 }
 fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
     RECT {
@@ -66,11 +27,8 @@ fn tile(w: u32, h: u32) -> Image {
 #[test]
 fn cancelled_stale_or_outside_sheet_never_requests_a_tile() {
     let bounds = rect(-144, 32, 128, 96);
-    let sheet = || Sheet {
-        screen: bounds,
-        dpi: 120,
-        vectors: Editor::default(),
-    };
+    let b = Board::new(bounds);
+    let target = b.handoff_target(11, 120).unwrap();
     let valid = rect(-120, 44, 30, 24);
     for (selection, current) in [
         (None, (bounds, 120)),
@@ -80,13 +38,18 @@ fn cancelled_stale_or_outside_sheet_never_requests_a_tile() {
         (Some(rect(-30, 44, 30, 24)), (bounds, 120)),
         (Some(rect(-120, 44, 0, 8)), (bounds, 120)),
     ] {
-        assert!(sheet()
-            .flatten(selection, current, |_| panic!("unauthorized tile request"))
+        assert!(selection
+            .and_then(|r| handoff::Receipt::issue(target, r, 100, 200))
+            .and_then(|r| r.consume(
+                Some(handoff::Target {
+                    bounds: current.0,
+                    dpi: current.1,
+                    ..target
+                }),
+                101
+            ))
             .is_none());
     }
-    assert!(sheet()
-        .flatten(Some(valid), (bounds, 120), |_| tile(128, 96))
-        .is_none());
 }
 #[test]
 fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi() {
@@ -107,9 +70,12 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
             ink.input(WM_LBUTTONDOWN, p(8, 16)).unwrap();
             drop(ink);
             let target = board.handoff_target(17, dpi).unwrap();
+            let mut destination = NewPin::reserve();
+            let permit = route(&destination);
             assert!(handoff::transfer(
                 &board,
                 target,
+                permit.clone(),
                 || Some(target),
                 || 100,
                 || panic!("draft retired"),
@@ -122,9 +88,10 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
                 .input(WM_LBUTTONUP, p(40, 36))
                 .unwrap();
             let selection = rect(bounds.left + px(24), bounds.top + px(8), px(40), px(40));
-            let (confirmed, vectors) = handoff::transfer(
+            let confirmed = handoff::transfer(
                 &board,
                 target,
+                permit.clone(),
                 || Some(target),
                 || 100,
                 || {
@@ -135,17 +102,25 @@ fn released_sheet_vectors_clip_into_independent_synthetic_pin_at_fractional_dpi(
                 |valid| geometry::tests::confirmed_tile(target, selection, valid, 0),
             )
             .unwrap();
-            let sheet = Sheet {
-                screen: bounds,
-                dpi,
-                vectors,
-            };
-            let frame = sheet
-                .flatten(Some(confirmed), (bounds, dpi), |r| {
-                    assert_eq!(r, selection);
-                    tile(px(40) as u32, px(40) as u32)
-                })
+            confirmed
+                .deliver(
+                    &mut destination,
+                    || Some((permit.clone(), target, selection, 101)),
+                    |requested| {
+                        assert_eq!(requested, selection);
+                        Some((
+                            FrameKey {
+                                target,
+                                region: selection,
+                                source: 7u64.try_into().unwrap(),
+                                generation: 9u64.try_into().unwrap(),
+                            },
+                            tile(px(40) as u32, px(40) as u32),
+                        ))
+                    },
+                )
                 .unwrap();
+            let frame = destination.into_image().unwrap();
             assert_eq!((frame.width, frame.height), (px(40) as u32, px(40) as u32));
             let pin = DocumentWindow::create(
                 crate::desktop::workspace_window_fixture::register(),
@@ -188,6 +163,7 @@ fn cancelled_private_second_modal_cannot_reuse_the_retired_sheet() {
         let result = handoff::transfer(
             &b,
             target,
+            route(&NewPin::reserve()),
             || Some(target),
             || 100,
             || {
@@ -201,6 +177,7 @@ fn cancelled_private_second_modal_cannot_reuse_the_retired_sheet() {
         assert!(handoff::transfer(
             &b,
             target,
+            route(&NewPin::reserve()),
             || Some(target),
             || 101,
             || panic!("second teardown"),

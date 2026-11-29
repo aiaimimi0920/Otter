@@ -16,6 +16,11 @@ fn board() -> Board {
     drop(ink);
     b
 }
+fn route() -> delivery::Route {
+    delivery::NewPin::reserve().route(1u64.try_into().unwrap(), 1u64.try_into().unwrap())
+}
+#[path = "whiteboard_pin_delivery_tests.rs"]
+mod publication;
 #[test]
 fn invalid_observation_drops_bounded_vectors_and_cannot_revive_or_refreeze() {
     for case in 0..7 {
@@ -51,6 +56,7 @@ fn generations_teardown_and_receipt_deadlines_separate_modal_owners() {
     assert!(transfer(
         &b,
         next,
+        route(),
         || Some(next),
         || 101,
         || panic!("wrong board"),
@@ -61,6 +67,7 @@ fn generations_teardown_and_receipt_deadlines_separate_modal_owners() {
     assert!(transfer(
         &b,
         t,
+        route(),
         || Some(t),
         || 101,
         || true,
@@ -76,6 +83,7 @@ fn generations_teardown_and_receipt_deadlines_separate_modal_owners() {
         let result = transfer(
             &b,
             t,
+            route(),
             || current.get(),
             || now.get(),
             || {
