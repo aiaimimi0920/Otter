@@ -9,6 +9,11 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- Ordinary region capture gets element bounds from a separate ordinary-token,
+  Job-limited UI Automation worker. The selector never waits for COM or child
+  termination. It retains the cached window hit on denial or a missed 40 ms
+  request deadline; the geometry pipe carries no text or image data.
+
 - Both region selectors share the same physical-pixel gesture model. Modifier
   changes update the preview; only the selector owns capture and submission.
 

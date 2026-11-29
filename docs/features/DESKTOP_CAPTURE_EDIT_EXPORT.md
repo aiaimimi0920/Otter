@@ -3,6 +3,11 @@
 These controls are in the internal development tree; this is not a public release or
 a hardware acceptance record.
 
+* **Element snapping in ordinary region capture:** Hover before dragging. Roll the wheel
+  to expand or shrink the highlighted region by one ancestor and click to accept it.
+  The selector starts with the cached window rectangle. Its optional worker reads
+  bounds, not control names or values; a missing or late response leaves that rectangle unchanged.
+
 * **Lock one pin:** In browse mode press `L` or toggle the lock in its context
   menu. The workspace remembers this lock. Dragging, resizing, wheel zoom,
   edit entry and Escape dismissal are blocked; it does not enable pass-through.

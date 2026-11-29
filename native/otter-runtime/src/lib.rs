@@ -5,7 +5,11 @@ pub use otter_media::*;
 pub mod art_surface_views;
 pub mod blur_job;
 #[cfg(windows)]
+pub mod capture_hover_session;
+#[cfg(windows)]
 pub mod capture_target;
+#[cfg(windows)]
+pub mod capture_uia_probe;
 #[cfg(windows)]
 pub mod capture_wgc;
 pub mod edit_history;

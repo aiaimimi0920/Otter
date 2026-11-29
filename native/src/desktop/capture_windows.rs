@@ -8,6 +8,16 @@ const LIMIT: usize = 2048;
 pub(super) fn snapshot() -> Result<Vec<RECT>> {
     collect(|_, rect| rect)
 }
+pub(super) type Candidate = (RECT, usize, u32);
+pub(super) fn candidates() -> Result<Vec<Candidate>> {
+    collect(|h, r| {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, Some(&mut pid));
+        }
+        (r, h.0 as usize, pid)
+    })
+}
 /// Live uses the same admission rules, then binds source identity from HWND.
 pub(super) fn handles() -> Result<Vec<HWND>> {
     collect(|hwnd, _| hwnd)

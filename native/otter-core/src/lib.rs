@@ -40,6 +40,7 @@ pub mod raster_flip_resize;
 pub mod raster_projection;
 pub mod raster_source;
 pub mod raster_source_frame;
+pub mod rect_hierarchy;
 pub mod rotation;
 pub mod session_json_fields;
 pub mod settings_profile;

@@ -8,6 +8,7 @@ the capability catalog, and installed capabilities.
 | Feature | Controls |
 | --- | --- |
 | Region, Live and scrolling capture | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Region element snapping | Before dragging in ordinary region capture, hover over a control. Wheel up to its parent, down to its child, then click the highlighted rectangle. |
 | Lock one pin | Press `L` in browse mode, or toggle the lock in the pin menu. Unlike mouse pass-through, this keeps the context menu and copy available. |
 | Find saved items | Type in the history window or choose **Search favorites…** in the pin menu. Search uses saved metadata, not image pixels. |
 | Beautify | From the `Ctrl+E` edit strip or `Ctrl+S` export dialog; the last successfully exported style is remembered. |

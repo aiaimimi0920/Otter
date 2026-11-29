@@ -117,11 +117,8 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
         DwmFlush()?;
         if route.quick_region {
             let last = state.capture_history.borrow().last_region.clone();
-            let Some((screen, intent)) = super::capture_region::select_with_intent(
-                super::capture_windows::snapshot()?,
-                last,
-                super::capture_region::docked(),
-            )?
+            let Some((screen, intent)) =
+                super::capture_region::select_with_intent(last, super::capture_region::docked())?
             else {
                 return Ok(None);
             };

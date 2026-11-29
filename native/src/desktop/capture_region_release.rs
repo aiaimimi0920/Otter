@@ -3,12 +3,15 @@ use super::*;
 use otter_core::capture_commit_intent::Intent;
 #[path = "capture_action_bar.rs"]
 pub(in crate::desktop) mod bar;
+#[path = "capture_element_hover.rs"]
+mod element;
 #[path = "capture_region_release_paint.rs"]
 mod paint;
 
 const NON_RUDE: windows::core::PCWSTR = w!("NonRudeHWND");
 
 struct Selection {
+    element: std::cell::RefCell<element::Hover>,
     intent: Cell<Intent>,
     dock: bool,
     last: Option<crate::capture_last_region::Last>,
@@ -53,6 +56,7 @@ impl Drop for Class {
 
 pub(in crate::desktop) fn select(
     windows: Vec<RECT>,
+    targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
     dock: bool,
 ) -> Result<Option<(RECT, Intent)>> {
@@ -68,7 +72,7 @@ pub(in crate::desktop) fn select(
             bottom: bottom.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop height overflow"))?,
         }
     };
-    select_intent(screen, windows, last, true, dock, |_| {})
+    select_with_targets(screen, windows, targets, last, true, dock, |_| {})
 }
 #[cfg(test)]
 fn select_with(
@@ -89,9 +93,21 @@ fn select_region(
 ) -> Result<Option<RECT>> {
     select_intent(screen, windows, last, visible, false, ready).map(|s| s.map(|(r, _)| r))
 }
+#[cfg(test)]
 fn select_intent(
     screen: RECT,
     windows: Vec<RECT>,
+    last: Option<crate::capture_last_region::Last>,
+    visible: bool,
+    dock: bool,
+    ready: impl FnOnce(HWND),
+) -> Result<Option<(RECT, Intent)>> {
+    select_with_targets(screen, windows, vec![], last, visible, dock, ready)
+}
+fn select_with_targets(
+    screen: RECT,
+    windows: Vec<RECT>,
+    targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
     visible: bool,
     dock: bool,
@@ -112,6 +128,7 @@ fn select_intent(
     };
     let _paint = super::super::buffered_paint::Session::new()?;
     let state = Selection {
+        element: std::cell::RefCell::new(element::Hover::new(targets)),
         intent: Cell::new(Intent::Pin),
         dock,
         last,
@@ -195,6 +212,9 @@ fn select_intent(
                     .get()
                     .and_then(|p| super::super::capture_windows::pick(&state.windows, p)),
             );
+            if let Some(p) = state.pointer.get() {
+                element::moved(input.0, &state, p);
+            }
         }
         ready(input.0);
         let mut message = MSG::default();
@@ -286,6 +306,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         x: lp.0 as i16 as i32,
         y: (lp.0 >> 16) as i16 as i32,
     };
+    if element::dispatch(hwnd, state, message, wp) {
+        return LRESULT(0);
+    }
     if state.hud.dispatch(
         hwnd,
         message,
@@ -326,9 +349,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             model.begin(point, tolerance);
             state.model.set(model);
             state.press.set(Some(point));
-            state
-                .hover
-                .set(super::super::capture_windows::pick(&state.windows, point));
+            if state.element.borrow().point() != Some(point) {
+                state
+                    .hover
+                    .set(super::super::capture_windows::pick(&state.windows, point));
+            }
+            element::stop(hwnd, state);
             SetCapture(hwnd);
             state.redraw();
         }
@@ -340,6 +366,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             state
                 .hover
                 .set(super::super::capture_windows::pick(&state.windows, point));
+            if GetCapture() != hwnd && !state.adjusting.get() {
+                element::moved(hwnd, state, point);
+            }
             if GetCapture() == hwnd {
                 let mut model = state.model.get();
                 model.mouse(point, wp);

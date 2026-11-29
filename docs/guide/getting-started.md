@@ -12,6 +12,11 @@ last successfully exported beautify style; Cancel leaves it unchanged.
 Release to pin, Ctrl-release to copy, Alt-release to pin and edit, or
 Ctrl+Shift-release to export. The tray can switch to adjustment before capture.
 
+In ordinary region capture, pause over a control before dragging. If its bounds
+are available, scroll up to select a larger container or down to return to the
+control. Click to capture the highlight. Slow or unavailable providers leave
+the window highlight in place; manual dragging works as before.
+
 Press `L` on a pin in browse mode to lock its size and position. To unlock it,
 press `L` again or use its context menu. In history, type a dimension or date
 to narrow the list. **Search favorites…** can also match saved notes or cached OCR.

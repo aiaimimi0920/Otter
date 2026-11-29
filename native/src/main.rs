@@ -48,6 +48,19 @@ fn main() -> windows::core::Result<()> {
             windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())
         });
     }
+    if args
+        .iter()
+        .any(|a| a == otter_native::capture_uia_probe::FLAG)
+    {
+        if args.len() != 1 {
+            return Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_INVALIDARG,
+            ));
+        }
+        return otter_native::capture_uia_probe::run_inherited().map_err(|e| {
+            windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())
+        });
+    }
     if otter_native::live_source_uia::process::parse(&args).map_err(|e| {
         windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, e.to_string())
     })? {
