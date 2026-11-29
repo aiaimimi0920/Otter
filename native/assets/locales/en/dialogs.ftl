@@ -320,3 +320,6 @@ parameter-text-hint = Maximum { $limit } UTF-16 units.
 port-visibility-title = Port visibility
 port-input-label = Input · { $name }
 port-output-label = Output · { $name }
+pin-stitch-horizontal = Stitch selected pins horizontally
+pin-stitch-vertical = Stitch selected pins vertically
+pin-stitch-grid = Stitch selected pins into a grid

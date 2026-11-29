@@ -15,6 +15,8 @@ pub(super) mod menu;
 pub(super) mod palette;
 #[path = "application_pin_shake.rs"]
 mod shake;
+#[path = "application_pin_stitch.rs"]
+pub(in crate::desktop) mod stitch;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "application_pin_arrange_tests.rs"]
 mod tests;

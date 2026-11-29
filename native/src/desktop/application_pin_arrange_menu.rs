@@ -113,6 +113,7 @@ impl Snapshot {
         }
     }
     pub(in crate::desktop::application) unsafe fn append(&self, root: HMENU) -> Result<()> {
+        super::stitch::append(root, self.selected.len())?;
         if self.shake_hidden {
             AppendMenuW(
                 root,
@@ -152,6 +153,15 @@ impl Snapshot {
         id: &UnitId,
         cmd: usize,
     ) -> Result<bool> {
+        if super::stitch::handles(cmd) {
+            if !self.instance.matches(&app.workspace)
+                || Self::capture(app, id).selected != self.selected
+            {
+                return Err(stale());
+            }
+            super::stitch::start(app, id, &self.selected, cmd)?;
+            return Ok(true);
+        }
         if cmd != UNDO
             && cmd != SHAKE_TOGGLE
             && cmd != OPEN_PALETTE

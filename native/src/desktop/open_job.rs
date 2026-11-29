@@ -24,6 +24,7 @@ mod decode;
 use decode::load_input;
 pub(super) const MAX_BATCH: usize = 32;
 pub(super) enum Input {
+    Stitch(super::application::StitchJob),
     TextCard(Vec<u16>),
     Ordinary(
         crate::capture_job::Captured,

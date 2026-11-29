@@ -3,6 +3,11 @@
 These controls are in the internal development tree; this is not a public release or
 a hardware acceptance record.
 
+* **Stitch selected pins:** Ctrl-select 2–16 static pins and right-click one
+  of them. Choose horizontal, vertical or grid. Each pin's committed display
+  is rendered separately, including redactions. The new pin contains only
+  flattened pixels, centered at original size on white, with no gap.
+
 * **Element snapping in ordinary region capture:** Hover before dragging. Roll the wheel
   to expand or shrink the highlighted region by one ancestor and click to accept it.
   The selector starts with the cached window rectangle. Its optional worker reads

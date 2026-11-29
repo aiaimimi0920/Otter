@@ -317,3 +317,6 @@ parameter-text-hint = 最多 { $limit } 个 UTF-16 单元
 port-visibility-title = 端口显示
 port-input-label = 输入 · { $name }
 port-output-label = 输出 · { $name }
+pin-stitch-horizontal = 横向拼接选中钉图
+pin-stitch-vertical = 纵向拼接选中钉图
+pin-stitch-grid = 将选中钉图拼成网格

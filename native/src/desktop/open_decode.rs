@@ -13,6 +13,7 @@ pub(super) fn load_input(
     use crate::desktop::image::Image;
     let prepare = |image| PreparedDocument::from_image_with_cancel(image, pinned, stopped);
     let prepared = match input {
+        Input::Stitch(job) => job.render(cancel).and_then(prepare),
         Input::TextCard(units) => crate::desktop::text_pin_builder::prepare(units, stopped),
         Input::Ordinary(captured, origin, region, meta) => {
             PreparedDocument::from_capture_with_cancel(

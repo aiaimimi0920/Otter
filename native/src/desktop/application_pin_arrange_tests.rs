@@ -29,6 +29,59 @@ unsafe fn pins() -> Application {
     app
 }
 #[test]
+fn two_selected_pins_menu_stitches_only_flat_pixels_into_a_new_pin() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let mut app = pins();
+        *app.documents[1].state.canvas.borrow_mut() =
+            crate::desktop::edit_properties::redaction_output_tests::fixture(true);
+        app.sync_workspace_chrome(true);
+        for i in [1, 2] {
+            app.chrome.select_for_test(app.documents[i].window.0)
+        }
+        let id = app.documents[1].state.unit_id.clone();
+        let original = app.documents[1]
+            .state
+            .canvas
+            .borrow()
+            .editor
+            .document_stamp();
+        let snap = menu::Snapshot::capture(&app, &id);
+        assert_eq!(snap.selected_count(), 2);
+        let m = crate::desktop::context_menu::Menu(CreatePopupMenu().unwrap());
+        snap.append(m.0).unwrap();
+        assert_ne!(
+            GetMenuState(m.0, stitch::BASE as u32, MF_BYCOMMAND),
+            u32::MAX
+        );
+        assert!(snap.execute(&mut app, &id, stitch::BASE).unwrap());
+        let anchor = &app.documents[1];
+        crate::desktop::open_job::finish(anchor.window.0, &anchor.state, true);
+        let pins = anchor.state.new_pin.take().unwrap();
+        assert_eq!(pins.len(), 1);
+        assert!(pins[0].editable.is_none() && pins[0].capture_source.is_none());
+        app.add_prepared(pins, false).unwrap();
+        assert_eq!(app.documents.len(), 5);
+        let src = app.documents[1].state.canvas.borrow();
+        assert!(original.matches(&src.editor));
+        assert_eq!(src.editor.elements().len(), 1);
+        let result = app.documents[4].state.canvas.borrow();
+        let image = result.image.as_ref().unwrap();
+        assert!(result.pinned && result.editor.elements().is_empty());
+        assert_eq!((image.width, image.height), (124, 64));
+        let pixel = |x, y| {
+            let i: usize = (y * 124 + x) * 4;
+            &image.pixels[i..i + 4]
+        };
+        assert_eq!(pixel(16usize, 16usize), &[64, 64, 64, 255]);
+        assert_eq!(pixel(2, 2), &[31, 77, 95, 255]);
+        assert_eq!(pixel(88, 30), &[255; 4]);
+        drop(result);
+        drop(src);
+        app.shutdown();
+    });
+}
+#[test]
 fn private_hwnds_arrange_refuses_locked_member_and_undo_skips_independent_move() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();

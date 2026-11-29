@@ -17,6 +17,9 @@ are available, scroll up to select a larger container or down to return to the
 control. Click to capture the highlight. Slow or unavailable providers leave
 the window highlight in place; manual dragging works as before.
 
+Ctrl-select two or more static pins, right-click one and choose a stitch
+direction to make a new image without changing the originals.
+
 Press `L` on a pin in browse mode to lock its size and position. To unlock it,
 press `L` again or use its context menu. In history, type a dimension or date
 to narrow the list. **Search favorites…** can also match saved notes or cached OCR.

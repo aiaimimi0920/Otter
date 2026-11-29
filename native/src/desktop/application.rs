@@ -26,6 +26,7 @@ mod frozen_menu;
 mod loom_connection;
 #[path = "application_pin_arrange.rs"]
 mod pin_arrange;
+pub(in crate::desktop) use pin_arrange::stitch::Job as StitchJob;
 #[path = "application_projection_inbox.rs"]
 mod projection;
 #[path = "application_projection_edit.rs"]
