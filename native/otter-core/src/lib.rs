@@ -20,6 +20,7 @@ pub mod emergency_exit;
 pub mod erase;
 pub mod erase_layers;
 pub mod extension_when;
+pub mod image_diff;
 pub mod image_projection;
 pub mod image_smart_split;
 pub mod image_stitch;
