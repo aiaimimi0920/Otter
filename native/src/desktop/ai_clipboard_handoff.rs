@@ -9,6 +9,7 @@ use std::{
         Arc,
     },
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 use windows::{
     core::{Error, Result},
@@ -19,6 +20,9 @@ use windows::{
 
 pub(super) const COMMAND: usize = 0x231e;
 pub(super) const TIMER: usize = 0x4f9d;
+// A delayed worker/UI wake must not publish on the strength of an old click.
+// This deadline is for the pending offer, not retention of a delivered PNG.
+const OFFER_TTL: Duration = Duration::from_secs(30);
 type Prepared = (crate::clipboard_cache::Prepared, Vec<File>);
 #[derive(Default)]
 pub(super) struct Owner {
@@ -31,6 +35,7 @@ pub(super) struct Job {
     cancel: Arc<AtomicBool>,
     stamp: display_snapshot::Stamp,
     sequence: u32,
+    expires: Instant,
     worker: Option<JoinHandle<std::io::Result<Prepared>>>,
 }
 impl Job {
@@ -81,6 +86,7 @@ unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<(
     if !s.lifetime.owns(h) || !eligible(s) || s.ai_path.borrow().job.is_some() || sequence == 0 {
         return Err(failure());
     }
+    let expires = Instant::now() + OFFER_TTL;
     let c = s.canvas.borrow();
     let (image, editor) = display_snapshot::capture(&c, None).ok_or_else(failure)?;
     let style = super::export::style::Snapshot::capture(&c);
@@ -134,6 +140,7 @@ unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<(
         cancel,
         stamp,
         sequence,
+        expires,
     });
     Ok(())
 }
@@ -149,6 +156,14 @@ pub(super) unsafe fn poll(h: HWND, s: &State) {
     }
 }
 unsafe fn finish(h: HWND, s: &State, sequence: impl Fn() -> u32) -> Result<()> {
+    finish_with_clock(h, s, sequence, Instant::now)
+}
+unsafe fn finish_with_clock(
+    h: HWND,
+    s: &State,
+    sequence: impl Fn() -> u32,
+    now: impl Fn() -> Instant,
+) -> Result<()> {
     if !s
         .ai_path
         .borrow()
@@ -164,9 +179,10 @@ unsafe fn finish(h: HWND, s: &State, sequence: impl Fn() -> u32) -> Result<()> {
     let current = || {
         s.lifetime.owns(h)
             && eligible(s)
-            && !job.cancel.load(Ordering::Acquire)
             && sequence() == job.sequence
             && job.stamp.matches(&s.canvas.borrow(), None)
+            && now() < job.expires
+            && !job.cancel.load(Ordering::Acquire)
     };
     if !current() {
         return Err(Error::new(E_ABORT, text("ai-path-failed")));

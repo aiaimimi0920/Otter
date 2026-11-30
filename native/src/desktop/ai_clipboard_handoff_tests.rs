@@ -1,18 +1,18 @@
 //! Actual pin menu, encoder and cache. Only the clipboard boundary and its sequence are synthetic.
 use super::*;
 use crate::desktop::{self, workspace_window_fixture as windows_fixture};
-use std::{
-    fs,
-    time::{Duration, Instant},
-};
+use std::fs;
 
 struct Root(PathBuf);
+fn parent() -> PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".tmp")
+}
 impl Root {
     fn new() -> Self {
-        let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap();
-        let parent = project.join(".tmp");
+        let parent = parent();
         let _dirs = crate::install_file_leases::shared_directories(&parent).unwrap();
         let root = parent.join(format!(
             "f15-{:?}",
@@ -33,12 +33,7 @@ impl Root {
 }
 impl Drop for Root {
     fn drop(&mut self) {
-        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join(".tmp")
-            .canonicalize()
-            .unwrap();
+        let parent = parent().canonicalize().unwrap();
         assert_eq!(
             self.0.canonicalize().unwrap().parent(),
             Some(parent.as_path())
@@ -62,35 +57,79 @@ fn wait(s: &State) {
         std::thread::yield_now();
     }
 }
+unsafe fn document(state: State) -> desktop::document_window::DocumentWindow {
+    desktop::document_window::DocumentWindow::create(windows_fixture::register(), state, false)
+        .unwrap()
+}
+unsafe fn redacted_pin() -> desktop::document_window::DocumentWindow {
+    let doc = document(State::new(None, false).unwrap());
+    *doc.state.canvas.borrow_mut() =
+        desktop::edit_properties::redaction_output_tests::fixture(true);
+    doc
+}
+#[test]
+fn cancellation_or_expiry_at_final_offer_refuses_path_and_releases_new_lease() {
+    windows_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let root = Root::new();
+        let doc = redacted_pin();
+        let (h, s) = (doc.window.0, &*doc.state);
+        for cancel in [false, true] {
+            start_at(h, s, root.0.clone(), 17).unwrap();
+            wait(s);
+            let expires = s.ai_path.borrow().job.as_ref().unwrap().expires;
+            let before = expires - Duration::from_nanos(1);
+            let checks = std::cell::Cell::new(0);
+            let writes = desktop::clipboard::capture_extension_copy(|| {
+                let error = finish_with_clock(
+                    h,
+                    s,
+                    || 17,
+                    || {
+                        let check = checks.get();
+                        checks.set(check + 1);
+                        if check == 0 {
+                            return before;
+                        }
+                        if cancel {
+                            s.copy_authority.borrow().store(true, Ordering::Release);
+                            before
+                        } else {
+                            expires
+                        }
+                    },
+                )
+                .unwrap_err();
+                assert_eq!(error.code(), E_ABORT);
+            });
+            assert_eq!(checks.get(), 2);
+            assert!(writes.is_empty() && s.ai_path.borrow().lease.is_none());
+        }
+        // Already committed cache receipts persist; refusal does not pin either file.
+        assert_eq!(root.pngs().len(), 2);
+        for path in root.pngs() {
+            assert!(fs::OpenOptions::new().write(true).open(path).is_ok());
+        }
+    });
+}
 #[test]
 fn mosaic_and_blur_are_baked_before_the_path_is_offered() {
     use crate::{editor::Tool, viewport::Point};
     windows_fixture::with_private_input_desktop(|| unsafe {
         let _apt = desktop::Apartment::new().unwrap();
         let root = Root::new();
-        let pixels = (0..64 * 48)
-            .flat_map(|n| {
-                if n % 2 == 0 {
-                    [255u8; 4]
-                } else {
-                    [0, 0, 0, 255]
-                }
-            })
-            .collect::<Vec<_>>();
-        let doc = desktop::document_window::DocumentWindow::create(
-            windows_fixture::register(),
+        let pixels = [[255u8; 4], [0, 0, 0, 255]].concat().repeat(64 * 48 / 2);
+        let doc = document(
             State::new(
                 Some(desktop::image::Image {
                     width: 64,
                     height: 48,
-                    pixels: pixels.clone().into(),
+                    pixels: pixels.into(),
                 }),
                 true,
             )
             .unwrap(),
-            false,
-        )
-        .unwrap();
+        );
         for tool in [Tool::Mosaic, Tool::Blur] {
             {
                 let mut c = doc.state.canvas.borrow_mut();
@@ -135,14 +174,8 @@ fn private_pin_offers_only_a_leased_flat_png_path_and_revokes_stale_publication(
     windows_fixture::with_private_input_desktop(|| unsafe {
         let _apt = desktop::Apartment::new().unwrap();
         let root = Root::new();
-        let doc = desktop::document_window::DocumentWindow::create(
-            windows_fixture::register(),
-            State::new(None, false).unwrap(),
-            false,
-        )
-        .unwrap();
+        let doc = redacted_pin();
         let (h, s) = (doc.window.0, &*doc.state);
-        *s.canvas.borrow_mut() = desktop::edit_properties::redaction_output_tests::fixture(true);
         let menu = desktop::context_menu::build(s).unwrap();
         assert_ne!(GetMenuState(menu.0, COMMAND as u32, MF_BYCOMMAND), u32::MAX);
         drop(menu);
