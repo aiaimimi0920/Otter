@@ -49,8 +49,16 @@ impl Staged {
         staged.recording = Some(choice.format);
         Ok(staged)
     }
-    pub(in crate::desktop) fn commit_recording(mut self) -> io::Result<()> {
-        self.link_recording()
+    pub(in crate::desktop) fn commit_recording(self) -> io::Result<()> {
+        self.commit_recording_with(|stage, name| stage.publish_name(name, true))
+    }
+    // The native link is the only publication boundary. A collision retries;
+    // any other failure must reach the caller with the temporary name retired.
+    fn commit_recording_with(
+        mut self,
+        mut link: impl FnMut(&Self, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.link_recording_with(|name| link(&self, name))
             .map_err(|err| match err.raw_os_error() {
                 Some(1 | 50) => io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -61,7 +69,7 @@ impl Staged {
         self.published = true;
         Ok(())
     }
-    fn link_recording(&self) -> io::Result<()> {
+    fn link_recording_with(&self, link: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
         crate::file_naming::allocate::allocate_with(
             Path::new(""),
             "Recording",
@@ -71,7 +79,7 @@ impl Staged {
                     .extension(),
             ),
             &AtomicBool::new(false),
-            |name| self.publish_name(name, true),
+            link,
         )?;
         Ok(())
     }

@@ -64,13 +64,77 @@ fn child(path: &Path, role: &str) {
     let stage = prepared(dirs.last().unwrap());
     match role {
         "before" => (),
-        "after" => stage.link_recording().unwrap(),
+        "after" => stage
+            .link_recording_with(|name| stage.publish_name(name, true))
+            .unwrap(),
         _ => panic!("unknown test role"),
     }
     println!("OTTER_LINK_READY");
     io::stdout().flush().unwrap();
     let _ = io::stdin().read(&mut [0u8; 1]);
     panic!("parent did not terminate child at barrier");
+}
+
+#[test]
+fn failed_final_link_after_collision_retires_encoded_stage_and_preserves_old_files() {
+    use crate::desktop::record_entry::codec::Choice;
+    use otter_runtime::record_session::Session;
+    let id = format!("record-publish-{:?}", unsafe { CoCreateGuid().unwrap() });
+    let dir = checked_dir(&id);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let _root = crate::install_file_leases::shared_directories(root).unwrap();
+    fs::create_dir(&dir).unwrap();
+    assert_eq!(
+        dir.canonicalize().unwrap().parent(),
+        Some(root.canonicalize().unwrap().as_path())
+    );
+    let pins = leases(&dir);
+    let directory = pins.last().unwrap();
+    let foreign = dir.join(FOREIGN);
+    fs::write(&foreign, b"foreign marker").unwrap();
+    let stop = AtomicBool::new(false);
+    for format in [Format::Gif, Format::Webp, Format::Mp4] {
+        let suffix = format.extension();
+        let first = format!("Recording.{suffix}");
+        let old = dir.join(&first);
+        fs::write(&old, b"old recording").unwrap();
+        let movie = Session::start(&dir, [64, 64], 30, 400, 65536, 0, &stop)
+            .unwrap()
+            .tick(0, || Ok([10, 11, 12, 255].repeat(4096).into()))
+            .unwrap()
+            .tick(100, || Ok([20, 21, 22, 255].repeat(4096).into()))
+            .unwrap()
+            .finish(200)
+            .unwrap();
+        let stage =
+            Staged::prepare_recording(directory, movie, Choice::full(format), &stop).unwrap();
+        assert!(stage.file.metadata().unwrap().len() > 0);
+        let mut calls = 0;
+        let err = stage
+            .commit_recording_with(|s, name| {
+                calls += 1;
+                if calls == 1 {
+                    assert_eq!(name, Path::new(&first));
+                    // The first no-overwrite collision is a real native link attempt.
+                    return s.publish_name(name, true);
+                }
+                assert_eq!(name, Path::new(&format!("Recording_2.{suffix}")));
+                Err(io::Error::from_raw_os_error(112)) // injected ERROR_DISK_FULL, not a disk fill
+            })
+            .unwrap_err();
+        assert_eq!((calls, err.raw_os_error()), (2, Some(112)), "{format:?}");
+        assert_eq!(fs::read(&old).unwrap(), b"old recording");
+        assert_eq!(fs::read(&foreign).unwrap(), b"foreign marker");
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            2,
+            "{format:?}: leaked output or stage"
+        );
+        fs::remove_file(old).unwrap();
+    }
+    fs::remove_file(foreign).unwrap();
+    drop(pins);
+    fs::remove_dir(dir).unwrap();
 }
 fn command(id: &str, role: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
