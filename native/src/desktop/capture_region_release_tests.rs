@@ -64,6 +64,46 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
 }
 
 #[test]
+fn docked_arrows_move_the_committed_bounds_without_a_loupe_or_system_pointer() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let result = select_intent(screen(), vec![], None, false, true, |hwnd| {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, at(130, 75));
+            let s = state(hwnd);
+            assert!(s.hud.get().is_none() && s.adjusting.get());
+            let step = if GetKeyState(VK_SHIFT.0 as i32) < 0 {
+                10
+            } else {
+                1
+            };
+            for key in [VK_RIGHT, VK_RIGHT, VK_LEFT, VK_DOWN] {
+                SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(key.0 as usize)), None);
+            }
+            let r = s.model.get().rect.unwrap();
+            assert_eq!(
+                (r.left, r.top, r.right, r.bottom),
+                (30 + step, 25 + step, 130 + step, 75 + step)
+            );
+            // The second dock button is Pin. Click it on this private HWND only.
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONDOWN,
+                None,
+                at(115, (r.bottom + 12) as isize),
+            );
+            if !s.done.get() {
+                cancel(hwnd);
+            }
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.1, Intent::Pin);
+        assert_eq!(result.0.left + 300 - 30, result.0.top + 100 - 25);
+        assert_eq!(result.0.right - result.0.left, 100);
+    });
+}
+
+#[test]
 fn shift_drag_on_release_selector_previews_without_committing() {
     let rect = select_with(screen(), vec![], false, |hwnd| unsafe {
         SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(70, 80));

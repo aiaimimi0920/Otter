@@ -318,10 +318,10 @@ unsafe fn region_keys(state: &Selection, wp: WPARAM) -> bool {
     if model.is_dragging() {
         return false;
     }
-    let Some(hud) = state.hud.get() else {
-        return false;
-    };
     if wp.0 == b'R' as usize && !state.adjusting.get() {
+        let Some(hud) = state.hud.get() else {
+            return false;
+        };
         if let Some([l, t, r, b]) = state
             .last
             .as_ref()
@@ -355,6 +355,9 @@ unsafe fn region_keys(state: &Selection, wp: WPARAM) -> bool {
         0x27 => model.nudge(step, 0),
         0x28 => model.nudge(0, step),
         0x0d => {
+            let Some(hud) = state.hud.get() else {
+                return false;
+            };
             if model
                 .rect
                 .and_then(|r| super::super::capture_crop::screen_rectangle(state.origin, r).ok())
@@ -373,7 +376,14 @@ unsafe fn region_keys(state: &Selection, wp: WPARAM) -> bool {
         _ => return false,
     }
     state.model.set(model);
-    state.redraw_change(before, model.rect);
+    if before != model.rect {
+        if state.dock {
+            // The action bar follows the selection outside the outline's dirty bounds.
+            state.redraw();
+        } else {
+            state.redraw_change(before, model.rect);
+        }
+    }
     true
 }
 
