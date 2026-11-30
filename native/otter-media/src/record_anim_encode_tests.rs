@@ -35,6 +35,36 @@ unsafe fn decode(bytes: &[u8]) -> Vec<([u32; 2], Vec<u8>)> {
 }
 #[cfg(windows)]
 #[test]
+fn wic_decodes_full_grayscale_ramp_without_tint_and_preserves_delta_holes() {
+    let stop = AtomicBool::new(false);
+    let ramp: Vec<_> = (0..=255u8).flat_map(|v| [v, v, v, 255]).collect();
+    let mut updated = ramp.clone();
+    updated[..4].copy_from_slice(&[255; 4]);
+    updated[8..12].copy_from_slice(&[0, 0, 0, 255]);
+    let bytes = Gif::start(Vec::new(), [256, 1], 8192, &stop)
+        .unwrap()
+        .frame(ramp.into(), 4)
+        .unwrap()
+        .frame(updated.into(), 5)
+        .unwrap()
+        .finish()
+        .unwrap();
+    let frames = unsafe { decode(&bytes) };
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].0, [256, 1]);
+    for (v, p) in (0..=255u8).zip(frames[0].1.chunks_exact(4)) {
+        assert_eq!(p, [p[0], p[0], p[0], 255], "tint at {v}");
+        assert!(p[0].abs_diff(v) <= 1, "lost gradation at {v}: {p:?}");
+    }
+    assert_eq!(&frames[0].1[..4], &[0, 0, 0, 255]);
+    assert_eq!(&frames[0].1[1020..], &[255; 4]);
+    assert_eq!(
+        frames[1],
+        ([3, 1], vec![255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 255])
+    );
+}
+#[cfg(windows)]
+#[test]
 fn wic_decodes_dictionary_resets_local_palette_dirty_pixels_and_idle_time() {
     let stop = AtomicBool::new(false);
     let mut seed = 89u32;

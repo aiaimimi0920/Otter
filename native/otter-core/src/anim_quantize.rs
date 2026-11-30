@@ -84,9 +84,11 @@ pub fn index(
     let mut exact = HashMap::new();
     let mut palette = vec![[0, 0, 0]];
     let mut cube = false;
+    let mut grayscale = true;
     let (mut low, mut high) = ([255u8; 3], [0u8; 3]);
     let rect = changes(size, previous, current, &stop, |p| {
         let rgb = [p[2], p[1], p[0]];
+        grayscale &= rgb[0] == rgb[1] && rgb[1] == rgb[2];
         for k in 0..3 {
             low[k] = low[k].min(rgb[k]);
             high[k] = high[k].max(rgb[k]);
@@ -111,7 +113,19 @@ pub fn index(
         min[0] + usize::from(rect.width),
         min[1] + usize::from(rect.height),
     ];
-    if cube {
+    if cube && grayscale {
+        // All 256 gray values occur in the delta, but index 0 is transparent.
+        // Merge just the two middle shades; retain opaque black and white.
+        palette.truncate(1);
+        exact.clear();
+        for v in 0..=255u8 {
+            if v != 128 {
+                palette.push([v; 3]);
+            }
+            exact.insert([v; 3], (palette.len() - 1) as u8);
+        }
+        cube = false;
+    } else if cube {
         palette.truncate(1);
         // Fit the dither cube to the changed pixels, not the entire RGB gamut.
         let color = |k: usize, i: u16, steps: u16| {
