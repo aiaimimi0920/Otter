@@ -99,6 +99,30 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
     if super::super::clipboard_input::translate(owner, message) {
         return true;
     }
+    // Only the strip itself and its direct BUTTONs proxy the pin's L. Property
+    // editors and unrelated/previously focused controls keep their own input.
+    if message.message == WM_KEYDOWN
+        && message.wParam.0 == b'L' as usize
+        && neuro_mini_ui::is_toolbar(panel)
+        && GetFocus() == message.hwnd
+    {
+        let target = message.hwnd;
+        let mut class = [0; 16];
+        if target == panel
+            || (GetParent(target).ok() == Some(panel)
+                && GetClassNameW(target, &mut class) == 6
+                && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button"))
+        {
+            return super::super::group_lock::pin::dispatch(
+                owner,
+                state,
+                message.message,
+                message.wParam,
+                message.lParam,
+            )
+            .is_some();
+        }
+    }
     if message.message != WM_KEYDOWN
         || !(message.wParam.0 == VK_ESCAPE.0 as usize
             || toggle_key(message.message, message.wParam.0))

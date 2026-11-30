@@ -53,20 +53,38 @@ pub(in crate::desktop) fn locks(state: &State) -> otter_core::pin_lock_policy::L
         pass_through: state.click.active(),
     }
 }
+unsafe fn toggle_available(hwnd: HWND, state: &State) -> bool {
+    !state.file_dialog.get()
+        && !state.modals.blocked()
+        && !state.session_end.paused()
+        && !super::editing_busy(state)
+        && state.canvas.borrow().pinned
+        && GetCapture() != hwnd
+        && !crate::desktop::tool_panel::popup::active(state)
+        && !crate::desktop::pin_click_through::drafting(state)
+        && (!IsWindowVisible(state.tool_panel.get()).as_bool()
+            || state.pin_locked.get()
+            || state.canvas.borrow().pin_move_ready())
+}
 pub(in crate::desktop) unsafe fn toggle(hwnd: HWND, state: &State) {
     let Some(next) = locks(state).toggled_pin() else {
         return;
     };
-    if state.file_dialog.get()
-        || state.modals.blocked()
-        || super::editing_busy(state)
-        || !state.canvas.borrow().pinned
-        || GetCapture() == hwnd
-    {
+    if !toggle_available(hwnd, state) {
         return;
     }
-    if !state.pin_locked.get() && IsWindowVisible(state.tool_panel.get()).as_bool() {
-        return;
+    let panel = state.tool_panel.get();
+    if next && IsWindowVisible(panel).as_bool() {
+        // Retire the idle edit strip before locking, so its commands cannot edit a locked pin.
+        if let Err(error) = crate::desktop::edit_mode::toolbar_mode(hwnd, state, false) {
+            eprintln!("native-pin-lock-strip: {error}");
+            return;
+        }
+        let focus = GetFocus();
+        if (focus == panel || IsChild(panel, focus).as_bool()) && GetForegroundWindow() == panel {
+            let _ = SetFocus(Some(hwnd));
+        }
+        let _ = ShowWindow(panel, SW_HIDE);
     }
     state.pin_locked.set(next);
     let _ = InvalidateRect(Some(hwnd), None, false);
@@ -83,11 +101,9 @@ pub(in crate::desktop) unsafe fn dispatch(
         && GetKeyState(VK_CONTROL.0 as i32) >= 0
         && GetKeyState(VK_SHIFT.0 as i32) >= 0
         && GetKeyState(VK_MENU.0 as i32) >= 0
-        && !state.file_dialog.get()
-        && !state.modals.blocked()
-        && state.inline_text.borrow().is_none()
-        && state.canvas.borrow().pinned
-        && !IsWindowVisible(state.tool_panel.get()).as_bool()
+        && GetKeyState(VK_LWIN.0 as i32) >= 0
+        && GetKeyState(VK_RWIN.0 as i32) >= 0
+        && toggle_available(hwnd, state)
     {
         if lp.0 & (1 << 30) == 0 {
             toggle(hwnd, state)
@@ -119,25 +135,117 @@ pub(in crate::desktop) unsafe fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    unsafe fn pin(visible_panel: bool) -> crate::desktop::document_window::DocumentWindow {
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let image = crate::desktop::image::Image {
+            width: 24,
+            height: 20,
+            pixels: vec![255; 24 * 20 * 4].into(),
+        };
+        crate::desktop::document_window::DocumentWindow::create(
+            instance,
+            State::from_prepared(
+                crate::desktop::open_image::PreparedDocument::from_image(image, true).unwrap(),
+            )
+            .unwrap(),
+            visible_panel,
+        )
+        .unwrap()
+    }
+    #[test]
+    fn idle_strip_routes_lock_to_its_own_pin_but_not_text_or_active_editing() {
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+            let _sta = crate::desktop::Apartment::new().unwrap();
+            let a = pin(true);
+            let b = pin(true);
+            let owner = a.window.0;
+            let panel = a.panel.0;
+            let button = GetDlgItem(Some(panel), 0x6101).unwrap();
+            let key = |hwnd, repeat: bool| MSG {
+                hwnd,
+                message: WM_KEYDOWN,
+                wParam: WPARAM(b'L' as usize),
+                lParam: LPARAM((repeat as isize) << 30),
+                ..Default::default()
+            };
+            let route = |s: &State, hwnd, repeat| {
+                crate::desktop::tool_panel::translate(s, &key(hwnd, repeat))
+            };
+            let edit = CreateWindowExW(
+                Default::default(),
+                windows::core::w!("EDIT"),
+                None,
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                40,
+                18,
+                Some(panel),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let _ = SetFocus(Some(edit));
+            assert_eq!(GetFocus(), edit);
+            route(&a.state, edit, false);
+            assert!(!a.state.pin_locked.get());
+            SendMessageW(edit, WM_CHAR, Some(WPARAM(b'l' as usize)), None);
+            let mut text = [0; 4];
+            assert_eq!(GetWindowTextW(edit, &mut text), 1);
+            assert_eq!(text[0], b'l' as u16);
+            let _ = SetFocus(Some(button));
+            assert_eq!(GetFocus(), button);
+            assert!(!route(&b.state, button, false));
+            a.state
+                .canvas
+                .borrow_mut()
+                .select_tool(crate::editor::Tool::Line);
+            route(&a.state, button, false);
+            assert!(!a.state.pin_locked.get());
+            a.state
+                .canvas
+                .borrow_mut()
+                .select_tool(crate::editor::Tool::Pan);
+            a.state.file_dialog.set(true); // menu's existing nested-loop fence
+            route(&a.state, button, false);
+            assert!(!a.state.pin_locked.get());
+            a.state.file_dialog.set(false);
+            crate::desktop::tool_panel::refresh(owner);
+            let _ = SetFocus(Some(button)); // focus returns to an enabled control after menu dismissal
+            assert_eq!(GetFocus(), button);
+            assert!(toggle_available(owner, &a.state));
+            let mut class = [0; 64];
+            let n = GetClassNameW(button, &mut class);
+            assert!(
+                String::from_utf16_lossy(&class[..n as usize]).eq_ignore_ascii_case("button"),
+                "strip control: {}",
+                String::from_utf16_lossy(&class[..n as usize])
+            );
+            assert_eq!(GetParent(button).unwrap(), panel);
+            assert!(route(&a.state, button, false));
+            assert!(a.state.pin_locked.get() && !b.state.pin_locked.get());
+            assert!(!IsWindowVisible(panel).as_bool());
+            let press = |h, repeat| {
+                let m = key(h, repeat);
+                SendMessageW(h, m.message, Some(m.wParam), Some(m.lParam));
+            };
+            press(owner, true);
+            assert!(a.state.pin_locked.get());
+            press(b.window.0, false);
+            assert!(a.state.pin_locked.get() && b.state.pin_locked.get());
+            press(owner, false);
+            press(owner, true);
+            assert!(!a.state.pin_locked.get() && b.state.pin_locked.get());
+            crate::desktop::context_menu::execute(b.window.0, &b.state, COMMAND).unwrap();
+            assert!(!b.state.pin_locked.get());
+        })
+    }
     #[test]
     fn pin_lock_message_entry_keeps_window_and_bounds_until_unlocked() {
         crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
             let _sta = crate::desktop::Apartment::new().unwrap();
-            let instance = crate::desktop::workspace_window_fixture::register();
-            let image = crate::desktop::image::Image {
-                width: 24,
-                height: 20,
-                pixels: vec![255; 24 * 20 * 4].into(),
-            };
-            let doc = crate::desktop::document_window::DocumentWindow::create(
-                instance,
-                State::from_prepared(
-                    crate::desktop::open_image::PreparedDocument::from_image(image, true).unwrap(),
-                )
-                .unwrap(),
-                false,
-            )
-            .unwrap();
+            let doc = pin(false);
             let h = doc.window.0;
             let rect = || {
                 let mut r = RECT::default();
