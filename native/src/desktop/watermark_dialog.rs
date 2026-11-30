@@ -1,6 +1,7 @@
 //! Transactional modal. Edits belong to this dialog until OK; the outer
 //! export still owns the final file/preference commit.
 use super::{label, read_field, Mark, USER};
+use crate::desktop::dialog_controls;
 use crate::ui_text::text;
 use windows::{
     core::{Result, HSTRING},
@@ -91,7 +92,7 @@ fn template() -> Vec<u32> {
     item(
         1,
         0x80,
-        WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
+        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
         160,
         208,
         65,
@@ -101,7 +102,7 @@ fn template() -> Vec<u32> {
     item(
         2,
         0x80,
-        WS_TABSTOP.0,
+        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
         234,
         208,
         65,
@@ -115,6 +116,9 @@ fn template() -> Vec<u32> {
 }
 unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
     SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
+    for id in [1, 2] {
+        dialog_controls::button(GetDlgItem(Some(h), id)?)?;
+    }
     SendDlgItemMessageW(h, 10, BM_SETCHECK, WPARAM(s.enabled as usize), LPARAM(0));
     for key in POSITIONS {
         let label = HSTRING::from(text(key));
@@ -143,6 +147,7 @@ unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
         (17, format!("#{:06X}", s.rgb)),
         (18, s.opacity.to_string()),
     ] {
+        dialog_controls::edit(GetDlgItem(Some(h), id)?)?;
         SendDlgItemMessageW(
             h,
             id,
@@ -183,6 +188,14 @@ struct Session {
     error: Option<windows::core::Error>,
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if let Some(bg) = dialog_controls::background(msg, wp, lp) {
+        return bg;
+    }
+    if msg == WM_DRAWITEM && matches!(wp.0, 1 | 2) {
+        let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
+        dialog_controls::draw_button(item, wp.0 == 1);
+        return 1;
+    }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, USER, lp.0);
         let session = &mut *(lp.0 as *mut Session);

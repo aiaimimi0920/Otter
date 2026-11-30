@@ -142,7 +142,7 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         }
         MenuTarget::capture(&c)
     };
-    if matches!(id, STROKE | FILL | DASH | FONT | SHAPE) {
+    if matches!(id, STROKE | FILL | SOLID_COLOR | DASH | FONT | SHAPE) {
         super::tool_panel::popup::preserve(state, || menus::execute(owner, state, id, &target))?;
     } else {
         let mut canvas = state.canvas.borrow_mut();

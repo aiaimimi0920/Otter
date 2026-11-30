@@ -67,17 +67,75 @@ impl Settings {
             .flatten()
     }
 }
+pub(in crate::desktop) fn paint_default(
+    bitmap: &IWICBitmap,
+    enabled: bool,
+    stop: &AtomicBool,
+) -> Result<()> {
+    if !enabled {
+        return Ok(());
+    }
+    unsafe {
+        paint(
+            bitmap,
+            &Settings {
+                enabled: true,
+                ..Default::default()
+            },
+            None,
+            stop,
+        )
+    }
+}
+/// Only for user-facing disk outputs that already own a flat PNG. Never mutate the shared bytes.
+pub(in crate::desktop) fn disk_png(
+    png: crate::pixels::Pixels,
+    stop: &AtomicBool,
+) -> std::result::Result<crate::pixels::Pixels, String> {
+    let mark = crate::desktop::export_job::ExportPreference::current()?.mark;
+    if !mark.enabled {
+        return Ok(png);
+    }
+    let _apt = Apartment::new().map_err(|e| e.to_string())?;
+    let image = Image::from_encoded(&png).map_err(|e| e.to_string())?;
+    codec::Source {
+        image,
+        editor: Default::default(),
+        opacity: 1.,
+        style: Default::default(),
+    }
+    .encode_wrapped(
+        codec::Format::Png,
+        None,
+        Some((&mark, None)),
+        stop,
+        |_, _| Ok(()),
+    )
+    .map_err(|e| e.to_string())
+}
 pub(in crate::desktop) unsafe fn paint(
     bitmap: &IWICBitmap,
     s: &Settings,
     app: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<()> {
+    let (mut w, mut h) = (0, 0);
+    bitmap.GetSize(&mut w, &mut h)?;
+    paint_scaled(bitmap, s, app, stop, [w, h])
+}
+pub(in crate::desktop) unsafe fn paint_scaled(
+    bitmap: &IWICBitmap,
+    s: &Settings,
+    app: Option<&str>,
+    stop: &AtomicBool,
+    [width, height]: [u32; 2],
+) -> Result<()> {
     if !s.valid() {
         return Err(invalid());
     }
-    let (mut width, mut height) = (0, 0);
-    bitmap.GetSize(&mut width, &mut height)?;
+    let (mut w, mut h) = (0, 0);
+    bitmap.GetSize(&mut w, &mut h)?;
+    let (sx, sy) = (w as f32 / width as f32, h as f32 / height as f32);
     let now = windows::Win32::System::SystemInformation::GetLocalTime();
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -140,8 +198,8 @@ pub(in crate::desktop) unsafe fn paint(
             &D2D_RECT_F {
                 left: 0.,
                 top: 0.,
-                right: width as f32,
-                bottom: height as f32,
+                right: w as f32,
+                bottom: h as f32,
             },
         );
         watermark_layout::visit([width, height], size, s.layout(), |p| {
@@ -154,12 +212,12 @@ pub(in crate::desktop) unsafe fn paint(
                 let y = run.baseline[1] - size[1] as f32 / 2.;
                 let mut matrix = Default::default();
                 target.GetTransform(&mut matrix);
-                matrix.M11 = cos;
-                matrix.M12 = sin;
-                matrix.M21 = -sin;
-                matrix.M22 = cos;
-                matrix.M31 = p.center[0] as f32 + x * cos - y * sin;
-                matrix.M32 = p.center[1] as f32 + x * sin + y * cos;
+                matrix.M11 = cos * sx;
+                matrix.M12 = sin * sy;
+                matrix.M21 = -sin * sx;
+                matrix.M22 = cos * sy;
+                matrix.M31 = (p.center[0] as f32 + x * cos - y * sin) * sx;
+                matrix.M32 = (p.center[1] as f32 + x * sin + y * cos) * sy;
                 target.SetTransform(&matrix);
                 target.DrawGeometry(&run.path, &edge, (s.size as f32 / 10.).max(2.), None);
                 target.FillGeometry(&run.path, &fill, None);

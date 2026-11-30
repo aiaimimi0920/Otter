@@ -12,8 +12,12 @@ use windows::{
 pub(super) const COMMAND: usize = 0x1047;
 #[path = "tray_actions.rs"]
 pub(super) mod actions;
+#[path = "tray_image_archive.rs"]
+mod archive;
 #[path = "tray_capture_delay.rs"]
 mod delay;
+#[path = "export_global_menu.rs"]
+mod export_settings;
 #[path = "tray_language.rs"]
 mod language;
 #[path = "tray_startup.rs"]
@@ -289,6 +293,7 @@ impl Drop for Menu {
 unsafe fn build_menu(state: &State) -> Result<(Menu, Option<crate::autostart::Status>)> {
     let menu = Menu(CreatePopupMenu()?);
     actions::append(menu.0, state)?;
+    export_settings::append(menu.0, state)?;
     AppendMenuW(menu.0, MF_SEPARATOR, 0, None)?;
     language::append(menu.0)?;
     let startup = startup::append(menu.0)?;
@@ -333,6 +338,8 @@ unsafe fn menu(hwnd: HWND, state: &State, position: WPARAM) -> Result<()> {
             _ => {
                 if !delay::execute(hwnd, state, command)?
                     && !language::execute(hwnd, state, command)?
+                    && !export_settings::execute(command)?
+                    && !archive::execute(hwnd, state, command)?
                     && !actions::execute(hwnd, state, command)
                 {
                     let _ = Shell_NotifyIconW(NIM_SETFOCUS, &data(hwnd));
@@ -406,111 +413,5 @@ pub(super) unsafe fn dispatch(
 #[path = "tray_resident_tests.rs"]
 mod resident_tests;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_commands() {
-        unsafe {
-            let state = State::new(None, false).unwrap();
-            let (menu, _) = build_menu(&state).unwrap();
-            let tree = crate::native_menu::snapshot(menu.0).unwrap();
-            assert_eq!(tree.len(), 12);
-            for (index, key) in [
-                (0, "tray-capture"),
-                (1, "tray-live-capture"),
-                (2, "tray-long-capture"),
-                (3, "tray-delay"),
-                (6, "tray-receive"),
-                (7, "tray-open-image"),
-                (9, "tray-language"),
-                (11, "tray-exit"),
-            ] {
-                assert_eq!(tree[index].label, crate::ui_text::text(key));
-            }
-            assert!(tree[5]
-                .label
-                .starts_with(crate::ui_text::text("pin-pass-menu")));
-            assert!(!tree[5].checked);
-            state.click.signals.enabled.set(true);
-            let (checked_menu, _) = build_menu(&state).unwrap();
-            let checked_tree = crate::native_menu::snapshot(checked_menu.0).unwrap();
-            assert!(checked_tree[5].checked);
-            assert!(tree[4].separator && tree[8].separator);
-            let delay = tree[3].children.as_ref().unwrap();
-            assert_eq!(
-                delay.iter().map(|i| i.command).collect::<Vec<_>>(),
-                [
-                    super::super::capture_countdown::THREE,
-                    super::super::capture_countdown::FIVE
-                ]
-            );
-            let receive = tree[6].children.as_ref().unwrap();
-            let keys = [
-                "integration-pause",
-                "integration-receive",
-                "integration-reject",
-                "integration-automatic",
-            ];
-            assert_eq!(receive.len(), keys.len());
-            for (item, key) in receive.iter().zip(keys) {
-                assert_eq!(item.label, crate::ui_text::text(key));
-                assert_eq!(item.radio && item.checked, key == "integration-receive");
-            }
-            assert!(tree[10]
-                .label
-                .starts_with(crate::ui_text::text("tray-autostart")));
-            assert_eq!(tree[9].children.as_ref().unwrap().len(), 2);
-        }
-    }
-    #[test]
-    fn cleanup_failure_retains_ownership_and_retry_removes_before_readding() {
-        let installed = Cell::new(false);
-        assert!(install_with(&installed, |message| message == NIM_ADD).is_err());
-        assert!(installed.get());
-        let mut calls = Vec::new();
-        assert!(install_with(&installed, |message| {
-            calls.push(message);
-            false
-        })
-        .is_err());
-        assert_eq!(calls, [NIM_DELETE]);
-        assert!(installed.get());
-        calls.clear();
-        install_with(&installed, |message| {
-            calls.push(message);
-            true
-        })
-        .unwrap();
-        assert_eq!(calls, [NIM_DELETE, NIM_ADD, NIM_SETVERSION]);
-        assert!(installed.get());
-    }
-    #[test]
-    fn install_version_failure_removes_icon_and_add_failure_does_not_continue() {
-        for fail in [Some(NIM_ADD), Some(NIM_SETVERSION), None] {
-            let mut calls = Vec::new();
-            let installed = Cell::new(false);
-            let result = install_with(&installed, |message| {
-                calls.push(message);
-                Some(message) != fail
-            });
-            assert_eq!(result.is_ok(), fail.is_none());
-            assert_eq!(installed.get(), fail.is_none());
-            if fail == Some(NIM_ADD) {
-                assert_eq!(calls, [NIM_ADD]);
-            } else if fail.is_some() {
-                assert_eq!(calls, [NIM_ADD, NIM_SETVERSION, NIM_DELETE]);
-            } else {
-                assert_eq!(calls, [NIM_ADD, NIM_SETVERSION]);
-            }
-        }
-    }
-    #[test]
-    fn version_four_event_rejects_other_icon_and_decodes_keyboard_activation() {
-        assert_eq!(
-            event(LPARAM(((ID << 16) | NIN_KEYSELECT) as isize)),
-            Some(NIN_KEYSELECT)
-        );
-        assert_eq!(event(LPARAM(((2 << 16) | NIN_SELECT) as isize)), None);
-        assert_eq!(event(LPARAM(WM_CONTEXTMENU as isize)), None);
-    }
-}
+#[path = "tray_menu_tests.rs"]
+mod tests;

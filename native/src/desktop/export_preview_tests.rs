@@ -14,13 +14,68 @@ fn source() -> Source {
     }
 }
 
-fn finish(preview: &mut Preview) -> Pixels {
+fn finish(preview: &mut Preview) -> crate::pixels::Pixels {
+    settle_thumbnail(preview);
+    preview.draft().encode(&false.into()).unwrap()
+}
+
+fn settle_thumbnail(preview: &mut Preview) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while preview.poll() {
         assert!(Instant::now() < deadline, "preview did not settle");
         std::thread::yield_now();
     }
-    preview.result.take().unwrap().unwrap()
+    preview.result.as_ref().unwrap().as_ref().unwrap();
+}
+
+#[test]
+fn large_export_preview_coalesces_style_changes_and_uses_only_the_final_draft() {
+    let _apt = crate::desktop::Apartment::new().unwrap();
+    use super::super::beautify::{Controls, BACKGROUND, TOGGLE};
+    let mut src = source();
+    src.image = Image {
+        width: 2048,
+        height: 1024,
+        pixels: [21, 98, 33, 255].repeat(2048 * 1024).into(),
+    };
+    let mut preview = Preview::new(src);
+    let mut controls = Controls::default();
+    let cold = Instant::now();
+    settle_thumbnail(&mut preview);
+    let cold = cold.elapsed();
+    let original = preview.thumbnail.as_ref().unwrap().clone();
+    assert_eq!((original.width, original.height), (256, 128));
+    let start = Instant::now();
+    for _ in 0..18 {
+        assert!(controls.command(BACKGROUND));
+        controls.request(&mut preview).unwrap();
+        preview.poll();
+    }
+    controls.command(TOGGLE);
+    controls.request(&mut preview).unwrap();
+    controls.command(BACKGROUND);
+    controls.request(&mut preview).unwrap();
+    let dispatch = start.elapsed();
+    settle_thumbnail(&mut preview);
+    let last = preview.thumbnail.as_ref().unwrap().clone();
+    assert_ne!(last.pixels, original.pixels);
+    let warm = start.elapsed();
+    let final_png = preview.draft().encode(&false.into()).unwrap();
+    let actual = crate::desktop::export::decode_png(final_png.to_vec());
+    assert_eq!((actual.width, actual.height), (2096, 1072));
+    let center = |i: &Image| {
+        let off = ((i.height / 2 * i.width + i.width / 2) * 4) as usize;
+        <[u8; 4]>::try_from(&i.pixels[off..off + 4]).unwrap()
+    };
+    assert_eq!(center(&last), center(&actual));
+    for c in 0..3 {
+        assert!(last.pixels[c].abs_diff(actual.pixels[c]) <= 5);
+    }
+    controls.command(TOGGLE);
+    controls.request(&mut preview).unwrap();
+    settle_thumbnail(&mut preview);
+    assert_eq!(preview.thumbnail.as_ref().unwrap().pixels, original.pixels);
+    eprintln!("2048x1024 synthetic: cold={cold:?}, 20 style requests={dispatch:?}, latest thumbnail ready={warm:?}");
 }
 
 #[test]
@@ -62,7 +117,10 @@ fn beautify_controls_recompute_exact_saved_bytes_without_changing_source() {
     controls.request(&mut preview).unwrap();
     preview.request(Format::Png);
     assert_eq!(finish(&mut preview), original);
-    assert!(preview.thumbnail.is_none());
+    assert_eq!(
+        preview.thumbnail.as_ref().map(|im| (im.width, im.height)),
+        Some((2, 2))
+    );
     std::fs::remove_dir(dir).unwrap();
 }
 
@@ -78,7 +136,7 @@ fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_r
     let job = std::thread::spawn(move || {
         let _slot = slot;
         wait.recv_timeout(Duration::from_secs(15)).unwrap();
-        Ok((vec![99].into(), None))
+        Err("superseded draft must not surface".to_owned())
     });
     a.job = Some((first, flag.clone(), job));
     a.request(Format::WebpLossy(99));
@@ -102,7 +160,7 @@ fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_r
         std::thread::spawn(move || {
             let _slot = old;
             wait.recv_timeout(Duration::from_secs(15)).unwrap();
-            Ok((vec![17].into(), None))
+            Err("closed modal must not surface".to_owned())
         }),
     ));
     drop(a);

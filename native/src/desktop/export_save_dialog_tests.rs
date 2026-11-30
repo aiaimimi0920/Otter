@@ -69,10 +69,10 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 }
                 let guard = CloseOnDrop(dialog);
                 if pass != 0 {
-                    assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
+                    assert_eq!(read_field(dialog, beautify::ASPECT), "Auto");
                     assert_eq!(
                         read_field(dialog, beautify::HEADER),
-                        crate::ui_text::text("beautify-header-mac")
+                        crate::ui_text::text("beautify-header-none")
                     );
                     SendMessageW(
                         GetDlgItem(Some(dialog), beautify::ASPECT).unwrap(),
@@ -80,7 +80,7 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                         None,
                         None,
                     );
-                    assert_eq!(read_field(dialog, beautify::ASPECT), "4:3");
+                    assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
                     if pass == 1 {
                         return;
                     } // CloseOnDrop sends IDCANCEL.
@@ -101,7 +101,7 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                     read_field(dialog, beautify::HEADER),
                     crate::ui_text::text("beautify-header-mac")
                 );
-                for _ in 0..7 {
+                for _ in 0..8 {
                     SendMessageW(
                         GetDlgItem(Some(dialog), beautify::BACKGROUND).unwrap(),
                         BM_CLICK,
@@ -165,7 +165,6 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 source,
                 "Otter_unit".into(),
                 temp_dir.clone(),
-                pass == 2,
                 &preference,
                 &|| None,
             )
@@ -177,23 +176,17 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
             }
             let choice = picked.unwrap();
             if pass == 2 {
-                let saved = preference.controls;
+                let saved = preference.mark.clone();
                 std::fs::write(&choice.path, b"synthetic conflict").unwrap();
-                assert!(choice.commit(preference).is_err());
-                assert!(
-                    preference::Preference::load(Some(&profile))
-                        .unwrap()
-                        .controls
-                        == saved
-                );
+                assert!(choice.commit().is_err());
+                assert!(preference::Preference::load(Some(&profile)).unwrap().mark == saved);
                 continue;
             }
             assert_eq!(choice.format, Format::Jpeg(85));
-            assert!(!choice.bytes.is_empty());
             assert_eq!(choice.path.file_name().unwrap(), "Otter_unit.jpg");
-            let expected = choice.bytes.clone();
+            let expected = choice.draft.encode(&false.into()).unwrap();
             let path = choice.path.clone();
-            choice.commit(preference).unwrap();
+            choice.commit().unwrap();
             assert_eq!(std::fs::read(path).unwrap().as_slice(), &*expected);
         }
         DestroyWindow(owner).unwrap();

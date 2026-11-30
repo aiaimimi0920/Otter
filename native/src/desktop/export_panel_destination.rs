@@ -86,14 +86,10 @@ fn validate_target(
 }
 
 pub(super) unsafe fn confirm(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
-    if panel.preview.result.is_none() {
-        panel.preview.settle();
-    }
-    let Some(Ok(bytes)) = panel.preview.result.as_ref() else {
+    if matches!(panel.preview.result, Some(Err(_))) {
         update(hwnd, panel)?;
         return Ok(true);
-    };
-    let bytes = bytes.clone();
+    }
     let dir_text = read_field(hwnd, layout::DIR_EDIT_ID);
     let file_text = read_field(hwnd, layout::FILE_EDIT_ID);
     let split = match split::selection(hwnd, panel.preview.desired) {
@@ -115,11 +111,9 @@ pub(super) unsafe fn confirm(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
                 LAST_DIR.with_borrow_mut(|slot| *slot = Some(parent.to_path_buf()));
             }
             panel.value = Some(Choice {
-                mark: panel.mark.clone(),
                 split,
-                controls: panel.beautify,
                 format: panel.preview.desired,
-                bytes,
+                draft: panel.preview.draft(),
                 path,
             });
             let _ = EndDialog(hwnd, 1);

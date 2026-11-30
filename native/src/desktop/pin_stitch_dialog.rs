@@ -59,8 +59,7 @@ fn template() -> Vec<u32> {
         ),
         (20, 0x82, 0, 8, 49, 142, 13, text("stitch-gap")),
         (7, 0x81, edit | ES_NUMBER as u32, 154, 46, 116, 16, "0"),
-        (21, 0x82, 0, 8, 71, 142, 13, text("stitch-color")),
-        (8, 0x81, edit, 154, 68, 116, 16, "#FFFFFF"),
+        (21, 0x82, 0, 8, 71, 264, 13, text("stitch-transparent")),
         (22, 0x82, 0, 8, 91, 264, 14, text("stitch-file-label")),
         (9, 0x81, edit, 8, 107, 262, 18, ""),
         (10, 0x82, 0, 8, 129, 262, 20, ""),
@@ -131,12 +130,6 @@ unsafe fn read(hwnd: HWND, file: bool) -> Option<Choice> {
         return None;
     };
     let gap = field(hwnd, 7)?.parse::<u32>().ok().filter(|n| *n <= 64)?;
-    let color = field(hwnd, 8)?;
-    let hex = color.strip_prefix('#').unwrap_or(&color);
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let rgb = u32::from_str_radix(hex, 16).ok()?;
     let destination = if file {
         let path = PathBuf::from(field(hwnd, 9)?.trim());
         if !path.is_absolute()
@@ -154,7 +147,6 @@ unsafe fn read(hwnd: HWND, file: bool) -> Option<Choice> {
             layout,
             fit: checked(6),
             gap,
-            background: [rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8],
         },
         destination,
     })

@@ -136,10 +136,27 @@ impl Snapshot {
         editor: &Editor,
         opacity: f32,
     ) -> Result<(crate::pixels::Pixels, crate::desktop::drag_preview::Preview)> {
+        self.drag_png(
+            image,
+            editor,
+            opacity,
+            false,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    }
+    pub(in crate::desktop) fn drag_png(
+        self,
+        image: &Image,
+        editor: &Editor,
+        opacity: f32,
+        watermark_enabled: bool,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<(crate::pixels::Pixels, crate::desktop::drag_preview::Preview)> {
         let _apartment = Apartment::new()?;
         let wic: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
         let bitmap = self.compose(image, editor, &wic, opacity, crate::pixels::reserve)?;
+        watermark::paint_default(&bitmap.bitmap, watermark_enabled, stop)?;
         let preview = crate::desktop::drag_preview::prepare(&wic, &bitmap.bitmap)?;
         let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap)?;
         drop(bitmap);
@@ -166,15 +183,23 @@ impl Snapshot {
         image: &Image,
         editor: &Editor,
         opacity: f32,
+        watermark_enabled: bool,
     ) -> std::result::Result<std::path::PathBuf, String> {
-        save_allocated(image, editor, opacity, Some(&self), || {
-            crate::file_naming::allocate::create_unique_file(
-                directory,
-                stem,
-                Some("png"),
-                &std::sync::atomic::AtomicBool::new(false),
-            )
-        })
+        save_allocated(
+            image,
+            editor,
+            opacity,
+            Some(&self),
+            watermark_enabled,
+            || {
+                crate::file_naming::allocate::create_unique_file(
+                    directory,
+                    stem,
+                    Some("png"),
+                    &std::sync::atomic::AtomicBool::new(false),
+                )
+            },
+        )
     }
 }
 

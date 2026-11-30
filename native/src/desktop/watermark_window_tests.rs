@@ -53,8 +53,8 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         assert_eq!(read_field(h, 19), crate::ui_text::text("watermark-invalid"));
         label(h, 18, "80").unwrap();
     } else {
-        assert_eq!(read_field(h, 11), "{sourceApp}");
-        assert_eq!(read_field(h, 18), "80");
+        assert_eq!(read_field(h, 11), "Otter");
+        assert_eq!(read_field(h, 18), "65");
         assert_eq!(
             SendDlgItemMessageW(h, 10, BM_GETCHECK, WPARAM(0), LPARAM(0)).0,
             1
@@ -122,21 +122,13 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
             let pref = preference::Preference::load(Some(&root)).unwrap();
             let worker = std::thread::spawn(move || drive(tid, raw, pass));
             let calls = std::cell::Cell::new(0);
-            let picked = choose(
-                owner,
-                source,
-                "mark".into(),
-                root.clone(),
-                false,
-                &pref,
-                &|| {
-                    calls.set(calls.get() + 1);
-                    Some("SYNTHETIC".into())
-                },
-            )
+            let picked = choose(owner, source, "mark".into(), root.clone(), &pref, &|| {
+                calls.set(calls.get() + 1);
+                Some("SYNTHETIC".into())
+            })
             .unwrap();
             worker.join().unwrap();
-            assert_eq!(calls.get(), 1);
+            assert_eq!(calls.get(), usize::from(pass == 0));
             if pass != 0 {
                 assert!(picked.is_none());
                 continue;
@@ -144,7 +136,7 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
             let choice = picked.unwrap();
             assert_eq!(choice.path.parent(), Some(root.as_path()));
             let path = choice.path.clone();
-            choice.commit(pref).unwrap();
+            choice.commit().unwrap();
             let image = crate::desktop::export::decode_png(std::fs::read(path).unwrap());
             let (mut light, mut dark) = (0, 0);
             for (i, p) in image.pixels.chunks_exact(4).enumerate() {
@@ -165,15 +157,18 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
                 light > 30 && dark > 30,
                 "fill on black={light}, outline on white={dark}"
             );
-            let json = std::fs::read_to_string(root.join("beautify-style-v1.json")).unwrap();
-            assert!(!json.contains("SYNTHETIC"));
+            assert!(!root.join("static-export-policy.json").exists());
+            preference::Preference::load(Some(&root))
+                .unwrap()
+                .set_global(true)
+                .unwrap();
         }
         assert_eq!(
             preference::Preference::load(Some(&root))
                 .unwrap()
                 .mark
                 .pattern,
-            "{sourceApp}"
+            "Otter"
         );
         DestroyWindow(owner).unwrap();
         std::fs::remove_dir_all(root).unwrap();

@@ -18,7 +18,7 @@ pub(super) unsafe fn execute(
     let Some(anchor) = neuro_mini_ui::property_anchor(panel, id) else {
         return Ok(());
     };
-    if matches!(id, STROKE | FILL) {
+    if matches!(id, STROKE | FILL | SOLID_COLOR) {
         return color_picker::execute(owner, state, id, anchor, target);
     }
     if id == FONT {

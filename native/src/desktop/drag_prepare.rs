@@ -159,7 +159,15 @@ fn prepare(input: Input, cancel: &AtomicBool) -> Output {
     };
     let (png, preview) = input
         .style
-        .png(&image, &input.editor, input.opacity)
+        .drag_png(
+            &image,
+            &input.editor,
+            input.opacity,
+            super::export_job::ExportPreference::load(Some(&input.root))?
+                .mark
+                .enabled,
+            cancel,
+        )
         .map_err(|error| error.to_string())?;
     if cancel.load(Ordering::Acquire) {
         return Ok(None);

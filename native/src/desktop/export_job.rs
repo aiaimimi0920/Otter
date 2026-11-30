@@ -17,6 +17,7 @@ pub(super) const EXPORT_TIMER: usize = 0x4F54;
 mod default_save;
 #[path = "export_save_dialog.rs"]
 mod options_panel;
+pub(super) use options_panel::preference::Preference as ExportPreference;
 #[path = "export_original.rs"]
 pub(super) mod original;
 pub(super) use default_save::start as start_default;
@@ -76,9 +77,6 @@ impl Drop for ExportJob {
 }
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
-    start_with_beautify(hwnd, state, false);
-}
-pub(super) unsafe fn start_with_beautify(hwnd: HWND, state: &State, expanded: bool) {
     if state.export.borrow().is_some()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
     {
@@ -126,17 +124,16 @@ pub(super) unsafe fn start_with_beautify(hwnd: HWND, state: &State, expanded: bo
         Some(frame) => frame.naming.as_ref().map(|n| n.app.clone()),
         None => state.canvas.borrow().source_naming().map(|n| n.app.clone()),
     };
-    let choice =
-        match options_panel::choose(hwnd, source, stem, default_dir, expanded, &preference, &app) {
-            Ok(Some(choice)) => choice,
-            Ok(None) => return,
-            Err(e) => {
-                if IsWindow(Some(hwnd)).as_bool() {
-                    report(hwnd, &e.to_string());
-                }
-                return;
+    let choice = match options_panel::choose(hwnd, source, stem, default_dir, &preference, &app) {
+        Ok(Some(choice)) => choice,
+        Ok(None) => return,
+        Err(e) => {
+            if IsWindow(Some(hwnd)).as_bool() {
+                report(hwnd, &e.to_string());
             }
-        };
+            return;
+        }
+    };
     if !IsWindow(Some(hwnd)).as_bool() {
         return;
     }
@@ -153,7 +150,7 @@ pub(super) unsafe fn start_with_beautify(hwnd: HWND, state: &State, expanded: bo
         report(hwnd, crate::ui_text::text("export-document-changed"));
         return;
     };
-    spawn(hwnd, state, move || choice.commit(preference));
+    spawn(hwnd, state, move || choice.commit());
 }
 
 fn default_export_directory() -> PathBuf {
@@ -202,12 +199,11 @@ pub(super) unsafe fn capture_dialog(
         source,
         "Otter_capture".into(),
         default_export_directory(),
-        false,
         &preference,
         &|| None,
     )? {
         if IsWindow(Some(hwnd)).as_bool() {
-            spawn(hwnd, state, move || choice.commit(preference));
+            spawn(hwnd, state, move || choice.commit());
         }
     }
     Ok(())

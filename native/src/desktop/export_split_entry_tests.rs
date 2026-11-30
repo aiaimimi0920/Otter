@@ -4,6 +4,77 @@ use super::*;
 use crate::desktop::{self, context_menu, State};
 use std::cell::RefCell;
 use windows::core::w;
+
+#[test]
+fn paginated_stitch_reconstructs_white_translucent_and_uncovered_pixels() {
+    use crate::image_stitch::{Flat, Layout, Options};
+    let _apt = Apartment::new().unwrap();
+    let tile = |w: u32, h: u32, color: [u8; 4]| Flat {
+        width: w,
+        height: h,
+        pixels: color.repeat((w * h) as usize).into(),
+    };
+    let flat = Options {
+        layout: Layout::Horizontal,
+        fit: false,
+        gap: 5,
+    }
+    .compose(
+        &[tile(1500, 5, [255; 4]), tile(1000, 1, [64, 0, 0, 128])],
+        || false,
+    )
+    .unwrap();
+    let image = Image {
+        width: flat.width,
+        height: flat.height,
+        pixels: flat.pixels,
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".tmp")
+        .join(format!("stitch-pages-{:?}", unsafe {
+            windows::Win32::System::Com::CoCreateGuid().unwrap()
+        }));
+    std::fs::create_dir(&dir).unwrap();
+    assert!(dir.canonicalize().unwrap().starts_with(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+    ));
+    let stop = AtomicBool::new(false);
+    let png = export::png_raw(&image, &stop).unwrap();
+    write_pages(&dir.join("joined.png"), png, Page::Pixels(1000), &stop).unwrap();
+    let mut x = 0u32;
+    for i in 1..=3 {
+        let part = dir.join(format!("joined_part{i:02}.png"));
+        let page = Image::open(&part).unwrap();
+        assert_eq!(page.height, 5);
+        for row in 0..5 {
+            let start = ((row * image.width + x) * 4) as usize;
+            let len = (page.width * 4) as usize;
+            assert_eq!(
+                &page.pixels[row as usize * len..(row as usize + 1) * len],
+                &image.pixels[start..start + len]
+            );
+        }
+        x += page.width;
+        std::fs::remove_file(part).unwrap();
+    }
+    assert_eq!(x, 2505);
+    assert_eq!(&image.pixels[..4], &[255; 4]);
+    assert_eq!(
+        &image.pixels[1499 * 4..1506 * 4],
+        &[[255; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4]].concat()
+    );
+    assert_eq!(
+        &image.pixels[(2 * x + 1505) as usize * 4..(2 * x + 1506) as usize * 4],
+        &[64, 0, 0, 128]
+    );
+    std::fs::remove_dir(dir).unwrap();
+}
 thread_local! {
     static DEST:RefCell<Option<PathBuf>>=const{RefCell::new(None)};
 }

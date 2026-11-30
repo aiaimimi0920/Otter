@@ -15,7 +15,6 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         if let Some((path, command)) = INPUT.take() {
             SendDlgItemMessageW(hwnd, 6, BM_CLICK, WPARAM(0), LPARAM(0));
             let _ = SetDlgItemTextW(hwnd, 7, &HSTRING::from("5"));
-            let _ = SetDlgItemTextW(hwnd, 8, &HSTRING::from("#123456"));
             let _ = SetDlgItemTextW(hwnd, 9, &HSTRING::from(path.to_string_lossy().as_ref()));
             let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(command), LPARAM(0));
         }
@@ -88,7 +87,7 @@ fn configured_stitch_cancel_export_and_collision_preserve_both_sources() {
                 assert_eq!((image.width, image.height), (133, 64));
                 for (x, y, p) in [
                     (16, 16, [64, 64, 64, 255]),
-                    (65, 0, [0x56, 0x34, 0x12, 255]),
+                    (65, 0, [0; 4]),
                     (132, 63, [255; 4]),
                 ] {
                     let i = (y * 133 + x) * 4;

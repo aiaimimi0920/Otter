@@ -4,7 +4,6 @@ use crate::desktop::{
     export::codec::{Format, Source},
     session_asset_dialog,
 };
-use crate::pixels::Pixels;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -51,11 +50,9 @@ thread_local! {
 }
 
 pub(super) struct Choice {
-    mark: Mark,
     split: Option<crate::image_smart_split::Page>,
-    controls: beautify::Controls,
     pub format: Format,
-    pub bytes: Pixels,
+    draft: crate::desktop::export::preview_surface::Draft,
     pub path: PathBuf,
 }
 
@@ -85,7 +82,6 @@ pub(super) unsafe fn choose(
     source: Source,
     stem: String,
     default_dir: PathBuf,
-    expanded: bool,
     preference: &preference::Preference,
     resolve: &dyn Fn() -> Option<String>,
 ) -> Result<Option<Choice>> {
@@ -99,7 +95,7 @@ pub(super) unsafe fn choose(
     let mut panel = Panel {
         mark: preference.mark.clone(),
         resolve,
-        beautify: preference.controls,
+        beautify: Default::default(),
         preview: worker::Preview::new(source),
         slider: None,
         quality: 85,
@@ -116,9 +112,6 @@ pub(super) unsafe fn choose(
         value: None,
         fatal: None,
     };
-    if expanded {
-        panel.beautify.expand();
-    }
     panel.beautify.request(&mut panel.preview)?;
     panel.preview.mark(&panel.mark, resolve);
     let result = DialogBoxIndirectParamW(
@@ -175,11 +168,8 @@ unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<()> {
             }
         }
     }
-    if let Some(Ok(bytes)) = &p.preview.result {
-        p.settled_size_text = Some(crate::ui_text::format(
-            "export-size-exact",
-            &[("bytes", bytes.len().to_string().into())],
-        ));
+    if let Some(Ok(())) = &p.preview.result {
+        p.settled_size_text = Some(crate::ui_text::text("export-preview-ready").into());
         p.pending_since = None;
     }
     let msg = if let Some(err) = p.custom_status.as_ref() {
@@ -261,7 +251,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             crate::desktop::thumbnail_display::paint(item, panel.preview.thumbnail.as_ref());
             return 1;
         }
-        let active = id == IDOK.0 || id == active_format_id(panel.preview.desired);
+        let active = id == IDOK.0
+            || id == active_format_id(panel.preview.desired)
+            || id == panel.beautify.active_preset()
+            || (id == 330 && panel.mark.enabled);
         dialog_controls::draw_button(item, active);
         return 1;
     }
@@ -276,8 +269,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_INITDIALOG => {
                 split::initialize(hwnd)?;
                 panel.beautify.render(hwnd)?;
-                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-                for btn_id in [101, 102, 103, 104, layout::BROWSE_ID, IDOK.0, IDCANCEL.0] {
+                SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+                for btn_id in (301..=309).chain([
+                    330,
+                    101,
+                    102,
+                    103,
+                    104,
+                    layout::BROWSE_ID,
+                    IDOK.0,
+                    IDCANCEL.0,
+                ]) {
                     if let Ok(btn) = GetDlgItem(Some(hwnd), btn_id) {
                         dialog_controls::button(btn)?;
                     }

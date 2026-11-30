@@ -127,7 +127,6 @@ pub(super) unsafe fn start(
                 layout: ACTIONS[cmd - BASE].0,
                 fit: false,
                 gap: 0,
-                background: [255; 3],
             },
             destination: None,
         }
@@ -145,6 +144,7 @@ pub(super) unsafe fn start(
             let stop = AtomicBool::new(false);
             let image = job.render(&stop).map_err(|e| e.to_string())?;
             let bytes = export::png_raw(&image, &stop).map_err(|e| e.to_string())?;
+            let bytes = export::watermark::disk_png(bytes, &stop)?;
             crate::session_file_write::Staged::prepare_bytes(&path, bytes, &stop)
                 .and_then(|s| s.commit_new(&stop))
                 .map(|_| ())

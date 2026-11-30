@@ -1,11 +1,10 @@
 //! Message forwarding must not hold RefCell borrows across reentrant Win32 calls; panics must not cross the ABI.
 use super::State;
 use crate::editor::Tool;
-use crate::viewport::Point;
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 #[path = "procedure_paint.rs"]
@@ -13,6 +12,7 @@ mod paint;
 pub(super) use paint::resize_frame;
 #[path = "procedure_geometry.rs"]
 mod geometry;
+pub(super) use geometry::logical_point;
 #[path = "paint_scope.rs"]
 mod paint_scope;
 #[path = "procedure_render_recovery.rs"]
@@ -88,6 +88,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     if let Some(result) = super::text_input::inline::dispatch(hwnd, state, msg, wp, lp) {
         return result;
+    }
+    if super::pixel_ruler_hud::gesture(hwnd, state, msg, wp, lp) {
+        return LRESULT(0);
     }
     if super::text_input::callout::dispatch(hwnd, state, msg, lp) {
         return LRESULT(0);
@@ -503,12 +506,4 @@ pub(super) unsafe fn focus_host(hwnd: HWND, state: &State) -> bool {
         }
     }
     state.lifetime.owns(hwnd)
-}
-
-pub(super) unsafe fn logical_point(hwnd: HWND, lp: LPARAM) -> Point {
-    let scale = 96.0 / GetDpiForWindow(hwnd).max(1) as f32;
-    Point {
-        x: lp.0 as i16 as f32 * scale,
-        y: (lp.0 >> 16) as i16 as f32 * scale,
-    }
 }

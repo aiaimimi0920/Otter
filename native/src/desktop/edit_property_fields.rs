@@ -349,9 +349,8 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
                     2,
                     64,
                 )
-            } else if let Some(Color(r, g, b)) = solid {
-                let hex = format!("#{r:02X}{g:02X}{b:02X}");
-                action(SOLID_COLOR, "edit-solid-color", &hex, false)
+            } else if solid.is_some() {
+                color(SOLID_COLOR, "edit-solid-color", solid, 1., false)
             } else {
                 number(CELL, "edit-mosaic-cell", style.mosaic_cell(), 2, 64)
             };

@@ -55,6 +55,10 @@ pub(super) unsafe fn hit_test(hwnd: HWND, state: &State, lp: LPARAM) -> i32 {
         return HTCLIENT as i32;
     }
     let c = state.canvas.borrow();
+    if c.ruler.enabled && c.pinned && !c.live_pin && c.minified.is_none() {
+        // A ruler drag belongs to the canvas, not the caption move loop.
+        return HTCLIENT as i32;
+    }
     if c.tool == Tool::Pan
         || (c.tool == Tool::Select
             && !c.selection_enabled

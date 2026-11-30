@@ -68,7 +68,10 @@ pub(in crate::desktop) fn apply(
 // 4x4 subpixel coverage matches native content erasure precision, without promising byte-identical browser edges.
 fn coverage(x: u32, y: u32, width: u32, height: u32, radius: f64) -> f64 {
     let r = radius.min(width.min(height) as f64 / 2.0);
-    if r <= 0.0 {
+    if r <= 0.0
+        || ((x as f64) >= r && ((width - x - 1) as f64) >= r)
+        || ((y as f64) >= r && ((height - y - 1) as f64) >= r)
+    {
         return 1.0;
     }
     let mut hits = 0;
@@ -91,6 +94,7 @@ fn shadow(
     settings: &Settings,
     size: (u32, u32),
     origin: (u32, u32),
+    header: u32,
     cancel: &AtomicBool,
 ) -> Result<Option<crate::pixels::Pixels>> {
     if !settings.shadow {
@@ -105,7 +109,7 @@ fn shadow(
             .ok_or_else(|| Error::new(E_INVALIDARG, "Beautify shadow dimensions overflow"))?,
     );
     let (mut bytes, lease) = allocate(source_size)?;
-    let card_height = inner.height + settings.header.height();
+    let card_height = inner.height + header;
     for y in 0..card_height {
         check(cancel)?;
         for x in 0..inner.width {
@@ -144,14 +148,31 @@ fn shadow(
 }
 
 fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Image> {
+    compose_scaled(inner, settings, 1., cancel)
+}
+
+pub(in crate::desktop) fn compose_scaled(
+    inner: &Image,
+    settings: &Settings,
+    scale: f64,
+    cancel: &AtomicBool,
+) -> Result<Image> {
     check(cancel)?;
+    let settings = Settings {
+        padding: (settings.padding as f64 * scale).round() as u32,
+        radius: settings.radius * scale,
+        shadow_sigma: settings.shadow_sigma * scale as f32,
+        shadow_offset: (settings.shadow_offset as f64 * scale).round() as u32,
+        ..*settings
+    };
+    let header = (settings.header.height() as f64 * scale).round() as u32;
     if checked_image_bytes(inner.width, inner.height) != Some(inner.pixels.len()) {
         return Err(Error::new(E_INVALIDARG, "Invalid beautify source"));
     }
     let canvas = otter_core::beautify_layout::Canvas::fit(
         (inner.width, inner.height),
         settings.padding,
-        settings.header.height(),
+        header,
         settings.ratio,
     )
     .ok_or_else(|| Error::new(E_INVALIDARG, "Beautify dimensions exceed pixel limits"))?;
@@ -159,9 +180,10 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
     let (mut bytes, lease) = allocate((width, height))?;
     let shadow = shadow(
         inner,
-        settings,
+        &settings,
         (width, height),
-        (canvas.left, canvas.top - settings.header.height()),
+        (canvas.left, canvas.top - header),
+        header,
         cancel,
     )?;
     let denominator = (width as f64).powi(2) + (height as f64).powi(2);
@@ -188,20 +210,18 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
             } else {
                 bytes[at + 3] = 255;
             }
-            let bar_top = canvas.top - settings.header.height();
+            let bar_top = canvas.top - header;
             if x >= canvas.left
                 && x - canvas.left < inner.width
                 && (bar_top..canvas.top).contains(&y)
             {
                 let (hx, hy) = (x - canvas.left, y - bar_top);
-                let cover = coverage(
-                    hx,
-                    hy,
-                    inner.width,
-                    inner.height + settings.header.height(),
-                    settings.radius,
+                let cover = coverage(hx, hy, inner.width, inner.height + header, settings.radius);
+                let color = settings.header.pixel(
+                    (inner.width as f64 / scale).round() as u32,
+                    (hx as f64 / scale) as u32,
+                    (hy as f64 / scale) as u32,
                 );
-                let color = settings.header.pixel(inner.width, hx, hy);
                 for channel in 0..4 {
                     let c = color.get(channel).copied().unwrap_or(255);
                     bytes[at + channel] = (f64::from(c) * cover
@@ -219,9 +239,9 @@ fn compose(inner: &Image, settings: &Settings, cancel: &AtomicBool) -> Result<Im
                 let from = ((iy * inner.width + ix) * 4) as usize;
                 let cover = coverage(
                     ix,
-                    iy + settings.header.height(),
+                    iy + header,
                     inner.width,
-                    inner.height + settings.header.height(),
+                    inner.height + header,
                     settings.radius,
                 );
                 if settings.transparent {

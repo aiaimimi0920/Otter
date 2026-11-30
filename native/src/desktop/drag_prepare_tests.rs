@@ -1,4 +1,6 @@
 use super::*;
+#[path = "export_policy_output_tests.rs"]
+mod policy_output;
 use std::{
     fs,
     time::{Duration, Instant},

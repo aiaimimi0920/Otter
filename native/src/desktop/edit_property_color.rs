@@ -44,9 +44,23 @@ pub(super) unsafe fn execute(
             return Ok(());
         };
         ColorOptions {
-            initial: initial(v.style, id == FILL),
-            palette: state.edit_palette.borrow().colors.clone(),
-            screen_pick: v.selected.is_none(),
+            initial: if id == SOLID_COLOR {
+                let Some(Color(r, g, b)) = v.style.solid_mask() else {
+                    return Ok(());
+                };
+                Rgba::rgb(r, g, b)
+            } else {
+                initial(v.style, id == FILL)
+            },
+            palette: state
+                .edit_palette
+                .borrow()
+                .colors
+                .iter()
+                .copied()
+                .filter(|p| id != SOLID_COLOR || p.a == 255)
+                .collect(),
+            screen_pick: id != SOLID_COLOR && v.selected.is_none(),
             icons: icons(),
         }
     };
@@ -67,6 +81,12 @@ unsafe fn accept(
 ) -> Result<()> {
     // Validate evidence first, then independently delete defaults; deletion itself changes default style and must not wrongly reject subsequent Apply.
     let valid = menus::valid_target(owner, state, target);
+    if id == SOLID_COLOR {
+        if valid {
+            apply_mask(&mut state.canvas.borrow_mut(), result.action);
+        }
+        return Ok(());
+    }
     state
         .edit_palette
         .borrow_mut()
@@ -83,6 +103,19 @@ unsafe fn accept(
         ColorAction::Cancel => (),
     }
     Ok(())
+}
+pub(super) fn apply_mask(c: &mut Canvas, action: ColorAction) {
+    let ColorAction::Apply(rgb) = action else {
+        return;
+    };
+    let Some(v) = fields::view(c) else { return };
+    if v.tool == crate::editor::Tool::Mosaic && v.style.solid_mask().is_some() {
+        apply::restyle(
+            c,
+            v.selected,
+            v.style.with_solid_mask(Some(Color(rgb.r, rgb.g, rgb.b))),
+        );
+    }
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "edit_property_color_tests.rs"]

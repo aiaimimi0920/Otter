@@ -5,8 +5,18 @@ use windows::Win32::{Graphics::Gdi::*, UI::Controls::DRAWITEMSTRUCT};
 pub(in crate::desktop) fn prepare(image: Image) -> Result<Image, crate::long_capture::Error> {
     prepare_with(image, crate::pixels::reserve)
 }
+pub(in crate::desktop) fn jpeg_preview(image: Image) -> Result<Image, crate::long_capture::Error> {
+    composite(image, Some(255), crate::pixels::reserve)
+}
 fn prepare_with(
     image: Image,
+    reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
+) -> Result<Image, crate::long_capture::Error> {
+    composite(image, None, reserve)
+}
+fn composite(
+    image: Image,
+    matte: Option<u32>,
     reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
 ) -> Result<Image, crate::long_capture::Error> {
     use crate::long_capture::Error;
@@ -32,11 +42,11 @@ fn prepare_with(
     for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
         let x = index % image.width as usize;
         let y = index / image.width as usize;
-        let background = if ((x / 8) + (y / 8)).is_multiple_of(2) {
+        let background = matte.unwrap_or(if ((x / 8) + (y / 8)).is_multiple_of(2) {
             208u32
         } else {
             168
-        };
+        });
         let alpha = u32::from(pixel[3]);
         for channel in &mut pixel[..3] {
             *channel =

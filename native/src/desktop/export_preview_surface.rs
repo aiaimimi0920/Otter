@@ -1,0 +1,121 @@
+//! Cache only a reduced, already composited PBGRA image. Never resize the raw
+//! source and replay full-resolution redaction coordinates on the thumbnail.
+use super::*;
+use crate::desktop::{drag_preview, thumbnail_display};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use windows::Win32::Foundation::E_OUTOFMEMORY;
+
+#[derive(Clone)]
+pub(in crate::desktop) struct Draft {
+    pub source: Arc<codec::Source>,
+    pub format: codec::Format,
+    pub wrapper: Option<source_resolution::beautify::Settings>,
+    pub mark: Option<(watermark::Settings, Option<String>)>,
+}
+impl Draft {
+    pub fn encode(&self, stop: &AtomicBool) -> Result<crate::pixels::Pixels> {
+        self.source.encode_wrapped(
+            self.format,
+            self.wrapper.as_ref(),
+            self.mark.as_ref().map(|(s, a)| (s, a.as_deref())),
+            stop,
+            |_, _| Ok(()),
+        )
+    }
+}
+
+struct Flat {
+    small: Image,
+    full: (u32, u32),
+}
+#[derive(Default)]
+pub(in crate::desktop) struct Cache(OnceLock<Flat>);
+impl Cache {
+    pub fn render(&self, draft: &Draft, stop: &AtomicBool) -> Result<Image> {
+        let _apt = Apartment::new()?;
+        unsafe {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            if self.0.get().is_none() {
+                let src = &draft.source;
+                let composed = src.style.compose(
+                    &src.image,
+                    &src.editor,
+                    &wic,
+                    src.opacity,
+                    crate::pixels::reserve,
+                )?;
+                let (mut w, mut h) = (0, 0);
+                composed.bitmap.GetSize(&mut w, &mut h)?;
+                let (width, height) = drag_preview::dimensions(w, h)?;
+                let scaler = wic.CreateBitmapScaler()?;
+                scaler.Initialize(
+                    &composed.bitmap,
+                    width,
+                    height,
+                    WICBitmapInterpolationModeFant,
+                )?;
+                let size = (width * height * 4) as usize;
+                let lease =
+                    crate::pixels::reserve(size).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
+                let mut data = vec![0; size];
+                scaler.CopyPixels(std::ptr::null(), width * 4, &mut data)?;
+                // Immutable per modal. Even a superseded style can populate its base.
+                let _ = self.0.set(Flat {
+                    small: Image {
+                        width,
+                        height,
+                        pixels: crate::pixels::Pixels::from_reserved(data, lease),
+                    },
+                    full: (w, h),
+                });
+            }
+            if stop.load(Ordering::Acquire) {
+                return Err(Error::from(windows::Win32::Foundation::E_ABORT));
+            }
+            let base = self.0.get().unwrap();
+            let (image, full) = if let Some(s) = &draft.wrapper {
+                let scale = base.small.width.max(base.small.height) as f64
+                    / base.full.0.max(base.full.1) as f64;
+                let dims = otter_core::beautify_layout::Canvas::fit(
+                    base.full,
+                    s.padding,
+                    s.header.height(),
+                    s.ratio,
+                )
+                .ok_or_else(|| Error::from(E_INVALIDARG))?;
+                (
+                    source_resolution::beautify::compose_scaled(&base.small, s, scale, stop)?,
+                    (dims.width, dims.height),
+                )
+            } else {
+                (base.small.clone(), base.full)
+            };
+            let _lease = crate::pixels::reserve(image.pixels.len())
+                .ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
+            let bmp = wic.CreateBitmapFromMemory(
+                image.width,
+                image.height,
+                &GUID_WICPixelFormat32bppPBGRA,
+                image.width * 4,
+                &image.pixels,
+            )?;
+            if let Some((s, app)) = &draft.mark {
+                watermark::paint_scaled(&bmp, s, app.as_deref(), stop, [full.0, full.1])?;
+            }
+            let preview = drag_preview::prepare(&wic, &bmp)?;
+            let image = Image {
+                width: preview.width,
+                height: preview.height,
+                pixels: preview.pixels,
+            };
+            if matches!(draft.format, codec::Format::Jpeg(_)) {
+                thumbnail_display::jpeg_preview(image)
+            } else {
+                thumbnail_display::prepare(image)
+            }
+            .map_err(|e| Error::new(E_FAIL, format!("Export preview: {e:?}")))
+        }
+    }
+}

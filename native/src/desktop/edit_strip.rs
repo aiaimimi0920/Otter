@@ -109,9 +109,6 @@ unsafe fn choice(panel: HWND, id: u16) -> usize {
     }
 }
 fn allowed(state: &State, available: Availability, command: usize) -> bool {
-    if command == usize::from(catalog::BEAUTIFY) {
-        return available.allows(super::super::context_menu::EXPORT);
-    }
     if matches!(command, c if c == catalog::OCR as usize || c == catalog::TRANSLATE as usize) {
         return available.allows(0x53)
             && available.allows(super::super::context_menu::COLOR)
@@ -340,10 +337,7 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bo
         refresh(state);
         return;
     }
-    let result = if id == catalog::BEAUTIFY {
-        super::super::export_job::start_with_beautify(owner, state, true);
-        Ok(())
-    } else if matches!(id, catalog::OCR | catalog::TRANSLATE) {
+    let result = if matches!(id, catalog::OCR | catalog::TRANSLATE) {
         super::super::edit_mode::execute(owner, state, true).and_then(|()| {
             super::super::extension_overlay::toggle(owner, state, id == catalog::TRANSLATE)
         })

@@ -55,7 +55,7 @@ pub(super) fn save_new_with_opacity(
     editor: &Editor,
     opacity: f32,
 ) -> std::result::Result<(), String> {
-    save_allocated(image, editor, opacity, None, || {
+    save_allocated(image, editor, opacity, None, false, || {
         crate::file_naming::allocate::create_exact(path).map(|file| (file, path.to_path_buf()))
     })
     .map(|_| ())
@@ -66,6 +66,7 @@ fn save_allocated(
     editor: &Editor,
     opacity: f32,
     decoration: Option<&style::Snapshot>,
+    watermark_enabled: bool,
     allocate: impl FnOnce() -> std::io::Result<(std::fs::File, std::path::PathBuf)>,
 ) -> std::result::Result<std::path::PathBuf, String> {
     let _apartment = Apartment::new().map_err(|error| error.to_string())?;
@@ -77,6 +78,12 @@ fn save_allocated(
         .unwrap_or_default()
         .compose(image, editor, &wic, opacity, crate::pixels::reserve)
         .map_err(|error| error.to_string())?;
+    watermark::paint_default(
+        &bitmap.bitmap,
+        watermark_enabled,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| e.to_string())?;
     let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap).map_err(|error| error.to_string())?;
     drop(bitmap);
     // create_new atomically rejects existing files; never truncate targets first or delete existing user content on failure.
@@ -475,3 +482,5 @@ mod raster_export_tests;
 #[cfg(test)]
 #[path = "export_base_opacity_tests.rs"]
 mod base_opacity_tests;
+#[path = "export_preview_surface.rs"]
+pub(super) mod preview_surface;

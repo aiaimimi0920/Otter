@@ -13,8 +13,11 @@ use windows::{
         UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
+#[path = "pixel_ruler_drag.rs"]
+mod drag;
 #[path = "pixel_ruler_geometry.rs"]
 mod geometry;
+pub(super) use drag::gesture;
 use geometry::{Geometry, Reading};
 pub(super) const TOGGLE: usize = 0x2ced;
 pub(super) const TOLERANCE: usize = 0x2cee;
@@ -25,14 +28,27 @@ pub(super) struct Hud {
     pointer: Option<[i32; 2]>,
     view: Option<(display_snapshot::Stamp, Geometry, u64)>,
     pub reading: Option<Reading>,
+    drag: Option<drag::Segment>,
 }
 impl Hud {
+    #[cfg(test)]
+    pub(super) fn segment_size(&self) -> Option<[u32; 2]> {
+        self.drag
+            .as_ref()
+            .filter(|d| !d.invalid)
+            .map(|d| d.reading.size)
+    }
     fn clear(&mut self) {
         self.view = None;
         self.reading = None;
     }
     pub(super) unsafe fn paint(&self, t: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
-        let Some(r) = self.reading else { return };
+        if self.drag.as_ref().is_some_and(|d| d.invalid) {
+            return;
+        }
+        let Some(r) = self.drag.as_ref().map(|d| d.reading).or(self.reading) else {
+            return;
+        };
         let scale = 96. / r.dpi as f32;
         let pt = |x: f32, y: f32| D2D_POINT_2F {
             x: x * scale,
@@ -48,20 +64,37 @@ impl Hud {
                 b: value,
                 a: 1.,
             });
-            t.DrawLine(pt(l, y), pt(b, y), brush, width, None);
-            t.DrawLine(pt(x, u), pt(x, d), brush, width, None);
+            if let Some(line) = &self.drag {
+                t.DrawLine(
+                    pt(line.start[0] as f32 + 0.5, line.start[1] as f32 + 0.5),
+                    pt(x, y),
+                    brush,
+                    width,
+                    None,
+                );
+            } else {
+                t.DrawLine(pt(l, y), pt(b, y), brush, width, None);
+                t.DrawLine(pt(x, u), pt(x, d), brush, width, None);
+            }
         }
-        let text = crate::ui_text::format(
-            "pin-ruler-reading",
-            &[
-                ("width", r.size[0].into()),
-                ("height", r.size[1].into()),
-                ("left", r.margins[0].into()),
-                ("top", r.margins[1].into()),
-                ("right", r.margins[2].into()),
-                ("bottom", r.margins[3].into()),
-            ],
-        );
+        let text = if self.drag.is_some() {
+            crate::ui_text::format(
+                "pin-ruler-drag-size",
+                &[("width", r.size[0].into()), ("height", r.size[1].into())],
+            )
+        } else {
+            crate::ui_text::format(
+                "pin-ruler-reading",
+                &[
+                    ("width", r.size[0].into()),
+                    ("height", r.size[1].into()),
+                    ("left", r.margins[0].into()),
+                    ("top", r.margins[1].into()),
+                    ("right", r.margins[2].into()),
+                    ("bottom", r.margins[3].into()),
+                ],
+            )
+        };
         if let Ok(fmt) = super::annotation_text::shared_factory().and_then(|f| {
             f.CreateTextFormat(
                 w!("Segoe UI"),
@@ -122,6 +155,12 @@ pub(super) unsafe fn command(hwnd: HWND, s: &State, id: usize) {
         };
     }
     c.ruler.clear();
+    let release = c.ruler.drag.take().is_some_and(|d| d.active);
+    c.ruler.pointer = None;
+    drop(c);
+    if release && GetCapture() == hwnd {
+        let _ = ReleaseCapture();
+    }
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
 pub(super) unsafe fn shortcut(hwnd: HWND, s: &State, wp: WPARAM, lp: LPARAM) -> bool {
@@ -187,6 +226,22 @@ pub(super) unsafe fn observe(hwnd: HWND, s: &State, msg: u32, lp: LPARAM) {
     }
 }
 pub(super) fn prepare(c: &mut Canvas, admitted: bool, client: [u32; 2], dpi: u32) {
+    if c.ruler
+        .drag
+        .as_ref()
+        .is_some_and(|d| !admitted || !d.valid(c, client, dpi))
+    {
+        if let Some(d) = c.ruler.drag.as_mut().filter(|d| d.active) {
+            // Hide stale geometry, but retain ownership until button-up or capture loss.
+            d.invalid = true;
+        } else {
+            c.ruler.drag = None;
+        }
+    }
+    if c.ruler.drag.is_some() {
+        c.ruler.clear();
+        return;
+    }
     if !c.ruler.enabled || c.ruler.pointer.is_none() {
         return;
     }

@@ -9,6 +9,89 @@ fn packed(p: POINT) -> LPARAM {
     LPARAM(((p.x as u16 as u32) | ((p.y as u16 as u32) << 16)) as i32 as isize)
 }
 #[test]
+fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(false);
+        let hwnd = f.owner.0;
+        let mut c = desktop::edit_properties::redaction_output_tests::fixture_sized(true, 200, 160);
+        c.software_renderer = true;
+        c.select_tool(crate::editor::Tool::Pan);
+        *f.state.canvas.borrow_mut() = c;
+        SetWindowPos(
+            hwnd,
+            None,
+            -400,
+            80,
+            320,
+            260,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+        .unwrap();
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+        let paint = || {
+            InvalidateRect(Some(hwnd), None, false).unwrap();
+            SendMessageW(hwnd, WM_PAINT, None, None);
+        };
+        let png = || {
+            let c = f.state.canvas.borrow();
+            export::style::Snapshot::default()
+                .encoded_png(c.image.as_ref().unwrap(), &c.editor, 1.)
+                .unwrap()
+        };
+        let baseline = png();
+        for (menu, zoom) in [(true, 1.), (false, 1.5)] {
+            {
+                let mut c = f.state.canvas.borrow_mut();
+                c.viewport.origin = Default::default();
+                c.viewport.scale = zoom * 96. / GetDpiForWindow(hwnd) as f32;
+            }
+            paint();
+            let sample = || {
+                f.state
+                    .canvas
+                    .borrow()
+                    .ruler_strip(desktop::ruler_surface::Strip {
+                        x: 48,
+                        y: 48,
+                        w: 1,
+                        h: 1,
+                    })
+                    .unwrap()
+                    .pixels
+            };
+            let before = sample();
+            if menu {
+                context_menu::execute(hwnd, &f.state, hud::TOGGLE).unwrap();
+            } else {
+                SendMessageW(
+                    hwnd,
+                    WM_SYSKEYDOWN,
+                    Some(WPARAM(b'R' as usize)),
+                    Some(LPARAM(1 << 29)),
+                );
+            }
+            assert!(f.state.canvas.borrow().ruler.enabled);
+            let pt = |n| Some(packed(POINT { x: n, y: n }));
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, pt(24));
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), pt(66));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, pt(84));
+            paint();
+            assert_ne!(sample(), before, "submitted line on own software surface");
+            assert_eq!(
+                f.state.canvas.borrow().ruler.segment_size(),
+                Some([(60. / zoom) as u32; 2])
+            );
+            assert_eq!(png(), baseline);
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(27)), None);
+            assert!(!f.state.canvas.borrow().ruler.enabled);
+            paint();
+            assert_eq!(sample(), before);
+        }
+    });
+}
+#[test]
 fn private_pin_hover_measures_only_presented_mask_in_export_coordinates() {
     desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = desktop::Apartment::new().unwrap();

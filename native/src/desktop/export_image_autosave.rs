@@ -69,6 +69,7 @@ impl Request {
                 super::export::png_raw(&cropped, &cancel).map_err(|e| e.to_string())?
             }
         };
+        let png = super::export::watermark::disk_png(png, &cancel)?;
         let receipt = if let Source::Frozen(bounds) = &self.key.source {
             let digest = ring::digest::digest(&ring::digest::SHA256, &png);
             let key = (

@@ -28,8 +28,16 @@ pub(in crate::desktop) fn fixture_sized(rect: bool, width: u32, height: u32) -> 
     assert!(fields::fields(&c).iter().any(|f| f.id == SOLID_MASK));
     unsafe {
         apply::value(&mut c, SOLID_MASK, None).unwrap();
-        apply::value(&mut c, SOLID_COLOR, None).unwrap();
-        apply::value(&mut c, SOLID_COLOR, None).unwrap();
+        color_picker::apply_mask(
+            &mut c,
+            neuro_mini_ui::ColorAction::Apply(neuro_mini_ui::Rgba {
+                r: 64,
+                g: 64,
+                b: 64,
+                a: 0,
+            }),
+        );
+        color_picker::apply_mask(&mut c, neuro_mini_ui::ColorAction::Cancel);
         if rect {
             apply::value(&mut c, EFFECT_RECT, None).unwrap();
         }

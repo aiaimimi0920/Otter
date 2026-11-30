@@ -10,7 +10,6 @@ pub(super) const EFFECT: u16 = 0x6106;
 pub(super) const RASTER: u16 = 0x6107;
 pub(super) const OCR: u16 = 0x6108;
 pub(super) const TRANSLATE: u16 = 0x6109;
-pub(super) const BEAUTIFY: u16 = 0x610a;
 pub(super) use super::icons::icon;
 fn button(id: u16, label: &'static str, command: usize, dropdown: bool) -> Item {
     Item::Button(Button {
@@ -42,7 +41,6 @@ pub(super) fn items() -> Vec<Item> {
         button(EFFECT, "edit-mosaic", 0x4d, true),
         button(0x57, "edit-eraser", 0x57, false),
         button(0x102e, "edit-crop", 0x102e, false),
-        button(BEAUTIFY, "beautify-enable", BEAUTIFY as usize, false),
         Item::Divider,
     ];
     items.extend((0x6300..0x6308).map(Item::Slot));

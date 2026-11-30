@@ -20,7 +20,6 @@ pub struct Options {
     pub layout: Layout,
     pub fit: bool,
     pub gap: u32,
-    pub background: [u8; 3],
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -100,15 +99,8 @@ impl Options {
         if !lease.grow_to(out.capacity()) {
             return Err(Failure::Budget);
         }
-        let [b, g, r] = self.background;
-        for _ in 0..height {
-            if stopped() {
-                return Err(Failure::Cancelled);
-            }
-            for _ in 0..width {
-                out.extend_from_slice(&[b, g, r, 255])
-            }
-        }
+        // Disjoint tiles: PBGRA source-over transparent black is the source itself.
+        out.resize(bytes, 0);
         for (i, (f, (w, h))) in inputs.iter().zip(sizes).enumerate() {
             let x = xs[i % cols] + (widths[i % cols] - w) / 2;
             let y = ys[i / cols] + (heights[i / cols] - h) / 2;
@@ -122,12 +114,7 @@ impl Options {
                     let at = ((sy * u64::from(f.width) + sx) * 4) as usize;
                     let to =
                         ((u64::from(y + dy) * u64::from(width) + u64::from(x + dx)) * 4) as usize;
-                    let alpha = 255 - u16::from(f.pixels[at + 3]);
-                    for k in 0..3 {
-                        out[to + k] = f.pixels[at + k].saturating_add(
-                            ((u16::from(self.background[k]) * alpha + 127) / 255) as u8,
-                        );
-                    }
+                    out[to..to + 4].copy_from_slice(&f.pixels[at..at + 4]);
                 }
             }
         }
@@ -155,19 +142,19 @@ mod tests {
             layout: Layout::Horizontal,
             fit: true,
             gap: 1,
-            background: [255, 255, 255],
         };
         let f = o.compose(&inputs, || false).unwrap();
         assert_eq!((f.width, f.height), (5, 2));
         for row in f.pixels.chunks_exact(20) {
-            assert_eq!(&row[..8], &[127, 127, 255, 255].repeat(2));
-            assert_eq!(&row[8..12], &[255; 4]);
+            assert_eq!(&row[..8], &[0, 0, 128, 128].repeat(2));
+            assert_eq!(&row[8..12], &[0; 4]);
             assert_eq!(&row[12..], &[9, 7, 1, 255].repeat(2));
         }
         o.layout = Layout::Grid;
         o.fit = false;
         let f = o.compose(&inputs, || false).unwrap();
         assert_eq!((f.width, f.height), (4, 2));
+        assert_eq!(&f.pixels[16..24], &[0; 8]);
         assert_eq!(&inputs[0].pixels[..], &[0, 0, 128, 128]);
     }
     #[test]
@@ -176,7 +163,6 @@ mod tests {
             layout: Layout::Vertical,
             fit: true,
             gap: 0,
-            background: [0; 3],
         };
         let inputs = [flat(1, 1000, [0; 4]), flat(2000, 1, [0; 4])];
         assert_eq!(o.compose(&inputs, || false).err(), Some(Failure::Budget));

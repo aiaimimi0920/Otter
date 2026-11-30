@@ -40,8 +40,7 @@ const RATIOS: [(Ratio, &str); 5] = [
     (Ratio::Portrait, "9:16"),
 ];
 
-#[derive(Clone, Copy, serde::Deserialize, serde::Serialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Controls {
     enabled: bool,
     background: usize,
@@ -69,17 +68,12 @@ impl Default for Controls {
 }
 
 impl Controls {
-    pub(super) fn expand(&mut self) {
-        self.enabled = true;
-    }
-    pub(super) fn valid(&self) -> bool {
-        self.background < BACKGROUNDS.len()
-            && self.ratio < RATIOS.len()
-            && self.padding <= 256
-            && self.padding % 8 == 0
-            && self.radius <= 48
-            && self.radius % 4 == 0
-            && matches!(self.strength, 0 | 20 | 35 | 60)
+    pub(super) fn active_preset(&self) -> i32 {
+        if self.enabled {
+            BACKGROUND
+        } else {
+            TOGGLE
+        }
     }
     pub(super) unsafe fn choose_color(&mut self, hwnd: HWND, id: i32) -> bool {
         if !self.enabled
@@ -98,13 +92,16 @@ impl Controls {
     }
     pub(super) fn command(&mut self, id: i32) -> bool {
         if id == TOGGLE {
-            self.enabled = !self.enabled;
+            *self = Self::default(); // Original is a preset, not an enable switch.
             return true;
         }
-        if !self.enabled {
+        if !(BACKGROUND..=HEADER).contains(&id) {
             return false;
         }
+        let previously_enabled = self.enabled;
+        self.enabled = true;
         match id {
+            BACKGROUND if !previously_enabled => {}
             BACKGROUND => self.background = (self.background + 1) % BACKGROUNDS.len(),
             ASPECT => self.ratio = (self.ratio + 1) % RATIOS.len(),
             PADDING => self.padding = (self.padding + 8) % 264,
@@ -145,22 +142,13 @@ impl Controls {
     }
 
     pub(super) unsafe fn render(&self, hwnd: HWND) -> Result<()> {
-        label(
-            hwnd,
-            TOGGLE,
-            text(if self.enabled {
-                "beautify-disable"
-            } else {
-                "beautify-enable"
-            }),
-        )?;
+        label(hwnd, TOGGLE, text("export-original-preset"))?;
         for id in BACKGROUND..=LAST_COLOR {
             let child = GetDlgItem(Some(hwnd), id)?;
-            let visible =
-                self.enabled && (id < FIRST_COLOR || BACKGROUNDS[self.background] == "custom");
+            let visible = id < FIRST_COLOR || BACKGROUNDS[self.background] == "custom";
             let _ = ShowWindow(child, if visible { SW_SHOW } else { SW_HIDE });
         }
-        if self.enabled {
+        {
             let preset = text(match self.background {
                 0 => "beautify-sunset",
                 1 => "beautify-ocean",

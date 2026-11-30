@@ -2,6 +2,14 @@
 use super::State;
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
+pub(in crate::desktop) unsafe fn logical_point(hwnd: HWND, lp: LPARAM) -> crate::viewport::Point {
+    let scale = 96.0 / windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(1) as f32;
+    crate::viewport::Point {
+        x: lp.0 as i16 as f32 * scale,
+        y: (lp.0 >> 16) as i16 as f32 * scale,
+    }
+}
+
 /// Performance audit optimization (Tier 2.2):
 /// Skip post-message `tool_panel::refresh` on uncommitted geometry probes (`WM_WINDOWPOSCHANGING`, `WM_NCCALCSIZE`),
 /// pure read-only hit-test/cursor/background queries (`WM_NCHITTEST`, `WM_SETCURSOR`, `WM_ERASEBKGND`, `WM_GETICON`)

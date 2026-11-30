@@ -1,7 +1,7 @@
 //! A modal owns one immutable source, one running encoder and one latest request.
 //! Cancelled encoders never touch windows or files; the permit lives until worker exit.
 use crate::desktop::export::codec::{Format, Source};
-use crate::pixels::Pixels;
+use crate::desktop::export::preview_surface::{Cache, Draft};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -30,9 +30,10 @@ impl Drop for Slot {
 }
 
 type Image = crate::desktop::image::Image;
-type Candidate = (Pixels, Option<Image>);
+type Candidate = Image;
 pub(super) struct Preview {
     source: Arc<Source>,
+    cache: Arc<Cache>,
     pub desired: Format,
     mark: Option<(crate::desktop::export::watermark::Settings, Option<String>)>,
     wrapper: Option<crate::desktop::export::source_resolution::beautify::Settings>,
@@ -41,13 +42,14 @@ pub(super) struct Preview {
         Arc<AtomicBool>,
         JoinHandle<Result<Candidate, String>>,
     )>,
-    pub result: Option<Result<Pixels, String>>,
+    pub result: Option<Result<(), String>>,
     pub thumbnail: Option<Image>,
 }
 impl Preview {
     pub fn new(source: Source) -> Self {
         Self {
             source: Arc::new(source),
+            cache: Default::default(),
             desired: Format::Png,
             mark: None,
             wrapper: None,
@@ -104,9 +106,8 @@ impl Preview {
                 .join()
                 .unwrap_or_else(|_| Err("Image encoder stopped".into()));
             if self.desired == fmt && !stop.load(Ordering::Acquire) {
-                self.result = Some(value.map(|(bytes, image)| {
-                    self.thumbnail = image;
-                    bytes
+                self.result = Some(value.map(|image| {
+                    self.thumbnail = Some(image);
                 }));
             }
         }
@@ -119,10 +120,9 @@ impl Preview {
                 self.result = Some(Err("Output workers busy".into()));
                 return false;
             };
-            let source = self.source.clone();
+            let draft = self.draft();
+            let cache = self.cache.clone();
             let fmt = self.desired;
-            let wrapper = self.wrapper;
-            let mark = self.mark.clone();
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
             match std::thread::Builder::new()
@@ -130,36 +130,7 @@ impl Preview {
                 .spawn(move || {
                     let _slot = slot;
                     let _permit = permit;
-                    let mut image = None;
-                    source
-                        .encode_wrapped(
-                            fmt,
-                            wrapper.as_ref(),
-                            mark.as_ref().map(|(s, a)| (s, a.as_deref())),
-                            &flag,
-                            |wic, bitmap| {
-                                if wrapper.is_some() || mark.is_some() {
-                                    let scaled =
-                                        crate::desktop::drag_preview::prepare(wic, bitmap)?;
-                                    image = Some(
-                                        crate::desktop::thumbnail_display::prepare(Image {
-                                            width: scaled.width,
-                                            height: scaled.height,
-                                            pixels: scaled.pixels,
-                                        })
-                                        .map_err(|e| {
-                                            windows::core::Error::new(
-                                                windows::Win32::Foundation::E_FAIL,
-                                                format!("Export preview: {e:?}"),
-                                            )
-                                        })?,
-                                    );
-                                }
-                                Ok(())
-                            },
-                        )
-                        .map(|bytes| (bytes, image))
-                        .map_err(|e| e.to_string())
+                    cache.render(&draft, &flag).map_err(|e| e.to_string())
                 }) {
                 Ok(job) => self.job = Some((fmt, stop, job)),
                 Err(e) => self.result = Some(Err(e.to_string())),
@@ -168,10 +139,12 @@ impl Preview {
         self.job.is_some()
     }
 
-    pub fn settle(&mut self) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while self.poll() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+    pub fn draft(&self) -> Draft {
+        Draft {
+            source: self.source.clone(),
+            format: self.desired,
+            wrapper: self.wrapper,
+            mark: self.mark.clone(),
         }
     }
 }
