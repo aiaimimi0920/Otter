@@ -21,9 +21,50 @@ fn pump_until<T>(worker: thread::JoinHandle<T>) -> T {
     while !worker.is_finished() {
         assert!(Instant::now() < deadline, "Live worker fixture deadline");
         Window::pump();
-        thread::sleep(Duration::from_millis(1));
+        // Wake on provider messages; Sleep(1) can add a scheduler quantum
+        // per COM call which a normal GetMessage event loop does not incur.
+        unsafe {
+            MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
+        }
     }
     worker.join().unwrap()
+}
+
+#[test]
+fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password() {
+    use otter_runtime::capture_uia_probe::{Request, Worker, BUDGET};
+    let product = product();
+    let window = Window::new();
+    let rect = |id| unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(GetDlgItem(Some(window.hwnd), id).unwrap(), &mut r).unwrap();
+        [r.left, r.top, r.right, r.bottom]
+    };
+    let input = rect(101);
+    let password = rect(102);
+    let root = window.hwnd.0 as usize;
+    pump_until(thread::spawn(move || {
+        let mut child =
+            Worker::start_product_for_test(product.path()).expect("packaged geometry entry");
+        let mut sample = |r: [i32; 4]| {
+            child
+                .sample(
+                    Request {
+                        hwnd: root,
+                        pid: std::process::id(),
+                        point: [r[0] + 4, r[1] + 4],
+                    },
+                    Instant::now() + BUDGET,
+                    &|| false,
+                )
+                .expect("ordinary selector deadline")
+        };
+        assert!(
+            sample(input).contains(&input),
+            "first hover must not need a warm-up scan"
+        );
+        assert!(sample(password).is_empty(), "password geometry denied");
+    }));
 }
 
 #[test]

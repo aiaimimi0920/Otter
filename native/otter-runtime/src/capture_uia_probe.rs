@@ -81,9 +81,20 @@ impl Worker {
         Self::start_with(" --native-capture-geometry-worker", stopped)
     }
     fn start_with(suffix: &'static str, stopped: &impl Fn() -> bool) -> io::Result<Self> {
+        Self::start_at(&std::env::current_exe()?, suffix, stopped)
+    }
+    #[cfg(feature = "test-support")]
+    pub fn start_product_for_test(exe: &std::path::Path) -> io::Result<Self> {
+        Self::start_at(exe, " --native-capture-geometry-worker", &|| false)
+    }
+    fn start_at(
+        exe: &std::path::Path,
+        suffix: &'static str,
+        stopped: &impl Fn() -> bool,
+    ) -> io::Result<Self> {
         let deadline = Instant::now() + Duration::from_secs(2);
         let (mut pipe, endpoint) = Pipe::pair()?;
-        let child = bounded::start(
+        let child = bounded::start_at(
             endpoint.into_handle(),
             deadline,
             stopped,
@@ -93,6 +104,7 @@ impl Worker {
                 pool: &CAPACITY,
                 environment: bounded::Environment::SystemRoot,
             },
+            exe,
         )?;
         let mut ready = [0; 4];
         pipe.cancellable_io(deadline, child.handle(), stopped)

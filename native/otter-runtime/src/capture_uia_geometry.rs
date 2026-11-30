@@ -21,6 +21,7 @@ impl Drop for Apartment {
     }
 }
 pub(super) struct Scanner {
+    cache: IUIAutomationCacheRequest,
     client: IUIAutomation,
     _apartment: Apartment,
 }
@@ -39,10 +40,10 @@ fn check(target: &Target) -> Result<()> {
 }
 fn geometry(element: &IUIAutomationElement, pid: u32) -> Result<Rect> {
     unsafe {
-        if element.CurrentProcessId()? != pid as i32 || element.CurrentIsPassword()?.as_bool() {
+        if element.CachedProcessId()? != pid as i32 || element.CachedIsPassword()?.as_bool() {
             return Err(deny());
         }
-        let r = element.CurrentBoundingRectangle()?;
+        let r = element.CachedBoundingRectangle()?;
         Ok([r.left, r.top, r.right, r.bottom])
     }
 }
@@ -57,7 +58,18 @@ impl Scanner {
             // cancellable pipe and Job enforce the independent 40 ms budget.
             client.SetConnectionTimeout(500)?;
             client.SetTransactionTimeout(500)?;
+            // Each walker hop should cost one provider round trip, not one
+            // per property. Never request text, values, names or input patterns.
+            let cache = client.CreateCacheRequest()?;
+            for key in [
+                UIA_ProcessIdPropertyId,
+                UIA_IsPasswordPropertyId,
+                UIA_BoundingRectanglePropertyId,
+            ] {
+                cache.AddProperty(key)?;
+            }
             Ok(Self {
+                cache,
                 client: client.cast()?,
                 _apartment: apartment,
             })
@@ -70,38 +82,17 @@ impl Scanner {
         }
         check(&target)?;
         unsafe {
-            let root = self.client.ElementFromHandle(target.hwnd())?;
+            let root = self
+                .client
+                .ElementFromHandleBuildCache(target.hwnd(), &self.cache)?;
             if !hit(geometry(&root, req.pid)?, req.point) {
                 return Ok(Vec::new());
             }
             let walker = self.client.ControlViewWalker()?;
-            let point = POINT {
-                x: req.point[0],
-                y: req.point[1],
-            };
-            let mut result = None;
-            if let Ok(mut e) = self.client.ElementFromPoint(point) {
-                let mut path = Vec::new();
-                for _ in 0..MAX_DEPTH {
-                    // The transparent selector itself normally receives the hit.
-                    if e.CurrentProcessId()? != req.pid as i32 {
-                        break;
-                    }
-                    path.push(geometry(&e, req.pid)?);
-                    if self.client.CompareElements(&e, &root)?.as_bool() {
-                        result = Some(path);
-                        break;
-                    }
-                    let Ok(parent) = walker.GetParentElement(&e) else {
-                        break;
-                    };
-                    e = parent;
-                }
-            }
-            let rects = match result {
-                Some(path) => path,
-                None => Self::under_overlay(root, &walker, req)?,
-            };
+            // The input overlay owns the point hit. A global ElementFromPoint
+            // spends the provider deadline on the overlay (or another process)
+            // before the actual source walk. Start only at the admitted root.
+            let rects = self.under_overlay(root, &walker, req)?;
             check(&target)?;
             Ok(rects)
         }
@@ -109,6 +100,7 @@ impl Scanner {
     /// Do not hide the overlay or forward mouse events. Descend only into a
     /// containing branch of the window cached before showing the selector.
     unsafe fn under_overlay(
+        &self,
         mut node: IUIAutomationElement,
         walker: &IUIAutomationTreeWalker,
         req: Request,
@@ -116,7 +108,7 @@ impl Scanner {
         let mut path = vec![geometry(&node, req.pid)?];
         let mut remaining = 64;
         while path.len() < MAX_DEPTH && remaining > 0 {
-            let Ok(mut sibling) = walker.GetFirstChildElement(&node) else {
+            let Ok(mut sibling) = walker.GetFirstChildElementBuildCache(&node, &self.cache) else {
                 break;
             };
             let next = loop {
@@ -124,17 +116,18 @@ impl Scanner {
                     break None;
                 }
                 remaining -= 1;
-                if sibling.CurrentProcessId()? == req.pid as i32 {
-                    let r = sibling.CurrentBoundingRectangle()?;
+                if sibling.CachedProcessId()? == req.pid as i32 {
+                    let r = sibling.CachedBoundingRectangle()?;
                     let bounds = [r.left, r.top, r.right, r.bottom];
                     if hit(bounds, req.point) {
-                        if sibling.CurrentIsPassword()?.as_bool() {
+                        if sibling.CachedIsPassword()?.as_bool() {
                             return Err(deny());
                         }
                         break Some((sibling, bounds));
                     }
                 }
-                let Ok(other) = walker.GetNextSiblingElement(&sibling) else {
+                let Ok(other) = walker.GetNextSiblingElementBuildCache(&sibling, &self.cache)
+                else {
                     break None;
                 };
                 sibling = other;
