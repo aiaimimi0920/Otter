@@ -40,7 +40,10 @@ pub(super) struct Receipt {
 impl Receipt {
     pub(super) fn issue(target: Target, region: RECT, issued: u64, until: u64) -> Option<Self> {
         let b = target.bounds;
-        if issued >= until
+        if target.display == 0
+            || target.dpi == 0
+            || target.generation == 0
+            || issued >= until
             || region.left < b.left
             || region.top < b.top
             || region.right > b.right
@@ -115,6 +118,9 @@ impl Pending {
                     || s.brush_weights.len() > ink::POINTS
                     || s.text.is_some()
                     || s.blur.is_some()
+                    || s.solid_mask.is_some()
+                    || s.effect_rect
+                    || s.serial_arrow_tip.is_some()
                     || s.lens.is_some()
             })
         {

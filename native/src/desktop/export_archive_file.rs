@@ -9,7 +9,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle},
     },
     path::Path,
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, Ordering},
 };
 use windows::{
     core::PWSTR,
@@ -52,9 +52,21 @@ impl Staged {
         cancel: &AtomicBool,
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> io::Result<Self> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "recording export cancelled",
+            ));
+        }
         let mut staged = Self::recording_file(directory)?;
         crate::desktop::record_entry::codec::encode(source, &mut staged.file, choice, cancel)?;
         sync(&staged.file)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "recording export cancelled",
+            ));
+        }
         staged.recording = Some(choice.format);
         Ok(staged)
     }

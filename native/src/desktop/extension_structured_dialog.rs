@@ -24,6 +24,20 @@ impl Dialog<'_> {
         self.sheet.set(s);
     }
 }
+unsafe fn protected(h: HWND) -> Result<()> {
+    let mut affinity = 0;
+    GetWindowDisplayAffinity(h, &mut affinity)?;
+    if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
+        return Err(Error::new(E_ACCESSDENIED, text("ocr-structured-stale")));
+    }
+    Ok(())
+}
+unsafe fn owned_enabled(h: HWND, id: usize, lp: LPARAM) -> bool {
+    GetDlgItem(Some(h), id as i32).is_ok_and(|b| {
+        b.0 as isize == lp.0
+            && windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(b).as_bool()
+    })
+}
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, USER, lp.0);
@@ -50,17 +64,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         match msg {
             WM_INITDIALOG => {
                 SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
-                let mut affinity = 0;
-                GetWindowDisplayAffinity(h, &mut affinity)?;
-                if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
-                    return Err(Error::new(E_ACCESSDENIED, text("ocr-structured-stale")));
-                }
+                protected(h)?;
                 if SetTimer(Some(h), 1, 250, None) == 0 {
                     return Err(Error::from_win32());
                 }
                 grid::install(h, d)?;
                 refresh(h, d)?;
             }
+            WM_TIMER => protected(h)?,
             WM_COMMAND if wp.0 == 20 => {
                 d.index.set((d.index.get() + 1) % d.blocks.len());
                 d.sheet.set(Default::default());
@@ -79,16 +90,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     refresh(h, d)?;
                 }
             }
-            WM_COMMAND if wp.0 == 24 && lp.0 == GetDlgItem(Some(h), 24)?.0 as isize => {
+            WM_COMMAND if wp.0 == 24 && owned_enabled(h, 24, lp) => {
+                protected(h)?;
                 if let Block::Formula(source) = &d.blocks[d.index.get()] {
                     crate::desktop::clipboard::copy_extension_text_checked(h, source, d.current)?;
                     EndDialog(h, 0)?;
                 }
             }
-            WM_COMMAND
-                if (40..40 + grid::PAGE).contains(&wp.0)
-                    && lp.0 == GetDlgItem(Some(h), wp.0 as i32)?.0 as isize =>
-            {
+            WM_COMMAND if (40..40 + grid::PAGE).contains(&wp.0) && owned_enabled(h, wp.0, lp) => {
                 if let Block::Table(g) = &d.blocks[d.index.get()] {
                     let mut s = d.sheet.get();
                     let col = s.offset[1] + wp.0 - 40;
@@ -105,7 +114,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     }
                 }
             }
-            WM_COMMAND if wp.0 == 25 && lp.0 == GetDlgItem(Some(h), 25)?.0 as isize => {
+            WM_COMMAND if wp.0 == 25 && owned_enabled(h, 25, lp) => {
                 let mut s = d.sheet.get();
                 if matches!(d.blocks[d.index.get()], Block::Table(_)) {
                     if let Some(cell) = s.start_cell() {
@@ -115,10 +124,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     }
                 }
             }
-            WM_COMMAND
-                if (10..14).contains(&wp.0)
-                    && lp.0 == GetDlgItem(Some(h), wp.0 as i32)?.0 as isize =>
-            {
+            WM_COMMAND if (10..14).contains(&wp.0) && owned_enabled(h, wp.0, lp) => {
+                protected(h)?;
                 if d.sheet.get().ready()
                     && (wp.0 == 10 || matches!(d.blocks[d.index.get()], Block::Table(_)))
                 {

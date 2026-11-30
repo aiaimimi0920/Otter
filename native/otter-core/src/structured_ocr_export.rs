@@ -150,8 +150,14 @@ impl Grid {
 }
 fn guarded(s: &str) -> bool {
     s.starts_with(['\t', '\r', '\n'])
-        || s.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}'))
-            .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+        || s.trim_start_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '\u{feff}' | '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}'
+                )
+        })
+        .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠', '\u{2212}'])
 }
 pub fn latex(source: &str, display: bool) -> Option<String> {
     if !field(source) || source.trim().is_empty() {
@@ -195,6 +201,9 @@ mod tests {
             "\nword",
             "　＝1",
             "\u{feff} =1",
+            "\u{200c}=1",
+            "\u{2060}+2",
+            " \u{2212}1",
         ] {
             assert!(guarded(s));
         }

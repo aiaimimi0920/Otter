@@ -206,12 +206,13 @@ fn eligible(canvas: &Canvas, frame: Option<&super::display_frame::Frame>, job: &
     !job.cancel.load(Ordering::Acquire) && job.stamp.matches(canvas, frame)
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
-    super::extension_notices::clear_image_receipt(state);
     if state.modals.blocked()
+        || state.file_dialog.get()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
     {
         return;
     }
+    super::extension_notices::clear_image_receipt(state);
     #[cfg(test)]
     if contention_tests::start_private(hwnd, state) {
         return;

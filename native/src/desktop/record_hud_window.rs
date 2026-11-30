@@ -176,6 +176,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         _ => return 0,
     };
     if let Err(e) = r {
+        consent::clear(h, &s.flags);
         s.flags.burn.end();
         s.hint.revoke(h, &s.flags.proof);
         s.output.replace(Some(Err(e)));

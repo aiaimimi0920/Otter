@@ -213,14 +213,26 @@ pub(super) unsafe fn copy_formats_checked(
 }
 
 unsafe fn publication_receipt(owner: HWND) -> Result<Option<u32>> {
-    OpenClipboard(Some(owner))?;
-    let _clipboard = Clipboard;
-    // Recheck owner after reacquiring the lock; third-party publication between close/reopen must not be bound as our content.
-    if GetClipboardOwner()? != owner {
-        return Ok(None);
+    // Do not reopen the clipboard after CloseClipboard; active listeners or
+    // clipboard-history readers can hold the lock briefly after our commit.
+    Ok(confirm_receipt(
+        owner,
+        || GetClipboardSequenceNumber(),
+        || GetClipboardOwner().ok(),
+    ))
+}
+
+fn confirm_receipt(
+    owner: HWND,
+    sequence: impl Fn() -> u32,
+    current_owner: impl Fn() -> Option<HWND>,
+) -> Option<u32> {
+    let before = sequence();
+    if before == 0 || current_owner() != Some(owner) {
+        return None;
     }
-    let sequence = GetClipboardSequenceNumber();
-    Ok((sequence != 0).then_some(sequence))
+    let after = sequence();
+    (after == before).then_some(after)
 }
 
 fn publish_checked(
@@ -290,8 +302,26 @@ unsafe fn prepare_formats(
     files: &[std::path::PathBuf],
 ) -> Result<PreparedFormats> {
     let png = &payload.png;
-    if png.len() > 257 * 1024 * 1024 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if png.len() < 24
+        || png.len() > 257 * 1024 * 1024
+        || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+        || &png[12..16] != b"IHDR"
+    {
         return Err(Error::new(E_INVALIDARG, "Invalid clipboard PNG"));
+    }
+    let png_w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let png_h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    let dib = &payload.dibv5;
+    if dib.len() < 124 || u32::from_le_bytes(dib[0..4].try_into().unwrap()) != 124 {
+        return Err(Error::new(E_INVALIDARG, "Invalid clipboard bitmap"));
+    }
+    let dib_w = u32::from_le_bytes(dib[4..8].try_into().unwrap());
+    let dib_h = i32::from_le_bytes(dib[8..12].try_into().unwrap()).unsigned_abs();
+    if (dib_w, dib_h) != (png_w, png_h)
+        || crate::viewport::checked_image_bytes(dib_w, dib_h).and_then(|n| n.checked_add(124))
+            != Some(dib.len())
+    {
+        return Err(Error::new(E_INVALIDARG, "Invalid clipboard bitmap"));
     }
     let file_bytes = if files.is_empty() {
         None
@@ -339,121 +369,5 @@ pub(super) unsafe fn copy_color(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn publication_receipt_requires_all_transfers_and_uses_final_receipt() {
-        let sequence = std::cell::Cell::new(41);
-        assert_eq!(
-            publish_checked(
-                Some(40),
-                || sequence.get(),
-                || panic!("stale publication"),
-                || panic!("stale receipt"),
-            )
-            .unwrap(),
-            None
-        );
-        assert_eq!(
-            publish_checked(
-                Some(41),
-                || sequence.get(),
-                || {
-                    sequence.set(44);
-                    Ok(())
-                },
-                || {
-                    assert_eq!(sequence.get(), 44);
-                    // The final receipt may differ from the value after SetClipboardData but before close.
-                    sequence.set(46);
-                    Ok(Some(sequence.get()))
-                },
-            )
-            .unwrap(),
-            Some(46)
-        );
-        assert!(publish_checked(
-            Some(46),
-            || sequence.get(),
-            || {
-                sequence.set(45);
-                Err(Error::new(E_FAIL, "partial transfer"))
-            },
-            || panic!("partial publication cannot bind content"),
-        )
-        .is_err());
-        assert_eq!(
-            publish_checked(None, || unreachable!(), || Ok(()), || Ok(None)).unwrap(),
-            None
-        );
-        assert!(publish_checked(
-            None,
-            || unreachable!(),
-            || Ok(()),
-            || Err(Error::new(E_FAIL, "receipt lock failed"))
-        )
-        .is_err());
-    }
-    #[test]
-    fn final_sequence_guard_rejects_changes_without_reading_clipboard_contents() {
-        assert!(sequence_allows(None, || panic!(
-            "unguarded synchronous path does not query"
-        )));
-        assert!(sequence_allows(Some(17), || 17));
-        assert!(!sequence_allows(Some(17), || 18));
-        assert!(sequence_allows(Some(0), || 0));
-    }
-    #[test]
-    fn file_list_is_prepared_with_image_formats_without_opening_clipboard() {
-        let payload = super::super::clipboard_bitmap::Payload {
-            png: b"\x89PNG\r\n\x1a\n".to_vec().into(),
-            dibv5: vec![0; 124].into(),
-        };
-        let paths = vec![std::path::PathBuf::from("C:/不存在/图片🙂.png")];
-        let expected = super::super::paste_input::file::encode(&paths).unwrap();
-        unsafe {
-            let all = prepare_formats(&payload, &paths).unwrap();
-            let memory = all.files.as_ref().unwrap().memory.as_ref().unwrap().0;
-            let pointer = GlobalLock(memory);
-            assert!(!pointer.is_null());
-            let lock = Locked(memory);
-            assert_eq!(
-                std::slice::from_raw_parts(pointer.cast::<u8>(), expected.len()),
-                expected
-            );
-            drop(lock);
-            drop(all); // Prepared reclaims every HGLOBAL not yet transferred.
-            assert!(prepare_formats(&payload, &[]).unwrap().files.is_none());
-            assert!(
-                prepare_formats(&payload, &[std::path::PathBuf::from("relative.png")]).is_err()
-            );
-        }
-    }
-    #[test]
-    fn cropped_dib_has_exact_header_and_top_down_opaque_bgra_without_clipboard_access() {
-        let image = Image {
-            width: 3,
-            height: 2,
-            pixels: (0..24).collect::<Vec<u8>>().into(),
-        };
-        let rect = RECT {
-            left: 1,
-            top: 0,
-            right: 3,
-            bottom: 2,
-        };
-        let mut bytes = vec![0; dib_size(&image, rect).unwrap()];
-        encode_dib(&image, rect, &mut bytes).unwrap();
-        assert_eq!(bytes.len(), 56);
-        assert_eq!(&bytes[..4], &40u32.to_le_bytes());
-        assert_eq!(&bytes[4..8], &2i32.to_le_bytes());
-        assert_eq!(&bytes[8..12], &(-2i32).to_le_bytes());
-        assert_eq!(&bytes[12..16], &[1, 0, 32, 0]);
-        assert_eq!(
-            &bytes[40..],
-            &[4, 5, 6, 255, 8, 9, 10, 255, 16, 17, 18, 255, 20, 21, 22, 255]
-        );
-        assert!(encode_dib(&image, rect, &mut bytes[..55]).is_err());
-        assert!(dib_size(&image, RECT { left: -1, ..rect }).is_err());
-    }
-}
+#[path = "clipboard_tests.rs"]
+mod tests;

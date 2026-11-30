@@ -223,6 +223,28 @@ fn invalid_trim_and_cancel_leave_no_publishable_choice_or_files() {
             assert!(click(20, &d, Some(bad)).is_none(), "{bad:?}");
         }
         assert!(click(2, &d, Some(["100", "300"])).is_none());
+        let p = preview::prepare(movie(&d, &AtomicBool::new(false)), &AtomicBool::new(false))
+            .unwrap()
+            .1;
+        let s = State::new(p);
+        let h = CreateDialogIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&s as *const _ as isize),
+        )
+        .unwrap();
+        let _win = crate::desktop::Window(h);
+        let own = GetDlgItem(Some(h), 20).unwrap();
+        SendMessageW(h, WM_COMMAND, Some(WPARAM(20)), Some(LPARAM(0)));
+        SendMessageW(
+            h,
+            WM_COMMAND,
+            Some(WPARAM((1 << 16) | 20)),
+            Some(LPARAM(own.0 as isize)),
+        );
+        assert!(s.choice.get().is_none());
         assert_eq!(
             click(20, &d, Some(["100", "300"])).unwrap().range,
             Some([100, 300])

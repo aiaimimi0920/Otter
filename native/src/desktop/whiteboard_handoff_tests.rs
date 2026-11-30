@@ -53,6 +53,13 @@ fn generations_teardown_and_receipt_deadlines_separate_modal_owners() {
     let t = b.handoff_target(11, 144).unwrap();
     let next = other.handoff_target(11, 144).unwrap();
     assert_ne!(t.generation, next.generation);
+    for invalid in [
+        Target { display: 0, ..t },
+        Target { dpi: 0, ..t },
+        Target { generation: 0, ..t },
+    ] {
+        assert!(Receipt::issue(invalid, t.bounds, 100, 200).is_none());
+    }
     assert!(transfer(
         &b,
         next,
@@ -130,6 +137,17 @@ fn only_committed_whiteboard_tools_within_existing_limits_can_leave() {
             .editor
             .begin(Tool::Magnifier, Point { x: 4., y: 4. })
             .unwrap());
+        ink.editor.extend(Point { x: 24., y: 24. }).unwrap();
+        assert!(ink.editor.commit());
+    }
+    assert!(Pending::freeze(&b, t, 0).is_none());
+    assert!(b.ink.borrow_mut().editor.undo());
+    {
+        let mut ink = b.ink.borrow_mut();
+        ink.editor
+            .begin(Tool::Mosaic, Point { x: 4., y: 4. })
+            .unwrap();
+        ink.editor.mark_effect_rect().unwrap();
         ink.editor.extend(Point { x: 24., y: 24. }).unwrap();
         assert!(ink.editor.commit());
     }

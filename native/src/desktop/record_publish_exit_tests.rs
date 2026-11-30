@@ -183,6 +183,34 @@ fn post_encode_sync_error_prevents_commit_and_only_retires_own_stage() {
         fs::remove_file(output).unwrap();
     });
 }
+#[test]
+fn post_encode_cancel_during_sync_prevents_commit_and_only_retires_own_stage() {
+    each_format(|dir, directory, format, old, stop| {
+        let cancel = AtomicBool::new(false);
+        let mut committed = false;
+        let err = Staged::prepare_recording_with_sync(
+            directory,
+            movie(dir, stop),
+            Choice::full(format),
+            &cancel,
+            |file| {
+                assert!(file.metadata()?.len() > 0, "{format:?}: no encoded bytes");
+                cancel.store(true, std::sync::atomic::Ordering::Release);
+                Ok(())
+            },
+        )
+        .and_then(|stage| {
+            committed = true;
+            stage.commit_recording()
+        })
+        .unwrap_err();
+        assert!(
+            !committed && err.kind() == io::ErrorKind::Interrupted,
+            "{format:?}"
+        );
+        assert_only_fixture(dir, old);
+    });
+}
 fn command(id: &str, role: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["--exact", CASE, "--nocapture"])

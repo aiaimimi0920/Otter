@@ -179,6 +179,14 @@ fn protected_private_preview_displays_literal_source_and_rejects_revoked_export(
                 id == 10
             );
         }
+        let disabled_csv = GetDlgItem(Some(h), 11).unwrap();
+        SendMessageW(
+            h,
+            WM_COMMAND,
+            Some(WPARAM(11)),
+            Some(LPARAM(disabled_csv.0 as isize)),
+        );
+        assert!(IsWindow(Some(h)).as_bool() && d.error.take().is_none());
         allowed.set(false);
         SendMessageW(h, WM_COMMAND, Some(WPARAM(10)), None);
         assert_eq!(d.error.take().unwrap().code(), E_ABORT);

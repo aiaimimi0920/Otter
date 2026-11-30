@@ -180,8 +180,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
             1
         }
         WM_COMMAND if s.ready.get() => {
-            let id = wp.0 as u16;
+            let id = (wp.0 & 0xffff) as u16;
+            let notify = (wp.0 >> 16) as u32;
             if let Some((_, format, _)) = FORMATS.iter().find(|f| f.0 == id) {
+                if notify != BN_CLICKED
+                    || !GetDlgItem(Some(h), i32::from(id)).is_ok_and(|b| b.0 as isize == lp.0)
+                {
+                    return 0;
+                }
+                if let Err(e) = hints::protected(h) {
+                    s.choice.set(None);
+                    s.error.set(Some(e));
+                    let _ = EndDialog(h, 0);
+                    return 1;
+                }
                 if s.preview.audio && *format != Format::Mp4 {
                     return 1;
                 }
@@ -193,10 +205,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                 s.choice.set(Some(choice));
                 let _ = EndDialog(h, 1);
                 1
-            } else if matches!(id, 32 | 34) && (wp.0 >> 16) as u32 == EN_CHANGE {
+            } else if matches!(id, 32 | 34) && notify == EN_CHANGE {
                 update(h, s);
                 1
-            } else if id == 2 {
+            } else if id == 2
+                && notify == BN_CLICKED
+                && (lp.0 == 0 || GetDlgItem(Some(h), 2).is_ok_and(|b| b.0 as isize == lp.0))
+            {
                 s.choice.set(None);
                 let _ = EndDialog(h, 0);
                 1

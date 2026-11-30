@@ -86,6 +86,7 @@ unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<(
     if !s.lifetime.owns(h) || !eligible(s) || s.ai_path.borrow().job.is_some() || sequence == 0 {
         return Err(failure());
     }
+    super::extension_notices::clear_image_receipt(s);
     let expires = Instant::now() + OFFER_TTL;
     let c = s.canvas.borrow();
     let (image, editor) = display_snapshot::capture(&c, None).ok_or_else(failure)?;
@@ -103,6 +104,12 @@ unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<(
         .name("otter-ai-path".into())
         .spawn(move || {
             let _permit = permit;
+            if signal.load(Ordering::Acquire) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "cancelled",
+                ));
+            }
             // Reject UNC, device namespaces and reparse points before creating or staging anything.
             let _root = crate::install_file_leases::shared_directories(&root)?;
             let directory = root.join("clipboard_cache");
@@ -113,6 +120,12 @@ unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<(
             // Cache publication renames a child in this directory. Pin against
             // rename/delete, but allow child writes; the PNG has its own read-only lease.
             let pins = crate::install_file_leases::shared_directories(&directory)?;
+            if signal.load(Ordering::Acquire) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "cancelled",
+                ));
+            }
             let png = style
                 .encoded_png(&image, &editor, opacity)
                 .map_err(std::io::Error::other)?;
@@ -164,14 +177,22 @@ unsafe fn finish_with_clock(
     sequence: impl Fn() -> u32,
     now: impl Fn() -> Instant,
 ) -> Result<()> {
-    if !s
-        .ai_path
-        .borrow()
-        .job
-        .as_ref()
-        .is_some_and(Job::is_finished)
     {
-        return Ok(());
+        let owner = s.ai_path.borrow();
+        let Some(job) = owner.job.as_ref() else {
+            return Ok(());
+        };
+        if !job.is_finished() {
+            if !s.lifetime.owns(h)
+                || !eligible(s)
+                || sequence() != job.sequence
+                || !job.stamp.matches(&s.canvas.borrow(), None)
+                || now() >= job.expires
+            {
+                job.cancel();
+            }
+            return Ok(());
+        }
     }
     let mut job = s.ai_path.borrow_mut().job.take().unwrap();
     let _ = KillTimer(Some(h), TIMER);
@@ -193,6 +214,9 @@ unsafe fn finish_with_clock(
         .commit_leased(&job.cancel)
         .map_err(|e| Error::new(E_FAIL, format!("AI path lease: {e}")))?;
     let path = path.to_str().ok_or_else(failure)?;
+    if path.is_empty() || path.contains(['\r', '\n', '\0']) {
+        return Err(failure());
+    }
     super::clipboard::copy_extension_text_checked(h, path, current)?;
     s.ai_path.borrow_mut().lease = Some((file, pins));
     Ok(())

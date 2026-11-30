@@ -113,6 +113,45 @@ fn cancellation_or_expiry_at_final_offer_refuses_path_and_releases_new_lease() {
     });
 }
 #[test]
+fn in_flight_job_is_cancelled_immediately_on_expiry_or_sequence_change() {
+    windows_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let doc = redacted_pin();
+        let (h, s) = (doc.window.0, &*doc.state);
+        for expired in [false, true] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let now = Instant::now();
+            let expires = now + OFFER_TTL;
+            let stamp = display_snapshot::Stamp::capture(&s.canvas.borrow(), None);
+            s.ai_path.borrow_mut().job = Some(Job {
+                cancel: cancel.clone(),
+                stamp,
+                sequence: 17,
+                expires,
+                worker: Some(std::thread::spawn(move || {
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "cancelled",
+                    ))
+                })),
+            });
+            assert!(!cancel.load(Ordering::Acquire));
+            finish_with_clock(
+                h,
+                s,
+                || if expired { 17 } else { 18 },
+                || if expired { expires } else { now },
+            )
+            .unwrap();
+            assert!(cancel.load(Ordering::Acquire));
+            let _ = tx.send(());
+            s.ai_path.borrow_mut().job.take();
+        }
+    });
+}
+#[test]
 fn mosaic_and_blur_are_baked_before_the_path_is_offered() {
     use crate::{editor::Tool, viewport::Point};
     windows_fixture::with_private_input_desktop(|| unsafe {

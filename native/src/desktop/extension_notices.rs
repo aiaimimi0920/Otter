@@ -39,6 +39,7 @@ pub(super) unsafe fn show(
 // This is an acknowledgement of a completed operation, never a prediction
 // that an in-flight worker will win clipboard ownership.
 pub(super) unsafe fn copied_image(hwnd: HWND, state: &State) -> Result<()> {
+    clear_image_receipt(state);
     show_kind(
         hwnd,
         state,

@@ -17,7 +17,10 @@ impl Proof {
         self.ticket.load(Ordering::Acquire)
     }
     pub(super) fn admitted(&self, ticket: u64) {
-        if ticket != 0 && self.confirmed.load(Ordering::Relaxed) != ticket {
+        if ticket != 0
+            && !self.ended.load(Ordering::Acquire)
+            && self.confirmed.load(Ordering::Relaxed) != ticket
+        {
             self.confirmed.store(ticket, Ordering::Release);
         }
     }
