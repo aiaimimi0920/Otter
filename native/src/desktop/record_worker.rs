@@ -1,5 +1,11 @@
 //! Own both recording clocks and resources on one cancellable worker.
 use super::*;
+// Keep the exact transform with the window raster until frame admission.
+// The encoder consumes pixels only; the fixed-region source is unchanged.
+enum Candidate {
+    Window(window_capture::FittedFrame),
+    Region(crate::pixels::Pixels),
+}
 pub(super) fn worker(
     rect: RECT,
     window: Option<WindowTarget>,
@@ -15,10 +21,10 @@ pub(super) fn worker(
             w.try_into().map_err(|_| "width")?,
             h.try_into().map_err(|_| "height")?,
         ];
-        let frame: Box<dyn Fn() -> io::Result<crate::pixels::Pixels>> = match window {
+        let frame: Box<dyn Fn() -> io::Result<Candidate>> = match window {
             Some(target) => {
                 let source = window_capture::Window::open(target).map_err(|e| e.to_string())?;
-                Box::new(move || source.frame(size, cancel))
+                Box::new(move || source.frame(size, cancel).map(Candidate::Window))
             }
             None => {
                 let region = Target::resolve(rect).map_err(|e| format!("{e:?}"))?;
@@ -29,7 +35,7 @@ pub(super) fn worker(
                     if (p.width, p.height) != (w, h) {
                         return Err(io::Error::other("recording target changed"));
                     }
-                    Ok(p.pixels)
+                    Ok(Candidate::Region(p.pixels))
                 })
             }
         };
@@ -143,7 +149,10 @@ pub(super) fn worker(
                     {
                         Ok(None)
                     } else {
-                        Ok(Some(p))
+                        Ok(Some(match p {
+                            Candidate::Window(frame) => frame.into_pixels(),
+                            Candidate::Region(pixels) => pixels,
+                        }))
                     }
                 })
                 .map_err(|e| e.to_string())?;

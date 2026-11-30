@@ -4,6 +4,10 @@ use super::*;
 use crate::{live_window_target::Target, pixels};
 use std::{io, marker::PhantomData, rc::Rc};
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
+#[path = "record_window_fit.rs"]
+mod raster;
+use raster::fit;
+pub use raster::{FitMap, FittedFrame};
 
 fn failed(e: impl std::fmt::Debug) -> io::Error {
     io::Error::other(format!("recording window: {e:?}"))
@@ -48,7 +52,7 @@ impl Window {
             _thread: PhantomData,
         })
     }
-    pub fn frame(&self, size: [u16; 2], cancel: &AtomicBool) -> io::Result<pixels::Pixels> {
+    pub fn frame(&self, size: [u16; 2], cancel: &AtomicBool) -> io::Result<FittedFrame> {
         checked(&self.target, || {
             let extent = self.item.Size().map_err(failed)?;
             let (w, h) = (extent.Width as u32, extent.Height as u32);
@@ -83,46 +87,6 @@ fn checked<T>(target: &Target, read: impl FnOnce() -> io::Result<T>) -> io::Resu
     bounds(target)?;
     Ok(result)
 }
-// The encoder extent never changes. Scale physical WGC pixels, not logical
-// coordinates or DPI ratios. Opaque black bars contain no desktop pixels.
-fn fit(frame: SdrFrame, size: [u16; 2], stop: &AtomicBool) -> io::Result<pixels::Pixels> {
-    let [w, h] = size.map(u32::from);
-    let (sw, sh) = (frame.width, frame.height);
-    if w.min(h) == 0
-        || sw.min(sh) == 0
-        || w.max(h).max(sw).max(sh) > 16384
-        || w * h > 3840 * 2160
-        || sw * sh > 3840 * 2160
-        || frame.pixels.len() != (sw * sh * 4) as usize
-    {
-        return Err(failed("invalid recording canvas"));
-    }
-    check(stop).map_err(failed)?;
-    if (w, h) == (sw, sh) {
-        return Ok(frame.pixels);
-    }
-    let (dw, dh) = if w * sh <= h * sw {
-        (w, (w * sh / sw).max(1))
-    } else {
-        ((h * sw / sh).max(1), h)
-    };
-    let (left, top) = ((w - dw) / 2, (h - dh) / 2);
-    let len = (w * h * 4) as usize;
-    let lease = pixels::reserve(len).ok_or_else(|| failed("recording fit budget"))?;
-    let mut out = Vec::with_capacity(len);
-    for y in 0..h {
-        check(stop).map_err(failed)?;
-        for x in 0..w {
-            if (top..top + dh).contains(&y) && (left..left + dw).contains(&x) {
-                let off = ((((y - top) * sh / dh) * sw + (x - left) * sw / dw) * 4) as usize;
-                out.extend_from_slice(&frame.pixels[off..off + 4]);
-            } else {
-                out.extend_from_slice(&[0, 0, 0, 255]);
-            }
-        }
-    }
-    Ok(pixels::Pixels::from_reserved(out, lease))
-}
 #[cfg(test)]
 mod tests {
     //! No output device or WGC access: use physical pixel rasters of the same
@@ -154,7 +118,7 @@ mod tests {
                 &stop,
             )
             .unwrap();
-            for row in p.chunks_exact(32) {
+            for row in p.into_pixels().chunks_exact(32) {
                 assert_eq!(row[..16], [11, 22, 33, 255].repeat(4), "{dpi}");
                 assert_eq!(row[16..], [55, 66, 77, 255].repeat(4), "{dpi}");
             }
@@ -165,7 +129,7 @@ mod tests {
             pixels: [9, 8, 7, 255].repeat(16).into(),
         };
         let out = fit(square(), canvas, &stop).unwrap();
-        for row in out.chunks_exact(32) {
+        for row in out.into_pixels().chunks_exact(32) {
             assert_eq!(row[..8], [0, 0, 0, 255].repeat(2));
             assert_eq!(row[8..24], [9, 8, 7, 255].repeat(4));
             assert_eq!(row[24..], [0, 0, 0, 255].repeat(2));
