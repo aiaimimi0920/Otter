@@ -88,26 +88,30 @@ fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password()
     pump_until(thread::spawn(move || {
         let mut child =
             Worker::start_product_for_test(product.path()).expect("packaged geometry entry");
-        let mut sample = |r: [i32; 4]| {
-            child
-                .sample(
-                    Request {
-                        hwnd: root,
-                        pid: std::process::id(),
-                        point: [r[0] + 4, r[1] + 4],
-                    },
-                    Instant::now() + BUDGET,
-                    &|| false,
-                )
-                .expect("ordinary selector deadline")
+        let mut sample = |label: &str, r: [i32; 4]| {
+            let start = Instant::now();
+            let result = child.sample(
+                Request {
+                    hwnd: root,
+                    pid: std::process::id(),
+                    point: [r[0] + 4, r[1] + 4],
+                },
+                start + BUDGET,
+                &|| false,
+            );
+            eprintln!("{label}: {:?}", start.elapsed());
+            result.unwrap_or_else(|e| panic!("{label}: ordinary selector deadline: {e}"))
         };
         assert!(
-            sample(input).contains(&input),
+            sample("edit", input).contains(&input),
             "first hover must not need a warm-up scan"
         );
-        assert!(sample(password).is_empty(), "password geometry denied");
+        assert!(
+            sample("password", password).is_empty(),
+            "password geometry denied"
+        );
         for (i, row) in rows.iter().enumerate() {
-            let chain = sample(*row);
+            let chain = sample(if i == 0 { "row A" } else { "row B" }, *row);
             assert!(
                 chain.contains(row),
                 "missing logical row {i}: {chain:?} vs {row:?}"

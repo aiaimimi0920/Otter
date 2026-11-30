@@ -21,6 +21,7 @@ impl Drop for Apartment {
     }
 }
 pub(super) struct Scanner {
+    walker: IUIAutomationTreeWalker,
     cache: IUIAutomationCacheRequest,
     client: IUIAutomation,
     _apartment: Apartment,
@@ -69,6 +70,7 @@ impl Scanner {
                 cache.AddProperty(key)?;
             }
             Ok(Self {
+                walker: client.ControlViewWalker()?,
                 cache,
                 client: client.cast()?,
                 _apartment: apartment,
@@ -88,11 +90,10 @@ impl Scanner {
             if !hit(geometry(&root, req.pid)?, req.point) {
                 return Ok(Vec::new());
             }
-            let walker = self.client.ControlViewWalker()?;
             // The input overlay owns the point hit. A global ElementFromPoint
             // spends the provider deadline on the overlay (or another process)
             // before the actual source walk. Start only at the admitted root.
-            let rects = self.under_overlay(root, &walker, req)?;
+            let rects = self.under_overlay(root, &self.walker, req)?;
             check(&target)?;
             Ok(rects)
         }
