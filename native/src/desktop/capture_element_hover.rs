@@ -2,8 +2,8 @@
 //! the geometry child warms up or times out. Only a stable, current hit can replace it.
 use super::*;
 use crate::{
-    capture_hover_session::Session,
-    capture_uia_probe::{Request, BUDGET},
+    capture_hover_session::{Session, REFINEMENT_LIMIT},
+    capture_uia_probe::Request,
     rect_hierarchy::{hit, Hierarchy, Rect},
 };
 use std::time::{Duration, Instant};
@@ -62,7 +62,7 @@ impl Hover {
             return self.hierarchy.as_ref().map(Hierarchy::selected);
         }
         if let Some(start) = self.submitted {
-            if now.duration_since(start) >= BUDGET {
+            if now.duration_since(start) >= REFINEMENT_LIMIT {
                 self.request = None;
                 s.invalidate()
             }
@@ -157,6 +157,9 @@ pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) 
         tick
     }
 }
+#[cfg(test)]
+#[path = "capture_element_provider_tests.rs"]
+mod provider_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -56,7 +56,7 @@ impl Scanner {
             let client: IUIAutomation2 =
                 CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
             // Provider settings are not the selector deadline. The parent's
-            // cancellable pipe and Job enforce the independent 40 ms budget.
+            // cancellable pipe and Job bound stable-hit refinement off the UI thread.
             client.SetConnectionTimeout(500)?;
             client.SetTransactionTimeout(500)?;
             // Each walker hop should cost one provider round trip, not one

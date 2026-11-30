@@ -32,7 +32,10 @@ fn pump_until<T>(worker: thread::JoinHandle<T>) -> T {
 
 #[test]
 fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password() {
-    use otter_runtime::capture_uia_probe::{Request, Worker, BUDGET};
+    use otter_runtime::{
+        capture_hover_session::{Session, REFINEMENT_LIMIT},
+        capture_uia_probe::Request,
+    };
     let product = product();
     let window = Window::new();
     let rect = |id| unsafe {
@@ -44,7 +47,7 @@ fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password()
     let password = rect(102);
     // Both items belong to the same LISTBOX HWND; HWND-only hit testing
     // cannot distinguish them. Ask the owner for their actual pixel bounds.
-    let rows = unsafe {
+    let (parent, rows) = unsafe {
         let list = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("LISTBOX"),
@@ -62,7 +65,7 @@ fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password()
         .unwrap();
         let mut bounds = RECT::default();
         GetWindowRect(list, &mut bounds).unwrap();
-        [w!("Synthetic A"), w!("Synthetic B")].map(|label| {
+        let rows = [w!("Synthetic A"), w!("Synthetic B")].map(|label| {
             let index = SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as _)));
             assert!(index.0 >= 0);
             let mut r = RECT::default();
@@ -82,41 +85,69 @@ fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password()
                 bounds.left + r.right,
                 bounds.top + r.bottom,
             ]
-        })
+        });
+        ([bounds.left, bounds.top, bounds.right, bounds.bottom], rows)
     };
     let root = window.hwnd.0 as usize;
     pump_until(thread::spawn(move || {
-        let mut child =
-            Worker::start_product_for_test(product.path()).expect("packaged geometry entry");
-        let mut sample = |label: &str, r: [i32; 4]| {
-            let start = Instant::now();
-            let result = child.sample(
-                Request {
+        for _ in 0..3 {
+            let until = Instant::now() + Duration::from_secs(2);
+            let mut session = loop {
+                if let Some(s) = Session::start_product_for_test(product.path().into()) {
+                    break s;
+                }
+                assert!(Instant::now() < until, "prior Job did not retire");
+                thread::yield_now();
+            };
+            let mut sample = |label: &str, r: [i32; 4]| {
+                let req = Request {
                     hwnd: root,
                     pid: std::process::id(),
                     point: [r[0] + 4, r[1] + 4],
-                },
-                start + BUDGET,
-                &|| false,
-            );
-            eprintln!("{label}: {:?}", start.elapsed());
-            result.unwrap_or_else(|e| panic!("{label}: ordinary selector deadline: {e}"))
-        };
-        assert!(
-            sample("edit", input).contains(&input),
-            "first hover must not need a warm-up scan"
-        );
-        assert!(
-            sample("password", password).is_empty(),
-            "password geometry denied"
-        );
-        for (i, row) in rows.iter().enumerate() {
-            let chain = sample(if i == 0 { "row A" } else { "row B" }, *row);
+                };
+                let ready = Instant::now() + Duration::from_secs(2);
+                while !session.request(req, Instant::now()) {
+                    assert!(Instant::now() < ready, "packaged worker not ready");
+                    thread::yield_now();
+                }
+                let start = Instant::now();
+                loop {
+                    if let Some(result) = session.poll() {
+                        eprintln!("{label}: {:?}", start.elapsed());
+                        break result;
+                    }
+                    assert!(
+                        start.elapsed() < REFINEMENT_LIMIT,
+                        "{label}: background deadline"
+                    );
+                    thread::yield_now();
+                }
+            };
             assert!(
-                chain.contains(row),
-                "missing logical row {i}: {chain:?} vs {row:?}"
+                sample("edit", input).contains(&input),
+                "first hover must not need a warm-up scan"
             );
-            assert!(!chain.contains(&rows[1 - i]));
+            assert!(
+                sample("password", password).is_empty(),
+                "password geometry denied"
+            );
+            for (i, row) in rows.iter().enumerate() {
+                let chain = sample(if i == 0 { "row A" } else { "row B" }, *row);
+                assert!(
+                    chain.contains(row),
+                    "missing logical row {i}: {chain:?} vs {row:?}"
+                );
+                assert!(!chain.contains(&rows[1 - i]));
+                let mut tree = otter_core::rect_hierarchy::Hierarchy::new(
+                    parent,
+                    [row[0] + 4, row[1] + 4],
+                    &chain,
+                )
+                .unwrap();
+                assert_eq!(tree.selected(), *row);
+                assert_eq!(tree.wheel(120), parent);
+                assert_eq!(tree.wheel(-120), *row);
+            }
         }
     }));
 }

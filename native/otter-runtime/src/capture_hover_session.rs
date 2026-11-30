@@ -1,7 +1,7 @@
 //! Nonblocking UI endpoint. One background owner per process is sufficient:
 //! abandoned selectors cannot accumulate provider threads while a Job retires.
 use crate::{
-    capture_uia_probe::{Request, Worker, BUDGET},
+    capture_uia_probe::{Request, Worker},
     rect_hierarchy::Rect,
 };
 use std::{
@@ -10,8 +10,11 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
+// The top-level hit is usable immediately. This bounds only the background
+// refinement of an unchanged point, including cold provider activation.
+pub const REFINEMENT_LIMIT: Duration = Duration::from_millis(300);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 struct Slot;
 impl Drop for Slot {
@@ -23,6 +26,7 @@ struct Work {
     id: u64,
     req: Request,
     deadline: Instant,
+    obsolete: Arc<AtomicBool>,
 }
 // Only one producer. Replacing an obsolete reply must not retire the worker
 // or queue provider results while the selector is busy repainting.
@@ -40,10 +44,23 @@ pub struct Session {
     stopped: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     next: u64,
-    pending: Option<u64>,
+    pending: Option<(u64, Arc<AtomicBool>)>,
 }
 impl Session {
     pub fn start() -> Option<Self> {
+        Self::start_with(|stop| Worker::start(&stop))
+    }
+    #[cfg(feature = "test-support")]
+    pub fn start_selector_fixture_for_test() -> Option<Self> {
+        Self::start_with(|_| Worker::start_selector_fixture_for_test())
+    }
+    #[cfg(feature = "test-support")]
+    pub fn start_product_for_test(path: std::path::PathBuf) -> Option<Self> {
+        Self::start_with(move |_| Worker::start_product_for_test(&path))
+    }
+    fn start_with(
+        launch: impl Fn(&dyn Fn() -> bool) -> std::io::Result<Worker> + Send + 'static,
+    ) -> Option<Self> {
         ACTIVE
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()?;
@@ -56,7 +73,7 @@ impl Session {
             .spawn(move || {
                 let _slot = slot;
                 let stopped = || cancel.load(Ordering::Acquire);
-                let Ok(mut child) = Worker::start(&stopped) else {
+                let Ok(mut child) = launch(&stopped) else {
                     return;
                 };
                 ready.store(true, Ordering::Release);
@@ -64,10 +81,11 @@ impl Session {
                     if stopped() {
                         break;
                     }
-                    if Instant::now() >= work.deadline {
+                    let obsolete = || stopped() || work.obsolete.load(Ordering::Acquire);
+                    if obsolete() || Instant::now() >= work.deadline {
                         continue;
                     }
-                    let answer = child.sample(work.req, work.deadline, &stopped);
+                    let answer = child.sample(work.req, work.deadline, &obsolete);
                     // A timed-out reply cannot be consumed as the next response.
                     // Retire the child off the UI thread and leave the fallback active.
                     if let Ok(rects) = answer {
@@ -78,7 +96,7 @@ impl Session {
                         if stopped() {
                             break;
                         }
-                        let Ok(next) = Worker::start(&stopped) else {
+                        let Ok(next) = launch(&stopped) else {
                             break;
                         };
                         child = next;
@@ -108,21 +126,34 @@ impl Session {
             return false;
         }
         let id = self.next.wrapping_add(1);
-        let deadline = now + BUDGET;
-        if self.queue.try_send(Work { id, req, deadline }).is_err() {
+        let deadline = now + REFINEMENT_LIMIT;
+        let obsolete = Arc::new(AtomicBool::new(false));
+        if self
+            .queue
+            .try_send(Work {
+                id,
+                req,
+                deadline,
+                obsolete: obsolete.clone(),
+            })
+            .is_err()
+        {
             return false;
         }
         self.next = id;
-        self.pending = Some(id);
+        self.invalidate();
+        self.pending = Some((id, obsolete));
         true
     }
     pub fn invalidate(&mut self) {
-        self.pending = None;
+        if let Some((_, obsolete)) = self.pending.take() {
+            obsolete.store(true, Ordering::Release);
+        }
     }
     pub fn poll(&mut self) -> Option<Vec<Rect>> {
         let (id, rects) = self.replies.try_lock().ok()?.take()?;
-        let expected = self.pending?;
-        if id != expected {
+        let (expected, _) = self.pending.as_ref()?;
+        if id != *expected {
             return None;
         }
         self.pending = None;
@@ -149,13 +180,19 @@ mod tests {
         };
         assert!(s.request(req, now));
         let work = requests.try_recv().unwrap();
-        assert_eq!(work.deadline, now + BUDGET);
+        assert_eq!(work.deadline, now + REFINEMENT_LIMIT);
         assert!(s.poll().is_none());
+        let late = now + crate::capture_uia_probe::BUDGET + Duration::from_millis(1);
+        work.finish(&results, vec![[0, 0, 8, 8]], late);
+        assert_eq!(s.poll(), Some(vec![[0, 0, 8, 8]]));
+        assert!(s.request(req, now));
+        let work = requests.try_recv().unwrap();
         work.finish(&results, vec![[0, 0, 8, 8]], work.deadline);
         assert!(s.poll().is_none());
         assert!(s.request(req, now));
         let old = requests.try_recv().unwrap();
         s.invalidate();
+        assert!(old.obsolete.load(Ordering::Acquire));
         assert!(s.request(req, now));
         let new = requests.try_recv().unwrap();
         old.finish(&results, vec![], now);
