@@ -162,6 +162,9 @@ mod tests {
     use super::*;
     #[test]
     fn realtime_wheel_then_click_commits_the_displayed_level() {
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(exercise_wheel);
+    }
+    fn exercise_wheel() {
         let root = RECT {
             left: -100,
             top: -20,
@@ -182,11 +185,42 @@ mod tests {
             }
             SendMessageW(h, WM_MOUSEWHEEL, Some(WPARAM(120 << 16)), None);
             assert_eq!(state.hover.get(), local(parent, state.origin));
+            SendMessageW(
+                h,
+                WM_MOUSEWHEEL,
+                Some(WPARAM(((-120i16) as u16 as usize) << 16)),
+                None,
+            );
+            assert_eq!(state.hover.get(), local(leaf, state.origin));
             SendMessageW(h, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
             SendMessageW(h, WM_LBUTTONUP, None, Some(lp));
         })
         .unwrap()
         .unwrap();
-        assert_eq!(array(result), parent);
+        assert_eq!(array(result), leaf);
+        let pixels: Vec<u8> = (0..120u8)
+            .flat_map(|y| (0..200u8).flat_map(move |x| [x, y, 17, 255]))
+            .collect();
+        let image = Image {
+            width: 200,
+            height: 120,
+            pixels: pixels.into(),
+        };
+        let crop = capture_crop::crop(
+            &image,
+            local(
+                array(result),
+                POINT {
+                    x: root.left,
+                    y: root.top,
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!((crop.width, crop.height), (16, 16));
+        for (i, p) in crop.pixels.chunks_exact(4).enumerate() {
+            assert_eq!(p, &[4 + (i % 16) as u8, 4 + (i / 16) as u8, 17, 255]);
+        }
     }
 }

@@ -65,25 +65,33 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
 
 #[test]
 fn docked_arrows_move_the_committed_bounds_without_a_loupe_or_system_pointer() {
-    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let result = select_intent(screen(), vec![], None, false, true, |hwnd| {
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
             SendMessageW(hwnd, WM_LBUTTONUP, None, at(130, 75));
             let s = state(hwnd);
             assert!(s.hud.get().is_none() && s.adjusting.get());
-            let step = if GetKeyState(VK_SHIFT.0 as i32) < 0 {
-                10
-            } else {
-                1
-            };
+            // Only the fresh private thread's input queue; never inject input,
+            // move the cursor, or attach this thread to another input queue.
+            let mut keys = [0; 256];
+            SetKeyboardState(&keys).unwrap();
             for key in [VK_RIGHT, VK_RIGHT, VK_LEFT, VK_DOWN] {
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(key.0 as usize)), None);
             }
-            let r = s.model.get().rect.unwrap();
+            let one = s.model.get().rect.unwrap();
             assert_eq!(
-                (r.left, r.top, r.right, r.bottom),
-                (30 + step, 25 + step, 130 + step, 75 + step)
+                (one.left, one.top, one.right, one.bottom),
+                (31, 26, 131, 76)
             );
+            keys[VK_SHIFT.0 as usize] = 0x80;
+            SetKeyboardState(&keys).unwrap();
+            for key in [VK_RIGHT, VK_DOWN] {
+                SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(key.0 as usize)), None);
+            }
+            keys[VK_SHIFT.0 as usize] = 0;
+            SetKeyboardState(&keys).unwrap();
+            let r = s.model.get().rect.unwrap();
+            assert_eq!((r.left, r.top, r.right, r.bottom), (41, 36, 141, 86));
             // The second dock button is Pin. Click it on this private HWND only.
             SendMessageW(
                 hwnd,
