@@ -33,7 +33,17 @@ unsafe fn click(app: &mut Application, id: &UnitId, cmd: usize, enabled: bool) {
         GetMenuState(popup.0, cmd as u32, MF_BYCOMMAND) != u32::MAX,
         enabled
     );
-    if enabled {
+    if enabled && cmd == PINS {
+        let result = snapshot.execute(app, id, cmd).unwrap_err();
+        assert_eq!(
+            result.message().to_string(),
+            crate::ui_text::text("compare-node-unavailable")
+        );
+        assert!(
+            app.pin_layout.comparison.is_none(),
+            "no silent native fallback"
+        );
+    } else if enabled {
         assert!(snapshot.execute(app, id, cmd).unwrap());
     } else {
         assert!(snapshot.execute(app, id, cmd).is_err());
@@ -67,7 +77,7 @@ unsafe fn ready(window: &Window) {
         let view = window.route.view.borrow();
         let v = view.as_ref().unwrap();
         assert!(!v.failed);
-        if v.heat.is_some() {
+        if v.frames.is_some() {
             break;
         }
         assert!(Instant::now() < deadline);
@@ -75,7 +85,7 @@ unsafe fn ready(window: &Window) {
     }
 }
 #[test]
-fn two_pin_menu_wipe_pan_zoom_blink_diff_and_close_release_flat_frames() {
+fn two_pin_menu_refuses_unavailable_node_and_presentation_releases_flat_frames() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = Apartment::new().unwrap();
         let mut app = super::super::super::tests::pins();
@@ -92,7 +102,13 @@ fn two_pin_menu_wipe_pan_zoom_blink_diff_and_close_release_flat_frames() {
         click(&mut app, &id, PINS, false);
         app.chrome.select_for_test(app.documents[2].window.0);
         click(&mut app, &id, PINS, true);
-        let win = app.pin_layout.comparison.as_ref().unwrap();
+        // Separately exercise the presentation layer, not a substitute for node execution.
+        let presentation = Window::open([
+            stitch::Source::capture(&app.documents[1].state).unwrap(),
+            stitch::Source::capture(&app.documents[2].state).unwrap(),
+        ])
+        .unwrap();
+        let win = &presentation;
         ready(win);
         let h = win.route.hwnd.get().unwrap();
         {
@@ -136,20 +152,11 @@ fn two_pin_menu_wipe_pan_zoom_blink_diff_and_close_release_flat_frames() {
         assert_eq!(win.route.view.borrow().as_ref().unwrap().blink, Some(false));
         assert!(stamp.matches(&app.documents[1].state.canvas.borrow().editor));
         DestroyWindow(app.documents[1].window.0).unwrap();
-        send(WM_KEYDOWN, 0xbb, 0);
-        ready(win);
-        let heat = {
-            let slot = win.route.view.borrow();
-            let v = slot.as_ref().unwrap();
-            let (level, heat) = v.heat.as_ref().unwrap();
-            assert!(v.diff && *level == 1 && heat.changed > 0 && heat.covered == 4096);
-            heat.pixels.downgrade()
-        };
         let _ = UpdateWindow(h);
         send(WM_CLOSE, 0, 0);
         assert!(win.route.hwnd.get().is_none());
         let deadline = Instant::now() + Duration::from_secs(5);
-        while leases.iter().chain([&heat]).any(|l| l.upgrade().is_some()) {
+        while leases.iter().any(|l| l.upgrade().is_some()) {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }

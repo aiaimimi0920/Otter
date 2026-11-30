@@ -135,7 +135,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             if !v.poll() {
                 return LRESULT(0);
             }
-            if v.failed || v.heat.is_some() {
+            if v.failed || v.frames.is_some() {
                 let _ = KillTimer(Some(h), 1);
             }
             retitle = true;
@@ -145,28 +145,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 0x20 => v.blink = Some(true),
                 0x48 | 0x56 => {
                     v.horizontal = w.0 == 0x48;
-                    v.diff = false;
-                    v.blink = None;
-                }
-                0x44 => {
-                    v.diff = true;
                     v.blink = None;
                 }
                 0x41 if l.0 & (1 << 30) != 0 => return LRESULT(0),
-                0x41 | 0xbb | 0x6b | 0xbd | 0x6d => {
-                    if SetTimer(Some(h), 1, 32, None) == 0 {
-                        v.failed = true;
-                    } else {
-                        if w.0 == 0x41 {
-                            v.toggle_alignment();
-                        } else {
-                            v.adjust(if matches!(w.0, 0xbb | 0x6b) { 1 } else { -1 });
-                        }
-                        if v.heat.is_some() || v.failed {
-                            let _ = KillTimer(Some(h), 1);
-                        }
-                    }
-                }
+                0x41 => v.toggle_alignment(),
                 _ => return LRESULT(0),
             }
             retitle = true;
@@ -178,7 +160,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let pan = msg == WM_MBUTTONDOWN;
             if !pan {
                 v.blink = None;
-                v.diff = false;
                 retitle = true;
             }
             v.drag = Some((pan, point));

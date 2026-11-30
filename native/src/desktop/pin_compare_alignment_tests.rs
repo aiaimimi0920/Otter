@@ -56,7 +56,7 @@ pub(super) unsafe fn samples(win: &Window, points: &[(i32, i32)]) -> Vec<COLORRE
     result
 }
 #[test]
-fn unequal_pin_alignment_switches_wipe_blink_and_only_current_heat_together() {
+fn unequal_flat_frames_align_for_wipe_and_blink_without_computing_differences() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = Apartment::new().unwrap();
         let mut app = super::super::super::super::tests::pins();
@@ -67,22 +67,20 @@ fn unequal_pin_alignment_switches_wipe_blink_and_only_current_heat_together() {
             let h = document(&app, id).unwrap().window.0;
             app.chrome.select_for_test(h);
         }
-        click(&mut app, &a, PINS, true);
-        let win = app.pin_layout.comparison.as_ref().unwrap();
+        let presentation = Window::open([
+            stitch::Source::capture(&document(&app, &a).unwrap().state).unwrap(),
+            stitch::Source::capture(&document(&app, &b).unwrap().state).unwrap(),
+        ])
+        .unwrap();
+        let win = &presentation;
+        ready(win);
         let hwnd = win.route.hwnd.get().unwrap();
         let send = |msg, w, l| {
             SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(LPARAM(l)));
         };
         let key = |c: u8| send(WM_KEYDOWN, c as usize, 0);
-        let check_heat = |changed, level| {
-            ready(win);
-            let slot = win.route.view.borrow();
-            let (t, h) = slot.as_ref().unwrap().heat.as_ref().unwrap();
-            assert_eq!((*t, h.changed, h.covered), (level, changed, 80));
-        };
         let blue = COLORREF(0xff0000);
         let black = COLORREF(0);
-        check_heat(80, 0);
         let first_small = win
             .route
             .view
@@ -114,23 +112,11 @@ fn unequal_pin_alignment_switches_wipe_blink_and_only_current_heat_together() {
             samples(win, &[edge, (35, 25), (55, 45)]),
             [black, blue, blue]
         );
-        key(b'D');
-        check_heat(71, 0);
         let s = win.route.view.borrow();
         let v = s.as_ref().unwrap();
-        assert!(
-            v.title().contains(crate::ui_text::text("compare-center"))
-                && v.title().contains("88.75%")
-        );
+        assert!(v.title().contains(crate::ui_text::text("compare-center")));
         drop(s);
-        // Do not wait between requests. Stale alignment/threshold results must
-        // not replace the final heat or change the source frames.
         key(b'A');
-        key(0xbb);
-        key(b'A');
-        check_heat(71, 1);
-        key(b'A');
-        check_heat(80, 1);
         assert!(win
             .route
             .view
