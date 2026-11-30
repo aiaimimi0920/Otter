@@ -42,6 +42,48 @@ fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password()
     };
     let input = rect(101);
     let password = rect(102);
+    // Both items belong to the same LISTBOX HWND; HWND-only hit testing
+    // cannot distinguish them. Ask the owner for their actual pixel bounds.
+    let rows = unsafe {
+        let list = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("LISTBOX"),
+            None,
+            WS_CHILD | WS_VISIBLE,
+            8,
+            72,
+            200,
+            72,
+            Some(window.hwnd),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut bounds = RECT::default();
+        GetWindowRect(list, &mut bounds).unwrap();
+        [w!("Synthetic A"), w!("Synthetic B")].map(|label| {
+            let index = SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as _)));
+            assert!(index.0 >= 0);
+            let mut r = RECT::default();
+            assert_ne!(
+                SendMessageW(
+                    list,
+                    LB_GETITEMRECT,
+                    Some(WPARAM(index.0 as usize)),
+                    Some(LPARAM((&mut r as *mut RECT) as isize))
+                )
+                .0,
+                -1
+            );
+            [
+                bounds.left + r.left,
+                bounds.top + r.top,
+                bounds.left + r.right,
+                bounds.top + r.bottom,
+            ]
+        })
+    };
     let root = window.hwnd.0 as usize;
     pump_until(thread::spawn(move || {
         let mut child =
@@ -64,6 +106,14 @@ fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password()
             "first hover must not need a warm-up scan"
         );
         assert!(sample(password).is_empty(), "password geometry denied");
+        for (i, row) in rows.iter().enumerate() {
+            let chain = sample(*row);
+            assert!(
+                chain.contains(row),
+                "missing logical row {i}: {chain:?} vs {row:?}"
+            );
+            assert!(!chain.contains(&rows[1 - i]));
+        }
     }));
 }
 

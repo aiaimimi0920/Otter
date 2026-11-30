@@ -8,7 +8,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
-        Arc,
+        Arc, Mutex,
     },
     time::Instant,
 };
@@ -24,13 +24,23 @@ struct Work {
     req: Request,
     deadline: Instant,
 }
+// Only one producer. Replacing an obsolete reply must not retire the worker
+// or queue provider results while the selector is busy repainting.
+type Latest = Arc<Mutex<Option<(u64, Vec<Rect>)>>>;
+impl Work {
+    fn finish(&self, replies: &Latest, rects: Vec<Rect>, completed: Instant) {
+        if completed < self.deadline {
+            *replies.lock().expect("geometry reply slot") = Some((self.id, rects));
+        }
+    }
+}
 pub struct Session {
     queue: SyncSender<Work>,
-    replies: Receiver<(u64, Vec<Rect>)>,
+    replies: Latest,
     stopped: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     next: u64,
-    pending: Option<(u64, Instant)>,
+    pending: Option<u64>,
 }
 impl Session {
     pub fn start() -> Option<Self> {
@@ -61,9 +71,7 @@ impl Session {
                     // A timed-out reply cannot be consumed as the next response.
                     // Retire the child off the UI thread and leave the fallback active.
                     if let Ok(rects) = answer {
-                        if results.try_send((work.id, rects)).is_err() {
-                            break;
-                        }
+                        work.finish(&results, rects, Instant::now());
                     } else {
                         ready.store(false, Ordering::Release);
                         drop(child);
@@ -82,12 +90,12 @@ impl Session {
             .ok()?;
         Some(session)
     }
-    fn channels() -> (Self, Receiver<Work>, SyncSender<(u64, Vec<Rect>)>) {
+    fn channels() -> (Self, Receiver<Work>, Latest) {
         let (queue, requests) = mpsc::sync_channel(1);
-        let (results, replies) = mpsc::sync_channel(1);
+        let results = Latest::default();
         let session = Self {
             queue,
-            replies,
+            replies: results.clone(),
             ready: Default::default(),
             stopped: Default::default(),
             next: 0,
@@ -105,20 +113,20 @@ impl Session {
             return false;
         }
         self.next = id;
-        self.pending = Some((id, deadline));
+        self.pending = Some(id);
         true
     }
     pub fn invalidate(&mut self) {
         self.pending = None;
     }
-    pub fn poll(&mut self, now: Instant) -> Option<Vec<Rect>> {
-        let (id, rects) = self.replies.try_recv().ok()?;
-        let (expected, deadline) = self.pending?;
+    pub fn poll(&mut self) -> Option<Vec<Rect>> {
+        let (id, rects) = self.replies.try_lock().ok()?.take()?;
+        let expected = self.pending?;
         if id != expected {
             return None;
         }
         self.pending = None;
-        (now < deadline).then_some(rects)
+        Some(rects)
     }
 }
 impl Drop for Session {
@@ -142,18 +150,20 @@ mod tests {
         assert!(s.request(req, now));
         let work = requests.try_recv().unwrap();
         assert_eq!(work.deadline, now + BUDGET);
-        assert!(s.poll(now).is_none());
-        results.try_send((work.id, vec![[0, 0, 8, 8]])).unwrap();
-        assert!(s.poll(work.deadline).is_none());
+        assert!(s.poll().is_none());
+        work.finish(&results, vec![[0, 0, 8, 8]], work.deadline);
+        assert!(s.poll().is_none());
         assert!(s.request(req, now));
         let old = requests.try_recv().unwrap();
         s.invalidate();
         assert!(s.request(req, now));
         let new = requests.try_recv().unwrap();
-        results.try_send((old.id, vec![])).unwrap();
-        assert!(s.poll(now).is_none());
-        results.try_send((new.id, vec![[1, 2, 10, 20]])).unwrap();
-        assert_eq!(s.poll(now), Some(vec![[1, 2, 10, 20]]));
+        old.finish(&results, vec![], now);
+        assert!(s.poll().is_none());
+        // Leave an obsolete answer in the slot across a UI scheduling gap.
+        old.finish(&results, vec![], now);
+        new.finish(&results, vec![[1, 2, 10, 20]], now);
+        assert_eq!(s.poll(), Some(vec![[1, 2, 10, 20]]));
         let stopped = s.stopped.clone();
         drop(s);
         assert!(stopped.load(Ordering::Acquire));

@@ -56,7 +56,7 @@ impl Hover {
     fn update(&mut self, now: Instant) -> Option<Rect> {
         let (req, root) = self.request?;
         let s = self.session.as_mut()?;
-        if let Some(rects) = s.poll(now) {
+        if let Some(rects) = s.poll() {
             self.request = None;
             self.hierarchy = Hierarchy::new(root, req.point, &rects);
             return self.hierarchy.as_ref().map(Hierarchy::selected);
