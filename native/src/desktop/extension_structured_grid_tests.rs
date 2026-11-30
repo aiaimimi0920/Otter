@@ -118,7 +118,10 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
 #[test]
 fn protected_private_preview_displays_literal_source_and_rejects_revoked_export() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        let block = [Block::Formula("$A&B=合成$".into())];
+        let block = [
+            Block::Formula("$A&B=合成$".into()),
+            Block::Plain("=合成&text".into()),
+        ];
         let allowed = Cell::new(true);
         let current = || allowed.get();
         let d = Dialog {
@@ -155,6 +158,27 @@ fn protected_private_preview_displays_literal_source_and_rejects_revoked_export(
             )
             .as_bool()
         );
+        SendMessageW(h, WM_COMMAND, Some(WPARAM(20)), None);
+        let n = GetDlgItemTextW(h, 32, &mut buf);
+        assert_eq!(
+            String::from_utf16(&buf[..n as usize]).unwrap(),
+            "=合成&text"
+        );
+        for id in [24, 33, 40] {
+            assert_eq!(
+                GetWindowLongW(GetDlgItem(Some(h), id).unwrap(), GWL_STYLE) as u32 & WS_VISIBLE.0,
+                0
+            );
+        }
+        for id in 10..14 {
+            assert_eq!(
+                windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
+                    GetDlgItem(Some(h), id).unwrap()
+                )
+                .as_bool(),
+                id == 10
+            );
+        }
         allowed.set(false);
         SendMessageW(h, WM_COMMAND, Some(WPARAM(10)), None);
         assert_eq!(d.error.take().unwrap().code(), E_ABORT);

@@ -1,7 +1,7 @@
 //! Untrusted recognition text is data, never spreadsheet expressions or markup.
 pub const MAX_CELLS: usize = 10_000;
 pub const MAX_FIELD: usize = 4096;
-const MAX_TEXT: usize = 256 * 1024;
+pub const MAX_TEXT: usize = 256 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Format {
     Csv,

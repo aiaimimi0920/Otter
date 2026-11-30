@@ -149,7 +149,7 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
         (22, table),
         (23, table),
         (25, table),
-        (24, !table),
+        (24, matches!(b, Block::Formula(_))),
     ] {
         let _ = ShowWindow(
             GetDlgItem(Some(h), id)?,
@@ -160,7 +160,7 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
         h,
         32,
         &HSTRING::from(match b {
-            Block::Formula(s) => s.as_str(),
+            Block::Formula(s) | Block::Plain(s) => s.as_str(),
             _ => "",
         }),
     )?;
@@ -206,6 +206,8 @@ pub(super) unsafe fn status(h: HWND, d: &Dialog<'_>) -> Result<()> {
             ],
         )
         .to_string()
+    } else if matches!(d.blocks[d.index.get()], Block::Plain(_)) {
+        text("ocr-grid-text-fallback").to_owned()
     } else {
         String::new()
     };

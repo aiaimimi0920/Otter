@@ -176,6 +176,22 @@ mod tests {
             );
             std::fs::remove_file(e.path()).unwrap();
         }
+        let plain = Block::Plain("=合成\nA&B".into());
+        for fmt in [Format::Csv, Format::Tsv, Format::Markdown] {
+            assert!(publish(&plain, fmt, None, &root, || true).is_err());
+        }
+        assert!(publish(&plain, Format::Text, range, &root, || true).is_err());
+        assert!(publish(&plain, Format::Text, None, &root, || false).is_err());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        publish(&plain, Format::Text, None, &root, || true).unwrap();
+        let entries = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].extension().unwrap(), "txt");
+        assert_eq!(std::fs::read(&entries[0]).unwrap(), "=合成\nA&B".as_bytes());
+        std::fs::remove_file(&entries[0]).unwrap();
         std::fs::remove_dir(root).unwrap();
     }
 }

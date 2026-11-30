@@ -15,6 +15,7 @@ ocr-grid-rows = 下一组行
 ocr-grid-cols = 下一组列
 ocr-grid-all = 整张表
 ocr-grid-incomplete = 请重新选择
+ocr-grid-text-fallback = 无法确定表格布局。仅按附件顺序显示文字。
 ocr-grid-status = 行 × 列：{ $page }。导出范围：{ $selection }。
 ocr-grid-column = 第 { $column } 列
 ocr-grid-extend = 跨页扩选

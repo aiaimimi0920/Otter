@@ -11,11 +11,12 @@ pub fn reserved(id: &str) -> bool {
 pub enum Block {
     Table(Grid),
     Formula(String),
+    Plain(String),
 }
 impl Block {
     pub fn preview(&self) -> String {
         match self {
-            Self::Formula(text) => text.clone(),
+            Self::Formula(text) | Self::Plain(text) => text.clone(),
             Self::Table(g) => {
                 let (rows, cols) = g.size();
                 let mut lines = Vec::new();
@@ -51,7 +52,7 @@ impl Block {
                 let (r, c) = g.size();
                 g.render(format, [0, 0, r, c])
             }
-            Self::Formula(s) if format == Format::Text => Some(s.clone()),
+            Self::Formula(s) | Self::Plain(s) if format == Format::Text => Some(s.clone()),
             _ => None,
         }
     }
@@ -82,6 +83,40 @@ fn parse(id: &str, p: &Value, revision: u64, size: [u32; 2]) -> Option<Block> {
     {
         return None;
     }
+    strict_block(id, p, size).or_else(|| {
+        // Only after declaration, visibility and source checks: salvage text,
+        // never infer coordinates or a spreadsheet from attachment order.
+        if id != TABLE {
+            return None;
+        }
+        let cells = p.get("cells")?.as_array()?;
+        if cells.len() > MAX_CELLS {
+            return None;
+        }
+        let mut out = String::new();
+        for (i, cell) in cells.iter().enumerate() {
+            let s = cell_text(cell)?;
+            if !otter_core::structured_ocr_export::field(s)
+                || out.len() + usize::from(i != 0) + s.len()
+                    > otter_core::structured_ocr_export::MAX_TEXT
+            {
+                return None;
+            }
+            if i != 0 {
+                out.push('\n');
+            }
+            out.push_str(s);
+        }
+        (!out.trim().is_empty()).then_some(Block::Plain(out))
+    })
+}
+fn cell_text(cell: &Value) -> Option<&str> {
+    match cell.get("text")? {
+        Value::Null => Some(""),
+        v => v.as_str(),
+    }
+}
+fn strict_block(id: &str, p: &Value, size: [u32; 2]) -> Option<Block> {
     let b = p.get("bounds")?;
     for (offset, len, max) in [("left", "width", size[0]), ("top", "height", size[1])] {
         let (n, length) = (b.get(offset)?.as_f64()?, b.get(len)?.as_f64()?);
@@ -89,6 +124,7 @@ fn parse(id: &str, p: &Value, revision: u64, size: [u32; 2]) -> Option<Block> {
             || !length.is_finite()
             || n < 0.
             || length <= 0.
+            || n + length <= n
             || n + length > f64::from(max)
         {
             return None;
@@ -102,21 +138,17 @@ fn parse(id: &str, p: &Value, revision: u64, size: [u32; 2]) -> Option<Block> {
         TABLE => {
             let mut grid = Grid::new(nat(p.get("rows")?)?, nat(p.get("columns")?)?)?;
             let cells = p.get("cells")?.as_array()?;
-            if cells.len() > MAX_CELLS {
+            if cells.is_empty() || cells.len() > MAX_CELLS {
                 return None;
             }
             for cell in cells {
                 let span = |k| cell.get(k).map_or(Some(1), nat);
-                let text = match cell.get("text")? {
-                    Value::Null => "",
-                    v => v.as_str()?,
-                };
                 grid.place(
                     nat(cell.get("row")?)?,
                     nat(cell.get("column")?)?,
                     span("rowSpan")?,
                     span("columnSpan")?,
-                    text,
+                    cell_text(cell)?,
                 )?;
             }
             Some(Block::Table(grid))
@@ -125,87 +157,5 @@ fn parse(id: &str, p: &Value, revision: u64, size: [u32; 2]) -> Option<Block> {
     }
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn only_visible_official_declared_current_attachment_reaches_local_reader() {
-        use crate::{extension_visual::tests::catalog_value, unit_attachment_store::tests as f};
-        let mut cat = catalog_value();
-        cat["contributions"]["dataTypes"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"id":FORMULA,"pluginId":OCR,"scopeId":"scope:ocr"}));
-        let catalog = Snapshot::parse(&serde_json::to_vec(&cat).unwrap()).unwrap();
-        let mut a = f::attachment();
-        a["typeId"] = FORMULA.into();
-        a["attachmentId"] = "neuro.official/ocr.formula-1".into();
-        a["payload"] = json!({"sourceRevision":1,"sourceWidth":32,"sourceHeight":16,"bounds":{"left":0,"top":0,"width":32,"height":16},"latex":"a/b","display":false,
-            "surfaceScene":{"id":"ignored","type":"button","props":{"text":"opaque"}}});
-        let store = f::store(vec![a.clone()]);
-        let item = &store.items()[0];
-        assert_eq!(
-            read(&catalog, item, 1, [32, 16]).unwrap().preview(),
-            "$a/b$"
-        );
-        assert!(read(
-            &crate::extension_visual::tests::catalog(),
-            item,
-            1,
-            [32, 16]
-        )
-        .is_none());
-        assert!(read(&catalog, item, 2, [32, 16]).is_none());
-        for (key, value) in [
-            ("overlayVisible", json!(false)),
-            ("schemaVersion", json!("2")),
-            ("pluginId", json!("neuro.official/other")),
-        ] {
-            let mut bad = a.clone();
-            bad[key] = value;
-            if key == "pluginId" {
-                bad["attachmentId"] = "neuro.official/other.formula-1".into();
-            }
-            let store = f::store(vec![bad]);
-            assert!(
-                !store
-                    .items()
-                    .iter()
-                    .any(|item| read(&catalog, item, 1, [32, 16]).is_some()),
-                "{key}"
-            );
-        }
-    }
-    #[test]
-    fn geometry_and_payload_are_bounded_before_projection() {
-        let base = json!({"sourceRevision":4,"sourceWidth":40,"sourceHeight":30,"bounds":{"left":2,"top":1,"width":30,"height":10},"rows":2,"columns":2,"cells":[{"row":1,"column":1,"text":"乙"},{"row":0,"column":0,"text":null}]});
-        let parse_table = |v: &Value| parse(TABLE, v, 4, [40, 30]);
-        assert_eq!(
-            parse_table(&base).unwrap().export(Format::Text).unwrap(),
-            "\t\n\t乙"
-        );
-        for (path, value) in [
-            ("/sourceRevision", json!(5)),
-            ("/sourceWidth", json!(41)),
-            ("/bounds/left", json!(-1)),
-            ("/bounds/height", json!(30)),
-            ("/rows", json!(5001)),
-            ("/cells/0/row", json!(2)),
-            ("/cells/0/text", json!("x".repeat(4097))),
-            ("/cells/0/text", json!(42)),
-        ] {
-            let mut v = base.clone();
-            *v.pointer_mut(path).unwrap() = value;
-            assert!(parse_table(&v).is_none(), "{path}");
-        }
-        let mut f = base;
-        f["latex"] = json!("x+1");
-        f["display"] = json!(true);
-        assert_eq!(
-            parse(FORMULA, &f, 4, [40, 30]).unwrap().preview(),
-            "$$x+1$$"
-        );
-        f["latex"] = Value::Null;
-        assert!(parse(FORMULA, &f, 4, [40, 30]).is_none());
-    }
-}
+#[path = "extension_visual_structured_tests.rs"]
+mod tests;

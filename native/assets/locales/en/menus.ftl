@@ -15,6 +15,7 @@ ocr-grid-rows = Next rows
 ocr-grid-cols = Next columns
 ocr-grid-all = Whole table
 ocr-grid-incomplete = Select again
+ocr-grid-text-fallback = Table layout unavailable. Text only, in attachment order.
 ocr-grid-status = Rows × columns: { $page }. Export: { $selection }.
 ocr-grid-column = Column { $column }
 ocr-grid-extend = Extend across pages
