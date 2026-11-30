@@ -15,6 +15,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 - The whiteboard Live **candidate** has only a memory receiver. It binds an explicit short-lived physical selection to the direct publication's source lease, session/epoch, sole viewer, board generation and editor revision. A mask decision for every pixel must belong to the same selected frame; it is applied before drawing and again before delivery. Missing/changed observations retire the candidate. Membership in `viewerDevices` is not proof of a connected receiver. No capture producer, raw/H264 transport, or remote input capability is connected here.
 
+- Region Live independently binds its physical target before starting WGC. A newly copied texture can carry its binding generation and original WGC timestamp; a repaint cannot advance either. This is not a redacted frame. Whole-monitor and window capture do not produce that region evidence.
+
 - The structured OCR reader consumes declared table/formula attachments for the current static pin. Its protected preview selects logical cells for local file export; only explicit formula activation can publish LaTeX through the checked text clipboard path. Recognition, image transfer and extension command execution are not part of this path.
 
 - `canvas.whiteboard` opens a transparent composition surface on the owner's monitor from the tray or an explicitly assigned shortcut. Only focused client input draws a laser trail or bounded local editor vectors. Holding Shift makes just this HWND pass pointer hits through; a focused release restores it, while focus loss or a missing release closes the session. Closing drops the editor, toolbar, timer and graph. No desktop pixels enter a document or an export.

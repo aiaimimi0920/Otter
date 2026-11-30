@@ -72,6 +72,13 @@ impl<T: Send + Sync + 'static> LiveJob<T> {
         bind: impl FnOnce(Consumer<T>) -> io::Result<U>,
         run: impl FnOnce(&Arc<Source<T>>, &AtomicBool) -> Result<(), String> + Send + 'static,
     ) -> io::Result<(Self, U)> {
+        Self::spawn_prepared(active, |c| Ok((bind(c)?, ())), |f, s, ()| run(f, s))
+    }
+    fn spawn_prepared<U, B: Send + 'static>(
+        active: &Arc<AtomicUsize>,
+        bind: impl FnOnce(Consumer<T>) -> io::Result<(U, B)>,
+        run: impl FnOnce(&Arc<Source<T>>, &AtomicBool, B) -> Result<(), String> + Send + 'static,
+    ) -> io::Result<(Self, U)> {
         let slot = Slot::acquire(active)?;
         let frames = Arc::new(Source::new());
         let consumer = frames
@@ -80,10 +87,10 @@ impl<T: Send + Sync + 'static> LiveJob<T> {
         // Create both guards outside the closure so failed thread creation or cancellation before invocation still reclaims them.
         let close = CloseSource(frames.clone());
         // UI binding, including capture exclusion, must succeed before creating the capture thread.
-        let bound = bind(consumer)?;
+        let (bound, binding) = bind(consumer)?;
         let worker = CaptureJob::spawn(move |cancel| {
             let _slot = slot;
-            let result = run(&close.0, cancel);
+            let result = run(&close.0, cancel, binding);
             drop(close);
             result
         })?;
@@ -187,22 +194,25 @@ impl LiveJob<Texture> {
         crate::capture_target::dimensions(screen)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid Live region"))?;
         require_owner_apartment()?;
-        Self::spawn_bound(&ACTIVE, bind, move |frames, cancel| {
-            if cancel.load(Ordering::Acquire) || !frames.has_consumers() {
-                return Ok(());
-            }
-            let target = crate::capture_target::Target::resolve(screen)
-                .map_err(|error| format!("Live target failed: {error:?}"))?;
-            run_session(
-                crate::capture_wgc::live::Session::monitor_region(
-                    target.monitor(),
-                    target.region(),
-                    frames.clone(),
-                ),
-                cancel,
-                || target.validate().is_ok(),
-            )
-        })
+        Self::spawn_prepared(
+            &ACTIVE,
+            |c| {
+                let bound = bind(c)?;
+                let selection = crate::capture_wgc::live::region_frame::Selection::confirm(screen)
+                    .map_err(|e| io::Error::other(format!("Live region binding failed: {e:?}")))?;
+                Ok((bound, selection))
+            },
+            move |frames, cancel, selection| {
+                if cancel.load(Ordering::Acquire) || !frames.has_consumers() {
+                    return Ok(());
+                }
+                run_session(
+                    crate::capture_wgc::live::Session::confirmed_region(selection, frames.clone()),
+                    cancel,
+                    || true, // The session owns and revalidates the confirmed region.
+                )
+            },
+        )
     }
 }
 fn run_session(

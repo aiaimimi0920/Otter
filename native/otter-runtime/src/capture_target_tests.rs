@@ -17,7 +17,7 @@ fn target() -> Target {
     Target {
         screen,
         identity: Identity {
-            monitor: HMONITOR(std::ptr::dangling_mut()),
+            monitor: 1,
             bounds: bounds(),
             name: [1; 32],
         },

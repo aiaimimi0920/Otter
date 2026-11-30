@@ -15,6 +15,7 @@ pub mod pool;
 #[path = "live_texture_readback.rs"]
 pub mod readback;
 pub struct Texture {
+    pub(crate) region_stamp: Option<crate::capture_wgc::live::region_frame::Stamp>,
     allocation: ManuallyDrop<pool::Allocation>,
     returner: Option<pool::Returner>,
     pub width: u32,
@@ -22,6 +23,10 @@ pub struct Texture {
     pub format: DXGI_FORMAT,
 }
 impl Texture {
+    /// Capture provenance of this particular allocation use, not permission to encode it.
+    pub fn region_capture(&self) -> Option<&crate::capture_wgc::live::region_frame::Stamp> {
+        self.region_stamp.as_ref()
+    }
     /// Borrow only. Presenters must retain the entire shared frame, not just clone COM pointers and prematurely release the budget owner.
     pub fn texture(&self) -> &ID3D11Texture2D {
         &self.allocation.texture
@@ -148,6 +153,7 @@ pub(super) unsafe fn copy_pooled(
     device.GetDeviceRemovedReason().map_err(Error::Api)?;
     check(cancel)?;
     Ok(Texture {
+        region_stamp: None,
         allocation: ManuallyDrop::new(allocation),
         returner,
         width: desc.Width,

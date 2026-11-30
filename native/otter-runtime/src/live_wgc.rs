@@ -25,6 +25,8 @@ use windows::{
 pub mod drain;
 #[path = "live_wgc_pool.rs"]
 pub mod pool;
+#[path = "live_wgc_region_frame.rs"]
+pub mod region_frame;
 #[path = "live_wgc_resize.rs"]
 pub mod resize;
 #[path = "live_wgc_signal.rs"]
@@ -72,6 +74,7 @@ pub struct Session {
     texture_pool: live_texture::pool::Pool,
     size: SizeInt32,
     region: Option<crate::capture_readback::Region>,
+    selection: Option<region_frame::Selection>,
     window_target: Option<crate::live_window_target::Target>,
     window_crop: Option<(
         crate::live_window_target::Target,
@@ -183,6 +186,7 @@ impl Session {
             texture_pool: live_texture::pool::Pool::new(),
             size,
             region,
+            selection: None,
             window_crop: None,
             window_target: None,
             resize_allowed,
@@ -298,26 +302,32 @@ impl Session {
                 return Err(Error::Resized);
             }
             // Extract/copy only on this thread; the shared-device factory enables D3D multithread protection, and the Frame guard is returned before the next iteration.
-            let prepared = snapshot_checked(validate, || unsafe {
-                match self.region {
-                    Some(region) => self.texture_pool.snapshot_region(
-                        &self.context,
-                        &texture,
-                        region,
-                        &self.signal.cancel,
-                    ),
-                    None => {
-                        self.texture_pool
-                            .snapshot(&self.context, &texture, &self.signal.cancel)
+            let (mut prepared, stamp) = region_frame::snapshot(
+                self.selection.as_mut(),
+                || frame.0.SystemRelativeTime().ok().map(|t| t.Duration),
+                validate,
+                || unsafe {
+                    match self.region {
+                        Some(region) => self.texture_pool.snapshot_region(
+                            &self.context,
+                            &texture,
+                            region,
+                            &self.signal.cancel,
+                        ),
+                        None => {
+                            self.texture_pool
+                                .snapshot(&self.context, &texture, &self.signal.cancel)
+                        }
                     }
-                }
-                .map_err(|error| match error {
-                    live_texture::Error::Cancelled => {
-                        self.signal.check().err().unwrap_or(Error::Cancelled)
-                    }
-                    other => Error::Texture(other),
-                })
-            })?;
+                    .map_err(|error| match error {
+                        live_texture::Error::Cancelled => {
+                            self.signal.check().err().unwrap_or(Error::Cancelled)
+                        }
+                        other => Error::Texture(other),
+                    })
+                },
+            )?;
+            prepared.region_stamp = stamp;
             self.signal.check()?;
             return self.frames.publish(prepared).map_err(|error| match error {
                 crate::live_frames::Error::NoConsumers => Error::NoConsumers,

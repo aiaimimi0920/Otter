@@ -18,7 +18,8 @@ pub enum Error {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Identity {
-    monitor: HMONITOR,
+    // Non-owning display identity, revalidated on the thread doing the copy.
+    monitor: usize,
     bounds: RECT,
     name: [u16; 32],
 }
@@ -40,7 +41,7 @@ impl Target {
         })
     }
     pub fn monitor(&self) -> HMONITOR {
-        self.identity.monitor
+        HMONITOR(self.identity.monitor as *mut _)
     }
     pub fn region(&self) -> Region {
         self.region
@@ -67,7 +68,7 @@ impl Target {
             cancel,
             || locate(self.screen),
             || {
-                capture_wgc::monitor_region(self.identity.monitor, self.region, cancel, consume)
+                capture_wgc::monitor_region(self.monitor(), self.region, cancel, consume)
                     .map_err(Error::Capture)
             },
         )
@@ -77,7 +78,7 @@ impl Target {
             cancel,
             || locate(self.screen),
             || {
-                capture_wgc::monitor_region_sdr(self.identity.monitor, self.region, cancel)
+                capture_wgc::monitor_region_sdr(self.monitor(), self.region, cancel)
                     .map_err(Error::Capture)
             },
         )
@@ -148,7 +149,7 @@ fn locate(screen: RECT) -> Result<Identity, Error> {
             .ok()
             .map_err(Error::Api)?;
         Ok(Identity {
-            monitor,
+            monitor: monitor.0 as usize,
             bounds: info.monitorInfo.rcMonitor,
             name: info.szDevice,
         })
