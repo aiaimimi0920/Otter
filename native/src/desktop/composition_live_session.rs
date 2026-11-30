@@ -82,7 +82,9 @@ impl Session {
     /// Only for user-confirmed physical selections; do not display the window, leaving explicit show to the caller.
     pub fn start_region(screen: RECT) -> io::Result<Self> {
         let (job, window) = LiveJob::start_region_bound(screen, |consumer| {
-            LiveWindow::new_at(consumer, screen).map_err(io::Error::other)
+            let window = LiveWindow::new_at(consumer, screen).map_err(io::Error::other)?;
+            window.install_region_board().map_err(io::Error::other)?;
+            Ok(window)
         })?;
         Ok(Self::new(job, window))
     }

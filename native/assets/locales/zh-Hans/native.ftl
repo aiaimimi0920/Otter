@@ -94,3 +94,7 @@ tile-source-count-limit = 可见来源数量超限
 tile-image-read-failed = 图片读取或校验失败
 tile-image-pixel-budget = 可见图片像素预算不足
 tile-content-waiting = 正在等待完整内容
+board-region-local = 本地区域白板（不共享）
+board-region-mark = 标记遮挡区 (M)
+board-region-confirm = 确认：未遮挡部分可见 (Enter)
+board-region-revoke = 撤销遮挡许可 (X)

@@ -13,17 +13,20 @@ impl Selection {
     /// Called after the local region presentation binding succeeds, before WGC starts.
     pub fn confirm(screen: RECT) -> Result<Self, Error> {
         let target = Target::resolve(screen).map_err(|_| Error::TargetChanged)?;
-        let (mut count, mut frequency) = (0, 0);
-        unsafe {
-            QueryPerformanceFrequency(&mut frequency)?;
-            QueryPerformanceCounter(&mut count)?;
-        }
-        let after = qpc_boundary(count, frequency).ok_or(Error::Unsupported)?;
+        let after = confirmation_boundary()?;
         Ok(Self {
             target,
             track: Track::new(screen, after),
         })
     }
+}
+pub fn confirmation_boundary() -> Result<i64, Error> {
+    let (mut count, mut frequency) = (0, 0);
+    unsafe {
+        QueryPerformanceFrequency(&mut frequency)?;
+        QueryPerformanceCounter(&mut count)?;
+    }
+    qpc_boundary(count, frequency).ok_or(Error::Unsupported)
 }
 // WGC SystemRelativeTime is in QPC-derived 100ns units. Round confirmation
 // up and require strictly later, never admit the ambiguous boundary tick.
@@ -38,9 +41,23 @@ fn qpc_boundary(count: i64, frequency: i64) -> Option<i64> {
 struct Generation {
     screen: RECT,
 }
+#[derive(Clone)]
 pub struct Stamp {
     generation: Arc<Generation>,
     captured: i64,
+}
+/// Development fixtures only; never enter WGC or use the system clock.
+#[cfg(feature = "test-support")]
+pub struct SyntheticRegion(Track);
+#[cfg(feature = "test-support")]
+impl SyntheticRegion {
+    pub fn new(screen: RECT) -> Self {
+        Self(Track::new(screen, 0))
+    }
+    pub fn sample(&mut self, mut texture: Texture, time: i64) -> Texture {
+        texture.region_stamp = self.0.stamp(Some(time));
+        texture
+    }
 }
 impl Stamp {
     pub fn screen(&self) -> RECT {

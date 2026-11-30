@@ -23,7 +23,7 @@ const TOOLS: [(Action, u8, &str); 7] = [
     (Action::Exit, 27, "board-tool-exit"),
 ];
 pub(super) struct Bar {
-    format: IDWriteTextFormat,
+    pub(super) format: IDWriteTextFormat,
     labels: Vec<Vec<u16>>,
 }
 impl Bar {

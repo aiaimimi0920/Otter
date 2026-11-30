@@ -35,6 +35,11 @@ pub(super) struct Control {
     phase: Cell<Phase>,
     request: Cell<Option<Request>>,
 }
+impl Control {
+    pub(super) fn idle_for_local_board(&self) -> bool {
+        self.phase.get() == Phase::Idle && self.request.get().is_none()
+    }
+}
 pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {
     let menu = GetSystemMenu(hwnd, false);
     AppendMenuW(

@@ -1,6 +1,19 @@
 //! Menus and close keys for frameless Live; reuse the original system menu and revalidate HWND ownership after modal exit.
 use super::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+const REGION_BOARD: usize = 0x1e10;
+impl LiveWindow {
+    pub(in crate::desktop) fn install_region_board(&self) -> Result<()> {
+        unsafe {
+            AppendMenuW(
+                GetSystemMenu(self.hwnd, false),
+                MF_STRING,
+                REGION_BOARD,
+                &windows::core::HSTRING::from(crate::ui_text::text("board-region-local")),
+            )
+        }
+    }
+}
 pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {
     let menu = GetSystemMenu(hwnd, false);
     for (command, label) in [
@@ -65,6 +78,24 @@ pub(super) unsafe fn handle(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
+    if message == WM_SYSCOMMAND && wp.0 == REGION_BOARD {
+        if state.publication.idle_for_local_board()
+            && !state.closed.get()
+            && !state.group_hidden.get()
+            && !state.group_locked.get()
+        {
+            let stamp = state
+                .with_host(Host::snapshot_frame)
+                .ok()
+                .flatten()
+                .flatten()
+                .and_then(|f| f.resource.region_capture().cloned());
+            if let Some(stamp) = stamp {
+                crate::desktop::whiteboard_overlay::region::open(hwnd, stamp);
+            }
+        }
+        return true;
+    }
     if message == WM_SYSCOMMAND && wp.0 == crate::desktop::application::chrome::ports::LIVE_COMMAND
     {
         input::cancel(hwnd, state);

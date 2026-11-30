@@ -60,10 +60,17 @@ impl Board {
                     self.bounds.bottom - self.bounds.top,
                     self.ink.borrow().action,
                 );
+                if let Some(region) = &self.region {
+                    region.draw(t, &brush, bar, self.bounds);
+                }
             }
             Ok(())
         })?;
-        c.present()
+        c.present()?;
+        if let Some(r) = &self.region {
+            r.presented();
+        }
+        Ok(())
     }
     pub(super) unsafe fn event(
         &self,
@@ -110,7 +117,14 @@ impl Board {
                 }
             }
             WM_KEYDOWN if GetFocus() == h => {
+                if self.region.as_ref().is_some_and(|r| r.key(self, wp.0, lp)) {
+                    self.refresh(h)?;
+                    return Ok(1);
+                }
                 if wp.0 == 0x10 && lp.0 & (1 << 30) == 0 {
+                    if self.region.is_some() {
+                        return Ok(1);
+                    } // Local privacy sheet never passes input through.
                     let styles =
                         crate::desktop::pin_click_through::Styles::snapshot(h, &|| self.owns(h))?;
                     self.trail.borrow_mut().clear();

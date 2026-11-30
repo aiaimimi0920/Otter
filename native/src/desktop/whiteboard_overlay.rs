@@ -24,6 +24,7 @@ const USER: WINDOW_LONG_PTR_INDEX =
 const IDLE: u32 = 15_000;
 const MAX_MS: u64 = 60_000;
 struct Board {
+    region: Option<region::Panel>,
     handoff: handoff::Origin,
     bounds: RECT,
     clock: Instant,
@@ -40,6 +41,7 @@ struct Board {
 impl Board {
     fn new(bounds: RECT) -> Self {
         Self {
+            region: None,
             handoff: Default::default(),
             bounds,
             clock: Instant::now(),
@@ -85,6 +87,14 @@ impl Board {
         }
     }
     unsafe fn initialize(&self, h: HWND) -> Result<()> {
+        if self.region.is_some() {
+            SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
+            let mut affinity = 0;
+            GetWindowDisplayAffinity(h, &mut affinity)?;
+            if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
+                return Err(E_ABORT.into());
+            }
+        }
         let r = self.bounds;
         let (w, hgt) = (r.right.checked_sub(r.left), r.bottom.checked_sub(r.top));
         let (Some(width), Some(height)) = (w.filter(|w| *w > 0), hgt.filter(|h| *h > 0)) else {
@@ -100,6 +110,17 @@ impl Board {
             height,
             SWP_NOACTIVATE,
         )?;
+        if self.region.is_some() {
+            let mut origin = POINT::default();
+            let mut client = RECT::default();
+            GetClientRect(h, &mut client)?;
+            if !ClientToScreen(h, &mut origin).as_bool()
+                || (origin.x, origin.y, client.right, client.bottom)
+                    != (r.left, r.top, width, height)
+            {
+                return Err(E_ABORT.into());
+            }
+        }
         self.surface.replace(Some(Composition::new(
             h,
             D2D_SIZE_U {
@@ -114,6 +135,8 @@ impl Board {
 }
 #[path = "whiteboard_ink.rs"]
 mod ink;
+#[path = "whiteboard_region.rs"]
+pub(in crate::desktop) mod region;
 // No capture command is wired until platform display identity is verified.
 #[cfg_attr(not(test), allow(dead_code))]
 #[path = "whiteboard_handoff.rs"]

@@ -94,3 +94,7 @@ tile-source-count-limit = Too many visible sources
 tile-image-read-failed = Image read or validation failed
 tile-image-pixel-budget = Insufficient pixel budget for visible images
 tile-content-waiting = Waiting for complete content
+board-region-local = Local region board (not shared)
+board-region-mark = Mark redaction (M)
+board-region-confirm = Confirm: unmarked areas are visible (Enter)
+board-region-revoke = Revoke (X)

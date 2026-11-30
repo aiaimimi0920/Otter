@@ -89,6 +89,9 @@ impl Board {
             return Ok(());
         }
         self.ink.borrow_mut().select(a);
+        if let Some(region) = &self.region {
+            region.invalidate_edit();
+        }
         self.trail.borrow_mut().lift();
         if a == Action::Clear {
             self.trail.borrow_mut().clear();
@@ -114,6 +117,13 @@ impl Board {
             self.bounds.bottom - self.bounds.top,
         );
         let action = toolbar::Bar::hit(w, height, x, y);
+        if self
+            .region
+            .as_ref()
+            .is_some_and(|r| r.pointer(self, msg, wp, x, y))
+        {
+            return self.refresh(h);
+        }
         if msg == WM_LBUTTONDOWN {
             if let Some(a) = action {
                 return self.select(h, a);
@@ -149,6 +159,9 @@ impl Board {
                 y: y.into(),
             },
         )? {
+            if let Some(region) = &self.region {
+                region.invalidate_edit();
+            }
             self.refresh(h)?;
         }
         Ok(())
