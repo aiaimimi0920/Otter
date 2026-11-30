@@ -109,5 +109,35 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
             c.editor.elements()[0].text.as_ref().unwrap().callout(),
             Some(tip)
         );
+        drop(c);
+        for (target, release) in [(42, 42), (270, 250)] {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(target, 100));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, p(release, 100));
+            SetWindowTextW(GetFocus(), windows::core::w!("Note")).unwrap();
+            text_input::inline::finish(hwnd, &f.state, true).unwrap();
+            let canvas = f.state.canvas.borrow();
+            let stroke = canvas.editor.elements().last().unwrap();
+            let [a, t, b] = stroke.callout_triangle().expect("an exposed leader");
+            assert_eq!(
+                t,
+                Point {
+                    x: target as f32,
+                    y: 100.
+                }
+            );
+            let x = ((a.x + t.x + b.x) / 3.).floor() as usize;
+            let y = ((a.y + t.y + b.y) / 3.).floor() as usize;
+            let png = export::style::Snapshot::default()
+                .encoded_png(canvas.image.as_ref().unwrap(), &canvas.editor, 1.)
+                .unwrap();
+            let out = export::decode_png(png.to_vec());
+            let offset = (y * out.width as usize + x) * 4;
+            let crate::stroke_style::Color(r, g, b) = stroke.fill.unwrap();
+            assert_eq!(
+                &out.pixels[offset..offset + 4],
+                &[b, g, r, 255],
+                "target {target}"
+            );
+        }
     });
 }

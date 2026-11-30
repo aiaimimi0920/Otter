@@ -10,6 +10,40 @@ pub(in crate::desktop) struct Drag {
     tip: Point,
     stamp: DocumentStamp,
 }
+/// Keep the target exposed. A click supplies no direction; a leftward drag
+/// places the box to the left of the release point rather than over the tip.
+fn box_anchor(
+    tip: Point,
+    release: Point,
+    width: f32,
+    image_width: u32,
+    image_height: u32,
+) -> Point {
+    let gap = 16.;
+    let right = image_width as f32;
+    let mut anchor = release;
+    if release.x < tip.x {
+        anchor.x = (release.x - width).max(0.);
+    }
+    if anchor.x <= tip.x && tip.x <= anchor.x + width && anchor.y <= tip.y {
+        if tip.x + gap + width <= right {
+            anchor.x = tip.x + gap;
+        } else if tip.x >= width + gap {
+            anchor.x = tip.x - width - gap;
+        } else if tip.y + gap < image_height as f32 {
+            anchor.y = tip.y + gap;
+        } else {
+            // Constrained small image: retain a visible tip and allow the box
+            // to extend past the nearest edge instead of covering its target.
+            anchor.x = if tip.x >= right / 2. {
+                tip.x - gap - width
+            } else {
+                tip.x + gap
+            };
+        }
+    }
+    anchor
+}
 pub(in crate::desktop) unsafe fn dispatch(hwnd: HWND, s: &State, msg: u32, lp: LPARAM) -> bool {
     if !matches!(
         msg,
@@ -84,7 +118,7 @@ pub(in crate::desktop) unsafe fn dispatch(hwnd: HWND, s: &State, msg: u32, lp: L
         }
         Pending {
             tip: Some(drag.tip),
-            point,
+            point: box_anchor(drag.tip, point, b.width(), image.width, image.height),
             stamp: drag.stamp,
             index: None,
             pixels: image.pixels.clone(),
