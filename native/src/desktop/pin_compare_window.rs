@@ -20,6 +20,12 @@ pub(in super::super) struct Window {
 }
 impl Window {
     pub(super) unsafe fn open(sources: [stitch::Source; 2]) -> Result<Self> {
+        Self::open_with(sources, None)
+    }
+    pub(super) unsafe fn open_with(
+        sources: [stitch::Source; 2],
+        node: Option<&'static crate::desktop::art_bundled::Definition>,
+    ) -> Result<Self> {
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = w!("Otter.Native.PixelCompare");
         static CLASS: std::sync::OnceLock<std::result::Result<(), windows::core::HRESULT>> =
@@ -67,7 +73,7 @@ impl Window {
             (&*window.route as *const Route) as isize,
         );
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
-        *window.route.view.borrow_mut() = Some(view::View::new(sources)?);
+        *window.route.view.borrow_mut() = Some(view::View::new(sources, node)?);
         if SetTimer(Some(hwnd), 1, 32, None) == 0 {
             return Err(Error::from_win32());
         }

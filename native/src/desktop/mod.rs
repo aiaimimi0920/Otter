@@ -104,6 +104,7 @@ mod ruler_surface;
 mod whiteboard_overlay;
 use capture_input::thumbnail_display;
 mod ai_clipboard_handoff;
+mod art_bundled;
 pub mod drag_prepare;
 pub mod drag_preview;
 pub mod drag_transport;

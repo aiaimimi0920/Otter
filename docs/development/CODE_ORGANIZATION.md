@@ -25,6 +25,7 @@ and repository `AGENTS.md` for development and verification requirements.
 | Saving, recovery and workspace switching | Host `session_*`; desktop `application_save_*`, `application_restore_*` and `application_workflow_retirement`. |
 | Restart checkpoint verification | `workspace_profile` owns the exclusive lease; `workspace_restart_checkpoint` pins the exact existing checkpoint. Hidden startup restores the verified buffer, checks its revision and never enters the resident desktop loop. |
 | Loom connection and execution | Host `loom_local_connection_owner`, `loom_connection_task` and `loom_execution_tasks`; extension catalogs and commands retain separate owners. |
+| Bundled offline Art | `desktop/art_bundled.rs` owns the closed first-party registry, ordered flat inputs and formal result publication. It neither registers external packages nor routes to Loom. |
 | Projection and reception | Desktop `pin_settings_targets`; host `device_authorization_*` and `projection_*`; policy, journal and checkpoint are separate. |
 | One-way resolved source | `application_projection_sender_snapshot` separates ordinary natural pixels from `application_projection_redacted_grid`, which can only use the redacted working surface. Upstream overlays do not become target-owned editable objects. |
 | Startup and session privileges | Media `autostart` owns the ordinary Run entry. Windows handles manual elevation of the desktop; `elevation_status` reads its token for the tray and gates ordinary-session integrations. |

@@ -11,6 +11,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- A confirmed two-pin comparison resolves the compiled-in `otter.bundled.pixel-compare.v1` Art definition. Its `before` and `after` inputs are flattened independently, and only its committed `output_image` heat map is paired with `before` for presentation. The protected comparison window is also used for existing external Art results; it has no fallback comparison algorithm.
+
 - The structured OCR reader consumes declared table/formula attachments for the current static pin. Its protected preview selects logical cells for local file export; only explicit formula activation can publish LaTeX through the checked text clipboard path. Recognition, image transfer and extension command execution are not part of this path.
 
 - `canvas.whiteboard` opens a transparent composition surface on the owner's monitor from the tray or an explicitly assigned shortcut. Only focused client input draws a laser trail or bounded local editor vectors. Holding Shift makes just this HWND pass pointer hits through; a focused release restores it, while focus loss or a missing release closes the session. Closing drops the editor, toolbar, timer and graph. No desktop pixels enter a document or an export.

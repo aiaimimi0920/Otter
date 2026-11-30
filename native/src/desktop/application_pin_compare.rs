@@ -153,16 +153,14 @@ impl Choices {
         if old.ids != new.ids || !old.stamps.iter().zip(&new.stamps).all(|(a, b)| a.same(b)) {
             return Err(stale());
         }
-        // A pair of image ports is not proof of a pixel-comparison capability.
-        // Never send either source or run a local replacement for a missing node.
-        if cmd == PINS {
-            return Err(Error::new(
-                E_NOTIMPL,
-                crate::ui_text::text("compare-node-unavailable"),
-            ));
-        }
         let capture = |id| stitch::Source::capture(&document(app, id).ok_or_else(stale)?.state);
-        let window = Window::open([capture(&new.ids[0])?, capture(&new.ids[1])?])?;
+        let sources = [capture(&new.ids[0])?, capture(&new.ids[1])?];
+        let window = if cmd == PINS {
+            use crate::desktop::art_bundled::{resolve, COMPARE};
+            Window::open_with(sources, Some(resolve(COMPARE)?))?
+        } else {
+            Window::open(sources)?
+        };
         app.pin_layout.comparison = Some(window);
         Ok(true)
     }

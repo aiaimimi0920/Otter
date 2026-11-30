@@ -33,17 +33,7 @@ unsafe fn click(app: &mut Application, id: &UnitId, cmd: usize, enabled: bool) {
         GetMenuState(popup.0, cmd as u32, MF_BYCOMMAND) != u32::MAX,
         enabled
     );
-    if enabled && cmd == PINS {
-        let result = snapshot.execute(app, id, cmd).unwrap_err();
-        assert_eq!(
-            result.message().to_string(),
-            crate::ui_text::text("compare-node-unavailable")
-        );
-        assert!(
-            app.pin_layout.comparison.is_none(),
-            "no silent native fallback"
-        );
-    } else if enabled {
+    if enabled {
         assert!(snapshot.execute(app, id, cmd).unwrap());
     } else {
         assert!(snapshot.execute(app, id, cmd).is_err());
@@ -85,7 +75,7 @@ unsafe fn ready(window: &Window) {
     }
 }
 #[test]
-fn two_pin_menu_refuses_unavailable_node_and_presentation_releases_flat_frames() {
+fn two_pin_menu_dispatches_bundled_node_and_presentation_releases_flat_frames() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = Apartment::new().unwrap();
         let mut app = super::super::super::tests::pins();
@@ -102,6 +92,21 @@ fn two_pin_menu_refuses_unavailable_node_and_presentation_releases_flat_frames()
         click(&mut app, &id, PINS, false);
         app.chrome.select_for_test(app.documents[2].window.0);
         click(&mut app, &id, PINS, true);
+        {
+            let win = app.pin_layout.comparison.as_ref().unwrap();
+            ready(win);
+            let view = win.route.view.borrow();
+            let frames = view.as_ref().unwrap().frames.as_ref().unwrap();
+            let i = (16 * frames[1].width as usize + 16) * 4;
+            // The masked grey pixel becomes brighter against white, or darker
+            // when the explicit selection order is reversed. Neither input is heat.
+            let expected = if frames[0].width == 64 {
+                [255, 255, 0, 255]
+            } else {
+                [255, 0, 255, 255]
+            };
+            assert_eq!(&frames[1].pixels[i..i + 4], &expected);
+        }
         // Separately exercise the presentation layer, not a substitute for node execution.
         let presentation = Window::open([
             stitch::Source::capture(&app.documents[1].state).unwrap(),

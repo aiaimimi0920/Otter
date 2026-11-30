@@ -22,7 +22,10 @@ pub(super) struct View {
     stop: Arc<AtomicBool>,
 }
 impl View {
-    pub(super) fn new(sources: [stitch::Source; 2]) -> Result<Self> {
+    pub(super) fn new(
+        sources: [stitch::Source; 2],
+        node: Option<&'static crate::desktop::art_bundled::Definition>,
+    ) -> Result<Self> {
         let (tx, events) = mpsc::sync_channel(1);
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
@@ -35,10 +38,13 @@ impl View {
                         CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?
                     };
                     let [a, b] = sources;
-                    Ok(Arc::new([
-                        a.flatten(&cancel, &wic)?,
-                        b.flatten(&cancel, &wic)?,
-                    ]))
+                    let a = a.flatten(&cancel, &wic)?;
+                    let b = b.flatten(&cancel, &wic)?;
+                    let result = match node {
+                        Some(node) => node.dispatch([("before", &a), ("after", &b)], &cancel)?,
+                        None => b,
+                    };
+                    Ok(Arc::new([a, result]))
                 };
                 let _ = tx.send(run());
             })
