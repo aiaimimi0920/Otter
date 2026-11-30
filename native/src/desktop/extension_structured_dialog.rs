@@ -61,6 +61,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         if !(d.current)() {
             return Err(stale());
         }
+        // Navigation changes which attachment or cells the next export will use.
+        // Accept the same owned button notifications as export itself; Esc is handled above.
+        if msg == WM_COMMAND {
+            if !owned_enabled(h, wp.0, lp) {
+                return Ok(1);
+            }
+            protected(h)?;
+        }
         match msg {
             WM_INITDIALOG => {
                 SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
@@ -90,14 +98,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     refresh(h, d)?;
                 }
             }
-            WM_COMMAND if wp.0 == 24 && owned_enabled(h, 24, lp) => {
-                protected(h)?;
+            WM_COMMAND if wp.0 == 24 => {
                 if let Block::Formula(source) = &d.blocks[d.index.get()] {
                     crate::desktop::clipboard::copy_extension_text_checked(h, source, d.current)?;
                     EndDialog(h, 0)?;
                 }
             }
-            WM_COMMAND if (40..40 + grid::PAGE).contains(&wp.0) && owned_enabled(h, wp.0, lp) => {
+            WM_COMMAND if (40..40 + grid::PAGE).contains(&wp.0) => {
                 if let Block::Table(g) = &d.blocks[d.index.get()] {
                     let mut s = d.sheet.get();
                     let col = s.offset[1] + wp.0 - 40;
@@ -114,7 +121,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     }
                 }
             }
-            WM_COMMAND if wp.0 == 25 && owned_enabled(h, 25, lp) => {
+            WM_COMMAND if wp.0 == 25 => {
                 let mut s = d.sheet.get();
                 if matches!(d.blocks[d.index.get()], Block::Table(_)) {
                     if let Some(cell) = s.start_cell() {
@@ -124,8 +131,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     }
                 }
             }
-            WM_COMMAND if (10..14).contains(&wp.0) && owned_enabled(h, wp.0, lp) => {
-                protected(h)?;
+            WM_COMMAND if (10..14).contains(&wp.0) => {
                 if d.sheet.get().ready()
                     && (wp.0 == 10 || matches!(d.blocks[d.index.get()], Block::Table(_)))
                 {

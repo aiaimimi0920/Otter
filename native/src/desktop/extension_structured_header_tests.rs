@@ -48,9 +48,7 @@ fn logical_headers_select_exact_column_by_mouse_and_space_without_page_bleed() {
         let _ = ShowWindow(h, SW_SHOWNA);
         let child = |id| GetDlgItem(Some(h), id).unwrap();
         let visible = |id| IsWindowVisible(child(id)).as_bool();
-        let command = |id| {
-            SendMessageW(h, WM_COMMAND, Some(WPARAM(id)), None);
-        };
+        let click = |id| SendMessageW(child(id), BM_CLICK, None, None);
         let header = |col: i64| {
             crate::ui_text::format("ocr-grid-column", &[("column", col.into())]).to_string()
         };
@@ -68,15 +66,23 @@ fn logical_headers_select_exact_column_by_mouse_and_space_without_page_bleed() {
         SendMessageW(b, WM_LBUTTONUP, None, Some(LPARAM(0x30003)));
         assert_eq!(d.sheet.get().range, Some([0, 1, 7, 2]));
         assert!(label(h, 34).contains("1–7 × 2–2"));
-        command(21);
-        command(22);
+        for id in 20..=23 {
+            for sender in [None, Some(LPARAM(b.0 as isize))] {
+                SendMessageW(h, WM_COMMAND, Some(WPARAM(id)), sender);
+                assert_eq!(d.index.get(), 0, "attachment changed for command {id}");
+                assert_eq!(d.sheet.get().offset, [0, 0]);
+                assert_eq!(d.sheet.get().range, Some([0, 1, 7, 2]));
+            }
+        }
+        click(21);
+        click(22);
         assert_eq!(d.sheet.get().range, Some([6, 6, 7, 8]));
         assert_eq!(label(h, 41), header(8));
         assert!(!visible(42));
         let last = box_of(b);
         assert!((last.right - grid.right).abs() <= 1);
         SendMessageW(child(42), BM_CLICK, None, None);
-        command(41); // not from an owned button
+        SendMessageW(h, WM_COMMAND, Some(WPARAM(41)), None); // not from an owned button
         assert_eq!(d.sheet.get().range, Some([6, 6, 7, 8]));
         SetFocus(Some(b)).unwrap();
         SendMessageW(b, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None);
@@ -89,11 +95,11 @@ fn logical_headers_select_exact_column_by_mouse_and_space_without_page_bleed() {
             g.render(Format::Tsv, d.sheet.get().range.unwrap()).unwrap(),
             "'=Synthetic\n\n\n\n\n\n合成"
         );
-        command(20);
+        click(20);
         assert!(!visible(40) && !visible(41));
         SendMessageW(b, BM_CLICK, None, None);
         assert!(d.sheet.get().range.is_none());
-        command(20);
+        click(20);
         assert_eq!(label(h, 41), header(2));
         assert!(d.sheet.get().range.is_none());
         current.set(false);

@@ -40,7 +40,7 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
             SendMessageW(child, msg, Some(WPARAM(held)), Some(LPARAM(x | (y << 16))));
         };
         let command = |id| {
-            SendMessageW(h, WM_COMMAND, Some(WPARAM(id)), None);
+            SendMessageW(GetDlgItem(Some(h), id).unwrap(), BM_CLICK, None, None);
         };
         let enabled = || {
             windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
@@ -103,7 +103,7 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
             command(20);
             assert_eq!(d.sheet.get().range, None);
             SendMessageW(GetDlgItem(Some(h), 32).unwrap(), WM_MOUSEMOVE, None, None);
-            command(24); // No owned button source.
+            SendMessageW(h, WM_COMMAND, Some(WPARAM(24)), None); // No owned button source.
         });
         assert!(captured.is_empty());
         let captured = crate::desktop::clipboard::capture_extension_copy(|| {
@@ -158,7 +158,7 @@ fn protected_private_preview_displays_literal_source_and_rejects_revoked_export(
             )
             .as_bool()
         );
-        SendMessageW(h, WM_COMMAND, Some(WPARAM(20)), None);
+        SendMessageW(GetDlgItem(Some(h), 20).unwrap(), BM_CLICK, None, None);
         let n = GetDlgItemTextW(h, 32, &mut buf);
         assert_eq!(
             String::from_utf16(&buf[..n as usize]).unwrap(),
