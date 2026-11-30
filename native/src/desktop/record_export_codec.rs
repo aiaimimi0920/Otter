@@ -76,7 +76,18 @@ impl Sink<'_> {
             }
             Self::Mp4(mut m) => {
                 let mut sent = 0;
-                for tick in (from * fps).div_ceil(1000)..(to * fps).div_ceil(1000) {
+                // Source spans are millisecond-quantized. Rounding every internal
+                // boundary up assigns e.g. [0,34) two ticks at 30 Hz and drops
+                // [67,100). Snap shared boundaries to the nearest video tick;
+                // only the exclusive clip end must round up (including short tails).
+                let boundary = |ms: u32| {
+                    if ms == end_ms {
+                        (ms * fps).div_ceil(1000)
+                    } else {
+                        (ms * fps + 500) / 1000
+                    }
+                };
+                for tick in boundary(from)..boundary(to) {
                     m = m
                         .frame_until(&p, stop, i64::from(end_ms) * 10_000)
                         .map_err(io::Error::other)?;

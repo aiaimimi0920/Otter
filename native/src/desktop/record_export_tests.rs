@@ -11,6 +11,8 @@ use windows::Win32::{Graphics::Imaging::*, Media::MediaFoundation::*, System::Co
 struct Dir(PathBuf, Vec<fs::File>);
 #[path = "record_audio_export_tests.rs"]
 mod audio;
+#[path = "record_cadence_tests.rs"]
+mod cadence;
 impl Dir {
     fn new() -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
