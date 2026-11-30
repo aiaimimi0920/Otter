@@ -86,6 +86,29 @@ impl Publication {
         self.direct_viewer = Some(device);
         Ok(())
     }
+    /// Direct intent and membership are necessary, not proof of viewer liveness.
+    pub(crate) fn board_viewer<'a>(
+        &'a self,
+        state: &crate::live_relay_viewer_identity::Snapshot,
+        source_device: &str,
+    ) -> Option<&'a str> {
+        let viewer = self.direct_viewer.as_deref()?;
+        let id = state.identity();
+        if self.window.is_some()
+            || self.interactive
+            || self.observing
+            || viewer == source_device
+            || id.session() != self.session
+            || id.source_hook() != self.hook
+            || id.source_device() != source_device
+        {
+            return None;
+        }
+        if state.sole_viewer() != Some(viewer) {
+            return None;
+        }
+        Some(viewer)
+    }
     fn source_contract(&self) -> Value {
         let window = self.window.is_some();
         let (id, pid) = self

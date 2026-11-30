@@ -111,6 +111,14 @@ impl Snapshot {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// Direct-only media must not treat membership in a shared session as an
+    /// exclusive destination. This is membership information, not liveness.
+    pub fn sole_viewer(&self) -> Option<&str> {
+        match self.viewers.as_slice() {
+            [viewer] => Some(viewer),
+            _ => None,
+        }
+    }
     /// The source and epoch must remain fixed across the attachment response; renewal must not silently become a join to another source.
     pub fn matches(&self, expected: &Identity) -> Result<(), Error> {
         if &self.identity == expected {

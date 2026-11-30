@@ -3,6 +3,9 @@
 use super::*;
 #[path = "whiteboard_pin_delivery.rs"]
 pub(super) mod delivery;
+// A memory destination only; never convert a NewPin permit to a viewer grant.
+#[path = "whiteboard_live_candidate.rs"]
+pub(super) mod live_candidate;
 use crate::editor::{Editor, Tool};
 use std::{
     cell::OnceCell,
