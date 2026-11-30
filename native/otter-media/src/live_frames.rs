@@ -46,6 +46,25 @@ pub struct Consumer<T> {
     cursor: u64,
     wake: Option<Arc<wake::Wake>>,
 }
+/// Read-only tap on an already demanded stream. Holding this handle neither
+/// keeps capture alive nor advances a presentation consumer's cursor.
+pub struct Observer<T>(Weak<Shared<T>>);
+impl<T> Clone for Observer<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<T> Observer<T> {
+    pub fn latest(&self) -> Option<Arc<Frame<T>>> {
+        let owner = self.0.upgrade()?;
+        let state = owner.lock();
+        if state.closed {
+            None
+        } else {
+            state.latest.clone()
+        }
+    }
+}
 impl<T> Default for Source<T> {
     fn default() -> Self {
         Self::new()
@@ -158,6 +177,9 @@ impl<T> Drop for Source<T> {
     }
 }
 impl<T> Consumer<T> {
+    pub fn observe(&self) -> Observer<T> {
+        Observer(Arc::downgrade(&self.shared))
+    }
     pub fn notification_failures(&self) -> u64 {
         self.wake.as_ref().map_or(0, |wake| wake.failures())
     }

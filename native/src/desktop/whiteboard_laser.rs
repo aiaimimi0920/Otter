@@ -62,6 +62,7 @@ impl Board {
                 );
                 if let Some(region) = &self.region {
                     region.draw(t, &brush, bar, self.bounds);
+                    region.stream.borrow().draw(t, &region.selection)?;
                 }
             }
             Ok(())
@@ -141,6 +142,14 @@ impl Board {
             }
             WM_LBUTTONUP | WM_LBUTTONDOWN | WM_MOUSEMOVE if GetFocus() == h => {
                 self.pointer(h, msg, wp, lp, now)?
+            }
+            WM_TIMER if wp.0 == region::stream::TICK && self.region.is_some() => {
+                let region = self.region.as_ref().unwrap();
+                if !region.stream.borrow_mut().tick(self, now) {
+                    self.end(h);
+                } else if region.stream.borrow().changed() {
+                    self.paint(now)?;
+                }
             }
             WM_TIMER if wp.0 == TIMER => {
                 if let Some(deadline) = self.idle_until.get() {

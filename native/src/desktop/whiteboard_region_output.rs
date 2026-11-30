@@ -11,10 +11,7 @@ use crate::{
 use otter_core::solid_redact::{spans, Mask};
 use std::{
     rc::Rc,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::{atomic::AtomicBool, Arc},
 };
 pub(super) fn valid_rect(bounds: RECT, r: RECT) -> bool {
     r.left >= 0
@@ -72,29 +69,96 @@ fn conceal(image: &Image, rect: RECT) -> Option<Image> {
 }
 // This owner stays private until a trusted consumer exists. Holding it across
 // a revoke does not confer read access to an earlier delivery.
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct Inbox {
     last: Option<Stamp>,
     latest: Option<(Rc<Rule>, Image)>,
 }
-impl Inbox {
-    fn current(board: &Board, rule: &Rc<Rule>) -> bool {
-        let Some(panel) = board.region.as_ref() else {
-            return false;
-        };
-        let ink = board.ink.borrow();
-        !board.closed.get()
-            && board.pass.get().is_none()
-            && board.bounds == panel.selection.screen()
-            && panel
-                .rule
-                .borrow()
-                .as_ref()
-                .is_some_and(|r| Rc::ptr_eq(r, rule))
-            && rule.document.matches(&ink.editor)
-            && ink.editor.layers().is_none()
-            && ink.editor.draft().is_none()
+pub(super) fn current(board: &Board, rule: &Rc<Rule>) -> bool {
+    let Some(panel) = board.region.as_ref() else {
+        return false;
+    };
+    let ink = board.ink.borrow();
+    !board.closed.get()
+        && board.pass.get().is_none()
+        && board.bounds == panel.selection.screen()
+        && panel
+            .rule
+            .borrow()
+            .as_ref()
+            .is_some_and(|r| Rc::ptr_eq(r, rule))
+        && rule.document.matches(&ink.editor)
+        && ink.editor.layers().is_none()
+        && ink.editor.draft().is_none()
+}
+pub(super) struct Work {
+    frame: Arc<Frame<Texture>>,
+    size: [u32; 2],
+    rect: RECT,
+    editor: crate::editor::Editor,
+}
+impl Work {
+    pub(super) fn prepare(
+        board: &Board,
+        frame: Arc<Frame<Texture>>,
+        last: Option<&Stamp>,
+    ) -> Option<Self> {
+        let panel = board.region.as_ref()?;
+        let rule = panel.rule.borrow().clone()?;
+        let stamp = frame.resource.region_capture()?;
+        let bounds = stamp.screen();
+        let size = [
+            u32::try_from(bounds.right.checked_sub(bounds.left)?).ok()?,
+            u32::try_from(bounds.bottom.checked_sub(bounds.top)?).ok()?,
+        ];
+        if !current(board, &rule)
+            || !panel.selection.same_selection(stamp)
+            || stamp.captured_100ns() <= rule.after
+            || !valid_rect(bounds, rule.rect)
+            || last.is_some_and(|s| {
+                s.same_selection(stamp) && s.captured_100ns() >= stamp.captured_100ns()
+            })
+            || [frame.resource.width, frame.resource.height] != size
+        {
+            return None;
+        }
+        let editor = board.ink.borrow().editor.export_overlay_snapshot();
+        Some(Self {
+            frame,
+            editor,
+            rect: rule.rect,
+            size,
+        })
     }
+    pub(super) fn render(self, cancel: &AtomicBool) -> Option<Image> {
+        let Self {
+            frame,
+            editor,
+            rect,
+            size,
+        } = self;
+        let raw = live_texture::readback::read(frame, cancel).ok()?;
+        if [raw.width, raw.height] != size {
+            return None;
+        }
+        let base = conceal(
+            &Image {
+                width: raw.width,
+                height: raw.height,
+                pixels: raw.pixels,
+            },
+            rect,
+        )?;
+        let painted = display_composition::compose(&base, &editor, cancel).ok()?;
+        if [painted.width, painted.height] != size {
+            return None;
+        }
+        conceal(&painted, rect)
+    }
+}
+#[cfg(test)]
+impl Inbox {
     pub(super) fn receive(
         &mut self,
         board: &Board,
@@ -111,46 +175,11 @@ impl Inbox {
         before_commit: impl FnOnce(),
     ) -> Option<&Image> {
         self.latest = None;
-        let panel = board.region.as_ref()?;
-        let rule = panel.rule.borrow().clone()?;
-        let stamp = frame.resource.region_capture()?;
-        let bounds = stamp.screen();
-        let size = [
-            u32::try_from(bounds.right.checked_sub(bounds.left)?).ok()?,
-            u32::try_from(bounds.bottom.checked_sub(bounds.top)?).ok()?,
-        ];
-        if !Self::current(board, &rule)
-            || !panel.selection.same_selection(stamp)
-            || stamp.captured_100ns() <= rule.after
-            || !valid_rect(bounds, rule.rect)
-            || self.last.as_ref().is_some_and(|s| {
-                s.same_selection(stamp) && s.captured_100ns() >= stamp.captured_100ns()
-            })
-            || [frame.resource.width, frame.resource.height] != size
-            || cancel.load(Ordering::Acquire)
-        {
-            return None;
-        }
-        let editor = board.ink.borrow().editor.export_overlay_snapshot();
-        let raw = live_texture::readback::read(frame.clone(), cancel).ok()?;
-        if [raw.width, raw.height] != size {
-            return None;
-        }
-        let base = conceal(
-            &Image {
-                width: raw.width,
-                height: raw.height,
-                pixels: raw.pixels,
-            },
-            rule.rect,
-        )?;
-        let painted = display_composition::compose(&base, &editor, cancel).ok()?;
-        if [painted.width, painted.height] != size {
-            return None;
-        }
-        let flat = conceal(&painted, rule.rect)?;
+        let rule = board.region.as_ref()?.rule.borrow().clone()?;
+        let stamp = frame.resource.region_capture()?.clone();
+        let flat = Work::prepare(board, frame, self.last.as_ref())?.render(cancel)?;
         before_commit();
-        if !Self::current(board, &rule) || cancel.load(Ordering::Acquire) {
+        if !current(board, &rule) || cancel.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }
         self.last = Some(stamp.clone());

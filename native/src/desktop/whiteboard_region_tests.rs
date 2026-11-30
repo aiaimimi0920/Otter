@@ -122,10 +122,15 @@ fn private_region_board_requires_presented_mark_then_explicit_confirmation() {
         let mut src = SyntheticRegion::new(bounds);
         let texture =
             crate::live_relay_source_runtime::test_texture::texture([700, 150], [0, 0, 0, 255]);
-        let stamp = src.sample(texture, 1).region_capture().unwrap().clone();
+        let tile = src.sample(texture, 1);
+        let stamp = tile.region_capture().unwrap().clone();
+        let source = crate::live_frames::Source::new();
+        let presenter = source.subscribe().unwrap();
+        source.publish(tile).unwrap();
         let mut board = Board::new(bounds);
         board.region = Some(Panel::new(stamp));
         let panel = board.region.as_ref().unwrap();
+        panel.stream.borrow_mut().source = Some(presenter.observe());
         let h = CreateDialogIndirectParamW(
             None,
             template().as_ptr().cast(),
@@ -167,7 +172,40 @@ fn private_region_board_requires_presented_mark_then_explicit_confirmation() {
                 bottom: 41
             }
         );
+        let after = panel.rule.borrow().as_ref().unwrap().after;
+        // Drive the dialog's real second timer and D2D presentation on the
+        // private window; it must not replace the ordinary Live cursor or
+        // use the transparent overlay as a source.
+        for value in [31u8, 63] {
+            let tile = crate::live_relay_source_runtime::test_texture::texture(
+                [700, 150],
+                [value, 12, 0, 255],
+            );
+            source
+                .publish(src.sample(tile, after + i64::from(value)))
+                .unwrap();
+            let deadline = Instant::now() + std::time::Duration::from_secs(8);
+            loop {
+                send(WM_TIMER, stream::TICK, 0, 0);
+                assert!(board.error.take().is_none() && !board.closed.get());
+                if panel.stream.borrow().preview().is_some_and(|im| {
+                    let at = |x: usize| {
+                        &im.pixels
+                            [(3 * im.width as usize + x) * 4..(3 * im.width as usize + x) * 4 + 4]
+                    };
+                    at(4) == [0, 0, 0, 255] && at(80) == [value, 12, 0, 255]
+                }) {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
         send(WM_LBUTTONDOWN, 1, 650, 90);
         assert!(panel.rule.borrow().is_none());
+        assert!(panel.stream.borrow().preview().is_none());
+        source.close();
+        send(WM_TIMER, stream::TICK, 0, 0);
+        assert!(board.closed.get());
     });
 }

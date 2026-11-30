@@ -3,15 +3,20 @@ use super::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 const REGION_BOARD: usize = 0x1e10;
 impl LiveWindow {
-    pub(in crate::desktop) fn install_region_board(&self) -> Result<()> {
+    pub(in crate::desktop) fn install_region_board(
+        &self,
+        observer: crate::live_frames::Observer<Texture>,
+    ) -> Result<()> {
         unsafe {
             AppendMenuW(
                 GetSystemMenu(self.hwnd, false),
                 MF_STRING,
                 REGION_BOARD,
                 &windows::core::HSTRING::from(crate::ui_text::text("board-region-local")),
-            )
+            )?;
         }
+        self.state.region_board.replace(Some(observer));
+        Ok(())
     }
 }
 pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {
@@ -84,14 +89,9 @@ pub(super) unsafe fn handle(
             && !state.group_hidden.get()
             && !state.group_locked.get()
         {
-            let stamp = state
-                .with_host(Host::snapshot_frame)
-                .ok()
-                .flatten()
-                .flatten()
-                .and_then(|f| f.resource.region_capture().cloned());
-            if let Some(stamp) = stamp {
-                crate::desktop::whiteboard_overlay::region::open(hwnd, stamp);
+            let observer = state.region_board.borrow().clone();
+            if let Some(observer) = observer {
+                crate::desktop::whiteboard_overlay::region::open(hwnd, observer);
             }
         }
         return true;

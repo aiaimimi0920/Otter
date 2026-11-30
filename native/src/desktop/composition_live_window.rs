@@ -41,6 +41,7 @@ use windows::{
 };
 
 struct State {
+    region_board: RefCell<Option<crate::live_frames::Observer<Texture>>>,
     popup: Cell<bool>,
     popup_noactivate: Cell<bool>,
     popup_peers: RefCell<Vec<HWND>>,
@@ -167,6 +168,7 @@ impl LiveWindow {
             register()?;
             let unit_id = crate::desktop::document_state::new_unit_id()?;
             let state = Box::new(State {
+                region_board: Default::default(),
                 popup: Cell::new(false),
                 popup_noactivate: Cell::new(false),
                 popup_peers: RefCell::new(Vec::new()),

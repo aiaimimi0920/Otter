@@ -71,6 +71,11 @@ impl Board {
     unsafe fn release(&self, h: HWND) {
         self.idle_until.set(None);
         self.closed.set(true);
+        if let Some(r) = &self.region {
+            r.invalidate_edit();
+            r.stream.take();
+            let _ = KillTimer(Some(h), region::stream::TICK);
+        }
         if self.period.replace(0) != 0 {
             let _ = KillTimer(Some(h), TIMER);
         }
@@ -130,6 +135,14 @@ impl Board {
         )?));
         self.bar.replace(Some(toolbar::Bar::new()?));
         self.paint(0)?;
+        if self
+            .region
+            .as_ref()
+            .is_some_and(|r| r.stream.borrow().source.is_some())
+            && SetTimer(Some(h), region::stream::TICK, region::stream::PERIOD, None) == 0
+        {
+            return Err(Error::from_win32());
+        }
         self.idle(h, self.now())
     }
 }

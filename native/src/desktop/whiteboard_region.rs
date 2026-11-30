@@ -4,6 +4,8 @@ use super::*;
 use crate::capture_wgc::live::region_frame::{confirmation_boundary, Stamp};
 #[path = "whiteboard_region_output.rs"]
 mod output;
+#[path = "whiteboard_region_stream.rs"]
+pub(super) mod stream;
 #[cfg(test)]
 #[path = "whiteboard_region_tests.rs"]
 mod tests;
@@ -13,7 +15,8 @@ struct Rule {
     document: crate::editor::DocumentStamp,
 }
 pub(super) struct Panel {
-    selection: Stamp,
+    pub(super) stream: RefCell<stream::Stream>,
+    pub(super) selection: Stamp,
     marking: Cell<bool>,
     anchor: Cell<Option<(i32, i32)>>,
     rect: Cell<Option<RECT>>,
@@ -24,6 +27,7 @@ pub(super) struct Panel {
 impl Panel {
     fn new(selection: Stamp) -> Self {
         Self {
+            stream: Default::default(),
             selection,
             marking: Cell::new(false),
             anchor: Cell::new(None),
@@ -39,7 +43,7 @@ impl Panel {
         }
     }
     fn revoke(&self) {
-        self.rule.borrow_mut().take();
+        self.invalidate_edit();
         self.marking.set(false);
         self.anchor.set(None);
         self.rect.set(None);
@@ -51,7 +55,7 @@ impl Panel {
         self.marking.set(true);
     }
     fn confirm(&self, board: &Board, time: Option<i64>) {
-        self.rule.borrow_mut().take();
+        self.invalidate_edit();
         let (Some(rect), Some(after)) = (self.rect.get(), time) else {
             return;
         };
@@ -150,6 +154,7 @@ impl Panel {
             .set(self.rect.get().is_some() && self.anchor.get().is_none());
     }
     pub(super) fn invalidate_edit(&self) {
+        self.stream.borrow_mut().clear();
         self.rule.borrow_mut().take();
     }
     pub(super) unsafe fn draw(
@@ -218,7 +223,16 @@ impl Panel {
         }
     }
 }
-pub(in crate::desktop) unsafe fn open(owner: HWND, stamp: Stamp) {
+pub(in crate::desktop) unsafe fn open(
+    owner: HWND,
+    source: crate::live_frames::Observer<crate::live_texture::Texture>,
+) {
+    let Some(stamp) = source
+        .latest()
+        .and_then(|f| f.resource.region_capture().cloned())
+    else {
+        return;
+    };
     let bounds = stamp.screen();
     if !(640..=32767).contains(&bounds.right.saturating_sub(bounds.left))
         || !(128..=32767).contains(&bounds.bottom.saturating_sub(bounds.top))
@@ -226,7 +240,9 @@ pub(in crate::desktop) unsafe fn open(owner: HWND, stamp: Stamp) {
         return;
     }
     let mut board = Board::new(bounds);
-    board.region = Some(Panel::new(stamp));
+    let panel = Panel::new(stamp);
+    panel.stream.borrow_mut().source = Some(source);
+    board.region = Some(panel);
     DialogBoxIndirectParamW(
         None,
         template().as_ptr().cast(),
