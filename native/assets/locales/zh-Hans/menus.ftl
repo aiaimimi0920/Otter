@@ -31,6 +31,7 @@ ocr-structured-folder = 为本次 OCR 导出选择本地目录
 ocr-structured-stale = 当前没有可安全预览或导出的已授权结果。
 ocr-structured-save-error = OCR 结果未保存，请检查所选本地目录。
 record-hints = 本地操作提示
+record-hint-consent = 允许将提示写入本次录像（目前不会写入）
 record-hint-started = 已开始录制
 record-hint-resumed = 已继续录制
 record-start = 开始

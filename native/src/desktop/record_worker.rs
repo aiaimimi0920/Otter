@@ -7,6 +7,7 @@ pub(super) fn worker(
     flags: Arc<Controls>,
 ) -> io::Result<CaptureJob<Recording>> {
     CaptureJob::spawn(move |cancel| {
+        let _burn = flags.burn.lifetime();
         let _proof = flags.proof.guard();
         let (w, h) =
             otter_runtime::capture_target::dimensions(rect).map_err(|e| format!("{e:?}"))?;
@@ -117,6 +118,7 @@ pub(super) fn worker(
                     .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
             }
             if done {
+                flags.burn.end();
                 drop(_proof);
                 let track = sound
                     .map(|a| a.finish(s.presentation_end()))

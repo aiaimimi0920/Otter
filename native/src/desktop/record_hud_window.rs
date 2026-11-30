@@ -31,6 +31,9 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
     }
     match id {
         15 => s.hint.toggle(h, &s.flags.proof)?,
+        18 if s.job.borrow().is_some() && !s.flags.pause.load(Ordering::Acquire) => {
+            consent::click(h, &s.flags)?;
+        }
         14 if s.job.borrow().is_none() => {
             use otter_runtime::record_session::audio::Source;
             let next = {
@@ -50,6 +53,8 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             SetDlgItemTextW(h, 14, &HSTRING::from(ui_text::text(next)))?;
         }
         2 => {
+            s.flags.burn.end();
+            consent::clear(h, &s.flags);
             s.hint.revoke(h, &s.flags.proof);
             s.closing.set(true);
             if let Some(job) = s.job.borrow().as_ref() {
@@ -76,9 +81,12 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
                 (s.launch)(s.rect, s.fps.get(), s.flags.clone()).map_err(fail)?,
             ));
             s.hint.executed(h, &s.flags.proof, COMMAND)?;
+            let _ = EnableWindow(GetDlgItem(Some(h), 18)?, true);
         }
         12 => {
             let prev = s.flags.pause.fetch_xor(true, Ordering::AcqRel);
+            consent::clear(h, &s.flags);
+            let _ = EnableWindow(GetDlgItem(Some(h), 18)?, prev);
             s.flags
                 .edge(if prev { Edge::Resume } else { Edge::Pause })?;
             SetDlgItemTextW(
@@ -97,6 +105,9 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             }
         }
         13 if s.job.borrow().is_some() => {
+            s.flags.burn.end();
+            consent::clear(h, &s.flags);
+            let _ = EnableWindow(GetDlgItem(Some(h), 18)?, false);
             s.hint.revoke(h, &s.flags.proof);
             s.flags.edge(Edge::Stop)?;
             s.flags.finish.store(true, Ordering::Release);
@@ -119,6 +130,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => command(h, s, 2),
         WM_POWERBROADCAST if wp.0 == PBT_APMSUSPEND as usize => command(h, s, 2),
         WM_ACTIVATEAPP if wp.0 == 0 => {
+            consent::clear(h, &s.flags);
             s.hint.revoke(h, &s.flags.proof);
             Ok(())
         }
@@ -127,13 +139,19 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         }
         hints::ENDED => {
             if s.flags.proof.ended() {
+                s.flags.burn.end();
+                consent::clear(h, &s.flags);
                 s.hint.revoke(h, &s.flags.proof);
             }
             Ok(())
         }
         WM_TIMER if wp.0 == TIMER => {
+            if hints::protected(h).is_err() {
+                consent::clear(h, &s.flags);
+            }
             let result = s.job.borrow_mut().as_mut().and_then(CaptureJob::take_ready);
             if let Some(out) = result {
+                s.flags.burn.end();
                 s.hint.revoke(h, &s.flags.proof);
                 if s.output.borrow().is_none() {
                     s.output.replace(Some(if s.closing.get() {
@@ -150,6 +168,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
             }
         }
         WM_NCDESTROY => {
+            s.flags.burn.end();
             s.hint.revoke(h, &s.flags.proof);
             SetWindowLongPtrW(h, USER, 0);
             return 0;
@@ -157,6 +176,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         _ => return 0,
     };
     if let Err(e) = r {
+        s.flags.burn.end();
         s.hint.revoke(h, &s.flags.proof);
         s.output.replace(Some(Err(e)));
         if let Some(job) = s.job.borrow().as_ref() {

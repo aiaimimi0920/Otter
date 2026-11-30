@@ -39,6 +39,34 @@ fn state() -> Hud {
         output: Default::default(),
     }
 }
+#[test]
+fn local_recording_permission_is_an_independent_revocable_session_choice() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let s = state();
+        let win = dialog(&s);
+        let h = win.0;
+        let checked = |id| SendDlgItemMessageW(h, id, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 != 0;
+        click(h, 18);
+        assert!(!checked(18)); // no recording
+        click(h, 15);
+        click(h, 12);
+        assert!(checked(15) && !checked(18));
+        click(h, 15);
+        click(h, 18);
+        assert!(checked(18) && !checked(15));
+        click(h, 18);
+        assert!(!checked(18));
+        click(h, 18);
+        click(h, 12); // pause revokes; resume cannot restore it
+        click(h, 12);
+        assert!(!checked(18));
+        click(h, 18);
+        assert!(checked(18));
+        click(h, 13);
+        assert!(!checked(18));
+        assert!(s.flags.burn.grant(&s.flags.burn.target).is_none());
+    });
+}
 unsafe fn dialog(s: &Hud) -> crate::desktop::Window {
     let h = CreateDialogIndirectParamW(
         None,

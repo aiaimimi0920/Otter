@@ -31,6 +31,7 @@ ocr-structured-folder = Choose a local folder for this OCR export
 ocr-structured-stale = No current authorized result is available for protected preview or export.
 ocr-structured-save-error = The OCR export was not saved. Check the selected local folder.
 record-hints = Local action hints
+record-hint-consent = Allow hints in this recording (not yet written)
 record-hint-started = Recording started
 record-hint-resumed = Recording resumed
 record-start = Start
