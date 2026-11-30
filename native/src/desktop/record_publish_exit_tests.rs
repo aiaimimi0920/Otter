@@ -75,10 +75,29 @@ fn child(path: &Path, role: &str) {
     panic!("parent did not terminate child at barrier");
 }
 
-#[test]
-fn failed_final_link_after_collision_retires_encoded_stage_and_preserves_old_files() {
-    use crate::desktop::record_entry::codec::Choice;
+use crate::desktop::record_entry::codec::Choice;
+use otter_runtime::record_session::Recording;
+fn movie(dir: &Path, stop: &AtomicBool) -> Recording {
     use otter_runtime::record_session::Session;
+    Session::start(dir, [64, 64], 30, 400, 65536, 0, stop)
+        .unwrap()
+        .tick(0, || Ok([10, 11, 12, 255].repeat(4096).into()))
+        .unwrap()
+        .tick(100, || Ok([20, 21, 22, 255].repeat(4096).into()))
+        .unwrap()
+        .finish(200)
+        .unwrap()
+}
+fn assert_only_fixture(dir: &Path, old: &Path) {
+    assert_eq!(fs::read(old).unwrap(), b"old recording");
+    assert_eq!(fs::read(dir.join(FOREIGN)).unwrap(), b"foreign marker");
+    assert_eq!(
+        fs::read_dir(dir).unwrap().count(),
+        2,
+        "leaked output or stage"
+    );
+}
+fn each_format(mut run: impl FnMut(&Path, &File, Format, &Path, &AtomicBool)) {
     let id = format!("record-publish-{:?}", unsafe { CoCreateGuid().unwrap() });
     let dir = checked_dir(&id);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -98,23 +117,28 @@ fn failed_final_link_after_collision_retires_encoded_stage_and_preserves_old_fil
         let first = format!("Recording.{suffix}");
         let old = dir.join(&first);
         fs::write(&old, b"old recording").unwrap();
-        let movie = Session::start(&dir, [64, 64], 30, 400, 65536, 0, &stop)
-            .unwrap()
-            .tick(0, || Ok([10, 11, 12, 255].repeat(4096).into()))
-            .unwrap()
-            .tick(100, || Ok([20, 21, 22, 255].repeat(4096).into()))
-            .unwrap()
-            .finish(200)
-            .unwrap();
+        run(&dir, directory, format, &old, &stop);
+        assert_only_fixture(&dir, &old);
+        fs::remove_file(old).unwrap();
+    }
+    fs::remove_file(foreign).unwrap();
+    drop(pins);
+    fs::remove_dir(dir).unwrap();
+}
+#[test]
+fn failed_final_link_after_collision_retires_encoded_stage_and_preserves_old_files() {
+    each_format(|dir, directory, format, old, stop| {
+        let suffix = format.extension();
         let stage =
-            Staged::prepare_recording(directory, movie, Choice::full(format), &stop).unwrap();
+            Staged::prepare_recording(directory, movie(dir, stop), Choice::full(format), stop)
+                .unwrap();
         assert!(stage.file.metadata().unwrap().len() > 0);
         let mut calls = 0;
         let err = stage
             .commit_recording_with(|s, name| {
                 calls += 1;
                 if calls == 1 {
-                    assert_eq!(name, Path::new(&first));
+                    assert_eq!(Some(name.as_os_str()), old.file_name());
                     // The first no-overwrite collision is a real native link attempt.
                     return s.publish_name(name, true);
                 }
@@ -123,18 +147,41 @@ fn failed_final_link_after_collision_retires_encoded_stage_and_preserves_old_fil
             })
             .unwrap_err();
         assert_eq!((calls, err.raw_os_error()), (2, Some(112)), "{format:?}");
-        assert_eq!(fs::read(&old).unwrap(), b"old recording");
-        assert_eq!(fs::read(&foreign).unwrap(), b"foreign marker");
-        assert_eq!(
-            fs::read_dir(&dir).unwrap().count(),
-            2,
-            "{format:?}: leaked output or stage"
-        );
-        fs::remove_file(old).unwrap();
-    }
-    fs::remove_file(foreign).unwrap();
-    drop(pins);
-    fs::remove_dir(dir).unwrap();
+    });
+}
+#[test]
+fn post_encode_sync_error_prevents_commit_and_only_retires_own_stage() {
+    each_format(|dir, directory, format, old, stop| {
+        let mut synced = false;
+        let mut committed = false;
+        let choice = Choice::full(format);
+        let result = Staged::prepare_recording_with_sync(
+            directory,
+            movie(dir, stop),
+            choice,
+            stop,
+            |file| {
+                assert!(file.metadata()?.len() > 0, "{format:?}: no encoded bytes");
+                synced = true;
+                Err(io::Error::from_raw_os_error(29)) // ERROR_WRITE_FAULT at flush only
+            },
+        )
+        .and_then(|stage| {
+            committed = true;
+            stage.commit_recording()
+        });
+        assert!(synced && !committed, "{format:?}");
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(29));
+        assert_only_fixture(dir, old);
+
+        // Same target and encoder; production File::sync_all and real no-replace link.
+        let stage = Staged::prepare_recording(directory, movie(dir, stop), choice, stop).unwrap();
+        let len = stage.file.metadata().unwrap().len();
+        stage.commit_recording().unwrap();
+        let output = dir.join(format!("Recording_2.{}", format.extension()));
+        assert!(len > 0 && fs::metadata(&output).unwrap().len() == len);
+        fs::remove_file(output).unwrap();
+    });
 }
 fn command(id: &str, role: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());

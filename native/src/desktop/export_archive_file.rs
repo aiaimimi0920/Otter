@@ -43,9 +43,18 @@ impl Staged {
         choice: crate::desktop::record_entry::codec::Choice,
         cancel: &AtomicBool,
     ) -> io::Result<Self> {
+        Self::prepare_recording_with_sync(directory, source, choice, cancel, File::sync_all)
+    }
+    fn prepare_recording_with_sync(
+        directory: &File,
+        source: otter_runtime::record_session::Recording,
+        choice: crate::desktop::record_entry::codec::Choice,
+        cancel: &AtomicBool,
+        sync: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let mut staged = Self::recording_file(directory)?;
         crate::desktop::record_entry::codec::encode(source, &mut staged.file, choice, cancel)?;
-        staged.file.sync_all()?;
+        sync(&staged.file)?;
         staged.recording = Some(choice.format);
         Ok(staged)
     }
