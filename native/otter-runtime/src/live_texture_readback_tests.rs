@@ -1,7 +1,7 @@
 //! Readback of real WARP GPU resources; synthetic pixels, without capturing the user's desktop.
 use super::*;
 use windows::Win32::{Foundation::HMODULE, Graphics::Direct3D::D3D_DRIVER_TYPE_WARP};
-unsafe fn fixture() -> (
+pub(crate) unsafe fn fixture() -> (
     ID3D11DeviceContext,
     ID3D11Texture2D,
     Arc<Frame<Texture>>,

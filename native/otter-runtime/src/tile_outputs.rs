@@ -13,7 +13,7 @@ pub struct TileOutput {
     pub height: u32,
 }
 
-fn output_identity(interface: &str) -> String {
+pub(crate) fn output_identity(interface: &str) -> String {
     format!(
         "monitor-{:x}",
         Sha256::digest(interface.to_lowercase().as_bytes())

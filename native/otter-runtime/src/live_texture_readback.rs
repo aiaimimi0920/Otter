@@ -239,4 +239,4 @@ fn wait<T>(
 
 #[cfg(test)]
 #[path = "live_texture_readback_tests.rs"]
-mod tests;
+pub(crate) mod tests;

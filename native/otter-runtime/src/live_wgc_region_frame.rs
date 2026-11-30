@@ -5,11 +5,11 @@ use crate::{capture_target::Target, live_frames::Source};
 use std::sync::Arc;
 use windows::Win32::{Foundation::RECT, System::Performance::*};
 
-// Internal until a monitor picker can own an uninterrupted display-event watch
-// and re-resolve the physical WGC target at the copy boundary.
+// Prepare-only monitor adapter. No capture-start operation or frame export.
 #[allow(dead_code)]
 #[path = "live_wgc_monitor_gate.rs"]
 mod monitor_gate;
+pub use monitor_gate::reader::Picker as MonitorPicker;
 
 pub struct Selection {
     target: Target,

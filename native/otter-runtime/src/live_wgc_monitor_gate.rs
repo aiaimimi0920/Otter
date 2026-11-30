@@ -8,6 +8,12 @@ use std::sync::{
     Arc,
 };
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
+#[path = "live_wgc_monitor_observer.rs"]
+mod observer;
+#[path = "live_wgc_monitor_reader.rs"]
+pub(super) mod reader;
+#[path = "live_wgc_monitor_route.rs"]
+mod route;
 
 #[derive(Clone, PartialEq)]
 struct Output {
@@ -103,7 +109,7 @@ struct Tile<T> {
 }
 impl Confirmed {
     // `observe` must resolve the actual WGC item's physical target, not infer
-    // identity from texture dimensions. No production adapter exists yet.
+    // identity from texture dimensions. The monitor reader owns that lookup.
     fn copy<T>(
         &mut self,
         time: Option<i64>,
