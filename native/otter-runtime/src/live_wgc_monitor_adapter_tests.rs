@@ -88,6 +88,60 @@ unsafe fn notify(h: HWND, msg: u32) {
         })),
     );
 }
+fn confirmed(h: HWND, route: &Output, time: i64) -> (Observation, Confirmed) {
+    let (owner, picker) = Picker::begin(h).unwrap();
+    let choice = picker.0.choose(Some(route.clone())).unwrap();
+    (owner, choice.confirm_at(Some(route), time).unwrap())
+}
+#[test]
+fn private_window_route_switch_rejects_before_notification_and_reconfirmed_b_reads_fresh_pixels() {
+    std::thread::spawn(|| unsafe {
+        let _desktop = Desktop::enter();
+        let h = window();
+        let (ctx, tex, _, a_bytes) = live_texture::readback::tests::fixture();
+        let cancel = AtomicBool::new(false);
+        let mut route = output();
+        let (_a_watch, mut a) = confirmed(h.0, &route, 5);
+        let retained = copy(&mut a, Some(6), [3, 2], &ctx, &tex, &cancel, || {
+            Some(route.clone())
+        })
+        .unwrap();
+        assert!(a.local_pixels(&retained).is_some());
+
+        route.id = format!("monitor-{}", "b".repeat(64));
+        let mut observations = 0;
+        let next = copy(&mut a, Some(7), [3, 2], &ctx, &tex, &cancel, || {
+            observations += 1;
+            Some(route.clone())
+        });
+        assert!(matches!(next, Err(Error::TargetChanged)));
+        assert_eq!(observations, 1, "reject on the pre-copy route read");
+        assert!(a.local_pixels(&retained).is_none());
+        notify(h.0, WM_DISPLAYCHANGE);
+
+        let (_b_watch, mut b) = confirmed(h.0, &route, 8);
+        assert!(b.local_pixels(&retained).is_none());
+        let b_bytes = [13u8, 29, 47, 255].repeat(6);
+        assert_ne!(a_bytes, b_bytes);
+        ctx.UpdateSubresource(&tex, 0, None, b_bytes.as_ptr().cast(), 12, 24);
+        let fresh = copy(&mut b, Some(9), [3, 2], &ctx, &tex, &cancel, || {
+            Some(route.clone())
+        })
+        .unwrap();
+        assert!(b.local_pixels(&fresh).is_some());
+        assert!(a.local_pixels(&fresh).is_none());
+        let frame = Arc::new(crate::live_frames::Frame {
+            sequence: 1,
+            resource: fresh.pixels,
+        });
+        assert_eq!(
+            &*live_texture::readback::read(frame, &cancel).unwrap().pixels,
+            b_bytes
+        );
+    })
+    .join()
+    .unwrap();
+}
 #[test]
 fn private_window_invalidates_before_selection_during_item_creation_and_on_exit() {
     std::thread::spawn(|| unsafe {
@@ -97,12 +151,7 @@ fn private_window_invalidates_before_selection_during_item_creation_and_on_exit(
             let (_owner, p) = Picker::begin(h.0).unwrap();
             notify(h.0, msg);
             assert!(p.0.choose(Some(output())).is_none());
-            let (_new, p) = Picker::begin(h.0).unwrap();
-            let c =
-                p.0.choose(Some(output()))
-                    .unwrap()
-                    .confirm_at(Some(&output()), 5)
-                    .unwrap();
+            let (_new, c) = confirmed(h.0, &output(), 5);
             assert!(Binding::establish(
                 &c,
                 || Some(output()),
@@ -130,12 +179,7 @@ fn private_window_and_warp_copy_reject_old_or_interrupted_frames_without_publish
         let (context, texture, _, expected) = live_texture::readback::tests::fixture();
         let cancel = AtomicBool::new(false);
         for reason in ["stale", "during copy", "wrong route", "observer exit"] {
-            let (owner, p) = Picker::begin(h.0).unwrap();
-            let mut gate =
-                p.0.choose(Some(output()))
-                    .unwrap()
-                    .confirm_at(Some(&output()), 5)
-                    .unwrap();
+            let (owner, mut gate) = confirmed(h.0, &output(), 5);
             let first = copy(
                 &mut gate,
                 Some(6),
