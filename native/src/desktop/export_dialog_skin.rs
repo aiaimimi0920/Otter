@@ -65,7 +65,19 @@ unsafe extern "system" fn field(
             return LRESULT(brush);
         }
     }
+    let pre_save = (msg == WM_PRINTCLIENT && w.0 != 0)
+        .then(|| SaveDC(HDC(w.0 as *mut _)))
+        .filter(|&n| n != 0);
     let res = DefSubclassProc(h, msg, w, l);
+    if let Some(saved) = pre_save {
+        let _ = RestoreDC(HDC(w.0 as *mut _), saved);
+    }
+    if (matches!(msg, WM_SETFOCUS | WM_KILLFOCUS | WM_ENABLE)
+        || (msg == WM_COMMAND && matches!((w.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS)))
+        && IsWindow(Some(h)).as_bool()
+    {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(h, Some(field), id);
     }
@@ -90,8 +102,24 @@ unsafe extern "system" fn field(
                     GetStockObject(DEFAULT_GUI_FONT)
                 };
                 SelectObject(dc, font);
-                SetDCBrushColor(dc, color(p.control));
-                FillRect(dc, &info.rcButton, HBRUSH(GetStockObject(DC_BRUSH).0));
+                let mut outer = RECT::default();
+                let has_outer = GetClientRect(h, &mut outer).is_ok();
+                if has_outer {
+                    let clip = SaveDC(dc);
+                    let _ = ExcludeClipRect(
+                        dc,
+                        info.rcItem.left,
+                        info.rcItem.top,
+                        info.rcItem.right,
+                        info.rcItem.bottom,
+                    );
+                    SetDCBrushColor(dc, color(p.control));
+                    FillRect(dc, &outer, HBRUSH(GetStockObject(DC_BRUSH).0));
+                    let _ = RestoreDC(dc, clip);
+                } else {
+                    SetDCBrushColor(dc, color(p.control));
+                    FillRect(dc, &info.rcButton, HBRUSH(GetStockObject(DC_BRUSH).0));
+                }
                 let mut r = info.rcButton;
                 SetBkMode(dc, TRANSPARENT);
                 let enabled = IsWindowEnabled(h).as_bool();
@@ -102,8 +130,7 @@ unsafe extern "system" fn field(
                     &mut r,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
-                let mut outer = RECT::default();
-                if GetClientRect(h, &mut outer).is_ok() {
+                if has_outer {
                     let focus = GetFocus();
                     let focused = enabled && (focus == h || IsChild(h, focus).as_bool());
                     SetDCBrushColor(dc, color(if focused { p.signal } else { p.muted }));
@@ -224,7 +251,7 @@ pub(in crate::desktop) unsafe fn message(
         &mut r,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
     );
-    if !title && item.itemState.0 & ODS_FOCUS.0 != 0 {
+    if !title && !disabled && item.itemState.0 & ODS_FOCUS.0 != 0 {
         let _ = DrawFocusRect(dc, &item.rcItem);
     }
     let _ = RestoreDC(dc, save);

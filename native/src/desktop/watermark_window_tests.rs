@@ -32,9 +32,98 @@ impl Drop for Guard {
         }
     }
 }
+unsafe fn check_combo_theme(
+    modal: HWND,
+    combo_id: i32,
+    blur_id: i32,
+    dc: windows::Win32::Graphics::Gdi::HDC,
+) {
+    use windows::Win32::Graphics::Gdi::GetPixel;
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    let prop = w!("Otter.Export.Light");
+    let previous = RemovePropW(modal, prop).ok();
+    let combo = GetDlgItem(Some(modal), combo_id).unwrap();
+    let blur = GetDlgItem(Some(modal), blur_id).unwrap();
+    for light in [false, true] {
+        if light {
+            SetPropW(modal, prop, Some(HANDLE(1usize as *mut _))).unwrap();
+        }
+        let palette = crate::desktop::dialog_controls::skin::palette(modal);
+        let color = crate::desktop::dialog_controls::color;
+        let _ = EnableWindow(combo, true);
+        SendMessageW(
+            modal,
+            WM_NEXTDLGCTL,
+            Some(WPARAM(combo.0 as usize)),
+            Some(LPARAM(1)),
+        );
+        SendMessageW(
+            combo,
+            WM_PRINTCLIENT,
+            Some(WPARAM(dc.0 as usize)),
+            Some(LPARAM(4 | 16)),
+        );
+        assert_eq!(
+            GetPixel(dc, 0, 0),
+            color(palette.signal),
+            "focused combo border (id={combo_id}, light={light})"
+        );
+        assert_eq!(
+            GetPixel(dc, 1, 1),
+            color(palette.control),
+            "combo chrome fill (id={combo_id}, light={light})"
+        );
+        SendMessageW(
+            modal,
+            WM_NEXTDLGCTL,
+            Some(WPARAM(blur.0 as usize)),
+            Some(LPARAM(1)),
+        );
+        SendMessageW(
+            combo,
+            WM_PRINTCLIENT,
+            Some(WPARAM(dc.0 as usize)),
+            Some(LPARAM(4 | 16)),
+        );
+        assert_eq!(
+            GetPixel(dc, 0, 0),
+            color(palette.muted),
+            "blurred combo border (id={combo_id}, light={light})"
+        );
+        let _ = EnableWindow(combo, false);
+        SendMessageW(
+            combo,
+            WM_PRINTCLIENT,
+            Some(WPARAM(dc.0 as usize)),
+            Some(LPARAM(4 | 16)),
+        );
+        assert_eq!(
+            GetPixel(dc, 0, 0),
+            color(palette.muted),
+            "disabled combo border (id={combo_id}, light={light})"
+        );
+        let _ = EnableWindow(combo, true);
+        let _ = RemovePropW(modal, prop);
+    }
+    if let Some(previous) = previous {
+        SetPropW(modal, prop, Some(previous)).unwrap();
+    }
+}
 unsafe fn drive(tid: u32, owner: isize, pass: usize) {
     let dialog = modal(tid, owner);
     let _outer = Guard(dialog);
+    {
+        use windows::Win32::Graphics::Gdi::*;
+        let dc = CreateCompatibleDC(None);
+        assert!(!dc.is_invalid());
+        let bmp = CreateBitmap(120, 24, 1, 32, None);
+        assert!(!bmp.is_invalid());
+        let saved = SelectObject(dc, bmp.into());
+        check_combo_theme(dialog, 303, 2, dc);
+        SelectObject(dc, saved);
+        assert!(DeleteObject(bmp.into()).as_bool());
+        assert!(DeleteDC(dc).as_bool());
+    }
     PostMessageW(Some(dialog), WM_COMMAND, WPARAM(330), LPARAM(0)).unwrap();
     let h = modal(tid, dialog.0 as isize);
     let _inner = Guard(h);
@@ -112,6 +201,14 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
                 );
                 assert_eq!(GetBkColor(dc), color(palette.control));
                 assert_eq!(GetTextColor(dc), color(palette.text));
+                SendMessageW(
+                    combo,
+                    WM_PRINTCLIENT,
+                    Some(WPARAM(dc.0 as _)),
+                    Some(LPARAM(4 | 16)),
+                );
+                assert_eq!(GetPixel(dc, 1, 1), color(palette.control));
+                assert_eq!(GetPixel(dc, 0, 0), color(palette.muted));
             }
             item.itemState = ODS_DISABLED;
             assert_eq!(sample(&item, 2), color(palette.control));
@@ -137,6 +234,14 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         let _ = RemovePropW(window, prop);
         if let Some(previous) = previous {
             SetPropW(window, prop, Some(previous)).unwrap();
+        }
+        if window == h {
+            let bmp2 = CreateBitmap(120, 24, 1, 32, None);
+            assert!(!bmp2.is_invalid());
+            let saved2 = SelectObject(dc, bmp2.into());
+            check_combo_theme(h, 12, 2, dc);
+            SelectObject(dc, saved2);
+            assert!(DeleteObject(bmp2.into()).as_bool());
         }
         assert!(DeleteDC(dc).as_bool());
         assert_ne!(light, dark);

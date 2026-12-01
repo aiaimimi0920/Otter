@@ -133,8 +133,12 @@ impl Hud {
 
     unsafe fn label(t: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, text: &str, at: [f32; 2]) {
         let prev = brush.GetColor();
-        if let Ok(fmt) = super::annotation_text::shared_factory().and_then(|f| {
-            f.CreateTextFormat(
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let size = t.GetSize();
+        let max_w = (size.width - 12.).clamp(1., 268.);
+        let max_h = (size.height - 8.).max(1.);
+        if let Ok(factory) = super::annotation_text::shared_factory() {
+            if let Ok(fmt) = factory.CreateTextFormat(
                 w!("Segoe UI"),
                 None,
                 DWRITE_FONT_WEIGHT_NORMAL,
@@ -142,38 +146,46 @@ impl Hud {
                 DWRITE_FONT_STRETCH_NORMAL,
                 12.,
                 w!(""),
-            )
-        }) {
-            let size = t.GetSize();
-            let left = (at[0] + 8.).min(size.width - 250.).max(0.);
-            let top = (at[1] + 8.).min(size.height - 50.).max(0.);
-            let rect = D2D_RECT_F {
-                left,
-                top,
-                right: (left + 250.).min(size.width),
-                bottom: (top + 50.).min(size.height),
-            };
-            brush.SetColor(&D2D1_COLOR_F {
-                r: 0.,
-                g: 0.,
-                b: 0.,
-                a: 0.88,
-            });
-            t.FillRectangle(&rect, brush);
-            brush.SetColor(&D2D1_COLOR_F {
-                r: 1.,
-                g: 1.,
-                b: 1.,
-                a: 1.,
-            });
-            t.DrawText(
-                &text.encode_utf16().collect::<Vec<_>>(),
-                &fmt,
-                &rect,
-                brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            ) {
+                if let Ok(layout) = factory.CreateTextLayout(&wide, &fmt, max_w, max_h) {
+                    let mut metrics = DWRITE_TEXT_METRICS::default();
+                    let _ = layout.GetMetrics(&mut metrics);
+                    let width = (metrics.widthIncludingTrailingWhitespace + 12.)
+                        .clamp(120., 280.)
+                        .min(size.width);
+                    let height = (metrics.height + 8.).max(50.).min(size.height);
+                    let left = (at[0] + 8.).min(size.width - width).max(0.);
+                    let top = (at[1] + 8.).min(size.height - height).max(0.);
+                    let rect = D2D_RECT_F {
+                        left,
+                        top,
+                        right: (left + width).min(size.width),
+                        bottom: (top + height).min(size.height),
+                    };
+                    brush.SetColor(&D2D1_COLOR_F {
+                        r: 0.,
+                        g: 0.,
+                        b: 0.,
+                        a: 0.88,
+                    });
+                    t.FillRectangle(&rect, brush);
+                    brush.SetColor(&D2D1_COLOR_F {
+                        r: 1.,
+                        g: 1.,
+                        b: 1.,
+                        a: 1.,
+                    });
+                    t.DrawTextLayout(
+                        D2D_POINT_2F {
+                            x: left + 6.,
+                            y: top + 4.,
+                        },
+                        &layout,
+                        brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    );
+                }
+            }
         }
         brush.SetColor(&prev);
     }
@@ -210,7 +222,7 @@ pub(super) unsafe fn shortcut(hwnd: HWND, s: &State, wp: WPARAM, lp: LPARAM) -> 
     if wp.0 != b'R' as usize || lp.0 & (1 << 29) == 0 || !s.canvas.borrow().pinned {
         return false;
     }
-    if lp.0 & (1 << 30) == 0 && !s.group_locked.get() {
+    if lp.0 & (1 << 30) == 0 && !s.group_locked.get() && !s.pin_locked.get() {
         command(hwnd, s, TOGGLE);
     }
     true

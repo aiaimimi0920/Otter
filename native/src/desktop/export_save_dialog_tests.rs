@@ -128,7 +128,15 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 );
                 label(dialog, beautify::PADDING, "32").unwrap();
                 label(dialog, beautify::RADIUS, "9").unwrap();
+                let shadow_before = read_field(dialog, beautify::SHADOW);
                 SendDlgItemMessageW(dialog, 313, WM_KEYDOWN, WPARAM(0x27), LPARAM(0));
+                let shadow_after_right = read_field(dialog, beautify::SHADOW);
+                assert_ne!(shadow_after_right, shadow_before);
+                SendDlgItemMessageW(dialog, 313, WM_KEYDOWN, WPARAM(0x26), LPARAM(0));
+                let shadow_after_up = read_field(dialog, beautify::SHADOW);
+                assert_ne!(shadow_after_up, shadow_after_right);
+                SendDlgItemMessageW(dialog, 313, WM_KEYDOWN, WPARAM(0x28), LPARAM(0));
+                assert_eq!(read_field(dialog, beautify::SHADOW), shadow_after_right);
                 assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
                 pick(beautify::HEADER, 1);
                 assert_eq!(

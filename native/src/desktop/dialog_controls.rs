@@ -168,7 +168,7 @@ unsafe fn frame(hwnd: HWND) {
         let p = skin::palette(hwnd);
         SetDCBrushColor(
             dc,
-            color(if GetFocus() == hwnd {
+            color(if IsWindowEnabled(hwnd).as_bool() && GetFocus() == hwnd {
                 p.signal
             } else {
                 p.muted

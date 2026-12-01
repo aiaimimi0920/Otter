@@ -143,7 +143,8 @@ pub(super) unsafe fn ruler_key(state: &State, m: &MSG) -> bool {
         if !neuro_mini_ui::is_toolbar(panel)
             || !(m.hwnd == panel
                 || prop == Some(m.hwnd)
-                || (button && (parent == Some(panel) || prop.is_some() && parent == prop)))
+                || (button
+                    && (parent == Some(panel) || neuro_mini_ui::property_contains(panel, m.hwnd))))
             || !keyboard::available(state)
         {
             return false;

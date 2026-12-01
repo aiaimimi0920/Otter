@@ -213,8 +213,8 @@ unsafe extern "system" fn slider_proc(
         WM_KEYDOWN if IsWindowEnabled(hwnd).as_bool() => {
             let cur = data.value.get();
             let next = match wp.0 as u16 {
-                0x25 => cur.saturating_sub(1).max(data.min),
-                0x27 => (cur + 1).min(100),
+                0x25 | 0x28 => cur.saturating_sub(1).max(data.min),
+                0x27 | 0x26 => (cur + 1).min(100),
                 0x24 => data.min,
                 0x23 => 100,
                 _ => cur,
@@ -232,6 +232,10 @@ unsafe extern "system" fn slider_proc(
                 }
             }
             LRESULT(0)
+        }
+        WM_ENABLE => {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            DefSubclassProc(hwnd, msg, wp, lp)
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
             let _ = InvalidateRect(Some(hwnd), None, false);

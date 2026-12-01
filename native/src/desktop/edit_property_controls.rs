@@ -72,7 +72,7 @@ mod tests {
             glyph.validate().unwrap();
             assert!(!icons[..i].contains(glyph));
         }
-        let effects = [
+        let mut effects: Vec<_> = [
             EFFECT_RECT,
             SOLID_MASK,
             CELL,
@@ -81,7 +81,13 @@ mod tests {
             CONSTRAIN,
             SHAPE,
         ]
-        .map(|id| icon(id).unwrap());
+        .into_iter()
+        .map(|id| icon(id).unwrap())
+        .collect();
+        effects.extend([
+            neuro_mini_ui::Icon::svg(include_str!("../../assets/edit-strip/BlurTool.svg")),
+            neuro_mini_ui::Icon::svg(include_str!("../../assets/edit-strip/MosaicTool.svg")),
+        ]);
         for (i, glyph) in effects.iter().enumerate() {
             glyph.validate().unwrap();
             assert!(!effects[..i].contains(glyph));

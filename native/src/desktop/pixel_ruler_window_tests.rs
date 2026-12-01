@@ -406,5 +406,19 @@ fn secondary_property_button_forwards_alt_r_while_edit_keeps_input() {
             "focused EDIT must not toggle the pixel ruler on Alt+R"
         );
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+        f.state.pin_locked.set(true);
+        let locked = alt_r(hwnd);
+        assert!(!desktop::tool_panel::ruler_key(&f.state, &locked));
+        assert!(desktop::pixel_ruler_hud::shortcut(
+            hwnd,
+            &f.state,
+            locked.wParam,
+            locked.lParam,
+        ));
+        assert!(
+            !f.state.canvas.borrow().ruler.enabled,
+            "locked pin must not toggle the pixel ruler on Alt+R"
+        );
+        f.state.pin_locked.set(false);
     });
 }
