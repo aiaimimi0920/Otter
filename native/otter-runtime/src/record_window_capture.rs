@@ -2,10 +2,12 @@
 //! never be reinterpreted as a monitor rectangle, even temporarily.
 use super::*;
 use crate::{live_window_target::Target, pixels};
-use std::{io, marker::PhantomData, rc::Rc};
+use std::io;
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
 #[path = "record_window_fit.rs"]
 mod raster;
+#[path = "record_capture_stream.rs"]
+mod stream;
 use raster::fit;
 pub use raster::{FitMap, FittedFrame};
 
@@ -27,65 +29,125 @@ pub fn bounds(target: &Target) -> io::Result<RECT> {
     }
     target.frame_bounds().map_err(failed)
 }
+pub struct Region {
+    target: crate::capture_target::Target,
+    stream: stream::PersistentWgc,
+    driver: stream::CachedDriver<pixels::Pixels>,
+}
+impl Region {
+    pub fn open(target: crate::capture_target::Target) -> io::Result<Self> {
+        target.validate().map_err(failed)?;
+        let area = target.region();
+        let monitor = target.monitor();
+        let stream = stream::PersistentWgc::open(Some(area), || {
+            let interop =
+                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+            unsafe { interop.CreateForMonitor(monitor) }
+        })?;
+        target.validate().map_err(failed)?;
+        Ok(Self {
+            target,
+            stream,
+            driver: Default::default(),
+        })
+    }
+    pub fn frame(&mut self, cancel: &AtomicBool) -> io::Result<pixels::Pixels> {
+        let target = &self.target;
+        let stream = &mut self.stream;
+        self.driver.next(
+            cancel,
+            || target.validate().map_err(failed),
+            |wait_initial| {
+                let Some(frame) = stream.take_latest(wait_initial, cancel)? else {
+                    return Ok(None);
+                };
+                let area = target.region();
+                let item_size = stream.size();
+                let sdr = stream.read_frame(&frame, |ctx, tex, content| {
+                    if !same_size(item_size, content) {
+                        return Err(failed("recording target changed"));
+                    }
+                    unsafe { capture_readback::sdr::region(ctx, tex, area, cancel) }.map_err(failed)
+                })?;
+                if (sdr.width, sdr.height) != (area.width, area.height) {
+                    return Err(failed("recording target changed"));
+                }
+                Ok(Some(sdr.pixels))
+            },
+        )
+    }
+}
 pub struct Window {
     target: Target,
-    item: GraphicsCaptureItem,
-    // Drop WinRT references before uninitializing their owning thread.
-    _apt: lifetime::Apartment,
-    _thread: PhantomData<Rc<()>>,
+    stream: stream::PersistentWgc,
+    driver: stream::CachedDriver<FittedFrame>,
 }
 impl Window {
     pub fn open(target: Target) -> io::Result<Self> {
         bounds(&target)?;
-        let apt = lifetime::Apartment::new().map_err(failed)?;
-        if !factory::supported().map_err(failed)? {
-            return Err(failed("WGC unavailable"));
-        }
-        let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
-            .map_err(failed)?;
-        let item = unsafe { interop.CreateForWindow(target.hwnd()) }.map_err(failed)?;
+        let hwnd = target.hwnd();
+        let stream = stream::PersistentWgc::open(None, || {
+            let interop =
+                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+            unsafe { interop.CreateForWindow(hwnd) }
+        })?;
         bounds(&target)?;
         Ok(Self {
             target,
-            item,
-            _apt: apt,
-            _thread: PhantomData,
+            stream,
+            driver: Default::default(),
         })
     }
-    pub fn frame(&self, size: [u16; 2], cancel: &AtomicBool) -> io::Result<FittedFrame> {
-        checked(&self.target, || {
-            let extent = self.item.Size().map_err(failed)?;
-            let (w, h) = (extent.Width as u32, extent.Height as u32);
-            if w.min(h) == 0 || w.max(h) > 16384 || w * h > 3840 * 2160 {
-                return Err(failed("window size exceeds recording limit"));
-            }
-            let r = capture_readback::Region {
-                left: 0,
-                top: 0,
-                width: w,
-                height: h,
-            };
-            let frame = capture_item(
-                &self.item,
-                extent,
-                Some(r),
-                Format::Bgra8,
-                cancel,
-                |ctx, tex| unsafe { capture_readback::sdr::window(ctx, tex, r, cancel) },
-            )
-            .map_err(failed)?;
-            if self.item.Size().map_err(failed)? != extent {
-                return Err(failed("window resized during readback"));
-            }
-            fit(frame, size, cancel)
-        })
+    pub fn frame(&mut self, size: [u16; 2], cancel: &AtomicBool) -> io::Result<FittedFrame> {
+        let target = &self.target;
+        let stream = &mut self.stream;
+        self.driver.next(
+            cancel,
+            || bounds(target).map(|_| ()),
+            |wait_initial| {
+                let Some(mut frame) = stream.take_latest(wait_initial, cancel)? else {
+                    return Ok(None);
+                };
+                let mut extent = frame.0.ContentSize().map_err(failed)?;
+                if !same_size(stream.size(), extent) {
+                    drop(frame);
+                    let (w, h) = (
+                        u32::try_from(extent.Width).unwrap_or(0),
+                        u32::try_from(extent.Height).unwrap_or(0),
+                    );
+                    if w.min(h) == 0 || w.max(h) > 16384 || w * h > 3840 * 2160 {
+                        return Err(failed("window size exceeds recording limit"));
+                    }
+                    stream.recreate(extent, cancel)?;
+                    frame = stream
+                        .take_latest(true, cancel)?
+                        .ok_or_else(|| failed("missing resized window frame"))?;
+                    extent = frame.0.ContentSize().map_err(failed)?;
+                    if !same_size(stream.size(), extent) {
+                        return Err(failed("window resized during readback"));
+                    }
+                }
+                let (w, h) = (extent.Width as u32, extent.Height as u32);
+                if w.min(h) == 0 || w.max(h) > 16384 || w * h > 3840 * 2160 {
+                    return Err(failed("window size exceeds recording limit"));
+                }
+                let r = capture_readback::Region {
+                    left: 0,
+                    top: 0,
+                    width: w,
+                    height: h,
+                };
+                let sdr = stream.read_frame(&frame, |ctx, tex, content| {
+                    if !same_size(extent, content) {
+                        return Err(failed("window resized during readback"));
+                    }
+                    unsafe { capture_readback::sdr::window(ctx, tex, r, cancel) }.map_err(failed)
+                })?;
+                drop(frame);
+                Ok(Some(fit(sdr, size, cancel)?))
+            },
+        )
     }
-}
-fn checked<T>(target: &Target, read: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    bounds(target)?;
-    let result = read()?;
-    bounds(target)?;
-    Ok(result)
 }
 #[cfg(test)]
 mod tests {

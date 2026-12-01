@@ -264,15 +264,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             state.model.set(model);
             if model.rect.is_some() && !state.adjusting.get() {
-                if state.dock {
+                let release_intent = if state.recording {
+                    Intent::Pin
+                } else {
+                    Intent::release(
+                        wp.0 & 8 != 0,
+                        GetKeyState(VK_MENU.0 as i32) < 0,
+                        wp.0 & 4 != 0,
+                    )
+                };
+                if state.dock && release_intent == Intent::Pin {
                     state.adjusting.set(true);
                 } else {
                     if !state.recording {
-                        state.intent.set(Intent::release(
-                            wp.0 & 8 != 0,
-                            GetKeyState(VK_MENU.0 as i32) < 0,
-                            wp.0 & 4 != 0,
-                        ));
+                        state.intent.set(release_intent);
                     }
                     state.accepted.set(true);
                     state.done.set(true);

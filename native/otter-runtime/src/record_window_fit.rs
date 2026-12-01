@@ -2,7 +2,7 @@
 //! fitted frame carries neither permission nor evidence of uncloaked content.
 use super::*;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FitMap {
     source: [u32; 2],
     canvas: [u32; 2],
@@ -30,6 +30,7 @@ impl FitMap {
         (x < dw && y < dh).then(|| [x * self.source[0] / dw, y * self.source[1] / dh])
     }
 }
+#[derive(Clone)]
 pub struct FittedFrame {
     map: FitMap,
     pixels: pixels::Pixels,

@@ -21,22 +21,15 @@ pub(super) fn worker(
             w.try_into().map_err(|_| "width")?,
             h.try_into().map_err(|_| "height")?,
         ];
-        let frame: Box<dyn Fn() -> io::Result<Candidate>> = match window {
+        let mut frame: Box<dyn FnMut() -> io::Result<Candidate>> = match window {
             Some(target) => {
-                let source = window_capture::Window::open(target).map_err(|e| e.to_string())?;
+                let mut source = window_capture::Window::open(target).map_err(|e| e.to_string())?;
                 Box::new(move || source.frame(size, cancel).map(Candidate::Window))
             }
             None => {
                 let region = Target::resolve(rect).map_err(|e| format!("{e:?}"))?;
-                Box::new(move || {
-                    let p = region
-                        .capture_sdr(cancel)
-                        .map_err(|e| io::Error::other(format!("{e:?}")))?;
-                    if (p.width, p.height) != (w, h) {
-                        return Err(io::Error::other("recording target changed"));
-                    }
-                    Ok(Candidate::Region(p.pixels))
-                })
+                let mut source = window_capture::Region::open(region).map_err(|e| e.to_string())?;
+                Box::new(move || source.frame(cancel).map(Candidate::Region))
             }
         };
         use otter_runtime::record_session::audio;

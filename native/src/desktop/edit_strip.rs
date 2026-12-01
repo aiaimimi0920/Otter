@@ -35,6 +35,23 @@ pub(super) fn control_ids() -> Vec<i32> {
         })
         .collect()
 }
+pub(super) unsafe fn detach_ime(panel: HWND) {
+    use windows::Win32::UI::Input::Ime::{ImmAssociateContext, HIMC};
+    let _ = ImmAssociateContext(panel, HIMC::default());
+    for item in catalog::items() {
+        let neuro_mini_ui::Item::Button(button) = item else {
+            continue;
+        };
+        if let Ok(child) = GetDlgItem(Some(panel), i32::from(button.id)) {
+            let mut class = [0u16; 16];
+            if GetClassNameW(child, &mut class) == 6
+                && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button")
+            {
+                let _ = ImmAssociateContext(child, HIMC::default());
+            }
+        }
+    }
+}
 pub(super) unsafe fn create(owner: HWND, state: &State, visible: bool) -> Result<Window> {
     let panel = Window(neuro_mini_ui::create(
         owner,
@@ -42,6 +59,7 @@ pub(super) unsafe fn create(owner: HWND, state: &State, visible: bool) -> Result
         super::EXECUTE,
         &catalog::items(),
     )?);
+    detach_ime(panel.0);
     crate::desktop::pin_click_through::panels::bind(panel.0, owner, state, true)?;
     state.tool_panel.set(panel.0);
     place(owner, state, None)?;

@@ -25,6 +25,7 @@ impl Drop for Pending {
 pub(in crate::desktop) unsafe fn prepare(panel: HWND, state: &State) -> Result<()> {
     if neuro_mini_ui::is_toolbar(panel) {
         neuro_mini_ui::prepare(panel)?;
+        strip::detach_ime(panel);
         strip::refresh(state);
         return Ok(());
     }

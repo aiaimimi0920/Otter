@@ -16,11 +16,11 @@ To review a pin, select the number tool (`N`). Its badge control cycles through
 With the `Ctrl+1` selector focused, arrows move the pointer one physical pixel
 before dragging (ten with Shift). During the drag, hold Shift for a square or
 Space to move the rectangle. **Adjust region before capture** is on by default:
-release, then use arrows to move the whole selection (one physical pixel,
-ten with Shift), or drag its edges/corners to resize. Enter pins; Esc cancels.
-
-Turn off adjustment in the tray for immediate capture: release to pin,
-Ctrl-release to copy, Alt-release to pin and edit, or Ctrl+Shift-release to export.
+plain release keeps the selection so arrows move it (one physical pixel,
+ten with Shift), edge/corner drags resize it, Enter pins, and Esc cancels.
+Holding `Ctrl` (copy), `Alt` (pin and edit), or `Ctrl+Shift` (export) on
+release still commits immediately; turn off adjustment in the tray for
+immediate plain-release pinning too.
 
 In ordinary region capture, pause over a control before dragging. If its bounds
 are available, scroll up to select a larger container or down to return to the

@@ -105,33 +105,36 @@ impl Scanner {
             Ok(rects)
         }
     }
-    // Locate the direct native child without walking dozens of unrelated
-    // sibling providers. Verify the complete control-view ancestry before
-    // accepting it: a native HWND alone is not a privacy or ownership proof.
+    // Descend bounded same-PID native child HWNDs without walking unrelated
+    // sibling providers. Verify full control-view ancestry before accepting it.
     unsafe fn native_hit(
         &self,
         target: &Target,
         root: &IUIAutomationElement,
         req: Request,
     ) -> Result<Option<(IUIAutomationElement, Vec<Rect>)>> {
-        let parent = target.hwnd();
-        let mut point = POINT {
-            x: req.point[0],
-            y: req.point[1],
-        };
-        windows::Win32::Graphics::Gdi::ScreenToClient(parent, &mut point).ok()?;
-        let child = ChildWindowFromPointEx(parent, point, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
-        if child.is_invalid() || child == parent {
+        let mut cur = target.hwnd();
+        for _ in 0..MAX_DEPTH {
+            let mut point = POINT {
+                x: req.point[0],
+                y: req.point[1],
+            };
+            windows::Win32::Graphics::Gdi::ScreenToClient(cur, &mut point).ok()?;
+            let next = ChildWindowFromPointEx(cur, point, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+            if next.is_invalid() || next == cur {
+                break;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(next, Some(&mut pid));
+            if pid != req.pid || GetParent(next)? != cur {
+                return Err(deny());
+            }
+            cur = next;
+        }
+        if cur == target.hwnd() {
             return Ok(None);
         }
-        let mut pid = 0;
-        GetWindowThreadProcessId(child, Some(&mut pid));
-        if pid != req.pid || GetParent(child)? != parent {
-            return Err(deny());
-        }
-        let leaf = self
-            .client
-            .ElementFromHandleBuildCache(child, &self.cache)?;
+        let leaf = self.client.ElementFromHandleBuildCache(cur, &self.cache)?;
         let mut node = leaf.clone();
         let mut ancestors = Vec::new();
         for _ in 0..MAX_DEPTH {
@@ -187,5 +190,131 @@ impl Scanner {
         }
         path.reverse();
         Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live_source_uia_test_window::Window as Source;
+    use std::sync::mpsc;
+
+    #[test]
+    fn native_hit_descends_nested_same_pid_child_and_denies_password() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (stop, stopped) = mpsc::channel::<()>();
+        let owner = std::thread::spawn(move || unsafe {
+            let window = Source::new();
+            let container = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                None,
+                WS_CHILD | WS_VISIBLE,
+                8,
+                72,
+                220,
+                80,
+                Some(window.hwnd),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let nested = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("LISTBOX"),
+                None,
+                WS_CHILD | WS_VISIBLE,
+                4,
+                4,
+                200,
+                64,
+                Some(container),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            for _ in 0..72 {
+                let sibling = CreateWindowExW(
+                    Default::default(),
+                    w!("BUTTON"),
+                    None,
+                    WS_CHILD | WS_VISIBLE,
+                    1,
+                    1,
+                    5,
+                    5,
+                    Some(window.hwnd),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                SetWindowPos(
+                    sibling,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                )
+                .unwrap();
+            }
+            let rect = |hwnd| {
+                let mut r = RECT::default();
+                GetWindowRect(hwnd, &mut r).unwrap();
+                [r.left, r.top, r.right, r.bottom]
+            };
+            let pass = rect(GetDlgItem(Some(window.hwnd), 102).unwrap());
+            tx.send((
+                window.hwnd.0 as usize,
+                rect(window.hwnd),
+                rect(container),
+                rect(nested),
+                pass,
+            ))
+            .unwrap();
+            while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                Source::pump();
+                MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
+            }
+        });
+        let (hwnd, root_rect, container_rect, nested_rect, pass_rect) = rx.recv().unwrap();
+        let pid = std::process::id();
+        let scanner = Scanner::new().unwrap();
+        let target = Target::bind(HWND(hwnd as *mut _)).unwrap();
+        unsafe {
+            let root = scanner
+                .client
+                .ElementFromHandleBuildCache(target.hwnd(), &scanner.cache)
+                .unwrap();
+            let nested_req = Request {
+                hwnd,
+                pid,
+                point: [nested_rect[0] + 6, nested_rect[1] + 6],
+            };
+            let (leaf, ancestors) = scanner
+                .native_hit(&target, &root, nested_req)
+                .unwrap()
+                .expect("nested control should resolve via native_hit");
+            let mut path = scanner
+                .under_overlay(leaf, &scanner.walker, nested_req)
+                .unwrap();
+            path.extend(ancestors);
+            assert!(path.contains(&nested_rect), "{path:?}");
+            assert!(path.contains(&container_rect), "{path:?}");
+            assert!(path.contains(&root_rect), "{path:?}");
+
+            let pass_req = Request {
+                hwnd,
+                pid,
+                point: [pass_rect[0] + 4, pass_rect[1] + 4],
+            };
+            assert!(scanner.native_hit(&target, &root, pass_req).is_err());
+        }
+        drop(stop);
+        owner.join().unwrap();
     }
 }

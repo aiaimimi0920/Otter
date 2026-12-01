@@ -81,10 +81,16 @@ pub(in crate::desktop) unsafe fn toggle(hwnd: HWND, state: &State) {
             return;
         }
         let focus = GetFocus();
-        if (focus == panel || IsChild(panel, focus).as_bool()) && GetForegroundWindow() == panel {
+        let active = GetActiveWindow();
+        let restore_focus = (focus == panel || IsChild(panel, focus).as_bool())
+            && (active == panel || active == hwnd);
+        let _ = ShowWindow(panel, SW_HIDE);
+        if restore_focus {
+            if GetActiveWindow() != hwnd {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(hwnd);
+            }
             let _ = SetFocus(Some(hwnd));
         }
-        let _ = ShowWindow(panel, SW_HIDE);
     }
     state.pin_locked.set(next);
     let _ = InvalidateRect(Some(hwnd), None, false);
@@ -274,6 +280,84 @@ mod tests {
             crate::desktop::context_menu::execute(h, &doc.state, COMMAND).unwrap();
             assert!(!doc.state.pin_locked.get());
             assert!(dispatch(h, &doc.state, WM_LBUTTONDOWN, WPARAM(0), LPARAM(0)).is_none());
+        })
+    }
+    #[test]
+    fn pin_and_strip_single_l_toggles_once_and_edit_composes_without_locking() {
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+            let _sta = crate::desktop::Apartment::new().unwrap();
+            let doc = pin(true);
+            let owner = doc.window.0;
+            let panel = doc.panel.0;
+            let button = GetDlgItem(Some(panel), 0x6101).unwrap();
+            for h in [owner, panel, button] {
+                assert!(windows::Win32::UI::Input::Ime::ImmGetContext(h).is_invalid());
+            }
+            let _ = ShowWindow(owner, SW_SHOW);
+            let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+            let _ = SetForegroundWindow(owner);
+            let step = |hwnd, msg, wp: usize| {
+                let mut m = MSG {
+                    hwnd,
+                    message: msg,
+                    wParam: WPARAM(wp),
+                    ..Default::default()
+                };
+                if !crate::desktop::tool_panel::translate(&doc.state, &m) {
+                    let _ = TranslateMessage(&m);
+                    DispatchMessageW(&mut m);
+                }
+                let _ = &mut m;
+            };
+            // Image focus: one L locks once, one L unlocks once; VK_PROCESSKEY does not toggle.
+            let _ = SetFocus(Some(owner));
+            step(owner, WM_KEYDOWN, 0xE5); // VK_PROCESSKEY
+            assert!(!doc.state.pin_locked.get());
+            step(owner, WM_KEYDOWN, b'L' as usize);
+            assert!(doc.state.pin_locked.get());
+            step(owner, WM_KEYDOWN, b'L' as usize);
+            assert!(!doc.state.pin_locked.get());
+            // Toolbar button focus: one L locks once, hides strip, returns focus to owner so next L unlocks.
+            let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+            assert!(IsWindowVisible(panel).as_bool());
+            let _ = SetFocus(Some(button));
+            assert_eq!(GetFocus(), button);
+            step(button, WM_KEYDOWN, 0xE5);
+            assert!(!doc.state.pin_locked.get());
+            step(button, WM_KEYDOWN, b'L' as usize);
+            assert!(doc.state.pin_locked.get());
+            assert!(!IsWindowVisible(panel).as_bool());
+            assert_eq!(GetFocus(), owner);
+            step(owner, WM_KEYDOWN, b'L' as usize);
+            assert!(!doc.state.pin_locked.get());
+            // Owned EDIT inside property/inline host retains IME context and receives text without toggling lock.
+            let edit = CreateWindowExW(
+                Default::default(),
+                windows::core::w!("EDIT"),
+                None,
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                60,
+                20,
+                Some(panel),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+            assert!(!windows::Win32::UI::Input::Ime::ImmGetContext(edit).is_invalid());
+            let _ = SetFocus(Some(edit));
+            SendMessageW(edit, WM_IME_STARTCOMPOSITION, None, None);
+            step(edit, WM_KEYDOWN, 0xE5);
+            step(edit, WM_KEYDOWN, b'L' as usize);
+            step(edit, WM_CHAR, b'l' as usize);
+            SendMessageW(edit, WM_IME_ENDCOMPOSITION, None, None);
+            assert!(!doc.state.pin_locked.get());
+            let mut text = [0u16; 8];
+            assert_eq!(GetWindowTextW(edit, &mut text), 1);
+            assert_eq!(text[0], b'l' as u16);
         })
     }
 }

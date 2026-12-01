@@ -117,6 +117,44 @@ fn docked_arrows_move_the_committed_bounds_without_a_loupe_or_system_pointer() {
 }
 
 #[test]
+fn docked_default_keeps_plain_and_shift_release_but_commits_modifier_shortcuts() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let dock = bar::docked();
+        assert!(dock);
+        let mut keys = [0u8; 256];
+        SetKeyboardState(&keys).unwrap();
+        for (flags, alt, expected_done, expected_intent) in [
+            (0usize, false, false, None),
+            (4, false, false, None),
+            (8, false, true, Some(Intent::CopyOnly)),
+            (12, false, true, Some(Intent::ExportDialog)),
+            (0, true, true, Some(Intent::PinAndEdit)),
+        ] {
+            keys[VK_MENU.0 as usize] = if alt { 0x80 } else { 0 };
+            SetKeyboardState(&keys).unwrap();
+            let result = select_intent(screen(), vec![], None, false, dock, |hwnd| {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(flags)), at(130, 75));
+                let s = state(hwnd);
+                assert_eq!(s.done.get(), expected_done, "flags={flags} alt={alt}");
+                assert_eq!(s.adjusting.get(), !expected_done, "flags={flags} alt={alt}");
+                if !s.done.get() {
+                    cancel(hwnd);
+                }
+            })
+            .unwrap();
+            assert_eq!(
+                result.map(|(_, intent)| intent),
+                expected_intent,
+                "flags={flags} alt={alt}"
+            );
+        }
+        keys[VK_MENU.0 as usize] = 0;
+        SetKeyboardState(&keys).unwrap();
+    });
+}
+
+#[test]
 fn shift_drag_on_release_selector_previews_without_committing() {
     let rect = select_with(screen(), vec![], false, |hwnd| unsafe {
         SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(70, 80));
