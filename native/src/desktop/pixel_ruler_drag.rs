@@ -65,6 +65,14 @@ pub(in crate::desktop) unsafe fn gesture(
     ) {
         return false;
     }
+    // Activating the canvas from its toolbar can synchronously change the
+    // document's presentation. Bind the endpoints only *after* that transition.
+    if msg == WM_LBUTTONDOWN
+        && s.canvas.borrow().ruler.enabled
+        && !super::super::procedure::focus_host(hwnd, s)
+    {
+        return true;
+    }
     let Ok(mut c) = s.canvas.try_borrow_mut() else {
         return false;
     };

@@ -38,9 +38,16 @@ pub(super) unsafe fn background_for(
     let dc = HDC(wp.0 as *mut _);
     let mut class = [0u16; 16];
     let len = GetClassNameW(HWND(lp.0 as *mut _), &mut class) as usize;
-    let editing = class[..len].iter().copied().eq("Edit".encode_utf16());
-    let bg = color(if editing { p.control } else { p.surface });
-    let _ = SetTextColor(dc, color(p.text));
+    let editing = message == WM_CTLCOLOREDIT
+        || (len == 4 && String::from_utf16_lossy(&class[..len]).eq_ignore_ascii_case("Edit"));
+    let bg = color(if editing || message == WM_CTLCOLORLISTBOX {
+        p.control
+    } else {
+        p.surface
+    });
+    let child = HWND(lp.0 as *mut _);
+    let muted = !child.is_invalid() && !IsWindowEnabled(child).as_bool();
+    let _ = SetTextColor(dc, color(if muted { p.muted } else { p.text }));
     let _ = SetBkColor(dc, bg);
     SetDCBrushColor(dc, bg);
     Some(GetStockObject(DC_BRUSH).0 as isize)

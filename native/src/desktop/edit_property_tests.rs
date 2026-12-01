@@ -19,10 +19,12 @@ fn all_property_icons_use_renderable_original_svg() {
     ] {
         c.select_tool(t);
         for f in fields::fields(&c) {
-            // Baseline effect parameters must show their tool icons; do not treat None as renderable and skip verification.
+            // Show the parameter's unit/action, not a second copy of the tool.
             let expected = match f.id {
-                CELL => Some(include_str!("../../assets/edit-strip/MosaicTool.svg")),
-                STRENGTH => Some(include_str!("../../assets/edit-strip/BlurTool.svg")),
+                CELL => Some(include_str!("../../assets/edit-strip/PropertyCellSize.svg")),
+                STRENGTH => Some(include_str!(
+                    "../../assets/edit-strip/PropertyBlurStrength.svg"
+                )),
                 _ => None,
             };
             if let Some(svg) = expected {

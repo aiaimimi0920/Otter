@@ -110,7 +110,7 @@ unsafe fn set_from_x(hwnd: HWND, data: &SliderData, x: i32) {
     }
 }
 
-unsafe fn paint_slider(hwnd: HWND, dc: HDC, value: u8) {
+unsafe fn paint_slider(hwnd: HWND, dc: HDC, data: &SliderData) {
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
     let p = dialog_controls::skin::palette(hwnd);
@@ -144,7 +144,9 @@ unsafe fn paint_slider(hwnd: HWND, dc: HDC, value: u8) {
         p.control,
     );
     let span = (rc.right - rc.left - pad * 2).max(1);
-    let knob_x = rc.left + pad + ((i32::from(value.saturating_sub(1)) * span) + 49) / 99;
+    let range = i32::from(100 - data.min);
+    let knob_x =
+        rc.left + pad + (i32::from(data.value.get() - data.min) * span + range / 2) / range;
     let accent = if enabled { p.signal } else { p.muted };
     fill(
         rc.left + pad,
@@ -184,9 +186,13 @@ unsafe extern "system" fn slider_proc(
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);
             if !dc.is_invalid() {
-                paint_slider(hwnd, dc, data.value.get());
+                paint_slider(hwnd, dc, data);
             }
             let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            paint_slider(hwnd, HDC(wp.0 as *mut _), data);
             LRESULT(0)
         }
         WM_LBUTTONDOWN if IsWindowEnabled(hwnd).as_bool() => {

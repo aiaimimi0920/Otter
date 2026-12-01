@@ -87,6 +87,36 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         SendMessageW(btn, WM_MOUSELEAVE, None, None);
         item.itemState = ODS_FOCUS;
         assert_ne!(sample(&item, 0), normal, "keyboard focus ring");
+        for light in [false, true] {
+            if light {
+                SetPropW(window, prop, Some(HANDLE(1usize as *mut _))).unwrap();
+            }
+            let palette = crate::desktop::dialog_controls::skin::palette(window);
+            let color = crate::desktop::dialog_controls::color;
+            if window == dialog {
+                let slider = GetDlgItem(Some(window), 313).unwrap();
+                SendMessageW(
+                    slider,
+                    WM_PRINTCLIENT,
+                    Some(WPARAM(dc.0 as _)),
+                    Some(LPARAM(4)),
+                );
+                assert_eq!(GetPixel(dc, 2, 2), color(palette.surface));
+                let combo = GetDlgItem(Some(window), 303).unwrap();
+                let edit = FindWindowExW(Some(combo), None, w!("EDIT"), None).unwrap();
+                SendMessageW(
+                    combo,
+                    WM_CTLCOLOREDIT,
+                    Some(WPARAM(dc.0 as _)),
+                    Some(LPARAM(edit.0 as _)),
+                );
+                assert_eq!(GetBkColor(dc), color(palette.control));
+                assert_eq!(GetTextColor(dc), color(palette.text));
+            }
+            item.itemState = ODS_DISABLED;
+            assert_eq!(sample(&item, 2), color(palette.control));
+            let _ = RemovePropW(window, prop);
+        }
         SelectObject(dc, saved);
         assert!(DeleteObject(bmp.into()).as_bool());
         let ink = |msg, target: HWND| {

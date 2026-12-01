@@ -65,6 +65,9 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
     if state.click.active() {
         return false;
     }
+    if ruler_key(state, message) {
+        return true;
+    }
     if super::pin_settings::translate(state, message) {
         return true;
     }
@@ -106,6 +109,48 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
         scroll::reveal_focus(panel);
     }
     handled
+}
+
+/// Reserve this pin-local system key before extension accelerators or dialog
+/// mnemonic translation. Never proxy text fields or another pin's focus.
+pub(super) unsafe fn ruler_key(state: &State, m: &MSG) -> bool {
+    if m.message != WM_SYSKEYDOWN
+        || m.wParam.0 != b'R' as usize
+        || m.lParam.0 & (1 << 29) == 0
+        || GetFocus() != m.hwnd
+        || state.click.active()
+        || state.session_end.paused()
+        || state.modals.blocked()
+        || state.group_hidden.get()
+        || state.pin_locked.get()
+        || state.group_locked.get()
+        || state.inline_text.borrow().is_some()
+    {
+        return false;
+    }
+    let panel = state.tool_panel.get();
+    let host = if state.lifetime.owns(m.hwnd) {
+        m.hwnd
+    } else {
+        let Some(host) = keyboard::owner(state) else {
+            return false;
+        };
+        let prop = neuro_mini_ui::property_window(panel);
+        let parent = GetParent(m.hwnd).ok();
+        let mut class = [0; 16];
+        let button = GetClassNameW(m.hwnd, &mut class) == 6
+            && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button");
+        if !neuro_mini_ui::is_toolbar(panel)
+            || !(m.hwnd == panel
+                || prop == Some(m.hwnd)
+                || (button && (parent == Some(panel) || prop.is_some() && parent == prop)))
+            || !keyboard::available(state)
+        {
+            return false;
+        }
+        host
+    };
+    super::pixel_ruler_hud::shortcut(host, state, m.wParam, m.lParam)
 }
 
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]

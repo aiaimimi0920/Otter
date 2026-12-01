@@ -47,7 +47,8 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 .unwrap()
         };
         let baseline = png();
-        for (menu, zoom) in [(true, 1.), (false, 1.5)] {
+        for (entry, zoom) in [("menu", 1.), ("toolbar", 1.5), ("canvas", 1.)] {
+            let menu = entry == "menu";
             {
                 let mut c = f.state.canvas.borrow_mut();
                 c.viewport.origin = Default::default();
@@ -72,7 +73,11 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 context_menu::execute(hwnd, &f.state, hud::TOGGLE).unwrap();
             } else {
                 // A focused strip button receives the system key, not the canvas.
-                let button = GetDlgItem(Some(f.panel.0), 0x6101).unwrap();
+                let button = if entry == "canvas" {
+                    hwnd
+                } else {
+                    GetDlgItem(Some(f.panel.0), 0x6101).unwrap()
+                };
                 let _ = ShowWindow(f.panel.0, SW_SHOWNOACTIVATE);
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(button));
                 PostMessageW(
@@ -91,8 +96,7 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                     PM_REMOVE
                 )
                 .as_bool());
-                assert!(desktop::tool_panel::translate(&f.state, &m));
-                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+                assert!(desktop::tool_panel::ruler_key(&f.state, &m));
             }
             assert!(f.state.canvas.borrow().ruler.enabled);
             paint();
@@ -101,6 +105,20 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 before,
                 "first-use hint paints before receiving a pointer event"
             );
+            SendMessageW(
+                hwnd,
+                WM_MOUSEMOVE,
+                None,
+                Some(packed(POINT { x: -1, y: -1 })),
+            );
+            paint();
+            paint();
+            assert_ne!(
+                sample(),
+                before,
+                "a hover miss must leave the mode and manual drag hint visible"
+            );
+            assert!(f.state.canvas.borrow().ruler.reading.is_none());
             let bounds = || {
                 let mut r = RECT::default();
                 GetWindowRect(hwnd, &mut r).unwrap();
@@ -125,6 +143,10 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 );
             }
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), pt(66));
+            assert_eq!(
+                windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(),
+                hwnd
+            );
             assert_eq!(
                 windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
                 hwnd,

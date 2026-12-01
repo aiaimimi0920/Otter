@@ -229,4 +229,4 @@ edit-callout-curve = Curved leader · click to switch to straight
 edit-callout-straight = Straight leader · click to follow the drag path
 edit-callout-placeholder = Text
 pin-ruler-drag-size = { $distance } px (Δx { $width }, Δy { $height })
-pin-ruler-first-drag = Drag between two points to measure. Esc exits.
+pin-ruler-first-drag = Pixel ruler on · Hold the left button and drag to measure image pixels. Esc exits.

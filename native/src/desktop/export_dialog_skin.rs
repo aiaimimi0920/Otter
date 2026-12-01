@@ -55,6 +55,16 @@ unsafe extern "system" fn field(
     id: usize,
     _: usize,
 ) -> LRESULT {
+    // The edit child of an editable combo asks its *combo*, not the modal,
+    // for colors. Route it to the same palette as standalone numeric fields.
+    if matches!(
+        msg,
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC
+    ) {
+        if let Some(brush) = background_for(h, msg, w, l) {
+            return LRESULT(brush);
+        }
+    }
     let res = DefSubclassProc(h, msg, w, l);
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(h, Some(field), id);
@@ -84,13 +94,21 @@ unsafe extern "system" fn field(
                 FillRect(dc, &info.rcButton, HBRUSH(GetStockObject(DC_BRUSH).0));
                 let mut r = info.rcButton;
                 SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, color(p.text));
+                let enabled = IsWindowEnabled(h).as_bool();
+                SetTextColor(dc, color(if enabled { p.text } else { p.muted }));
                 DrawTextW(
                     dc,
                     &mut [0x25be],
                     &mut r,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
+                let mut outer = RECT::default();
+                if GetClientRect(h, &mut outer).is_ok() {
+                    let focus = GetFocus();
+                    let focused = enabled && (focus == h || IsChild(h, focus).as_bool());
+                    SetDCBrushColor(dc, color(if focused { p.signal } else { p.muted }));
+                    FrameRect(dc, &outer, HBRUSH(GetStockObject(DC_BRUSH).0));
+                }
                 let _ = RestoreDC(dc, saved);
             }
             if msg == WM_PAINT {
@@ -157,10 +175,20 @@ pub(in crate::desktop) unsafe fn message(
         GetStockObject(DEFAULT_GUI_FONT)
     };
     SelectObject(dc, font);
-    let selected = !title && item.itemState.0 & ODS_SELECTED.0 != 0;
+    let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
+    let selected = !title && !disabled && item.itemState.0 & ODS_SELECTED.0 != 0;
     SetDCBrushColor(dc, color(if selected { p.text } else { p.control }));
     FillRect(dc, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
-    SetTextColor(dc, color(if selected { p.control } else { p.text }));
+    SetTextColor(
+        dc,
+        color(if disabled {
+            p.muted
+        } else if selected {
+            p.control
+        } else {
+            p.text
+        }),
+    );
     SetBkMode(dc, TRANSPARENT);
     let mut text = [0u16; 256];
     let mut n = 0;

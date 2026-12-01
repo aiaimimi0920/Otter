@@ -31,6 +31,7 @@ pub(super) struct Hud {
     pub tolerance: u8,
     pointer: Option<[i32; 2]>,
     view: Option<(display_snapshot::Stamp, Geometry, u64)>,
+    hover_missed: bool,
     pub reading: Option<Reading>,
     drag: Option<drag::Segment>,
 }
@@ -43,6 +44,7 @@ impl Hud {
             .map(|d| d.reading.size)
     }
     fn clear(&mut self) {
+        self.hover_missed = false;
         self.view = None;
         self.reading = None;
     }
@@ -54,7 +56,7 @@ impl Hud {
         let Some(r) = self.drag.as_ref().map(|d| d.reading).or(self.reading) else {
             // The next submitted surface is the source of the two measuring
             // strips. Never measure the hint itself.
-            if self.view.is_none() {
+            if self.view.is_none() || self.hover_missed {
                 Self::label(t, brush, hint, [0., 0.]);
             }
             return;
@@ -305,11 +307,12 @@ pub(super) fn prepare(c: &mut Canvas, admitted: bool, client: [u32; 2], dpi: u32
         .view
         .as_ref()
         .is_some_and(|(s, old, _)| s.matches(c, None) && *old == g)
-        && c.ruler.reading.is_some()
+        && (c.ruler.reading.is_some() || c.ruler.hover_missed)
     {
         return;
     }
     c.ruler.reading = None;
+    c.ruler.hover_missed = false;
     c.ruler.view = Some((
         display_snapshot::Stamp::capture(c, None),
         g,
@@ -327,7 +330,8 @@ pub(super) unsafe fn submitted(hwnd: HWND, s: &State) {
     let Some((stamp, g, previous)) = &c.ruler.view else {
         return;
     };
-    if c.ruler.reading.is_some()
+    if c.ruler.hover_missed
+        || c.ruler.reading.is_some()
         || c.confirmed_paints <= *previous
         || !stamp.matches(&c, None)
         || GetDpiForWindow(hwnd) != g.dpi
@@ -336,9 +340,10 @@ pub(super) unsafe fn submitted(hwnd: HWND, s: &State) {
     }
     if let Some(p) = c.ruler.pointer {
         let reading = g.measure(p, c.ruler.tolerance, |strip| c.ruler_strip(strip));
-        if reading.is_some() {
-            c.ruler.reading = reading;
-            let _ = InvalidateRect(Some(hwnd), None, false);
-        }
+        // A missing clean strip is not an edge measurement. Show the manual
+        // drag hint; never sample that HUD or schedule a repaint loop.
+        c.ruler.hover_missed = reading.is_none();
+        c.ruler.reading = reading;
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }

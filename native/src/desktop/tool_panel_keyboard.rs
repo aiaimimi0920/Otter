@@ -33,7 +33,7 @@ pub(super) unsafe fn owner(state: &State) -> Option<HWND> {
     let owner = panel_owner(panel);
     current(owner, panel, state).then_some(owner)
 }
-fn available(state: &State) -> bool {
+pub(super) fn available(state: &State) -> bool {
     super::super::group_lock::pin::locks(state).allows_edit()
         && !state.session_end.paused()
         && !state.group_hidden.get()
@@ -116,8 +116,8 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
     }
     // Only the strip itself and its direct BUTTONs proxy the pin's L. Property
     // editors and unrelated/previously focused controls keep their own input.
-    let ruler = message.message == WM_SYSKEYDOWN && message.wParam.0 == b'R' as usize;
-    if ((message.message == WM_KEYDOWN && message.wParam.0 == b'L' as usize) || ruler)
+    if message.message == WM_KEYDOWN
+        && message.wParam.0 == b'L' as usize
         && neuro_mini_ui::is_toolbar(panel)
         && GetFocus() == message.hwnd
     {
@@ -128,15 +128,6 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
                 && GetClassNameW(target, &mut class) == 6
                 && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button"))
         {
-            if ruler {
-                return available(state)
-                    && super::super::pixel_ruler_hud::shortcut(
-                        owner,
-                        state,
-                        message.wParam,
-                        message.lParam,
-                    );
-            }
             return super::super::group_lock::pin::dispatch(
                 owner,
                 state,
@@ -176,24 +167,6 @@ pub(super) unsafe fn translate_property(state: &State, message: &MSG) -> bool {
     if let Some(owner) = owner(state) {
         if super::super::clipboard_input::translate(owner, message) {
             return true;
-        }
-        if message.message == WM_SYSKEYDOWN
-            && message.wParam.0 == b'R' as usize
-            && GetFocus() == message.hwnd
-        {
-            let panel = state.tool_panel.get();
-            let mut class = [0; 16];
-            let button = GetClassNameW(message.hwnd, &mut class) == 6
-                && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button");
-            if neuro_mini_ui::property_window(panel) == Some(message.hwnd) || button {
-                return available(state)
-                    && super::super::pixel_ruler_hud::shortcut(
-                        owner,
-                        state,
-                        message.wParam,
-                        message.lParam,
-                    );
-            }
         }
     }
     if toggle_key(message.message, message.wParam.0) {

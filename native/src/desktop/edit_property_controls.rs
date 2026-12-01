@@ -22,9 +22,9 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
     match id {
         WIDTH => svg!("PropertyLineWidth"),
         RADIUS => svg!("PropertyRadius"),
-        EFFECT_RECT => svg!("PropertyConstrain"),
+        EFFECT_RECT => svg!("PropertyMaskArea"),
         TEXT_BOX => svg!("PropertyTextBox"),
-        SOLID_MASK => svg!("RectTool"),
+        SOLID_MASK => svg!("PropertyMaskFill"),
         SERIAL_RADIUS => svg!("PropertySerialRadius"),
         STEP => svg!("PropertyStep"),
         OPACITY => svg!("PropertyOpacity"),
@@ -37,8 +37,8 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
         ONLY_MARKS => svg!("PropertyAnnotationsOnlyFocused"),
         SIZE => svg!("PropertyTextSize"),
         FONT => svg!("TextTool"),
-        CELL => svg!("MosaicTool"),
-        STRENGTH => svg!("BlurTool"),
+        CELL => svg!("PropertyCellSize"),
+        STRENGTH => svg!("PropertyBlurStrength"),
         SMOOTH => svg!("PropertySmoothing"),
         CONSTRAIN => svg!("PropertyConstrain"),
         RATIO => svg!("PropertyAspectRatio"),
@@ -71,6 +71,20 @@ mod tests {
         for (i, glyph) in icons.iter().enumerate() {
             glyph.validate().unwrap();
             assert!(!icons[..i].contains(glyph));
+        }
+        let effects = [
+            EFFECT_RECT,
+            SOLID_MASK,
+            CELL,
+            STRENGTH,
+            WIDTH,
+            CONSTRAIN,
+            SHAPE,
+        ]
+        .map(|id| icon(id).unwrap());
+        for (i, glyph) in effects.iter().enumerate() {
+            glyph.validate().unwrap();
+            assert!(!effects[..i].contains(glyph));
         }
         for id in [
             WIDTH,

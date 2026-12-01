@@ -125,6 +125,12 @@ impl Application {
                     .documents
                     .iter()
                     .any(|d| desktop::pin_settings::translate_targets(&d.state, &message))
+                && !(message.message == WM_SYSKEYDOWN
+                    && message.wParam.0 == b'R' as usize
+                    && self
+                        .documents
+                        .iter()
+                        .any(|d| desktop::tool_panel::ruler_key(&d.state, &message)))
                 && !self.translate_extension_shortcuts(&message)
                 && !self.translate_workspace_chrome(&message)
                 && !confirmation_key
