@@ -46,6 +46,9 @@ pub(super) struct Preview {
     pub thumbnail: Option<Image>,
 }
 impl Preview {
+    pub fn before(&self) -> Option<&Image> {
+        self.cache.before()
+    }
     /// An independent draft for the nested watermark dialog; share only the
     /// immutable source and its already-flattened thumbnail cache.
     pub fn fork(&self) -> Self {

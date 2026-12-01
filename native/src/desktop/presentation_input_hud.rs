@@ -46,7 +46,7 @@ impl Drop for Lifetime<'_> {
 }
 pub(super) unsafe fn own_button(h: HWND, wp: WPARAM, lp: LPARAM) -> bool {
     let id = wp.0 & 0xffff;
-    if wp.0 >> 16 != BN_CLICKED as usize || lp.0 == 0 || !matches!(id, 2 | 11..=15 | 18) {
+    if wp.0 >> 16 != BN_CLICKED as usize || lp.0 == 0 || !matches!(id, 2 | 11..=15 | 18 | 19) {
         return false;
     }
     GetDlgItem(Some(h), id as i32)

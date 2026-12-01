@@ -28,13 +28,30 @@ pub(super) unsafe fn select(h: HWND, id: i32, index: usize) {
 }
 impl Controls {
     pub(in super::super) unsafe fn valid_numbers(&self, h: HWND) -> bool {
-        [(PADDING, 256), (RADIUS, 48)].into_iter().all(|(id, max)| {
-            super::super::read_field(h, id)
-                .parse::<u32>()
-                .is_ok_and(|n| n <= max)
-        })
+        Self::parse_ratio(&super::super::read_field(h, ASPECT)).is_some()
+            && [(PADDING, 256), (RADIUS, 48)].into_iter().all(|(id, max)| {
+                super::super::read_field(h, id)
+                    .parse::<u32>()
+                    .is_ok_and(|n| n <= max)
+            })
     }
     pub(in super::super) unsafe fn initialize(&self, h: HWND) -> Result<()> {
+        for (_, ratio) in RATIOS {
+            let value = HSTRING::from(ratio);
+            if SendDlgItemMessageW(
+                h,
+                ASPECT,
+                CB_ADDSTRING,
+                WPARAM(0),
+                LPARAM(value.as_ptr() as isize),
+            )
+            .0 < 0
+            {
+                return Err(Error::from(E_OUTOFMEMORY));
+            }
+        }
+        SendDlgItemMessageW(h, ASPECT, CB_LIMITTEXT, WPARAM(9), LPARAM(0));
+        select(h, ASPECT, 0);
         for (id, keys) in [
             (BACKGROUND, PRESETS.as_slice()),
             (HEADER, HEADERS.as_slice()),
@@ -115,7 +132,15 @@ impl Controls {
                 self.strength = n;
                 self.enabled = true;
             }
-            ASPECT if notify == BN_CLICKED as u16 => return self.command(ASPECT),
+            ASPECT if notify == CBN_SELCHANGE as u16 => {
+                let Some((_, name)) = RATIOS.get(selected()) else {
+                    return false;
+                };
+                return self.set_ratio(name);
+            }
+            ASPECT if notify == CBN_EDITCHANGE as u16 => {
+                return self.set_ratio(&super::super::read_field(h, id))
+            }
             FIRST_COLOR | LAST_COLOR if notify == BN_CLICKED as u16 => {
                 return self.choose_color(h, id)
             }

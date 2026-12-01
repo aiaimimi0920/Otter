@@ -9,16 +9,14 @@ pub(super) fn select_realtime(
     windows: Vec<RECT>,
     last: Option<crate::capture_last_region::Last>,
 ) -> Result<Option<RECT>> {
-    release::select(windows, vec![], last, false).map(|s| s.map(|(r, _)| r))
+    release::select(windows, vec![], last).map(|s| s.map(|(r, _)| r))
 }
-pub(super) use release::bar::{docked, toggle_dock};
 pub(super) use release::record as select_record_target;
 pub(super) fn select_with_intent(
     last: Option<crate::capture_last_region::Last>,
-    dock: bool,
 ) -> Result<Option<(RECT, otter_core::capture_commit_intent::Intent)>> {
     let targets = super::capture_windows::candidates()?;
-    release::select(targets.iter().map(|t| t.0).collect(), targets, last, dock)
+    release::select(targets.iter().map(|t| t.0).collect(), targets, last)
 }
 use windows::{
     core::{w, Error, Result, HSTRING},

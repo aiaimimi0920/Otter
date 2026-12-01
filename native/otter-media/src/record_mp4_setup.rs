@@ -1,6 +1,6 @@
 //! Create the bounded output stream and negotiate the video/audio tracks.
 use super::*;
-fn media(size: [u32; 2], fps: u32, output: bool) -> Result<IMFMediaType> {
+fn media(size: [u32; 2], fps: u32, output: bool, ceiling: u32) -> Result<IMFMediaType> {
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -31,13 +31,32 @@ fn media(size: [u32; 2], fps: u32, output: bool) -> Result<IMFMediaType> {
             t.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base.0 as u32)?;
             t.SetUINT32(
                 &MF_MT_AVG_BITRATE,
-                (size[0] * size[1] * fps / 8).clamp(500_000, 24_000_000),
+                (size[0] * size[1] * fps / 8).clamp(500_000, ceiling),
             )?;
         }
         Ok(t)
     }
 }
 impl Mp4 {
+    /// Leave headroom for MP4 indexing and VBR peaks over ten minutes.
+    /// Quota is still enforced on every file write, not inferred from bitrate.
+    pub fn recording_on_disk(
+        file: &std::fs::File,
+        limit: u64,
+        size: [u32; 2],
+        stop: &AtomicBool,
+    ) -> Result<Self> {
+        running(stop)?;
+        let _runtime = Runtime::start()?;
+        Self::configure(
+            &disk::stream(file, limit)?,
+            size,
+            60,
+            stop,
+            false,
+            3_000_000,
+        )
+    }
     /// The export owner retains the original exclusive file handle. MF gets
     /// only a quota-enforcing stream, never a path it can reopen or extend.
     pub fn on_disk(
@@ -80,6 +99,16 @@ impl Mp4 {
         stop: &AtomicBool,
         with_audio: bool,
     ) -> Result<Self> {
+        Self::configure(destination, size, fps, stop, with_audio, 24_000_000)
+    }
+    fn configure(
+        destination: &IMFByteStream,
+        size: [u32; 2],
+        fps: u32,
+        stop: &AtomicBool,
+        with_audio: bool,
+        ceiling: u32,
+    ) -> Result<Self> {
         running(stop)?;
         let padded = even_extent(size).ok_or_else(invalid)?;
         if !matches!(fps, 15 | 30 | 60)
@@ -107,15 +136,20 @@ impl Mp4 {
             MFCreateAttributes(&mut attrs, 2)?;
             let attrs = attrs.ok_or_else(invalid)?;
             attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+            // Permit MF to negotiate hardware first; its software MFT remains
+            // eligible. Never retry a partially written stream or change fps.
+            if ceiling == 3_000_000 {
+                attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+            }
             let stage =
                 |name: &'static str| move |e: Error| Error::new(e.code(), format!("{name}: {e}"));
             let writer = MFCreateSinkWriterFromURL(PCWSTR::null(), &stream, &attrs)
                 .map_err(stage("create MP4 sink"))?;
             let track = writer
-                .AddStream(&media(padded, fps, true)?)
+                .AddStream(&media(padded, fps, true, ceiling)?)
                 .map_err(stage("add H264 stream"))?;
             writer
-                .SetInputMediaType(track, &media(padded, fps, false)?, None)
+                .SetInputMediaType(track, &media(padded, fps, false, ceiling)?, None)
                 .map_err(stage("negotiate NV12 input"))?;
             let audio = with_audio
                 .then(|| audio::Stream::new(&writer))

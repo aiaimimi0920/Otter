@@ -99,6 +99,7 @@ pub struct Canvas {
     pub viewport: Viewport,
     pub(super) ruler: super::pixel_ruler_hud::Hud,
     pub(super) callout_drag: Option<super::text_input::callout::Drag>,
+    pub(super) inline_callout: Option<crate::editor::Stroke>,
     pub(super) client_size: Option<Point>,
     pub(super) crop_mode: bool,
     pub(super) crop_pending: Option<crate::editor::RasterRefreshPlan>,
@@ -396,14 +397,22 @@ impl Canvas {
                             super::live_pin_document::draw(target, &resources.brush, size, dpi);
                         }
                         if !pass.lower() {
-                            if let Some((drag, geometry)) =
-                                self.callout_drag.as_ref().zip(self.tool_profiles.text_box)
-                            {
+                            if let Some(stroke) = &self.inline_callout {
+                                super::annotation_text::draw_cached(
+                                    target,
+                                    &resources.brush,
+                                    stroke,
+                                    self.viewport,
+                                    false,
+                                    &mut resources.effects.annotations,
+                                )?;
+                            }
+                            if let Some(drag) = self.callout_drag.as_ref() {
                                 drag.paint(
                                     target,
                                     &resources.brush,
                                     self.viewport,
-                                    geometry.width(),
+                                    &mut resources.effects.annotations,
                                 );
                             }
                             self.ruler.paint(target, &resources.brush);

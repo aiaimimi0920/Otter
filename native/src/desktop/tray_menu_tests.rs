@@ -5,7 +5,7 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         let state = State::new(None, false).unwrap();
         let (menu, _) = build_menu(&state).unwrap();
         let tree = crate::native_menu::snapshot(menu.0).unwrap();
-        assert_eq!(tree.len(), 16);
+        assert_eq!(tree.len(), 15);
         for (index, key) in [
             (0, "tray-capture"),
             (1, "tray-live-capture"),
@@ -13,25 +13,24 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             (3, "record-title"),
             (4, "whiteboard-laser"),
             (5, "tray-delay"),
-            (6, "capture-action-dock"),
-            (9, "tray-receive"),
-            (10, "tray-open-image"),
-            (11, "export-policy-settings"),
-            (13, "tray-language"),
-            (15, "tray-exit"),
+            (8, "tray-receive"),
+            (9, "tray-open-image"),
+            (10, "export-policy-settings"),
+            (12, "tray-language"),
+            (14, "tray-exit"),
         ] {
             assert_eq!(tree[index].label, crate::ui_text::text(key));
         }
-        assert!(tree[8]
+        assert!(tree[7]
             .label
             .starts_with(crate::ui_text::text("pin-pass-menu")));
-        assert!(!tree[8].checked);
+        assert!(!tree[7].checked);
         state.click.signals.enabled.set(true);
         let (checked_menu, _) = build_menu(&state).unwrap();
         let checked_tree = crate::native_menu::snapshot(checked_menu.0).unwrap();
-        assert!(checked_tree[8].checked);
-        assert!(tree[7].separator && tree[12].separator);
-        let section = tree[11].children.as_ref().unwrap();
+        assert!(checked_tree[7].checked);
+        assert!(tree[6].separator && tree[11].separator);
+        let section = tree[10].children.as_ref().unwrap();
         assert_eq!(section.len(), 2);
         assert_eq!(
             section[0].label,
@@ -48,7 +47,7 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
                 super::super::capture_countdown::FIVE
             ]
         );
-        let receive = tree[9].children.as_ref().unwrap();
+        let receive = tree[8].children.as_ref().unwrap();
         let keys = [
             "integration-pause",
             "integration-receive",
@@ -60,10 +59,10 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             assert_eq!(item.label, crate::ui_text::text(key));
             assert_eq!(item.radio && item.checked, key == "integration-receive");
         }
-        assert!(tree[14]
+        assert!(tree[13]
             .label
             .starts_with(crate::ui_text::text("tray-autostart")));
-        assert_eq!(tree[13].children.as_ref().unwrap().len(), 2);
+        assert_eq!(tree[12].children.as_ref().unwrap().len(), 2);
     }
 }
 #[test]

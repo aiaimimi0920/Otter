@@ -48,6 +48,18 @@ fn prepare(
         lens: None,
     })
 }
+impl Stroke {
+    /// Ephemeral text preview, measured by the same layout as insertion; never
+    /// enters the editor's undo history or exported elements.
+    pub fn preview_text(
+        start: Point,
+        size: Point,
+        text: TextAnnotation,
+        style: StrokeStyle,
+    ) -> Result<Self, EditError> {
+        prepare(start, end(start, size)?, text, style)
+    }
+}
 impl Editor {
     pub fn insert_text(
         &mut self,

@@ -164,6 +164,10 @@ pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result
             }
             return Ok(());
         }
+        CURVE if tool == Tool::Text && v.selected.is_none() && c.tool_profiles.callout => {
+            c.tool_profiles.curved_callout = !c.tool_profiles.curved_callout;
+            return Ok(());
+        }
         TEXT_BOX | BOX_WIDTH | BOX_PAD if tool == Tool::Text => {
             let old = match v.selected {
                 Some(i) => c.editor.elements()[i]

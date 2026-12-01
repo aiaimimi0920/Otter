@@ -16,6 +16,9 @@ pub const MAX_DURATION_MS: u32 = 300_000;
 /// arbitrary pixels opaque and have the RGB encoder discard their alpha.
 pub struct OpaqueFrame(Pixels);
 impl OpaqueFrame {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
     pub fn checked(pixels: Pixels) -> io::Result<Self> {
         if pixels.is_empty() || !opaque_bgra(&pixels) {
             return Err(io::Error::other(

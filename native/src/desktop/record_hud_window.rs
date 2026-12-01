@@ -30,6 +30,10 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
         return Ok(());
     }
     match id {
+        19 if s.job.borrow().is_none() => {
+            let current = s.flags.direct_mp4.load(Ordering::Acquire);
+            set_direct(h, s, !current)?;
+        }
         15 => s.hint.toggle(h, &s.flags.proof)?,
         18 if s.job.borrow().is_some() && !s.flags.pause.load(Ordering::Acquire) => {
             consent::click(h, &s.flags)?;
@@ -51,6 +55,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
                 key
             };
             SetDlgItemTextW(h, 14, &HSTRING::from(ui_text::text(next)))?;
+            set_direct(h, s, true)?;
         }
         2 => {
             s.flags.burn.end();
@@ -70,9 +75,11 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
                 _ => 15,
             });
             SetDlgItemTextW(h, 11, &HSTRING::from(format!("{} fps", s.fps.get())))?;
+            set_direct(h, s, true)?;
             status(h, s)?;
         }
         12 if s.job.borrow().is_none() => {
+            let _ = EnableWindow(GetDlgItem(Some(h), 19)?, false);
             let _ = EnableWindow(GetDlgItem(Some(h), 14)?, false);
             let _ = EnableWindow(GetDlgItem(Some(h), 11)?, false);
             let _ = EnableWindow(GetDlgItem(Some(h), 13)?, true);
@@ -115,6 +122,20 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
         }
         _ => {}
     }
+    Ok(())
+}
+unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()> {
+    let available = s.fps.get() == 60
+        && *s
+            .flags
+            .audio
+            .lock()
+            .map_err(|_| fail("audio control unavailable"))?
+            == otter_runtime::record_session::audio::Source::Silent;
+    let direct = requested && available;
+    s.flags.direct_mp4.store(direct, Ordering::Release);
+    let _ = EnableWindow(GetDlgItem(Some(h), 19)?, available);
+    SendDlgItemMessageW(h, 19, BM_SETCHECK, WPARAM(direct as usize), LPARAM(0));
     Ok(())
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {

@@ -15,7 +15,6 @@ struct Selection {
     whole: Cell<bool>,
     element: std::cell::RefCell<element::Hover>,
     intent: Cell<Intent>,
-    dock: bool,
     last: Option<crate::capture_last_region::Last>,
     adjusting: Cell<bool>,
     hud: crate::desktop::capture_loupe_window::Selector,
@@ -25,6 +24,7 @@ struct Selection {
     hover: Cell<Option<RECT>>,
     press: Cell<Option<POINT>>,
     pointer: Cell<Option<POINT>>,
+    last_motion: Cell<Option<std::time::Instant>>,
     color: Cell<Option<POINT>>,
     done: Cell<bool>,
     accepted: Cell<bool>,
@@ -60,18 +60,16 @@ pub(in crate::desktop) fn select(
     windows: Vec<RECT>,
     targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
-    dock: bool,
 ) -> Result<Option<(RECT, Intent)>> {
-    select_mode(windows, targets, last, dock, false).map(|s| s.map(|(r, i, _)| (r, i)))
+    select_mode(windows, targets, last, false).map(|s| s.map(|(r, i, _)| (r, i)))
 }
 pub(in crate::desktop) fn record(windows: Vec<RECT>) -> Result<Option<(RECT, bool)>> {
-    select_mode(windows, vec![], None, false, true).map(|s| s.map(|(r, _, whole)| (r, whole)))
+    select_mode(windows, vec![], None, true).map(|s| s.map(|(r, _, whole)| (r, whole)))
 }
 fn select_mode(
     windows: Vec<RECT>,
     targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
-    dock: bool,
     recording: bool,
 ) -> Result<Option<(RECT, Intent, bool)>> {
     let screen = unsafe {
@@ -86,16 +84,7 @@ fn select_mode(
             bottom: bottom.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop height overflow"))?,
         }
     };
-    select_with_targets(
-        screen,
-        windows,
-        targets,
-        last,
-        true,
-        dock,
-        recording,
-        |_| {},
-    )
+    select_with_targets(screen, windows, targets, last, true, recording, |_| {})
 }
 #[cfg(test)]
 fn select_with(
@@ -114,7 +103,7 @@ fn select_region(
     visible: bool,
     ready: impl FnOnce(HWND),
 ) -> Result<Option<RECT>> {
-    select_intent(screen, windows, last, visible, false, ready).map(|s| s.map(|(r, _)| r))
+    select_intent(screen, windows, last, visible, ready).map(|s| s.map(|(r, _)| r))
 }
 #[cfg(test)]
 fn select_intent(
@@ -122,10 +111,9 @@ fn select_intent(
     windows: Vec<RECT>,
     last: Option<crate::capture_last_region::Last>,
     visible: bool,
-    dock: bool,
     ready: impl FnOnce(HWND),
 ) -> Result<Option<(RECT, Intent)>> {
-    select_with_targets(screen, windows, vec![], last, visible, dock, false, ready)
+    select_with_targets(screen, windows, vec![], last, visible, false, ready)
         .map(|s| s.map(|(r, i, _)| (r, i)))
 }
 #[path = "capture_region_release_window.rs"]
@@ -182,9 +170,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     ) {
         return LRESULT(0);
     }
-    if message == WM_LBUTTONDOWN && bar::click(hwnd, state, point) {
-        return LRESULT(0);
-    }
     let mut model = state.model.get();
     if model.modifier(message, wp, state.pointer.get()) {
         state.model.set(model);
@@ -202,9 +187,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 state.done.set(true);
             }
         }
+        WM_KEYDOWN if !state.recording && bar::nudge(hwnd, state, wp) => {}
         WM_KEYDOWN if region_keys(state, wp) => {}
         WM_LBUTTONDOWN => {
             state.pointer.set(Some(point));
+            state.last_motion.set(Some(std::time::Instant::now()));
             let mut model = state.model.get();
             model.cancel_drag();
             let tolerance = if state.adjusting.get() {
@@ -229,6 +216,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             if state.pointer.replace(Some(point)) == Some(point) {
                 return LRESULT(0);
             }
+            state.last_motion.set(Some(std::time::Instant::now()));
             let before = state.preview();
             state
                 .hover
@@ -244,11 +232,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             let after = state.preview();
             state.hud.schedule(hwnd);
             if before != after {
-                if state.dock {
-                    state.redraw();
-                } else {
-                    state.redraw_change(before, after);
-                }
+                state.redraw_change(before, after);
             }
         }
         WM_LBUTTONUP if GetCapture() == hwnd => {
@@ -269,15 +253,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                         wp.0 & 4 != 0,
                     )
                 };
-                if state.dock && release_intent == Intent::Pin {
-                    state.adjusting.set(true);
-                } else {
-                    if !state.recording {
-                        state.intent.set(release_intent);
-                    }
-                    state.accepted.set(true);
-                    state.done.set(true);
+                if !state.recording {
+                    state.intent.set(release_intent);
                 }
+                state.accepted.set(true);
+                state.done.set(true);
             }
             let _ = ReleaseCapture();
             state.redraw();
@@ -378,12 +358,7 @@ unsafe fn region_keys(state: &Selection, wp: WPARAM) -> bool {
     }
     state.model.set(model);
     if before != model.rect {
-        if state.dock {
-            // The action bar follows the selection outside the outline's dirty bounds.
-            state.redraw();
-        } else {
-            state.redraw_change(before, model.rect);
-        }
+        state.redraw_change(before, model.rect);
     }
     true
 }

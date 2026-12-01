@@ -156,6 +156,53 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
                 "target {target}"
             );
         }
+        // A single curved gesture must keep the actual intermediate waypoint,
+        // not substitute a curve inferred from the box and tip.
+        f.state.canvas.borrow_mut().selected = None;
+        refresh(&f.state);
+        SendMessageW(property(&f, edit_properties::CURVE), BM_CLICK, None, None);
+        dispatch_property(&f);
+        assert!(f.state.canvas.borrow().tool_profiles.curved_callout);
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(130, 100));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(80, 22));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(50, 22));
+        let preview_pixel = pixel(65, 22);
+        assert_ne!(&preview_pixel, &[81, 91, 101, 255]);
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(12, 80));
+        SetWindowTextW(GetFocus(), windows::core::w!("Curve")).unwrap();
+        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+        {
+            let c = f.state.canvas.borrow();
+            let bytes =
+                crate::session_vector_write::encode(&c.editor, None, |t| Ok(baseline(t))).unwrap();
+            let raw = serde_json::value::RawValue::from_string(String::from_utf8(bytes).unwrap())
+                .unwrap();
+            let restored = crate::session_vectors::restore_with_text(Some(&raw), |t| {
+                Ok(crate::session_vectors::TextMetrics {
+                    size: desktop::annotation_text::measure(t).unwrap(),
+                    baseline: baseline(t),
+                })
+            })
+            .unwrap();
+            assert_eq!(
+                restored
+                    .editor
+                    .elements()
+                    .last()
+                    .unwrap()
+                    .text
+                    .as_ref()
+                    .unwrap()
+                    .curve(),
+                &[Point { x: 80., y: 22. }, Point { x: 50., y: 22. }]
+            );
+            let png = export::style::Snapshot::default()
+                .encoded_png(c.image.as_ref().unwrap(), &restored.editor, 1.)
+                .unwrap();
+            let image = export::decode_png(png.to_vec());
+            let offset = (22 * image.width as usize + 65) * 4;
+            assert_eq!(&image.pixels[offset..offset + 4], &preview_pixel);
+        }
         // Dragging past the image edge clamps the tip cleanly instead of discarding the callout.
         SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(40, 40));
         SendMessageW(

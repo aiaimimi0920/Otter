@@ -13,7 +13,7 @@ For a leader bubble, press at the top-left of the text box, hold and drag to the
 To review a pin, select the number tool (`N`). Its badge control cycles through
 ✓, ✗, !, ?, then back to numbers. Click to place or drag to size a stamp.
 
-With `Ctrl+1`, drag and release to pin immediately. During the drag, hold Shift for a square or Space to move the rectangle. To adjust before pinning, first enable **Adjust region before capture** in the tray: arrows then move the released selection by one physical pixel (ten with Shift), edge/corner drags resize it, Enter pins, and Esc cancels. Arrows never move the system pointer. Holding `Ctrl` (copy), `Alt` (pin and edit), or `Ctrl+Shift` (export) on release commits immediately in either mode.
+With `Ctrl+1`, drag and release to pin immediately. Keep the left button down and pause the mouse; each arrow moves the pointer and the rectangle's end corner by one physical pixel without moving the anchor. Continue dragging or release at the adjusted corner. Hold Shift for a square or Space to move the rectangle. Holding `Ctrl` (copy), `Alt` (pin and edit), or `Ctrl+Shift` (export) on release commits immediately.
 
 In ordinary region capture, pause over a control before dragging. If its bounds
 are available, scroll up to select a larger container or down to return to the
@@ -101,6 +101,8 @@ A device here means an Otter receiver that supports the existing projection prot
 QR-code and link invitations are also supported. Receive them through the tray's receive-projection entry or the image's import panel. See [image projection](../features/QR_PROJECTION.md) for invitation expiry, cross-Loom trust, receiving policies and two-way editing limits.
 
 ## Troubleshooting
+
+For a silent **60 fps** region or window recording, direct MP4 writes compressed video to bounded local staging. Choose the export folder after stopping; cancel to discard without publishing. This mode exports the whole MP4. Turn direct MP4 off before recording if you need trimming, GIF or animated WebP. The requested sample rate does not cause missing frames to be filled with duplicates.
 
 - OCR, translation or Art unavailable: check Loom connection and authorization, and whether the corresponding package is installed and enabled.
 - Receiver missing: check both connections, pairing approval and the receiving policy. A connected status does not grant every remote capability.

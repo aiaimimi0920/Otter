@@ -10,6 +10,7 @@ pub enum Ratio {
     Classic,
     Square,
     Portrait,
+    Custom(std::num::NonZeroU8, std::num::NonZeroU8),
 }
 
 impl Ratio {
@@ -20,6 +21,14 @@ impl Ratio {
             Self::Classic => Some((4, 3)),
             Self::Square => Some((1, 1)),
             Self::Portrait => Some((9, 16)),
+            Self::Custom(a, b) => {
+                let (x, y) = (u32::from(a.get()), u32::from(b.get()));
+                let (mut n, mut m) = (x, y);
+                while m != 0 {
+                    (n, m) = (m, n % m);
+                }
+                Some((x / n, y / n))
+            }
         }
     }
 }

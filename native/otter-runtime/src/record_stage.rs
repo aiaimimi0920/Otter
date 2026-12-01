@@ -12,7 +12,7 @@ use windows::Win32::{
 };
 pub(super) const MAX_BYTES: u64 = 256 << 20;
 pub(super) struct Stage {
-    file: File,
+    pub(super) file: File,
     _dirs: Vec<File>,
     pos: u64,
     length: u64,
@@ -43,7 +43,16 @@ impl Stage {
     pub(super) fn seal(mut self, fps: u32) -> io::Result<Recording> {
         self.flush()?;
         self.seek(SeekFrom::Start(0))?;
-        Ok(Recording(self, fps, None))
+        Ok(Recording(self, fps, None, false))
+    }
+    pub(super) fn seal_direct(mut self, fps: u32) -> io::Result<Recording> {
+        self.length = self.file.metadata()?.len();
+        if self.length == 0 || self.length > self.quota {
+            return Err(io::Error::other("invalid finalized MP4 extent"));
+        }
+        let mut movie = self.seal(fps)?;
+        movie.3 = true;
+        Ok(movie)
     }
 }
 impl Write for Stage {
@@ -78,8 +87,11 @@ impl Seek for Stage {
 }
 /// Read-only preview/export capability. No filename, writable handle or
 /// reopen-by-path is exposed, and dropping it discards the staging artifact.
-pub struct Recording(Stage, u32, Option<super::audio::Track>);
+pub struct Recording(Stage, u32, Option<super::audio::Track>, bool);
 impl Recording {
+    pub fn direct_mp4(&self) -> bool {
+        self.3
+    }
     pub fn with_audio(mut self, track: Option<super::audio::Track>) -> Self {
         self.2 = track;
         self

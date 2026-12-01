@@ -46,7 +46,7 @@ const RATIOS: [(Ratio, &str); 5] = [
 pub(super) struct Controls {
     enabled: bool,
     background: usize,
-    ratio: usize,
+    ratio: Ratio,
     padding: u32,
     radius: u32,
     strength: u8,
@@ -59,9 +59,10 @@ impl Default for Controls {
         Self {
             enabled: false,
             background: 0,
-            ratio: 0,
+            ratio: Ratio::Auto,
             padding: 24,
-            radius: 8,
+            // A preset adds a frame, not an implicit crop of corner pixels.
+            radius: 0,
             strength: 35,
             header: Header::None,
             colors: [[255, 126, 95], [254, 180, 123]],
@@ -92,6 +93,28 @@ impl Controls {
         }
         true
     }
+    pub(super) fn set_ratio(&mut self, text: &str) -> bool {
+        let Some(ratio) = Self::parse_ratio(text) else {
+            return false;
+        };
+        self.ratio = ratio;
+        self.enabled = true;
+        true
+    }
+    fn parse_ratio(text: &str) -> Option<Ratio> {
+        if let Some((ratio, _)) = RATIOS
+            .iter()
+            .find(|(_, s)| s.eq_ignore_ascii_case(text.trim()))
+        {
+            return Some(*ratio);
+        }
+        let (x, y) = text.split_once(':')?;
+        Some(Ratio::Custom(
+            x.trim().parse().ok()?,
+            y.trim().parse().ok()?,
+        ))
+    }
+    #[cfg(test)]
     pub(super) fn command(&mut self, id: i32) -> bool {
         if id == TOGGLE {
             *self = Self::default(); // Original is a preset, not an enable switch.
@@ -105,7 +128,6 @@ impl Controls {
         match id {
             BACKGROUND if !previously_enabled => {}
             BACKGROUND => self.background = (self.background + 1) % BACKGROUNDS.len(),
-            ASPECT => self.ratio = (self.ratio + 1) % RATIOS.len(),
             PADDING => self.padding = (self.padding + 8) % 264,
             RADIUS => self.radius = (self.radius + 4) % 52,
             SHADOW => {
@@ -131,7 +153,7 @@ impl Controls {
             "shadow":self.strength > 0,
         }}))?;
         if let Some(value) = &mut settings {
-            value.ratio = RATIOS[self.ratio].0;
+            value.ratio = self.ratio;
             value.transparent = BACKGROUNDS[self.background] == "transparent";
             value.strength = f64::from(self.strength) / 100.;
             value.header = self.header;
@@ -155,7 +177,6 @@ impl Controls {
                 BACKGROUND,
                 if self.enabled { self.background + 1 } else { 0 },
             );
-            label(hwnd, ASPECT, RATIOS[self.ratio].1)?;
             label(
                 hwnd,
                 SHADOW,

@@ -68,27 +68,6 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                     }
                 }
                 let guard = CloseOnDrop(dialog);
-                if pass != 0 {
-                    assert_eq!(read_field(dialog, beautify::ASPECT), "Auto");
-                    assert_eq!(
-                        read_field(dialog, beautify::HEADER),
-                        crate::ui_text::text("beautify-header-none")
-                    );
-                    SendMessageW(
-                        GetDlgItem(Some(dialog), beautify::ASPECT).unwrap(),
-                        BM_CLICK,
-                        None,
-                        None,
-                    );
-                    assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
-                    if pass == 1 {
-                        return;
-                    } // CloseOnDrop sends IDCANCEL.
-                    let _ =
-                        PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
-                    std::mem::forget(guard);
-                    return;
-                }
                 let pick = |id, n| {
                     SendDlgItemMessageW(dialog, id, CB_SETCURSEL, WPARAM(n), LPARAM(0));
                     SendMessageW(
@@ -98,8 +77,32 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                         None,
                     );
                 };
+                if pass != 0 {
+                    assert_eq!(read_field(dialog, beautify::ASPECT), "Auto");
+                    assert_eq!(
+                        read_field(dialog, beautify::HEADER),
+                        crate::ui_text::text("beautify-header-none")
+                    );
+                    pick(beautify::ASPECT, 1);
+                    assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
+                    if pass == 1 {
+                        return;
+                    } // CloseOnDrop sends IDCANCEL.
+                    let _ =
+                        PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
+                    std::mem::forget(guard);
+                    return;
+                }
                 pick(beautify::BACKGROUND, 1);
-                SendDlgItemMessageW(dialog, beautify::ASPECT, BM_CLICK, WPARAM(0), LPARAM(0));
+                for id in [332, 333] {
+                    let ctl = GetDlgItem(Some(dialog), id).unwrap();
+                    assert_eq!(
+                        GetWindowLongPtrW(ctl, GWL_STYLE) as u32 & 0xf,
+                        BS_OWNERDRAW as u32
+                    );
+                    SendMessageW(ctl, BM_CLICK, None, None);
+                }
+                pick(beautify::ASPECT, 1);
                 label(dialog, beautify::PADDING, "999").unwrap();
                 assert!(
                     !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(

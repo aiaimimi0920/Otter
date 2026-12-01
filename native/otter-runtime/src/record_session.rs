@@ -13,12 +13,14 @@ use std::{
 pub mod audio;
 #[path = "record_stage.rs"]
 mod stage;
+#[path = "record_session_stream.rs"]
+mod stream;
 #[path = "record_wait_timer.rs"]
 pub mod wait_timer;
 pub use stage::Recording;
 
 pub struct Session<'a> {
-    stream: Webp<'a, io::BufWriter<stage::Stage>>,
+    stream: stream::Stream<'a>,
     pending: Option<(u64, OpaqueFrame)>,
     stop: &'a AtomicBool,
     fps: u32,
@@ -40,20 +42,59 @@ impl<'a> Session<'a> {
         now_ms: u64,
         stop: &'a AtomicBool,
     ) -> io::Result<Self> {
+        Self::open(
+            directory, size, fps, limit_ms, disk_bytes, now_ms, stop, false,
+        )
+    }
+    pub fn direct_mp4(
+        directory: &Path,
+        size: [u16; 2],
+        quota: u64,
+        now: u64,
+        stop: &'a AtomicBool,
+    ) -> io::Result<Self> {
+        Self::open(directory, size, 60, 600_000, quota, now, stop, true)
+    }
+    fn open(
+        directory: &Path,
+        size: [u16; 2],
+        fps: u32,
+        limit_ms: u64,
+        disk_bytes: u64,
+        now_ms: u64,
+        stop: &'a AtomicBool,
+        direct: bool,
+    ) -> io::Result<Self> {
         if !matches!(fps, 15 | 30 | 60)
-            || !(1..=u64::from(crate::record_webp::MAX_DURATION_MS)).contains(&limit_ms)
+            || (!direct
+                && !(1..=u64::from(crate::record_webp::MAX_DURATION_MS)).contains(&limit_ms))
             || stop.load(Ordering::Acquire)
         {
             return Err(io::Error::other("invalid or cancelled recording session"));
         }
         let disk = stage::Stage::create(directory, disk_bytes)?;
         // Coalesce ANMF header writes; never queue whole frames for disk I/O.
-        let stream = Webp::start(
-            io::BufWriter::with_capacity(64 << 10, disk),
-            size,
-            disk_bytes,
-            stop,
-        )?;
+        let stream = if direct {
+            let encoder = crate::record_mf_mp4::Mp4::recording_on_disk(
+                &disk.file,
+                disk_bytes,
+                size.map(u32::from),
+                stop,
+            )
+            .map_err(io::Error::other)?;
+            stream::Stream::Direct {
+                encoder,
+                stage: disk,
+                end: 0,
+            }
+        } else {
+            stream::Stream::Editable(Webp::start(
+                io::BufWriter::with_capacity(64 << 10, disk),
+                size,
+                disk_bytes,
+                stop,
+            )?)
+        };
         Ok(Self {
             stream,
             pending: None,
@@ -85,7 +126,10 @@ impl<'a> Session<'a> {
         self.elapsed
     }
     pub fn staged_bytes(&self) -> u64 {
-        self.stream.encoded_len()
+        match &self.stream {
+            stream::Stream::Editable(w) => w.encoded_len(),
+            stream::Stream::Direct { stage, .. } => stage.file.metadata().map_or(0, |m| m.len()),
+        }
     }
     pub fn at_limit(&self) -> bool {
         self.elapsed == self.limit_ms
@@ -131,7 +175,7 @@ impl<'a> Session<'a> {
         if let Some((start, previous)) = self.pending.take() {
             self.stream = self
                 .stream
-                .frame_opaque(previous, (self.elapsed - start) as u32)?;
+                .frame(previous, (self.elapsed - start) as u32, self.stop)?;
         }
         self.pending = Some((self.elapsed, pixels));
         self.last_slot = Some(slot);
@@ -175,11 +219,8 @@ impl<'a> Session<'a> {
         let duration = (self.elapsed - start).max(1) as u32;
         let preview = self
             .stream
-            .frame_opaque(pixels, duration)?
-            .finish()?
-            .into_inner()
-            .map_err(|e| e.into_error())?
-            .seal(self.fps)?;
+            .frame(pixels, duration, self.stop)?
+            .finish(self.fps, self.stop)?;
         if self.stop.load(Ordering::Acquire) {
             return Err(io::Error::other("recording cancelled"));
         }

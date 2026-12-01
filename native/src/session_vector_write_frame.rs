@@ -52,7 +52,10 @@ pub(super) fn translate(element: &mut Value, origin: Point) -> Result<(), Error>
         coordinate(p, "x", origin.x)?;
         coordinate(p, "y", origin.y)?;
     }
-    if let Some(points) = object.get_mut("points") {
+    for key in ["points", "calloutCurve"] {
+        let Some(points) = object.get_mut(key) else {
+            continue;
+        };
         for point in points.as_array_mut().ok_or(Error::Shape)? {
             let point = point.as_object_mut().ok_or(Error::Shape)?;
             coordinate(point, "x", origin.x)?;

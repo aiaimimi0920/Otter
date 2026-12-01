@@ -28,7 +28,7 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
         STEP => svg!("PropertyStep"),
         OPACITY => svg!("PropertyOpacity"),
         SIDES => svg!("PropertyPolygonSides"),
-        ARROW | CALLOUT => svg!("PropertyArrowHead"),
+        ARROW | CALLOUT | CURVE => svg!("PropertyArrowHead"),
         ANGLE => svg!("PropertyAngleSnap"),
         GLOW => svg!("PropertyHighlighterGlow"),
         ONLY_MARKS => svg!("PropertyAnnotationsOnlyFocused"),

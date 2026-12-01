@@ -33,13 +33,15 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
     if FillRect(frame.dc, dirty, HBRUSH(GetStockObject(DC_BRUSH).0)) == 0 {
         return Err(Error::from_win32());
     }
+    let mut bounds = RECT::default();
+    GetClientRect(hwnd, &mut bounds)?;
     super::super::drawing::decorations(
         frame.dc,
         state.preview(),
         windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).clamp(96, 768),
         state.adjusting.get(),
         true,
+        (!state.recording && !state.adjusting.get()).then_some(bounds),
     )?;
-    super::bar::draw(hwnd, state, frame.dc)?;
     frame.commit()
 }

@@ -22,7 +22,7 @@ pub(super) fn template(long: bool) -> Vec<u32> {
     );
     dword(&mut v, 0);
     let extra = if long { 24 } else { 0 };
-    v.extend([if long { 29 } else { 27 }, 0, 0, 568, 260 + extra, 0, 0]);
+    v.extend([if long { 31 } else { 29 }, 0, 0, 568, 260 + extra, 0, 0]);
     text(&mut v, tr("export-title"));
     v.push(9);
     text(&mut v, "Microsoft YaHei UI");
@@ -80,7 +80,16 @@ pub(super) fn template(long: bool) -> Vec<u32> {
             130,
             "",
         ),
-        (303, 0x80, owner_btn, 149, 174, 37, 18, ""),
+        (
+            303,
+            0x85,
+            WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWN as u32 | CBS_AUTOHSCROLL as u32,
+            146,
+            174,
+            42,
+            100,
+            "",
+        ),
         (
             304,
             0x81,
@@ -113,6 +122,26 @@ pub(super) fn template(long: bool) -> Vec<u32> {
             82,
             90,
             "",
+        ),
+        (
+            332,
+            0x80,
+            owner_btn,
+            324,
+            234 + extra,
+            112,
+            18,
+            tr("export-before"),
+        ),
+        (
+            333,
+            0x80,
+            owner_btn,
+            441,
+            234 + extra,
+            115,
+            18,
+            tr("export-after"),
         ),
         (308, 0x80, owner_btn, 176, 200, 66, 18, ""),
         (309, 0x80, owner_btn, 246, 200, 66, 18, ""),

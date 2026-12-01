@@ -15,6 +15,7 @@ pub struct TextAnnotation {
     font: TextFont,
     geometry: Option<TextBox>,
     callout: Option<crate::viewport::Point>,
+    curve: Option<Arc<[crate::viewport::Point]>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextFont {
@@ -79,6 +80,7 @@ impl TextAnnotation {
             font: TextFont::restored(family, size, bold)?,
             geometry: None,
             callout: None,
+            curve: None,
         })
     }
     pub fn new(content: &str, family: &str, font_size: f32, bold: bool) -> Option<Self> {
@@ -96,6 +98,7 @@ impl TextAnnotation {
             font: TextFont::new(family, font_size, bold)?,
             geometry: None,
             callout: None,
+            curve: None,
         })
     }
     pub fn content(&self) -> &str {
@@ -131,12 +134,30 @@ impl TextAnnotation {
     pub fn with_geometry(mut self, geometry: Option<TextBox>) -> Self {
         if geometry.is_none() {
             self.callout = None;
+            self.curve = None;
         }
         self.geometry = geometry;
         self
     }
     pub fn callout(&self) -> Option<crate::viewport::Point> {
         self.callout
+    }
+    pub fn curve(&self) -> &[crate::viewport::Point] {
+        self.curve.as_deref().unwrap_or_default()
+    }
+    pub fn with_curve(mut self, points: &[crate::viewport::Point]) -> Option<Self> {
+        if self.callout.is_none()
+            || points.len() > 128
+            || points.iter().any(|p| {
+                [p.x, p.y]
+                    .iter()
+                    .any(|v| !v.is_finite() || v.abs() > 1_000_000.)
+            })
+        {
+            return None;
+        }
+        self.curve = (!points.is_empty()).then(|| Arc::from(points));
+        Some(self)
     }
     pub fn with_callout(mut self, tip: crate::viewport::Point) -> Option<Self> {
         if self.geometry.is_none()
@@ -162,6 +183,7 @@ impl TextAnnotation {
             font,
             geometry: self.geometry,
             callout: self.callout,
+            curve: self.curve.clone(),
         }
     }
 }

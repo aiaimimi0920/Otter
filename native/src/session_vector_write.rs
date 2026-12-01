@@ -216,6 +216,7 @@ fn element(
         "brushWidth",
         "serialArrowTip",
         "calloutTip",
+        "calloutCurve",
         "sourceOffset",
         "zoomTenths",
         "zoomPercent",
@@ -289,12 +290,7 @@ fn element(
                 return Err(Error::Unsupported);
             }
             object.insert("boxWidth".into(), finite(b.width())?);
-            if let Some(p) = text.callout() {
-                object.insert(
-                    "calloutTip".into(),
-                    json!({"x":finite(p.x)?,"y":finite(p.y)?}),
-                );
-            }
+            mapping::callout(&mut object, text, Ok)?;
             object.insert("boxPadding".into(), finite(b.padding())?);
             object.insert("bold".into(), text.bold().into());
         } else if stroke.tool == Tool::Text && text.bold() {

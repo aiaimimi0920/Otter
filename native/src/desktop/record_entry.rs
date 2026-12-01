@@ -33,6 +33,7 @@ mod preview;
 pub(super) const COMMAND: usize = 0x230b;
 #[derive(Default)]
 struct Controls {
+    direct_mp4: AtomicBool,
     burn: consent::Consent,
     proof: hints::Proof,
     edges: std::sync::Mutex<Vec<(u64, Edge)>>,
@@ -149,18 +150,23 @@ unsafe fn run(owner: HWND) -> Result<()> {
     if !IsWindow(Some(owner)).as_bool() {
         return Ok(());
     }
-    let Some((movie, preview)) = super::capture::stage_worker(owner, move |stop| {
-        preview::prepare(movie, stop).map_err(|e| e.to_string())
-    })
-    .map_err(fail)?
-    else {
-        return Ok(());
-    };
-    if !IsWindow(Some(owner)).as_bool() {
-        return Ok(());
-    }
-    let Some(choice) = export_dialog::choose(owner, preview)? else {
-        return Ok(());
+    let (movie, choice) = if movie.direct_mp4() {
+        (movie, codec::Choice::full(codec::Format::Mp4))
+    } else {
+        let Some((movie, preview)) = super::capture::stage_worker(owner, move |stop| {
+            preview::prepare(movie, stop).map_err(|e| e.to_string())
+        })
+        .map_err(fail)?
+        else {
+            return Ok(());
+        };
+        if !IsWindow(Some(owner)).as_bool() {
+            return Ok(());
+        }
+        let Some(choice) = export_dialog::choose(owner, preview)? else {
+            return Ok(());
+        };
+        (movie, choice)
     };
     let Some(path) =
         super::session_asset_dialog::choose_path(owner, ui_text::text("record-folder"))?

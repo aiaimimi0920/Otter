@@ -57,6 +57,7 @@ pub(super) struct Choice {
 }
 
 struct Panel<'a> {
+    before: bool,
     preference: &'a preference::Preference,
     mark: Mark,
     resolve: &'a dyn Fn() -> Option<String>,
@@ -97,6 +98,7 @@ pub(super) unsafe fn choose(
     let app = std::cell::OnceCell::new();
     let resolve = || app.get_or_init(resolve).clone();
     let mut panel = Panel {
+        before: false,
         preference,
         mark: preference.mark.clone(),
         resolve: &resolve,
@@ -257,10 +259,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
         let id = item.CtlID as i32;
         if id == layout::PREVIEW_ID {
-            crate::desktop::thumbnail_display::paint(item, panel.preview.thumbnail.as_ref());
+            crate::desktop::thumbnail_display::paint(
+                item,
+                if panel.before {
+                    panel.preview.before()
+                } else {
+                    panel.preview.thumbnail.as_ref()
+                },
+            );
             return 1;
         }
-        let active = id == IDOK.0
+        let active = (id == 332 && panel.before)
+            || (id == 333 && !panel.before)
+            || id == IDOK.0
             || id == active_format_id(panel.preview.desired)
             || id == panel.beautify.active_preset()
             || (id == 330 && panel.mark.enabled);
@@ -281,7 +292,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 panel.beautify.initialize(hwnd)?;
                 panel.beautify.render(hwnd)?;
                 SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
-                for btn_id in [303, 308, 309].into_iter().chain([
+                for btn_id in [308, 309, 332, 333].into_iter().chain([
                     330,
                     101,
                     102,
@@ -326,6 +337,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     let _ = SetFocus(Some(edit));
                 }
             }
+            WM_COMMAND if matches!(id, 332 | 333) && notify == BN_CLICKED as u16 => {
+                panel.before = id == 332;
+                for ctl in [332, 333, layout::PREVIEW_ID] {
+                    let _ = InvalidateRect(Some(GetDlgItem(Some(hwnd), ctl)?), None, false);
+                }
+            }
             WM_COMMAND if id == 330 => {
                 if let Some(mark) = watermark::choose(
                     hwnd,
@@ -365,6 +382,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 panel.settled_size_text = None;
                 panel.pending_since = Some(std::time::Instant::now());
             }
+            WM_COMMAND if id == beautify::ASPECT && notify == CBN_EDITCHANGE as u16 => {}
             WM_COMMAND
                 if matches!(id, beautify::PADDING | beautify::RADIUS)
                     && notify == EN_CHANGE as u16 => {}

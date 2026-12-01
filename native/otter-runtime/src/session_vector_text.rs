@@ -62,8 +62,19 @@ pub(super) fn append(
     .ok_or(Error::Style)?
     .with_geometry(geometry);
     let text = if callout {
-        text.with_callout(point(&element["calloutTip"])?)
-            .ok_or(Error::Geometry)?
+        let text = text
+            .with_callout(point(&element["calloutTip"])?)
+            .ok_or(Error::Geometry)?;
+        if let Some(path) = element.get("calloutCurve") {
+            let points = path
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 128)
+                .ok_or(Error::Geometry)?;
+            text.with_curve(&points.iter().map(point).collect::<Result<Vec<_>, _>>()?)
+                .ok_or(Error::Geometry)?
+        } else {
+            text
+        }
     } else {
         text
     };

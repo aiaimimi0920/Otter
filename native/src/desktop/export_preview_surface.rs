@@ -27,11 +27,15 @@ impl Draft {
 
 struct Flat {
     small: Image,
+    before: Image,
     full: (u32, u32),
 }
 #[derive(Default)]
 pub(in crate::desktop) struct Cache(OnceLock<Flat>);
 impl Cache {
+    pub fn before(&self) -> Option<&Image> {
+        self.0.get().map(|flat| &flat.before)
+    }
     pub fn render(&self, draft: &Draft, stop: &AtomicBool) -> Result<Image> {
         let _apt = Apartment::new()?;
         unsafe {
@@ -62,12 +66,16 @@ impl Cache {
                 let mut data = vec![0; size];
                 scaler.CopyPixels(std::ptr::null(), width * 4, &mut data)?;
                 // Immutable per modal. Even a superseded style can populate its base.
+                let small = Image {
+                    width,
+                    height,
+                    pixels: crate::pixels::Pixels::from_reserved(data, lease),
+                };
+                let before = thumbnail_display::prepare(small.clone())
+                    .map_err(|e| Error::new(E_FAIL, format!("Flattened preview: {e:?}")))?;
                 let _ = self.0.set(Flat {
-                    small: Image {
-                        width,
-                        height,
-                        pixels: crate::pixels::Pixels::from_reserved(data, lease),
-                    },
+                    small,
+                    before,
                     full: (w, h),
                 });
             }

@@ -42,7 +42,7 @@ fn template() -> Vec<u32> {
     item(
         10,
         0x80,
-        WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
         8,
         6,
         286,
@@ -129,10 +129,18 @@ fn template() -> Vec<u32> {
 unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
     SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
     dialog_controls::caption(h);
-    for id in [1, 2, 20] {
+    for id in [1, 2, 10, 20] {
         dialog_controls::button(GetDlgItem(Some(h), id)?)?;
     }
-    SendDlgItemMessageW(h, 10, BM_SETCHECK, WPARAM(s.enabled as usize), LPARAM(0));
+    label(
+        h,
+        10,
+        text(if s.enabled {
+            "watermark-active"
+        } else {
+            "watermark-inactive"
+        }),
+    )?;
     for key in POSITIONS {
         let label = HSTRING::from(text(key));
         if SendDlgItemMessageW(
@@ -172,14 +180,14 @@ unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
     }
     Ok(())
 }
-unsafe fn read(h: HWND) -> Option<Mark> {
+unsafe fn read(h: HWND, enabled: bool) -> Option<Mark> {
     let color = read_field(h, 17);
     let hex = color.strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let s = Mark {
-        enabled: SendDlgItemMessageW(h, 10, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1,
+        enabled,
         pattern: read_field(h, 11),
         position: SendDlgItemMessageW(h, 12, CB_GETCURSEL, WPARAM(0), LPARAM(0))
             .0
@@ -209,12 +217,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     if let Some(bg) = dialog_controls::background(msg, wp, lp) {
         return bg;
     }
-    if msg == WM_DRAWITEM && matches!(wp.0, 1 | 2 | 20) {
+    let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
+    if msg == WM_DRAWITEM && matches!(wp.0, 1 | 2 | 10 | 20) {
         let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
-        dialog_controls::draw_button(item, wp.0 == 1);
+        dialog_controls::draw_button(
+            item,
+            wp.0 == 1 || (wp.0 == 10 && !ptr.is_null() && (*ptr).value.enabled),
+        );
         return 1;
     }
-    let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
     if msg == WM_DRAWITEM && wp.0 == 21 && !ptr.is_null() {
         let s = &*ptr;
         let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
@@ -253,7 +264,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     {
         let s = &mut *ptr;
         if msg == WM_COMMAND {
-            let mark = read(h);
+            if id == 10 && lp.0 != 0 && GetDlgItem(Some(h), 10).is_ok_and(|b| b.0 as isize == lp.0)
+            {
+                s.value.enabled = !s.value.enabled;
+                let _ = label(
+                    h,
+                    10,
+                    text(if s.value.enabled {
+                        "watermark-active"
+                    } else {
+                        "watermark-inactive"
+                    }),
+                );
+            }
+            let mark = read(h, s.value.enabled);
             s.valid = mark.is_some();
             if let Some(value) = mark {
                 let _ = label(h, 19, "");
@@ -287,7 +311,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         return 1;
     }
     if msg == WM_COMMAND && matches!(id, 1 | 20) {
-        if let Some(value) = read(h) {
+        if let Some(value) = ptr.as_ref().and_then(|s| read(h, s.value.enabled)) {
             let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
             if !ptr.is_null() {
                 if id == 20 {

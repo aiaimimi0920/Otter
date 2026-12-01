@@ -9,6 +9,8 @@ pub(in crate::desktop) struct Drag {
     anchor: Point,
     tip: Point,
     stamp: DocumentStamp,
+    preview: crate::editor::Stroke,
+    path: Option<Vec<Point>>,
 }
 impl Drag {
     pub(in crate::desktop) unsafe fn paint(
@@ -16,42 +18,42 @@ impl Drag {
         t: &ID2D1RenderTarget,
         b: &ID2D1SolidColorBrush,
         v: Viewport,
-        width: f32,
+        cache: &mut desktop::effect_cache::annotation_cache::Cache,
     ) {
-        let p = |s: Point| D2D_POINT_2F {
-            x: v.origin.x + s.x * v.scale,
-            y: v.origin.y + s.y * v.scale,
-        };
-        let a = p(self.anchor);
-        let color = b.GetColor();
-        for (shade, weight) in [(0., 3.), (1., 1.)] {
-            b.SetColor(&D2D1_COLOR_F {
-                r: shade,
-                g: shade,
-                b: shade,
-                a: 1.,
-            });
-            t.DrawRectangle(
-                &D2D_RECT_F {
-                    left: a.x,
-                    top: a.y,
-                    right: a.x + width * v.scale,
-                    bottom: a.y + 20. * v.scale,
-                },
-                b,
-                weight,
-                None,
-            );
-            if self.anchor != self.tip {
-                let tip = p(self.tip);
-                let edge = D2D_POINT_2F {
-                    x: tip.x.clamp(a.x, a.x + width * v.scale),
-                    y: tip.y.clamp(a.y, a.y + 20. * v.scale),
-                };
-                leader(t, b, edge, tip, weight, v.scale);
+        let prev = b.GetColor();
+        let Color(r, g, blue) = self.preview.color;
+        b.SetColor(&D2D1_COLOR_F {
+            r: r as f32 / 255.,
+            g: g as f32 / 255.,
+            b: blue as f32 / 255.,
+            a: self.preview.paint_alpha.stroke(),
+        });
+        let _ = desktop::annotation_text::draw_cached(t, b, &self.preview, v, false, cache);
+        b.SetColor(&prev);
+    }
+    fn update(&mut self, p: Point) {
+        if self.tip == p {
+            return;
+        }
+        if let Some(path) = self.path.as_mut() {
+            if self.tip != self.anchor {
+                if path.len() == 128 {
+                    // Thin the entire trajectory, retaining both recent and early bends.
+                    let mut i = 0;
+                    path.retain(|_| {
+                        i += 1;
+                        i % 2 == 1
+                    });
+                }
+                path.push(self.tip);
             }
         }
-        b.SetColor(&color);
+        self.tip = p;
+        if let Some(text) = self.preview.text.take() {
+            self.preview.text = text
+                .with_callout(p)
+                .and_then(|t| t.with_curve(self.path.as_deref().unwrap_or_default()));
+        }
     }
 }
 unsafe fn leader(
@@ -113,10 +115,33 @@ pub(in crate::desktop) unsafe fn dispatch(
         {
             let mut c = s.canvas.borrow_mut();
             if let Some(tip) = c.image_point(screen, false) {
+                let font = &c.tool_profiles.text_font;
+                let Some(text) = TextAnnotation::new(
+                    crate::ui_text::text("edit-callout-placeholder"),
+                    font.family(),
+                    font.font_size(),
+                    font.bold(),
+                )
+                .and_then(|t| t.with_geometry(c.tool_profiles.text_box).with_callout(tip)) else {
+                    return true;
+                };
+                let Ok(size) = desktop::annotation_text::measure(&text) else {
+                    return true;
+                };
+                let Ok(preview) = crate::editor::Stroke::preview_text(
+                    tip,
+                    size,
+                    text,
+                    box_style(c.editor.style()),
+                ) else {
+                    return true;
+                };
                 c.callout_drag = Some(Drag {
                     anchor: tip,
                     tip,
                     stamp: c.editor.document_stamp(),
+                    preview,
+                    path: c.tool_profiles.curved_callout.then(Vec::new),
                 });
             } else {
                 return true;
@@ -139,7 +164,7 @@ pub(in crate::desktop) unsafe fn dispatch(
         let p = c.image_point(desktop::procedure::logical_point(hwnd, lp), true);
         if let Some(d) = c.callout_drag.as_mut() {
             if let Some(p) = p {
-                d.tip = p;
+                d.update(p);
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
             }
             return true;
@@ -148,7 +173,7 @@ pub(in crate::desktop) unsafe fn dispatch(
     }
     let drag = c.callout_drag.take();
     drop(c);
-    let Some(drag) = drag else { return false };
+    let Some(mut drag) = drag else { return false };
     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
     if GetCapture() == hwnd {
         let _ = ReleaseCapture();
@@ -168,20 +193,9 @@ pub(in crate::desktop) unsafe fn dispatch(
         let Some(b) = c.tool_profiles.text_box else {
             return true;
         };
-        let mut style = c.editor.style();
-        if style.fill().is_none() {
-            let Color(r, g, b) = style.color();
-            let fill = if u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 128000 {
-                Color(24, 24, 24)
-            } else {
-                Color(250, 250, 250)
-            };
-            style = style.with_fill(Some(fill));
-        }
-        if style.corner_radius() == 0. {
-            style = style.with_corner_radius(6.).unwrap();
-        }
+        drag.update(point);
         Pending {
+            curve: drag.path.unwrap_or_default(),
             tip: Some(point),
             point: drag.anchor,
             stamp: drag.stamp,
@@ -191,11 +205,26 @@ pub(in crate::desktop) unsafe fn dispatch(
             geometry: Some(b),
             tool: Tool::Text,
             font: c.tool_profiles.text_font.clone(),
-            style,
+            style: drag.preview.style(),
         }
     };
     run(hwnd, s, pending);
     true
+}
+fn box_style(mut style: crate::stroke_style::StrokeStyle) -> crate::stroke_style::StrokeStyle {
+    if style.fill().is_none() {
+        let Color(r, g, b) = style.color();
+        let fill = if u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 128000 {
+            Color(24, 24, 24)
+        } else {
+            Color(250, 250, 250)
+        };
+        style = style.with_fill(Some(fill));
+    }
+    if style.corner_radius() == 0. {
+        style = style.with_corner_radius(6.).unwrap();
+    }
+    style
 }
 pub(in crate::desktop) unsafe fn tail(
     target: &ID2D1RenderTarget,
@@ -210,10 +239,20 @@ pub(in crate::desktop) unsafe fn tail(
         x: v.origin.x + p.x * v.scale,
         y: v.origin.y + p.y * v.scale,
     });
-    let edge = D2D_POINT_2F {
+    let mut edge = D2D_POINT_2F {
         x: (a.x + c.x) * 0.5,
         y: (a.y + c.y) * 0.5,
     };
+    let center = crate::rotation::center(&s.points);
+    for &p in s.text.as_ref().unwrap().curve() {
+        let local = crate::rotation::rotate(p, center, -s.rotation);
+        let to = D2D_POINT_2F {
+            x: v.origin.x + local.x * v.scale,
+            y: v.origin.y + local.y * v.scale,
+        };
+        target.DrawLine(edge, to, brush, 2. * v.scale, None);
+        edge = to;
+    }
     leader(target, brush, edge, b, 2. * v.scale, v.scale);
     Ok(())
 }

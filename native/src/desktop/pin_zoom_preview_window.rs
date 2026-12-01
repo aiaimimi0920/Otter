@@ -238,6 +238,15 @@ unsafe fn route_dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, route: Ro
             }
             let screen_lp = LPARAM((screen.x as u16 as isize) | ((screen.y as u16 as isize) << 16));
             let hit = SendMessageW(route.owner, WM_NCHITTEST, None, Some(screen_lp));
+            // A client press can begin an edit, making the parked document
+            // stamp unsettled. Hand back the still-safe composite *before*
+            // delivering that press, not on its first subsequent WM_PAINT.
+            if msg == WM_LBUTTONDOWN && hit.0 != HTCAPTION as isize && super::active(state) {
+                super::super::animation::stop(route.owner, state);
+                if super::active(state) || !state.lifetime.owns(route.owner) {
+                    return LRESULT(0);
+                }
+            }
             let _ = SetForegroundWindow(route.owner);
             if state.lifetime.owns(route.owner) {
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(route.owner);

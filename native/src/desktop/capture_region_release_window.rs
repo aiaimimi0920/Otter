@@ -6,7 +6,6 @@ pub(super) fn select_with_targets(
     targets: Vec<crate::desktop::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
     visible: bool,
-    dock: bool,
     recording: bool,
     ready: impl FnOnce(HWND),
 ) -> Result<Option<(RECT, Intent, bool)>> {
@@ -29,7 +28,6 @@ pub(super) fn select_with_targets(
         whole: Cell::new(false),
         element: std::cell::RefCell::new(element::Hover::new(targets)),
         intent: Cell::new(Intent::Pin),
-        dock,
         last,
         adjusting: Cell::new(false),
         hud: Default::default(),
@@ -47,6 +45,7 @@ pub(super) fn select_with_targets(
         hover: Cell::new(None),
         press: Cell::new(None),
         pointer: Cell::new(None),
+        last_motion: Cell::new(None),
         color: Cell::new(None),
         done: Cell::new(false),
         accepted: Cell::new(false),
@@ -77,8 +76,6 @@ pub(super) fn select_with_targets(
                 class.lpszClassName,
                 &HSTRING::from(crate::ui_text::text(if recording {
                     "record-select-title"
-                } else if dock {
-                    "capture-adjust-hint"
                 } else {
                     "capture-region-quick-title"
                 })),
@@ -218,7 +215,6 @@ mod tests {
                 vec![],
                 None,
                 false,
-                false,
                 true,
                 |hwnd| {
                     SendMessageW(hwnd, WM_LBUTTONDBLCLK, None, Some(LPARAM(60 | (50 << 16))));
@@ -240,7 +236,6 @@ mod tests {
                 vec![a, b],
                 vec![],
                 None,
-                false,
                 false,
                 true,
                 |hwnd| {

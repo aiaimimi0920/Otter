@@ -73,6 +73,12 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 );
             }
             assert!(f.state.canvas.borrow().ruler.enabled);
+            paint();
+            assert_ne!(
+                sample(),
+                before,
+                "first-use hint paints before receiving a pointer event"
+            );
             let bounds = || {
                 let mut r = RECT::default();
                 GetWindowRect(hwnd, &mut r).unwrap();
@@ -97,6 +103,11 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 );
             }
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), pt(66));
+            paint();
+            assert_eq!(
+                f.state.canvas.borrow().ruler.segment_size(),
+                Some([(42. / zoom) as u32; 2])
+            );
             SendMessageW(hwnd, WM_LBUTTONUP, None, pt(84));
             paint();
             assert_ne!(sample(), before, "submitted line on own software surface");

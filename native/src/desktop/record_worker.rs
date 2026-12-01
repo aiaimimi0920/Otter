@@ -49,6 +49,10 @@ pub(super) fn worker(
         if cancel.load(Ordering::Acquire) {
             return Err("recording cancelled".into());
         }
+        let direct = flags.direct_mp4.load(Ordering::Acquire);
+        if direct && (fps != 60 || mode != audio::Source::Silent) {
+            return Err("direct MP4 requires silent 60 fps".into());
+        }
         let mut sound = audio::open(mode)
             .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
         let epoch = sound
@@ -59,19 +63,23 @@ pub(super) fn worker(
             .unwrap_or(0);
         let start = Instant::now();
         let clock = || start.elapsed().as_millis() as u64;
-        let mut s = Session::start(
-            &std::env::temp_dir(),
-            size,
-            fps,
-            if sound.is_some() {
-                60_000
-            } else {
-                u64::from(otter_runtime::record_webp::MAX_DURATION_MS)
-            },
-            256 << 20,
-            0,
-            cancel,
-        )
+        let mut s = if direct {
+            Session::direct_mp4(&std::env::temp_dir(), size, 256 << 20, 0, cancel)
+        } else {
+            Session::start(
+                &std::env::temp_dir(),
+                size,
+                fps,
+                if sound.is_some() {
+                    60_000
+                } else {
+                    u64::from(otter_runtime::record_webp::MAX_DURATION_MS)
+                },
+                256 << 20,
+                0,
+                cancel,
+            )
+        }
         .map_err(|e| e.to_string())?;
         let timer = otter_runtime::record_session::wait_timer::WaitTimer::new();
         let mut audio_paused = false;

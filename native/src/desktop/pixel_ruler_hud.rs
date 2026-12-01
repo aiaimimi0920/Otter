@@ -43,10 +43,12 @@ impl Hud {
         self.reading = None;
     }
     pub(super) unsafe fn paint(&self, t: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
-        if self.drag.as_ref().is_some_and(|d| d.invalid) {
+        if !self.enabled || self.drag.as_ref().is_some_and(|d| d.invalid) {
             return;
         }
+        let hint = crate::ui_text::text("pin-ruler-first-drag");
         let Some(r) = self.drag.as_ref().map(|d| d.reading).or(self.reading) else {
+            Self::label(t, brush, hint, [0., 0.]);
             return;
         };
         let scale = 96. / r.dpi as f32;
@@ -95,6 +97,17 @@ impl Hud {
                 ],
             )
         };
+        brush.SetColor(&prev);
+        let text = if self.drag.is_none() {
+            format!("{text}\n{hint}")
+        } else {
+            text
+        };
+        Self::label(t, brush, &text, [x * scale, y * scale]);
+    }
+
+    unsafe fn label(t: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, text: &str, at: [f32; 2]) {
+        let prev = brush.GetColor();
         if let Ok(fmt) = super::annotation_text::shared_factory().and_then(|f| {
             f.CreateTextFormat(
                 w!("Segoe UI"),
@@ -107,13 +120,13 @@ impl Hud {
             )
         }) {
             let size = t.GetSize();
-            let left = (x * scale + 8.).min(size.width - 230.).max(0.);
-            let top = (y * scale + 8.).min(size.height - 36.).max(0.);
+            let left = (at[0] + 8.).min(size.width - 250.).max(0.);
+            let top = (at[1] + 8.).min(size.height - 50.).max(0.);
             let rect = D2D_RECT_F {
                 left,
                 top,
-                right: (left + 230.).min(size.width),
-                bottom: (top + 36.).min(size.height),
+                right: (left + 250.).min(size.width),
+                bottom: (top + 50.).min(size.height),
             };
             brush.SetColor(&D2D1_COLOR_F {
                 r: 0.,

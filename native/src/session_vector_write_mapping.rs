@@ -1,5 +1,31 @@
 //! Editor -> window DIPs -> physical pixels -> session-local logical units; the window-geometry owner writes screen position separately.
 use super::*;
+pub(super) fn callout(
+    object: &mut Map<String, Value>,
+    text: &crate::text_annotation::TextAnnotation,
+    transform: impl Fn(Point) -> Result<Point, Error>,
+) -> Result<(), Error> {
+    let encode = |p| -> Result<Value, Error> {
+        let p = transform(p)?;
+        Ok(json!({"x":finite(p.x)?,"y":finite(p.y)?}))
+    };
+    if let Some(tip) = text.callout() {
+        object.insert("calloutTip".into(), encode(tip)?);
+        if !text.curve().is_empty() {
+            object.insert(
+                "calloutCurve".into(),
+                Value::Array(
+                    text.curve()
+                        .iter()
+                        .copied()
+                        .map(encode)
+                        .collect::<Result<_, _>>()?,
+                ),
+            );
+        }
+    }
+    Ok(())
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Mapping {
     scale: f32,
@@ -142,13 +168,7 @@ impl Mapping {
             }
         }
         if let Some(text) = &stroke.text {
-            if let Some(tip) = text.callout() {
-                let p = self.point(tip)?;
-                object.insert(
-                    "calloutTip".into(),
-                    json!({"x":finite(p.x)?,"y":finite(p.y)?}),
-                );
-            }
+            callout(object, text, |p| self.point(p))?;
             let text = text.scaled(self.scale).ok_or(Error::Unsupported)?;
             object.insert("fontSize".into(), finite(text.font_size())?);
             if let Some(b) = text.geometry() {

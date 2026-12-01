@@ -160,11 +160,20 @@ fn large_export_preview_coalesces_style_changes_and_uses_only_the_final_draft() 
     let dispatch = start.elapsed();
     settle_thumbnail(&mut preview);
     let last = preview.thumbnail.as_ref().unwrap().clone();
+    assert_eq!(preview.before().unwrap().pixels, original.pixels);
     assert_ne!(last.pixels, original.pixels);
     let warm = start.elapsed();
     let final_png = preview.draft().encode(&false.into()).unwrap();
     let actual = crate::desktop::export::decode_png(final_png.to_vec());
     assert_eq!((actual.width, actual.height), (2096, 1072));
+    for (x, y) in [(24, 24), (2071, 24), (24, 1047), (2071, 1047)] {
+        let at = (y * actual.width as usize + x) * 4;
+        assert_eq!(
+            &actual.pixels[at..at + 4],
+            &[21, 98, 33, 255],
+            "preset preserves source corner ({x},{y})"
+        );
+    }
     let center = |i: &Image| {
         let off = ((i.height / 2 * i.width + i.width / 2) * 4) as usize;
         <[u8; 4]>::try_from(&i.pixels[off..off + 4]).unwrap()
@@ -182,12 +191,13 @@ fn large_export_preview_coalesces_style_changes_and_uses_only_the_final_draft() 
 
 #[test]
 fn beautify_controls_recompute_exact_saved_bytes_without_changing_source() {
-    use super::super::beautify::{Controls, ASPECT, TOGGLE};
+    use super::super::beautify::{Controls, TOGGLE};
     let mut controls = Controls::default();
     let mut preview = Preview::new(source());
     let original = finish(&mut preview);
     assert!(controls.command(TOGGLE));
-    assert!(controls.command(ASPECT));
+    assert!(!controls.set_ratio("16:0"));
+    assert!(controls.set_ratio("32:18"));
     controls.request(&mut preview).unwrap();
     let dir = std::env::temp_dir().join(format!("otter-beautify-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

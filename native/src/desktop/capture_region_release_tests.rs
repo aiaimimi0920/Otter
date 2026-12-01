@@ -64,61 +64,68 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
 }
 
 #[test]
-fn docked_arrows_move_the_committed_bounds_without_a_loupe_or_system_pointer() {
+fn held_arrows_change_only_endpoint_then_mouse_continues_and_releases() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        assert!(!bar::docked());
-        bar::toggle_dock(); // Explicit tray opt-in on this private UI thread.
-        let dock = bar::docked();
-        let result = select_intent(screen(), vec![], None, false, dock, |hwnd| {
+        let picked = select_intent(screen(), vec![], None, false, |hwnd| {
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
-            SendMessageW(hwnd, WM_LBUTTONUP, None, at(130, 75));
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), at(130, 75));
             let s = state(hwnd);
-            assert!(s.hud.get().is_none() && s.adjusting.get());
-            // Only the fresh private thread's input queue; never inject input,
-            // move the cursor, or attach this thread to another input queue.
-            let mut keys = [0; 256];
-            SetKeyboardState(&keys).unwrap();
-            for key in [VK_RIGHT, VK_RIGHT, VK_LEFT, VK_DOWN] {
-                SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(key.0 as usize)), None);
-            }
-            let one = s.model.get().rect.unwrap();
-            assert_eq!(
-                (one.left, one.top, one.right, one.bottom),
-                (31, 26, 131, 76)
-            );
-            keys[VK_SHIFT.0 as usize] = 0x80;
-            SetKeyboardState(&keys).unwrap();
+            let mut cursor = POINT { x: 130, y: 75 };
+            assert!(!bar::step(
+                s,
+                WPARAM(VK_RIGHT.0 as usize),
+                cursor,
+                |_| panic!("still moving")
+            ));
+            s.last_motion.set(Some(
+                std::time::Instant::now() - std::time::Duration::from_secs(1),
+            ));
             for key in [VK_RIGHT, VK_DOWN] {
-                SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(key.0 as usize)), None);
+                let old = cursor;
+                assert!(bar::step(s, WPARAM(key.0 as usize), old, |p| {
+                    cursor = p;
+                    true
+                }));
             }
-            keys[VK_SHIFT.0 as usize] = 0;
-            SetKeyboardState(&keys).unwrap();
-            let r = s.model.get().rect.unwrap();
-            assert_eq!((r.left, r.top, r.right, r.bottom), (41, 36, 141, 86));
-            // The second dock button is Pin. Click it on this private HWND only.
-            SendMessageW(
-                hwnd,
-                WM_LBUTTONDOWN,
-                None,
-                at(115, (r.bottom + 12) as isize),
+            assert_eq!(cursor, POINT { x: 131, y: 76 });
+            assert_eq!(GetCapture(), hwnd);
+            assert_eq!(
+                s.model.get().rect.unwrap(),
+                RECT {
+                    left: 30,
+                    top: 25,
+                    right: 131,
+                    bottom: 76
+                }
             );
-            if !s.done.get() {
-                cancel(hwnd);
-            }
+            assert!(!bar::step(
+                s,
+                WPARAM(VK_RIGHT.0 as usize),
+                POINT { x: 136, y: 76 },
+                |_| panic!("moving cursor")
+            ));
+            assert!(!s.done.get());
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), at(140, 90));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, at(140, 90));
+            assert!(s.done.get());
         })
         .unwrap()
         .unwrap();
-        assert_eq!(result.1, Intent::Pin);
-        assert_eq!(result.0.left + 300 - 30, result.0.top + 100 - 25);
-        assert_eq!(result.0.right - result.0.left, 100);
+        assert_eq!(
+            picked.0,
+            RECT {
+                left: -270,
+                top: -75,
+                right: -160,
+                bottom: -10
+            }
+        );
     });
 }
 
 #[test]
 fn default_release_commits_plain_and_modifier_shortcuts_without_confirmation() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        let dock = bar::docked();
-        assert!(!dock);
         let mut keys = [0u8; 256];
         SetKeyboardState(&keys).unwrap();
         for (flags, alt, expected_done, expected_intent) in [
@@ -130,7 +137,7 @@ fn default_release_commits_plain_and_modifier_shortcuts_without_confirmation() {
         ] {
             keys[VK_MENU.0 as usize] = if alt { 0x80 } else { 0 };
             SetKeyboardState(&keys).unwrap();
-            let result = select_intent(screen(), vec![], None, false, dock, |hwnd| {
+            let result = select_intent(screen(), vec![], None, false, |hwnd| {
                 SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
                 SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(flags)), at(130, 75));
                 let s = state(hwnd);

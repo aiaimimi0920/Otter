@@ -10,6 +10,85 @@ unsafe fn masked(hwnd: HWND) -> bool {
 }
 
 #[test]
+fn parked_pin_hands_composite_to_host_before_annotation_press() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        for redact in [false, true] {
+            let mut app = visible_app();
+            let doc = &app.documents[0];
+            let host = doc.window.0;
+            let mut c = desktop::edit_properties::redaction_output_tests::fixture(true);
+            c.software_renderer = true;
+            c.viewport.scale = 1.;
+            if !redact {
+                assert!(c.editor.undo());
+                c.select_tool(crate::editor::Tool::Rectangle);
+                let p = |x, y| crate::viewport::Point { x, y };
+                assert!(c.pointer_down(p(10., 10.)));
+                c.pointer_move(p(31., 31.));
+                assert!(c.pointer_up(p(31., 31.)));
+            }
+            c.select_tool(crate::editor::Tool::Select);
+            c.selected = None;
+            c.selection_enabled = true;
+            c.viewport.origin = Default::default();
+            c.viewport.scale = 96. / windows::Win32::UI::HiDpi::GetDpiForWindow(host) as f32;
+            *doc.state.canvas.borrow_mut() = c;
+            app.sync_workspace_chrome(true);
+            let doc = &app.documents[0];
+            SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+            SetWindowPos(
+                host,
+                None,
+                300,
+                240,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
+            SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+            assert!(stationary::active(&doc.state) && preview::fresh(&doc.state) && masked(host));
+            let ring = preview::handle(&doc.state).unwrap();
+            let mut p = POINT { x: 11, y: 20 };
+            assert!(ClientToScreen(host, &mut p).as_bool());
+            let pack = |p: POINT| Some(LPARAM(p.x as u16 as isize | ((p.y as u16 as isize) << 16)));
+            assert_eq!(
+                SendMessageW(host, WM_NCHITTEST, None, pack(p)).0,
+                HTCLIENT as isize
+            );
+            assert!(ScreenToClient(ring, &mut p).as_bool());
+            SendMessageW(ring, WM_LBUTTONDOWN, Some(WPARAM(1)), pack(p));
+            assert!(
+                !preview::active(&doc.state) && !masked(host) && IsWindowVisible(host).as_bool()
+            );
+            assert!(doc.state.canvas.borrow().selected_index().is_some());
+            if redact {
+                let _ = UpdateWindow(host);
+                let c = doc.state.canvas.borrow();
+                let strip = |x, y| {
+                    c.ruler_strip(desktop::ruler_surface::Strip { x, y, w: 1, h: 1 })
+                        .unwrap()
+                        .pixels
+                        .to_vec()
+                };
+                assert_eq!(
+                    strip(20, 20),
+                    [64, 64, 64, 255],
+                    "revealed host must contain the mask"
+                );
+                assert_eq!(
+                    strip(55, 55),
+                    [31, 77, 95, 255],
+                    "uncovered synthetic reference pixel"
+                );
+            }
+            SendMessageW(host, WM_LBUTTONUP, None, pack(POINT { x: 11, y: 20 }));
+            app.shutdown();
+        }
+    });
+}
+#[test]
 fn shared_border_releases_clipped_old_mosaic_only_after_submitting_new_pixels() {
     desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = desktop::Apartment::new().unwrap();

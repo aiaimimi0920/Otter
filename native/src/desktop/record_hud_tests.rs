@@ -169,6 +169,11 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
             assert!(hud.job.borrow().is_none());
         }
         press(11);
+        assert!(hud.flags.direct_mp4.load(Ordering::Acquire));
+        press(19);
+        assert!(!hud.flags.direct_mp4.load(Ordering::Acquire));
+        press(19);
+        assert!(hud.flags.direct_mp4.load(Ordering::Acquire));
         press(12);
         press(14);
         assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Silent);

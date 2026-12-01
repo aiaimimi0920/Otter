@@ -328,6 +328,14 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
                 f.push(action(TEXT_BOX, "edit-text-wrap", "", b.is_some()));
                 if v.selected.is_none() {
                     f.push(action(CALLOUT, "edit-text-callout", "", profiles.callout));
+                    if profiles.callout {
+                        f.push(action(
+                            CURVE,
+                            "edit-callout-curve",
+                            "",
+                            profiles.curved_callout,
+                        ));
+                    }
                 }
                 if let Some(b) = b {
                     f.push(number(BOX_WIDTH, "edit-box-width", b.width(), 8, 16384));

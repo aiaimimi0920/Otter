@@ -13,13 +13,13 @@ pub(super) fn decoration_bounds(rect: RECT, dpi: u32) -> RECT {
     let scale = |value: i32| (value * dpi as i32 + 48) / 96;
     let pad = scale(6);
     RECT {
-        left: rect.left.saturating_sub(pad),
+        left: rect.left.saturating_sub(scale(640)),
         top: rect.top.saturating_sub(scale(32)),
         right: rect
             .right
             .saturating_add(pad)
-            .max(rect.left.saturating_add(scale(320))),
-        bottom: rect.bottom.saturating_add(pad),
+            .max(rect.left.saturating_add(scale(640))),
+        bottom: rect.bottom.saturating_add(scale(32)),
     }
 }
 
@@ -133,7 +133,7 @@ unsafe fn render_clipped(
             return Err(Error::new(E_FAIL, "Cannot draw frozen capture"));
         }
     }
-    decorations(dc, selection, dpi, handles, false)
+    decorations(dc, selection, dpi, handles, false, None)
 }
 
 pub(super) unsafe fn decorations(
@@ -142,6 +142,7 @@ pub(super) unsafe fn decorations(
     dpi: u32,
     handles: bool,
     opaque_label: bool,
+    release_hint: Option<RECT>,
 ) -> Result<()> {
     if let Some(rect) = selection {
         let scale = |value: i32| (value * dpi as i32 + 48) / 96;
@@ -164,7 +165,7 @@ pub(super) unsafe fn decorations(
                 }
             }
         }
-        label(dc, rect, dpi, opaque_label)?;
+        label(dc, rect, dpi, opaque_label, release_hint)?;
     }
     Ok(())
 }
@@ -241,7 +242,13 @@ fn label_text(rect: RECT) -> String {
         crate::ui_text::text("capture-size-more")
     )
 }
-unsafe fn label(dc: HDC, rect: RECT, dpi: u32, opaque: bool) -> Result<()> {
+unsafe fn label(
+    dc: HDC,
+    rect: RECT,
+    dpi: u32,
+    opaque: bool,
+    release_hint: Option<RECT>,
+) -> Result<()> {
     let scale = |value: i32| (value * dpi as i32 + 48) / 96;
     // Reuse the DPI-matched UI HFONT and 1x1 tint DIB across WM_PAINT frames during a capture session
     // instead of creating and destroying GDI fonts/DIBs/DCs on every 240Hz mouse move; `clear_cached_resources()`
@@ -295,11 +302,37 @@ unsafe fn label(dc: HDC, rect: RECT, dpi: u32, opaque: bool) -> Result<()> {
     {
         return Err(Error::from_win32());
     }
+    let mut hint: Vec<_> = crate::ui_text::text("capture-release-hint")
+        .encode_utf16()
+        .collect();
+    let mut size = RECT::default();
+    let width = measured.right + scale(18);
+    let mut left = rect.left;
+    let mut top = rect.top - scale(28);
+    if let Some(client) = release_hint {
+        if DrawTextW(
+            dc,
+            &mut hint,
+            &mut size,
+            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+        ) == 0
+        {
+            return Err(Error::from_win32());
+        }
+        left = left
+            .min(client.right - width - size.right - scale(22))
+            .max(0);
+        if top < 0 {
+            top = (rect.bottom + scale(2))
+                .min(client.bottom - scale(26))
+                .max(0);
+        }
+    }
     let panel = RECT {
-        left: rect.left,
-        top: rect.top - scale(28),
-        right: rect.left + measured.right + scale(18),
-        bottom: rect.top - scale(28) + scale(26),
+        left,
+        top,
+        right: left + width,
+        bottom: top + scale(26),
     };
     // Blend a scaled one-pixel color block into only the label background; do not alter the frozen image or recapture the desktop.
     let tint_dc = if !opaque {
@@ -353,6 +386,25 @@ unsafe fn label(dc: HDC, rect: RECT, dpi: u32, opaque: bool) -> Result<()> {
     ) == 0
     {
         return Err(Error::from_win32());
+    }
+    if release_hint.is_some() {
+        let left = panel.right + scale(4);
+        let r = RECT {
+            left,
+            right: left + size.right + scale(18),
+            ..panel
+        };
+        fill(dc, &r, PANEL)?;
+        let mut text = RECT {
+            left: left + scale(9),
+            ..r
+        };
+        DrawTextW(
+            dc,
+            &mut hint,
+            &mut text,
+            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+        );
     }
     Ok(())
 }

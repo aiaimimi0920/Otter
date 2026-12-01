@@ -15,6 +15,7 @@ impl Header {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::desktop) fn next(self) -> Self {
         match self {
             Self::None => Self::Mac,

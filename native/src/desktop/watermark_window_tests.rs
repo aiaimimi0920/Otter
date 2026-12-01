@@ -43,8 +43,8 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE);
     if pass == 0 {
         assert_eq!(
-            SendDlgItemMessageW(h, 10, BM_GETCHECK, WPARAM(0), LPARAM(0)).0,
-            0
+            read_field(h, 10),
+            crate::ui_text::text("watermark-inactive")
         );
         SendDlgItemMessageW(h, 10, BM_CLICK, WPARAM(0), LPARAM(0));
         label(h, 11, "{sourceApp}").unwrap();
@@ -55,10 +55,7 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
     } else {
         assert_eq!(read_field(h, 11), "Otter");
         assert_eq!(read_field(h, 18), "65");
-        assert_eq!(
-            SendDlgItemMessageW(h, 10, BM_GETCHECK, WPARAM(0), LPARAM(0)).0,
-            1
-        );
+        assert_eq!(read_field(h, 10), crate::ui_text::text("watermark-active"));
         label(h, 11, "unsaved").unwrap();
         if pass == 2 {
             label(h, 11, "SYNTHETIC DEFAULT").unwrap();

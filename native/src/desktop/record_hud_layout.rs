@@ -6,7 +6,7 @@ pub(super) fn template() -> Vec<u32> {
     let text = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
     dw(&mut v, WS_POPUP.0 | WS_BORDER.0 | DS_SETFONT as u32);
     dw(&mut v, WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
-    v.extend([10, 0, 0, 232, 124, 0, 0]);
+    v.extend([11, 0, 0, 232, 145, 0, 0]);
     text(&mut v, ui_text::text("record-title"));
     v.push(9);
     text(&mut v, "Segoe UI");
@@ -21,13 +21,14 @@ pub(super) fn template() -> Vec<u32> {
         (17, 0x82, 119, 83, 14, ""),
         (16, 0x82, 135, 83, 93, ""),
         (18, 0x80, 4, 102, 224, ui_text::text("record-hint-consent")),
+        (19, 0x80, 4, 123, 224, ui_text::text("record-direct-mp4")),
     ] {
         if v.len() % 2 != 0 {
             v.push(0)
         }
         let multiline = match id {
             14 => BS_MULTILINE as u32,
-            15 | 18 => BS_CHECKBOX as u32,
+            15 | 18 | 19 => BS_CHECKBOX as u32,
             _ => 0,
         };
         dw(
@@ -79,6 +80,7 @@ pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
     badge::install(h, s)?;
     let _ = EnableWindow(GetDlgItem(Some(h), 13)?, false);
     let _ = EnableWindow(GetDlgItem(Some(h), 18)?, false);
+    let _ = EnableWindow(GetDlgItem(Some(h), 19)?, false);
     if SetTimer(Some(h), TIMER, 100, None) == 0 {
         return Err(Error::from_win32());
     }
@@ -121,7 +123,11 @@ pub(super) unsafe fn status(h: HWND, s: &Hud) -> Result<()> {
         h,
         10,
         &HSTRING::from(ui_text::format(
-            "record-status",
+            if s.flags.direct_mp4.load(Ordering::Acquire) {
+                "record-direct-status"
+            } else {
+                "record-status"
+            },
             &[
                 (
                     "seconds",

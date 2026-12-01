@@ -15,6 +15,7 @@ pub(super) mod inline;
 mod tests;
 
 pub(super) struct Pending {
+    curve: Vec<Point>,
     tip: Option<Point>,
     index: Option<usize>,
     point: Point,
@@ -59,6 +60,7 @@ impl Pending {
         }
         Some(Self {
             tip: text.callout(),
+            curve: text.curve().to_vec(),
             index: Some(index),
             point: stroke.points[0],
             pixels: canvas.image.as_ref()?.pixels.clone(),
@@ -170,6 +172,7 @@ pub(super) unsafe fn insert(hwnd: HWND, state: &State, point: Point) {
         canvas.image_point(point, false).and_then(|point| {
             canvas.image.as_ref().map(|image| Pending {
                 tip: None,
+                curve: Vec::new(),
                 index: None,
                 point,
                 pixels: image.pixels.clone(),
@@ -233,6 +236,7 @@ unsafe fn commit_content(
     let text = text.with_geometry(pending.geometry);
     let text = if let Some(tip) = pending.tip {
         text.with_callout(tip)
+            .and_then(|t| t.with_curve(&pending.curve))
             .ok_or_else(|| edit_error(crate::editor::EditError::InvalidPoint))?
     } else {
         text

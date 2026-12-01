@@ -174,7 +174,13 @@ pub(in crate::desktop) fn encode(
     {
         return Err(io::Error::other("invalid recording extent"));
     }
-    if choice.format == Format::Webp && choice.range.is_none() {
+    let direct = source.direct_mp4();
+    if direct && (audio.is_some() || choice.format != Format::Mp4 || choice.range.is_some()) {
+        return Err(io::Error::other(
+            "streamed MP4 requires unchanged full export",
+        ));
+    }
+    if direct || (choice.format == Format::Webp && choice.range.is_none()) {
         let mut buf = [0; 65536];
         loop {
             check(stop)?;

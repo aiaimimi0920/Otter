@@ -49,6 +49,7 @@ pub(in crate::desktop) unsafe fn begin(hwnd: HWND, state: &State, pending: Pendi
     if result.is_err() {
         state.inline_text.borrow_mut().take();
         state.canvas.borrow_mut().inline_text_hidden = None;
+        state.canvas.borrow_mut().inline_callout = None;
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
     result
@@ -75,6 +76,24 @@ unsafe fn resize(hwnd: HWND, state: &State, session: &Session) -> Result<()> {
     })?
     .with_geometry(session.pending.geometry);
     let measured = session.ui.measure(&measure, crlf)?;
+    if session.pending.index.is_none() {
+        if let Some(tip) = session.pending.tip {
+            let text = measure
+                .with_callout(tip)
+                .and_then(|t| t.with_curve(&session.pending.curve))
+                .ok_or_else(|| Error::from(E_INVALIDARG))?;
+            state.canvas.borrow_mut().inline_callout = Some(
+                crate::editor::Stroke::preview_text(
+                    session.pending.point,
+                    measured,
+                    text,
+                    session.pending.style,
+                )
+                .map_err(super::edit_error)?,
+            );
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
     let (viewport, anchor) = {
         let canvas = state.canvas.borrow();
         let anchor = session
@@ -137,6 +156,7 @@ pub(in crate::desktop) unsafe fn finish(hwnd: HWND, state: &State, commit: bool)
         return Err(error); // Do not disguise read/commit failure as success or lose drafts.
     }
     session.ui.hide();
+    state.canvas.borrow_mut().inline_callout = None;
     state.canvas.borrow_mut().inline_text_hidden = None;
     drop(session);
     if state.lifetime.owns(hwnd) {
