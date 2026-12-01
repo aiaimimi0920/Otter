@@ -33,6 +33,9 @@ pub struct Session<'a> {
     size: [u16; 2],
 }
 impl<'a> Session<'a> {
+    pub fn supports_direct_size(size: [u32; 2]) -> bool {
+        crate::record_mf_mp4::Mp4::supports_direct_size(size)
+    }
     pub fn start(
         directory: &Path,
         size: [u16; 2],

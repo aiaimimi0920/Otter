@@ -132,6 +132,25 @@ impl Stroke {
                 -self.rotation,
             ))?;
         }
+        if let Some(text) = &self.text {
+            if let Some(tip) = text.callout() {
+                let next_tip = mirror(tip);
+                validate(next_tip)?;
+                let mut next_curve = Vec::with_capacity(text.curve().len());
+                for &p in text.curve() {
+                    let reflected = mirror(p);
+                    validate(reflected)?;
+                    next_curve.push(reflected);
+                }
+                result.text = Some(
+                    text.clone()
+                        .with_callout(next_tip)
+                        .ok_or(EditError::InvalidPoint)?
+                        .with_curve(&next_curve)
+                        .ok_or(EditError::InvalidPoint)?,
+                );
+            }
+        }
         // Reflect the visible quad, not just its unrotated control points.
         if let Some(lens) = &mut result.lens {
             match axis {
@@ -332,5 +351,49 @@ mod tests {
             };
             assert!(source.flipped_in_frame(too_far, Axis::Horizontal).is_err());
         }
+    }
+    #[test]
+    fn curved_callout_reflects_tip_and_waypoints_symmetrically_in_both_axes() {
+        let tip = Point { x: 85.0, y: 45.0 };
+        let curve = [Point { x: 65.0, y: 30.0 }, Point { x: 75.0, y: 40.0 }];
+        let boxed = crate::text_annotation::TextAnnotation::new("Callout", "Segoe UI", 14.0, false)
+            .unwrap()
+            .with_geometry(Some(
+                crate::text_annotation::TextBox::new(80.0, 6.0).unwrap(),
+            ))
+            .with_callout(tip)
+            .unwrap()
+            .with_curve(&curve)
+            .unwrap();
+        let mut editor = Editor::default();
+        editor
+            .insert_text(
+                Point { x: 20.0, y: 15.0 },
+                Point { x: 40.0, y: 20.0 },
+                boxed,
+            )
+            .unwrap();
+        let source = &editor.elements()[0];
+        let h = source.flipped_in_frame(frame(), Axis::Horizontal).unwrap();
+        let h_text = h.text.as_ref().unwrap();
+        assert_eq!(h_text.callout(), Some(Point { x: 35.0, y: 45.0 }));
+        assert_eq!(
+            h_text.curve(),
+            &[Point { x: 55.0, y: 30.0 }, Point { x: 45.0, y: 40.0 }]
+        );
+        let hv = h.flipped_in_frame(frame(), Axis::Vertical).unwrap();
+        let hv_text = hv.text.as_ref().unwrap();
+        assert_eq!(hv_text.callout(), Some(Point { x: 35.0, y: 25.0 }));
+        assert_eq!(
+            hv_text.curve(),
+            &[Point { x: 55.0, y: 40.0 }, Point { x: 45.0, y: 30.0 }]
+        );
+        let restored = hv
+            .flipped_in_frame(frame(), Axis::Vertical)
+            .unwrap()
+            .flipped_in_frame(frame(), Axis::Horizontal)
+            .unwrap();
+        assert_eq!(restored.text, source.text);
+        assert_eq!(restored.points, source.points);
     }
 }

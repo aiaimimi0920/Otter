@@ -62,6 +62,8 @@ impl Stroke {
                         .clone()
                         .unwrap()
                         .with_callout(world)
+                        .ok_or(EditError::InvalidPoint)?
+                        .with_curve(&[])
                         .ok_or(EditError::InvalidPoint)?,
                 );
             }
@@ -132,5 +134,19 @@ mod tests {
         assert_eq!(e.elements()[0].points, bounds);
         assert!(e.undo());
         assert_eq!(e.elements()[0].text.as_ref().unwrap().callout(), Some(tip));
+        let curve = [p(-10., 12.), p(-18., 14.)];
+        let curved = TextAnnotation::new("one\ntwo", "Segoe UI", 12., false)
+            .unwrap()
+            .with_geometry(TextBox::new(60., 4.))
+            .with_callout(tip)
+            .unwrap()
+            .with_curve(&curve)
+            .unwrap();
+        e.replace_text(0, p(60., 30.), curved).unwrap();
+        assert_eq!(e.elements()[0].text.as_ref().unwrap().curve(), &curve);
+        assert!(e.move_callout_handle(0, 1, p(12., 20.)).unwrap());
+        assert!(e.elements()[0].text.as_ref().unwrap().curve().is_empty());
+        assert!(e.undo());
+        assert_eq!(e.elements()[0].text.as_ref().unwrap().curve(), &curve);
     }
 }

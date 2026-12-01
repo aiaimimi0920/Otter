@@ -38,6 +38,13 @@ fn media(size: [u32; 2], fps: u32, output: bool, ceiling: u32) -> Result<IMFMedi
     }
 }
 impl Mp4 {
+    pub fn supports_direct_size(size: [u32; 2]) -> bool {
+        let Some(padded) = even_extent(size) else {
+            return false;
+        };
+        !padded.iter().any(|&n| !(48..=4096).contains(&n))
+            && padded[0].div_ceil(16) * 16 * padded[1].div_ceil(16) * 16 <= 8_294_400
+    }
     /// Leave headroom for MP4 indexing and VBR peaks over ten minutes.
     /// Quota is still enforced on every file write, not inferred from bitrate.
     pub fn recording_on_disk(
@@ -110,13 +117,10 @@ impl Mp4 {
         ceiling: u32,
     ) -> Result<Self> {
         running(stop)?;
-        let padded = even_extent(size).ok_or_else(invalid)?;
-        if !matches!(fps, 15 | 30 | 60)
-            || padded.iter().any(|&n| !(48..=4096).contains(&n))
-            || padded[0].div_ceil(16) * 16 * padded[1].div_ceil(16) * 16 > 8_294_400
-        {
+        if !matches!(fps, 15 | 30 | 60) || !Self::supports_direct_size(size) {
             return Err(invalid());
         }
+        let padded = even_extent(size).ok_or_else(invalid)?;
         let bytes = (padded[0] * padded[1]) as usize;
         let lease = crate::pixels::reserve(bytes * 12).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
         let runtime = Runtime::start()?;
@@ -161,6 +165,7 @@ impl Mp4 {
                 audio,
                 size,
                 padded,
+                pad: Vec::new(),
                 fps: fps.into(),
                 frames: 0,
                 video_end_hns: 0,

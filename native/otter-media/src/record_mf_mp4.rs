@@ -28,6 +28,7 @@ pub struct Mp4 {
     audio: Option<audio::Stream>,
     size: [u32; 2],
     padded: [u32; 2],
+    pad: Vec<u8>,
     fps: i64,
     frames: i64,
     video_end_hns: i64,
@@ -88,29 +89,32 @@ impl Mp4 {
         {
             return Err(invalid());
         }
-        let mut pad = Vec::new();
         let input = if self.padded == self.size {
             bgra
         } else {
             let stride = self.padded[0] as usize * 4;
             let len = stride * self.padded[1] as usize;
-            pad.try_reserve_exact(len)
-                .map_err(|_| Error::from(E_OUTOFMEMORY))?;
+            self.pad.clear();
+            if self.pad.capacity() < len {
+                self.pad
+                    .try_reserve_exact(len - self.pad.capacity())
+                    .map_err(|_| Error::from(E_OUTOFMEMORY))?;
+            }
             for y in 0..self.padded[1] as usize {
                 running(stop)?;
                 if y < self.size[1] as usize {
                     let row = self.size[0] as usize * 4;
-                    pad.extend_from_slice(&bgra[y * row..(y + 1) * row]);
+                    self.pad.extend_from_slice(&bgra[y * row..(y + 1) * row]);
                     if self.size[0] != self.padded[0] {
-                        pad.extend([0, 0, 0, 255]);
+                        self.pad.extend([0, 0, 0, 255]);
                     }
                 } else {
                     for _ in 0..self.padded[0] {
-                        pad.extend([0, 0, 0, 255]);
+                        self.pad.extend([0, 0, 0, 255]);
                     }
                 }
             }
-            &pad
+            &self.pad
         };
         let sample = pixels::input(input, self.padded, time, stop)?;
         unsafe {

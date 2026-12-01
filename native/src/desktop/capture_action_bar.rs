@@ -12,9 +12,14 @@ pub(super) unsafe fn nudge(hwnd: HWND, state: &Selection, key: WPARAM) -> bool {
     if GetCursorPos(&mut point).is_err() || !ScreenToClient(hwnd, &mut point).as_bool() {
         return false;
     }
-    step(state, key, point, |mut p| {
+    let before = state.pointer.get();
+    let handled = step(state, key, point, |mut p| {
         ClientToScreen(hwnd, &mut p).as_bool() && SetCursorPos(p.x, p.y).is_ok()
-    })
+    });
+    if handled && state.pointer.get() != before {
+        state.hud.schedule(hwnd);
+    }
+    handled
 }
 pub(super) unsafe fn step(
     state: &Selection,

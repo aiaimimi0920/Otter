@@ -120,6 +120,40 @@ fn held_arrows_change_only_endpoint_then_mouse_continues_and_releases() {
                 bottom: -10
             }
         );
+        let nudged_commit = select_intent(screen(), vec![], None, false, |hwnd| {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), at(130, 75));
+            let s = state(hwnd);
+            s.last_motion.set(Some(
+                std::time::Instant::now() - std::time::Duration::from_secs(1),
+            ));
+            let mut cursor = POINT { x: 130, y: 75 };
+            for key in [VK_RIGHT, VK_DOWN] {
+                let old = cursor;
+                assert!(bar::step(s, WPARAM(key.0 as usize), old, |p| {
+                    cursor = p;
+                    true
+                }));
+            }
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONUP,
+                None,
+                at(cursor.x as isize, cursor.y as isize),
+            );
+            assert!(s.done.get());
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            nudged_commit.0,
+            RECT {
+                left: -270,
+                top: -75,
+                right: -169,
+                bottom: -24
+            }
+        );
     });
 }
 

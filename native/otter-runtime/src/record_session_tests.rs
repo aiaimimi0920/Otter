@@ -147,3 +147,54 @@ fn process_exit_without_drop_reclaims_exclusive_recording_file() {
     );
     assert_eq!(dir.count(), 0);
 }
+#[test]
+fn direct_mp4_enforces_quota_cancellation_pause_and_odd_dimensions_with_zero_leftover_files() {
+    let dir = Directory::new();
+    let stop = AtomicBool::new(false);
+    let odd_frame = |r: u8| -> io::Result<Pixels> { Ok([12, 34, r, 255].repeat(63 * 61).into()) };
+
+    // Tiny quota must fail closed and leave no temporary stage file behind.
+    let tiny = Session::direct_mp4(&dir.0, [64, 64], 1024, 0, &stop)
+        .unwrap()
+        .tick(0, || Ok([40, 60, 80, 255].repeat(64 * 64).into()))
+        .unwrap();
+    assert!(tiny.finish(20).is_err());
+    assert_eq!(dir.count(), 0);
+
+    // Pre-cancelled token must reject session creation before staging anything.
+    stop.store(true, Ordering::Release);
+    assert!(Session::direct_mp4(&dir.0, [63, 61], 1 << 20, 0, &stop).is_err());
+    assert_eq!(dir.count(), 0);
+    stop.store(false, Ordering::Release);
+
+    // Odd region dimensions and pause/resume exclusion must finalize valid MP4 and clean up on drop.
+    let mut s = Session::direct_mp4(&dir.0, [63, 61], 4 << 20, 1000, &stop).unwrap();
+    s = s.tick(1000, || odd_frame(10)).unwrap();
+    s = s.pause(1020, true).unwrap();
+    s = s
+        .tick(1300, || panic!("paused direct mp4 producer"))
+        .unwrap();
+    s = s.pause(1520, false).unwrap();
+    s = s.tick(1540, || odd_frame(20)).unwrap();
+    s = s.tick(1560, || odd_frame(30)).unwrap();
+    assert_eq!((s.admitted_frames(), s.elapsed_ms()), (3, 60));
+    let mut preview = s.finish(1560).unwrap();
+    assert!(preview.direct_mp4());
+    assert!(preview.encoded_len() > 0);
+    let mut bytes = Vec::new();
+    preview.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes.len() as u64, preview.encoded_len());
+    assert_eq!(&bytes[4..8], b"ftyp");
+    let mut atoms = Vec::new();
+    let mut rest = bytes.as_slice();
+    while !rest.is_empty() {
+        let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        assert!((8..=rest.len()).contains(&len));
+        atoms.push(&rest[4..8]);
+        rest = &rest[len..];
+    }
+    assert!(atoms.contains(&b"moov".as_slice()) && atoms.contains(&b"mdat".as_slice()));
+    assert_eq!(dir.count(), 1);
+    drop(preview);
+    assert_eq!(dir.count(), 0);
+}

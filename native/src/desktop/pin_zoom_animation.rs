@@ -23,6 +23,15 @@ pub(in crate::desktop) struct Animation {
     pub(super) preview: RefCell<Option<Rc<super::preview::Preview>>>,
     pub(super) click: Cell<Option<super::preview::Click>>,
 }
+#[cfg(test)]
+impl Animation {
+    pub(in crate::desktop) fn clear_click(&self) {
+        self.click.set(None);
+    }
+    pub(in crate::desktop) fn has_click(&self) -> bool {
+        self.click.get().is_some()
+    }
+}
 pub(in crate::desktop) fn busy(state: &State) -> bool {
     moving(state) || zoom_busy(state)
 }

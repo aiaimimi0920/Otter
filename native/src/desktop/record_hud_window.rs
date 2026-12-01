@@ -33,6 +33,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
         19 if s.job.borrow().is_none() => {
             let current = s.flags.direct_mp4.load(Ordering::Acquire);
             set_direct(h, s, !current)?;
+            status(h, s)?;
         }
         15 => s.hint.toggle(h, &s.flags.proof)?,
         18 if s.job.borrow().is_some() && !s.flags.pause.load(Ordering::Acquire) => {
@@ -56,6 +57,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             };
             SetDlgItemTextW(h, 14, &HSTRING::from(ui_text::text(next)))?;
             set_direct(h, s, true)?;
+            status(h, s)?;
         }
         2 => {
             s.flags.burn.end();
@@ -125,7 +127,11 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
     Ok(())
 }
 unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()> {
-    let available = s.fps.get() == 60
+    let valid_size = otter_runtime::capture_target::dimensions(s.rect)
+        .ok()
+        .is_some_and(|(w, h)| Session::supports_direct_size([w, h]));
+    let available = valid_size
+        && s.fps.get() == 60
         && *s
             .flags
             .audio

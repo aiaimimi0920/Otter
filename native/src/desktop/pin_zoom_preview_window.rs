@@ -232,6 +232,9 @@ unsafe fn route_dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, route: Ro
                 || msg != WM_LBUTTONDOWN
             {
                 super::super::animation::stop(route.owner, state);
+                if super::active(state) || !state.lifetime.owns(route.owner) {
+                    return LRESULT(0);
+                }
             }
             if !state.lifetime.owns(route.owner) {
                 return LRESULT(0);
@@ -300,10 +303,11 @@ unsafe fn route_dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, route: Ro
         }
         WM_CONTEXTMENU | WM_CLOSE => {
             super::super::animation::stop(route.owner, state);
-            if state.lifetime.owns(route.owner) {
-                SendMessageW(route.owner, msg, Some(wp), Some(lp))
-            } else {
+            if !state.lifetime.owns(route.owner) || (msg == WM_CONTEXTMENU && super::active(state))
+            {
                 LRESULT(0)
+            } else {
+                SendMessageW(route.owner, msg, Some(wp), Some(lp))
             }
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),

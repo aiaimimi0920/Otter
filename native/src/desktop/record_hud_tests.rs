@@ -231,3 +231,75 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
         assert_eq!(std::fs::read_dir(&_dir.0).unwrap().count(), 0);
     }
 }
+#[test]
+fn direct_mp4_stays_disabled_for_undersized_region_and_toggle_updates_status() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    let status_text = |seconds: u64, fps: u32, kib: u64, key: &str| {
+        ui_text::format(
+            key,
+            &[
+                ("seconds", seconds.to_string().into()),
+                ("fps", fps.to_string().into()),
+                ("kib", kib.to_string().into()),
+            ],
+        )
+    };
+    let check = |bounds: RECT, expected_direct: bool| unsafe {
+        let hud = Hud {
+            hint: Default::default(),
+            window: None,
+            rect: bounds,
+            work: rect(-2000, -1200, 0, 0),
+            launch: Box::new(|_, _, _| Err(io::Error::other("unused"))),
+            flags: Default::default(),
+            fps: Cell::new(30),
+            closing: Cell::new(false),
+            job: Default::default(),
+            output: Default::default(),
+        };
+        let h = CreateDialogIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&hud as *const _ as isize),
+        )
+        .unwrap();
+        let _window = crate::desktop::Window(h);
+        let press = |id| {
+            SendMessageW(
+                h,
+                WM_COMMAND,
+                Some(WPARAM(id as usize)),
+                Some(LPARAM(GetDlgItem(Some(h), id).unwrap().0 as isize)),
+            )
+        };
+        let read_status = || {
+            let mut buf = [0u16; 160];
+            let n = GetDlgItemTextW(h, 10, &mut buf);
+            String::from_utf16(&buf[..n as usize]).unwrap()
+        };
+        press(11);
+        assert_eq!(
+            hud.flags.direct_mp4.load(Ordering::Acquire),
+            expected_direct
+        );
+        assert_eq!(
+            IsWindowEnabled(GetDlgItem(Some(h), 19).unwrap()).as_bool(),
+            expected_direct
+        );
+        if expected_direct {
+            assert_eq!(read_status(), status_text(0, 60, 0, "record-direct-status"));
+            press(19);
+            assert!(!hud.flags.direct_mp4.load(Ordering::Acquire));
+            assert_eq!(read_status(), status_text(0, 60, 0, "record-status"));
+            press(19);
+            assert!(hud.flags.direct_mp4.load(Ordering::Acquire));
+            assert_eq!(read_status(), status_text(0, 60, 0, "record-direct-status"));
+        } else {
+            assert_eq!(read_status(), status_text(0, 60, 0, "record-status"));
+        }
+    };
+    check(rect(-300, -200, -268, -168), false);
+    check(rect(-300, -200, -250, -140), true);
+}

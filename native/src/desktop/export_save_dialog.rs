@@ -356,11 +356,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     panel.custom_status = None;
                     panel.settled_size_text = None;
                     panel.pending_since = Some(std::time::Instant::now());
-                    let _ = InvalidateRect(
-                        Some(GetDlgItem(Some(hwnd), layout::PREVIEW_ID)?),
-                        None,
-                        false,
-                    );
+                    for ctl in [330, layout::PREVIEW_ID] {
+                        let _ = InvalidateRect(Some(GetDlgItem(Some(hwnd), ctl)?), None, false);
+                    }
                 }
             }
             WM_COMMAND

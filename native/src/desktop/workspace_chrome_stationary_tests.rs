@@ -58,6 +58,16 @@ fn parked_pin_hands_composite_to_host_before_annotation_press() {
                 HTCLIENT as isize
             );
             assert!(ScreenToClient(ring, &mut p).as_bool());
+            if redact {
+                doc.state.pin_animation.clear_click();
+                doc.state.pin_resize.prepared.set(false);
+                preview::SKIP_HOST_DRAW.set(true);
+                SendMessageW(ring, WM_RBUTTONDOWN, Some(WPARAM(2)), pack(p));
+                preview::SKIP_HOST_DRAW.set(false);
+                assert!(preview::active(&doc.state) && masked(host));
+                assert!(!doc.state.pin_animation.has_click());
+                doc.state.error.borrow_mut().take();
+            }
             SendMessageW(ring, WM_LBUTTONDOWN, Some(WPARAM(1)), pack(p));
             assert!(
                 !preview::active(&doc.state) && !masked(host) && IsWindowVisible(host).as_bool()
