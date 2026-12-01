@@ -117,6 +117,11 @@ impl Loopback {
         if cancel.load(Ordering::Acquire) || elapsed > 600_000 {
             return Err(io::Error::other("invalid loopback session"));
         }
+        if !active && self.segment.is_none() && self.base == elapsed {
+            // Already drained and erased on the pause edge; idle worker ticks
+            // must not repeatedly move/clear the whole PCM window.
+            return Ok(());
+        }
         if let Some((epoch, offset)) = self.segment {
             if !active {
                 self.device.stop()?;
@@ -128,7 +133,10 @@ impl Loopback {
                     if cancel.load(Ordering::Acquire) || bytes.len() % 2 != 0 {
                         return Err(io::Error::other("invalid audio packet"));
                     }
-                    let sample = (i128::from(stamp) - i128::from(epoch)) * 48_000 / 10_000_000;
+                    // Negative sub-sample offsets are BEFORE this grant/segment.
+                    // Truncation towards zero would retain one pre-edge sample.
+                    let sample =
+                        ((i128::from(stamp) - i128::from(epoch)) * 48_000).div_euclid(10_000_000);
                     let skip = (-sample).clamp(0, (bytes.len() / 2) as i128) as usize * 2;
                     if skip == bytes.len() {
                         return Ok(());

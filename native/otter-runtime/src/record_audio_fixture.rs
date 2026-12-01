@@ -259,7 +259,11 @@ mod tests {
         lb.first_frame(0);
         lb.update(1_000_000, 0, true, &stop, |_| Ok(())).unwrap();
         let tail = 10_000i16.to_le_bytes().repeat(150 * 48);
-        log.borrow_mut().packets.push((1_000_000, tail));
+        // Packet begins one QPC unit before the segment. Its first sample
+        // is not authorized even though the offset is < one PCM period.
+        let mut straddling = (-12_345i16).to_le_bytes().to_vec();
+        straddling.extend(tail);
+        log.borrow_mut().packets.push((999_999, straddling));
         let mut flushed = Vec::new();
         lb.update(2_000_000, 100, false, &stop, |pcm| {
             flushed.extend_from_slice(pcm);
