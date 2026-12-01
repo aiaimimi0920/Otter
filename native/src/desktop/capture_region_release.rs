@@ -203,12 +203,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             model.begin(point, tolerance);
             state.model.set(model);
             state.press.set(Some(point));
+            let picked = super::super::capture_windows::pick(&state.windows, point);
             if state.element.borrow().point() != Some(point)
-                && !state.element.borrow().recognizes(point, state.origin)
+                && !state
+                    .element
+                    .borrow()
+                    .recognizes(point, state.origin, picked)
             {
-                state
-                    .hover
-                    .set(super::super::capture_windows::pick(&state.windows, point));
+                state.hover.set(picked);
             }
             element::stop(hwnd, state);
             SetCapture(hwnd);

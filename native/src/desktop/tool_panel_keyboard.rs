@@ -177,6 +177,24 @@ pub(super) unsafe fn translate_property(state: &State, message: &MSG) -> bool {
         if super::super::clipboard_input::translate(owner, message) {
             return true;
         }
+        if message.message == WM_SYSKEYDOWN
+            && message.wParam.0 == b'R' as usize
+            && GetFocus() == message.hwnd
+        {
+            let panel = state.tool_panel.get();
+            let mut class = [0; 16];
+            let button = GetClassNameW(message.hwnd, &mut class) == 6
+                && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button");
+            if neuro_mini_ui::property_window(panel) == Some(message.hwnd) || button {
+                return available(state)
+                    && super::super::pixel_ruler_hud::shortcut(
+                        owner,
+                        state,
+                        message.wParam,
+                        message.lParam,
+                    );
+            }
+        }
     }
     if toggle_key(message.message, message.wParam.0) {
         if let Some(owner) = owner(state) {

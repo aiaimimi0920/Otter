@@ -72,6 +72,37 @@ mod tests {
             glyph.validate().unwrap();
             assert!(!icons[..i].contains(glyph));
         }
+        for id in [
+            WIDTH,
+            RADIUS,
+            EFFECT_RECT,
+            TEXT_BOX,
+            SOLID_MASK,
+            SERIAL_RADIUS,
+            STEP,
+            OPACITY,
+            SIDES,
+            ARROW,
+            CALLOUT,
+            CURVE,
+            ANGLE,
+            GLOW,
+            ONLY_MARKS,
+            SIZE,
+            FONT,
+            CELL,
+            STRENGTH,
+            SMOOTH,
+            CONSTRAIN,
+            RATIO,
+            SHAPE,
+        ] {
+            icon(id).unwrap().validate().unwrap();
+        }
+        for index in 0..=2 {
+            shape_icon(index).validate().unwrap();
+            shape_button_icon(index).validate().unwrap();
+        }
     }
 }
 

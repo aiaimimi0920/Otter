@@ -26,6 +26,7 @@ pub(super) struct Hover {
     point: Option<POINT>,
     request: Option<(Request, Rect)>,
     hierarchy: Option<Hierarchy>,
+    owner: Option<usize>,
     since: Instant,
     submitted: Option<Instant>,
 }
@@ -37,6 +38,7 @@ impl Hover {
             point: None,
             request: None,
             hierarchy: None,
+            owner: None,
             since: Instant::now(),
             submitted: None,
         }
@@ -44,7 +46,7 @@ impl Hover {
     pub fn point(&self) -> Option<POINT> {
         self.point
     }
-    pub fn recognizes(&self, point: POINT, origin: POINT) -> bool {
+    pub fn recognizes(&self, point: POINT, origin: POINT, fallback: Option<RECT>) -> bool {
         let Some([x, y]) = point
             .x
             .checked_add(origin.x)
@@ -55,7 +57,7 @@ impl Hover {
         };
         self.hierarchy
             .as_ref()
-            .is_some_and(|tree| tree.recognizes([x, y]))
+            .is_some_and(|tree| local(tree.root(), origin) == fallback && tree.recognizes([x, y]))
     }
     fn clear(&mut self) {
         if let Some(s) = &mut self.session {
@@ -64,6 +66,7 @@ impl Hover {
         self.request = None;
         self.point = None;
         self.hierarchy = None;
+        self.owner = None;
         self.submitted = None;
     }
     fn update(&mut self, now: Instant) -> Option<Rect> {
@@ -73,10 +76,13 @@ impl Hover {
             self.request = None;
             let next = Hierarchy::new(root, req.point, &rects);
             if self.hierarchy.as_ref().is_none_or(|old| {
-                next.as_ref()
-                    .is_some_and(|tree| tree.refines(old.selected()))
+                old.root() == root
+                    && next
+                        .as_ref()
+                        .is_some_and(|tree| tree.refines(old.selected()))
             }) {
                 self.hierarchy = next;
+                self.owner = self.hierarchy.is_some().then_some(req.hwnd);
             }
             return self.hierarchy.as_ref().map(Hierarchy::selected);
         }
@@ -102,6 +108,7 @@ pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
     let _ = KillTimer(Some(h), TIMER);
     let mut e = state.element.borrow_mut();
     let previous = e.hierarchy.take();
+    let previous_owner = e.owner.take();
     e.clear();
     let (Some(x), Some(y)) = (
         p.x.checked_add(state.origin.x),
@@ -110,15 +117,27 @@ pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
         return;
     };
     let fallback = state.hover.get();
+    let candidate = e
+        .candidates
+        .iter()
+        .find(|c| hit(array(c.0), [x, y]))
+        .copied();
     e.point = Some(p);
-    e.hierarchy = previous.and_then(|mut t| t.retain_at([x, y]).then_some(t));
-    if let Some(tree) = &e.hierarchy {
-        state.hover.set(local(tree.selected(), state.origin));
+    e.hierarchy = previous.and_then(|mut t| {
+        (fallback == local(t.root(), state.origin)
+            && previous_owner
+                .is_none_or(|owner| candidate.is_some_and(|(_, hwnd, _)| hwnd == owner))
+            && t.retain_at([x, y]))
+        .then_some(t)
+    });
+    if let Some(selected) = e.hierarchy.as_ref().map(Hierarchy::selected) {
+        e.owner = previous_owner;
+        state.hover.set(local(selected, state.origin));
     }
     if e.session.is_none() {
         return;
     }
-    let Some(&(r, hwnd, pid)) = e.candidates.iter().find(|c| hit(array(c.0), [x, y])) else {
+    let Some((r, hwnd, pid)) = candidate else {
         return;
     };
     let Some(fallback) = fallback else {
@@ -258,5 +277,67 @@ mod tests {
         for (i, p) in crop.pixels.chunks_exact(4).enumerate() {
             assert_eq!(p, &[4 + (i % 16) as u8, 4 + (i / 16) as u8, 17, 255]);
         }
+    }
+    #[test]
+    fn overlapping_foreground_window_replaces_retained_background_control() {
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(
+            exercise_foreground_switch,
+        );
+    }
+    fn exercise_foreground_switch() {
+        let root = RECT {
+            left: -100,
+            top: -20,
+            right: 200,
+            bottom: 180,
+        };
+        let background = RECT {
+            left: -90,
+            top: -10,
+            right: 190,
+            bottom: 170,
+        };
+        let foreground = RECT {
+            left: 10,
+            top: 40,
+            right: 90,
+            bottom: 100,
+        };
+        let panel = [-70, 10, 150, 130];
+        let result = select_with(root, vec![foreground, background], false, |h| unsafe {
+            let bg_point = LPARAM(45 | (45 << 16));
+            SendMessageW(h, WM_MOUSEMOVE, None, Some(bg_point));
+            let state = &*(GetWindowLongPtrW(h, GWLP_USERDATA) as *const Selection);
+            {
+                let mut e = state.element.borrow_mut();
+                e.candidates = vec![(foreground, 1, 100), (background, 2, 100)];
+                e.owner = Some(2);
+                e.hierarchy = Hierarchy::new(array(background), [-55, 25], &[panel]);
+            }
+            SendMessageW(h, WM_MOUSEMOVE, None, Some(LPARAM(46 | (45 << 16))));
+            assert_eq!(
+                state.hover.get(),
+                local(panel, state.origin),
+                "moving inside the same background control keeps it retained"
+            );
+            // Move into the foreground window sitting inside `panel` bounds.
+            let fg_point = LPARAM(120 | (80 << 16));
+            SendMessageW(h, WM_MOUSEMOVE, None, Some(fg_point));
+            assert_eq!(
+                state.hover.get(),
+                local(array(foreground), state.origin),
+                "entering an overlapping foreground window must drop the obscured control"
+            );
+            assert!(!state.element.borrow().recognizes(
+                POINT { x: 120, y: 80 },
+                state.origin,
+                local(array(foreground), state.origin),
+            ));
+            SendMessageW(h, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(fg_point));
+            SendMessageW(h, WM_LBUTTONUP, None, Some(fg_point));
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(result, foreground);
     }
 }

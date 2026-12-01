@@ -55,6 +55,10 @@ impl Hierarchy {
         self.chain[self.cursor]
     }
 
+    pub fn root(&self) -> Rect {
+        *self.chain.last().expect("hierarchy always ends at root")
+    }
+
     /// Keep a recognized control (not an initial window fallback) while the
     /// pointer is inside it. Discard old siblings before allowing wheel input.
     pub fn retain_at(&mut self, point: [i32; 2]) -> bool {
@@ -96,6 +100,7 @@ mod tests {
     #[test]
     fn sticky_control_rejects_jitter_parent_and_crossing_but_accepts_nested_until_exit() {
         let mut current = Hierarchy::new(ROOT, POINT, &[PANEL]).unwrap();
+        assert_eq!(current.root(), ROOT);
         assert!(current.retain_at(POINT));
         for reply in [&[][..], &[ROOT], &[PANEL], &[[-95, -25, -10, 5]]] {
             assert!(!Hierarchy::new(ROOT, POINT, reply).unwrap().refines(PANEL));

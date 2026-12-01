@@ -289,12 +289,12 @@ pub(in crate::desktop) unsafe fn tail(
         target.DrawLine(edge, to, brush, 2. * v.scale, None);
         // A saved path may already contain the release point. Retain the
         // incoming tangent rather than passing a zero-length segment to leader.
-        if to.x != edge.x || to.y != edge.y {
+        if (to.x - edge.x).hypot(to.y - edge.y) > f32::EPSILON {
             previous = edge;
         }
         edge = to;
     }
-    if edge.x == b.x && edge.y == b.y {
+    if (edge.x - b.x).hypot(edge.y - b.y) <= f32::EPSILON {
         edge = previous;
     }
     leader(target, brush, edge, b, 2. * v.scale, v.scale);

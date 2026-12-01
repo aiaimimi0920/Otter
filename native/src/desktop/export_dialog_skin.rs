@@ -108,7 +108,12 @@ pub(in crate::desktop) unsafe fn message(
 ) -> Option<isize> {
     if msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED {
         refresh(h);
-        let _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        let _ = RedrawWindow(
+            Some(h),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN,
+        );
     }
     if msg == WM_NCDESTROY {
         let _ = RemovePropW(h, LIGHT);

@@ -320,3 +320,69 @@ fn private_pin_hover_measures_only_presented_mask_in_export_coordinates() {
         assert!((ext192[0] - ext96[0] * 2.0).abs() < 1e-6);
     });
 }
+#[test]
+fn secondary_property_button_forwards_alt_r_while_edit_keeps_input() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(false);
+        let hwnd = f.owner.0;
+        let mut c = desktop::canvas::Canvas::new(Some(desktop::image::Image {
+            width: 120,
+            height: 90,
+            pixels: [31, 77, 95, 255].repeat(120 * 90).into(),
+        }))
+        .unwrap();
+        c.pinned = true;
+        c.software_renderer = true;
+        c.select_tool(crate::editor::Tool::Text);
+        *f.state.canvas.borrow_mut() = c;
+        let _ = ShowWindow(f.panel.0, SW_SHOWNOACTIVATE);
+        desktop::edit_properties::refresh(&f.state);
+        let prop = neuro_mini_ui::property_window(f.panel.0).unwrap();
+        let _ = ShowWindow(prop, SW_SHOWNOACTIVATE);
+        let button = FindWindowExW(Some(prop), None, windows::core::w!("BUTTON"), None).unwrap();
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(button));
+        assert_eq!(
+            windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(),
+            button
+        );
+        let alt_r = |target| {
+            PostMessageW(
+                Some(target),
+                WM_SYSKEYDOWN,
+                WPARAM(b'R' as usize),
+                LPARAM(1 << 29),
+            )
+            .unwrap();
+            let mut m = MSG::default();
+            assert!(PeekMessageW(
+                &mut m,
+                Some(target),
+                WM_SYSKEYDOWN,
+                WM_SYSKEYDOWN,
+                PM_REMOVE
+            )
+            .as_bool());
+            m
+        };
+        let on = alt_r(button);
+        assert!(desktop::tool_panel::translate(&f.state, &on));
+        assert!(f.state.canvas.borrow().ruler.enabled);
+        let off = alt_r(button);
+        assert!(desktop::tool_panel::translate(&f.state, &off));
+        assert!(!f.state.canvas.borrow().ruler.enabled);
+        let edit = FindWindowExW(Some(prop), None, windows::core::w!("EDIT"), None).unwrap();
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit));
+        assert_eq!(
+            windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(),
+            edit
+        );
+        let ignored = alt_r(edit);
+        let _ = desktop::tool_panel::translate(&f.state, &ignored);
+        assert!(
+            !f.state.canvas.borrow().ruler.enabled,
+            "focused EDIT must not toggle the pixel ruler on Alt+R"
+        );
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+    });
+}
