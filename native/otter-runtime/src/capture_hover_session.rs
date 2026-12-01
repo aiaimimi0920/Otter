@@ -85,7 +85,10 @@ impl Session {
                     if obsolete() || Instant::now() >= work.deadline {
                         continue;
                     }
-                    let answer = child.sample(work.req, work.deadline, &obsolete);
+                    // Drain an already-started reply even when the pointer has
+                    // moved. Killing and cold-starting COM on every move can
+                    // starve refinement; generation and deadline still fence UI.
+                    let answer = child.sample(work.req, work.deadline, &stopped);
                     // A timed-out reply cannot be consumed as the next response.
                     // Retire the child off the UI thread and leave the fallback active.
                     if let Ok(rects) = answer {

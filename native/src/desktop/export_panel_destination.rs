@@ -86,7 +86,7 @@ fn validate_target(
 }
 
 pub(super) unsafe fn confirm(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
-    if matches!(panel.preview.result, Some(Err(_))) {
+    if !panel.beautify.valid_numbers(hwnd) || matches!(panel.preview.result, Some(Err(_))) {
         update(hwnd, panel)?;
         return Ok(true);
     }

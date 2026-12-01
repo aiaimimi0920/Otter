@@ -140,7 +140,7 @@ impl Snapshot {
             image,
             editor,
             opacity,
-            false,
+            &Default::default(),
             &std::sync::atomic::AtomicBool::new(false),
         )
     }
@@ -149,14 +149,14 @@ impl Snapshot {
         image: &Image,
         editor: &Editor,
         opacity: f32,
-        watermark_enabled: bool,
+        mark: &watermark::Settings,
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<(crate::pixels::Pixels, crate::desktop::drag_preview::Preview)> {
         let _apartment = Apartment::new()?;
         let wic: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
         let bitmap = self.compose(image, editor, &wic, opacity, crate::pixels::reserve)?;
-        watermark::paint_default(&bitmap.bitmap, watermark_enabled, stop)?;
+        watermark::paint_default(&bitmap.bitmap, mark, stop)?;
         let preview = crate::desktop::drag_preview::prepare(&wic, &bitmap.bitmap)?;
         let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap)?;
         drop(bitmap);
@@ -183,23 +183,16 @@ impl Snapshot {
         image: &Image,
         editor: &Editor,
         opacity: f32,
-        watermark_enabled: bool,
+        mark: &watermark::Settings,
     ) -> std::result::Result<std::path::PathBuf, String> {
-        save_allocated(
-            image,
-            editor,
-            opacity,
-            Some(&self),
-            watermark_enabled,
-            || {
-                crate::file_naming::allocate::create_unique_file(
-                    directory,
-                    stem,
-                    Some("png"),
-                    &std::sync::atomic::AtomicBool::new(false),
-                )
-            },
-        )
+        save_allocated(image, editor, opacity, Some(&self), mark, || {
+            crate::file_naming::allocate::create_unique_file(
+                directory,
+                stem,
+                Some("png"),
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+        })
     }
 }
 

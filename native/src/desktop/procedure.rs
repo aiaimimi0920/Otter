@@ -92,7 +92,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if super::pixel_ruler_hud::gesture(hwnd, state, msg, wp, lp) {
         return LRESULT(0);
     }
-    if super::text_input::callout::dispatch(hwnd, state, msg, lp) {
+    if super::text_input::callout::dispatch(hwnd, state, msg, wp, lp) {
         return LRESULT(0);
     }
     if matches!(msg, WM_DESTROY | WM_NCDESTROY) {

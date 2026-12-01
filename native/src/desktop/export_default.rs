@@ -97,9 +97,7 @@ impl Prepared {
             &self.image,
             &self.editor,
             self.opacity,
-            super::ExportPreference::load(Some(&self.root))?
-                .mark
-                .enabled,
+            &super::ExportPreference::load(Some(&self.root))?.mark,
         )
     }
 }

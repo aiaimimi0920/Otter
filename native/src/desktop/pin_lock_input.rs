@@ -113,6 +113,10 @@ pub(in crate::desktop) unsafe fn dispatch(
     if !state.pin_locked.get() {
         return None;
     }
+    if msg == WM_LBUTTONDOWN && GetActiveWindow() == hwnd && state.inline_text.borrow().is_none() {
+        // A locked pin consumes the click before the usual canvas focus path.
+        let _ = SetFocus(Some(hwnd));
+    }
     use otter_core::pin_lock_policy::Intent;
     let intent = match msg {
         WM_NCHITTEST if !state.click.active() => return Some(LRESULT(HTCLIENT as isize)),
@@ -159,6 +163,7 @@ mod tests {
             let a = pin(true);
             let b = pin(true);
             let owner = a.window.0;
+            assert!(windows::Win32::UI::Input::Ime::ImmGetContext(owner).is_invalid());
             let panel = a.panel.0;
             let button = GetDlgItem(Some(panel), 0x6101).unwrap();
             let key = |hwnd, repeat: bool| MSG {
@@ -234,7 +239,9 @@ mod tests {
             assert!(a.state.pin_locked.get());
             press(b.window.0, false);
             assert!(a.state.pin_locked.get() && b.state.pin_locked.get());
-            press(owner, false);
+            let _ = SetFocus(Some(owner));
+            assert_eq!(GetFocus(), owner);
+            assert!(route(&a.state, owner, false));
             press(owner, true);
             assert!(!a.state.pin_locked.get() && b.state.pin_locked.get());
             crate::desktop::context_menu::execute(b.window.0, &b.state, COMMAND).unwrap();

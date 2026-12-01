@@ -66,7 +66,12 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
 #[test]
 fn docked_arrows_move_the_committed_bounds_without_a_loupe_or_system_pointer() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        let result = select_intent(screen(), vec![], None, false, true, |hwnd| {
+        let dock = bar::docked(); // Same per-thread default read by Ctrl+1.
+        assert!(
+            dock,
+            "ordinary capture must keep the selection after release"
+        );
+        let result = select_intent(screen(), vec![], None, false, dock, |hwnd| {
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
             SendMessageW(hwnd, WM_LBUTTONUP, None, at(130, 75));
             let s = state(hwnd);

@@ -1,7 +1,7 @@
 //! Docked selector actions share paint/hit rectangles and do not create
 //! focus-stealing child windows. Session preference belongs to the UI thread.
 use super::*;
-thread_local! { static DOCK: Cell<bool> = const {Cell::new(false)}; }
+thread_local! { static DOCK: Cell<bool> = const {Cell::new(true)}; }
 pub(in crate::desktop) fn docked() -> bool {
     DOCK.get()
 }
@@ -86,9 +86,13 @@ pub(super) unsafe fn draw(hwnd: HWND, state: &Selection, dc: HDC) -> Result<()> 
             right: r.left + 320,
             bottom: r.top + 22,
         };
-        let mut text: Vec<u16> = crate::ui_text::text("capture-release-hint")
-            .encode_utf16()
-            .collect();
+        let mut text: Vec<u16> = crate::ui_text::text(if state.dock {
+            "capture-adjust-hint"
+        } else {
+            "capture-release-hint"
+        })
+        .encode_utf16()
+        .collect();
         SetBkMode(dc, OPAQUE);
         SetBkColor(dc, COLORREF(0x211b16));
         SetTextColor(dc, COLORREF(0xffffff));

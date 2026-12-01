@@ -396,6 +396,16 @@ impl Canvas {
                             super::live_pin_document::draw(target, &resources.brush, size, dpi);
                         }
                         if !pass.lower() {
+                            if let Some((drag, geometry)) =
+                                self.callout_drag.as_ref().zip(self.tool_profiles.text_box)
+                            {
+                                drag.paint(
+                                    target,
+                                    &resources.brush,
+                                    self.viewport,
+                                    geometry.width(),
+                                );
+                            }
                             self.ruler.paint(target, &resources.brush);
                         }
                         Ok(())

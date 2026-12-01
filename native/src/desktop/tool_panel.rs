@@ -71,6 +71,12 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
     if keyboard::translate_property(state, message) {
         return true;
     }
+    if state.lifetime.owns(message.hwnd)
+        && message.message == WM_KEYDOWN
+        && message.wParam.0 == b'L' as usize
+    {
+        return keyboard::translate(state, message);
+    }
     let Some(owner) = keyboard::owner(state) else {
         return false;
     };

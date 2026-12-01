@@ -89,26 +89,34 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                     std::mem::forget(guard);
                     return;
                 }
-                for id in [beautify::TOGGLE, beautify::BACKGROUND, beautify::ASPECT] {
-                    let button = GetDlgItem(Some(dialog), id).unwrap();
-                    assert!(IsWindowVisible(button).as_bool());
-                    SendMessageW(button, BM_CLICK, None, None);
-                }
+                let pick = |id, n| {
+                    SendDlgItemMessageW(dialog, id, CB_SETCURSEL, WPARAM(n), LPARAM(0));
+                    SendMessageW(
+                        dialog,
+                        WM_COMMAND,
+                        Some(WPARAM(id as usize | ((CBN_SELCHANGE as usize) << 16))),
+                        None,
+                    );
+                };
+                pick(beautify::BACKGROUND, 1);
+                SendDlgItemMessageW(dialog, beautify::ASPECT, BM_CLICK, WPARAM(0), LPARAM(0));
+                label(dialog, beautify::PADDING, "999").unwrap();
+                assert!(
+                    !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
+                        GetDlgItem(Some(dialog), IDOK.0).unwrap()
+                    )
+                    .as_bool()
+                );
+                label(dialog, beautify::PADDING, "32").unwrap();
+                label(dialog, beautify::RADIUS, "9").unwrap();
+                SendDlgItemMessageW(dialog, 313, WM_KEYDOWN, WPARAM(0x27), LPARAM(0));
                 assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
-                let header = GetDlgItem(Some(dialog), beautify::HEADER).unwrap();
-                SendMessageW(header, BM_CLICK, None, None);
+                pick(beautify::HEADER, 1);
                 assert_eq!(
                     read_field(dialog, beautify::HEADER),
                     crate::ui_text::text("beautify-header-mac")
                 );
-                for _ in 0..8 {
-                    SendMessageW(
-                        GetDlgItem(Some(dialog), beautify::BACKGROUND).unwrap(),
-                        BM_CLICK,
-                        None,
-                        None,
-                    );
-                }
+                pick(beautify::BACKGROUND, 9);
                 assert!(
                     IsWindowVisible(GetDlgItem(Some(dialog), beautify::FIRST_COLOR).unwrap())
                         .as_bool()

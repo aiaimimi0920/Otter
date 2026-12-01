@@ -14,6 +14,14 @@ pub(super) fn color(rgb: u32) -> COLORREF {
 pub(super) unsafe fn button(hwnd: HWND) -> Result<()> {
     neuro_mini_ui::prepare_button(hwnd)
 }
+pub(super) unsafe fn caption(hwnd: HWND) {
+    use windows::Win32::Graphics::Dwm::*;
+    let p = neuro_mini_ui::Palette::default();
+    for (attribute, rgb) in [(DWMWA_CAPTION_COLOR, p.surface), (DWMWA_TEXT_COLOR, p.text)] {
+        let value = color(rgb);
+        let _ = DwmSetWindowAttribute(hwnd, attribute, (&value as *const COLORREF).cast(), 4);
+    }
+}
 pub(super) unsafe fn edit(hwnd: HWND) -> Result<()> {
     SetWindowSubclass(hwnd, Some(edit_proc), 0x4f74, 0).ok()
 }

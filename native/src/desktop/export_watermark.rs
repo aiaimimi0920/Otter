@@ -69,23 +69,13 @@ impl Settings {
 }
 pub(in crate::desktop) fn paint_default(
     bitmap: &IWICBitmap,
-    enabled: bool,
+    settings: &Settings,
     stop: &AtomicBool,
 ) -> Result<()> {
-    if !enabled {
+    if !settings.enabled {
         return Ok(());
     }
-    unsafe {
-        paint(
-            bitmap,
-            &Settings {
-                enabled: true,
-                ..Default::default()
-            },
-            None,
-            stop,
-        )
-    }
+    unsafe { paint(bitmap, settings, None, stop) }
 }
 /// Only for user-facing disk outputs that already own a flat PNG. Never mutate the shared bytes.
 pub(in crate::desktop) fn disk_png(

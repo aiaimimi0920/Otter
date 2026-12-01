@@ -194,6 +194,12 @@ impl DocumentWindow {
                 Some((&*state as *const State).cast()),
             )
         })?);
+        if pinned {
+            // Image surface shortcuts are not text input. Do not change the
+            // thread's IME or the contexts of inline/property EDIT controls.
+            use windows::Win32::UI::Input::Ime::{ImmAssociateContext, HIMC};
+            let _ = ImmAssociateContext(window.0, HIMC::default());
+        }
         if pinned && state.canvas.borrow().image.is_some() {
             // Fit using actual client dimensions on both axes; one-pixel rounding for extreme aspect ratios must not crop the other axis.
             super::pin_window::fit(window.0, &state);

@@ -222,5 +222,5 @@ clipboard-invalid-text = 历史文字超出内容预算或格式无效。
 pin-ruler-toggle = 像素标尺 · 拖动测量（Alt+R）
 pin-ruler-tolerance = 切换标尺容差（当前：{ $value }）
 pin-ruler-reading = { $width } × { $height } px · ← { $left } ↑ { $top } → { $right } ↓ { $bottom }
-edit-text-callout = 引线气泡 · 从目标拖向文字位置
+edit-text-callout = 引线气泡 · 单击放置文本框，再按住拖向目标
 pin-ruler-drag-size = { $width } × { $height } px

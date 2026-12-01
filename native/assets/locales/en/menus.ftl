@@ -222,5 +222,5 @@ clipboard-invalid-text = History text exceeds the content limit or has an invali
 pin-ruler-toggle = Pixel ruler · drag to measure (Alt+R)
 pin-ruler-tolerance = Cycle ruler tolerance (current: { $value })
 pin-ruler-reading = { $width } × { $height } px · ← { $left } ↑ { $top } → { $right } ↓ { $bottom }
-edit-text-callout = Leader bubble · drag from target to text
+edit-text-callout = Leader bubble · click to place text, then drag to the target
 pin-ruler-drag-size = { $width } × { $height } px

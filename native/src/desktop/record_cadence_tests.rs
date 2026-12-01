@@ -10,10 +10,14 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
     let dir = Dir::new();
     let stop = AtomicBool::new(false);
     let origin = Instant::now();
+    let mut source_time = std::time::Duration::ZERO;
+    let mut submit_time = std::time::Duration::ZERO;
     let mut s = Session::start(&dir.0, [W as u16, H as u16], 30, 2000, 16 << 20, 0, &stop).unwrap();
     for id in 0..30_u64 {
+        let tick = Instant::now();
         s = s
             .tick((id * 1000).div_ceil(30), || {
+                let source = Instant::now();
                 let mut frame = [32, 32, 32, 255].repeat(W * H);
                 // Constant backgrounds make source IDs independently readable after H.264.
                 for bit in 0..5 {
@@ -23,9 +27,12 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
                         }
                     }
                 }
-                Ok(frame.into())
+                let frame = frame.into();
+                source_time += source.elapsed();
+                Ok(frame)
             })
             .unwrap();
+        submit_time += tick.elapsed();
     }
     assert_eq!(s.admitted_frames(), 30);
     let recording = s.finish(1000).unwrap();
@@ -59,6 +66,7 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
     .unwrap();
     let encoded = encoding.elapsed();
     drop(file);
+    let decoding = Instant::now();
     unsafe {
         MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
         let reader = MFCreateSourceReaderFromURL(&HSTRING::from(out.as_os_str()), None).unwrap();
@@ -113,7 +121,7 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
         drop(reader);
         MFShutdown().unwrap();
         fs::remove_file(out).unwrap();
-        eprintln!("640x360 synthetic admitted=30 stage={staging:?} MP4 encode={encoded:?} decoded={ids:?} pts_hns={pts:?} end_hns={end}");
+        eprintln!("640x360 synthetic admitted=30 source={source_time:?} submit_excluding_source={:?} stage={staging:?} MP4 encode={encoded:?} decode={:?} decoded={ids:?} pts_hns={pts:?} end_hns={end}", submit_time - source_time, decoding.elapsed());
         assert_eq!(ids, (0..30).collect::<Vec<u8>>());
         assert_eq!(pts.len(), 30);
         assert!(pts

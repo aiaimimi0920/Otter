@@ -3,6 +3,8 @@ use super::{label, worker::Preview};
 use crate::desktop::export::source_resolution::beautify::{Header, Settings};
 use crate::ui_text::{format, text};
 use otter_core::beautify_layout::Ratio;
+#[path = "beautify_panel_fields.rs"]
+mod fields;
 use windows::{
     core::Result,
     Win32::{
@@ -142,36 +144,18 @@ impl Controls {
     }
 
     pub(super) unsafe fn render(&self, hwnd: HWND) -> Result<()> {
-        label(hwnd, TOGGLE, text("export-original-preset"))?;
         for id in BACKGROUND..=LAST_COLOR {
             let child = GetDlgItem(Some(hwnd), id)?;
             let visible = id < FIRST_COLOR || BACKGROUNDS[self.background] == "custom";
             let _ = ShowWindow(child, if visible { SW_SHOW } else { SW_HIDE });
         }
         {
-            let preset = text(match self.background {
-                0 => "beautify-sunset",
-                1 => "beautify-ocean",
-                2 => "beautify-violet",
-                3 => "beautify-mint",
-                4 => "beautify-slate",
-                5 => "beautify-white",
-                6 => "beautify-graphite",
-                7 => "beautify-transparent",
-                _ => "beautify-custom",
-            });
-            label(hwnd, BACKGROUND, preset)?;
+            fields::select(
+                hwnd,
+                BACKGROUND,
+                if self.enabled { self.background + 1 } else { 0 },
+            );
             label(hwnd, ASPECT, RATIOS[self.ratio].1)?;
-            for (id, key, value) in [
-                (PADDING, "beautify-padding", self.padding),
-                (RADIUS, "beautify-radius", self.radius),
-            ] {
-                label(
-                    hwnd,
-                    id,
-                    &format(key, &[("value", value.to_string().into())]),
-                )?;
-            }
             label(
                 hwnd,
                 SHADOW,
@@ -180,15 +164,15 @@ impl Controls {
                     &[("value", self.strength.to_string().into())],
                 ),
             )?;
-            label(
+            fields::select(
                 hwnd,
                 HEADER,
-                text(match self.header {
-                    Header::None => "beautify-header-none",
-                    Header::Mac => "beautify-header-mac",
-                    Header::Windows => "beautify-header-windows",
-                }),
-            )?;
+                match self.header {
+                    Header::None => 0,
+                    Header::Mac => 1,
+                    Header::Windows => 2,
+                },
+            );
             for (id, key, [r, g, b]) in [
                 (FIRST_COLOR, "beautify-first-color", self.colors[0]),
                 (LAST_COLOR, "beautify-last-color", self.colors[1]),

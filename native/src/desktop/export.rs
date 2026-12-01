@@ -55,7 +55,7 @@ pub(super) fn save_new_with_opacity(
     editor: &Editor,
     opacity: f32,
 ) -> std::result::Result<(), String> {
-    save_allocated(image, editor, opacity, None, false, || {
+    save_allocated(image, editor, opacity, None, &Default::default(), || {
         crate::file_naming::allocate::create_exact(path).map(|file| (file, path.to_path_buf()))
     })
     .map(|_| ())
@@ -66,7 +66,7 @@ fn save_allocated(
     editor: &Editor,
     opacity: f32,
     decoration: Option<&style::Snapshot>,
-    watermark_enabled: bool,
+    mark: &watermark::Settings,
     allocate: impl FnOnce() -> std::io::Result<(std::fs::File, std::path::PathBuf)>,
 ) -> std::result::Result<std::path::PathBuf, String> {
     let _apartment = Apartment::new().map_err(|error| error.to_string())?;
@@ -80,7 +80,7 @@ fn save_allocated(
         .map_err(|error| error.to_string())?;
     watermark::paint_default(
         &bitmap.bitmap,
-        watermark_enabled,
+        mark,
         &std::sync::atomic::AtomicBool::new(false),
     )
     .map_err(|e| e.to_string())?;

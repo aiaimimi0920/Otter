@@ -83,7 +83,9 @@ pub(in crate::desktop) unsafe fn gesture(
             || s.resolved_display.borrow().is_some()
             || !display_snapshot::settled(&c)
         {
-            return false;
+            // No trusted measurement for this presentation. Never turn the
+            // same press into a pan while the user is in measurement mode.
+            return true;
         }
         let mut rect = RECT::default();
         if GetClientRect(hwnd, &mut rect).is_err() {

@@ -60,6 +60,15 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
             1
         );
         label(h, 11, "unsaved").unwrap();
+        if pass == 2 {
+            label(h, 11, "SYNTHETIC DEFAULT").unwrap();
+            SendDlgItemMessageW(h, 10, BM_CLICK, WPARAM(0), LPARAM(0));
+            SendDlgItemMessageW(h, 20, BM_CLICK, WPARAM(0), LPARAM(0));
+            assert_eq!(
+                read_field(h, 19),
+                crate::ui_text::text("watermark-default-saved")
+            );
+        }
     }
     SendMessageW(
         h,
@@ -168,7 +177,13 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
                 .unwrap()
                 .mark
                 .pattern,
-            "Otter"
+            "SYNTHETIC DEFAULT"
+        );
+        assert!(
+            preference::Preference::load(Some(&root))
+                .unwrap()
+                .mark
+                .enabled
         );
         DestroyWindow(owner).unwrap();
         std::fs::remove_dir_all(root).unwrap();

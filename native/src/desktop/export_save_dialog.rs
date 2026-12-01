@@ -57,11 +57,13 @@ pub(super) struct Choice {
 }
 
 struct Panel<'a> {
+    preference: &'a preference::Preference,
     mark: Mark,
     resolve: &'a dyn Fn() -> Option<String>,
     beautify: beautify::Controls,
     preview: worker::Preview,
     slider: Option<layout::QualitySlider>,
+    shadow: Option<layout::QualitySlider>,
     quality: u8,
     default_dir: PathBuf,
     stem: String,
@@ -92,12 +94,16 @@ pub(super) unsafe fn choose(
     let dimensions = crate::desktop::export::dimensions(&source.image, Some(&source.editor))?;
     let template =
         template::template(dimensions.0.max(dimensions.1) > crate::image_smart_split::THRESHOLD);
+    let app = std::cell::OnceCell::new();
+    let resolve = || app.get_or_init(resolve).clone();
     let mut panel = Panel {
+        preference,
         mark: preference.mark.clone(),
-        resolve,
+        resolve: &resolve,
         beautify: Default::default(),
         preview: worker::Preview::new(source),
         slider: None,
+        shadow: None,
         quality: 85,
         default_dir: initial_dir,
         stem,
@@ -113,7 +119,7 @@ pub(super) unsafe fn choose(
         fatal: None,
     };
     panel.beautify.request(&mut panel.preview)?;
-    panel.preview.mark(&panel.mark, resolve);
+    panel.preview.mark(&panel.mark, &resolve);
     let result = DialogBoxIndirectParamW(
         None,
         template.as_ptr().cast(),
@@ -172,7 +178,10 @@ unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<()> {
         p.settled_size_text = Some(crate::ui_text::text("export-preview-ready").into());
         p.pending_since = None;
     }
-    let msg = if let Some(err) = p.custom_status.as_ref() {
+    let numbers_valid = p.beautify.valid_numbers(hwnd);
+    let msg = if !numbers_valid {
+        crate::ui_text::text("beautify-numbers-invalid").into()
+    } else if let Some(err) = p.custom_status.as_ref() {
         err.clone()
     } else {
         match &p.preview.result {
@@ -197,7 +206,7 @@ unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<()> {
         }
     };
     // Keep Export enabled across quick format/quality switches so IDOK never flashes disabled/enabled.
-    let ok = !matches!(p.preview.result, Some(Err(_)));
+    let ok = numbers_valid && !matches!(p.preview.result, Some(Err(_)));
     if p.shown_ok_enabled != Some(ok) {
         p.shown_ok_enabled = Some(ok);
         if let Ok(btn) = GetDlgItem(Some(hwnd), IDOK.0) {
@@ -267,10 +276,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     let result = (|| -> Result<bool> {
         match msg {
             WM_INITDIALOG => {
+                dialog_controls::caption(hwnd);
                 split::initialize(hwnd)?;
+                panel.beautify.initialize(hwnd)?;
                 panel.beautify.render(hwnd)?;
                 SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
-                for btn_id in (301..=309).chain([
+                for btn_id in [303, 308, 309].into_iter().chain([
                     330,
                     101,
                     102,
@@ -298,6 +309,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 };
                 MapDialogRect(hwnd, &mut rect)?;
                 panel.slider = Some(layout::QualitySlider::create(hwnd, rect, panel.quality)?);
+                let mut shadow = RECT {
+                    left: 12,
+                    top: 209,
+                    right: 84,
+                    bottom: 222,
+                };
+                MapDialogRect(hwnd, &mut shadow)?;
+                panel.shadow = Some(layout::QualitySlider::range(hwnd, shadow, 35, 313, 0)?);
                 let dir_str = panel.default_dir.to_string_lossy().into_owned();
                 label(hwnd, layout::DIR_EDIT_ID, &dir_str)?;
                 let initial_file =
@@ -308,7 +327,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_COMMAND if id == 330 => {
-                if let Some(mark) = watermark::choose(hwnd, &panel.mark)? {
+                if let Some(mark) = watermark::choose(
+                    hwnd,
+                    &panel.mark,
+                    panel.preference,
+                    panel.preview.fork(),
+                    panel.resolve,
+                )? {
                     panel.preview.mark(&mark, panel.resolve);
                     panel.mark = mark;
                     panel.custom_status = None;
@@ -321,7 +346,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     );
                 }
             }
-            WM_COMMAND if panel.beautify.command(id) || panel.beautify.choose_color(hwnd, id) => {
+            WM_COMMAND
+                if panel.beautify.event(
+                    hwnd,
+                    id,
+                    notify,
+                    panel.shadow.as_ref().map(|s| s.value()),
+                ) =>
+            {
                 panel.beautify.request(&mut panel.preview)?;
                 panel.beautify.render(hwnd)?;
                 panel.custom_status = None;
@@ -333,6 +365,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 panel.settled_size_text = None;
                 panel.pending_since = Some(std::time::Instant::now());
             }
+            WM_COMMAND
+                if matches!(id, beautify::PADDING | beautify::RADIUS)
+                    && notify == EN_CHANGE as u16 => {}
             WM_COMMAND if (101..=104).contains(&id) => {
                 panel.custom_status = None;
                 let next = match id {

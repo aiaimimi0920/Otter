@@ -73,12 +73,25 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 );
             }
             assert!(f.state.canvas.borrow().ruler.enabled);
+            let bounds = || {
+                let mut r = RECT::default();
+                GetWindowRect(hwnd, &mut r).unwrap();
+                r
+            };
+            let original = bounds();
+            let mut start = POINT { x: 24, y: 24 };
+            assert!(ClientToScreen(hwnd, &mut start).as_bool());
+            assert_eq!(
+                SendMessageW(hwnd, WM_NCHITTEST, None, Some(packed(start))).0,
+                HTCLIENT as isize
+            );
             let pt = |n| Some(packed(POINT { x: n, y: n }));
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, pt(24));
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), pt(66));
             SendMessageW(hwnd, WM_LBUTTONUP, None, pt(84));
             paint();
             assert_ne!(sample(), before, "submitted line on own software surface");
+            assert_eq!(bounds(), original);
             assert_eq!(
                 f.state.canvas.borrow().ruler.segment_size(),
                 Some([(60. / zoom) as u32; 2])

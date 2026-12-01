@@ -93,10 +93,58 @@ impl Scanner {
             // The input overlay owns the point hit. A global ElementFromPoint
             // spends the provider deadline on the overlay (or another process)
             // before the actual source walk. Start only at the admitted root.
-            let rects = self.under_overlay(root, &self.walker, req)?;
+            let rects = if let Some((leaf, ancestors)) = self.native_hit(&target, &root, req)? {
+                let mut path = self.under_overlay(leaf, &self.walker, req)?;
+                path.extend(ancestors);
+                path.truncate(MAX_DEPTH);
+                path
+            } else {
+                self.under_overlay(root, &self.walker, req)?
+            };
             check(&target)?;
             Ok(rects)
         }
+    }
+    // Locate the direct native child without walking dozens of unrelated
+    // sibling providers. Verify the complete control-view ancestry before
+    // accepting it: a native HWND alone is not a privacy or ownership proof.
+    unsafe fn native_hit(
+        &self,
+        target: &Target,
+        root: &IUIAutomationElement,
+        req: Request,
+    ) -> Result<Option<(IUIAutomationElement, Vec<Rect>)>> {
+        let parent = target.hwnd();
+        let mut point = POINT {
+            x: req.point[0],
+            y: req.point[1],
+        };
+        windows::Win32::Graphics::Gdi::ScreenToClient(parent, &mut point).ok()?;
+        let child = ChildWindowFromPointEx(parent, point, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+        if child.is_invalid() || child == parent {
+            return Ok(None);
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(child, Some(&mut pid));
+        if pid != req.pid || GetParent(child)? != parent {
+            return Err(deny());
+        }
+        let leaf = self
+            .client
+            .ElementFromHandleBuildCache(child, &self.cache)?;
+        let mut node = leaf.clone();
+        let mut ancestors = Vec::new();
+        for _ in 0..MAX_DEPTH {
+            if !hit(geometry(&node, req.pid)?, req.point) {
+                return Err(deny());
+            }
+            if self.client.CompareElements(&node, root)?.as_bool() {
+                return Ok(Some((leaf, ancestors)));
+            }
+            node = self.walker.GetParentElementBuildCache(&node, &self.cache)?;
+            ancestors.push(geometry(&node, req.pid)?);
+        }
+        Err(deny())
     }
     /// Do not hide the overlay or forward mouse events. Descend only into a
     /// containing branch of the window cached before showing the selector.

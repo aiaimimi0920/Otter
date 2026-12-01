@@ -23,6 +23,8 @@ pub(super) const QUALITY_CHANGED: u16 = 0x5101;
 const SLIDER_SUBCLASS: usize = 0x455851;
 
 struct SliderData {
+    min: u8,
+    command: i32,
     value: Cell<u8>,
 }
 
@@ -33,8 +35,19 @@ pub(super) struct QualitySlider {
 
 impl QualitySlider {
     pub(super) unsafe fn create(parent: HWND, rect: RECT, initial: u8) -> Result<Self> {
+        Self::range(parent, rect, initial, QUALITY_ID, 1)
+    }
+    pub(super) unsafe fn range(
+        parent: HWND,
+        rect: RECT,
+        initial: u8,
+        command: i32,
+        min: u8,
+    ) -> Result<Self> {
         let data = Box::into_raw(Box::new(SliderData {
-            value: Cell::new(initial.clamp(1, 100)),
+            min,
+            command,
+            value: Cell::new(initial.clamp(min, 100)),
         }));
         let hwnd = match CreateWindowExW(
             WINDOW_EX_STYLE::default(),
@@ -46,7 +59,7 @@ impl QualitySlider {
             rect.right - rect.left,
             rect.bottom - rect.top,
             Some(parent),
-            Some(HMENU(QUALITY_ID as usize as *mut _)),
+            Some(HMENU(command as usize as *mut _)),
             None,
             None,
         ) {
@@ -82,11 +95,11 @@ unsafe fn set_from_x(hwnd: HWND, data: &SliderData, x: i32) {
     let pad = 6;
     let span = (rc.right - rc.left - pad * 2).max(1);
     let ratio = ((x - pad) as f32 / span as f32).clamp(0.0, 1.0);
-    let next = (1.0 + ratio * 99.0).round() as u8;
+    let next = (f32::from(data.min) + ratio * f32::from(100 - data.min)).round() as u8;
     if data.value.replace(next) != next {
         let _ = InvalidateRect(Some(hwnd), None, false);
         if let Ok(parent) = GetParent(hwnd) {
-            let wp = (usize::from(QUALITY_CHANGED) << 16) | (QUALITY_ID as usize & 0xffff);
+            let wp = (usize::from(QUALITY_CHANGED) << 16) | data.command as usize;
             let _ = SendMessageW(
                 parent,
                 WM_COMMAND,
@@ -194,16 +207,16 @@ unsafe extern "system" fn slider_proc(
         WM_KEYDOWN if IsWindowEnabled(hwnd).as_bool() => {
             let cur = data.value.get();
             let next = match wp.0 as u16 {
-                0x25 => cur.saturating_sub(1).max(1),
+                0x25 => cur.saturating_sub(1).max(data.min),
                 0x27 => (cur + 1).min(100),
-                0x24 => 1,
+                0x24 => data.min,
                 0x23 => 100,
                 _ => cur,
             };
             if data.value.replace(next) != next {
                 let _ = InvalidateRect(Some(hwnd), None, false);
                 if let Ok(parent) = GetParent(hwnd) {
-                    let cmd = (usize::from(QUALITY_CHANGED) << 16) | (QUALITY_ID as usize & 0xffff);
+                    let cmd = (usize::from(QUALITY_CHANGED) << 16) | data.command as usize;
                     let _ = SendMessageW(
                         parent,
                         WM_COMMAND,

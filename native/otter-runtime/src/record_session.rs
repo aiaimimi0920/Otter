@@ -136,6 +136,16 @@ impl<'a> Session<'a> {
     pub fn admitted_frames(&self) -> u32 {
         self.admitted
     }
+    /// Admission uses integer milliseconds. An early wake in the same slot
+    /// waits only until the next boundary, not another full frame interval.
+    pub fn next_wake_ms(&self) -> u64 {
+        let fps = u64::from(self.fps);
+        if self.paused {
+            return 1000_u64.div_ceil(fps);
+        }
+        let next_slot = self.elapsed * fps / 1000 + 1;
+        (next_slot * 1000).div_ceil(fps) - self.elapsed
+    }
     /// A stop in the final frame's first millisecond still displays it for
     /// one millisecond. Audio uses the same exclusive presentation endpoint.
     pub fn presentation_end(&self) -> u64 {

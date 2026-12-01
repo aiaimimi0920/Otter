@@ -163,9 +163,7 @@ fn prepare(input: Input, cancel: &AtomicBool) -> Output {
             &image,
             &input.editor,
             input.opacity,
-            super::export_job::ExportPreference::load(Some(&input.root))?
-                .mark
-                .enabled,
+            &super::export_job::ExportPreference::load(Some(&input.root))?.mark,
             cancel,
         )
         .map_err(|error| error.to_string())?;

@@ -157,7 +157,12 @@ pub(super) unsafe fn command(hwnd: HWND, s: &State, id: usize) {
     c.ruler.clear();
     let release = c.ruler.drag.take().is_some_and(|d| d.active);
     c.ruler.pointer = None;
+    let measuring = c.ruler.enabled;
     drop(c);
+    if measuring {
+        // The proxy presents only document pixels, never the interactive ruler.
+        super::pin_window::animation::stop(hwnd, s);
+    }
     if release && GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }

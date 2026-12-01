@@ -3,6 +3,23 @@
 use super::*;
 use std::{fs, io::Read, path::PathBuf, process::Command};
 use windows::Win32::System::Com::CoCreateGuid;
+#[test]
+fn early_or_late_record_worker_wake_targets_the_next_slot_not_another_interval() {
+    let dir = Directory::new();
+    let stop = AtomicBool::new(false);
+    for (fps, cases) in [
+        (30, [(0, 34), (33, 1), (34, 33), (85, 15)]),
+        (60, [(0, 17), (16, 1), (17, 17), (85, 15)]),
+    ] {
+        let mut s = Session::start(&dir.0, [1, 1], fps, 1000, 65536, 0, &stop).unwrap();
+        for (now, wait) in cases {
+            s = s
+                .tick(now, || Ok(vec![now as u8, 0, 0, 255].into()))
+                .unwrap();
+            assert_eq!(s.next_wake_ms(), wait, "fps={fps} at {now}");
+        }
+    }
+}
 pub(super) struct Directory(pub PathBuf, Vec<fs::File>);
 impl Directory {
     pub fn new() -> Self {

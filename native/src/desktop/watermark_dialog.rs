@@ -25,7 +25,7 @@ fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dw(&mut v, 0);
-    v.extend([20, 0, 0, 310, 229, 0, 0]);
+    v.extend([22, 0, 0, 536, 229, 0, 0]);
     string(&mut v, text("watermark-title"));
     v.push(9);
     string(&mut v, "Microsoft YaHei UI");
@@ -89,6 +89,17 @@ fn template() -> Vec<u32> {
         }
     }
     item(19, 0x82, 0, 8, 187, 292, 18, "");
+    item(21, 0x82, 0x000D, 308, 6, 220, 199, "");
+    item(
+        20,
+        0x80,
+        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+        8,
+        208,
+        124,
+        16,
+        text("watermark-set-default"),
+    );
     item(
         1,
         0x80,
@@ -116,7 +127,8 @@ fn template() -> Vec<u32> {
 }
 unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
     SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
-    for id in [1, 2] {
+    dialog_controls::caption(h);
+    for id in [1, 2, 20] {
         dialog_controls::button(GetDlgItem(Some(h), id)?)?;
     }
     SendDlgItemMessageW(h, 10, BM_SETCHECK, WPARAM(s.enabled as usize), LPARAM(0));
@@ -183,7 +195,12 @@ unsafe fn read(h: HWND) -> Option<Mark> {
     };
     s.valid().then_some(s)
 }
-struct Session {
+struct Session<'a> {
+    preview: super::worker::Preview,
+    resolve: &'a dyn Fn() -> Option<String>,
+    ready: bool,
+    valid: bool,
+    preference: &'a super::preference::Preference,
     value: Mark,
     error: Option<windows::core::Error>,
 }
@@ -191,9 +208,19 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     if let Some(bg) = dialog_controls::background(msg, wp, lp) {
         return bg;
     }
-    if msg == WM_DRAWITEM && matches!(wp.0, 1 | 2) {
+    if msg == WM_DRAWITEM && matches!(wp.0, 1 | 2 | 20) {
         let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
         dialog_controls::draw_button(item, wp.0 == 1);
+        return 1;
+    }
+    let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
+    if msg == WM_DRAWITEM && wp.0 == 21 && !ptr.is_null() {
+        let s = &*ptr;
+        let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
+        crate::desktop::thumbnail_display::paint(
+            item,
+            s.preview.thumbnail.as_ref().filter(|_| s.valid),
+        );
         return 1;
     }
     if msg == WM_INITDIALOG {
@@ -202,6 +229,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         if let Err(e) = init(h, &session.value) {
             session.error = Some(e);
             let _ = EndDialog(h, 0);
+        } else {
+            session.ready = true;
+            let _ = PostMessageW(Some(h), WM_COMMAND, WPARAM(10), LPARAM(0));
         }
         return 1;
     }
@@ -210,14 +240,61 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         return 0;
     }
     let id = (wp.0 & 0xffff) as i32;
+    if !ptr.is_null()
+        && (*ptr).ready
+        && ((msg == WM_COMMAND && (10..=18).contains(&id)) || (msg == WM_TIMER && wp.0 == 33))
+    {
+        let s = &mut *ptr;
+        if msg == WM_COMMAND {
+            let mark = read(h);
+            s.valid = mark.is_some();
+            if let Some(value) = mark {
+                s.preview.mark(&value, s.resolve);
+                for id in [13, 14, 15, 42, 43, 44] {
+                    if let Ok(child) = GetDlgItem(Some(h), id) {
+                        let _ = ShowWindow(
+                            child,
+                            if value.position == 0 {
+                                SW_SHOW
+                            } else {
+                                SW_HIDE
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if s.preview.poll() {
+            SetTimer(Some(h), 33, 30, None);
+        } else {
+            let _ = KillTimer(Some(h), 33);
+        }
+        if let Ok(view) = GetDlgItem(Some(h), 21) {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(view), None, false);
+        }
+        return 1;
+    }
     if msg == WM_CLOSE || (msg == WM_COMMAND && id == 2) {
         let _ = EndDialog(h, 0);
         return 1;
     }
-    if msg == WM_COMMAND && id == 1 {
+    if msg == WM_COMMAND && matches!(id, 1 | 20) {
         if let Some(value) = read(h) {
             let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
             if !ptr.is_null() {
+                if id == 20 {
+                    let result = (*ptr).preference.save_template(&value);
+                    let _ = label(
+                        h,
+                        19,
+                        result
+                            .as_ref()
+                            .err()
+                            .map(String::as_str)
+                            .unwrap_or(text("watermark-default-saved")),
+                    );
+                    return 1;
+                }
                 (*ptr).value = value;
                 let _ = EndDialog(h, 1);
             }
@@ -228,8 +305,19 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     }
     0
 }
-pub(super) unsafe fn choose(owner: HWND, current: &Mark) -> Result<Option<Mark>> {
+pub(super) unsafe fn choose(
+    owner: HWND,
+    current: &Mark,
+    preference: &super::preference::Preference,
+    preview: super::worker::Preview,
+    resolve: &dyn Fn() -> Option<String>,
+) -> Result<Option<Mark>> {
     let mut session = Session {
+        preview,
+        resolve,
+        ready: false,
+        valid: true,
+        preference,
         value: current.clone(),
         error: None,
     };

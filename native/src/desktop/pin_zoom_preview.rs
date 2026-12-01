@@ -120,6 +120,14 @@ pub(super) unsafe fn begin_with_viewport(
     viewport: Option<crate::viewport::Viewport>,
 ) -> Result<()> {
     if active(state) {
+        if !fresh(state) {
+            // A parked frame can still represent the pre-edit document when a
+            // move starts before the next WM_PAINT. Never move that old DIB.
+            if let Err(error) = refresh_snapshot(hwnd, state, rect) {
+                super::animation::stop(hwnd, state);
+                return Err(error);
+            }
+        }
         return Ok(());
     }
     let (canvas, stamp) = {
@@ -171,6 +179,22 @@ pub(super) unsafe fn begin_with_viewport(
     }
     crate::desktop::application::chrome::composite_frame(&state.chrome, hwnd, true);
     Ok(())
+}
+#[cfg(test)]
+pub(super) fn surface_pixel(state: &State, x: u32, y: u32) -> Vec<u8> {
+    let p = state.pin_animation.preview.borrow();
+    let pixel = p
+        .as_ref()
+        .unwrap()
+        .canvas
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .ruler_strip(crate::desktop::ruler_surface::Strip { x, y, w: 1, h: 1 })
+        .unwrap()
+        .pixels
+        .to_vec();
+    pixel
 }
 impl Preview {
     unsafe fn present(&self, hwnd: HWND, state: &State, rect: PinRect) -> Result<()> {

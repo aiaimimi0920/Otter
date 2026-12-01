@@ -2,6 +2,35 @@
 use super::*;
 
 #[test]
+fn move_starts_with_current_redaction_pixels_before_next_host_paint() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let f = Fixture::new();
+        let mut c = crate::desktop::edit_properties::redaction_output_tests::fixture(true);
+        c.select_tool(Tool::Pan);
+        c.viewport.scale = 96. / GetDpiForWindow(f.window.0) as f32;
+        c.viewport.origin = Default::default();
+        *f.state.canvas.borrow_mut() = c;
+        let start = || super::super::movement::begin(f.window.0, &f.state);
+        start();
+        let samples = || [20, 47].map(|x| preview::surface_pixel(&f.state, x, 20));
+        let a = samples();
+        assert_ne!(a[0], a[1]);
+        assert!(f
+            .state
+            .canvas
+            .borrow_mut()
+            .editor
+            .translate(0, crate::viewport::Point { x: 27., y: 0. })
+            .unwrap());
+        start();
+        let b = samples();
+        assert_eq!(b, [a[1].clone(), a[0].clone()]);
+        animation::stop(f.window.0, &f.state);
+    });
+}
+
+#[test]
 fn cached_move_preserves_backend_and_releases_on_exit_cancel_and_destroy() {
     let _apartment = Apartment::new().unwrap();
     unsafe {

@@ -260,6 +260,21 @@ impl Application {
                 .map(|document| document.window.0)
         });
         if let Some(owner) = owner {
+            if !warning {
+                if let Some(doc) = self
+                    .documents
+                    .iter()
+                    .find(|doc| doc.window.0 == owner && doc.is_alive())
+                {
+                    if super::super::extension_notices::show(
+                        owner, &doc.state, None, "Otter", message,
+                    )
+                    .is_ok()
+                    {
+                        return;
+                    }
+                }
+            }
             MessageBoxW(
                 Some(owner),
                 &HSTRING::from(message),

@@ -35,10 +35,13 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
         };
         let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
         let begin = || {
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(12, 52));
-            assert!(f.state.inline_text.borrow().is_none());
-            SendMessageW(hwnd, WM_MOUSEMOVE, None, p(48, 44));
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(72, 36));
             SendMessageW(hwnd, WM_LBUTTONUP, None, p(72, 36));
+            assert!(f.state.inline_text.borrow().is_none());
+            assert!(f.state.canvas.borrow().callout_drag.is_some());
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(72, 36));
+            SendMessageW(hwnd, WM_MOUSEMOVE, None, p(48, 44));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, p(12, 52));
             let edit = GetFocus();
             assert!(
                 GetWindow(edit, GW_CHILD).is_ok(),
@@ -110,9 +113,11 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
             Some(tip)
         );
         drop(c);
-        for (target, release) in [(42, 42), (270, 250)] {
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(target, 100));
+        for (target, release) in [(42, 92), (210, 235)] {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(release, 100));
             SendMessageW(hwnd, WM_LBUTTONUP, None, p(release, 100));
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(release, 100));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, p(target, 100));
             SetWindowTextW(GetFocus(), windows::core::w!("Note")).unwrap();
             text_input::inline::finish(hwnd, &f.state, true).unwrap();
             let canvas = f.state.canvas.borrow();

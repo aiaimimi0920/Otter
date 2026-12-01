@@ -46,6 +46,20 @@ pub(super) struct Preview {
     pub thumbnail: Option<Image>,
 }
 impl Preview {
+    /// An independent draft for the nested watermark dialog; share only the
+    /// immutable source and its already-flattened thumbnail cache.
+    pub fn fork(&self) -> Self {
+        Self {
+            source: self.source.clone(),
+            cache: self.cache.clone(),
+            desired: self.desired,
+            mark: self.mark.clone(),
+            wrapper: self.wrapper,
+            job: None,
+            result: None,
+            thumbnail: None,
+        }
+    }
     pub fn new(source: Source) -> Self {
         Self {
             source: Arc::new(source),

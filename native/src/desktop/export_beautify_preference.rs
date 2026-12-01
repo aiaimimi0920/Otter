@@ -12,6 +12,8 @@ const FILE: &str = "static-export-policy.json";
 struct Styles {
     #[serde(default)]
     watermark: bool,
+    #[serde(default)]
+    template: Option<Mark>,
 }
 pub(in crate::desktop) struct Preference {
     root: Option<PathBuf>,
@@ -54,24 +56,45 @@ impl Preference {
             Err(e) => return Err(e.to_string()),
         };
         let styles: Styles = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if let Some(mark) = styles.template {
+            if !mark.valid() {
+                return Err(text("watermark-invalid").into());
+            }
+            state.mark = mark;
+        }
         state.mark.enabled = styles.watermark;
         state.before = Some(bytes);
         Ok(state)
     }
 
     pub fn set_global(self, watermark: bool) -> Result<(), String> {
-        let stop = &AtomicBool::new(false);
-        let root = self.root.ok_or("Missing native profile")?;
         if self.mark.enabled == watermark {
             return Ok(());
         }
+        self.store(watermark, self.mark.clone())
+    }
+    pub(super) fn save_template(&self, template: &Mark) -> Result<(), String> {
+        if !template.valid() {
+            return Err(text("watermark-invalid").into());
+        }
+        let current = Self::load(self.root.as_deref())?;
+        current.store(current.mark.enabled, template.clone())
+    }
+    fn store(&self, watermark: bool, mut template: Mark) -> Result<(), String> {
+        let stop = &AtomicBool::new(false);
+        let root = self.root.as_ref().ok_or("Missing native profile")?;
+        template.enabled = false;
         let _pins = crate::profile_directory::pin(&root).map_err(|e| e.to_string())?;
         let path = root.join(FILE);
-        let bytes = serde_json::to_vec(&Styles { watermark }).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec(&Styles {
+            watermark,
+            template: Some(template),
+        })
+        .map_err(|e| e.to_string())?;
         let lease =
             crate::pixels::reserve(bytes.capacity()).ok_or("Style byte budget exhausted")?;
         let bytes = crate::pixels::Pixels::from_reserved(bytes, lease);
-        if let Some(before) = self.before {
+        if let Some(before) = &self.before {
             crate::session_file_replace::Replacement::prepare_bytes(&path, &before, bytes, stop)
                 .map_err(|e| e.to_string())?
                 .commit(stop)

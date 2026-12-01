@@ -69,6 +69,7 @@ pub(super) fn worker(
         .map_err(|e| e.to_string())?;
         let mut audio_paused = false;
         loop {
+            let tick_start = Instant::now();
             let mut ended = false;
             let stamp = if let Some(a) = &mut sound {
                 let (stamp, edges) = {
@@ -167,9 +168,8 @@ pub(super) fn worker(
             flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
             flags.staged.store(s.staged_bytes(), Ordering::Relaxed);
             // Bound idle wakeups. Capture time counts toward the next slot.
-            let interval = Duration::from_micros(1_000_000 / u64::from(fps));
             std::thread::park_timeout(
-                interval.saturating_sub(Duration::from_millis(clock().saturating_sub(now))),
+                Duration::from_millis(s.next_wake_ms()).saturating_sub(tick_start.elapsed()),
             );
         }
     })

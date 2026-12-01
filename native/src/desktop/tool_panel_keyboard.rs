@@ -89,6 +89,21 @@ pub(super) unsafe fn dispatch(
 }
 
 pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
+    if message.message == WM_KEYDOWN
+        && message.wParam.0 == b'L' as usize
+        && state.lifetime.owns(message.hwnd)
+        && GetFocus() == message.hwnd
+    {
+        // Consume an accepted canvas shortcut before TranslateMessage creates WM_CHAR.
+        return super::super::group_lock::pin::dispatch(
+            message.hwnd,
+            state,
+            message.message,
+            message.wParam,
+            message.lParam,
+        )
+        .is_some();
+    }
     let panel = state.tool_panel.get();
     let owner = panel_owner(panel);
     if !current(owner, panel, state)

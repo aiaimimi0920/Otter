@@ -31,6 +31,35 @@ fn owned_list_rows_refine_the_quick_selector_and_crop_current_row() {
             None,
         )
         .unwrap();
+        // Put more native siblings ahead of the list than the bounded
+        // semantic walk can visit. They do not cover the point being tested.
+        for _ in 0..72 {
+            let sibling = CreateWindowExW(
+                Default::default(),
+                w!("BUTTON"),
+                None,
+                WS_CHILD | WS_VISIBLE,
+                1,
+                1,
+                5,
+                5,
+                Some(window.hwnd),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            SetWindowPos(
+                sibling,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )
+            .unwrap();
+        }
         let bounds = |h| {
             let mut r = RECT::default();
             GetWindowRect(h, &mut r).unwrap();

@@ -77,6 +77,8 @@ pub(super) fn select_with_targets(
                 class.lpszClassName,
                 &HSTRING::from(crate::ui_text::text(if recording {
                     "record-select-title"
+                } else if dock {
+                    "capture-adjust-hint"
                 } else {
                     "capture-region-quick-title"
                 })),
