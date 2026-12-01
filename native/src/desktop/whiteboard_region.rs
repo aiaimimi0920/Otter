@@ -4,6 +4,10 @@ use super::*;
 use crate::capture_wgc::live::region_frame::{confirmation_boundary, Stamp};
 #[path = "whiteboard_region_output.rs"]
 mod output;
+// No menu entry: the candidate has only a synthetic loopback transport owner.
+#[allow(dead_code)]
+#[path = "whiteboard_region_receiver.rs"]
+mod receiver;
 #[path = "whiteboard_region_stream.rs"]
 pub(super) mod stream;
 #[cfg(test)]
@@ -13,6 +17,7 @@ struct Rule {
     rect: RECT,
     after: i64,
     document: crate::editor::DocumentStamp,
+    receiver: RefCell<Option<std::net::TcpStream>>,
 }
 pub(super) struct Panel {
     pub(super) stream: RefCell<stream::Stream>,
@@ -76,6 +81,7 @@ impl Panel {
             rect,
             after,
             document: ink.editor.document_stamp(),
+            receiver: Default::default(),
         })));
     }
     fn command(&self, board: &Board, index: usize) {
@@ -155,7 +161,11 @@ impl Panel {
     }
     pub(super) fn invalidate_edit(&self) {
         self.stream.borrow_mut().clear();
-        self.rule.borrow_mut().take();
+        if let Some(rule) = self.rule.borrow_mut().take() {
+            if let Some(socket) = rule.receiver.borrow_mut().take() {
+                let _ = socket.shutdown(std::net::Shutdown::Both);
+            }
+        }
     }
     pub(super) unsafe fn draw(
         &self,
