@@ -21,17 +21,26 @@ pub(super) fn worker(
             w.try_into().map_err(|_| "width")?,
             h.try_into().map_err(|_| "height")?,
         ];
-        let mut frame: Box<dyn FnMut() -> io::Result<Candidate>> = match window {
-            Some(target) => {
-                let mut source = window_capture::Window::open(target).map_err(|e| e.to_string())?;
-                Box::new(move || source.frame(size, cancel).map(Candidate::Window))
-            }
+        type Reader = Box<dyn FnMut(&AtomicBool) -> io::Result<Candidate>>;
+        let open: Box<dyn Fn() -> io::Result<Reader>> = match window {
+            Some(target) => Box::new(move || {
+                let mut source = window_capture::Window::open(target.clone())?;
+                Ok(Box::new(move |stop: &AtomicBool| {
+                    source.frame(size, stop).map(Candidate::Window)
+                }) as Reader)
+            }),
             None => {
                 let region = Target::resolve(rect).map_err(|e| format!("{e:?}"))?;
-                let mut source = window_capture::Region::open(region).map_err(|e| e.to_string())?;
-                Box::new(move || source.frame(cancel).map(Candidate::Region))
+                Box::new(move || {
+                    let mut source = window_capture::Region::open(region.clone())?;
+                    Ok(
+                        Box::new(move |stop: &AtomicBool| source.frame(stop).map(Candidate::Region))
+                            as Reader,
+                    )
+                })
             }
         };
+        let mut source = source_lifetime::Source::default();
         use otter_runtime::record_session::audio;
         let mode = *flags
             .audio
@@ -62,6 +71,8 @@ pub(super) fn worker(
         .map_err(|e| e.to_string())?;
         let mut audio_paused = false;
         loop {
+            let generation = flags.pause.generation();
+            source.retire(generation);
             let tick_start = Instant::now();
             let mut ended = false;
             let stamp = if let Some(a) = &mut sound {
@@ -133,7 +144,15 @@ pub(super) fn worker(
             let previous = s.admitted_frames();
             s = s
                 .tick_if(now, || {
-                    let p = frame()?;
+                    let valid = || {
+                        flags.pause.generation() == generation
+                            && !flags.finish.load(Ordering::Acquire)
+                            && !cancel.load(Ordering::Acquire)
+                    };
+                    let Some(p) = source.poll(generation, valid, &open, |read| read(cancel))?
+                    else {
+                        return Ok(None);
+                    };
                     if sound.is_some()
                         && !flags
                             .edges

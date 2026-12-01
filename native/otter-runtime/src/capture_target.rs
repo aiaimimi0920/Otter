@@ -23,6 +23,7 @@ struct Identity {
     bounds: RECT,
     name: [u16; 32],
 }
+#[derive(Clone)]
 pub struct Target {
     screen: RECT,
     identity: Identity,

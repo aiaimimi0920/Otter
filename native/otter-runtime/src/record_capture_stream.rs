@@ -59,7 +59,7 @@ pub(super) struct PersistentWgc {
     item: GraphicsCaptureItem,
     context: ID3D11DeviceContext,
     winrt: IDirect3DDevice,
-    _device: ID3D11Device,
+    device: ID3D11Device,
     closed: Arc<AtomicBool>,
     wake: mpsc::SyncSender<()>,
     receiver: mpsc::Receiver<()>,
@@ -119,7 +119,7 @@ impl PersistentWgc {
             item,
             context,
             winrt,
-            _device: dev,
+            device: dev,
             closed,
             wake,
             receiver,
@@ -134,6 +134,17 @@ impl PersistentWgc {
 
     pub(super) fn size(&self) -> SizeInt32 {
         self.size
+    }
+
+    /// An empty pool is only a stationary image while the item and device
+    /// remain live. A close/removal during readback must discard the result.
+    pub(super) fn validate_delivery(&self) -> io::Result<()> {
+        unsafe { self.device.GetDeviceRemovedReason() }.map_err(failed)?;
+        let current = self.item.Size().map_err(failed)?;
+        if self.closed.load(Ordering::Acquire) || !super::same_size(self.size, current) {
+            return Err(failed("capture item closed or resized before delivery"));
+        }
+        Ok(())
     }
 
     fn start_pool(&mut self, size: SizeInt32) -> io::Result<()> {
@@ -195,7 +206,12 @@ impl PersistentWgc {
 
     fn drain(pool: &Direct3D11CaptureFramePool) -> io::Result<Option<lifetime::Frame>> {
         let mut latest = None;
-        while let Some(frame) = pending(pool.TryGetNextFrame()).map_err(failed)? {
+        // The pool owns two buffers. Never let a racing producer starve
+        // cancellation or the recording clock by refilling as we drain.
+        for _ in 0..2 {
+            let Some(frame) = pending(pool.TryGetNextFrame()).map_err(failed)? else {
+                break;
+            };
             latest = Some(lifetime::Frame(frame));
         }
         Ok(latest)
@@ -327,6 +343,40 @@ impl<F: Clone> CachedDriver<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_frame_or_new_frame_cannot_survive_readback_failure_or_final_policy_change() {
+        let cancel = AtomicBool::new(false);
+        for poll in [Ok(None), Ok(Some(2)), Err("device gone")] {
+            let mut driver = CachedDriver::default();
+            assert_eq!(driver.next(&cancel, || Ok(()), |_| Ok(Some(1))).unwrap(), 1);
+            let mut checks = 0;
+            assert!(driver
+                .next(
+                    &cancel,
+                    || {
+                        checks += 1;
+                        if checks == 1 {
+                            Ok(())
+                        } else {
+                            Err(failed("policy changed"))
+                        }
+                    },
+                    |_| poll.map_err(failed)
+                )
+                .is_err());
+            assert!(driver
+                .next(
+                    &cancel,
+                    || Ok(()),
+                    |first| {
+                        assert!(first);
+                        Ok(None)
+                    }
+                )
+                .is_err());
+        }
+    }
 
     #[test]
     fn persistent_recording_driver_opens_once_drains_bursts_reuses_static_and_fails_closed() {

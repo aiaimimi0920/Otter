@@ -37,7 +37,7 @@ struct Controls {
     proof: hints::Proof,
     edges: std::sync::Mutex<Vec<(u64, Edge)>>,
     audio: std::sync::Mutex<otter_runtime::record_session::audio::Source>,
-    pause: AtomicBool,
+    pause: source_lifetime::Phase,
     finish: AtomicBool,
     elapsed: AtomicU64,
     staged: AtomicU64,
@@ -74,6 +74,8 @@ use otter_runtime::{
 };
 #[path = "record_worker.rs"]
 mod recording_worker;
+#[path = "record_source_lifetime.rs"]
+mod source_lifetime;
 use recording_worker::worker;
 fn fail(e: impl ToString) -> Error {
     Error::new(E_FAIL, e.to_string())

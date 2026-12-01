@@ -59,6 +59,7 @@ impl Region {
             || target.validate().map_err(failed),
             |wait_initial| {
                 let Some(frame) = stream.take_latest(wait_initial, cancel)? else {
+                    stream.validate_delivery()?;
                     return Ok(None);
                 };
                 let area = target.region();
@@ -72,6 +73,7 @@ impl Region {
                 if (sdr.width, sdr.height) != (area.width, area.height) {
                     return Err(failed("recording target changed"));
                 }
+                stream.validate_delivery()?;
                 Ok(Some(sdr.pixels))
             },
         )
@@ -106,6 +108,7 @@ impl Window {
             || bounds(target).map(|_| ()),
             |wait_initial| {
                 let Some(mut frame) = stream.take_latest(wait_initial, cancel)? else {
+                    stream.validate_delivery()?;
                     return Ok(None);
                 };
                 let mut extent = frame.0.ContentSize().map_err(failed)?;
@@ -144,7 +147,9 @@ impl Window {
                     unsafe { capture_readback::sdr::window(ctx, tex, r, cancel) }.map_err(failed)
                 })?;
                 drop(frame);
-                Ok(Some(fit(sdr, size, cancel)?))
+                let fitted = fit(sdr, size, cancel)?;
+                stream.validate_delivery()?;
+                Ok(Some(fitted))
             },
         )
     }

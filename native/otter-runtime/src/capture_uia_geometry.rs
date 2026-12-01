@@ -10,11 +10,30 @@ use windows::{
     Win32::{
         Foundation::*,
         System::Com::*,
-        UI::{Accessibility::*, WindowsAndMessaging::*},
+        UI::{Accessibility::*, HiDpi::*, WindowsAndMessaging::*},
     },
 };
 
 struct Apartment;
+// This private worker bypasses desktop startup. UIA bounds and the pipe
+// point are physical; never pass them to DPI-virtualized ScreenToClient.
+struct Physical(DPI_AWARENESS_CONTEXT);
+impl Physical {
+    fn enter() -> Result<Self> {
+        let old =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        if old.0.is_null() {
+            Err(Error::from_win32())
+        } else {
+            Ok(Self(old))
+        }
+    }
+}
+impl Drop for Physical {
+    fn drop(&mut self) {
+        unsafe { SetThreadDpiAwarenessContext(self.0) };
+    }
+}
 impl Drop for Apartment {
     fn drop(&mut self) {
         unsafe { CoUninitialize() }
@@ -25,6 +44,7 @@ pub(super) struct Scanner {
     cache: IUIAutomationCacheRequest,
     client: IUIAutomation,
     _apartment: Apartment,
+    _physical: Physical,
 }
 fn deny() -> Error {
     Error::from(E_ACCESSDENIED)
@@ -51,6 +71,7 @@ fn geometry(element: &IUIAutomationElement, pid: u32) -> Result<Rect> {
 impl Scanner {
     pub fn new() -> Result<Self> {
         unsafe {
+            let physical = Physical::enter()?;
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             let apartment = Apartment;
             let client: IUIAutomation2 =
@@ -74,6 +95,7 @@ impl Scanner {
                 cache,
                 client: client.cast()?,
                 _apartment: apartment,
+                _physical: physical,
             })
         }
     }
@@ -200,6 +222,29 @@ mod tests {
     use std::sync::mpsc;
 
     #[test]
+    fn cold_and_reused_scanner_keep_physical_coordinates_then_restore_worker_dpi() {
+        unsafe {
+            let initial = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+            assert!(!initial.0.is_null());
+            let _restore = Physical(initial);
+            let scanner = Scanner::new().unwrap();
+            for _ in 0..2 {
+                assert!(AreDpiAwarenessContextsEqual(
+                    GetThreadDpiAwarenessContext(),
+                    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+                )
+                .as_bool());
+            }
+            drop(scanner);
+            assert!(AreDpiAwarenessContextsEqual(
+                GetThreadDpiAwarenessContext(),
+                DPI_AWARENESS_CONTEXT_UNAWARE
+            )
+            .as_bool());
+        }
+    }
+
+    #[test]
     fn native_hit_descends_nested_same_pid_child_and_denies_password() {
         let (tx, rx) = mpsc::sync_channel(1);
         let (stop, stopped) = mpsc::channel::<()>();
@@ -263,6 +308,9 @@ mod tests {
                 .unwrap();
             }
             let rect = |hwnd| {
+                // The selector sends physical coordinates even when the HWND
+                // belongs to a DPI-unaware application.
+                let _scope = Physical::enter().unwrap();
                 let mut r = RECT::default();
                 GetWindowRect(hwnd, &mut r).unwrap();
                 [r.left, r.top, r.right, r.bottom]
@@ -295,17 +343,24 @@ mod tests {
                 pid,
                 point: [nested_rect[0] + 6, nested_rect[1] + 6],
             };
-            let (leaf, ancestors) = scanner
-                .native_hit(&target, &root, nested_req)
-                .unwrap()
-                .expect("nested control should resolve via native_hit");
-            let mut path = scanner
-                .under_overlay(leaf, &scanner.walker, nested_req)
-                .unwrap();
-            path.extend(ancestors);
-            assert!(path.contains(&nested_rect), "{path:?}");
-            assert!(path.contains(&container_rect), "{path:?}");
-            assert!(path.contains(&root_rect), "{path:?}");
+            for attempt in ["first", "repeat"] {
+                let start = std::time::Instant::now();
+                let (leaf, ancestors) = scanner
+                    .native_hit(&target, &root, nested_req)
+                    .unwrap()
+                    .expect("nested control should resolve via native_hit");
+                let mut path = scanner
+                    .under_overlay(leaf, &scanner.walker, nested_req)
+                    .unwrap();
+                path.extend(ancestors);
+                for expected in [nested_rect, container_rect, root_rect] {
+                    assert!(path.contains(&expected), "{attempt}: {path:?}");
+                }
+                eprintln!(
+                    "owned nested HWND, {attempt} geometry: {:?}",
+                    start.elapsed()
+                );
+            }
 
             let pass_req = Request {
                 hwnd,

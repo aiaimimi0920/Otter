@@ -84,7 +84,7 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
             let _ = EnableWindow(GetDlgItem(Some(h), 18)?, true);
         }
         12 => {
-            let prev = s.flags.pause.fetch_xor(true, Ordering::AcqRel);
+            let prev = s.flags.pause.toggle();
             consent::clear(h, &s.flags);
             let _ = EnableWindow(GetDlgItem(Some(h), 18)?, prev);
             s.flags
