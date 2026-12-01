@@ -23,6 +23,12 @@ pub enum Source {
 }
 const BYTES_MS: usize = 96; // 48 kHz mono PCM16
 const MAX: usize = 60_000 * BYTES_MS;
+// A timestamp one QPC unit before consent is still before consent, even
+// though its distance is smaller than one sample period. Both sinks must
+// clip that sample rather than truncate the signed offset towards zero.
+fn sample_offset(stamp: u64, origin: u64) -> i128 {
+    ((i128::from(stamp) - i128::from(origin)) * 48_000).div_euclid(10_000_000)
+}
 pub struct Track {
     pcm: Zeroizing<Vec<u8>>,
     origin: usize,
@@ -121,7 +127,7 @@ impl Capture {
                     }
                     // Preserve silent gaps and ignore packet portions before this
                     // grant or after its pause edge, rather than sliding PCM left.
-                    let sample = (i128::from(stamp) - i128::from(base)) * 48_000 / 10_000_000;
+                    let sample = sample_offset(stamp, base);
                     let skip = (-sample).max(0).min((data.len() / 2) as i128) as usize * 2;
                     let start = (offset as usize * BYTES_MS).saturating_add(
                         usize::try_from(sample.max(0))

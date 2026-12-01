@@ -133,10 +133,7 @@ impl Loopback {
                     if cancel.load(Ordering::Acquire) || bytes.len() % 2 != 0 {
                         return Err(io::Error::other("invalid audio packet"));
                     }
-                    // Negative sub-sample offsets are BEFORE this grant/segment.
-                    // Truncation towards zero would retain one pre-edge sample.
-                    let sample =
-                        ((i128::from(stamp) - i128::from(epoch)) * 48_000).div_euclid(10_000_000);
+                    let sample = sample_offset(stamp, epoch);
                     let skip = (-sample).clamp(0, (bytes.len() / 2) as i128) as usize * 2;
                     if skip == bytes.len() {
                         return Ok(());

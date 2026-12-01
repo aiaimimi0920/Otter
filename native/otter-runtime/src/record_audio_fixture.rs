@@ -48,7 +48,9 @@ impl Device for Synth {
                     v.to_le_bytes()
                 })
                 .collect();
-            packet(stamp, &tone)?;
+            let mut straddling = (-12_345i16).to_le_bytes().to_vec();
+            straddling.extend(tone);
+            packet(stamp - 1, &straddling)?;
             self.emitted = true;
         }
         Ok(())
@@ -180,6 +182,7 @@ mod tests {
             )
         };
         assert_eq!((at(0, 18usize), at(100, 18usize)), (10_000, -10_000));
+        assert_eq!((at(0, 0), at(100, 0)), (10_000, 10_000));
         assert!(t.slice(299, 301).is_err());
         let live = Rc::new(Cell::new(false));
         let stop = AtomicBool::new(false);
