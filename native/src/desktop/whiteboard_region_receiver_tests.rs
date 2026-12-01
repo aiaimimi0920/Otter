@@ -277,3 +277,66 @@ fn legacy_refusal_or_missing_grant_ack_never_sends_media_or_retries() {
         );
     }
 }
+#[test]
+fn retired_rule_cannot_be_rebound_after_failed_grant_or_revoke() {
+    use std::{net::TcpListener, time::Duration};
+    use tungstenite::handshake::server::{Request, Response};
+    for revoke in [false, true] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = std::thread::spawn(move || {
+            let accept_ws = |id: &str| {
+                let (tcp, _) = listener.accept().unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut ws = tungstenite::accept_hdr(tcp, |req: &Request, mut resp: Response| {
+                    assert_eq!(req.uri().path(), "/v1/live/protected-media");
+                    resp.headers_mut()
+                        .insert("sec-websocket-protocol", PROFILE.parse().unwrap());
+                    Ok(resp)
+                })
+                .unwrap();
+                ws.send(Message::Text(id.into())).unwrap();
+                ws
+            };
+            let id1 = "b8aa87e5-5ed1-49f7-b34d-d526e25d24d5";
+            let id2 = "c9bb98f6-6fe2-49f7-b34d-d526e25d24d6";
+            let mut ws1 = accept_ws(id1);
+            let mut ws2 = accept_ws(id2);
+            assert_eq!(ws1.read().unwrap(), Message::Text(format!("grant:{id1}")));
+            if revoke {
+                ws1.send(Message::Text("granted".into())).unwrap();
+                assert_eq!(ws1.read().unwrap(), Message::Text("revoke".into()));
+                ws1.send(Message::Text("revoked".into())).unwrap();
+            } else {
+                ws1.send(Message::Text("ungranted".into())).unwrap();
+                assert!(ws1.read().is_err(), "no frame after negative ACK");
+            }
+            assert!(
+                ws2.read().is_err(),
+                "retired rule must never grant a pre-existing offer"
+            );
+        });
+        let f = Fixture {
+            port,
+            session: "test".into(),
+            source: "s".into(),
+            viewer: "v".into(),
+            st: "synthetic".into(),
+            vt: "fixture".into(),
+            snapshot: serde_json::json!({"epoch":1,"closed":false,"directView":true,"session":{"regionAnchor":"screen","sourceRegion":{"x":0,"y":0,"width":96,"height":128},"frameStream":{"width":96,"height":128},"sourceKind":"region","sessionId":"test","protocolVersion":"loom.live.v1","sourceDeviceId":"s","sourceHookId":"test","revision":1,"viewerDevices":["v"]}}),
+        };
+        let r = Region::new();
+        let o1 = f.offer(&r.board).unwrap();
+        let o2 = f.offer(&r.board).unwrap();
+        r.mark();
+        let (id1, id2) = (o1.generation, o2.generation);
+        if revoke {
+            let sender = o1.confirm(&r.board, "v", id1).unwrap();
+            sender.revoke().unwrap();
+        } else {
+            assert!(o1.confirm(&r.board, "v", id1).is_none());
+        }
+        assert!(o2.confirm(&r.board, "v", id2).is_none());
+        peer.join().unwrap();
+    }
+}

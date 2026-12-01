@@ -13,11 +13,31 @@ pub(super) mod stream;
 #[cfg(test)]
 #[path = "whiteboard_region_tests.rs"]
 mod tests;
+#[derive(Default)]
+enum ReceiverSlot {
+    #[default]
+    Unbound,
+    Active(std::net::TcpStream),
+    Retired,
+}
+impl ReceiverSlot {
+    fn is_unbound(&self) -> bool {
+        matches!(self, Self::Unbound)
+    }
+    fn is_active(&self) -> bool {
+        matches!(self, Self::Active(_))
+    }
+    fn retire(&mut self) {
+        if let Self::Active(socket) = std::mem::replace(self, Self::Retired) {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
 struct Rule {
     rect: RECT,
     after: i64,
     document: crate::editor::DocumentStamp,
-    receiver: RefCell<Option<std::net::TcpStream>>,
+    receiver: RefCell<ReceiverSlot>,
 }
 pub(super) struct Panel {
     pub(super) stream: RefCell<stream::Stream>,
@@ -162,9 +182,7 @@ impl Panel {
     pub(super) fn invalidate_edit(&self) {
         self.stream.borrow_mut().clear();
         if let Some(rule) = self.rule.borrow_mut().take() {
-            if let Some(socket) = rule.receiver.borrow_mut().take() {
-                let _ = socket.shutdown(std::net::Shutdown::Both);
-            }
+            rule.receiver.borrow_mut().retire();
         }
     }
     pub(super) unsafe fn draw(

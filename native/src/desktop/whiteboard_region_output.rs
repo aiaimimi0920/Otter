@@ -75,6 +75,25 @@ pub(super) struct Inbox {
     last: Option<Stamp>,
     latest: Option<(Rc<Rule>, Image)>,
 }
+fn whiteboard_ink_allowed(editor: &crate::editor::Editor) -> bool {
+    editor.elements().len() <= super::ink::SHAPES
+        && editor.elements().iter().all(|s| {
+            matches!(
+                s.tool,
+                crate::editor::Tool::Paintbrush
+                    | crate::editor::Tool::Arrow
+                    | crate::editor::Tool::Rectangle
+                    | crate::editor::Tool::SpotEllipse
+            ) && s.points.len() <= super::ink::POINTS
+                && s.brush_weights.len() <= super::ink::POINTS
+                && s.text.is_none()
+                && s.blur.is_none()
+                && s.solid_mask.is_none()
+                && !s.effect_rect
+                && s.serial_arrow_tip.is_none()
+                && s.lens.is_none()
+        })
+}
 pub(super) fn current(board: &Board, rule: &Rc<Rule>) -> bool {
     let Some(panel) = board.region.as_ref() else {
         return false;
@@ -91,6 +110,7 @@ pub(super) fn current(board: &Board, rule: &Rc<Rule>) -> bool {
         && rule.document.matches(&ink.editor)
         && ink.editor.layers().is_none()
         && ink.editor.draft().is_none()
+        && whiteboard_ink_allowed(&ink.editor)
 }
 pub(super) struct Work {
     frame: Arc<Frame<Texture>>,

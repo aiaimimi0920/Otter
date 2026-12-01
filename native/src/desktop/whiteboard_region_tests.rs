@@ -209,3 +209,37 @@ fn private_region_board_requires_presented_mark_then_explicit_confirmation() {
         assert!(board.closed.get());
     });
 }
+#[test]
+fn non_whiteboard_effect_tool_is_rejected_by_region_output() {
+    let bounds = RECT {
+        left: 0,
+        top: 0,
+        right: 96,
+        bottom: 128,
+    };
+    let mut source = SyntheticRegion::new(bounds);
+    let entry = sample(&mut source, 10);
+    let mut board = Board::new(bounds);
+    board.region = Some(Panel::new(entry.resource.region_capture().unwrap().clone()));
+    {
+        let mut ink = board.ink.borrow_mut();
+        ink.editor
+            .begin(crate::editor::Tool::Mosaic, Point { x: 4., y: 4. })
+            .unwrap();
+        ink.editor.mark_effect_rect().unwrap();
+        ink.editor.extend(Point { x: 24., y: 24. }).unwrap();
+        assert!(ink.editor.commit());
+    }
+    let panel = board.region.as_ref().unwrap();
+    panel.begin(&board);
+    panel.pointer(&board, WM_LBUTTONDOWN, WPARAM(1), 18, 5);
+    panel.pointer(&board, WM_LBUTTONUP, WPARAM(0), 23, 16);
+    panel.presented();
+    panel.confirm(&board, Some(12));
+    let rule = panel.rule.borrow().clone().unwrap();
+    assert!(!output::current(&board, &rule));
+    let mut inbox = output::Inbox::default();
+    assert!(inbox
+        .receive(&board, sample(&mut source, 14), &AtomicBool::new(false))
+        .is_none());
+}

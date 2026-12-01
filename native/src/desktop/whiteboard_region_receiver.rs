@@ -1,6 +1,6 @@
 //! Candidate only. No ordinary relay/retry cursor. Only Work's post-mask output
 //! can become a binary message; socket operations never run in a window callback.
-use super::{confirmation_boundary, output, Board, Rule, Stamp};
+use super::{confirmation_boundary, output, Board, ReceiverSlot, Rule, Stamp};
 use crate::{
     live_relay_frame::{Codec, ColorSpace, Metadata},
     live_relay_viewer_identity::Snapshot,
@@ -79,10 +79,12 @@ impl Offer {
             || !p.selection.same_selection(&self.selection)
             || rule.after <= self.after
             || !output::current(board, &rule)
-            || rule.receiver.borrow().is_some()
+            || !rule.receiver.borrow().is_unbound()
         {
             return None;
         }
+        let peer = self.socket.get_ref().try_clone().ok()?;
+        *rule.receiver.borrow_mut() = ReceiverSlot::Retired;
         self.socket
             .send(Message::Text(format!("grant:{}", self.generation)))
             .ok()?;
@@ -90,7 +92,10 @@ impl Offer {
             return None;
         }
         let after = confirmation_boundary().ok()?;
-        *rule.receiver.borrow_mut() = Some(self.socket.get_ref().try_clone().ok()?);
+        if !output::current(board, &rule) {
+            return None;
+        }
+        *rule.receiver.borrow_mut() = ReceiverSlot::Active(peer);
         Some(Sender {
             socket: Some(self.socket),
             rule,
@@ -120,9 +125,7 @@ impl Sender {
         result
     }
     fn disconnect(&self) {
-        if let Some(s) = self.rule.receiver.borrow_mut().take() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
-        }
+        self.rule.receiver.borrow_mut().retire();
     }
     fn publish_one(&mut self, board: &Board) -> Option<()> {
         let mut ws = self.socket.take()?;
@@ -130,7 +133,10 @@ impl Sender {
         let frame = p.stream.borrow().source.as_ref()?.latest()?;
         let stamp = frame.resource.region_capture()?.clone();
         let time = stamp.captured_100ns();
-        if time <= self.after || !output::current(board, &self.rule) {
+        if time <= self.after
+            || !output::current(board, &self.rule)
+            || !self.rule.receiver.borrow().is_active()
+        {
             return None;
         }
         let flat = output::Work::prepare(board, frame, self.last.as_ref())?
@@ -166,6 +172,7 @@ impl Sender {
         let current = p.stream.borrow().source.as_ref()?.latest()?;
         if !current.resource.region_capture()?.same_selection(&stamp)
             || !output::current(board, &self.rule)
+            || !self.rule.receiver.borrow().is_active()
         {
             return None;
         }
