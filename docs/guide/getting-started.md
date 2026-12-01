@@ -102,7 +102,7 @@ QR-code and link invitations are also supported. Receive them through the tray's
 
 ## Troubleshooting
 
-For a silent **60 fps** region or window recording, direct MP4 writes compressed video to bounded local staging. Choose the export folder after stopping; cancel to discard without publishing. This mode exports the whole MP4. Turn direct MP4 off before recording if you need trimming, GIF or animated WebP. The requested sample rate does not cause missing frames to be filled with duplicates.
+For a **60 fps** region or window recording, direct MP4 writes to bounded local staging. Audio defaults to off without opening an endpoint. Explicit system sound includes playback from all apps, not just the selected window; device errors abort recording. Microphone input is unavailable. Choose the export folder after stopping; cancel to discard without publishing. Direct mode exports the whole MP4. Disable it before recording to trim; GIF and animated WebP also require silence. Missing frames are not filled with duplicates.
 
 - OCR, translation or Art unavailable: check Loom connection and authorization, and whether the corresponding package is installed and enabled.
 - Receiver missing: check both connections, pairing approval and the receiving policy. A connected status does not grant every remote capability.

@@ -20,8 +20,18 @@ impl Stroke {
         if hx <= 0. || hy <= 0. {
             return None;
         }
-        let dx = p.x - c.x;
-        let dy = p.y - c.y;
+        // Attach on the side where the trajectory leaves the box. Its tip may
+        // have doubled back inside; that must not suppress the exposed path.
+        let direction = self
+            .text
+            .as_ref()?
+            .curve()
+            .iter()
+            .map(|&q| crate::rotation::rotate(q, c, -self.rotation))
+            .find(|q| (q.x - c.x).abs() > hx || (q.y - c.y).abs() > hy)
+            .unwrap_or(p);
+        let dx = direction.x - c.x;
+        let dy = direction.y - c.y;
         if dx.abs() <= hx && dy.abs() <= hy {
             return None;
         }

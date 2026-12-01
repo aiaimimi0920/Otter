@@ -59,7 +59,7 @@ unsafe fn inspect(path: &Path, expected_ms: i64, hz: usize) {
     for stream in [a, v] {
         let mut first = None;
         let mut end = 0;
-        for _ in 0..64 {
+        for _ in 0..(expected_ms / 10 + 64) {
             let (mut flags, mut t, mut sample) = (0, 0, None);
             r.ReadSample(
                 stream,
@@ -122,6 +122,60 @@ unsafe fn inspect(path: &Path, expected_ms: i64, hz: usize) {
         "tone {transitions}, expected {}",
         hz / 10
     );
+}
+#[test]
+fn direct_loopback_muxes_sixty_five_seconds_with_pause_without_pcm_sidecar() {
+    unsafe {
+        let _runtime = Runtime::new();
+        let d = Dir::new();
+        let stop = AtomicBool::new(false);
+        let (mut audio, time) = otter_runtime::record_session::audio::fixture::streaming_tone();
+        let mut s = Session::loopback_mp4(&d.0, [64, 64], 256 << 20, 0, &stop).unwrap();
+        let mut admitted = 0;
+        for tick in 0..=3960u64 {
+            let ms = (tick * 1000).div_ceil(60);
+            time.set(ms);
+            let paused = (1800..1860).contains(&tick);
+            s = s.pause(ms, paused).unwrap();
+            audio
+                .update(ms * 10_000, &mut s, !paused && tick != 3960, &stop)
+                .unwrap();
+            if tick == 3960 {
+                break;
+            }
+            let prev = s.admitted_frames();
+            s = s
+                .tick(ms, || Ok([tick as u8, 90, 70, 255].repeat(4096).into()))
+                .unwrap();
+            if s.admitted_frames() != prev {
+                admitted += 1;
+                audio.first_frame(s.elapsed_ms());
+            }
+        }
+        // Both pause-boundary ticks may address the same admission slot.
+        assert!((3899..=3900).contains(&admitted));
+        assert!(audio.finish(&mut s).unwrap().is_none());
+        let movie = s.finish(66_000).unwrap();
+        assert!(movie.direct_mp4());
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+        let dirs = crate::install_file_leases::directories(&d.0, |_, _| Ok(())).unwrap();
+        Staged::prepare_recording(
+            dirs.last().unwrap(),
+            movie,
+            Choice::full(Format::Mp4),
+            &stop,
+        )
+        .unwrap()
+        .commit_recording()
+        .unwrap();
+        let file = d.0.join("Recording.mp4");
+        inspect(&file, 65_000, 500);
+        eprintln!(
+            "active_ms=65000 admitted={admitted} PCM_window_bytes=192000 MP4_bytes={}",
+            fs::metadata(&file).unwrap().len()
+        );
+        fs::remove_file(file).unwrap();
+    }
 }
 #[test]
 fn protected_audio_choice_reads_trimmed_aac_tone_and_rejects_image_formats_and_cancel() {

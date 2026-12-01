@@ -48,7 +48,11 @@ impl Hud {
         }
         let hint = crate::ui_text::text("pin-ruler-first-drag");
         let Some(r) = self.drag.as_ref().map(|d| d.reading).or(self.reading) else {
-            Self::label(t, brush, hint, [0., 0.]);
+            // The next submitted surface is the source of the two measuring
+            // strips. Never measure the hint itself.
+            if self.view.is_none() {
+                Self::label(t, brush, hint, [0., 0.]);
+            }
             return;
         };
         let scale = 96. / r.dpi as f32;
@@ -67,6 +71,13 @@ impl Hud {
                 a: 1.,
             });
             if let Some(line) = &self.drag {
+                for (cx, cy) in [
+                    (line.start[0] as f32 + 0.5, line.start[1] as f32 + 0.5),
+                    (x, y),
+                ] {
+                    t.DrawLine(pt(cx - 4., cy), pt(cx + 4., cy), brush, width, None);
+                    t.DrawLine(pt(cx, cy - 4.), pt(cx, cy + 4.), brush, width, None);
+                }
                 t.DrawLine(
                     pt(line.start[0] as f32 + 0.5, line.start[1] as f32 + 0.5),
                     pt(x, y),
@@ -82,7 +93,14 @@ impl Hud {
         let text = if self.drag.is_some() {
             crate::ui_text::format(
                 "pin-ruler-drag-size",
-                &[("width", r.size[0].into()), ("height", r.size[1].into())],
+                &[
+                    ("width", r.size[0].into()),
+                    ("height", r.size[1].into()),
+                    (
+                        "distance",
+                        format!("{:.1}", (r.size[0] as f64).hypot(r.size[1] as f64)).into(),
+                    ),
+                ],
             )
         } else {
             crate::ui_text::format(

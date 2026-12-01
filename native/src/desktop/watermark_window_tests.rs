@@ -38,6 +38,47 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
     PostMessageW(Some(dialog), WM_COMMAND, WPARAM(330), LPARAM(0)).unwrap();
     let h = modal(tid, dialog.0 as isize);
     let _inner = Guard(h);
+    for window in [dialog, h] {
+        assert!(!read_field(window, 350).is_empty(), "custom title");
+        assert_ne!(
+            GetWindowLongW(window, GWL_STYLE) as u32 & WS_CAPTION.0,
+            WS_CAPTION.0
+        );
+        // Exercise each real modal's color handler with a private memory DC.
+        // Set only the dialog's theme property, never the OS preference.
+        use windows::Win32::Graphics::Gdi::*;
+        let prop = w!("Otter.Export.Light");
+        let previous = RemovePropW(window, prop).ok();
+        let dc = CreateCompatibleDC(None);
+        assert!(!dc.is_invalid());
+        let ink = || {
+            SendMessageW(
+                window,
+                WM_CTLCOLORSTATIC,
+                Some(WPARAM(dc.0 as usize)),
+                Some(LPARAM(GetDlgItem(Some(window), 350).unwrap().0 as isize)),
+            );
+            GetTextColor(dc)
+        };
+        let dark = ink();
+        SetPropW(window, prop, Some(HANDLE(1usize as *mut _))).unwrap();
+        let light = ink();
+        let _ = RemovePropW(window, prop);
+        if let Some(previous) = previous {
+            SetPropW(window, prop, Some(previous)).unwrap();
+        }
+        assert!(DeleteDC(dc).as_bool());
+        assert_ne!(light, dark);
+    }
+    let combo = GetDlgItem(Some(h), 12).unwrap();
+    assert_ne!(
+        GetWindowLongW(combo, GWL_STYLE) as u32 & CBS_OWNERDRAWFIXED as u32,
+        0
+    );
+    let old = SendMessageW(combo, CB_GETCURSEL, None, None);
+    SendMessageW(combo, WM_KEYDOWN, Some(WPARAM(0x23)), None); // End
+    assert_eq!(SendMessageW(combo, CB_GETCURSEL, None, None).0, 5);
+    SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(old.0 as usize)), None);
     let mut affinity = WINDOW_DISPLAY_AFFINITY::default();
     GetWindowDisplayAffinity(h, &mut affinity.0).unwrap();
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE);

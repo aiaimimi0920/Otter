@@ -160,15 +160,30 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
         // not substitute a curve inferred from the box and tip.
         f.state.canvas.borrow_mut().selected = None;
         refresh(&f.state);
+        let jitter = || {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(130, 140));
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(132, 141));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, p(131, 140));
+            SetWindowTextW(GetFocus(), windows::core::w!("Plain")).unwrap();
+            text_input::inline::finish(hwnd, &f.state, true).unwrap();
+            let c = f.state.canvas.borrow();
+            let t = c.editor.elements().last().unwrap().text.as_ref().unwrap();
+            assert_eq!(t.content(), "Plain");
+            assert!(t.callout().is_none() && t.curve().is_empty());
+        };
+        jitter();
+        f.state.canvas.borrow_mut().selected = None;
+        refresh(&f.state);
         SendMessageW(property(&f, edit_properties::CURVE), BM_CLICK, None, None);
         dispatch_property(&f);
         assert!(f.state.canvas.borrow().tool_profiles.curved_callout);
+        jitter();
         SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(130, 100));
         SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(80, 22));
         SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(50, 22));
         let preview_pixel = pixel(65, 22);
         assert_ne!(&preview_pixel, &[81, 91, 101, 255]);
-        SendMessageW(hwnd, WM_LBUTTONUP, None, p(12, 80));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(131, 100));
         SetWindowTextW(GetFocus(), windows::core::w!("Curve")).unwrap();
         text_input::inline::finish(hwnd, &f.state, true).unwrap();
         {

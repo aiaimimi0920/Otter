@@ -46,7 +46,7 @@ impl<'a> Session<'a> {
         stop: &'a AtomicBool,
     ) -> io::Result<Self> {
         Self::open(
-            directory, size, fps, limit_ms, disk_bytes, now_ms, stop, false,
+            directory, size, fps, limit_ms, disk_bytes, now_ms, stop, false, false,
         )
     }
     pub fn direct_mp4(
@@ -56,7 +56,22 @@ impl<'a> Session<'a> {
         now: u64,
         stop: &'a AtomicBool,
     ) -> io::Result<Self> {
-        Self::open(directory, size, 60, 600_000, quota, now, stop, true)
+        Self::open(directory, size, 60, 600_000, quota, now, stop, true, false)
+    }
+    pub fn loopback_mp4(
+        directory: &Path,
+        size: [u16; 2],
+        quota: u64,
+        now: u64,
+        stop: &'a AtomicBool,
+    ) -> io::Result<Self> {
+        Self::open(directory, size, 60, 600_000, quota, now, stop, true, true)
+    }
+    fn pcm(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let stream::Stream::Direct { encoder, .. } = &mut self.stream else {
+            return Err(io::Error::other("PCM requires direct MP4"));
+        };
+        encoder.pcm(bytes, self.stop).map_err(io::Error::other)
     }
     fn open(
         directory: &Path,
@@ -67,6 +82,7 @@ impl<'a> Session<'a> {
         now_ms: u64,
         stop: &'a AtomicBool,
         direct: bool,
+        loopback: bool,
     ) -> io::Result<Self> {
         if !matches!(fps, 15 | 30 | 60)
             || (!direct
@@ -83,6 +99,7 @@ impl<'a> Session<'a> {
                 disk_bytes,
                 size.map(u32::from),
                 stop,
+                loopback,
             )
             .map_err(io::Error::other)?;
             stream::Stream::Direct {

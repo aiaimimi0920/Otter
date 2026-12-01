@@ -15,14 +15,14 @@ pub(super) fn template(long: bool) -> Vec<u32> {
         &mut v,
         WS_POPUP.0
             | WS_CLIPCHILDREN.0
-            | WS_CAPTION.0
+            | WS_BORDER.0
             | WS_SYSMENU.0
             | DS_MODALFRAME as u32
             | DS_SETFONT as u32,
     );
     dword(&mut v, 0);
     let extra = if long { 24 } else { 0 };
-    v.extend([if long { 31 } else { 29 }, 0, 0, 568, 260 + extra, 0, 0]);
+    v.extend([if long { 32 } else { 30 }, 0, 0, 568, 280 + extra, 0, 0]);
     text(&mut v, tr("export-title"));
     v.push(9);
     text(&mut v, "Microsoft YaHei UI");
@@ -30,6 +30,7 @@ pub(super) fn template(long: bool) -> Vec<u32> {
     let owner_btn = WS_TABSTOP.0 | 0x000B; // BS_OWNERDRAW
     let edit_style = WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32;
     for (id, class, style, x, y, w, h, s) in [
+        (350, 0x82, 0x000d, 0, 0, 568, 20, tr("export-title")),
         (202, 0x82, 0, 12, 9, 300, 13, tr("export-format-label")),
         (101, 0x80, owner_btn, 12, 24, 56, 18, "PNG"),
         (102, 0x80, owner_btn, 72, 24, 56, 18, "JPEG"),
@@ -207,9 +208,22 @@ pub(super) fn template(long: bool) -> Vec<u32> {
         if !v.len().is_multiple_of(2) {
             v.push(0);
         }
-        dword(&mut v, WS_CHILD.0 | WS_VISIBLE.0 | style);
+        let combo = if class == 0x85 {
+            CBS_OWNERDRAWFIXED as u32 | CBS_HASSTRINGS as u32
+        } else {
+            0
+        };
+        dword(&mut v, WS_CHILD.0 | WS_VISIBLE.0 | style | combo);
         dword(&mut v, 0);
-        v.extend([x, y, w, h, id, 0xffff, class]);
+        v.extend([
+            x,
+            if id == 350 { y } else { y + 20 },
+            w,
+            h,
+            id,
+            0xffff,
+            class,
+        ]);
         text(&mut v, s);
         v.push(0);
     }

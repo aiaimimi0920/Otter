@@ -7,20 +7,14 @@ use windows::{
         UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
+#[path = "export_dialog_skin.rs"]
+pub(super) mod skin;
 
 pub(super) fn color(rgb: u32) -> COLORREF {
     COLORREF(((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16))
 }
 pub(super) unsafe fn button(hwnd: HWND) -> Result<()> {
     neuro_mini_ui::prepare_button(hwnd)
-}
-pub(super) unsafe fn caption(hwnd: HWND) {
-    use windows::Win32::Graphics::Dwm::*;
-    let p = neuro_mini_ui::Palette::default();
-    for (attribute, rgb) in [(DWMWA_CAPTION_COLOR, p.surface), (DWMWA_TEXT_COLOR, p.text)] {
-        let value = color(rgb);
-        let _ = DwmSetWindowAttribute(hwnd, attribute, (&value as *const COLORREF).cast(), 4);
-    }
 }
 pub(super) unsafe fn edit(hwnd: HWND) -> Result<()> {
     SetWindowSubclass(hwnd, Some(edit_proc), 0x4f74, 0).ok()
@@ -32,7 +26,7 @@ pub(super) unsafe fn background(message: u32, wp: WPARAM, lp: LPARAM) -> Option<
     ) {
         return None;
     }
-    let p = neuro_mini_ui::Palette::default();
+    let p = skin::palette(HWND(lp.0 as *mut _));
     let dc = HDC(wp.0 as *mut _);
     let mut class = [0u16; 16];
     let len = GetClassNameW(HWND(lp.0 as *mut _), &mut class) as usize;
@@ -74,7 +68,7 @@ unsafe fn paint_button(item: &DRAWITEMSTRUCT, active: bool, outline: bool) {
     } else {
         (item.hDC, item.rcItem, None)
     };
-    let p = neuro_mini_ui::Palette::default();
+    let p = skin::palette(item.hwndItem);
     let mut cursor = POINT::default();
     let mut screen = RECT::default();
     let hot = GetCursorPos(&mut cursor).is_ok()
@@ -156,7 +150,7 @@ unsafe fn frame(hwnd: HWND) {
         rect.bottom -= rect.top;
         rect.left = 0;
         rect.top = 0;
-        let p = neuro_mini_ui::Palette::default();
+        let p = skin::palette(hwnd);
         SetDCBrushColor(
             dc,
             color(if GetFocus() == hwnd {

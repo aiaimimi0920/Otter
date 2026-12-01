@@ -155,7 +155,9 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
         };
         use otter_runtime::record_session::audio::Source;
         assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Silent);
-        for next in [Source::Loopback, Source::Microphone, Source::Silent] {
+        use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+        assert!(!IsWindowEnabled(GetDlgItem(Some(h), 20).unwrap()).as_bool());
+        for next in [Source::Loopback, Source::Silent] {
             press(14);
             assert_eq!(*hud.flags.audio.lock().unwrap(), next);
             if next == Source::Loopback {

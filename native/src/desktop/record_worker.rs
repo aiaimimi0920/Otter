@@ -50,20 +50,14 @@ pub(super) fn worker(
             return Err("recording cancelled".into());
         }
         let direct = flags.direct_mp4.load(Ordering::Acquire);
-        if direct && (fps != 60 || mode != audio::Source::Silent) {
-            return Err("direct MP4 requires silent 60 fps".into());
+        if mode == audio::Source::Microphone || direct && fps != 60 {
+            return Err("unsupported recording configuration".into());
         }
-        let mut sound = audio::open(mode)
+        let mut sound = audio::Input::open(mode, direct)
             .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
-        let epoch = sound
-            .as_ref()
-            .map(|_| audio::now())
-            .transpose()
-            .map_err(|e| e.to_string())?
-            .unwrap_or(0);
-        let start = Instant::now();
-        let clock = || start.elapsed().as_millis() as u64;
-        let mut s = if direct {
+        let mut s = if direct && mode == audio::Source::Loopback {
+            Session::loopback_mp4(&std::env::temp_dir(), size, 256 << 20, 0, cancel)
+        } else if direct {
             Session::direct_mp4(&std::env::temp_dir(), size, 256 << 20, 0, cancel)
         } else {
             Session::start(
@@ -81,6 +75,14 @@ pub(super) fn worker(
             )
         }
         .map_err(|e| e.to_string())?;
+        let epoch = sound
+            .as_ref()
+            .map(|_| audio::now())
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(0);
+        let start = Instant::now();
+        let clock = || start.elapsed().as_millis() as u64;
         let timer = otter_runtime::record_session::wait_timer::WaitTimer::new();
         let mut audio_paused = false;
         loop {
@@ -100,15 +102,11 @@ pub(super) fn worker(
                     )
                 };
                 for (time, edge) in edges {
-                    if edge == Edge::Resume {
-                        audio_paused = false;
-                        continue;
-                    }
                     let ms = time.saturating_sub(epoch) / 10000;
-                    s = s.pause(ms, true).map_err(|e| e.to_string())?;
-                    a.update(time, s.elapsed_ms(), false, cancel)
+                    audio_paused = edge != Edge::Resume;
+                    s = s.pause(ms, audio_paused).map_err(|e| e.to_string())?;
+                    a.update(time, &mut s, !audio_paused, cancel)
                         .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
-                    audio_paused = true;
                     if edge == Edge::Stop {
                         ended = true;
                         break;
@@ -138,16 +136,17 @@ pub(super) fn worker(
                 flags.finish.load(Ordering::Acquire)
             }) || s.at_limit();
             if let Some(a) = &mut sound {
-                a.update(stamp, s.elapsed_ms(), !paused && !done, cancel)
+                a.update(stamp, &mut s, !paused && !done, cancel)
                     .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
             }
             if done {
                 flags.burn.end();
                 drop(_proof);
                 let track = sound
-                    .map(|a| a.finish(s.presentation_end()))
+                    .map(|a| a.finish(&mut s))
                     .transpose()
-                    .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
+                    .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?
+                    .flatten();
                 return s
                     .finish(now)
                     .map(|r| r.with_audio(track))

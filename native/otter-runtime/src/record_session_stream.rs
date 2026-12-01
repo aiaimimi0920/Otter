@@ -24,7 +24,7 @@ impl<'a> Stream<'a> {
                     .checked_add(duration)
                     .ok_or_else(|| io::Error::other("MP4 timeline overflow"))?;
                 let encoder = encoder
-                    .silent_span(frame.as_bytes(), stop, end, next)
+                    .record_span(frame.as_bytes(), stop, end, next)
                     .map_err(io::Error::other)?;
                 Self::Direct {
                     encoder,

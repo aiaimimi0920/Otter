@@ -79,7 +79,7 @@ impl Stream {
         data: &[u8],
         stop: &AtomicBool,
     ) -> Result<()> {
-        if data.len() % 2 != 0 || self.samples + data.len() as u64 / 2 > 60 * 48000 {
+        if data.len() % 2 != 0 || self.samples + data.len() as u64 / 2 > 600 * 48000 {
             return Err(invalid());
         }
         for part in data.chunks(2048) {

@@ -30,9 +30,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   Lossless WebP rounds dirty origins to even pixels and extends stationary holds.
   Finishing an encoded stream is not publication of a recording file.
   MP4 is silent by default: no audio endpoint is initialized. Explicit MP4 audio
-  consent starts only the selected loopback or microphone, with no silent fallback
-  on failure. Pause and trim share the video timeline; bounded PCM stays in
-  zeroized private memory until cancellation or export. The MP4 sink accepts a writable, seekable Media Foundation byte
+  consent starts only system loopback; the microphone control is disabled. Failure aborts without switching sources.
+  Pause and trim share the video timeline. Direct MP4 streams PCM through a bounded, zeroized window into AAC;
+  editable recordings keep a bounded private track until cancellation or export. The MP4 sink accepts a writable, seekable Media Foundation byte
   stream and pads odd physical dimensions without sampling outside the input.
   The recording worker gates pixel acquisition by active time before calling
   the producer. Its lossless preview uses an exclusive, quota-limited disk

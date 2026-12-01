@@ -49,14 +49,12 @@ unsafe fn command(h: HWND, s: &Hud, id: usize) -> Result<()> {
                     .map_err(|_| fail("audio control unavailable"))?;
                 let (next, key) = match *value {
                     Source::Silent => (Source::Loopback, "record-audio-system"),
-                    Source::Loopback => (Source::Microphone, "record-audio-mic"),
-                    Source::Microphone => (Source::Silent, "record-audio-off"),
+                    Source::Loopback | Source::Microphone => (Source::Silent, "record-audio-off"),
                 };
                 *value = next;
                 key
             };
             SetDlgItemTextW(h, 14, &HSTRING::from(ui_text::text(next)))?;
-            set_direct(h, s, true)?;
             status(h, s)?;
         }
         2 => {
@@ -137,7 +135,7 @@ unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()> {
             .audio
             .lock()
             .map_err(|_| fail("audio control unavailable"))?
-            == otter_runtime::record_session::audio::Source::Silent;
+            != otter_runtime::record_session::audio::Source::Microphone;
     let direct = requested && available;
     s.flags.direct_mp4.store(direct, Ordering::Release);
     let _ = EnableWindow(GetDlgItem(Some(h), 19)?, available);

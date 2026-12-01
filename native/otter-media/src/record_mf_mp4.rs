@@ -72,6 +72,15 @@ impl Mp4 {
         if self.audio.is_some() {
             return Err(invalid());
         }
+        self.record_span(bgra, stop, from_ms, to_ms)
+    }
+    pub fn record_span(
+        self,
+        bgra: &[u8],
+        stop: &AtomicBool,
+        from_ms: u32,
+        to_ms: u32,
+    ) -> Result<Self> {
         self.write_span(
             bgra,
             stop,

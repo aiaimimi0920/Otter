@@ -83,14 +83,18 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = super::group_lock::pin::dispatch(hwnd, state, msg, wp, lp) {
         return result;
     }
+    // The local measurement owns its drag before cached proxy/caption
+    // handling can turn the same press into a modal window move.
+    if state.inline_text.borrow().is_none()
+        && super::pixel_ruler_hud::gesture(hwnd, state, msg, wp, lp)
+    {
+        return LRESULT(0);
+    }
     if let Some(result) = geometry::before_dispatch(hwnd, state, msg, wp, lp) {
         return result;
     }
     if let Some(result) = super::text_input::inline::dispatch(hwnd, state, msg, wp, lp) {
         return result;
-    }
-    if super::pixel_ruler_hud::gesture(hwnd, state, msg, wp, lp) {
-        return LRESULT(0);
     }
     if super::text_input::callout::dispatch(hwnd, state, msg, wp, lp) {
         return LRESULT(0);

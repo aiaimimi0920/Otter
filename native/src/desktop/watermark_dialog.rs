@@ -22,10 +22,10 @@ fn template() -> Vec<u32> {
     let string = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
     dw(
         &mut v,
-        WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
+        WS_POPUP.0 | WS_BORDER.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dw(&mut v, 0);
-    v.extend([23, 0, 0, 560, 229, 0, 0]);
+    v.extend([24, 0, 0, 560, 249, 0, 0]);
     string(&mut v, text("watermark-title"));
     v.push(9);
     string(&mut v, "Microsoft YaHei UI");
@@ -35,10 +35,19 @@ fn template() -> Vec<u32> {
         }
         dw(&mut v, style | WS_CHILD.0 | WS_VISIBLE.0);
         dw(&mut v, 0);
-        v.extend([x, y, w, h, id, 0xffff, class]);
+        v.extend([
+            x,
+            if id == 350 { y } else { y + 20 },
+            w,
+            h,
+            id,
+            0xffff,
+            class,
+        ]);
         string(&mut v, s);
         v.push(0);
     };
+    item(350, 0x82, 0x000d, 0, 0, 560, 20, text("watermark-title"));
     item(
         10,
         0x80,
@@ -68,7 +77,11 @@ fn template() -> Vec<u32> {
             item(
                 12,
                 0x85,
-                WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWNLIST as u32,
+                WS_TABSTOP.0
+                    | WS_VSCROLL.0
+                    | CBS_DROPDOWNLIST as u32
+                    | CBS_OWNERDRAWFIXED as u32
+                    | CBS_HASSTRINGS as u32,
                 170,
                 y,
                 130,
@@ -128,7 +141,7 @@ fn template() -> Vec<u32> {
 }
 unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
     SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
-    dialog_controls::caption(h);
+    dialog_controls::skin::install(h, &[12])?;
     for id in [1, 2, 10, 20] {
         dialog_controls::button(GetDlgItem(Some(h), id)?)?;
     }
@@ -214,6 +227,9 @@ struct Session<'a> {
     error: Option<windows::core::Error>,
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if let Some(result) = dialog_controls::skin::message(h, msg, wp, lp) {
+        return result;
+    }
     if let Some(bg) = dialog_controls::background(msg, wp, lp) {
         return bg;
     }
@@ -232,7 +248,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         use windows::Win32::Graphics::Gdi::{GetStockObject, SetDCBrushColor, DC_BRUSH, HBRUSH};
         SetDCBrushColor(
             item.hDC,
-            dialog_controls::color(neuro_mini_ui::Palette::default().surface),
+            dialog_controls::color(dialog_controls::skin::palette(h).surface),
         );
         crate::desktop::thumbnail_display::paint_on(
             item,

@@ -61,6 +61,51 @@ fn synth(live: Rc<Cell<bool>>) -> io::Result<Box<dyn Device>> {
         live,
     }))
 }
+/// Timed 500 Hz packets. The caller advances the synthetic device clock;
+/// the actual worker-facing Input consumes them without opening an endpoint.
+pub fn streaming_tone() -> (Input, Rc<Cell<u64>>) {
+    struct Tone {
+        now: Rc<Cell<u64>>,
+        pos: u64,
+    }
+    impl Device for Tone {
+        fn start(&mut self) -> io::Result<()> {
+            self.pos = self.now.get();
+            Ok(())
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn reset(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn drain(
+            &mut self,
+            packet: &mut dyn FnMut(u64, &[u8]) -> io::Result<()>,
+            _: &AtomicBool,
+        ) -> io::Result<()> {
+            let end = self.now.get();
+            let count = (end - self.pos) * 48;
+            assert!(count <= 48_000);
+            if count > 0 {
+                let bytes: Vec<_> = (self.pos * 48..end * 48)
+                    .flat_map(|i| (if i % 96 < 48 { 10_000i16 } else { -10_000 }).to_le_bytes())
+                    .collect();
+                packet(self.pos * 10_000, &bytes)?;
+                self.pos = end;
+            }
+            Ok(())
+        }
+    }
+    let now = Rc::new(Cell::new(0));
+    (
+        Input::Direct(streaming::Loopback::new(Box::new(Tone {
+            now: now.clone(),
+            pos: 0,
+        }))),
+        now,
+    )
+}
 /// 100ms at 500 Hz, a 600ms wall-clock pause, then 200ms at 1500 Hz.
 pub fn tones() -> Track {
     let stop = AtomicBool::new(false);
@@ -86,6 +131,25 @@ mod tests {
     use super::*;
     #[test]
     fn silent_grant_never_opens_and_selected_device_failure_never_falls_back() {
+        assert!(
+            Input::with_device(Source::Silent, true, |_| panic!("silent direct activation"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(Input::with_device(Source::Microphone, true, |_| panic!(
+            "microphone activation"
+        ))
+        .is_err());
+        assert_eq!(
+            Input::with_device(Source::Loopback, true, |s| {
+                assert_eq!(s, Source::Loopback);
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            })
+            .err()
+            .unwrap()
+            .kind(),
+            io::ErrorKind::PermissionDenied
+        );
         assert!(
             open_with(Source::default(), |_| panic!("silent activation"))
                 .unwrap()

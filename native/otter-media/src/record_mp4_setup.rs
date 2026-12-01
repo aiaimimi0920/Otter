@@ -52,6 +52,7 @@ impl Mp4 {
         limit: u64,
         size: [u32; 2],
         stop: &AtomicBool,
+        loopback: bool,
     ) -> Result<Self> {
         running(stop)?;
         let _runtime = Runtime::start()?;
@@ -60,7 +61,7 @@ impl Mp4 {
             size,
             60,
             stop,
-            false,
+            loopback,
             3_000_000,
         )
     }

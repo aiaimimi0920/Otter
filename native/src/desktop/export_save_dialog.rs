@@ -240,6 +240,9 @@ unsafe fn active_format_id(fmt: Format) -> i32 {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if let Some(reply) = dialog_controls::skin::message(hwnd, msg, wp, lp) {
+        return reply;
+    }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
     }
@@ -287,7 +290,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     let result = (|| -> Result<bool> {
         match msg {
             WM_INITDIALOG => {
-                dialog_controls::caption(hwnd);
+                dialog_controls::skin::install(hwnd, &[302, 303, 307, 321])?;
                 split::initialize(hwnd)?;
                 panel.beautify.initialize(hwnd)?;
                 panel.beautify.render(hwnd)?;

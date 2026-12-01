@@ -14,7 +14,13 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
         let _apt = desktop::Apartment::new().unwrap();
         let f = Fixture::with_visibility(false);
         let hwnd = f.owner.0;
-        let mut c = desktop::edit_properties::redaction_output_tests::fixture_sized(true, 200, 160);
+        let mut c = desktop::canvas::Canvas::new(Some(desktop::image::Image {
+            width: 200,
+            height: 160,
+            pixels: [31, 77, 95, 255].repeat(200 * 160).into(),
+        }))
+        .unwrap();
+        c.pinned = true;
         c.software_renderer = true;
         c.select_tool(crate::editor::Tool::Pan);
         *f.state.canvas.borrow_mut() = c;
@@ -103,6 +109,11 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 );
             }
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), pt(66));
+            assert_eq!(
+                windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
+                hwnd,
+                "capture while dragging (menu={menu}, zoom={zoom})"
+            );
             paint();
             assert_eq!(
                 f.state.canvas.borrow().ruler.segment_size(),
@@ -117,6 +128,13 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 Some([(60. / zoom) as u32; 2])
             );
             assert_eq!(png(), baseline);
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, pt(24));
+            SendMessageW(hwnd, WM_CANCELMODE, None, None);
+            assert!(f.state.canvas.borrow().ruler.segment_size().is_none());
+            assert_ne!(
+                windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
+                hwnd
+            );
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(27)), None);
             assert!(!f.state.canvas.borrow().ruler.enabled);
             paint();

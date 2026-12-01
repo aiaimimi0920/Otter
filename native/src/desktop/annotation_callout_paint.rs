@@ -8,6 +8,8 @@ use windows::Win32::{
 pub(in crate::desktop) struct Drag {
     anchor: Point,
     tip: Point,
+    threshold: f32,
+    extended: bool,
     stamp: DocumentStamp,
     preview: crate::editor::Stroke,
     path: Option<Vec<Point>>,
@@ -36,19 +38,35 @@ impl Drag {
             return;
         }
         if let Some(path) = self.path.as_mut() {
-            if self.tip != self.anchor {
+            if self.tip != self.anchor || self.extended || !path.is_empty() {
                 if path.len() == 128 {
-                    // Thin the entire trajectory, retaining both recent and early bends.
-                    let mut i = 0;
-                    path.retain(|_| {
-                        i += 1;
-                        i % 2 == 1
-                    });
+                    // Keep the document's 128-waypoint contract. Discard the
+                    // least detour, not every second point: a sharp reversal
+                    // matters even when its neighbours coincide.
+                    let remove = (0..path.len())
+                        .min_by(|&i, &j| {
+                            let cost = |k: usize| {
+                                let a = if k == 0 { self.anchor } else { path[k - 1] };
+                                let b = path[k];
+                                let c = path.get(k + 1).copied().unwrap_or(self.tip);
+                                let length = |p: Point, q: Point| (p.x - q.x).hypot(p.y - q.y);
+                                length(a, b) + length(b, c) - length(a, c)
+                            };
+                            cost(i).total_cmp(&cost(j))
+                        })
+                        .unwrap();
+                    path.remove(remove);
                 }
                 path.push(self.tip);
             }
         }
         self.tip = p;
+        // Four display DIPs from the press, latched: a return to the box
+        // after a real excursion must not demote the gesture to a click.
+        self.extended |= (p.x - self.anchor.x).hypot(p.y - self.anchor.y) >= self.threshold;
+        if !self.extended {
+            return;
+        }
         if let Some(text) = self.preview.text.take() {
             self.preview.text = text
                 .with_callout(p)
@@ -122,7 +140,7 @@ pub(in crate::desktop) unsafe fn dispatch(
                     font.font_size(),
                     font.bold(),
                 )
-                .and_then(|t| t.with_geometry(c.tool_profiles.text_box).with_callout(tip)) else {
+                .map(|t| t.with_geometry(c.tool_profiles.text_box)) else {
                     return true;
                 };
                 let Ok(size) = desktop::annotation_text::measure(&text) else {
@@ -138,6 +156,8 @@ pub(in crate::desktop) unsafe fn dispatch(
                 };
                 c.callout_drag = Some(Drag {
                     anchor: tip,
+                    threshold: 4.0 / c.viewport.scale,
+                    extended: false,
                     tip,
                     stamp: c.editor.document_stamp(),
                     preview,
@@ -195,8 +215,12 @@ pub(in crate::desktop) unsafe fn dispatch(
         };
         drag.update(point);
         Pending {
-            curve: drag.path.unwrap_or_default(),
-            tip: Some(point),
+            curve: if drag.extended {
+                drag.path.unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            tip: drag.extended.then_some(point),
             point: drag.anchor,
             stamp: drag.stamp,
             index: None,

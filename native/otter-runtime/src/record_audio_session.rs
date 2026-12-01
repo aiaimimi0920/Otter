@@ -11,6 +11,9 @@ pub mod fixture;
 #[path = "record_wasapi.rs"]
 mod wasapi;
 pub use wasapi::now;
+#[path = "record_loopback_stream.rs"]
+mod streaming;
+pub use streaming::Input;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Source {
     #[default]
