@@ -288,3 +288,52 @@ fn cancelled_format_export_never_returns_publishable_stage() {
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn long_six_digit_duration_dialog_accepts_full_and_trimmed_spans_and_rejects_seven_digits() {
+    let d = Dir::new();
+    let stop = AtomicBool::new(false);
+    let long_movie = || {
+        Session::start(&d.0, [2, 2], 30, 125_000, 65536, 0, &stop)
+            .unwrap()
+            .tick(0, || Ok([1, 12, 33, 255].repeat(4).into()))
+            .unwrap()
+            .finish(125_000)
+            .unwrap()
+    };
+    let drive = |id: u16, span: Option<[&str; 2]>| unsafe {
+        let (_, p) = preview::prepare(long_movie(), &stop).unwrap();
+        assert_eq!(p.duration, 125_000);
+        let s = State::new(p);
+        let h = CreateDialogIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&s as *const _ as isize),
+        )
+        .unwrap();
+        let _win = crate::desktop::Window(h);
+        if let Some([a, b]) = span {
+            SetDlgItemTextW(h, 32, &HSTRING::from(a)).unwrap();
+            SetDlgItemTextW(h, 34, &HSTRING::from(b)).unwrap();
+        }
+        let child = GetDlgItem(Some(h), i32::from(id)).unwrap();
+        SendMessageW(
+            h,
+            WM_COMMAND,
+            Some(WPARAM(id.into())),
+            Some(LPARAM(child.0 as isize)),
+        );
+        s.choice.get()
+    };
+    let full = drive(20, None).unwrap();
+    assert_eq!((full.format, full.range), (Format::Webp, None));
+    let trimmed = drive(22, Some(["100000", "125000"])).unwrap();
+    assert_eq!(
+        (trimmed.format, trimmed.range),
+        (Format::Mp4, Some([100_000, 125_000]))
+    );
+    assert!(drive(20, Some(["0", "1000000"])).is_none());
+    assert!(drive(20, Some(["125001", "125000"])).is_none());
+}

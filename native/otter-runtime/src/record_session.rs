@@ -10,6 +10,8 @@ use std::{
 pub mod audio;
 #[path = "record_stage.rs"]
 mod stage;
+#[path = "record_wait_timer.rs"]
+pub mod wait_timer;
 pub use stage::Recording;
 
 pub struct Session<'a> {
@@ -117,7 +119,7 @@ impl<'a> Session<'a> {
             return Ok(self);
         };
         if pixels.len() != usize::from(self.size[0]) * usize::from(self.size[1]) * 4
-            || !pixels.chunks_exact(4).all(|p| p[3] == 255)
+            || !otter_core::anim_quantize::opaque_bgra(&pixels)
         {
             return Err(io::Error::other(
                 "expected flattened opaque recording surface",
@@ -125,7 +127,9 @@ impl<'a> Session<'a> {
         }
         self.check_cancel()?;
         if let Some((start, previous)) = self.pending.take() {
-            self.stream = self.stream.frame(previous, (self.elapsed - start) as u32)?;
+            self.stream = self
+                .stream
+                .frame_opaque(previous, (self.elapsed - start) as u32)?;
         }
         self.pending = Some((self.elapsed, pixels));
         self.last_slot = Some(slot);
@@ -169,7 +173,7 @@ impl<'a> Session<'a> {
         let duration = (self.elapsed - start).max(1) as u32;
         let preview = self
             .stream
-            .frame(pixels, duration)?
+            .frame_opaque(pixels, duration)?
             .finish()?
             .into_inner()
             .map_err(|e| e.into_error())?

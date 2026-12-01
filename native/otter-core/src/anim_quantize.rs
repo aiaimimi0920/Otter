@@ -32,6 +32,95 @@ pub fn even_extent([w, h]: [u32; 2]) -> Option<[u32; 2]> {
     Some(size)
 }
 const MAX_PIXELS: usize = 3840 * 2160;
+
+/// Verify every BGRA pixel has alpha 255 without inner-loop per-pixel branches.
+pub fn opaque_bgra(pixels: &[u8]) -> bool {
+    if pixels.len() % 4 != 0 {
+        return false;
+    }
+    let mut chunks = pixels.chunks_exact(64);
+    for chunk in &mut chunks {
+        let mut mask = u32::MAX;
+        for quad in chunk.chunks_exact(16) {
+            mask &= u32::from_le_bytes([quad[3], quad[7], quad[11], quad[15]]);
+        }
+        if mask != u32::MAX {
+            return false;
+        }
+    }
+    chunks.remainder().chunks_exact(4).all(|p| p[3] == 255)
+}
+
+/// Locate changed bounds for frames already validated with `opaque_bgra`.
+pub fn changed_bounds_opaque(
+    size: [u16; 2],
+    previous: Option<&[u8]>,
+    current: &[u8],
+    stop: impl Fn() -> bool,
+) -> Result<Option<Rect>, Error> {
+    let [w, h] = size.map(usize::from);
+    let len = w
+        .checked_mul(h)
+        .filter(|&n| n != 0 && n <= MAX_PIXELS)
+        .ok_or(Error::Layout)?
+        * 4;
+    if current.len() != len || previous.is_some_and(|p| p.len() != len) {
+        return Err(Error::Layout);
+    }
+    if stop() {
+        return Err(Error::Cancelled);
+    }
+    let Some(prev) = previous else {
+        return Ok(Some(Rect {
+            x: 0,
+            y: 0,
+            width: size[0],
+            height: size[1],
+        }));
+    };
+    let row_bytes = w * 4;
+    let mut min = [w, h];
+    let mut end = [0, 0];
+    for (y, (cur_row, old_row)) in current
+        .chunks_exact(row_bytes)
+        .zip(prev.chunks_exact(row_bytes))
+        .enumerate()
+    {
+        if stop() {
+            return Err(Error::Cancelled);
+        }
+        if cur_row == old_row {
+            continue;
+        }
+        min[1] = min[1].min(y);
+        end[1] = y + 1;
+        if min[0] > 0 {
+            for x in 0..min[0] {
+                let o = x * 4;
+                if cur_row[o..o + 4] != old_row[o..o + 4] {
+                    min[0] = x;
+                    break;
+                }
+            }
+        }
+        if end[0] < w {
+            for x in (end[0]..w).rev() {
+                let o = x * 4;
+                if cur_row[o..o + 4] != old_row[o..o + 4] {
+                    end[0] = x + 1;
+                    break;
+                }
+            }
+        }
+    }
+    Ok((end[0] != 0).then(|| Rect {
+        x: min[0] as u16,
+        y: min[1] as u16,
+        width: (end[0] - min[0]) as u16,
+        height: (end[1] - min[1]) as u16,
+    }))
+}
+
 /// Visit changed opaque pixels once. The returned bounds use canvas pixels.
 pub fn changes(
     size: [u16; 2],
@@ -59,7 +148,7 @@ pub fn changes(
         // instead of doing a bounds check and slice comparison per unchanged pixel.
         // The public caller may supply two identical *translucent* rows.
         if previous.is_some_and(|p| &p[y * row.len()..(y + 1) * row.len()] == row) {
-            if !row.chunks_exact(4).all(|p| p[3] == 255) {
+            if !opaque_bgra(row) {
                 return Err(Error::Layout);
             }
             continue;
@@ -255,5 +344,41 @@ mod tests {
             let [r, g, b] = d.palette[usize::from(i)];
             assert!(i != 0 && r == 117 && g.abs_diff(p[1]) <= 3 && b.abs_diff(p[0]) <= 7);
         }
+    }
+    #[test]
+    fn opaque_bgra_and_changed_bounds_opaque_match_changes_across_patterns() {
+        let mut frame = [10, 20, 30, 255].repeat(23);
+        assert!(opaque_bgra(&frame));
+        assert!(!opaque_bgra(&[1, 2, 3]));
+        for idx in [0usize, 15, 16, 22] {
+            frame[idx * 4 + 3] = 254;
+            assert!(!opaque_bgra(&frame), "alpha index {idx}");
+            frame[idx * 4 + 3] = 255;
+        }
+
+        let base = [5, 6, 7, 255].repeat(16 * 8);
+        assert_eq!(
+            changed_bounds_opaque([16, 8], None, &base, || false).unwrap(),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 8
+            })
+        );
+        assert_eq!(
+            changed_bounds_opaque([16, 8], Some(&base), &base, || false).unwrap(),
+            None
+        );
+        let mut next = base.clone();
+        next[(1 * 16 + 12) * 4] = 99;
+        next[(4 * 16 + 2) * 4 + 1] = 88;
+        next[(4 * 16 + 7) * 4 + 2] = 77;
+        next[(6 * 16 + 9) * 4] = 66;
+        let expected = changes([16, 8], Some(&base), &next, || false, |_| {}).unwrap();
+        assert_eq!(
+            changed_bounds_opaque([16, 8], Some(&base), &next, || false).unwrap(),
+            expected
+        );
     }
 }

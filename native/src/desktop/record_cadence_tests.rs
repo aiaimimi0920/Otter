@@ -5,15 +5,47 @@ use std::time::Instant;
 
 #[test]
 fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
-    measure::<640, 360>(30, 30, 48, 5, false);
+    measure::<640, 360>(30, 30, 48, 5, false, false);
 }
 #[test]
 fn long_silent_60hz_distinct_frames_survive_staging_and_mp4_decode() {
-    measure::<192, 96>(60, 3660, 12, 12, false);
+    measure::<192, 96>(60, 3660, 12, 12, false, false);
 }
 #[test]
 fn wall_clock_source_reports_missed_slots_without_replaying_them() {
-    measure::<640, 360>(60, 360, 32, 9, true);
+    measure::<640, 360>(60, 360, 32, 9, true, false);
+}
+#[test]
+fn high_change_full_frame_reports_real_cadence_and_enforces_disk_quota() {
+    measure::<640, 360>(60, 120, 32, 9, true, true);
+    let dir = Dir::new();
+    let stop = AtomicBool::new(false);
+    let mut s = Session::start(&dir.0, [640, 360], 60, 60_000, 256 << 10, 0, &stop).unwrap();
+    let mut rejected = false;
+    let mut seed = 0x1234_5678_9abc_def0_u64;
+    for slot in 0..300u64 {
+        let mut frame = vec![255u8; 640 * 360 * 4];
+        for px in frame.chunks_exact_mut(4) {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            px[0] = (seed >> 24) as u8;
+            px[1] = (seed >> 32) as u8;
+            px[2] = (seed >> 40) as u8;
+        }
+        match s.tick(slot * 17, || Ok(frame.into())) {
+            Ok(next) => s = next,
+            Err(_) => {
+                rejected = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        rejected,
+        "high-noise stream must fail closed on 256 KiB staging quota"
+    );
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
 }
 fn measure<const W: usize, const H: usize>(
     fps: u32,
@@ -21,19 +53,21 @@ fn measure<const W: usize, const H: usize>(
     block: usize,
     bits: usize,
     paced: bool,
+    full_motion: bool,
 ) {
     let dir = Dir::new();
     let stop = AtomicBool::new(false);
     let origin = Instant::now();
     let mut source_time = std::time::Duration::ZERO;
     let mut submit_time = std::time::Duration::ZERO;
+    let timer = otter_runtime::record_session::wait_timer::WaitTimer::new();
     let ms = frames * 1000 / fps;
     let mut s = Session::start(
         &dir.0,
         [W as u16, H as u16],
         fps,
         ms.into(),
-        16 << 20,
+        if full_motion { 32 << 20 } else { 16 << 20 },
         0,
         &stop,
     )
@@ -45,7 +79,7 @@ fn measure<const W: usize, const H: usize>(
         let mut t = (next * 1000).div_ceil(fps);
         if paced && next != 0 {
             let deadline = clock + std::time::Duration::from_millis(t.into());
-            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            timer.wait(deadline.saturating_duration_since(Instant::now()));
             t = clock.elapsed().as_millis() as u32;
         }
         let id = (t * fps) / 1000;
@@ -58,12 +92,22 @@ fn measure<const W: usize, const H: usize>(
             .tick(t.into(), || {
                 admitted.push((id, t));
                 let source = Instant::now();
-                let mut frame = [32, 32, 32, 255].repeat(W * H);
+                let mut frame = if full_motion {
+                    let mut buf = Vec::with_capacity(W * H * 4);
+                    for y in 0..H {
+                        let c = ((y + id as usize * 7) % 180) as u8 + 20;
+                        buf.extend_from_slice(&[c, c.wrapping_add(15), 96, 255].repeat(W));
+                    }
+                    buf
+                } else {
+                    [32, 32, 32, 255].repeat(W * H)
+                };
                 // Constant backgrounds make source IDs independently readable after H.264.
                 for bit in 0..bits {
-                    if id & (1 << bit) != 0 {
-                        for row in frame.chunks_exact_mut(W * 4).take(block) {
-                            row[bit * block * 4..(bit + 1) * block * 4].fill(255);
+                    let v = if id & (1 << bit) != 0 { 255 } else { 32 };
+                    for row in frame.chunks_exact_mut(W * 4).take(block) {
+                        for px in row[bit * block * 4..(bit + 1) * block * 4].chunks_exact_mut(4) {
+                            px.copy_from_slice(&[v, v, v, 255]);
                         }
                     }
                 }

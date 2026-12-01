@@ -185,3 +185,174 @@ fn hiding_chrome_restores_parked_content_before_hiding_decorations() {
         app.shutdown();
     }
 }
+
+#[test]
+fn shared_border_begin_submit_failure_rolls_back_without_exposing_old_mosaic() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let mut app = visible_app();
+        let doc = &app.documents[0];
+        let host = doc.window.0;
+        let mut c = desktop::edit_properties::redaction_output_tests::fixture(true);
+        c.select_tool(crate::editor::Tool::Pan);
+        c.viewport.scale = 96. / windows::Win32::UI::HiDpi::GetDpiForWindow(host) as f32;
+        c.viewport.origin = Default::default();
+        *doc.state.canvas.borrow_mut() = c;
+        let _ = InvalidateRect(Some(host), None, false);
+        SendMessageW(host, WM_PAINT, None, None);
+        app.sync_workspace_chrome(true);
+        let doc = &app.documents[0];
+        let border = border_handle(&app.chrome.ui, 0);
+        let strip = |x| {
+            doc.state
+                .canvas
+                .borrow()
+                .ruler_strip(desktop::ruler_surface::Strip {
+                    x,
+                    y: 20,
+                    w: 1,
+                    h: 1,
+                })
+                .unwrap()
+                .pixels
+                .to_vec()
+        };
+        let initial = [strip(20), strip(47)];
+        assert_ne!(initial[0], initial[1]);
+
+        preview::OBSERVE_RING.set(true);
+        SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+        let (_, first) = preview::RING_SUBMIT.take().expect("shared ULW frame");
+        assert_ne!(first[0], first[1]);
+        SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+        animation::stop(host, &doc.state);
+        preview::OBSERVE_RING.set(false);
+
+        doc.state
+            .canvas
+            .borrow_mut()
+            .editor
+            .translate(0, crate::viewport::Point { x: 27., y: 0. })
+            .unwrap();
+        preview::FAIL_SUBMIT.with(|fail| fail.set(true));
+        SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+        assert!(!preview::FAIL_SUBMIT.with(|fail| fail.get()));
+        assert!(!preview::active(&doc.state));
+        assert!(!masked(host));
+        assert!(doc.state.error.borrow().is_some());
+        assert!(!border::has_content(&app.chrome.ui, border));
+        let padding =
+            desktop::pin_border_style::width(windows::Win32::UI::HiDpi::GetDpiForWindow(host))
+                as i32;
+        let region = CreateRectRgn(0, 0, 0, 0);
+        assert_ne!(GetWindowRgn(border, region), RGN_ERROR);
+        assert!(
+            !PtInRegion(region, padding + 20, padding + 20).as_bool(),
+            "border center must stay clipped after failed move preview begin"
+        );
+        let _ = DeleteObject(region.into());
+        assert_eq!(
+            [strip(20), strip(47)],
+            [initial[1].clone(), initial[0].clone()]
+        );
+        app.shutdown();
+    });
+}
+
+#[test]
+fn parked_refresh_failure_retires_stale_redaction_and_locked_parked_pin_syncs_badge() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let mut app = visible_app();
+        let doc = &app.documents[0];
+        let host = doc.window.0;
+        let mut c = desktop::edit_properties::redaction_output_tests::fixture(true);
+        c.select_tool(crate::editor::Tool::Pan);
+        c.viewport.scale = 96. / windows::Win32::UI::HiDpi::GetDpiForWindow(host) as f32;
+        c.viewport.origin = Default::default();
+        *doc.state.canvas.borrow_mut() = c;
+        let _ = InvalidateRect(Some(host), None, false);
+        SendMessageW(host, WM_PAINT, None, None);
+        app.sync_workspace_chrome(true);
+        let doc = &app.documents[0];
+        let strip = |x| {
+            doc.state
+                .canvas
+                .borrow()
+                .ruler_strip(desktop::ruler_surface::Strip {
+                    x,
+                    y: 20,
+                    w: 1,
+                    h: 1,
+                })
+                .unwrap()
+                .pixels
+                .to_vec()
+        };
+        let initial = [strip(20), strip(47)];
+        assert_ne!(initial[0], initial[1]);
+
+        // Part 1: Failed parked refresh retires stale pre-edit preview and paints fresh host redaction.
+        SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+        SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+        assert!(stationary::active(&doc.state));
+        doc.state
+            .canvas
+            .borrow_mut()
+            .editor
+            .translate(0, crate::viewport::Point { x: 27., y: 0. })
+            .unwrap();
+        assert!(!preview::fresh(&doc.state));
+        preview::FAIL_SUBMIT.with(|fail| fail.set(true));
+        let _ = InvalidateRect(Some(host), None, false);
+        SendMessageW(host, WM_PAINT, None, None);
+        assert!(!preview::FAIL_SUBMIT.with(|fail| fail.get()));
+        assert!(!preview::active(&doc.state));
+        assert!(!stationary::active(&doc.state));
+        assert!(!masked(host));
+        assert_eq!(
+            [strip(20), strip(47)],
+            [initial[1].clone(), initial[0].clone()]
+        );
+
+        // Part 2: Locking a parked pin invalidates freshness, syncs visible badge, and leaves export unchanged.
+        doc.state.error.borrow_mut().take();
+        preview::OBSERVE_RING.set(true);
+        SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+        let unlocked_badge = preview::BADGE_SUBMIT.take().expect("unlocked corner pixel");
+        SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+        assert!(stationary::active(&doc.state));
+        let baseline_png = {
+            let canvas = doc.state.canvas.borrow();
+            desktop::export::style::Snapshot::default()
+                .encoded_png(canvas.image.as_ref().unwrap(), &canvas.editor, 1.)
+                .unwrap()
+        };
+        SendMessageW(host, WM_KEYDOWN, Some(WPARAM(b'L' as usize)), None);
+        assert!(doc.state.pin_locked.get());
+        assert!(
+            !preview::fresh(&doc.state),
+            "locking a parked pin must invalidate preview freshness before WM_PAINT"
+        );
+        let _ = InvalidateRect(Some(host), None, false);
+        SendMessageW(host, WM_PAINT, None, None);
+        assert!(stationary::active(&doc.state) && preview::fresh(&doc.state) && masked(host));
+        let locked_badge = preview::BADGE_SUBMIT.take().expect("locked corner pixel");
+        assert_ne!(locked_badge, unlocked_badge);
+        let locked_png = {
+            let canvas = doc.state.canvas.borrow();
+            desktop::export::style::Snapshot::default()
+                .encoded_png(canvas.image.as_ref().unwrap(), &canvas.editor, 1.)
+                .unwrap()
+        };
+        assert_eq!(locked_png.as_ref(), baseline_png.as_ref());
+        desktop::context_menu::execute(host, &doc.state, desktop::group_lock::pin::COMMAND)
+            .unwrap();
+        let _ = InvalidateRect(Some(host), None, false);
+        SendMessageW(host, WM_PAINT, None, None);
+        assert!(!doc.state.pin_locked.get());
+        assert_eq!(preview::BADGE_SUBMIT.take(), Some(unlocked_badge));
+        preview::OBSERVE_RING.set(false);
+        app.shutdown();
+    });
+}

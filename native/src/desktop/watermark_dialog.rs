@@ -256,6 +256,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
             let mark = read(h);
             s.valid = mark.is_some();
             if let Some(value) = mark {
+                let _ = label(h, 19, "");
                 s.preview.mark(&value, s.resolve);
                 for id in [13, 14, 15, 42, 43, 44] {
                     if let Ok(child) = GetDlgItem(Some(h), id) {

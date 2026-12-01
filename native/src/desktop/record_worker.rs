@@ -73,6 +73,7 @@ pub(super) fn worker(
             cancel,
         )
         .map_err(|e| e.to_string())?;
+        let timer = otter_runtime::record_session::wait_timer::WaitTimer::new();
         let mut audio_paused = false;
         loop {
             let generation = flags.pause.generation();
@@ -184,9 +185,8 @@ pub(super) fn worker(
             flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
             flags.staged.store(s.staged_bytes(), Ordering::Relaxed);
             // Bound idle wakeups. Capture time counts toward the next slot.
-            std::thread::park_timeout(
-                Duration::from_millis(s.next_wake_ms()).saturating_sub(tick_start.elapsed()),
-            );
+            timer
+                .wait(Duration::from_millis(s.next_wake_ms()).saturating_sub(tick_start.elapsed()));
         }
     })
 }

@@ -124,6 +124,11 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
         } else {
             if let Err(error) = super::super::pin_window::stationary::refresh(hwnd, state) {
                 *state.error.borrow_mut() = Some(error);
+                if !super::super::pin_window::preview::fresh(state) {
+                    // Never leave stale pre-edit/unredacted pixels parked when refresh fails;
+                    // handoff paints the fresh host while still masked before unmasking.
+                    super::super::pin_window::animation::stop(hwnd, state);
+                }
             } else {
                 state.error.borrow_mut().take();
             }

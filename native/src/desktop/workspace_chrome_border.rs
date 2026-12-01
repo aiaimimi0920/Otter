@@ -297,13 +297,13 @@ pub(super) unsafe fn refresh(ui: &Ui) -> Result<()> {
 }
 /// Prepare hidden borders while the proxy still exclusively owns the frame; do not create regions/set alpha/position after host exposure.
 pub(super) unsafe fn prepare(ui: &Ui, host: HWND) -> Result<()> {
-    let node = ui
+    let Some(node) = ui
         .nodes
         .borrow()
         .iter()
         .find(|node| node.hwnd == host.0 as isize)
-        .cloned();
-    let Some(node) = node.filter(|node| node.composite_frame) else {
+        .cloned()
+    else {
         return Ok(());
     };
     let border = ui
@@ -314,7 +314,8 @@ pub(super) unsafe fn prepare(ui: &Ui, host: HWND) -> Result<()> {
         .cloned();
     if let Some(border) = border {
         if border.leased.get() {
-            // Prepare only clipping regions without changing the currently displayed complete frame.
+            // Prepare only clipping regions without changing the currently displayed complete frame,
+            // including when preview initialization rolls back before composite_frame becomes true.
             let padding = desktop::pin_border_style::width(node.dpi);
             let width = node.rect.right - node.rect.left + 2 * padding as i32;
             let height = node.rect.bottom - node.rect.top + 2 * padding as i32;
@@ -347,7 +348,7 @@ pub(super) unsafe fn prepare(ui: &Ui, host: HWND) -> Result<()> {
             {
                 let _ = DeleteObject(old.into());
             }
-        } else {
+        } else if node.composite_frame {
             border.refresh(&node, ui.mode.get(), true)?;
         }
     }

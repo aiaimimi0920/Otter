@@ -70,6 +70,7 @@ pub(super) struct Preview {
     canvas: RefCell<Option<Canvas>>,
     stamp: RefCell<Stamp>,
     padding: Cell<u32>,
+    locked: Cell<bool>,
 }
 /// Release transient user-mode software rendering buffers once a stationary preview is parked in DWM.
 /// If a parked pin is later resized across DPI or zoomed again, `Preview::prepare` lazily rebuilds `Canvas`.
@@ -104,10 +105,11 @@ pub(in crate::desktop) fn fresh(state: &State) -> bool {
         .borrow()
         .as_ref()
         .is_none_or(|p| {
-            p.stamp.borrow().matches(
-                &state.canvas.borrow(),
-                state.resolved_display.borrow().as_ref(),
-            )
+            p.locked.get() == state.pin_locked.get()
+                && p.stamp.borrow().matches(
+                    &state.canvas.borrow(),
+                    state.resolved_display.borrow().as_ref(),
+                )
         })
 }
 pub(super) unsafe fn begin(hwnd: HWND, state: &State, rect: PinRect) -> Result<()> {
@@ -143,6 +145,7 @@ pub(super) unsafe fn begin_with_viewport(
         canvas: RefCell::new(Some(canvas)),
         stamp: RefCell::new(stamp),
         padding: Cell::new(0),
+        locked: Cell::new(state.pin_locked.get()),
     });
     // Finish pixels, opacity, and border in memory first; do not cover a translucent host before spending time preparing the mask.
     let frame = preview.prepare(hwnd, state, rect, viewport)?;
@@ -277,6 +280,11 @@ impl Preview {
                     .0
             });
             RING_SUBMIT.set(Some((clipped, pair)));
+            BADGE_SUBMIT.set(Some(
+                pending
+                    .fixture_pixel(4 + padding as i32, 9 + padding as i32)
+                    .0,
+            ));
         }
         pending.present_at(
             self.window.hwnd,
@@ -308,6 +316,7 @@ pub(super) unsafe fn refresh_snapshot(hwnd: HWND, state: &State, rect: PinRect) 
         return Err(error);
     }
     *preview.stamp.borrow_mut() = stamp;
+    preview.locked.set(state.pin_locked.get());
     if super::stationary::active(state) {
         preview.canvas.borrow_mut().take();
     }
@@ -373,7 +382,8 @@ pub(super) unsafe fn present_with_viewport(
 thread_local! {
     pub(in crate::desktop) static OBSERVE_RING: Cell<bool> = const { Cell::new(false) };
     pub(in crate::desktop) static RING_SUBMIT: Cell<Option<(bool, [u32; 2])>> = const { Cell::new(None) };
-    pub(super) static FAIL_SUBMIT: Cell<bool> = const { Cell::new(false) };
+    pub(in crate::desktop) static BADGE_SUBMIT: Cell<Option<u32>> = const { Cell::new(None) };
+    pub(in crate::desktop) static FAIL_SUBMIT: Cell<bool> = const { Cell::new(false) };
     pub(super) static FAILED_HOST_VIEWPORT: Cell<Option<crate::viewport::Viewport>> = const { Cell::new(None) };
 }
 pub(in crate::desktop) unsafe fn mask(hwnd: HWND) -> Result<()> {

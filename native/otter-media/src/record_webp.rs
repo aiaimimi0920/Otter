@@ -1,7 +1,8 @@
 //! Lossless delta animation. Only a completed private staging stream is returned;
 //! seeking is used to extend holds without emitting identical frames.
 use crate::{
-    anim_quantize::changes,
+    anim_quantize::{changed_bounds_opaque, changes, Rect},
+    byte_budget::Lease,
     pixels::{self, Pixels},
 };
 use image_webp::{ColorType, WebPEncoder};
@@ -15,6 +16,9 @@ pub struct Webp<'a, W> {
     out: W,
     size: [u16; 2],
     last: Option<Pixels>,
+    rgb: Vec<u8>,
+    still: Vec<u8>,
+    rgb_lease: Option<Lease>,
     duration_pos: u64,
     held_ms: u32,
     total_ms: u32,
@@ -42,6 +46,9 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             out,
             size,
             last: None,
+            rgb: Vec::new(),
+            still: Vec::new(),
+            rgb_lease: None,
             duration_pos: 0,
             held_ms: 0,
             total_ms: 0,
@@ -66,13 +73,24 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
     pub fn encoded_len(&self) -> u64 {
         self.end
     }
-    fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.check()?;
-        self.end += bytes.len() as u64;
-        if self.end > self.quota {
+    fn write_bytes(
+        out: &mut W,
+        end: &mut u64,
+        quota: u64,
+        stop: &AtomicBool,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        if stop.load(Ordering::Acquire) {
+            return Err(io::Error::other("recording cancelled"));
+        }
+        *end += bytes.len() as u64;
+        if *end > quota {
             return Err(io::Error::other("WebP output quota exceeded"));
         }
-        self.out.write_all(bytes)
+        out.write_all(bytes)
+    }
+    fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
+        Self::write_bytes(&mut self.out, &mut self.end, self.quota, self.stop, bytes)
     }
     fn patch(&mut self, at: u64, bytes: &[u8]) -> io::Result<()> {
         self.check()?;
@@ -81,51 +99,98 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         self.out.seek(SeekFrom::Start(self.end))?;
         Ok(())
     }
-    pub fn frame(mut self, current: Pixels, ms: u32) -> io::Result<Self> {
+    pub fn frame(self, current: Pixels, ms: u32) -> io::Result<Self> {
+        self.encode_frame(current, ms, false)
+    }
+    /// Caller already validated `anim_quantize::opaque_bgra(&current)`.
+    pub fn frame_opaque(self, current: Pixels, ms: u32) -> io::Result<Self> {
+        self.encode_frame(current, ms, true)
+    }
+    fn encode_frame(
+        mut self,
+        current: Pixels,
+        ms: u32,
+        opaque_validated: bool,
+    ) -> io::Result<Self> {
         self.total_ms = self
             .total_ms
             .checked_add(ms)
             .filter(|&t| ms != 0 && t <= MAX_DURATION_MS)
             .ok_or_else(|| io::Error::other("invalid WebP duration"))?;
-        let rect = changes(
-            self.size,
-            self.last.as_deref(),
-            &current,
-            || self.stop.load(Ordering::Acquire),
-            |_| {},
-        )
+        let rect = if opaque_validated {
+            changed_bounds_opaque(self.size, self.last.as_deref(), &current, || {
+                self.stop.load(Ordering::Acquire)
+            })
+        } else {
+            changes(
+                self.size,
+                self.last.as_deref(),
+                &current,
+                || self.stop.load(Ordering::Acquire),
+                |_| {},
+            )
+        }
         .map_err(|e| io::Error::other(format!("WebP frame: {e:?}")))?;
         let Some(rect) = rect else {
             self.held_ms += ms;
             self.patch(self.duration_pos, &u24(self.held_ms))?;
             return Ok(self);
         };
+        self.encode_delta(current, ms, rect)
+    }
+    fn encode_delta(mut self, current: Pixels, ms: u32, rect: Rect) -> io::Result<Self> {
         // ANMF offsets are in pairs of pixels. Expand left/top using only
         // pixels from this same flattened frame, never the capture source.
         let x = rect.x & !1;
         let y = rect.y & !1;
         let w = rect.width + (rect.x - x);
         let h = rect.height + (rect.y - y);
-        let n = usize::from(w) * usize::from(h);
-        let _lease = pixels::reserve(n * 3).ok_or_else(|| io::Error::other("WebP pixel budget"))?;
-        let mut rgb = Vec::with_capacity(n * 3);
-        for row in y..y + h {
-            self.check()?;
-            let start = (usize::from(row) * usize::from(self.size[0]) + usize::from(x)) * 4;
-            for p in current[start..start + usize::from(w) * 4].chunks_exact(4) {
-                rgb.extend_from_slice(&[p[2], p[1], p[0]]);
+        let need = usize::from(w) * usize::from(h) * 3;
+        let grow = need > self.rgb.capacity();
+        if let Some(lease) = self.rgb_lease.as_mut() {
+            if !lease.grow_to(need) {
+                return Err(io::Error::other("WebP pixel budget"));
+            }
+        } else {
+            self.rgb_lease =
+                Some(pixels::reserve(need).ok_or_else(|| io::Error::other("WebP pixel budget"))?);
+        }
+        if grow {
+            self.rgb
+                .try_reserve_exact(need.saturating_sub(self.rgb.len()))
+                .map_err(|_| io::Error::other("WebP RGB allocation"))?;
+        }
+        self.rgb.resize(need, 0);
+        let stop = self.stop;
+        let stride = usize::from(self.size[0]) * 4;
+        let row_bytes = usize::from(w) * 4;
+        let rgb_row = usize::from(w) * 3;
+        for (row_idx, dst_row) in self.rgb[..need].chunks_exact_mut(rgb_row).enumerate() {
+            if stop.load(Ordering::Acquire) {
+                return Err(io::Error::other("recording cancelled"));
+            }
+            let start = (usize::from(y) + row_idx) * stride + usize::from(x) * 4;
+            for (src, dst) in current[start..start + row_bytes]
+                .chunks_exact(4)
+                .zip(dst_row.chunks_exact_mut(3))
+            {
+                dst[0] = src[2];
+                dst[1] = src[1];
+                dst[2] = src[0];
             }
         }
-        let mut still = Vec::new();
-        WebPEncoder::new(&mut still)
-            .encode(&rgb, w.into(), h.into(), ColorType::Rgb8)
+        self.still.clear();
+        WebPEncoder::new(&mut self.still)
+            .encode(&self.rgb[..need], w.into(), h.into(), ColorType::Rgb8)
             .map_err(io::Error::other)?;
-        let chunk = still
+        let chunk_len = self
+            .still
             .get(12..)
             .filter(|c| c.starts_with(b"VP8L"))
-            .ok_or_else(|| io::Error::other("expected lossless WebP chunk"))?;
+            .ok_or_else(|| io::Error::other("expected lossless WebP chunk"))?
+            .len();
         self.append(b"ANMF")?;
-        self.append(&(16 + chunk.len() as u32).to_le_bytes())?;
+        self.append(&(16 + chunk_len as u32).to_le_bytes())?;
         for v in [x / 2, y / 2, w - 1, h - 1] {
             self.append(&u24(v.into()))?;
         }
@@ -133,7 +198,13 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         self.held_ms = ms;
         self.append(&u24(ms))?;
         self.append(&[2])?; // replace this rect; retain canvas after display
-        self.append(chunk)?;
+        Self::write_bytes(
+            &mut self.out,
+            &mut self.end,
+            self.quota,
+            self.stop,
+            &self.still[12..],
+        )?;
         self.last = Some(current);
         Ok(self)
     }
@@ -141,6 +212,9 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         if self.last.is_none() {
             return Err(io::Error::other("empty WebP recording"));
         }
+        self.rgb.clear();
+        self.still.clear();
+        self.rgb_lease.take();
         self.patch(4, &(self.end as u32 - 8).to_le_bytes())?;
         self.out.flush()?;
         self.check()?;

@@ -136,7 +136,7 @@ pub(in crate::desktop) unsafe fn dispatch(
         return false;
     }
     if msg == WM_MOUSEMOVE {
-        let p = c.image_point(desktop::procedure::logical_point(hwnd, lp), false);
+        let p = c.image_point(desktop::procedure::logical_point(hwnd, lp), true);
         if let Some(d) = c.callout_drag.as_mut() {
             if let Some(p) = p {
                 d.tip = p;
@@ -161,7 +161,7 @@ pub(in crate::desktop) unsafe fn dispatch(
         if !drag.stamp.matches(&c.editor) || c.tool != Tool::Text || !c.tool_profiles.callout {
             return true;
         }
-        let Some(point) = c.image_point(desktop::procedure::logical_point(hwnd, lp), false) else {
+        let Some(point) = c.image_point(desktop::procedure::logical_point(hwnd, lp), true) else {
             return true;
         };
         let Some(image) = &c.image else { return true };

@@ -53,7 +53,73 @@ enum Sink<'a> {
     Gif(Gif<'a, &'a mut File>),
     Mp4(Mp4),
 }
+fn fill_bgra(
+    rgb: &[u8],
+    w: usize,
+    stride: usize,
+    dst: &mut [u8],
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    for (src_row, dst_row) in rgb
+        .chunks_exact(w * stride)
+        .zip(dst.chunks_exact_mut(w * 4))
+    {
+        check(stop)?;
+        for (p, out_px) in src_row
+            .chunks_exact(stride)
+            .zip(dst_row.chunks_exact_mut(4))
+        {
+            if stride == 4 && p[3] != 255 {
+                return Err(io::Error::other("unexpected translucent recording"));
+            }
+            out_px[0] = p[2];
+            out_px[1] = p[1];
+            out_px[2] = p[0];
+            out_px[3] = 255;
+        }
+    }
+    Ok(())
+}
 impl Sink<'_> {
+    fn append_mp4(
+        mut m: Mp4,
+        p: &[u8],
+        from: u32,
+        to: u32,
+        fps: u32,
+        stop: &AtomicBool,
+        audio: Option<&[u8]>,
+        end_ms: u32,
+    ) -> io::Result<Self> {
+        let mut sent = 0;
+        let boundary = |ms: u32| {
+            if ms == end_ms {
+                (ms * fps).div_ceil(1000)
+            } else {
+                (ms * fps + 500) / 1000
+            }
+        };
+        let slots = boundary(from)..boundary(to);
+        if audio.is_none() {
+            return Ok(Self::Mp4(
+                m.silent_span(p, stop, from, to).map_err(io::Error::other)?,
+            ));
+        }
+        for tick in slots {
+            m = m
+                .frame_until(p, stop, i64::from(end_ms) * 10_000)
+                .map_err(io::Error::other)?;
+            if let Some(data) = audio {
+                let next = (((tick + 1) * 48000 / fps - from * 48) as usize * 2).min(data.len());
+                m.pcm(&data[sent..next], stop).map_err(io::Error::other)?;
+                sent = next;
+            }
+        }
+        if let Some(data) = audio {
+            m.pcm(&data[sent..], stop).map_err(io::Error::other)?;
+        }
+        Ok(Self::Mp4(m))
+    }
     fn append(
         self,
         p: Pixels,
@@ -69,49 +135,12 @@ impl Sink<'_> {
         // per-input-frame rounding errors or buffering duplicate images.
         let ticks = |rate: u32| (to * rate).div_ceil(1000) - (from * rate).div_ceil(1000);
         Ok(match self {
-            Self::Webp(w) => Self::Webp(w.frame(p, to - from)?),
+            Self::Webp(w) => Self::Webp(w.frame_opaque(p, to - from)?),
             Self::Gif(g) => {
                 let n = ticks(100);
                 Self::Gif(if n == 0 { g } else { g.frame(p, n as u16)? })
             }
-            Self::Mp4(mut m) => {
-                let mut sent = 0;
-                // Source spans are millisecond-quantized. Rounding every internal
-                // boundary up assigns e.g. [0,34) two ticks at 30 Hz and drops
-                // [67,100). Snap shared boundaries to the nearest video tick;
-                // only the exclusive clip end must round up (including short tails).
-                let boundary = |ms: u32| {
-                    if ms == end_ms {
-                        (ms * fps).div_ceil(1000)
-                    } else {
-                        (ms * fps + 500) / 1000
-                    }
-                };
-                let slots = boundary(from)..boundary(to);
-                if audio.is_none() {
-                    return Ok(Self::Mp4(
-                        m.silent_span(&p, stop, from, to)
-                            .map_err(io::Error::other)?,
-                    ));
-                }
-                for tick in slots {
-                    m = m
-                        .frame_until(&p, stop, i64::from(end_ms) * 10_000)
-                        .map_err(io::Error::other)?;
-                    if let Some(data) = audio {
-                        // Interleave a held canvas and its samples without
-                        // accumulating a long queue on either encoder input.
-                        let next =
-                            (((tick + 1) * 48000 / fps - from * 48) as usize * 2).min(data.len());
-                        m.pcm(&data[sent..next], stop).map_err(io::Error::other)?;
-                        sent = next;
-                    }
-                }
-                if let Some(data) = audio {
-                    m.pcm(&data[sent..], stop).map_err(io::Error::other)?;
-                }
-                Self::Mp4(m)
-            }
+            Self::Mp4(m) => return Self::append_mp4(m, &p, from, to, fps, stop, audio, end_ms),
         })
     }
     fn finish(self, stop: &AtomicBool) -> io::Result<()> {
@@ -196,6 +225,13 @@ pub(in crate::desktop) fn encode(
             Sink::Mp4(open(out, LIMIT as u64, [w, h], fps, stop).map_err(io::Error::other)?)
         }
     };
+    let mut mp4_bgra = if choice.format == Format::Mp4 {
+        let lease = pixels::reserve(count * 4)
+            .ok_or_else(|| io::Error::other("recording conversion budget"))?;
+        Some((vec![0u8; count * 4], lease))
+    } else {
+        None
+    };
     let mut time = 0u32;
     for _ in 0..dec.num_frames() {
         check(stop)?;
@@ -206,27 +242,37 @@ pub(in crate::desktop) fn encode(
             .ok_or_else(|| io::Error::other("invalid frame duration"))?;
         let (a, b) = (time.max(start), next.min(end));
         if a < b {
-            let lease = pixels::reserve(count * 4)
-                .ok_or_else(|| io::Error::other("recording conversion budget"))?;
-            let mut bgra = Vec::with_capacity(count * 4);
-            for row in rgb.chunks_exact(w as usize * stride) {
-                check(stop)?;
-                for p in row.chunks_exact(stride) {
-                    if stride == 4 && p[3] != 255 {
-                        return Err(io::Error::other("unexpected translucent recording"));
-                    }
-                    bgra.extend_from_slice(&[p[2], p[1], p[0], 255]);
+            let audio_slice = audio.as_ref().map(|t| t.slice(a, b)).transpose()?;
+            sink = match (sink, mp4_bgra.as_mut()) {
+                (Sink::Mp4(m), Some((buf, _))) => {
+                    fill_bgra(&rgb, w as usize, stride, buf, stop)?;
+                    Sink::append_mp4(
+                        m,
+                        buf,
+                        a - start,
+                        b - start,
+                        fps,
+                        stop,
+                        audio_slice,
+                        end - start,
+                    )?
                 }
-            }
-            sink = sink.append(
-                Pixels::from_reserved(bgra, lease),
-                a - start,
-                b - start,
-                fps,
-                stop,
-                audio.as_ref().map(|t| t.slice(a, b)).transpose()?,
-                end - start,
-            )?;
+                (sink, _) => {
+                    let lease = pixels::reserve(count * 4)
+                        .ok_or_else(|| io::Error::other("recording conversion budget"))?;
+                    let mut bgra = vec![0u8; count * 4];
+                    fill_bgra(&rgb, w as usize, stride, &mut bgra, stop)?;
+                    sink.append(
+                        Pixels::from_reserved(bgra, lease),
+                        a - start,
+                        b - start,
+                        fps,
+                        stop,
+                        audio_slice,
+                        end - start,
+                    )?
+                }
+            };
         }
         time = next;
         if time >= end {

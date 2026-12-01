@@ -100,13 +100,16 @@ fn template() -> Vec<u32> {
         .collect()
 }
 unsafe fn value(h: HWND, id: i32) -> Option<u32> {
-    let mut buf = [0u16; 7];
+    let mut buf = [0u16; 8];
     let n = GetDlgItemTextW(h, id, &mut buf) as usize;
-    if !(1..=5).contains(&n) {
+    if !(1..=6).contains(&n) {
         return None;
     }
     buf[..n].iter().try_fold(0u32, |v, &c| {
-        (48..=57).contains(&c).then(|| v * 10 + u32::from(c - 48))
+        (48..=57)
+            .contains(&c)
+            .then(|| v.checked_mul(10)?.checked_add(u32::from(c - 48)))
+            .flatten()
     })
 }
 unsafe fn range(h: HWND, s: &State) -> Option<[u32; 2]> {

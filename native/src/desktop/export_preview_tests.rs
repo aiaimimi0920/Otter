@@ -78,6 +78,59 @@ fn badge_preview_matches_encoded_contrast_on_light_dark_and_busy_backgrounds() {
 }
 
 #[test]
+fn scaled_large_image_badge_preview_matches_downscaled_export_contrast() {
+    let _apt = crate::desktop::Apartment::new().unwrap();
+    assert!(!super::super::Mark::default().enabled);
+    for mode in [0, 1, 2] {
+        let mut src = source();
+        let mut pixels = Vec::with_capacity(960 * 480 * 4);
+        for i in 0..960 * 480 {
+            let v = match mode {
+                0 => 255,
+                1 => 0,
+                _ if ((i / 960) / 8 + (i % 960) / 8) % 2 == 0 => 255,
+                _ => 0,
+            };
+            pixels.extend([v, v, v, 255]);
+        }
+        src.image = Image {
+            width: 960,
+            height: 480,
+            pixels: pixels.into(),
+        };
+        let mut preview = Preview::new(src);
+        let mut mark = super::super::Mark::default();
+        mark.enabled = true;
+        preview.mark(&mark, &|| None);
+        let png = finish(&mut preview);
+        let out = crate::desktop::export::decode_png(png.to_vec());
+        assert_eq!((out.width, out.height), (960, 480));
+        let rendered = preview.thumbnail.as_ref().unwrap();
+        assert_eq!((rendered.width, rendered.height), (384, 192));
+        if mode != 2 {
+            let expected = if mode == 0 { 255 } else { 0 };
+            assert_eq!(rendered.pixels[0], expected);
+            assert_eq!(out.pixels[0], expected);
+        }
+        let measure = |img: &Image, xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+            let (mut bright, mut dark) = (0usize, 0usize);
+            for y in ys {
+                for x in xs.clone() {
+                    let v = img.pixels[(y * img.width as usize + x) * 4];
+                    bright += usize::from(v >= 155);
+                    dark += usize::from(v <= 100);
+                }
+            }
+            (bright, dark)
+        };
+        let (pb, pd) = measure(rendered, 300..384, 150..192);
+        let (eb, ed) = measure(&out, 750..960, 375..480);
+        assert!(pb > 20 && pd > 20, "preview mode {mode}: {pb}/{pd}");
+        assert!(eb > 120 && ed > 120, "export mode {mode}: {eb}/{ed}");
+    }
+}
+
+#[test]
 fn large_export_preview_coalesces_style_changes_and_uses_only_the_final_draft() {
     let _apt = crate::desktop::Apartment::new().unwrap();
     use super::super::beautify::{Controls, BACKGROUND, TOGGLE};

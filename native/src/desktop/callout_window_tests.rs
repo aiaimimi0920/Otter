@@ -156,5 +156,39 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
                 "target {target}"
             );
         }
+        // Dragging past the image edge clamps the tip cleanly instead of discarding the callout.
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(40, 40));
+        SendMessageW(
+            hwnd,
+            WM_MOUSEMOVE,
+            Some(WPARAM(1)),
+            Some(LPARAM(
+                ((-12i16 as u16 as isize) << 16) | (-18i16 as u16 as isize),
+            )),
+        );
+        SendMessageW(
+            hwnd,
+            WM_LBUTTONUP,
+            None,
+            Some(LPARAM(
+                ((-12i16 as u16 as isize) << 16) | (-18i16 as u16 as isize),
+            )),
+        );
+        SetWindowTextW(GetFocus(), windows::core::w!("Edge")).unwrap();
+        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+        assert_eq!(
+            f.state
+                .canvas
+                .borrow()
+                .editor
+                .elements()
+                .last()
+                .unwrap()
+                .text
+                .as_ref()
+                .unwrap()
+                .callout(),
+            Some(Point { x: 0., y: 0. })
+        );
     });
 }
