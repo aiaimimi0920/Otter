@@ -51,6 +51,13 @@ fn long_silent_60hz_distinct_frames_survive_staging_and_mp4_decode() {
 fn direct_mp4_sixty_seconds_decodes_each_source_id_and_timestamp() {
     measure::<640, 360>(60, 3600, 32, 12, true, true);
 }
+/// Manual throughput probe: includes synthetic generation, admission and MF,
+/// but not WGC readback. Do not equate exact decoded IDs with zero lost slots.
+#[test]
+#[ignore = "one-minute wall-clock 1080p synthetic pressure measurement"]
+fn direct_mp4_1080p_wall_clock_preserves_admitted_ids_and_pts() {
+    measure::<1920, 1080>(60, 3600, 64, 12, true, true);
+}
 #[test]
 fn direct_mp4_ten_minutes_decodes_each_source_id_and_timestamp() {
     measure::<128, 64>(60, 36000, 8, 16, false, true);
