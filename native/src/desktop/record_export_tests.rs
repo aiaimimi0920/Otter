@@ -291,6 +291,9 @@ fn cancelled_format_export_never_returns_publishable_stage() {
 
 #[test]
 fn long_six_digit_duration_dialog_accepts_full_and_trimmed_spans_and_rejects_seven_digits() {
+    private_export_process::run(check_long_duration);
+}
+fn check_long_duration() {
     let d = Dir::new();
     let stop = AtomicBool::new(false);
     let long_movie = || {

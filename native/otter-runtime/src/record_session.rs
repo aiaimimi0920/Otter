@@ -1,6 +1,9 @@
 //! Worker-owned silent recording. Admission runs before the pixel producer;
 //! late frames skip slots rather than causing a catch-up burst or an RGB queue.
-use crate::{pixels::Pixels, record_webp::Webp};
+use crate::{
+    pixels::Pixels,
+    record_webp::{OpaqueFrame, Webp},
+};
 use std::{
     io,
     path::Path,
@@ -16,7 +19,7 @@ pub use stage::Recording;
 
 pub struct Session<'a> {
     stream: Webp<'a, io::BufWriter<stage::Stage>>,
-    pending: Option<(u64, Pixels)>,
+    pending: Option<(u64, OpaqueFrame)>,
     stop: &'a AtomicBool,
     fps: u32,
     limit_ms: u64,
@@ -118,13 +121,12 @@ impl<'a> Session<'a> {
         let Some(pixels) = produce()? else {
             return Ok(self);
         };
-        if pixels.len() != usize::from(self.size[0]) * usize::from(self.size[1]) * 4
-            || !otter_core::anim_quantize::opaque_bgra(&pixels)
-        {
+        if pixels.len() != usize::from(self.size[0]) * usize::from(self.size[1]) * 4 {
             return Err(io::Error::other(
                 "expected flattened opaque recording surface",
             ));
         }
+        let pixels = OpaqueFrame::checked(pixels)?;
         self.check_cancel()?;
         if let Some((start, previous)) = self.pending.take() {
             self.stream = self

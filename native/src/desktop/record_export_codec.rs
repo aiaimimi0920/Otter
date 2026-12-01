@@ -135,7 +135,7 @@ impl Sink<'_> {
         // per-input-frame rounding errors or buffering duplicate images.
         let ticks = |rate: u32| (to * rate).div_ceil(1000) - (from * rate).div_ceil(1000);
         Ok(match self {
-            Self::Webp(w) => Self::Webp(w.frame_opaque(p, to - from)?),
+            Self::Webp(w) => Self::Webp(w.frame(p, to - from)?),
             Self::Gif(g) => {
                 let n = ticks(100);
                 Self::Gif(if n == 0 { g } else { g.frame(p, n as u16)? })

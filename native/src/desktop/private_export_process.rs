@@ -9,12 +9,17 @@ use windows::{
     },
 };
 
-const TEST: &str = "desktop::record_entry::export_dialog::tests::protected_format_buttons_publish_matching_decodable_files_without_overwrite";
-
 pub(super) fn run(body: impl FnOnce()) {
     // Rust's --exact returns success even for zero matches. Fail on rename
     // rather than accidentally starting a child that exercises nothing.
-    assert_eq!(std::thread::current().name(), Some(TEST));
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    assert!(
+        test.starts_with("desktop::record_entry::export_dialog::tests::")
+            && test
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b':'))
+    );
     unsafe {
         let current = GetThreadDesktop(GetCurrentThreadId()).unwrap();
         let mut name = [0u16; 128];
@@ -46,16 +51,16 @@ pub(super) fn run(body: impl FnOnce()) {
             None,
         )
         .unwrap();
-        let result = child(label);
+        let result = child(label, test);
         CloseDesktop(desktop).expect("close private desktop after child exits");
         assert_eq!(result.unwrap(), 0, "private export process failed");
     }
 }
 
-unsafe fn child(label: String) -> windows::core::Result<u32> {
+unsafe fn child(label: String, test: &str) -> windows::core::Result<u32> {
     let exe = HSTRING::from(std::env::current_exe().unwrap().as_os_str());
     let mut command: Vec<u16> =
-        format!("\"{}\" --exact {TEST} --nocapture\0", exe.to_string_lossy())
+        format!("\"{}\" --exact {test} --nocapture\0", exe.to_string_lossy())
             .encode_utf16()
             .collect();
     let mut desktop: Vec<u16> = label.encode_utf16().chain([0]).collect();

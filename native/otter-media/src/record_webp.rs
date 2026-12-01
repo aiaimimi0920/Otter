@@ -1,7 +1,7 @@
 //! Lossless delta animation. Only a completed private staging stream is returned;
 //! seeking is used to extend holds without emitting identical frames.
 use crate::{
-    anim_quantize::{changed_bounds_opaque, changes, Rect},
+    anim_quantize::{changed_bounds_opaque, opaque_bgra, Rect},
     byte_budget::Lease,
     pixels::{self, Pixels},
 };
@@ -12,6 +12,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Silent capture keeps a bounded private delta stream; the disk quota still
 /// wins for noisy scenes. Audio sessions retain their own shorter PCM limit.
 pub const MAX_DURATION_MS: u32 = 300_000;
+/// Own the exact immutable buffer checked at admission; callers cannot label
+/// arbitrary pixels opaque and have the RGB encoder discard their alpha.
+pub struct OpaqueFrame(Pixels);
+impl OpaqueFrame {
+    pub fn checked(pixels: Pixels) -> io::Result<Self> {
+        if pixels.is_empty() || !opaque_bgra(&pixels) {
+            return Err(io::Error::other(
+                "expected flattened opaque recording surface",
+            ));
+        }
+        Ok(Self(pixels))
+    }
+}
 pub struct Webp<'a, W> {
     out: W,
     size: [u16; 2],
@@ -100,36 +113,18 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         Ok(())
     }
     pub fn frame(self, current: Pixels, ms: u32) -> io::Result<Self> {
-        self.encode_frame(current, ms, false)
+        self.check()?;
+        self.frame_opaque(OpaqueFrame::checked(current)?, ms)
     }
-    /// Caller already validated `anim_quantize::opaque_bgra(&current)`.
-    pub fn frame_opaque(self, current: Pixels, ms: u32) -> io::Result<Self> {
-        self.encode_frame(current, ms, true)
-    }
-    fn encode_frame(
-        mut self,
-        current: Pixels,
-        ms: u32,
-        opaque_validated: bool,
-    ) -> io::Result<Self> {
+    pub fn frame_opaque(mut self, OpaqueFrame(current): OpaqueFrame, ms: u32) -> io::Result<Self> {
         self.total_ms = self
             .total_ms
             .checked_add(ms)
             .filter(|&t| ms != 0 && t <= MAX_DURATION_MS)
             .ok_or_else(|| io::Error::other("invalid WebP duration"))?;
-        let rect = if opaque_validated {
-            changed_bounds_opaque(self.size, self.last.as_deref(), &current, || {
-                self.stop.load(Ordering::Acquire)
-            })
-        } else {
-            changes(
-                self.size,
-                self.last.as_deref(),
-                &current,
-                || self.stop.load(Ordering::Acquire),
-                |_| {},
-            )
-        }
+        let rect = changed_bounds_opaque(self.size, self.last.as_deref(), &current, || {
+            self.stop.load(Ordering::Acquire)
+        })
         .map_err(|e| io::Error::other(format!("WebP frame: {e:?}")))?;
         let Some(rect) = rect else {
             self.held_ms += ms;

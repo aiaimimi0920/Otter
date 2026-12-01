@@ -116,6 +116,13 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
     if state.render_active.get() {
         return defer_nested(hwnd, state, validate);
     }
+    if super::super::pin_window::preview::needs_handoff(state) {
+        // A later real paint retries a failed masked handoff, without a timer
+        // or showing the retired proxy. Consume this invalidation first.
+        drop(validate.then(|| PaintScope::begin(hwnd)));
+        super::super::pin_window::animation::stop(hwnd, state);
+        return LRESULT(0);
+    }
     if super::super::pin_window::preview::active(state)
         && super::super::pin_window::stationary::active(state)
     {

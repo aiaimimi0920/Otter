@@ -304,9 +304,14 @@ fn parked_refresh_failure_retires_stale_redaction_and_locked_parked_pin_syncs_ba
             .unwrap();
         assert!(!preview::fresh(&doc.state));
         preview::FAIL_SUBMIT.with(|fail| fail.set(true));
+        preview::SKIP_HOST_DRAW.set(true);
+        doc.state.pin_resize.prepared.set(false);
         let _ = InvalidateRect(Some(host), None, false);
         SendMessageW(host, WM_PAINT, None, None);
         assert!(!preview::FAIL_SUBMIT.with(|fail| fail.get()));
+        assert!(masked(host) && preview::needs_handoff(&doc.state));
+        assert!(!IsWindowVisible(preview::handle(&doc.state).unwrap()).as_bool());
+        SendMessageW(host, WM_PAINT, None, None);
         assert!(!preview::active(&doc.state));
         assert!(!stationary::active(&doc.state));
         assert!(!masked(host));

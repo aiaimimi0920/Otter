@@ -71,6 +71,7 @@ pub(super) struct Preview {
     stamp: RefCell<Stamp>,
     padding: Cell<u32>,
     locked: Cell<bool>,
+    quarantined: Cell<bool>,
 }
 /// Release transient user-mode software rendering buffers once a stationary preview is parked in DWM.
 /// If a parked pin is later resized across DPI or zoomed again, `Preview::prepare` lazily rebuilds `Canvas`.
@@ -112,6 +113,14 @@ pub(in crate::desktop) fn fresh(state: &State) -> bool {
                 )
         })
 }
+pub(in crate::desktop) fn needs_handoff(state: &State) -> bool {
+    state
+        .pin_animation
+        .preview
+        .borrow()
+        .as_ref()
+        .is_some_and(|p| p.quarantined.get())
+}
 pub(super) unsafe fn begin(hwnd: HWND, state: &State, rect: PinRect) -> Result<()> {
     begin_with_viewport(hwnd, state, rect, None)
 }
@@ -146,6 +155,7 @@ pub(super) unsafe fn begin_with_viewport(
         stamp: RefCell::new(stamp),
         padding: Cell::new(0),
         locked: Cell::new(state.pin_locked.get()),
+        quarantined: Cell::new(false),
     });
     // Finish pixels, opacity, and border in memory first; do not cover a translucent host before spending time preparing the mask.
     let frame = preview.prepare(hwnd, state, rect, viewport)?;
@@ -384,6 +394,7 @@ thread_local! {
     pub(in crate::desktop) static RING_SUBMIT: Cell<Option<(bool, [u32; 2])>> = const { Cell::new(None) };
     pub(in crate::desktop) static BADGE_SUBMIT: Cell<Option<u32>> = const { Cell::new(None) };
     pub(in crate::desktop) static FAIL_SUBMIT: Cell<bool> = const { Cell::new(false) };
+    pub(in crate::desktop) static SKIP_HOST_DRAW: Cell<bool> = const { Cell::new(false) };
     pub(super) static FAILED_HOST_VIEWPORT: Cell<Option<crate::viewport::Viewport>> = const { Cell::new(None) };
 }
 pub(in crate::desktop) unsafe fn mask(hwnd: HWND) -> Result<()> {
@@ -405,12 +416,19 @@ pub(in crate::desktop) unsafe fn hit_update(hwnd: HWND, state: &State) -> Result
     }
 }
 pub(super) unsafe fn finish(hwnd: HWND, state: &State, restore: bool) {
+    let stale = restore && !fresh(state);
     // Move out of the slot and release the mask fence first; the local Rc keeps the preview until the host is fully repainted.
     let preview = state.pin_animation.preview.borrow_mut().take();
     let Some(preview) = preview else {
         return;
     };
     if restore && state.lifetime.owns(hwnd) {
+        if stale {
+            // Host preparation can fail too. Keep the lease but never keep
+            // displaying its pre-edit bitmap while waiting for another paint.
+            preview.quarantined.set(true);
+            let _ = ShowWindow(preview.window.hwnd, SW_HIDE);
+        }
         // Finish the final native frame while the region is still empty; do not expose an old-size GPU buffer first.
         let mut rect = RECT::default();
         if let Err(error) = GetWindowRect(hwnd, &mut rect) {
@@ -425,7 +443,13 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, restore: bool) {
                 width: (rect.right - rect.left).max(1) as u32,
                 height: (rect.bottom - rect.top).max(1) as u32,
             }));
-            crate::desktop::procedure::resize_frame(hwnd, state);
+            #[cfg(test)]
+            let skip = SKIP_HOST_DRAW.take();
+            #[cfg(not(test))]
+            let skip = false;
+            if !skip {
+                crate::desktop::procedure::resize_frame(hwnd, state);
+            }
             state.pin_resize.rect.set(None);
             let prepared = state.pin_resize.prepared.replace(false);
             if !prepared && state.lifetime.owns(hwnd) && IsWindowVisible(hwnd).as_bool() {

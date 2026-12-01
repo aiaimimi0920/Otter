@@ -35,7 +35,8 @@ fn high_change_full_frame_reports_real_cadence_and_enforces_disk_quota() {
         }
         match s.tick(slot * 17, || Ok(frame.into())) {
             Ok(next) => s = next,
-            Err(_) => {
+            Err(error) => {
+                assert_eq!(error.to_string(), "WebP output quota exceeded");
                 rejected = true;
                 break;
             }
