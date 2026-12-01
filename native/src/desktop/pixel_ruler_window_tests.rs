@@ -407,6 +407,16 @@ fn secondary_property_button_forwards_alt_r_while_edit_keeps_input() {
         );
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
         f.state.pin_locked.set(true);
+        let menu = context_menu::build(&f.state).unwrap();
+        assert_eq!(
+            GetMenuState(menu.0, hud::TOGGLE as u32, MF_BYCOMMAND),
+            u32::MAX
+        );
+        context_menu::execute(hwnd, &f.state, hud::TOGGLE).unwrap();
+        assert!(
+            !f.state.canvas.borrow().ruler.enabled,
+            "stale menu command after locking"
+        );
         let locked = alt_r(hwnd);
         assert!(!desktop::tool_panel::ruler_key(&f.state, &locked));
         assert!(desktop::pixel_ruler_hud::shortcut(

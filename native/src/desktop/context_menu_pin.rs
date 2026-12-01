@@ -21,7 +21,10 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
                 MF_STRING,
             )?;
         }
-        if available && state.resolved_display.borrow().is_none() && !state.canvas.borrow().live_pin
+        if available
+            && !state.pin_locked.get()
+            && state.resolved_display.borrow().is_none()
+            && !state.canvas.borrow().live_pin
         {
             use crate::desktop::pixel_ruler_hud::{TOGGLE, TOLERANCE};
             let c = state.canvas.borrow();

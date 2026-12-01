@@ -192,7 +192,7 @@ impl Hud {
 }
 pub(super) unsafe fn command(hwnd: HWND, s: &State, id: usize) {
     let mut c = s.canvas.borrow_mut();
-    if !c.pinned {
+    if !c.pinned || s.pin_locked.get() || s.group_locked.get() {
         return;
     }
     if id == TOGGLE {
