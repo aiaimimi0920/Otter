@@ -15,7 +15,7 @@ import uuid
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[1]
-PIN = "2b6901be854c17747ad7af66dbc339720639692b"
+PIN = "500dcfe826acc7d7aab070998c1607266f386e75"
 TEST = ("desktop::whiteboard_overlay::region::receiver::tests::"
         "synthetic_region_pixels_revoke_and_reconnect_over_candidate")
 
