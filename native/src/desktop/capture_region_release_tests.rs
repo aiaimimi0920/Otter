@@ -66,11 +66,9 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
 #[test]
 fn docked_arrows_move_the_committed_bounds_without_a_loupe_or_system_pointer() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        let dock = bar::docked(); // Same per-thread default read by Ctrl+1.
-        assert!(
-            dock,
-            "ordinary capture must keep the selection after release"
-        );
+        assert!(!bar::docked());
+        bar::toggle_dock(); // Explicit tray opt-in on this private UI thread.
+        let dock = bar::docked();
         let result = select_intent(screen(), vec![], None, false, dock, |hwnd| {
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
             SendMessageW(hwnd, WM_LBUTTONUP, None, at(130, 75));
@@ -117,15 +115,15 @@ fn docked_arrows_move_the_committed_bounds_without_a_loupe_or_system_pointer() {
 }
 
 #[test]
-fn docked_default_keeps_plain_and_shift_release_but_commits_modifier_shortcuts() {
+fn default_release_commits_plain_and_modifier_shortcuts_without_confirmation() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let dock = bar::docked();
-        assert!(dock);
+        assert!(!dock);
         let mut keys = [0u8; 256];
         SetKeyboardState(&keys).unwrap();
         for (flags, alt, expected_done, expected_intent) in [
-            (0usize, false, false, None),
-            (4, false, false, None),
+            (0usize, false, true, Some(Intent::Pin)),
+            (4, false, true, Some(Intent::Pin)),
             (8, false, true, Some(Intent::CopyOnly)),
             (12, false, true, Some(Intent::ExportDialog)),
             (0, true, true, Some(Intent::PinAndEdit)),

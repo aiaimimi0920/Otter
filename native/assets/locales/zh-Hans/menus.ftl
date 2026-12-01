@@ -50,7 +50,7 @@ record-trim-start = 起点（毫秒）
 record-trim-end = 终点（毫秒）
 record-trim-info = 已选 { $selected } / { $total } 毫秒。源文件 { $bytes } 字节，按时长估算选段源数据约 { $estimate } 字节。导出上限 256 MiB。
 record-trim-invalid = 起点必须早于终点，且两者均须在录像范围内。
-record-status = { $seconds } 秒 / 60 秒 · { $fps } fps · 已暂存 { $kib } KiB / 256 MiB
+record-status = { $seconds } 秒 · { $fps } fps · { $kib } KiB / 256 MiB · 静音限 5 分钟，有声限 1 分钟
 record-no-space = 所选区域外没有足够空间放置受保护的控制条。
 ## Native tool names include their existing keyboard shortcut.
 tool-pan = 移动	V
@@ -222,5 +222,5 @@ clipboard-invalid-text = 历史文字超出内容预算或格式无效。
 pin-ruler-toggle = 像素标尺 · 拖动测量（Alt+R）
 pin-ruler-tolerance = 切换标尺容差（当前：{ $value }）
 pin-ruler-reading = { $width } × { $height } px · ← { $left } ↑ { $top } → { $right } ↓ { $bottom }
-edit-text-callout = 引线气泡 · 单击放置文本框，再按住拖向目标
+edit-text-callout = 引线气泡 · 按下放置文字框，按住拖向目标，松手输入
 pin-ruler-drag-size = { $width } × { $height } px

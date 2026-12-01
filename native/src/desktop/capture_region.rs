@@ -311,10 +311,6 @@ unsafe extern "system" fn procedure(
         return LRESULT(0);
     }
     match message {
-        WM_KEYDOWN
-            if !model.is_dragging()
-                && model.rect.is_none()
-                && super::capture_selection::step_pointer(hwnd, wparam) => {}
         WM_LBUTTONDOWN => {
             state.press.set(Some(point()));
             state.pointer.set(Some(point()));

@@ -202,10 +202,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 state.done.set(true);
             }
         }
-        WM_KEYDOWN
-            if !state.adjusting.get()
-                && !model.is_dragging()
-                && super::super::capture_selection::step_pointer(hwnd, wp) => {}
         WM_KEYDOWN if region_keys(state, wp) => {}
         WM_LBUTTONDOWN => {
             state.pointer.set(Some(point));

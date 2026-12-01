@@ -5,25 +5,65 @@ use std::time::Instant;
 
 #[test]
 fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
-    const W: usize = 640;
-    const H: usize = 360;
+    measure::<640, 360>(30, 30, 48, 5, false);
+}
+#[test]
+fn long_silent_60hz_distinct_frames_survive_staging_and_mp4_decode() {
+    measure::<192, 96>(60, 3660, 12, 12, false);
+}
+#[test]
+fn wall_clock_source_reports_missed_slots_without_replaying_them() {
+    measure::<640, 360>(60, 360, 32, 9, true);
+}
+fn measure<const W: usize, const H: usize>(
+    fps: u32,
+    frames: u32,
+    block: usize,
+    bits: usize,
+    paced: bool,
+) {
     let dir = Dir::new();
     let stop = AtomicBool::new(false);
     let origin = Instant::now();
     let mut source_time = std::time::Duration::ZERO;
     let mut submit_time = std::time::Duration::ZERO;
-    let mut s = Session::start(&dir.0, [W as u16, H as u16], 30, 2000, 16 << 20, 0, &stop).unwrap();
-    for id in 0..30_u64 {
+    let ms = frames * 1000 / fps;
+    let mut s = Session::start(
+        &dir.0,
+        [W as u16, H as u16],
+        fps,
+        ms.into(),
+        16 << 20,
+        0,
+        &stop,
+    )
+    .unwrap();
+    let mut admitted = Vec::new();
+    let clock = Instant::now();
+    let mut next = 0;
+    while next < frames {
+        let mut t = (next * 1000).div_ceil(fps);
+        if paced && next != 0 {
+            let deadline = clock + std::time::Duration::from_millis(t.into());
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            t = clock.elapsed().as_millis() as u32;
+        }
+        let id = (t * fps) / 1000;
+        if id >= frames {
+            break;
+        }
+        next = id + 1;
         let tick = Instant::now();
         s = s
-            .tick((id * 1000).div_ceil(30), || {
+            .tick(t.into(), || {
+                admitted.push((id, t));
                 let source = Instant::now();
                 let mut frame = [32, 32, 32, 255].repeat(W * H);
                 // Constant backgrounds make source IDs independently readable after H.264.
-                for bit in 0..5 {
+                for bit in 0..bits {
                     if id & (1 << bit) != 0 {
-                        for row in frame.chunks_exact_mut(W * 4).take(48) {
-                            row[bit * 64 * 4..(bit * 64 + 48) * 4].fill(255);
+                        for row in frame.chunks_exact_mut(W * 4).take(block) {
+                            row[bit * block * 4..(bit + 1) * block * 4].fill(255);
                         }
                     }
                 }
@@ -34,8 +74,13 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
             .unwrap();
         submit_time += tick.elapsed();
     }
-    assert_eq!(s.admitted_frames(), 30);
-    let recording = s.finish(1000).unwrap();
+    assert_eq!(s.admitted_frames() as usize, admitted.len());
+    assert!(admitted.len() >= 2, "need a sequence to measure cadence");
+    if !paced {
+        assert_eq!(admitted.len(), frames as usize);
+    }
+    let recording = s.finish(ms.into()).unwrap();
+    let stage_bytes = recording.encoded_len();
     let staging = origin.elapsed();
     let out = dir.0.join("silent.mp4");
     let mut file = fs::File::options()
@@ -65,6 +110,7 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
     )
     .unwrap();
     let encoded = encoding.elapsed();
+    let bytes = file.metadata().unwrap().len();
     drop(file);
     let decoding = Instant::now();
     unsafe {
@@ -85,7 +131,7 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
         let mut ids = Vec::new();
         let mut pts = Vec::new();
         let mut end = 0;
-        for _ in 0..64 {
+        for _ in 0..frames + 32 {
             let (mut sample, mut flags, mut time) = (None, 0, 0);
             reader
                 .ReadSample(
@@ -102,10 +148,10 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
                 let mut data = std::ptr::null_mut();
                 let mut len = 0;
                 buf.Lock(&mut data, None, Some(&mut len)).unwrap();
-                assert!(24 * stride + 280 < len as usize);
-                let mut id = 0_u8;
-                for bit in 0..5 {
-                    if *data.add(24 * stride + bit * 64 + 24) > 128 {
+                assert!(block / 2 * stride + bits * block < len as usize);
+                let mut id = 0_u32;
+                for bit in 0..bits {
+                    if *data.add(block / 2 * stride + bit * block + block / 2) > 128 {
                         id |= 1 << bit;
                     }
                 }
@@ -121,12 +167,14 @@ fn thirty_distinct_synthetic_frames_survive_mp4_admission_and_decode() {
         drop(reader);
         MFShutdown().unwrap();
         fs::remove_file(out).unwrap();
-        eprintln!("640x360 synthetic admitted=30 source={source_time:?} submit_excluding_source={:?} stage={staging:?} MP4 encode={encoded:?} decode={:?} decoded={ids:?} pts_hns={pts:?} end_hns={end}", submit_time - source_time, decoding.elapsed());
-        assert_eq!(ids, (0..30).collect::<Vec<u8>>());
-        assert_eq!(pts.len(), 30);
-        assert!(pts
-            .windows(2)
-            .all(|p| (333_330..=333_340).contains(&(p[1] - p[0]))));
-        assert!((end - 10_000_000_i64).abs() <= 10);
+        eprintln!("{W}x{H} synthetic {fps}Hz paced={paced} admitted={} missed_slots={} decoded={} source={source_time:?} submit_excluding_source={:?} stage={staging:?} stage_bytes={stage_bytes} MP4 encode={encoded:?} bytes={bytes} decode={:?} end_hns={end}", admitted.len(), frames as usize - admitted.len(), ids.len(), submit_time - source_time, decoding.elapsed());
+        assert_eq!(ids, admitted.iter().map(|&(id, _)| id).collect::<Vec<_>>());
+        for (time, &(_, ms)) in pts.iter().zip(&admitted) {
+            assert!(
+                (*time - i64::from(ms) * 10_000).abs() <= 10,
+                "{time} vs {ms} ms"
+            );
+        }
+        assert!((end - i64::from(ms) * 10_000).abs() <= 10);
     }
 }

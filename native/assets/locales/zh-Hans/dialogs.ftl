@@ -369,3 +369,4 @@ export-padding-label = 边距
 export-radius-label = 圆角
 watermark-default-saved = 已保存默认模板。全局开关未改变。
 beautify-numbers-invalid = 请输入 0–256 的边距和 0–48 的圆角半径。
+watermark-preview = 实时预览 · 仅本次导出

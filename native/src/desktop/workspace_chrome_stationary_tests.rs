@@ -10,6 +10,55 @@ unsafe fn masked(hwnd: HWND) -> bool {
 }
 
 #[test]
+fn shared_border_releases_clipped_old_mosaic_only_after_submitting_new_pixels() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let mut app = visible_app();
+        let doc = &app.documents[0];
+        let host = doc.window.0;
+        let mut c = desktop::edit_properties::redaction_output_tests::fixture(true);
+        c.select_tool(crate::editor::Tool::Pan);
+        c.viewport.scale = 96. / windows::Win32::UI::HiDpi::GetDpiForWindow(host) as f32;
+        c.viewport.origin = Default::default();
+        *doc.state.canvas.borrow_mut() = c;
+        app.sync_workspace_chrome(true);
+        let doc = &app.documents[0];
+        preview::OBSERVE_RING.set(true);
+        let begin = || {
+            SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+            let (clipped, colors) = preview::RING_SUBMIT.take().expect("shared ULW frame");
+            assert!(clipped, "previous complete bitmap exposed before ULW");
+            colors
+        };
+        let a = begin();
+        assert_ne!(a[0], a[1]);
+        SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+        animation::stop(host, &doc.state);
+        doc.state
+            .canvas
+            .borrow_mut()
+            .editor
+            .translate(0, crate::viewport::Point { x: 27., y: 0. })
+            .unwrap();
+        assert_eq!(begin(), [a[1], a[0]]);
+        SetWindowPos(
+            host,
+            None,
+            300,
+            240,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+        assert!(stationary::active(&doc.state) && preview::fresh(&doc.state) && masked(host));
+        preview::OBSERVE_RING.set(false);
+        app.shutdown();
+    });
+}
+
+#[test]
 fn translucent_idle_reuses_one_frame_and_refreshes_opacity_without_blocking_save() {
     unsafe {
         for backend in [

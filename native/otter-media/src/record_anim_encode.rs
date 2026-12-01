@@ -61,7 +61,9 @@ impl<'a, W: Write> Gif<'a, W> {
         self.elapsed = self
             .elapsed
             .checked_add(centiseconds)
-            .filter(|&t| t <= 6000 && centiseconds > 0)
+            .filter(|&t| {
+                u32::from(t) <= crate::record_webp::MAX_DURATION_MS / 10 && centiseconds > 0
+            })
             .ok_or_else(|| io::Error::other("invalid GIF duration"))?;
         let delta = index(self.size, self.previous.as_deref(), &pixels, || {
             self.stop.load(Ordering::Acquire)

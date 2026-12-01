@@ -63,7 +63,11 @@ pub(super) fn worker(
             &std::env::temp_dir(),
             size,
             fps,
-            60_000,
+            if sound.is_some() {
+                60_000
+            } else {
+                u64::from(otter_runtime::record_webp::MAX_DURATION_MS)
+            },
             256 << 20,
             0,
             cancel,

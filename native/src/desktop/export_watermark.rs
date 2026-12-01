@@ -29,7 +29,7 @@ impl Default for Settings {
             position: 4,
             angle: -30,
             step: [240, 144],
-            size: 24,
+            size: 32,
             rgb: 0xffffff,
             opacity: 65,
         }
@@ -197,6 +197,34 @@ pub(in crate::desktop) unsafe fn paint_scaled(
                 return;
             }
             let (sin, cos) = (p.angle as f32).to_radians().sin_cos();
+            if matches!(s.layout(), Layout::Badge(_)) {
+                // Give glyphs one continuous contrasting field rather than
+                // letting busy source detail show through every counter.
+                let mut identity = Default::default();
+                target.GetTransform(&mut identity);
+                identity.M11 = 1.;
+                identity.M22 = 1.;
+                identity.M12 = 0.;
+                identity.M21 = 0.;
+                identity.M31 = 0.;
+                identity.M32 = 0.;
+                target.SetTransform(&identity);
+                let [cx, cy] = p.center.map(|v| v as f32);
+                let [hw, hh] = size.map(|v| v as f32 / 2.);
+                target.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: (cx - hw - 5.) * sx,
+                            top: (cy - hh - 2.) * sy,
+                            right: (cx + hw + 5.) * sx,
+                            bottom: (cy + hh + 2.) * sy,
+                        },
+                        radiusX: 4. * sx,
+                        radiusY: 4. * sy,
+                    },
+                    &edge,
+                );
+            }
             for run in &runs {
                 let x = run.baseline[0] - size[0] as f32 / 2.;
                 let y = run.baseline[1] - size[1] as f32 / 2.;

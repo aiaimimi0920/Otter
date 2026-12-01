@@ -8,6 +8,9 @@ use image_webp::{ColorType, WebPEncoder};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Silent capture keeps a bounded private delta stream; the disk quota still
+/// wins for noisy scenes. Audio sessions retain their own shorter PCM limit.
+pub const MAX_DURATION_MS: u32 = 300_000;
 pub struct Webp<'a, W> {
     out: W,
     size: [u16; 2],
@@ -82,7 +85,7 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         self.total_ms = self
             .total_ms
             .checked_add(ms)
-            .filter(|&t| ms != 0 && t <= 60_000)
+            .filter(|&t| ms != 0 && t <= MAX_DURATION_MS)
             .ok_or_else(|| io::Error::other("invalid WebP duration"))?;
         let rect = changes(
             self.size,

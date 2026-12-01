@@ -70,9 +70,8 @@ impl Window {
                 GWL_EXSTYLE,
                 style & !((WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0 as isize),
             );
-            if SetWindowRgn(hwnd, None, false) == 0 {
-                return Err(windows::core::Error::from_win32());
-            }
+            // The ring may still wrap the previous lease's complete bitmap.
+            // Keep its center clipped until the replacement ULW succeeds.
             return Ok(result);
         }
         static CLASS_RESULT: OnceLock<std::result::Result<(), windows::core::HRESULT>> =

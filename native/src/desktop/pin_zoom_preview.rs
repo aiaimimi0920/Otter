@@ -155,7 +155,11 @@ pub(super) unsafe fn begin_with_viewport(
         if FAIL_SUBMIT.with(Cell::get) {
             FAILED_HOST_VIEWPORT.with(|seen| seen.set(Some(state.canvas.borrow().viewport)));
         }
-        preview.submit(frame, rect)
+        preview.submit(frame, rect)?;
+        if preview.window.shared() && SetWindowRgn(preview.window.hwnd, None, false) == 0 {
+            return Err(windows::core::Error::from_win32());
+        }
+        Ok(())
     }) {
         finish(hwnd, state, true);
         return Err(error);
@@ -230,6 +234,7 @@ impl Preview {
         let pending = {
             let mut slot = self.canvas.borrow_mut();
             let canvas = slot.as_mut().expect("preview canvas initialized");
+            canvas.show_lock_marks = state.pin_locked.get();
             canvas.display_waiting = state.canvas.borrow().display_waiting;
             // Preview geometry is speculative. Never mutate the host viewport before presentation commits.
             canvas.viewport = viewport.unwrap_or_else(|| state.canvas.borrow().viewport);
@@ -260,6 +265,19 @@ impl Preview {
             ));
         }
         let (pending, padding) = frame;
+        #[cfg(test)]
+        if self.window.shared() && OBSERVE_RING.get() {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            let clipped = GetWindowRgn(self.window.hwnd, region) != RGN_ERROR
+                && !PtInRegion(region, 20 + padding as i32, 20 + padding as i32).as_bool();
+            let _ = DeleteObject(region.into());
+            let pair = [20, 47].map(|x| {
+                pending
+                    .fixture_pixel(x + padding as i32, 20 + padding as i32)
+                    .0
+            });
+            RING_SUBMIT.set(Some((clipped, pair)));
+        }
         pending.present_at(
             self.window.hwnd,
             Some(POINT {
@@ -353,6 +371,8 @@ pub(super) unsafe fn present_with_viewport(
 }
 #[cfg(test)]
 thread_local! {
+    pub(in crate::desktop) static OBSERVE_RING: Cell<bool> = const { Cell::new(false) };
+    pub(in crate::desktop) static RING_SUBMIT: Cell<Option<(bool, [u32; 2])>> = const { Cell::new(None) };
     pub(super) static FAIL_SUBMIT: Cell<bool> = const { Cell::new(false) };
     pub(super) static FAILED_HOST_VIEWPORT: Cell<Option<crate::viewport::Viewport>> = const { Cell::new(None) };
 }

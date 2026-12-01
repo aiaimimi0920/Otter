@@ -87,7 +87,14 @@ impl Sink<'_> {
                         (ms * fps + 500) / 1000
                     }
                 };
-                for tick in boundary(from)..boundary(to) {
+                let slots = boundary(from)..boundary(to);
+                if audio.is_none() {
+                    return Ok(Self::Mp4(
+                        m.silent_span(&p, stop, from, to)
+                            .map_err(io::Error::other)?,
+                    ));
+                }
+                for tick in slots {
                     m = m
                         .frame_until(&p, stop, i64::from(end_ms) * 10_000)
                         .map_err(io::Error::other)?;
@@ -155,8 +162,9 @@ pub(in crate::desktop) fn encode(
     let (w, h) = dec.dimensions();
     let duration = dec.loop_duration();
     if !dec.is_animated()
-        || !(1..=60_000).contains(&duration)
-        || !(1..=3600).contains(&dec.num_frames())
+        || !(1..=u64::from(otter_runtime::record_webp::MAX_DURATION_MS)).contains(&duration)
+        || !(1..=otter_runtime::record_webp::MAX_DURATION_MS * 60 / 1000)
+            .contains(&dec.num_frames())
         || w == 0
         || h == 0
         || w.max(h) > 16384

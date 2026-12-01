@@ -9,24 +9,35 @@ pub struct Preview {
     pub height: u32,
     pub pixels: crate::pixels::Pixels,
 }
-pub(super) fn dimensions(width: u32, height: u32) -> Result<(u32, u32)> {
+#[cfg(test)]
+fn dimensions(width: u32, height: u32) -> Result<(u32, u32)> {
+    bounded_dimensions(width, height, MAX_EDGE)
+}
+pub(super) fn bounded_dimensions(width: u32, height: u32, max: u32) -> Result<(u32, u32)> {
     if width == 0 || height == 0 {
         return Err(Error::new(E_INVALIDARG, "Empty drag preview"));
     }
     let edge = width.max(height);
-    if edge <= MAX_EDGE {
+    if edge <= max {
         return Ok((width, height));
     }
     Ok((
-        ((width as u64 * MAX_EDGE as u64) / edge as u64).max(1) as u32,
-        ((height as u64 * MAX_EDGE as u64) / edge as u64).max(1) as u32,
+        ((width as u64 * max as u64) / edge as u64).max(1) as u32,
+        ((height as u64 * max as u64) / edge as u64).max(1) as u32,
     ))
 }
 pub(super) fn prepare(factory: &IWICImagingFactory, source: &IWICBitmap) -> Result<Preview> {
+    prepare_bounded(factory, source, MAX_EDGE)
+}
+pub(super) fn prepare_bounded(
+    factory: &IWICImagingFactory,
+    source: &IWICBitmap,
+    max: u32,
+) -> Result<Preview> {
     unsafe {
         let (mut width, mut height) = (0, 0);
         source.GetSize(&mut width, &mut height)?;
-        let (width, height) = dimensions(width, height)?;
+        let (width, height) = bounded_dimensions(width, height, max)?;
         let scaler = factory.CreateBitmapScaler()?;
         scaler.Initialize(source, width, height, WICBitmapInterpolationModeFant)?;
         // Shell helpers premultiply internally; deliver straight alpha to avoid darkening translucent images again.

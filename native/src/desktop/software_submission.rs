@@ -16,6 +16,10 @@ pub struct Submission {
     opacity: f32,
 }
 impl Submission {
+    #[cfg(test)]
+    pub(in crate::desktop) unsafe fn fixture_pixel(&self, x: i32, y: i32) -> COLORREF {
+        GetPixel(self.bitmap.dc(), x, y)
+    }
     pub(in crate::desktop) fn framed(self, padding: u32, border: bool) -> Result<Self> {
         Ok(Self::new(
             Rc::new(self.bitmap.framed(padding, self.opacity, border)?),

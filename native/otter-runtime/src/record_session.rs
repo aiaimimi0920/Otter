@@ -13,7 +13,7 @@ mod stage;
 pub use stage::Recording;
 
 pub struct Session<'a> {
-    stream: Webp<'a, stage::Stage>,
+    stream: Webp<'a, io::BufWriter<stage::Stage>>,
     pending: Option<(u64, Pixels)>,
     stop: &'a AtomicBool,
     fps: u32,
@@ -36,13 +36,19 @@ impl<'a> Session<'a> {
         stop: &'a AtomicBool,
     ) -> io::Result<Self> {
         if !matches!(fps, 15 | 30 | 60)
-            || !(1..=60_000).contains(&limit_ms)
+            || !(1..=u64::from(crate::record_webp::MAX_DURATION_MS)).contains(&limit_ms)
             || stop.load(Ordering::Acquire)
         {
             return Err(io::Error::other("invalid or cancelled recording session"));
         }
         let disk = stage::Stage::create(directory, disk_bytes)?;
-        let stream = Webp::start(disk, size, disk_bytes, stop)?;
+        // Coalesce ANMF header writes; never queue whole frames for disk I/O.
+        let stream = Webp::start(
+            io::BufWriter::with_capacity(64 << 10, disk),
+            size,
+            disk_bytes,
+            stop,
+        )?;
         Ok(Self {
             stream,
             pending: None,
@@ -165,6 +171,8 @@ impl<'a> Session<'a> {
             .stream
             .frame(pixels, duration)?
             .finish()?
+            .into_inner()
+            .map_err(|e| e.into_error())?
             .seal(self.fps)?;
         if self.stop.load(Ordering::Acquire) {
             return Err(io::Error::other("recording cancelled"));

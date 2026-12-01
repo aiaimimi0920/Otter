@@ -59,8 +59,9 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
     let total = decoder.loop_duration();
     if bytes > 256 << 20
         || !decoder.is_animated()
-        || !(1..=60_000).contains(&total)
-        || !(1..=3600).contains(&decoder.num_frames())
+        || !(1..=u64::from(otter_runtime::record_webp::MAX_DURATION_MS)).contains(&total)
+        || !(1..=otter_runtime::record_webp::MAX_DURATION_MS * 60 / 1000)
+            .contains(&decoder.num_frames())
         || w.min(h) == 0
         || w.max(h) > 16384
         || w * h > 3840 * 2160

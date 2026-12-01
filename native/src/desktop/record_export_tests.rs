@@ -13,6 +13,8 @@ struct Dir(PathBuf, Vec<fs::File>);
 mod audio;
 #[path = "record_cadence_tests.rs"]
 mod cadence;
+#[path = "private_export_process.rs"]
+mod private_export_process;
 impl Dir {
     fn new() -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -81,7 +83,13 @@ unsafe fn click_with(id: u16, d: &Dir, span: Option<[&str; 2]>, sound: bool) -> 
         Some(WPARAM(id.into())),
         Some(LPARAM(child.0 as isize)),
     );
-    s.choice.get()
+    let choice = s.choice.get();
+    drop(_win);
+    assert!(
+        !IsWindow(Some(h)).as_bool(),
+        "owned export dialog must be destroyed"
+    );
+    choice
 }
 unsafe fn inspect_gif(path: &Path, delays: [u8; 2]) {
     let mut b = fs::read(path).unwrap();
@@ -113,7 +121,7 @@ unsafe fn inspect_gif(path: &Path, delays: [u8; 2]) {
     drop(stream);
     b.clear();
 }
-unsafe fn inspect_mp4(path: &Path, expected: usize) {
+unsafe fn inspect_mp4(path: &Path, end_hns: i64) {
     let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None).unwrap();
     let v = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
     let t = reader.GetNativeMediaType(v, 0).unwrap();
@@ -126,24 +134,30 @@ unsafe fn inspect_mp4(path: &Path, expected: usize) {
             .code(),
         MF_E_INVALIDSTREAMNUMBER
     );
-    let mut samples = 0;
+    let mut ends = Vec::new();
     for _ in 0..16 {
         let mut flags = 0;
         let mut s = None;
         reader
             .ReadSample(v, 0, None, Some(&mut flags), None, Some(&mut s))
             .unwrap();
-        if s.is_some() {
-            samples += 1;
+        if let Some(sample) = s {
+            let pts = sample.GetSampleTime().unwrap();
+            assert!((pts - ends.last().copied().unwrap_or(0_i64)).abs() <= 10);
+            ends.push(pts + sample.GetSampleDuration().unwrap());
         }
         if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
             break;
         }
     }
-    assert_eq!(samples, expected);
+    assert_eq!(ends.len(), 2, "one sample per distinct held image");
+    assert!((ends[1] - end_hns).abs() <= 10, "{ends:?}");
 }
 #[test]
 fn protected_format_buttons_publish_matching_decodable_files_without_overwrite() {
+    private_export_process::run(check_format_buttons);
+}
+fn check_format_buttons() {
     let d = Dir::new();
     let stop = AtomicBool::new(false);
     unsafe {
@@ -203,7 +217,9 @@ fn protected_format_buttons_publish_matching_decodable_files_without_overwrite()
                     Format::Gif => {
                         inspect_gif(&out, if span.is_some() { [5, 10] } else { [10, 20] })
                     }
-                    Format::Mp4 => inspect_mp4(&out, if span.is_some() { 5 } else { 9 }),
+                    Format::Mp4 => {
+                        inspect_mp4(&out, if span.is_some() { 1_500_000 } else { 3_000_000 })
+                    }
                 }
                 fs::remove_file(out).unwrap();
                 fs::remove_file(old).unwrap();

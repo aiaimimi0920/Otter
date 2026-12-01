@@ -34,6 +34,9 @@ a hardware acceptance record.
 * **Lock one pin:** In browse mode press `L` or toggle the lock in its context
   menu. The workspace remembers this lock. Dragging, resizing, wheel zoom,
   edit entry and Escape dismissal are blocked; it does not enable pass-through.
+  Corner lock badges are display chrome and are not exported.
+
+* **Recording limits:** Silent region/window capture allows five minutes; explicit audio capture retains its one-minute limit. The private lossless staging file and the final output each have a 256 MiB limit, which noisy footage can reach earlier. The selected 15, 30 or 60 fps is an admission ceiling, not a guarantee of new source frames. Silent MP4 stores an unchanged interval as one sample with its duration instead of manufacturing duplicate images.
 * **Search stored items:** History matches stored color, ID, dimensions and UTC date.
   In the pin menu, **Search favorites…** also matches notes, source labels or
   OCR summaries when already saved. Multiple words must all match; searching
@@ -63,7 +66,7 @@ a hardware acceptance record.
 * **Copying a pin:** `Ctrl+C` queues the image; it does not wait for encoding or for another app to release the clipboard. Wait for **Pin image copied** before pasting in another window. An earlier paste can still read the previous image. This confirms a completed write, not ongoing ownership: a subsequent copy in another app takes precedence.
 * **Beautified export:** Choose **Beautify…** on the pin's edit strip (`Ctrl+E`), or open the export dialog (`Ctrl+S`) and expand **Beautify…**. Click the background or aspect button to cycle choices; Custom provides two color pickers. Padding, radius, shadow and optional title-bar decorations change the outer canvas only. The thumbnail shows transparent areas on a checkerboard; the checkerboard is not exported. Export uses the current preview's encoded bytes. Disable beautification for the original tight bounds.
   After a successful export the next dialog restores your style. Cancelling or failing to write the image leaves the previous style unchanged.
-* **Region release:** By default, releasing the mouse keeps the selection so arrows move it by one physical pixel (Shift: ten) or edge/corner drags resize it; press Enter to pin, click a selector action, or press Esc to discard. Holding `Ctrl` (copy only), `Alt` (pin and edit), or `Ctrl+Shift` (open export) on release still commits immediately. Turn off **Adjust region before capture** in the tray for immediate plain-release pinning too.
+* **Region release:** Ordinary release pins immediately. Enable **Adjust region before capture** in the tray to keep the released selection: arrows move it by one physical pixel (Shift: ten), edge/corner drags resize it, Enter pins and Esc discards. Holding `Ctrl` (copy only), `Alt` (pin and edit), or `Ctrl+Shift` (open export) on release commits immediately in either mode.
 * **Static editing:** Rectangular Blur/Mosaic use the same effects as their brush
   counterparts. Text boxes have wrapping and padding; serial arrows keep the number's
   circle separate from its tip. Plain Unicode text pasted as a *new pin* becomes

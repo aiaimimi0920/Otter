@@ -349,6 +349,7 @@ stitch-invalid = Check the spacing and PNG destination.
 pin-stitch-vertical = Stitch selected pins vertically
 pin-stitch-grid = Stitch selected pins into a grid
 watermark-title = Watermark settings
+watermark-preview = Live preview · this export
 watermark-set-default = Set as default template
 export-effect-label = Effect
 export-padding-label = Padding

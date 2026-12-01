@@ -86,7 +86,16 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 HTCLIENT as isize
             );
             let pt = |n| Some(packed(POINT { x: n, y: n }));
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, pt(24));
+            if menu {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, None, pt(24));
+            } else {
+                SendMessageW(
+                    hwnd,
+                    WM_NCLBUTTONDOWN,
+                    Some(WPARAM(HTCAPTION as usize)),
+                    Some(packed(start)),
+                );
+            }
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), pt(66));
             SendMessageW(hwnd, WM_LBUTTONUP, None, pt(84));
             paint();

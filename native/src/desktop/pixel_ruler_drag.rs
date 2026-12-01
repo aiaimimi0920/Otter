@@ -37,6 +37,19 @@ pub(in crate::desktop) unsafe fn gesture(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
+    // A cached caption hit can arrive just after the menu or shortcut switched
+    // modes. Do not hand that press to DefWindowProc's modal system move loop.
+    if msg == WM_NCLBUTTONDOWN && wp.0 == HTCAPTION as usize && s.canvas.borrow().ruler.enabled {
+        let mut p = POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        };
+        if ScreenToClient(hwnd, &mut p).as_bool() {
+            let packed = LPARAM(p.x as u16 as isize | ((p.y as u16 as isize) << 16));
+            gesture(hwnd, s, WM_LBUTTONDOWN, WPARAM(1), packed);
+        }
+        return true;
+    }
     if !matches!(
         msg,
         WM_LBUTTONDOWN
@@ -129,7 +142,9 @@ pub(in crate::desktop) unsafe fn gesture(
         }
     } else if matches!(msg, WM_LBUTTONUP | WM_MOUSEMOVE) {
         let Some(d) = c.ruler.drag.as_mut().filter(|d| d.active) else {
-            return false;
+            // Preserve hover tracking (already observed by the window proc),
+            // but never let a held/released measurement fall through to Pan.
+            return msg == WM_LBUTTONUP || wp.0 & 1 != 0;
         };
         if !d.invalid {
             d.update(p);

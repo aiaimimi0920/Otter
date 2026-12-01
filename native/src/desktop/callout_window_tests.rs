@@ -34,13 +34,27 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
             scale: 96. / dpi,
         };
         let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
+        f.state.canvas.borrow_mut().software_renderer = true;
+        let pixel = |x, y| {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
+            SendMessageW(hwnd, WM_PAINT, None, None);
+            f.state
+                .canvas
+                .borrow()
+                .ruler_strip(desktop::ruler_surface::Strip { x, y, w: 1, h: 1 })
+                .unwrap()
+                .pixels
+                .to_vec()
+        };
         let begin = || {
+            let under = pixel(84, 36);
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(72, 36));
-            SendMessageW(hwnd, WM_LBUTTONUP, None, p(72, 36));
             assert!(f.state.inline_text.borrow().is_none());
             assert!(f.state.canvas.borrow().callout_drag.is_some());
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(72, 36));
+            assert_ne!(pixel(84, 36), under, "box visible on first down");
+            let under = pixel(60, 44);
             SendMessageW(hwnd, WM_MOUSEMOVE, None, p(48, 44));
+            assert_ne!(pixel(60, 44), under, "live leader before release");
             SendMessageW(hwnd, WM_LBUTTONUP, None, p(12, 52));
             let edit = GetFocus();
             assert!(
@@ -114,8 +128,6 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
         );
         drop(c);
         for (target, release) in [(42, 92), (210, 235)] {
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(release, 100));
-            SendMessageW(hwnd, WM_LBUTTONUP, None, p(release, 100));
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(release, 100));
             SendMessageW(hwnd, WM_LBUTTONUP, None, p(target, 100));
             SetWindowTextW(GetFocus(), windows::core::w!("Note")).unwrap();

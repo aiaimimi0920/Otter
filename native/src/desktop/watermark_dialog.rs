@@ -25,7 +25,7 @@ fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dw(&mut v, 0);
-    v.extend([22, 0, 0, 536, 229, 0, 0]);
+    v.extend([23, 0, 0, 560, 229, 0, 0]);
     string(&mut v, text("watermark-title"));
     v.push(9);
     string(&mut v, "Microsoft YaHei UI");
@@ -89,7 +89,8 @@ fn template() -> Vec<u32> {
         }
     }
     item(19, 0x82, 0, 8, 187, 292, 18, "");
-    item(21, 0x82, 0x000D, 308, 6, 220, 199, "");
+    item(22, 0x82, 0, 308, 6, 244, 14, text("watermark-preview"));
+    item(21, 0x82, 0x000D, 308, 22, 244, 178, "");
     item(
         20,
         0x80,
@@ -104,7 +105,7 @@ fn template() -> Vec<u32> {
         1,
         0x80,
         WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        160,
+        408,
         208,
         65,
         16,
@@ -114,7 +115,7 @@ fn template() -> Vec<u32> {
         2,
         0x80,
         WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        234,
+        484,
         208,
         65,
         16,
@@ -217,9 +218,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     if msg == WM_DRAWITEM && wp.0 == 21 && !ptr.is_null() {
         let s = &*ptr;
         let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
-        crate::desktop::thumbnail_display::paint(
+        use windows::Win32::Graphics::Gdi::{GetStockObject, SetDCBrushColor, DC_BRUSH, HBRUSH};
+        SetDCBrushColor(
+            item.hDC,
+            dialog_controls::color(neuro_mini_ui::Palette::default().surface),
+        );
+        crate::desktop::thumbnail_display::paint_on(
             item,
             s.preview.thumbnail.as_ref().filter(|_| s.valid),
+            HBRUSH(GetStockObject(DC_BRUSH).0),
         );
         return 1;
     }

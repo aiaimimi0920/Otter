@@ -1,37 +1,8 @@
 //! Bounded selection gestures on frozen frames; retain only rectangles/current transactions, without image/history allocation.
 use windows::Win32::{
-    Foundation::{HWND, POINT, RECT, WPARAM},
+    Foundation::{POINT, RECT, WPARAM},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
-
-pub(super) unsafe fn step_pointer(hwnd: HWND, key: WPARAM) -> bool {
-    if !(0x25..=0x28).contains(&key.0)
-        || GetFocus() != hwnd
-        || GetForegroundWindow() != hwnd
-        || !IsWindowEnabled(hwnd).as_bool()
-    {
-        return false;
-    }
-    let mut point = POINT::default();
-    if GetCursorPos(&mut point).is_err() {
-        return false;
-    }
-    let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    let bounds = [
-        x,
-        y,
-        x.saturating_add(GetSystemMetrics(SM_CXVIRTUALSCREEN)),
-        y.saturating_add(GetSystemMetrics(SM_CYVIRTUALSCREEN)),
-    ];
-    otter_core::capture_drag_gesture::cursor_step(
-        [point.x, point.y],
-        bounds,
-        key.0 as u16,
-        GetKeyState(VK_SHIFT.0 as i32) < 0,
-    )
-    .is_some_and(|[x, y]| SetCursorPos(x, y).is_ok())
-}
 
 #[derive(Clone, Copy)]
 enum Kind {

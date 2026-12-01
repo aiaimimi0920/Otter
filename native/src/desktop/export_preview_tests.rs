@@ -29,6 +29,55 @@ fn settle_thumbnail(preview: &mut Preview) {
 }
 
 #[test]
+fn badge_preview_matches_encoded_contrast_on_light_dark_and_busy_backgrounds() {
+    let _apt = crate::desktop::Apartment::new().unwrap();
+    for mode in [0, 1, 2] {
+        let mut src = source();
+        let mut pixels = Vec::new();
+        for i in 0..192 * 96 {
+            let v = match mode {
+                0 => 255,
+                1 => 0,
+                _ if (i / 192 + i % 192) % 4 < 2 => 255,
+                _ => 0,
+            };
+            pixels.extend([v, v, v, 255]);
+        }
+        src.image = Image {
+            width: 192,
+            height: 96,
+            pixels: pixels.into(),
+        };
+        let mut preview = Preview::new(src);
+        let mut mark = super::super::Mark::default();
+        assert!(!mark.enabled);
+        mark.enabled = true;
+        preview.mark(&mark, &|| None);
+        let png = finish(&mut preview);
+        let out = crate::desktop::export::decode_png(png.to_vec());
+        let rendered = preview.thumbnail.as_ref().unwrap();
+        assert_eq!(
+            rendered.pixels.as_ref(),
+            out.pixels.as_ref(),
+            "preview/output {mode}"
+        );
+        let mut bright = 0;
+        let mut dark = 0;
+        for y in 55..84 {
+            for x in 110..178 {
+                let v = out.pixels[(y * 192 + x) * 4];
+                bright += usize::from(v >= 155);
+                dark += usize::from(v <= 100);
+            }
+        }
+        assert!(
+            bright > 35 && dark > 35,
+            "background {mode}: {bright}/{dark}"
+        );
+    }
+}
+
+#[test]
 fn large_export_preview_coalesces_style_changes_and_uses_only_the_final_draft() {
     let _apt = crate::desktop::Apartment::new().unwrap();
     use super::super::beautify::{Controls, BACKGROUND, TOGGLE};
@@ -44,7 +93,7 @@ fn large_export_preview_coalesces_style_changes_and_uses_only_the_final_draft() 
     settle_thumbnail(&mut preview);
     let cold = cold.elapsed();
     let original = preview.thumbnail.as_ref().unwrap().clone();
-    assert_eq!((original.width, original.height), (256, 128));
+    assert_eq!((original.width, original.height), (384, 192));
     let start = Instant::now();
     for _ in 0..18 {
         assert!(controls.command(BACKGROUND));

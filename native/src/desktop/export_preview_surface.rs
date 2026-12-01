@@ -48,7 +48,7 @@ impl Cache {
                 )?;
                 let (mut w, mut h) = (0, 0);
                 composed.bitmap.GetSize(&mut w, &mut h)?;
-                let (width, height) = drag_preview::dimensions(w, h)?;
+                let (width, height) = drag_preview::bounded_dimensions(w, h, 384)?;
                 let scaler = wic.CreateBitmapScaler()?;
                 scaler.Initialize(
                     &composed.bitmap,
@@ -104,7 +104,7 @@ impl Cache {
             if let Some((s, app)) = &draft.mark {
                 watermark::paint_scaled(&bmp, s, app.as_deref(), stop, [full.0, full.1])?;
             }
-            let preview = drag_preview::prepare(&wic, &bmp)?;
+            let preview = drag_preview::prepare_bounded(&wic, &bmp, 384)?;
             let image = Image {
                 width: preview.width,
                 height: preview.height,

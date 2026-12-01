@@ -55,6 +55,15 @@ pub fn changes(
         if stop() {
             return Err(Error::Cancelled);
         }
+        // Most desktop motion changes only a few rows. Compare a whole scanline
+        // instead of doing a bounds check and slice comparison per unchanged pixel.
+        // The public caller may supply two identical *translucent* rows.
+        if previous.is_some_and(|p| &p[y * row.len()..(y + 1) * row.len()] == row) {
+            if !row.chunks_exact(4).all(|p| p[3] == 255) {
+                return Err(Error::Layout);
+            }
+            continue;
+        }
         for (x, p) in row.chunks_exact(4).enumerate() {
             if p[3] != 255 {
                 return Err(Error::Layout);

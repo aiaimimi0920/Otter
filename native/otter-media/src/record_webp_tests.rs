@@ -69,7 +69,7 @@ fn rejects_invalid_target_quota_duration_alpha_and_cancel_without_returning_stre
         .is_err());
     assert!(start(1024)
         .unwrap()
-        .frame(p(), 60_000)
+        .frame(p(), MAX_DURATION_MS)
         .unwrap()
         .frame(p(), 1)
         .is_err());

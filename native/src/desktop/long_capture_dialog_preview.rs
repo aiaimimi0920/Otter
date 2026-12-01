@@ -63,7 +63,11 @@ fn composite(
 pub(in crate::desktop) unsafe fn paint(item: &DRAWITEMSTRUCT, image: Option<&Image>) {
     paint_on(item, image, GetSysColorBrush(COLOR_WINDOW));
 }
-pub(super) unsafe fn paint_on(item: &DRAWITEMSTRUCT, image: Option<&Image>, background: HBRUSH) {
+pub(in crate::desktop) unsafe fn paint_on(
+    item: &DRAWITEMSTRUCT,
+    image: Option<&Image>,
+    background: HBRUSH,
+) {
     FillRect(item.hDC, &item.rcItem, background);
     let Some(image) = image else {
         return;

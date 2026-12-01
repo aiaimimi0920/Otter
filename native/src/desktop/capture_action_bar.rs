@@ -1,7 +1,7 @@
 //! Docked selector actions share paint/hit rectangles and do not create
 //! focus-stealing child windows. Session preference belongs to the UI thread.
 use super::*;
-thread_local! { static DOCK: Cell<bool> = const {Cell::new(true)}; }
+thread_local! { static DOCK: Cell<bool> = const {Cell::new(false)}; }
 pub(in crate::desktop) fn docked() -> bool {
     DOCK.get()
 }

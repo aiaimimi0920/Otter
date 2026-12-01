@@ -6,21 +6,14 @@
 
 Finish redacting and annotating a static pin, then right-click **Copy flattened PNG path for AI**. This copies a local cache path, not an image or command. Otter does not connect to an assistant. Ordinary `Ctrl+C` still copies the image.
 
-On a static local pin, enable **Hover pixel ruler** from the context menu. Hover in browse or edit mode for visible run dimensions and margins in ordinary export pixels. Cycle tolerance between 0, 8 and 24 in the same menu. Measurements round at fractional zoom; drafts and unsupported display states suppress the readout.
+On a static local pin, choose **Pixel ruler · drag to measure** or press `Alt+R` with the pin focused. Hold the left button and drag between two points to see horizontal and vertical differences in export pixels. Release to keep the reading; Esc exits. Hover without dragging for visible run dimensions and margins. Neither the line nor the numbers are exported.
 
-For a leader bubble, enable **Leader bubble** in the text tool. Drag from the target to the top-left of the box, then type inline. Drag the selected center to move the box while keeping its target fixed, or drag the tip to retarget it.
+For a leader bubble, press at the top-left of the text box, hold and drag to the target, then release to type. Drag the selected center to move the box while keeping its target fixed, or drag the tip to retarget it.
 
 To review a pin, select the number tool (`N`). Its badge control cycles through
 ✓, ✗, !, ?, then back to numbers. Click to place or drag to size a stamp.
 
-With the `Ctrl+1` selector focused, arrows move the pointer one physical pixel
-before dragging (ten with Shift). During the drag, hold Shift for a square or
-Space to move the rectangle. **Adjust region before capture** is on by default:
-plain release keeps the selection so arrows move it (one physical pixel,
-ten with Shift), edge/corner drags resize it, Enter pins, and Esc cancels.
-Holding `Ctrl` (copy), `Alt` (pin and edit), or `Ctrl+Shift` (export) on
-release still commits immediately; turn off adjustment in the tray for
-immediate plain-release pinning too.
+With `Ctrl+1`, drag and release to pin immediately. During the drag, hold Shift for a square or Space to move the rectangle. To adjust before pinning, first enable **Adjust region before capture** in the tray: arrows then move the released selection by one physical pixel (ten with Shift), edge/corner drags resize it, Enter pins, and Esc cancels. Arrows never move the system pointer. Holding `Ctrl` (copy), `Alt` (pin and edit), or `Ctrl+Shift` (export) on release commits immediately in either mode.
 
 In ordinary region capture, pause over a control before dragging. If its bounds
 are available, scroll up to select a larger container or down to return to the

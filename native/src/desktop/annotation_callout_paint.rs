@@ -1,4 +1,4 @@
-//! Place a box, then drag its leader. Neither preview nor cancellation edits the document.
+//! One captured gesture places the box and points its leader; only text commit edits the document.
 use super::*;
 use crate::{desktop, editor::DocumentStamp, stroke_style::Color, viewport::Viewport};
 use windows::Win32::{
@@ -9,8 +9,6 @@ pub(in crate::desktop) struct Drag {
     anchor: Point,
     tip: Point,
     stamp: DocumentStamp,
-    ready: bool,
-    tracking: bool,
 }
 impl Drag {
     pub(in crate::desktop) unsafe fn paint(
@@ -44,11 +42,39 @@ impl Drag {
                 weight,
                 None,
             );
-            if self.tracking {
-                t.DrawLine(a, p(self.tip), b, weight, None);
+            if self.anchor != self.tip {
+                let tip = p(self.tip);
+                let edge = D2D_POINT_2F {
+                    x: tip.x.clamp(a.x, a.x + width * v.scale),
+                    y: tip.y.clamp(a.y, a.y + 20. * v.scale),
+                };
+                leader(t, b, edge, tip, weight, v.scale);
             }
         }
         b.SetColor(&color);
+    }
+}
+unsafe fn leader(
+    t: &ID2D1RenderTarget,
+    b: &ID2D1SolidColorBrush,
+    edge: D2D_POINT_2F,
+    tip: D2D_POINT_2F,
+    weight: f32,
+    scale: f32,
+) {
+    let (dx, dy) = (tip.x - edge.x, tip.y - edge.y);
+    let length = dx.hypot(dy);
+    if length <= f32::EPSILON {
+        return;
+    }
+    t.DrawLine(edge, tip, b, weight, None);
+    let k = (7. * scale).min(length * 0.35) / length;
+    for side in [-0.5, 0.5] {
+        let wing = D2D_POINT_2F {
+            x: tip.x - k * (dx - side * dy),
+            y: tip.y - k * (dy + side * dx),
+        };
+        t.DrawLine(tip, wing, b, weight, None);
     }
 }
 pub(in crate::desktop) unsafe fn dispatch(
@@ -87,20 +113,11 @@ pub(in crate::desktop) unsafe fn dispatch(
         {
             let mut c = s.canvas.borrow_mut();
             if let Some(tip) = c.image_point(screen, false) {
-                if let Some(d) = &mut c.callout_drag {
-                    if d.ready {
-                        d.tracking = true;
-                        d.tip = tip;
-                    }
-                } else {
-                    c.callout_drag = Some(Drag {
-                        anchor: tip,
-                        tip,
-                        stamp: c.editor.document_stamp(),
-                        ready: false,
-                        tracking: false,
-                    });
-                }
+                c.callout_drag = Some(Drag {
+                    anchor: tip,
+                    tip,
+                    stamp: c.editor.document_stamp(),
+                });
             } else {
                 return true;
             }
@@ -121,31 +138,13 @@ pub(in crate::desktop) unsafe fn dispatch(
     if msg == WM_MOUSEMOVE {
         let p = c.image_point(desktop::procedure::logical_point(hwnd, lp), false);
         if let Some(d) = c.callout_drag.as_mut() {
-            if d.tracking {
-                if let Some(p) = p {
-                    d.tip = p;
-                }
+            if let Some(p) = p {
+                d.tip = p;
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
             }
             return true;
         }
         return false;
-    }
-    if msg == WM_LBUTTONUP && c.callout_drag.as_ref().is_some_and(|d| !d.ready) {
-        c.callout_drag.as_mut().unwrap().ready = true;
-        drop(c);
-        if GetCapture() == hwnd {
-            let _ = ReleaseCapture();
-        }
-        return true;
-    }
-    if msg == WM_CAPTURECHANGED
-        && lp.0 == 0
-        && c.callout_drag
-            .as_ref()
-            .is_some_and(|d| d.ready && !d.tracking)
-    {
-        return true;
     }
     let drag = c.callout_drag.take();
     drop(c);
@@ -215,6 +214,6 @@ pub(in crate::desktop) unsafe fn tail(
         x: (a.x + c.x) * 0.5,
         y: (a.y + c.y) * 0.5,
     };
-    target.DrawLine(edge, b, brush, 2. * v.scale, None);
+    leader(target, brush, edge, b, 2. * v.scale, v.scale);
     Ok(())
 }

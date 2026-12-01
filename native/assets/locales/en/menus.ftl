@@ -50,7 +50,7 @@ record-trim-start = Start (ms)
 record-trim-end = End (ms)
 record-trim-info = { $selected } of { $total } ms · Source: { $bytes } bytes. Selected source estimate by duration: { $estimate } bytes. Export limit: 256 MiB.
 record-trim-invalid = Enter a start before the end, within the recording.
-record-status = { $seconds } s / 60 s · { $fps } fps · Staged: { $kib } KiB / 256 MiB
+record-status = { $seconds } s · { $fps } fps · { $kib } KiB / 256 MiB · Limit: 5 min silent, 1 min with audio
 record-no-space = There is no room outside the selected region for the protected controls.
 ## Native tool names include their existing keyboard shortcut.
 tool-pan = Move	V
@@ -222,5 +222,5 @@ clipboard-invalid-text = History text exceeds the content limit or has an invali
 pin-ruler-toggle = Pixel ruler · drag to measure (Alt+R)
 pin-ruler-tolerance = Cycle ruler tolerance (current: { $value })
 pin-ruler-reading = { $width } × { $height } px · ← { $left } ↑ { $top } → { $right } ↓ { $bottom }
-edit-text-callout = Leader bubble · click to place text, then drag to the target
+edit-text-callout = Leader bubble · press to place the box, drag to aim, release to type
 pin-ruler-drag-size = { $width } × { $height } px
