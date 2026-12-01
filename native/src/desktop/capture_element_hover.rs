@@ -188,9 +188,20 @@ pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) 
         }
         rect
     } else {
-        e.hierarchy
+        let selected = e
+            .hierarchy
             .as_mut()
-            .map(|tree| tree.wheel((wp.0 >> 16) as i16))
+            .map(|tree| tree.wheel((wp.0 >> 16) as i16));
+        // A probe started by the preceding motion must not undo the user's
+        // explicit wheel selection while the pointer remains stationary.
+        if selected.is_some() && e.request.take().is_some() {
+            if let Some(session) = &mut e.session {
+                session.invalidate();
+            }
+            e.submitted = None;
+            let _ = KillTimer(Some(h), TIMER);
+        }
+        selected
     };
     drop(e);
     if let Some(r) = rect.and_then(|r| local(r, state.origin)) {
@@ -238,8 +249,20 @@ mod tests {
                 local(leaf, state.origin),
                 "a one-pixel jitter cannot publish the root while waiting"
             );
+            state.element.borrow_mut().request = Some((
+                Request {
+                    hwnd: 1,
+                    pid: 1,
+                    point: [-91, -12],
+                },
+                array(root),
+            ));
             SendMessageW(h, WM_MOUSEWHEEL, Some(WPARAM(120 << 16)), None);
             assert_eq!(state.hover.get(), local(parent, state.origin));
+            assert!(
+                state.element.borrow().request.is_none(),
+                "late refinement must not undo wheel selection"
+            );
             SendMessageW(
                 h,
                 WM_MOUSEWHEEL,
