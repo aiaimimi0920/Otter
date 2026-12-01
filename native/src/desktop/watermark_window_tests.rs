@@ -51,6 +51,44 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         let previous = RemovePropW(window, prop).ok();
         let dc = CreateCompatibleDC(None);
         assert!(!dc.is_invalid());
+        // Ask the real dialog to draw its own button into a private bitmap.
+        // Only the child HWND receives hover messages; never move the cursor.
+        let bmp = CreateBitmap(80, 20, 1, 32, None);
+        assert!(!bmp.is_invalid());
+        let saved = SelectObject(dc, bmp.into());
+        let btn = GetDlgItem(Some(window), 2).unwrap();
+        use windows::Win32::UI::Controls::*;
+        let mut item = DRAWITEMSTRUCT {
+            CtlType: ODT_BUTTON,
+            CtlID: 2,
+            hwndItem: btn,
+            hDC: dc,
+            rcItem: RECT {
+                left: 0,
+                top: 0,
+                right: 80,
+                bottom: 20,
+            },
+            ..Default::default()
+        };
+        let sample = |item: &DRAWITEMSTRUCT, x| {
+            SendMessageW(
+                window,
+                WM_DRAWITEM,
+                Some(WPARAM(2)),
+                Some(LPARAM(item as *const _ as isize)),
+            );
+            GetPixel(dc, x, 1)
+        };
+        SendMessageW(btn, WM_MOUSELEAVE, None, None);
+        let normal = sample(&item, 2);
+        item.itemState = ODS_HOTLIGHT;
+        assert_ne!(sample(&item, 2), normal, "hover must repaint on {window:?}");
+        SendMessageW(btn, WM_MOUSELEAVE, None, None);
+        item.itemState = ODS_FOCUS;
+        assert_ne!(sample(&item, 0), normal, "keyboard focus ring");
+        SelectObject(dc, saved);
+        assert!(DeleteObject(bmp.into()).as_bool());
         let ink = |msg, target: HWND| {
             SendMessageW(
                 window,

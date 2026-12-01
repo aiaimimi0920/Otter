@@ -88,7 +88,8 @@ unsafe fn leader(
         return;
     }
     t.DrawLine(edge, tip, b, weight, None);
-    let k = (7. * scale).min(length * 0.35) / length;
+    // Sample spacing describes the tangent, not the size of the arrowhead.
+    let k = 7. * scale / length;
     for side in [-0.5, 0.5] {
         let wing = D2D_POINT_2F {
             x: tip.x - k * (dx - side * dy),
@@ -274,6 +275,7 @@ pub(in crate::desktop) unsafe fn tail(
     };
     let center = crate::rotation::center(&s.points);
     let mut exited = false;
+    let mut previous = edge;
     for &p in s.text.as_ref().unwrap().curve() {
         let local = crate::rotation::rotate(p, center, -s.rotation);
         if !exited && (local.x - center.x).abs() <= hx && (local.y - center.y).abs() <= hy {
@@ -285,7 +287,15 @@ pub(in crate::desktop) unsafe fn tail(
             y: v.origin.y + local.y * v.scale,
         };
         target.DrawLine(edge, to, brush, 2. * v.scale, None);
+        // A saved path may already contain the release point. Retain the
+        // incoming tangent rather than passing a zero-length segment to leader.
+        if to.x != edge.x || to.y != edge.y {
+            previous = edge;
+        }
         edge = to;
+    }
+    if edge.x == b.x && edge.y == b.y {
+        edge = previous;
     }
     leader(target, brush, edge, b, 2. * v.scale, v.scale);
     Ok(())

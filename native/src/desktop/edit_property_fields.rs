@@ -331,7 +331,11 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
                     if profiles.callout {
                         f.push(action(
                             CURVE,
-                            "edit-callout-curve",
+                            if profiles.curved_callout {
+                                "edit-callout-curve"
+                            } else {
+                                "edit-callout-straight"
+                            },
                             "",
                             profiles.curved_callout,
                         ));

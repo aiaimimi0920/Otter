@@ -116,8 +116,8 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
     }
     // Only the strip itself and its direct BUTTONs proxy the pin's L. Property
     // editors and unrelated/previously focused controls keep their own input.
-    if message.message == WM_KEYDOWN
-        && message.wParam.0 == b'L' as usize
+    let ruler = message.message == WM_SYSKEYDOWN && message.wParam.0 == b'R' as usize;
+    if ((message.message == WM_KEYDOWN && message.wParam.0 == b'L' as usize) || ruler)
         && neuro_mini_ui::is_toolbar(panel)
         && GetFocus() == message.hwnd
     {
@@ -128,6 +128,15 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
                 && GetClassNameW(target, &mut class) == 6
                 && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button"))
         {
+            if ruler {
+                return available(state)
+                    && super::super::pixel_ruler_hud::shortcut(
+                        owner,
+                        state,
+                        message.wParam,
+                        message.lParam,
+                    );
+            }
             return super::super::group_lock::pin::dispatch(
                 owner,
                 state,

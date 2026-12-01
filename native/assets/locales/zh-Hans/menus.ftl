@@ -227,5 +227,6 @@ pin-ruler-drag-size = 距离 { $distance } px（横差 { $width }，纵差 { $he
 pin-ruler-first-drag = 按住左键，从起点拖到终点测量；Esc 退出。
 record-direct-mp4 = MP4 边录边存 · 仅完整导出（60 fps）
 record-direct-status = { $seconds } 秒 · { $fps } fps · { $kib } KiB / 256 MiB · 最长 10 分钟
-edit-callout-curve = 曲线跟随拖动轨迹（关闭为直线）
+edit-callout-curve = 当前为曲线引线 · 点击切换为直线
+edit-callout-straight = 当前为直线引线 · 点击改为跟随拖动轨迹
 edit-callout-placeholder = 文字

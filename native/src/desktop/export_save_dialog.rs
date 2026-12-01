@@ -286,7 +286,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             || id == active_format_id(panel.preview.desired)
             || id == panel.beautify.active_preset()
             || (id == 330 && panel.mark.enabled);
-        dialog_controls::draw_button(item, active);
+        dialog_controls::skin::button::draw(item, active);
         return 1;
     }
     let id = (wp.0 & 0xffff) as i32;

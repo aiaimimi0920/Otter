@@ -1,6 +1,8 @@
 //! Owned chrome for the two export modals. Keep native combo/edit keyboard,
 //! IME and list semantics; customize only their presentation.
 use super::*;
+#[path = "export_dialog_button.rs"]
+pub(in crate::desktop) mod button;
 use windows::core::w;
 use windows::Win32::System::Registry::*;
 pub(in crate::desktop) const TITLE: u16 = 350;
@@ -159,6 +161,14 @@ pub(in crate::desktop) unsafe fn message(
     let mut n = 0;
     if title {
         n = GetWindowTextW(h, &mut text) as usize;
+        // The entire title belongs to the client surface. Carry the Otter
+        // signal accent through the title even when no field has focus.
+        SetDCBrushColor(dc, color(p.signal));
+        let accent = RECT {
+            right: item.rcItem.left + 3,
+            ..item.rcItem
+        };
+        FillRect(dc, &accent, HBRUSH(GetStockObject(DC_BRUSH).0));
     } else if item.itemID != u32::MAX {
         let id = WPARAM(item.itemID as usize);
         let size = SendMessageW(item.hwndItem, CB_GETLBTEXTLEN, Some(id), None).0;
@@ -174,7 +184,7 @@ pub(in crate::desktop) unsafe fn message(
         }
     }
     let mut r = item.rcItem;
-    r.left += 4;
+    r.left += if title { 10 } else { 4 };
     DrawTextW(
         dc,
         &mut text[..n],

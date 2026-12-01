@@ -22,13 +22,16 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
     match id {
         WIDTH => svg!("PropertyLineWidth"),
         RADIUS => svg!("PropertyRadius"),
-        EFFECT_RECT | TEXT_BOX => svg!("PropertyConstrain"),
+        EFFECT_RECT => svg!("PropertyConstrain"),
+        TEXT_BOX => svg!("PropertyTextBox"),
         SOLID_MASK => svg!("RectTool"),
         SERIAL_RADIUS => svg!("PropertySerialRadius"),
         STEP => svg!("PropertyStep"),
         OPACITY => svg!("PropertyOpacity"),
         SIDES => svg!("PropertyPolygonSides"),
-        ARROW | CALLOUT | CURVE => svg!("PropertyArrowHead"),
+        ARROW => svg!("PropertyArrowHead"),
+        CALLOUT => svg!("PropertyCallout"),
+        CURVE => svg!("PropertyLeaderCurve"),
         ANGLE => svg!("PropertyAngleSnap"),
         GLOW => svg!("PropertyHighlighterGlow"),
         ONLY_MARKS => svg!("PropertyAnnotationsOnlyFocused"),
@@ -56,6 +59,19 @@ pub(in crate::desktop::edit_properties) fn shape_icon(index: usize) -> neuro_min
         _ => Icon::svg(
             r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="4.5" width="19" height="15" /></svg>"#,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn text_box_callout_curve_and_arrow_have_distinct_supported_icons() {
+        let icons = [TEXT_BOX, CALLOUT, CURVE, ARROW].map(|id| icon(id).unwrap());
+        for (i, glyph) in icons.iter().enumerate() {
+            glyph.validate().unwrap();
+            assert!(!icons[..i].contains(glyph));
+        }
     }
 }
 

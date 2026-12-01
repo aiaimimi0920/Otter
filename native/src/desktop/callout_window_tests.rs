@@ -262,6 +262,11 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
         }
         let apex_pixel = pixel(250, 122);
         assert_ne!(&apex_pixel, &[81, 91, 101, 255]);
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(188, 122));
+        // The last two-pixel step points left. Its two wings must extend
+        // behind the tip, not vanish into the horizontal shaft.
+        let wings = [(194, 119), (194, 125)].map(|(x, y)| pixel(x, y));
+        assert!(wings.iter().all(|px| px.as_slice() != [81, 91, 101, 255]));
         SendMessageW(hwnd, WM_LBUTTONUP, None, p(188, 122));
         SetWindowTextW(GetFocus(), windows::core::w!("Dense")).unwrap();
         text_input::inline::finish(hwnd, &f.state, true).unwrap();
@@ -276,5 +281,9 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
         let out = export::decode_png(png.to_vec());
         let off = (122 * out.width as usize + 250) * 4;
         assert_eq!(&out.pixels[off..off + 4], &apex_pixel);
+        for (y, expected) in [119, 125].into_iter().zip(wings) {
+            let off = (y * out.width as usize + 194) * 4;
+            assert_eq!(&out.pixels[off..off + 4], expected);
+        }
     });
 }

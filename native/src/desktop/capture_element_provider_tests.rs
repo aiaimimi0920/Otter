@@ -121,6 +121,10 @@ fn owned_list_rows_refine_the_quick_selector_and_crop_current_row() {
                     Source::pump();
                     MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
                 }
+                // A one-pixel move within this UIA row starts a new query.
+                // Before the child can reply there must be no root-frame flash.
+                SendMessageW(h, WM_MOUSEMOVE, None, Some(LPARAM(p.0 + 1)));
+                assert_eq!(state.hover.get(), local(row, pt));
                 SendMessageW(h, WM_MOUSEWHEEL, Some(WPARAM(120 << 16)), None);
                 assert_eq!(state.hover.get(), local(array(parent), pt));
                 SendMessageW(

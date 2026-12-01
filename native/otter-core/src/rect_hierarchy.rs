@@ -55,6 +55,25 @@ impl Hierarchy {
         self.chain[self.cursor]
     }
 
+    /// Keep a recognized control (not an initial window fallback) while the
+    /// pointer is inside it. Discard old siblings before allowing wheel input.
+    pub fn retain_at(&mut self, point: [i32; 2]) -> bool {
+        let current = self.selected();
+        if !self.recognizes(point) {
+            return false;
+        }
+        self.chain.retain(|r| hit(*r, point));
+        self.cursor = self.chain.iter().position(|r| *r == current).unwrap();
+        true
+    }
+    pub fn recognizes(&self, point: [i32; 2]) -> bool {
+        self.cursor + 1 < self.chain.len() && hit(self.selected(), point)
+    }
+
+    pub fn refines(&self, current: Rect) -> bool {
+        self.chain.len() > 1 && self.selected() != current && encloses(current, self.selected())
+    }
+
     /// One Windows wheel detent is 120 units. Precision devices may deliver
     /// several fractional deltas; do not turn each fragment into a full step.
     pub fn wheel(&mut self, delta: i16) -> Rect {
@@ -73,6 +92,18 @@ mod tests {
     const PANEL: Rect = [-90, -20, 50, 80];
     const BUTTON: Rect = [-24, -10, -16, -2];
     const POINT: [i32; 2] = [-20, -6];
+
+    #[test]
+    fn sticky_control_rejects_jitter_parent_and_crossing_but_accepts_nested_until_exit() {
+        let mut current = Hierarchy::new(ROOT, POINT, &[PANEL]).unwrap();
+        assert!(current.retain_at(POINT));
+        for reply in [&[][..], &[ROOT], &[PANEL], &[[-95, -25, -10, 5]]] {
+            assert!(!Hierarchy::new(ROOT, POINT, reply).unwrap().refines(PANEL));
+        }
+        let child = Hierarchy::new(ROOT, POINT, &[BUTTON, PANEL]).unwrap();
+        assert!(child.refines(PANEL));
+        assert!(!current.retain_at([50, 0]));
+    }
 
     #[test]
     fn wheel_moves_one_level_with_fractional_delta_and_clamps() {

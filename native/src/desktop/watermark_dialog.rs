@@ -236,7 +236,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
     if msg == WM_DRAWITEM && matches!(wp.0, 1 | 2 | 10 | 20) {
         let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
-        dialog_controls::draw_button(
+        dialog_controls::skin::button::draw(
             item,
             wp.0 == 1 || (wp.0 == 10 && !ptr.is_null() && (*ptr).value.enabled),
         );

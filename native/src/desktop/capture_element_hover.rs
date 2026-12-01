@@ -44,6 +44,19 @@ impl Hover {
     pub fn point(&self) -> Option<POINT> {
         self.point
     }
+    pub fn recognizes(&self, point: POINT, origin: POINT) -> bool {
+        let Some([x, y]) = point
+            .x
+            .checked_add(origin.x)
+            .zip(point.y.checked_add(origin.y))
+            .map(|(x, y)| [x, y])
+        else {
+            return false;
+        };
+        self.hierarchy
+            .as_ref()
+            .is_some_and(|tree| tree.recognizes([x, y]))
+    }
     fn clear(&mut self) {
         if let Some(s) = &mut self.session {
             s.invalidate()
@@ -58,7 +71,13 @@ impl Hover {
         let s = self.session.as_mut()?;
         if let Some(rects) = s.poll() {
             self.request = None;
-            self.hierarchy = Hierarchy::new(root, req.point, &rects);
+            let next = Hierarchy::new(root, req.point, &rects);
+            if self.hierarchy.as_ref().is_none_or(|old| {
+                next.as_ref()
+                    .is_some_and(|tree| tree.refines(old.selected()))
+            }) {
+                self.hierarchy = next;
+            }
             return self.hierarchy.as_ref().map(Hierarchy::selected);
         }
         if let Some(start) = self.submitted {
@@ -80,21 +99,29 @@ pub(super) unsafe fn stop(h: HWND, state: &Selection) {
     state.element.borrow_mut().clear();
 }
 pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
-    stop(h, state);
+    let _ = KillTimer(Some(h), TIMER);
     let mut e = state.element.borrow_mut();
-    if e.session.is_none() {
-        return;
-    }
+    let previous = e.hierarchy.take();
+    e.clear();
     let (Some(x), Some(y)) = (
         p.x.checked_add(state.origin.x),
         p.y.checked_add(state.origin.y),
     ) else {
         return;
     };
+    let fallback = state.hover.get();
+    e.point = Some(p);
+    e.hierarchy = previous.and_then(|mut t| t.retain_at([x, y]).then_some(t));
+    if let Some(tree) = &e.hierarchy {
+        state.hover.set(local(tree.selected(), state.origin));
+    }
+    if e.session.is_none() {
+        return;
+    }
     let Some(&(r, hwnd, pid)) = e.candidates.iter().find(|c| hit(array(c.0), [x, y])) else {
         return;
     };
-    let Some(fallback) = state.hover.get() else {
+    let Some(fallback) = fallback else {
         return;
     };
     let Some(local_root) = local(array(r), state.origin) else {
@@ -186,6 +213,12 @@ mod tests {
                 e.point = Some(p);
                 e.hierarchy = Hierarchy::new(array(root), [-92, -12], &[leaf, parent]);
             }
+            SendMessageW(h, WM_MOUSEMOVE, None, Some(LPARAM(9 | (8 << 16))));
+            assert_eq!(
+                state.hover.get(),
+                local(leaf, state.origin),
+                "a one-pixel jitter cannot publish the root while waiting"
+            );
             SendMessageW(h, WM_MOUSEWHEEL, Some(WPARAM(120 << 16)), None);
             assert_eq!(state.hover.get(), local(parent, state.origin));
             SendMessageW(

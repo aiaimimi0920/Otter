@@ -71,12 +71,28 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
             if menu {
                 context_menu::execute(hwnd, &f.state, hud::TOGGLE).unwrap();
             } else {
-                SendMessageW(
-                    hwnd,
+                // A focused strip button receives the system key, not the canvas.
+                let button = GetDlgItem(Some(f.panel.0), 0x6101).unwrap();
+                let _ = ShowWindow(f.panel.0, SW_SHOWNOACTIVATE);
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(button));
+                PostMessageW(
+                    Some(button),
                     WM_SYSKEYDOWN,
-                    Some(WPARAM(b'R' as usize)),
-                    Some(LPARAM(1 << 29)),
-                );
+                    WPARAM(b'R' as usize),
+                    LPARAM(1 << 29),
+                )
+                .unwrap();
+                let mut m = MSG::default();
+                assert!(PeekMessageW(
+                    &mut m,
+                    Some(button),
+                    WM_SYSKEYDOWN,
+                    WM_SYSKEYDOWN,
+                    PM_REMOVE
+                )
+                .as_bool());
+                assert!(desktop::tool_panel::translate(&f.state, &m));
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
             }
             assert!(f.state.canvas.borrow().ruler.enabled);
             paint();
