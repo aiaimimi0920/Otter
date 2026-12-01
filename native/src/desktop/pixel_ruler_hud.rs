@@ -19,6 +19,10 @@ mod drag;
 mod geometry;
 pub(super) use drag::gesture;
 use geometry::{Geometry, Reading};
+#[cfg(test)]
+pub(super) fn local_extent(c: &Canvas, client: [u32; 2], dpi: u32) -> Option<([f64; 2], [u32; 2])> {
+    Geometry::local(c, client, dpi).map(|g| (g.extent, g.output))
+}
 pub(super) const TOGGLE: usize = 0x2ced;
 pub(super) const TOLERANCE: usize = 0x2cee;
 #[derive(Default)]
@@ -71,12 +75,13 @@ impl Hud {
                 a: 1.,
             });
             if let Some(line) = &self.drag {
+                let arm = 4. / scale;
                 for (cx, cy) in [
                     (line.start[0] as f32 + 0.5, line.start[1] as f32 + 0.5),
                     (x, y),
                 ] {
-                    t.DrawLine(pt(cx - 4., cy), pt(cx + 4., cy), brush, width, None);
-                    t.DrawLine(pt(cx, cy - 4.), pt(cx, cy + 4.), brush, width, None);
+                    t.DrawLine(pt(cx - arm, cy), pt(cx + arm, cy), brush, width, None);
+                    t.DrawLine(pt(cx, cy - arm), pt(cx, cy + arm), brush, width, None);
                 }
                 t.DrawLine(
                     pt(line.start[0] as f32 + 0.5, line.start[1] as f32 + 0.5),

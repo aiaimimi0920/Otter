@@ -252,5 +252,29 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
                 .callout(),
             Some(Point { x: 0., y: 0. })
         );
+        // Crossing the box interior with >128 dense samples and folding back preserves the outer apex without an interior crossover spike.
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(80, 120));
+        for x in (82..=250).step_by(2) {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(x, 122));
+        }
+        for step in 1..=60 {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(250 - step, 122));
+        }
+        let apex_pixel = pixel(250, 122);
+        assert_ne!(&apex_pixel, &[81, 91, 101, 255]);
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(188, 122));
+        SetWindowTextW(GetFocus(), windows::core::w!("Dense")).unwrap();
+        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+        let c = f.state.canvas.borrow();
+        let dense = c.editor.elements().last().unwrap().text.as_ref().unwrap();
+        assert_eq!(dense.callout(), Some(Point { x: 188., y: 122. }));
+        assert_eq!(dense.curve().len(), 128);
+        assert!(dense.curve().iter().any(|pt| pt.x >= 248.));
+        let png = export::style::Snapshot::default()
+            .encoded_png(c.image.as_ref().unwrap(), &c.editor, 1.)
+            .unwrap();
+        let out = export::decode_png(png.to_vec());
+        let off = (122 * out.width as usize + 250) * 4;
+        assert_eq!(&out.pixels[off..off + 4], &apex_pixel);
     });
 }

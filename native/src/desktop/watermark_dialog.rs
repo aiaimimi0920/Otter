@@ -230,7 +230,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     if let Some(result) = dialog_controls::skin::message(h, msg, wp, lp) {
         return result;
     }
-    if let Some(bg) = dialog_controls::background(msg, wp, lp) {
+    if let Some(bg) = dialog_controls::background_for(h, msg, wp, lp) {
         return bg;
     }
     let ptr = GetWindowLongPtrW(h, USER) as *mut Session;

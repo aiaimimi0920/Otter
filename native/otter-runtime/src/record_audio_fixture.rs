@@ -99,10 +99,13 @@ pub fn streaming_tone() -> (Input, Rc<Cell<u64>>) {
     }
     let now = Rc::new(Cell::new(0));
     (
-        Input::Direct(streaming::Loopback::new(Box::new(Tone {
-            now: now.clone(),
-            pos: 0,
-        }))),
+        Input::Direct(
+            streaming::Loopback::new(Box::new(Tone {
+                now: now.clone(),
+                pos: 0,
+            }))
+            .unwrap(),
+        ),
         now,
     )
 }
@@ -192,5 +195,129 @@ mod tests {
         assert!(c.update(5, 0, false, &stop).is_err());
         drop(c);
         assert!(!live.get());
+    }
+    #[test]
+    fn direct_loopback_pause_erases_straddling_tail_rejects_late_drift_and_device_failure_without_fallback(
+    ) {
+        use std::cell::RefCell;
+        #[derive(Default)]
+        struct Log {
+            live: bool,
+            dropped: bool,
+            resets: u32,
+            packets: Vec<(u64, Vec<u8>)>,
+            fail_drain: Option<io::ErrorKind>,
+        }
+        struct Dev(Rc<RefCell<Log>>);
+        impl Drop for Dev {
+            fn drop(&mut self) {
+                let mut l = self.0.borrow_mut();
+                l.live = false;
+                l.dropped = true;
+            }
+        }
+        impl Device for Dev {
+            fn start(&mut self) -> io::Result<()> {
+                let mut l = self.0.borrow_mut();
+                assert!(!l.live);
+                l.live = true;
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                let mut l = self.0.borrow_mut();
+                assert!(l.live);
+                l.live = false;
+                Ok(())
+            }
+            fn reset(&mut self) -> io::Result<()> {
+                let mut l = self.0.borrow_mut();
+                assert!(!l.live);
+                l.resets += 1;
+                Ok(())
+            }
+            fn drain(
+                &mut self,
+                packet: &mut dyn FnMut(u64, &[u8]) -> io::Result<()>,
+                _: &AtomicBool,
+            ) -> io::Result<()> {
+                let (fail, packets) = {
+                    let mut l = self.0.borrow_mut();
+                    (l.fail_drain.take(), std::mem::take(&mut l.packets))
+                };
+                if let Some(kind) = fail {
+                    return Err(io::Error::new(kind, "synthetic device invalidated"));
+                }
+                for (stamp, bytes) in packets {
+                    packet(stamp, &bytes)?;
+                }
+                Ok(())
+            }
+        }
+        let stop = AtomicBool::new(false);
+        let log = Rc::new(RefCell::new(Log::default()));
+        let mut lb = streaming::Loopback::new(Box::new(Dev(log.clone()))).unwrap();
+        lb.first_frame(0);
+        lb.update(1_000_000, 0, true, &stop, |_| Ok(())).unwrap();
+        let tail = 10_000i16.to_le_bytes().repeat(150 * 48);
+        log.borrow_mut().packets.push((1_000_000, tail));
+        let mut flushed = Vec::new();
+        lb.update(2_000_000, 100, false, &stop, |pcm| {
+            flushed.extend_from_slice(pcm);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(flushed.len(), 100 * BYTES_MS);
+        assert!(flushed
+            .chunks_exact(2)
+            .all(|b| i16::from_le_bytes([b[0], b[1]]) == 10_000));
+        lb.update(8_000_000, 100, true, &stop, |_| Ok(())).unwrap();
+        let mut resumed = Vec::new();
+        lb.update(14_000_000, 700, false, &stop, |pcm| {
+            resumed.extend_from_slice(pcm);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(resumed.len(), 600 * BYTES_MS);
+        assert!(
+            resumed.iter().all(|&b| b == 0),
+            "straddling pre-pause audio tail must be zeroed"
+        );
+        assert_eq!(log.borrow().resets, 2);
+
+        // Late packet drifting behind the already-flushed base fails closed.
+        lb.update(20_000_000, 700, true, &stop, |_| Ok(())).unwrap();
+        lb.update(25_000_000, 1_200, true, &stop, |_| Ok(()))
+            .unwrap();
+        log.borrow_mut().packets.push((21_000_000, vec![0; 192]));
+        assert!(lb
+            .update(26_000_000, 1_300, true, &stop, |_| Ok(()))
+            .is_err());
+
+        // Window/backlog bound and mid-stream device failure fail closed without fallback.
+        let calls = Cell::new(0);
+        let fail_log = Rc::new(RefCell::new(Log::default()));
+        let Some(Input::Direct(mut dev)) = Input::with_device(Source::Loopback, true, |s| {
+            calls.set(calls.get() + 1);
+            assert_eq!(s, Source::Loopback);
+            Ok(Box::new(Dev(fail_log.clone())))
+        })
+        .unwrap() else {
+            panic!("expected direct loopback");
+        };
+        assert_eq!(calls.get(), 1);
+        dev.update(0, 0, true, &stop, |_| Ok(())).unwrap();
+        assert!(dev
+            .update(25_000_000, 2_500, true, &stop, |_| Ok(()))
+            .is_err());
+        fail_log.borrow_mut().fail_drain = Some(io::ErrorKind::BrokenPipe);
+        assert_eq!(
+            dev.update(100_000, 10, true, &stop, |_| Ok(()))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        assert_eq!(calls.get(), 1);
+        drop(dev);
+        assert!(fail_log.borrow().dropped);
     }
 }

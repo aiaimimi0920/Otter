@@ -135,6 +135,18 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
                 hwnd
             );
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, pt(24));
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                Some(WPARAM((144 << 16) | 144)),
+                Some(LPARAM(&original as *const RECT as isize)),
+            );
+            assert!(f.state.canvas.borrow().ruler.segment_size().is_none());
+            assert_ne!(
+                windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
+                hwnd
+            );
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(27)), None);
             assert!(!f.state.canvas.borrow().ruler.enabled);
             paint();
@@ -282,5 +294,13 @@ fn private_pin_hover_measures_only_presented_mask_in_export_coordinates() {
             f.state.canvas.borrow().editor.draft().is_some(),
             "toggle cannot cancel redaction"
         );
+        let c = f.state.canvas.borrow();
+        let (ext96, out96) = hud::local_extent(&c, [400, 320], 96).unwrap();
+        let (ext144, out144) = hud::local_extent(&c, [600, 480], 144).unwrap();
+        let (ext192, out192) = hud::local_extent(&c, [800, 640], 192).unwrap();
+        assert_eq!(out96, out144);
+        assert_eq!(out96, out192);
+        assert!((ext144[0] - ext96[0] * 1.5).abs() < 1e-6);
+        assert!((ext192[0] - ext96[0] * 2.0).abs() < 1e-6);
     });
 }

@@ -21,9 +21,10 @@ impl Segment {
                     .clamp(0., f64::from(g.output[axis] - 1)) as i32
             };
             let lo = (g.origin[axis] - 0.5).ceil().max(0.) as i32;
-            let hi = ((g.origin[axis] + g.extent[axis] - 0.5).ceil() as i32)
+            let hi = (((g.origin[axis] + g.extent[axis] - 0.5).ceil() as i32)
                 .min(g.client[axis] as i32)
-                - 1;
+                - 1)
+            .max(lo);
             let end = p[axis].clamp(lo, hi);
             self.reading.point[axis] = end;
             self.reading.size[axis] = logical(self.start[axis]).abs_diff(logical(end));

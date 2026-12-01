@@ -246,7 +246,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
     }
-    if let Some(bg) = dialog_controls::background(msg, wp, lp) {
+    if let Some(bg) = dialog_controls::background_for(hwnd, msg, wp, lp) {
         return bg;
     }
     let p = GetWindowLongPtrW(hwnd, USER) as *mut Panel;
@@ -262,13 +262,21 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
         let id = item.CtlID as i32;
         if id == layout::PREVIEW_ID {
-            crate::desktop::thumbnail_display::paint(
+            use windows::Win32::Graphics::Gdi::{
+                GetStockObject, SetDCBrushColor, DC_BRUSH, HBRUSH,
+            };
+            SetDCBrushColor(
+                item.hDC,
+                dialog_controls::color(dialog_controls::skin::palette(hwnd).surface),
+            );
+            crate::desktop::thumbnail_display::paint_on(
                 item,
                 if panel.before {
                     panel.preview.before()
                 } else {
                     panel.preview.thumbnail.as_ref()
                 },
+                HBRUSH(GetStockObject(DC_BRUSH).0),
             );
             return 1;
         }
@@ -317,17 +325,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 let mut rect = RECT {
                     left: 12,
-                    top: 62,
+                    top: 82,
                     right: 312,
-                    bottom: 78,
+                    bottom: 98,
                 };
                 MapDialogRect(hwnd, &mut rect)?;
                 panel.slider = Some(layout::QualitySlider::create(hwnd, rect, panel.quality)?);
                 let mut shadow = RECT {
                     left: 12,
-                    top: 209,
+                    top: 229,
                     right: 84,
-                    bottom: 222,
+                    bottom: 242,
                 };
                 MapDialogRect(hwnd, &mut shadow)?;
                 panel.shadow = Some(layout::QualitySlider::range(hwnd, shadow, 35, 313, 0)?);

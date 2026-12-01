@@ -259,6 +259,11 @@ pub(in crate::desktop) unsafe fn tail(
     let Some(points) = s.callout_triangle() else {
         return Ok(());
     };
+    let [a_box, b_box] = s.points.as_slice() else {
+        return Ok(());
+    };
+    let hx = (b_box.x - a_box.x).abs() * 0.5;
+    let hy = (b_box.y - a_box.y).abs() * 0.5;
     let [a, b, c] = points.map(|p| D2D_POINT_2F {
         x: v.origin.x + p.x * v.scale,
         y: v.origin.y + p.y * v.scale,
@@ -268,8 +273,13 @@ pub(in crate::desktop) unsafe fn tail(
         y: (a.y + c.y) * 0.5,
     };
     let center = crate::rotation::center(&s.points);
+    let mut exited = false;
     for &p in s.text.as_ref().unwrap().curve() {
         let local = crate::rotation::rotate(p, center, -s.rotation);
+        if !exited && (local.x - center.x).abs() <= hx && (local.y - center.y).abs() <= hy {
+            continue;
+        }
+        exited = true;
         let to = D2D_POINT_2F {
             x: v.origin.x + local.x * v.scale,
             y: v.origin.y + local.y * v.scale,

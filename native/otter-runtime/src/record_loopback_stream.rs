@@ -14,6 +14,7 @@ pub struct Loopback {
     base: u64,
     first: Option<u64>,
     segment: Option<(u64, u64)>,
+    _lease: crate::byte_budget::Lease,
 }
 impl Input {
     pub fn open(source: Source, direct: bool) -> io::Result<Option<Self>> {
@@ -32,14 +33,12 @@ impl Input {
                 "direct audio requires explicit system sound",
             ));
         }
-        Ok(Some(Self::Direct(Loopback::new(device(source)?))))
+        Ok(Some(Self::Direct(Loopback::new(device(source)?)?)))
     }
     pub fn first_frame(&mut self, elapsed: u64) {
         match self {
             Self::Editable(c) => c.first_frame(elapsed),
-            Self::Direct(c) => {
-                c.first.get_or_insert(elapsed);
-            }
+            Self::Direct(c) => c.first_frame(elapsed),
         }
     }
     pub fn update(
@@ -69,14 +68,20 @@ impl Input {
     }
 }
 impl Loopback {
-    pub(super) fn new(device: Box<dyn Device>) -> Self {
-        Self {
+    pub(super) fn new(device: Box<dyn Device>) -> io::Result<Self> {
+        let lease = crate::pixels::reserve(WINDOW_MS * BYTES_MS)
+            .ok_or_else(|| io::Error::other("recording PCM budget"))?;
+        Ok(Self {
             device,
             pcm: Zeroizing::new(vec![0; WINDOW_MS * BYTES_MS]),
             base: 0,
             first: None,
             segment: None,
-        }
+            _lease: lease,
+        })
+    }
+    pub(super) fn first_frame(&mut self, elapsed: u64) {
+        self.first.get_or_insert(elapsed);
     }
     fn flush(
         &mut self,
@@ -101,7 +106,7 @@ impl Loopback {
         self.base = until;
         Ok(())
     }
-    fn update(
+    pub(super) fn update(
         &mut self,
         qpc: u64,
         elapsed: u64,

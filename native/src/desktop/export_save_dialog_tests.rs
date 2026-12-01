@@ -94,6 +94,22 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                     return;
                 }
                 pick(beautify::BACKGROUND, 1);
+                let rect_of = |id| {
+                    let mut rc = RECT::default();
+                    GetWindowRect(GetDlgItem(Some(dialog), id).unwrap(), &mut rc).unwrap();
+                    rc
+                };
+                let (l200, quality_rc, l201) =
+                    (rect_of(200), rect_of(layout::QUALITY_ID), rect_of(201));
+                assert!(
+                    quality_rc.top >= l200.bottom && quality_rc.bottom <= l201.top,
+                    "quality slider overlaps labels: {l200:?} / {quality_rc:?} / {l201:?}"
+                );
+                let (l306, shadow_rc) = (rect_of(306), rect_of(313));
+                assert!(
+                    shadow_rc.top >= l306.bottom,
+                    "shadow slider overlaps label 306: {l306:?} / {shadow_rc:?}"
+                );
                 for id in [332, 333] {
                     let ctl = GetDlgItem(Some(dialog), id).unwrap();
                     assert_eq!(

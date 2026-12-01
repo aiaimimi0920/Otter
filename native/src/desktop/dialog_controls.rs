@@ -20,13 +20,21 @@ pub(super) unsafe fn edit(hwnd: HWND) -> Result<()> {
     SetWindowSubclass(hwnd, Some(edit_proc), 0x4f74, 0).ok()
 }
 pub(super) unsafe fn background(message: u32, wp: WPARAM, lp: LPARAM) -> Option<isize> {
+    background_for(HWND(lp.0 as *mut _), message, wp, lp)
+}
+pub(super) unsafe fn background_for(
+    owner: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> Option<isize> {
     if !matches!(
         message,
         WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX
     ) {
         return None;
     }
-    let p = skin::palette(HWND(lp.0 as *mut _));
+    let p = skin::palette(owner);
     let dc = HDC(wp.0 as *mut _);
     let mut class = [0u16; 16];
     let len = GetClassNameW(HWND(lp.0 as *mut _), &mut class) as usize;

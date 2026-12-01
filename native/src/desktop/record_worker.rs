@@ -102,6 +102,7 @@ pub(super) fn worker(
                     )
                 };
                 for (time, edge) in edges {
+                    let time = time.max(epoch);
                     let ms = time.saturating_sub(epoch) / 10000;
                     audio_paused = edge != Edge::Resume;
                     s = s.pause(ms, audio_paused).map_err(|e| e.to_string())?;

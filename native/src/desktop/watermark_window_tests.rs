@@ -51,24 +51,28 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         let previous = RemovePropW(window, prop).ok();
         let dc = CreateCompatibleDC(None);
         assert!(!dc.is_invalid());
-        let ink = || {
+        let ink = |msg, target: HWND| {
             SendMessageW(
                 window,
-                WM_CTLCOLORSTATIC,
+                msg,
                 Some(WPARAM(dc.0 as usize)),
-                Some(LPARAM(GetDlgItem(Some(window), 350).unwrap().0 as isize)),
+                Some(LPARAM(target.0 as isize)),
             );
             GetTextColor(dc)
         };
-        let dark = ink();
+        let title_hwnd = GetDlgItem(Some(window), 350).unwrap();
+        let dark = ink(WM_CTLCOLORSTATIC, title_hwnd);
+        let dark_list = ink(WM_CTLCOLORLISTBOX, HWND::default());
         SetPropW(window, prop, Some(HANDLE(1usize as *mut _))).unwrap();
-        let light = ink();
+        let light = ink(WM_CTLCOLORSTATIC, title_hwnd);
+        let light_list = ink(WM_CTLCOLORLISTBOX, HWND::default());
         let _ = RemovePropW(window, prop);
         if let Some(previous) = previous {
             SetPropW(window, prop, Some(previous)).unwrap();
         }
         assert!(DeleteDC(dc).as_bool());
         assert_ne!(light, dark);
+        assert_ne!(light_list, dark_list);
     }
     let combo = GetDlgItem(Some(h), 12).unwrap();
     assert_ne!(

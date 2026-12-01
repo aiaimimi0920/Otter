@@ -71,6 +71,13 @@ unsafe extern "system" fn field(
             if GetComboBoxInfo(h, &mut info).is_ok() {
                 let p = palette(h);
                 let saved = SaveDC(dc);
+                let font_msg = SendMessageW(h, WM_GETFONT, None, None);
+                let font = if font_msg.0 != 0 {
+                    HGDIOBJ(font_msg.0 as *mut _)
+                } else {
+                    GetStockObject(DEFAULT_GUI_FONT)
+                };
+                SelectObject(dc, font);
                 SetDCBrushColor(dc, color(p.control));
                 FillRect(dc, &info.rcButton, HBRUSH(GetStockObject(DC_BRUSH).0));
                 let mut r = info.rcButton;
@@ -135,6 +142,14 @@ pub(in crate::desktop) unsafe fn message(
     let p = palette(h);
     let dc = item.hDC;
     let save = SaveDC(dc);
+    let font_src = if title { h } else { item.hwndItem };
+    let font_msg = SendMessageW(font_src, WM_GETFONT, None, None);
+    let font = if font_msg.0 != 0 {
+        HGDIOBJ(font_msg.0 as *mut _)
+    } else {
+        GetStockObject(DEFAULT_GUI_FONT)
+    };
+    SelectObject(dc, font);
     let selected = !title && item.itemState.0 & ODS_SELECTED.0 != 0;
     SetDCBrushColor(dc, color(if selected { p.text } else { p.control }));
     FillRect(dc, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));

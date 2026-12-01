@@ -113,7 +113,7 @@ unsafe fn set_from_x(hwnd: HWND, data: &SliderData, x: i32) {
 unsafe fn paint_slider(hwnd: HWND, dc: HDC, value: u8) {
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
-    let p = neuro_mini_ui::Palette::default();
+    let p = dialog_controls::skin::palette(hwnd);
     let enabled = IsWindowEnabled(hwnd).as_bool();
     let focused = GetFocus() == hwnd;
     let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
