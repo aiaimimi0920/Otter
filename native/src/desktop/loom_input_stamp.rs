@@ -6,6 +6,10 @@ pub(crate) enum SourceStamp {
     // Allow streaming after capturing a fixed frame; stopping/replacing owners invalidates it, without per-frame sequence changes cancelling long executions.
     Live(std::sync::Arc<()>),
     Document(DocumentStamp),
+    Rulers {
+        document: DocumentStamp,
+        revision: u64,
+    },
     Output(OutputStamp),
     Node {
         document: DocumentStamp,
@@ -23,6 +27,12 @@ impl SourceStamp {
             Self::Document(stamp) => {
                 let canvas = state.canvas.borrow();
                 stamp.matches(&canvas.editor) && canvas.editor.draft().is_none()
+            }
+            Self::Rulers { document, revision } => {
+                let canvas = state.canvas.borrow();
+                document.matches(&canvas.editor)
+                    && canvas.editor.draft().is_none()
+                    && *revision == canvas.ruler.list.revision
             }
             Self::Output(stamp) => stamp.matches(&state.execution_results.borrow()),
             Self::Node {

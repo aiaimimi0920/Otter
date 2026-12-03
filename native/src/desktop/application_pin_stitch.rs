@@ -52,7 +52,7 @@ impl Source {
         let canvas = s.canvas.borrow();
         let frame = s.resolved_display.borrow();
         let (image, editor) =
-            display_snapshot::capture(&canvas, frame.as_ref()).ok_or_else(stale)?;
+            display_snapshot::output(&canvas, frame.as_ref()).ok_or_else(stale)?;
         Ok(Self {
             image,
             editor,

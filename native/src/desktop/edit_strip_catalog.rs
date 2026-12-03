@@ -10,6 +10,7 @@ pub(super) const EFFECT: u16 = 0x6106;
 pub(super) const RASTER: u16 = 0x6107;
 pub(super) const OCR: u16 = 0x6108;
 pub(super) const TRANSLATE: u16 = 0x6109;
+pub(super) const RULER: u16 = crate::desktop::pixel_ruler_hud::TOGGLE as u16;
 pub(super) use super::icons::icon;
 fn button(id: u16, label: &'static str, command: usize, dropdown: bool) -> Item {
     Item::Button(Button {
@@ -23,6 +24,7 @@ pub(super) fn items() -> Vec<Item> {
     let mut items = vec![
         button(SETTINGS, "edit-pin-settings", 0, false),
         button(MODE, "edit-select", 0x53, false),
+        button(RULER, "pin-ruler-toggle", RULER as usize, false),
         button(0x1007, "common-undo", 0x1007, false),
         button(0x1008, "common-redo", 0x1008, false),
         button(RASTER, "edit-rasterize", 0x1022, true),

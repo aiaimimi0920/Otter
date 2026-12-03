@@ -29,7 +29,7 @@ impl Input {
         policy: crate::cache_policy::Policy,
     ) -> Option<Self> {
         // Production accepts only editing snapshots with isolated history/drafts; transfer directly when starting workers.
-        let (image, editor) = super::display_snapshot::capture(canvas, frame)?;
+        let (image, editor) = super::display_snapshot::output(canvas, frame)?;
         Some(Self {
             width: image.width,
             height: image.height,

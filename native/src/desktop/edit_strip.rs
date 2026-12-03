@@ -127,6 +127,14 @@ unsafe fn choice(panel: HWND, id: u16) -> usize {
     }
 }
 fn allowed(state: &State, available: Availability, command: usize) -> bool {
+    if command == catalog::RULER as usize {
+        let c = state.canvas.borrow();
+        return available.allows(0x53)
+            && c.pinned
+            && !c.live_pin
+            && c.minified.is_none()
+            && !state.pin_locked.get();
+    }
     if matches!(command, c if c == catalog::OCR as usize || c == catalog::TRANSLATE as usize) {
         return available.allows(0x53)
             && available.allows(super::super::context_menu::COLOR)
@@ -169,6 +177,7 @@ pub(super) unsafe fn refresh(state: &State) {
     };
     let tool = canvas.tool;
     let selection_enabled = canvas.selection_enabled;
+    let measuring = canvas.ruler.enabled;
     let crop = canvas.crop_mode;
     drop(canvas);
     for item in catalog::items() {
@@ -203,7 +212,7 @@ pub(super) unsafe fn refresh(state: &State) {
             || (button.id == catalog::SETTINGS && super::super::pin_settings::is_open(state))
             || !crop
                 && if button.id == catalog::MODE {
-                    tool == crate::editor::Tool::Select && selection_enabled
+                    !measuring && tool == crate::editor::Tool::Select && selection_enabled
                 } else {
                     super::super::tool_commands::TOOLS.iter().any(|entry| {
                         entry.id == command
@@ -212,7 +221,8 @@ pub(super) unsafe fn refresh(state: &State) {
                                     && tool.spotlight()))
                     })
                 }
-            || (command == 0x102e && crop);
+            || (command == 0x102e && crop)
+            || (button.id == catalog::RULER && measuring);
         let enabled = if button.id == catalog::SETTINGS {
             available.allows(super::super::context_menu::OPEN)
         } else {
@@ -316,6 +326,13 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bo
     if id == catalog::SETTINGS {
         if let Err(error) = super::super::pin_settings::toggle(owner, state) {
             eprintln!("native-pin-settings-open: {error}");
+        }
+        refresh(state);
+        return;
+    }
+    if id == catalog::RULER {
+        if !dropdown && allowed(state, available, id as usize) {
+            super::super::pixel_ruler_hud::command(owner, state, id as usize);
         }
         refresh(state);
         return;

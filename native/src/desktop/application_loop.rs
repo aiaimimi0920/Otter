@@ -110,48 +110,7 @@ impl Application {
                 continue;
             }
             // First copy at most 4 owner-validated handles; keyboard translation may dispatch synchronously, so do not borrow the owner across it.
-            let confirmation_key = (WM_KEYFIRST..=WM_KEYLAST).contains(&message.message)
-                && self
-                    .local_arts
-                    .confirmation_handles()
-                    .into_iter()
-                    .any(|hwnd| desktop::art_local_window::translate_confirmation(hwnd, &message));
-            let share = self.authorization.borrow().share.clone();
-            let share_key = share
-                .as_ref()
-                .is_some_and(|window| window.translate(&message));
-            if !share_key
-                && !self
-                    .documents
-                    .iter()
-                    .any(|d| desktop::pin_settings::translate_targets(&d.state, &message))
-                && !(message.message == WM_SYSKEYDOWN
-                    && message.wParam.0 == b'R' as usize
-                    && self
-                        .documents
-                        .iter()
-                        .any(|d| desktop::tool_panel::ruler_key(&d.state, &message)))
-                && !self.translate_extension_shortcuts(&message)
-                && !self.translate_workspace_chrome(&message)
-                && !confirmation_key
-                && !self
-                    .history_window
-                    .as_ref()
-                    .is_some_and(|window| window.translate(&message))
-                && !self.documents.iter().any(|document| {
-                    document
-                        .parameters
-                        .as_ref()
-                        .is_some_and(|panel| panel.translate(&message))
-                })
-                && !self.documents.iter().any(|document| {
-                    desktop::extension_notices::translate(&document.state, &message)
-                        || desktop::tool_panel::translate(&document.state, &message)
-                })
-            {
-                let _ = TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
+            self.dispatch_local_message(&message);
             self.process_context_menu();
             if self.close_requested() {
                 continue;
@@ -210,6 +169,51 @@ impl Application {
             self.ensure_tray();
         }
         Ok(())
+    }
+
+    pub(super) unsafe fn dispatch_local_message(&mut self, message: &MSG) {
+        let confirmation_key = (WM_KEYFIRST..=WM_KEYLAST).contains(&message.message)
+            && self
+                .local_arts
+                .confirmation_handles()
+                .into_iter()
+                .any(|hwnd| desktop::art_local_window::translate_confirmation(hwnd, message));
+        let share = self.authorization.borrow().share.clone();
+        let share_key = share
+            .as_ref()
+            .is_some_and(|window| window.translate(message));
+        if !share_key
+            && !self
+                .documents
+                .iter()
+                .any(|d| desktop::pin_settings::translate_targets(&d.state, message))
+            && !(matches!(message.message, WM_SYSKEYDOWN | WM_KEYDOWN)
+                && message.wParam.0 == b'R' as usize
+                && self
+                    .documents
+                    .iter()
+                    .any(|d| desktop::tool_panel::ruler_key(&d.state, message)))
+            && !self.translate_extension_shortcuts(message)
+            && !self.translate_workspace_chrome(message)
+            && !confirmation_key
+            && !self
+                .history_window
+                .as_ref()
+                .is_some_and(|window| window.translate(message))
+            && !self.documents.iter().any(|document| {
+                document
+                    .parameters
+                    .as_ref()
+                    .is_some_and(|panel| panel.translate(message))
+            })
+            && !self.documents.iter().any(|document| {
+                desktop::extension_notices::translate(&document.state, message)
+                    || desktop::tool_panel::translate(&document.state, message)
+            })
+        {
+            let _ = TranslateMessage(message);
+            DispatchMessageW(message);
+        }
     }
 
     unsafe fn ensure_tray(&self) {

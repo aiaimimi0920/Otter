@@ -1,35 +1,22 @@
-//! Manual measurements use only the geometry of the current local pin. No pixel reads.
+//! Manual source-coordinate rulers. No pixel sampling and no system input injection.
 use super::*;
-pub(super) struct Segment {
-    pub start: [i32; 2],
-    pub reading: Reading,
-    pub active: bool,
-    pub invalid: bool,
-    geometry: Geometry,
-    stamp: display_snapshot::Stamp,
+use collection::Draft;
+use otter_core::pixel_rulers::{Kind, Mark, LIMIT};
+
+fn local_pin(c: &Canvas) -> bool {
+    c.pinned
+        && !c.live_pin
+        && c.minified.is_none()
+        && !c.extension_views.as_ref().is_some_and(|v| !v.is_empty())
 }
-impl Segment {
-    pub fn valid(&self, c: &Canvas, client: [u32; 2], dpi: u32) -> bool {
-        self.stamp.matches(c, None) && Geometry::local(c, client, dpi) == Some(self.geometry)
-    }
-    fn update(&mut self, p: [i32; 2]) {
-        let g = self.geometry;
-        for axis in 0..2 {
-            let logical = |v: i32| {
-                ((v as f64 + 0.5 - g.origin[axis]) / g.extent[axis] * g.output[axis] as f64)
-                    .floor()
-                    .clamp(0., f64::from(g.output[axis] - 1)) as i32
-            };
-            let lo = (g.origin[axis] - 0.5).ceil().max(0.) as i32;
-            let hi = (((g.origin[axis] + g.extent[axis] - 0.5).ceil() as i32)
-                .min(g.client[axis] as i32)
-                - 1)
-            .max(lo);
-            let end = p[axis].clamp(lo, hi);
-            self.reading.point[axis] = end;
-            self.reading.size[axis] = logical(self.start[axis]).abs_diff(logical(end));
-        }
-    }
+unsafe fn geometry(hwnd: HWND, c: &Canvas) -> Option<Geometry> {
+    let mut r = RECT::default();
+    GetClientRect(hwnd, &mut r).ok()?;
+    Geometry::local(
+        c,
+        [r.right.max(0) as u32, r.bottom.max(0) as u32],
+        GetDpiForWindow(hwnd),
+    )
 }
 pub(in crate::desktop) unsafe fn gesture(
     hwnd: HWND,
@@ -38,16 +25,23 @@ pub(in crate::desktop) unsafe fn gesture(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
-    // A cached caption hit can arrive just after the menu or shortcut switched
-    // modes. Do not hand that press to DefWindowProc's modal system move loop.
+    if msg == WM_LBUTTONDBLCLK && s.canvas.borrow().ruler.enabled {
+        return gesture(hwnd, s, WM_LBUTTONDOWN, wp, lp);
+    }
+    // Keep the .29 caption-hit fix: never enter the OS move loop in ruler mode.
     if msg == WM_NCLBUTTONDOWN && wp.0 == HTCAPTION as usize && s.canvas.borrow().ruler.enabled {
         let mut p = POINT {
             x: lp.0 as i16 as i32,
             y: (lp.0 >> 16) as i16 as i32,
         };
         if ScreenToClient(hwnd, &mut p).as_bool() {
-            let packed = LPARAM(p.x as u16 as isize | ((p.y as u16 as isize) << 16));
-            gesture(hwnd, s, WM_LBUTTONDOWN, WPARAM(1), packed);
+            gesture(
+                hwnd,
+                s,
+                WM_LBUTTONDOWN,
+                WPARAM(1),
+                LPARAM(p.x as u16 as isize | ((p.y as u16 as isize) << 16)),
+            );
         }
         return true;
     }
@@ -62,11 +56,10 @@ pub(in crate::desktop) unsafe fn gesture(
             | WM_CAPTURECHANGED
             | WM_SIZE
             | WM_DPICHANGED
+            | WM_CONTEXTMENU
     ) {
         return false;
     }
-    // Activating the canvas from its toolbar can synchronously change the
-    // document's presentation. Bind the endpoints only *after* that transition.
     if msg == WM_LBUTTONDOWN
         && s.canvas.borrow().ruler.enabled
         && !super::super::procedure::focus_host(hwnd, s)
@@ -76,15 +69,45 @@ pub(in crate::desktop) unsafe fn gesture(
     let Ok(mut c) = s.canvas.try_borrow_mut() else {
         return false;
     };
+    if msg == WM_CONTEXTMENU {
+        if lp.0 == -1 || !local_pin(&c) || !c.ruler.list.visible(c.ruler.enabled) {
+            return false;
+        }
+        let mut p = POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        };
+        let Some(g) = geometry(hwnd, &c) else {
+            return false;
+        };
+        if !ScreenToClient(hwnd, &mut p).as_bool() {
+            return false;
+        }
+        let Some(p) = g.point([p.x, p.y], false) else {
+            return false;
+        };
+        let Some(i) = c.ruler.list.top(p, 6. * g.units()) else {
+            return false;
+        };
+        let release = c.ruler.list.cancel();
+        c.ruler.list.marks.remove(i);
+        c.ruler.list.changed();
+        drop(c);
+        if release && GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        return true;
+    }
     if !c.ruler.enabled {
         return false;
     }
     let escape = msg == WM_KEYDOWN && wp.0 == VK_ESCAPE.0 as usize;
     if escape
         || matches!(msg, WM_KILLFOCUS | WM_CANCELMODE | WM_SIZE | WM_DPICHANGED)
-        || (msg == WM_CAPTURECHANGED && c.ruler.drag.as_ref().is_some_and(|d| d.active))
+        || (msg == WM_CAPTURECHANGED && c.ruler.list.draft.as_ref().is_some_and(|d| d.active))
     {
-        let active = c.ruler.drag.take().is_some_and(|d| d.active);
+        let active = c.ruler.list.cancel();
         if escape {
             c.ruler.enabled = false;
         }
@@ -94,71 +117,113 @@ pub(in crate::desktop) unsafe fn gesture(
             let _ = ReleaseCapture();
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
+        if escape {
+            super::super::tool_panel::refresh(hwnd);
+        }
         return escape;
     }
     let p = [lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32];
     if msg == WM_LBUTTONDOWN {
-        if !c.pinned
-            || c.live_pin
-            || c.minified.is_some()
-            || c.extension_views.is_some()
-            || s.resolved_display.borrow().is_some()
-            || !display_snapshot::settled(&c)
+        if !local_pin(&c) || s.resolved_display.borrow().is_some() || !display_snapshot::settled(&c)
         {
-            // No trusted measurement for this presentation. Never turn the
-            // same press into a pan while the user is in measurement mode.
             return true;
         }
-        let mut rect = RECT::default();
-        if GetClientRect(hwnd, &mut rect).is_err() {
-            return true;
-        }
-        let dpi = GetDpiForWindow(hwnd);
-        let Some(g) = Geometry::local(
-            &c,
-            [rect.right.max(0) as u32, rect.bottom.max(0) as u32],
-            dpi,
-        ) else {
+        let Some(g) = geometry(hwnd, &c) else {
             return true;
         };
-        if (0..2).any(|i| {
-            !(g.extent[i] > 0.
-                && g.extent[i].is_finite()
-                && g.origin[i].is_finite()
-                && (0..g.client[i] as i32).contains(&p[i])
-                && (g.origin[i]..g.origin[i] + g.extent[i]).contains(&(p[i] as f64 + 0.5)))
-        }) {
+        let Some(p) = g.point(p, false) else {
+            return true;
+        };
+        let stamp = display_snapshot::Stamp::geometry(&c);
+        if c.ruler
+            .list
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.invalid || !d.stamp.matches(&c, None) || d.geometry != g)
+        {
+            c.ruler.list.cancel();
             return true;
         }
-        c.ruler.drag = Some(Segment {
-            start: p,
-            geometry: g,
-            stamp: display_snapshot::Stamp::capture(&c, None),
-            active: true,
-            invalid: false,
-            reading: Reading {
-                point: p,
-                edges: [0; 4],
-                size: [0; 2],
-                margins: [0; 4],
-                dpi,
-            },
-        });
+        let Canvas { ruler, editor, .. } = &mut *c;
+        ruler.list.bind(editor);
+        if let Some(d) = ruler.list.draft.as_mut().filter(|d| d.second && !d.active) {
+            d.mark.points[2] = p;
+            ruler.list.commit();
+        } else {
+            let handle = ruler.list.handle(p, 6. * g.units());
+            if handle.is_none() && !ruler.list.single && ruler.list.marks.len() >= LIMIT {
+                return true;
+            }
+            let (mark, replace, handle) = if let Some((i, h)) = handle {
+                (ruler.list.marks[i].clone(), Some(i), h)
+            } else {
+                (
+                    Mark {
+                        kind: ruler.list.kind,
+                        points: [p; 3],
+                        bounds: [
+                            g.source[0],
+                            g.source[1],
+                            f64::from(g.output[0]),
+                            f64::from(g.output[1]),
+                        ],
+                        em: (12. * g.units() * f64::from(g.dpi) / 96.).clamp(1., 512.) as f32,
+                    },
+                    None,
+                    if ruler.list.kind == Kind::Angle { 0 } else { 1 },
+                )
+            };
+            ruler.list.draft = Some(Draft {
+                mark,
+                replace,
+                handle,
+                active: true,
+                second: false,
+                invalid: false,
+                geometry: g,
+                stamp,
+            });
+        }
+        ruler.list.changed();
+        let capture = ruler.list.draft.as_ref().is_some_and(|d| d.active);
         drop(c);
-        SetCapture(hwnd);
-        if GetCapture() != hwnd {
-            s.canvas.borrow_mut().ruler.drag = None;
+        if capture {
+            SetCapture(hwnd);
+            if GetCapture() != hwnd {
+                s.canvas.borrow_mut().ruler.list.cancel();
+            }
         }
     } else if matches!(msg, WM_LBUTTONUP | WM_MOUSEMOVE) {
-        let Some(d) = c.ruler.drag.as_mut().filter(|d| d.active) else {
-            // Preserve hover tracking (already observed by the window proc),
-            // but never let a held/released measurement fall through to Pan.
+        let Some(d) = c.ruler.list.draft.as_ref() else {
             return msg == WM_LBUTTONUP || wp.0 & 1 != 0;
         };
-        if !d.invalid {
-            d.update(p);
+        let valid =
+            !d.invalid && d.stamp.matches(&c, None) && geometry(hwnd, &c) == Some(d.geometry);
+        let d = c.ruler.list.draft.as_mut().unwrap();
+        if !valid {
+            d.invalid = true;
         }
-        d.active = msg != WM_LBUTTONUP;
+        if !d.invalid {
+            if let Some(p) = d.geometry.point(p, true) {
+                d.mark.points[if d.second { 2 } else { d.handle }] = p;
+            }
+        }
+        if msg == WM_LBUTTONUP && d.active {
+            d.active = false;
+            if !d.invalid
+                && d.replace.is_none()
+                && d.mark.kind == Kind::Angle
+                && otter_core::pixel_rulers::distance(d.mark.points[0], d.mark.points[1]) >= 0.5
+            {
+                d.second = true;
+                // The first press is endpoint A; the release is vertex B.
+                // Geometry always stores [vertex, A, C], including the draft.
+                d.mark.points[2] = d.mark.points[0];
+            } else {
+                c.ruler.list.commit();
+            }
+        }
+        c.ruler.list.changed();
         drop(c);
         if msg == WM_LBUTTONUP && GetCapture() == hwnd {
             let _ = ReleaseCapture();

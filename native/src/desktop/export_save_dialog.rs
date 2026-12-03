@@ -326,7 +326,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let mut rect = RECT {
                     left: 12,
                     top: 82,
-                    right: 312,
+                    right: 268,
                     bottom: 98,
                 };
                 MapDialogRect(hwnd, &mut rect)?;
@@ -334,7 +334,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let mut shadow = RECT {
                     left: 12,
                     top: 229,
-                    right: 84,
+                    right: 74,
                     bottom: 242,
                 };
                 MapDialogRect(hwnd, &mut shadow)?;

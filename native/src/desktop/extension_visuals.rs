@@ -90,6 +90,9 @@ impl Views {
     }
 }
 impl Bound {
+    pub(super) fn is_empty(&self) -> bool {
+        self.views.items.is_empty()
+    }
     pub(super) fn resize(
         &self,
         canvas: &Canvas,

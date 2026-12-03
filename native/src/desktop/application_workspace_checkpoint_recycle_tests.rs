@@ -325,7 +325,7 @@ fn write_failure_and_deferred_fence_preserve_recycle_bin_recovery_and_reconcile_
                 assert!(Instant::now() < end, "write failure stop deadline");
                 std::thread::sleep(Duration::from_millis(1));
             }
-            assert_eq!(warnings, 1);
+            assert_eq!(warnings, 0);
             assert_eq!(
                 std::fs::read(directory.path()).unwrap(),
                 b"external conflict"

@@ -51,7 +51,7 @@ fn prepare(state: &State, root: PathBuf) -> Result<Option<Prepared>, String> {
     if !crate::desktop::display_snapshot::ready(state) {
         return Err(crate::ui_text::text("display-output-edit-pending").into());
     }
-    let snapshot = crate::desktop::display_snapshot::capture(
+    let snapshot = crate::desktop::display_snapshot::output(
         &state.canvas.borrow(),
         state.resolved_display.borrow().as_ref(),
     );

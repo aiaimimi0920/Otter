@@ -229,4 +229,15 @@ edit-callout-curve = Curved leader · click to switch to straight
 edit-callout-straight = Straight leader · click to follow the drag path
 edit-callout-placeholder = Text
 pin-ruler-drag-size = { $distance } px (Δx { $width }, Δy { $height })
-pin-ruler-first-drag = Pixel ruler on · Hold the left button and drag to measure image pixels. Esc exits.
+pin-ruler-kind = Ruler type
+pin-ruler-visibility = Display and export
+pin-ruler-line = Line segment ruler
+pin-ruler-angle = Angle ruler
+pin-ruler-angle-action = Angle: drag from first endpoint to vertex, release, then click second endpoint
+pin-ruler-always = Always visible
+pin-ruler-measuring = Hide outside ruler mode
+pin-ruler-export = Allow export
+pin-ruler-single = Keep a single ruler
+pin-ruler-angle-reading = { $angle }°
+pin-ruler-line-reading = ΔX { $width } px · ΔY { $height } px
+    { $distance } px · { $angle }°

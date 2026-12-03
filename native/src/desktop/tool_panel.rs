@@ -114,10 +114,18 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
 /// Reserve this pin-local system key before extension accelerators or dialog
 /// mnemonic translation. Never proxy text fields or another pin's focus.
 pub(super) unsafe fn ruler_key(state: &State, m: &MSG) -> bool {
-    if m.message != WM_SYSKEYDOWN
+    // Some local translations deliver a regular key message with Alt still
+    // down on this queue. Never claim plain R, AltGr or another field's key.
+    if !(m.message == WM_SYSKEYDOWN
+        || (m.message == WM_KEYDOWN && GetKeyState(VK_MENU.0 as i32) < 0))
         || m.wParam.0 != b'R' as usize
-        || m.lParam.0 & (1 << 29) == 0
-        || GetFocus() != m.hwnd
+        || [VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN]
+            .iter()
+            .any(|k| GetKeyState(k.0 as i32) < 0)
+        || !(GetFocus() == m.hwnd
+            || (GetFocus().is_invalid()
+                && GetActiveWindow() == m.hwnd
+                && state.lifetime.owns(m.hwnd)))
         || state.click.active()
         || state.session_end.paused()
         || state.modals.blocked()
@@ -151,7 +159,11 @@ pub(super) unsafe fn ruler_key(state: &State, m: &MSG) -> bool {
         }
         host
     };
-    super::pixel_ruler_hud::shortcut(host, state, m.wParam, m.lParam)
+    if m.message == WM_KEYDOWN {
+        super::pixel_ruler_hud::toggle_key(host, state, m.lParam)
+    } else {
+        super::pixel_ruler_hud::shortcut(host, state, m.wParam, m.lParam)
+    }
 }
 
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]

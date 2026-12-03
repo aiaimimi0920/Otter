@@ -175,7 +175,7 @@ fn parameter_only_batch_retains_formal_output_dependency_without_images() {
         freshness.is_current(|unit, stamp| match stamp {
             SourceStamp::Document(stamp) => *unit == target && stamp.matches(&editor),
             SourceStamp::Output(stamp) => *unit == source && stamp.matches(results),
-            SourceStamp::Node { .. } | SourceStamp::Live(_) => false,
+            SourceStamp::Node { .. } | SourceStamp::Live(_) | SourceStamp::Rulers { .. } => false,
         })
     };
     assert!(current(&results));
@@ -246,7 +246,7 @@ fn prepared_formal_source_retains_output_stamp_and_rejects_editor_only_validatio
         freshness.is_current(|unit, stamp| match stamp {
             SourceStamp::Document(stamp) => *unit == target && stamp.matches(&editor),
             SourceStamp::Output(stamp) => *unit == source && stamp.matches(results),
-            SourceStamp::Node { .. } | SourceStamp::Live(_) => false,
+            SourceStamp::Node { .. } | SourceStamp::Live(_) | SourceStamp::Rulers { .. } => false,
         })
     };
     assert!(current(&results));

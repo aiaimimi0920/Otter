@@ -25,18 +25,22 @@ impl Job {
     pub fn start(
         path: PathBuf,
         source: Arc<Document>,
-        naming: Settings,
+        naming: Option<Settings>,
         policy: crate::cache_policy::Policy,
         recycle: crate::session_library::recycle::policy::Policy,
+        rulers: crate::app_settings_document::RulerOptions,
         create_parent: bool,
         notify: Notify,
     ) -> std::io::Result<Self> {
         Self::spawn(notify, move |signal| {
             // Copy bounded configurations only on explicit saves, never in UI hot paths or while idle.
             let mut document = (*source).clone();
-            document.set_naming(naming)?;
-            document.set_cache_policy(policy)?;
-            document.set_recycle_policy(recycle)?;
+            if let Some(naming) = naming {
+                document.set_naming(naming)?;
+                document.set_cache_policy(policy)?;
+                document.set_recycle_policy(recycle)?;
+            }
+            document.set_ruler_options(rulers)?;
             let next = crate::settings_source::Source::from_document(path.clone(), document)?;
             if create_parent {
                 if signal.load(Ordering::Acquire) {
@@ -54,16 +58,24 @@ impl Job {
     }
     pub fn start_update(
         source: Arc<crate::settings_source::Source>,
-        naming: Settings,
+        naming: Option<Settings>,
         policy: crate::cache_policy::Policy,
         recycle: crate::session_library::recycle::policy::Policy,
+        rulers: crate::app_settings_document::RulerOptions,
         notify: Notify,
     ) -> std::io::Result<Self> {
         Self::spawn(notify, move |signal| {
-            crate::settings_update::Prepared::prepare_with_policy(
-                &source, naming, policy, recycle, signal,
-            )
-            .map(Ready::Update)
+            let prepared = if let Some(naming) = naming {
+                crate::settings_update::Prepared::prepare_with_policy(
+                    &source, naming, policy, recycle, rulers, signal,
+                )
+            } else {
+                // Ruler preferences do not implicitly enable naming/cache autosave.
+                let mut document = (**source.document()).clone();
+                document.set_ruler_options(rulers)?;
+                crate::settings_update::Prepared::prepare_document(&source, document, signal)
+            };
+            prepared.map(Ready::Update)
         })
     }
     fn spawn(

@@ -27,6 +27,8 @@ mod navigation;
 mod scroll;
 #[path = "native_menu_cascade_update.rs"]
 mod update;
+#[cfg(test)]
+pub(crate) use modal::COMPACT_REQUEST;
 pub use modal::{track, track_compact, track_live, track_tray, track_tray_live};
 
 struct Page {
@@ -60,6 +62,14 @@ pub struct Cascade {
     navigation: navigation::State,
 }
 impl Cascade {
+    #[cfg(test)]
+    pub(crate) fn test_root(&self) -> Result<HWND> {
+        self.pages[0].panel.handle()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_open_compact(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
+        Self::open_sized(owner, tree, point, false, 120)
+    }
     pub fn open(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
         Self::open_with_tray_mode(owner, tree, point, false)
     }

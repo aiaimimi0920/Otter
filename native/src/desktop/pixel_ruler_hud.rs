@@ -13,10 +13,14 @@ use windows::{
         UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
+#[path = "pixel_ruler_collection.rs"]
+pub(super) mod collection;
 #[path = "pixel_ruler_drag.rs"]
 mod drag;
 #[path = "pixel_ruler_geometry.rs"]
 mod geometry;
+#[path = "pixel_ruler_render.rs"]
+mod render;
 pub(super) use drag::gesture;
 use geometry::{Geometry, Reading};
 #[cfg(test)]
@@ -33,32 +37,48 @@ pub(super) struct Hud {
     view: Option<(display_snapshot::Stamp, Geometry, u64)>,
     hover_missed: bool,
     pub reading: Option<Reading>,
-    drag: Option<drag::Segment>,
+    pub list: collection::List,
+    pub presentation: bool,
 }
 impl Hud {
     #[cfg(test)]
     pub(super) fn segment_size(&self) -> Option<[u32; 2]> {
-        self.drag
+        if !self.enabled {
+            return None;
+        }
+        self.list
+            .draft
             .as_ref()
             .filter(|d| !d.invalid)
-            .map(|d| d.reading.size)
+            .map(|d| &d.mark)
+            .or_else(|| self.list.marks.last())
+            .map(|m| m.size())
     }
     fn clear(&mut self) {
         self.hover_missed = false;
         self.view = None;
         self.reading = None;
     }
-    pub(super) unsafe fn paint(&self, t: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
-        if !self.enabled || self.drag.as_ref().is_some_and(|d| d.invalid) {
+    pub(super) unsafe fn paint(
+        &self,
+        t: &ID2D1RenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        viewport: crate::viewport::Viewport,
+    ) -> windows::core::Result<()> {
+        if self.presentation && self.list.visible(self.enabled) {
+            render::paint(&self.list, t, brush, viewport)?;
+        }
+        if !self.enabled || self.list.draft.is_some() || !self.list.marks.is_empty() {
+            return Ok(());
+        }
+        self.paint_hover(t, brush);
+        Ok(())
+    }
+    unsafe fn paint_hover(&self, t: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
+        if !self.enabled {
             return;
         }
-        let hint = crate::ui_text::text("pin-ruler-first-drag");
-        let Some(r) = self.drag.as_ref().map(|d| d.reading).or(self.reading) else {
-            // The next submitted surface is the source of the two measuring
-            // strips. Never measure the hint itself.
-            if self.view.is_none() || self.hover_missed {
-                Self::label(t, brush, hint, [0., 0.]);
-            }
+        let Some(r) = self.reading else {
             return;
         };
         let scale = 96. / r.dpi as f32;
@@ -76,58 +96,21 @@ impl Hud {
                 b: value,
                 a: 1.,
             });
-            if let Some(line) = &self.drag {
-                let arm = 4. / scale;
-                for (cx, cy) in [
-                    (line.start[0] as f32 + 0.5, line.start[1] as f32 + 0.5),
-                    (x, y),
-                ] {
-                    t.DrawLine(pt(cx - arm, cy), pt(cx + arm, cy), brush, width, None);
-                    t.DrawLine(pt(cx, cy - arm), pt(cx, cy + arm), brush, width, None);
-                }
-                t.DrawLine(
-                    pt(line.start[0] as f32 + 0.5, line.start[1] as f32 + 0.5),
-                    pt(x, y),
-                    brush,
-                    width,
-                    None,
-                );
-            } else {
-                t.DrawLine(pt(l, y), pt(b, y), brush, width, None);
-                t.DrawLine(pt(x, u), pt(x, d), brush, width, None);
-            }
+            t.DrawLine(pt(l, y), pt(b, y), brush, width, None);
+            t.DrawLine(pt(x, u), pt(x, d), brush, width, None);
         }
-        let text = if self.drag.is_some() {
-            crate::ui_text::format(
-                "pin-ruler-drag-size",
-                &[
-                    ("width", r.size[0].into()),
-                    ("height", r.size[1].into()),
-                    (
-                        "distance",
-                        format!("{:.1}", (r.size[0] as f64).hypot(r.size[1] as f64)).into(),
-                    ),
-                ],
-            )
-        } else {
-            crate::ui_text::format(
-                "pin-ruler-reading",
-                &[
-                    ("width", r.size[0].into()),
-                    ("height", r.size[1].into()),
-                    ("left", r.margins[0].into()),
-                    ("top", r.margins[1].into()),
-                    ("right", r.margins[2].into()),
-                    ("bottom", r.margins[3].into()),
-                ],
-            )
-        };
+        let text = crate::ui_text::format(
+            "pin-ruler-reading",
+            &[
+                ("width", r.size[0].into()),
+                ("height", r.size[1].into()),
+                ("left", r.margins[0].into()),
+                ("top", r.margins[1].into()),
+                ("right", r.margins[2].into()),
+                ("bottom", r.margins[3].into()),
+            ],
+        );
         brush.SetColor(&prev);
-        let text = if self.drag.is_none() {
-            format!("{text}\n{hint}")
-        } else {
-            text
-        };
         Self::label(t, brush, &text, [x * scale, y * scale]);
     }
 
@@ -191,6 +174,23 @@ impl Hud {
     }
 }
 pub(super) unsafe fn command(hwnd: HWND, s: &State, id: usize) {
+    {
+        let c = s.canvas.borrow();
+        if !c.pinned || s.pin_locked.get() || s.group_locked.get() {
+            return;
+        }
+        let entering = id == TOGGLE && !c.ruler.enabled;
+        drop(c);
+        if entering {
+            // Hand the still-current parked image back before cancelling a
+            // draft changes the ruler revision. Otherwise finish sees a stale
+            // stamp and quarantines the only visible layer before host paint.
+            super::pin_window::animation::stop(hwnd, s);
+            if super::pin_window::preview::active(s) {
+                return; // Failed preparation retains the safe frame; retry is explicit.
+            }
+        }
+    }
     let mut c = s.canvas.borrow_mut();
     if !c.pinned || s.pin_locked.get() || s.group_locked.get() {
         return;
@@ -205,25 +205,32 @@ pub(super) unsafe fn command(hwnd: HWND, s: &State, id: usize) {
         };
     }
     c.ruler.clear();
-    let release = c.ruler.drag.take().is_some_and(|d| d.active);
+    let release = c.ruler.list.cancel();
     c.ruler.pointer = None;
-    let measuring = c.ruler.enabled;
     drop(c);
-    if measuring {
-        // The proxy presents only document pixels, never the interactive ruler.
-        super::pin_window::animation::stop(hwnd, s);
-    }
     if release && GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
 pub(super) unsafe fn shortcut(hwnd: HWND, s: &State, wp: WPARAM, lp: LPARAM) -> bool {
-    if wp.0 != b'R' as usize || lp.0 & (1 << 29) == 0 || !s.canvas.borrow().pinned {
+    // A system key addressed to the active pin with no focus HWND can have
+    // a clear context bit. Use only its own message queue's modifier state.
+    let active_alt =
+        GetFocus().is_invalid() && GetActiveWindow() == hwnd && GetKeyState(VK_MENU.0 as i32) < 0;
+    if wp.0 != b'R' as usize || (lp.0 & (1 << 29) == 0 && !active_alt) {
+        return false;
+    }
+    toggle_key(hwnd, s, lp)
+}
+pub(super) unsafe fn toggle_key(hwnd: HWND, s: &State, lp: LPARAM) -> bool {
+    if !s.canvas.borrow().pinned {
         return false;
     }
     if lp.0 & (1 << 30) == 0 && !s.group_locked.get() && !s.pin_locked.get() {
         command(hwnd, s, TOGGLE);
+        // The app may consume this key before dispatch to either window.
+        super::tool_panel::refresh(hwnd);
     }
     true
 }
@@ -281,19 +288,22 @@ pub(super) unsafe fn observe(hwnd: HWND, s: &State, msg: u32, lp: LPARAM) {
     }
 }
 pub(super) fn prepare(c: &mut Canvas, admitted: bool, client: [u32; 2], dpi: u32) {
-    if c.ruler
-        .drag
-        .as_ref()
-        .is_some_and(|d| !admitted || !d.valid(c, client, dpi))
-    {
-        if let Some(d) = c.ruler.drag.as_mut().filter(|d| d.active) {
+    c.ruler.list.bind(&c.editor);
+    c.ruler.presentation = admitted && display_snapshot::settled(c) && c.pinned && !c.live_pin;
+    if c.ruler.list.draft.as_ref().is_some_and(|d| {
+        !admitted
+            || !d.stamp.matches(c, None)
+            || Geometry::local(c, client, dpi) != Some(d.geometry)
+    }) {
+        if let Some(d) = c.ruler.list.draft.as_mut().filter(|d| d.active) {
             // Hide stale geometry, but retain ownership until button-up or capture loss.
             d.invalid = true;
         } else {
-            c.ruler.drag = None;
+            c.ruler.list.draft = None;
         }
+        c.ruler.list.changed();
     }
-    if c.ruler.drag.is_some() {
+    if c.ruler.list.draft.is_some() || !c.ruler.list.marks.is_empty() {
         c.ruler.clear();
         return;
     }
@@ -331,6 +341,18 @@ pub(super) fn prepare(c: &mut Canvas, admitted: bool, client: [u32; 2], dpi: u32
         c.confirmed_paints,
     ));
 }
+/// Only explicit image/Art output receives committed rulers. Clipboard callers do not use this.
+pub(super) fn append_output(
+    c: &Canvas,
+    editor: &mut crate::editor::Editor,
+) -> windows::core::Result<()> {
+    if c.ruler.list.visibility == otter_core::pixel_rulers::Visibility::Export
+        && c.ruler.list.current(&c.editor)
+    {
+        render::append(editor, c.ruler.list.marks.iter())?;
+    }
+    Ok(())
+}
 pub(super) unsafe fn submitted(hwnd: HWND, s: &State) {
     if !s.canvas.borrow().ruler.enabled
         || !display_snapshot::ready(s)
@@ -352,8 +374,7 @@ pub(super) unsafe fn submitted(hwnd: HWND, s: &State) {
     }
     if let Some(p) = c.ruler.pointer {
         let reading = g.measure(p, c.ruler.tolerance, |strip| c.ruler_strip(strip));
-        // A missing clean strip is not an edge measurement. Show the manual
-        // drag hint; never sample that HUD or schedule a repaint loop.
+        // A missing clean strip is not an edge measurement; don't retry in a paint loop.
         c.ruler.hover_missed = reading.is_none();
         c.ruler.reading = reading;
         let _ = InvalidateRect(Some(hwnd), None, false);

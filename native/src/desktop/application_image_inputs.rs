@@ -396,18 +396,7 @@ impl Application {
                     sources.push(source);
                     continue;
                 }
-                let image = canvas
-                    .image
-                    .as_ref()
-                    .ok_or(crate::ui_text::text("app-image-source-closed"))?;
-                Source::capture(
-                    name.into(),
-                    state.unit_id.clone(),
-                    image.width,
-                    image.height,
-                    image.pixels.clone(),
-                    &canvas.editor,
-                )
+                Source::capture_canvas(name.into(), state.unit_id.clone(), &canvas)
             }
             .map_err(|_| crate::ui_text::text("app-image-source-pending"))?;
             names.push(name.into());

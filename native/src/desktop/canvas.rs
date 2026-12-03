@@ -415,7 +415,7 @@ impl Canvas {
                                     &mut resources.effects.annotations,
                                 );
                             }
-                            self.ruler.paint(target, &resources.brush);
+                            self.ruler.paint(target, &resources.brush, self.viewport)?;
                         }
                         Ok(())
                     },

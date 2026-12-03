@@ -37,6 +37,12 @@ pub(super) unsafe fn paint(hwnd: HWND, data: &Data) {
         };
         paint_frame(frame.dc, bounds, data);
         if !data.failed.get() {
+            #[cfg(test)]
+            super::PAINT_OBSERVER.with_borrow_mut(|observer| {
+                if let Some(observer) = observer {
+                    observer(frame.dc, bounds);
+                }
+            });
             frame.commit()?;
         }
         Ok(())

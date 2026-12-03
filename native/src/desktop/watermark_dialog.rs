@@ -25,7 +25,7 @@ fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_BORDER.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dw(&mut v, 0);
-    v.extend([24, 0, 0, 560, 249, 0, 0]);
+    v.extend([24, 0, 0, 432, 249, 0, 0]);
     string(&mut v, text("watermark-title"));
     v.push(9);
     string(&mut v, "Microsoft YaHei UI");
@@ -47,32 +47,35 @@ fn template() -> Vec<u32> {
         string(&mut v, s);
         v.push(0);
     };
-    item(350, 0x82, 0x000d, 0, 0, 560, 20, text("watermark-title"));
+    item(350, 0x82, 0x000d, 0, 0, 432, 20, text("watermark-title"));
     item(
         10,
         0x80,
         WS_TABSTOP.0 | BS_OWNERDRAW as u32,
         8,
         6,
-        286,
+        184,
         16,
         text("watermark-enable"),
     );
-    for (i, key) in [
-        "watermark-pattern",
-        "watermark-position",
-        "watermark-angle",
-        "watermark-step-x",
-        "watermark-step-y",
-        "watermark-size",
-        "watermark-color",
-        "watermark-opacity",
+    // Keep stable control IDs for validation. Tab order follows the visible
+    // form: content/appearance first, tiling-only fields last.
+    for (row, (i, key)) in [
+        (0, "watermark-pattern"),
+        (1, "watermark-position"),
+        (5, "watermark-size"),
+        (7, "watermark-opacity"),
+        (6, "watermark-color"),
+        (2, "watermark-angle"),
+        (3, "watermark-step-x"),
+        (4, "watermark-step-y"),
     ]
     .into_iter()
     .enumerate()
     {
-        let y = 26 + i as u16 * 20;
-        item(40 + i as u16, 0x82, 0, 8, y + 2, 158, 15, text(key));
+        // Leave a visual break before the three tile-only parameters.
+        let y = 26 + row as u16 * 19 + if row >= 5 { 7 } else { 0 };
+        item(40 + i as u16, 0x82, 0, 8, y + 2, 82, 15, text(key));
         if i == 1 {
             item(
                 12,
@@ -82,9 +85,9 @@ fn template() -> Vec<u32> {
                     | CBS_DROPDOWNLIST as u32
                     | CBS_OWNERDRAWFIXED as u32
                     | CBS_HASSTRINGS as u32,
-                170,
+                94,
                 y,
-                130,
+                98,
                 100,
                 "",
             );
@@ -93,17 +96,17 @@ fn template() -> Vec<u32> {
                 11 + i as u16,
                 0x81,
                 WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
-                170,
+                94,
                 y,
-                130,
-                16,
+                98,
+                17,
                 "",
             );
         }
     }
-    item(19, 0x82, 0, 8, 187, 292, 18, "");
-    item(22, 0x82, 0, 308, 6, 244, 14, text("watermark-preview"));
-    item(21, 0x82, 0x000D, 308, 22, 244, 178, "");
+    item(19, 0x82, 0, 8, 187, 416, 18, "");
+    item(22, 0x82, 0, 202, 6, 222, 14, text("watermark-preview"));
+    item(21, 0x82, 0x000D, 202, 23, 222, 160, "");
     item(
         20,
         0x80,
@@ -111,27 +114,27 @@ fn template() -> Vec<u32> {
         8,
         208,
         124,
-        16,
+        18,
         text("watermark-set-default"),
     );
     item(
         1,
         0x80,
         WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        408,
+        262,
         208,
-        65,
-        16,
+        88,
+        18,
         text("common-ok"),
     );
     item(
         2,
         0x80,
         WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        484,
+        359,
         208,
         65,
-        16,
+        18,
         text("common-cancel"),
     );
     v.push(0);

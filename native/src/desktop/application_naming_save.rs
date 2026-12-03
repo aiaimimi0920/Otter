@@ -14,6 +14,8 @@ pub(super) struct Pending {
     before: Settings,
     before_cache: crate::cache_policy::Policy,
     before_recycle: crate::session_library::recycle::policy::Policy,
+    before_rulers: crate::app_settings_document::RulerOptions,
+    ruler_only: bool,
     source: Arc<Document>,
     job: crate::desktop::naming_save_job::Job,
     automatic: bool,
@@ -85,7 +87,8 @@ impl Application {
             if self.documents.iter().any(|doc| {
                 doc.is_alive()
                     && (doc.state.naming_save_requested.get()
-                        || doc.state.naming_update_requested.get())
+                        || doc.state.naming_update_requested.get()
+                        || doc.state.ruler_update_requested.get())
             }) {
                 self.execution_wake.callback()();
             }
@@ -99,15 +102,32 @@ impl Application {
                 doc.state.unit_id == pending.origin
                     && doc.is_alive()
                     && std::rc::Rc::ptr_eq(&doc.state.file_dialog, &pending.owner)
-            }) || *self.naming.borrow() != pending.before
-                || self.cache_policy.get() != pending.before_cache
-                || self.recycle_policy != pending.before_recycle
+            }) || (!pending.ruler_only
+                && (*self.naming.borrow() != pending.before
+                    || self.cache_policy.get() != pending.before_cache
+                    || self.recycle_policy != pending.before_recycle))
                 || !Arc::ptr_eq(&self.naming_document, &pending.source)
             {
                 return Err(Error::new(
                     E_ABORT,
                     "Naming settings or source changed during save",
                 ));
+            }
+            if self.ruler_options.get() != pending.before_rulers {
+                if !pending.ruler_only {
+                    return Err(Error::new(
+                        E_ABORT,
+                        "Ruler settings changed during explicit save",
+                    ));
+                }
+                // Rapid ruler choices coalesce behind the single settings worker.
+                // Drop only this unpublished stage; all owner/source checks above
+                // still apply, and the next request saves the latest options.
+                if let Some(doc) = self.documents.iter().find(|doc| doc.is_alive()) {
+                    doc.state.ruler_update_requested.set(true);
+                    self.execution_wake.callback()();
+                }
+                return Ok(None);
             }
             match staged {
                 crate::desktop::naming_save_job::Ready::New(staged, next) => {
@@ -152,22 +172,33 @@ impl Application {
         for doc in &self.documents {
             let update = doc.state.naming_update_requested.replace(false);
             let save_as = doc.state.naming_save_requested.replace(false);
-            if (update || save_as)
+            let rulers = doc.state.ruler_update_requested.replace(false);
+            let priority = if save_as {
+                2
+            } else if update {
+                1
+            } else {
+                0
+            };
+            if (update || save_as || rulers)
                 && doc.is_alive()
                 && requester
                     .as_ref()
-                    .is_none_or(|(_, _, existing_update)| save_as && *existing_update)
+                    .is_none_or(|(_, _, previous)| priority > *previous)
             {
                 // Save-as takes priority within the same batch; do not implicitly turn a new-file selection into an overwrite.
-                requester = Some((doc.state.unit_id.clone(), doc.window.0, update && !save_as));
+                requester = Some((doc.state.unit_id.clone(), doc.window.0, priority));
             }
         }
-        let Some((origin, hwnd, update)) = requester else {
+        let Some((origin, hwnd, priority)) = requester else {
             return Ok(None);
         };
+        let update = priority < 2;
+        let ruler_only = priority == 0;
         let before = self.naming.borrow().clone();
         let before_cache = self.cache_policy.get();
         let before_recycle = self.recycle_policy;
+        let before_rulers = self.ruler_options.get();
         let source = self.naming_document.clone();
         let doc = self
             .documents
@@ -215,6 +246,7 @@ impl Application {
             || *self.naming.borrow() != before
             || self.cache_policy.get() != before_cache
             || self.recycle_policy != before_recycle
+            || self.ruler_options.get() != before_rulers
             || !Arc::ptr_eq(&self.naming_document, &source)
         {
             return Err(Error::new(
@@ -235,18 +267,20 @@ impl Application {
         let job = if let Some(loaded) = loaded {
             crate::desktop::naming_save_job::Job::start_update(
                 loaded,
-                before.clone(),
+                (!ruler_only).then(|| before.clone()),
                 before_cache,
                 before_recycle,
+                before_rulers,
                 self.execution_wake.callback(),
             )
         } else {
             crate::desktop::naming_save_job::Job::start(
                 path,
                 source.clone(),
-                before.clone(),
+                (!ruler_only).then(|| before.clone()),
                 before_cache,
                 before_recycle,
+                before_rulers,
                 update,
                 self.execution_wake.callback(),
             )
@@ -258,6 +292,8 @@ impl Application {
             before,
             before_cache,
             before_recycle,
+            before_rulers,
+            ruler_only,
             source,
             job,
             automatic: automatic && update,

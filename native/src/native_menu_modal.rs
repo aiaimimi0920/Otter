@@ -2,6 +2,11 @@
 use super::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 const TIMER: usize = 0x4f4d54;
+#[cfg(test)]
+thread_local! {
+    // Observation only: do not replace foreground admission or create a test menu.
+    pub(crate) static COMPACT_REQUEST: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+}
 
 /// Callers first establish the application modal gate and recheck targets afterward; never borrow editing models across this call.
 /// Do not take other windows' foreground or existing drag capture.
@@ -9,6 +14,8 @@ pub fn track(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Option<usize>
     track_live(owner, tree, point, |_| Ok(()))
 }
 pub fn track_compact(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Option<usize>> {
+    #[cfg(test)]
+    COMPACT_REQUEST.set(Some(owner));
     let foreground = unsafe { GetForegroundWindow() };
     if unsafe { GetAncestor(owner, GA_ROOT) } != foreground {
         return Err(Error::new(E_ACCESSDENIED, "Menu owner is not foreground"));

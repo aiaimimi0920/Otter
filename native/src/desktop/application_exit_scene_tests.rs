@@ -105,40 +105,96 @@ fn default_exit_saves_last_layout_and_reopens_without_manual_file_confirmation()
 }
 
 #[test]
-fn stopped_scene_save_keeps_unsaved_windows_and_consumes_default_exit() {
-    unsafe {
+fn failed_scene_checkpoint_during_edit_or_final_exit_is_silent_and_preserves_backup() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         run(|instance| {
-            let directory = Directory::new();
-            let mut app = new_app(instance);
-            app.install_workspace_checkpoint(Some(Profile::open(&directory.0).unwrap()), true)
-                .unwrap();
-            settle(&mut app);
-            let before = std::fs::read(directory.path()).unwrap();
-            app.workspace_checkpoint.as_mut().unwrap().stopped = true;
-            app.documents[0].state.canvas.borrow_mut().normal_opacity = 0.4;
-            app.exit_requested.set(true);
-            let mut notices = 0;
-            assert!(
-                !app.close_requested_automatically_with_notify(|_, message| {
-                    assert!(message.contains(crate::ui_text::text("app-exit-autosave-unavailable")));
-                    notices += 1;
-                })
-            );
-            assert_eq!(notices, 1);
-            assert!(!app.exit_requested.get());
-            assert!(app.documents[0].is_alive());
-            assert_eq!(std::fs::read(directory.path()).unwrap(), before);
-            assert!(!app.close_requested_automatically_with_notify(|_, _| panic!("no latent exit")));
-            // Exit remains possible after explicit save-as succeeds; a failure state must not become a permanent no-exit gate.
-            crate::desktop::application::frozen_menu::reference::smoke::save(
-                &mut app,
-                Some(directory.0.join("rescue.json")),
-            )
-            .unwrap();
-            app.exit_requested.set(true);
-            assert!(app.close_requested_automatically_with_notify(|_, text| panic!("{text}")));
-            assert!(app.documents.is_empty());
-            drop(app);
+            for during_exit in [false, true] {
+                let directory = Directory::new();
+                let mut app = new_app(instance);
+                let image = crate::desktop::image::Image {
+                    width: 96,
+                    height: 64,
+                    pixels: (0..96 * 64)
+                        .flat_map(|i| [i as u8, 41, 90, 255])
+                        .collect::<Vec<_>>()
+                        .into(),
+                };
+                *app.documents[0].state.canvas.borrow_mut() =
+                    crate::desktop::canvas::Canvas::new(Some(image)).unwrap();
+                app.install_workspace_checkpoint(Some(Profile::open(&directory.0).unwrap()), true)
+                    .unwrap();
+                settle(&mut app);
+                let before = std::fs::read(directory.path()).unwrap();
+                use std::os::windows::fs::OpenOptionsExt;
+                let lock = std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(directory.path())
+                    .unwrap();
+                {
+                    use crate::{editor::Tool, viewport::Point};
+                    let mut canvas = app.documents[0].state.canvas.borrow_mut();
+                    canvas.select_tool(Tool::Blur);
+                    let blurred = crate::blur_image::BlurImage::new(
+                        96,
+                        64,
+                        [40, 41, 90, 255].repeat(96 * 64).into(),
+                        2,
+                    )
+                    .unwrap();
+                    assert!(canvas
+                        .editor
+                        .begin_blur(Point { x: 2., y: 2. }, blurred)
+                        .unwrap());
+                    canvas.editor.extend(Point { x: 32., y: 28. }).unwrap();
+                    assert!(canvas.editor.commit());
+                }
+                if during_exit {
+                    app.exit_requested.set(true);
+                    assert!(
+                        !app.close_requested_automatically_with_notify(|_, text| panic!("{text}"))
+                    );
+                    assert!(app.checkpoint_exit_waiting(), "final checkpoint missing");
+                } else {
+                    app.pending_workspace_save_with(|_, _, msg, _| panic!("{msg}"));
+                }
+                ready(&app);
+                app.pending_workspace_save_with(|_, _, msg, _| panic!("unexpected modal: {msg}"));
+                assert!(app.checkpoint_writes_stopped());
+                if !during_exit {
+                    assert!(app.documents[0].is_alive());
+                    assert_eq!(
+                        app.documents[0].state.canvas.borrow().tool,
+                        crate::editor::Tool::Blur
+                    );
+                    assert_eq!(
+                        app.documents[0]
+                            .state
+                            .canvas
+                            .borrow()
+                            .editor
+                            .elements()
+                            .len(),
+                        1
+                    );
+                    app.exit_requested.set(true);
+                } else {
+                    assert!(
+                        app.checkpoint_exit_waiting(),
+                        "failed checkpoint lost its exit intent"
+                    );
+                    assert!(app.save_job.is_none());
+                    assert!(
+                        restore_batch::guard::is_idle(&app),
+                        "new work during checkpoint failure"
+                    );
+                    assert!(app.checkpoint_exit_matches(), "stale exit approval");
+                }
+                assert!(app.close_requested_automatically_with_notify(|_, text| panic!("{text}")));
+                assert!(app.documents.is_empty());
+                drop(lock);
+                assert_eq!(std::fs::read(directory.path()).unwrap(), before);
+            }
         });
-    }
+    });
 }

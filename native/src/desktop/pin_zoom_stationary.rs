@@ -10,7 +10,7 @@ pub(in crate::desktop) fn active(state: &State) -> bool {
 }
 pub(in crate::desktop) fn eligible(state: &State) -> bool {
     let canvas = state.canvas.borrow();
-    !canvas.ruler.enabled
+    !canvas.ruler.list.visible(canvas.ruler.enabled)
         && canvas.pin_move_ready()
         && canvas.minified.is_none()
         && super::preview::shared(state)

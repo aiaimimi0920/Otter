@@ -32,7 +32,7 @@ fn snapshot_if_current(
     if !stamp.matches(canvas, frame) {
         return None;
     }
-    super::display_snapshot::capture(canvas, frame)
+    super::display_snapshot::output(canvas, frame)
 }
 
 pub(super) struct ExportJob {

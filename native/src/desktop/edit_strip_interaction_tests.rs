@@ -4,6 +4,96 @@ use crate::{editor::Tool, viewport::Point};
 use windows::Win32::{Graphics::Gdi::ClientToScreen, UI::Input::KeyboardAndMouse::*};
 
 struct Keys([u8; 256]);
+
+#[test]
+fn ruler_and_selection_clicks_and_keys_paint_one_active_button() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        use windows::Win32::{Graphics::Direct2D::Common::D2D_SIZE_U, UI::Controls::*};
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let _keys = Keys::held(&[]);
+        let f = Fixture::with_visibility(true);
+        let _ = ShowWindow(f.owner.0, SW_SHOWNOACTIVATE);
+        let button = |id: u16| GetDlgItem(Some(f.panel.0), i32::from(id)).unwrap();
+        // Ask the live owner-draw handler to paint its actual child into our DIB.
+        let face = |id| {
+            let mut r = RECT::default();
+            GetClientRect(button(id), &mut r).unwrap();
+            assert!((1..=128).contains(&r.right) && (1..=128).contains(&r.bottom));
+            let dib = crate::software_dib::Bitmap::new(D2D_SIZE_U {
+                width: r.right as u32,
+                height: r.bottom as u32,
+            })
+            .unwrap();
+            let draw = DRAWITEMSTRUCT {
+                CtlType: ODT_BUTTON,
+                itemAction: ODA_DRAWENTIRE,
+                hwndItem: button(id),
+                hDC: dib.dc(),
+                rcItem: r,
+                ..Default::default()
+            };
+            SendMessageW(
+                f.panel.0,
+                WM_DRAWITEM,
+                None,
+                Some(LPARAM(&draw as *const _ as isize)),
+            );
+            let mut pixels = vec![0; (r.right * r.bottom * 4) as usize];
+            dib.copy_into(&mut pixels).unwrap();
+            pixels
+        };
+        let click = |id| {
+            SendMessageW(button(id), BM_CLICK, None, None);
+            let mut msg = MSG::default();
+            let exec = crate::desktop::tool_panel::EXECUTE;
+            assert!(PeekMessageW(&mut msg, Some(f.owner.0), exec, exec, PM_REMOVE).as_bool());
+            assert_eq!(msg.wParam.0, usize::from(id));
+            DispatchMessageW(&msg);
+        };
+        let (select, ruler) = (catalog::MODE, catalog::RULER);
+        let on = face(select);
+        let off = face(ruler);
+        click(select);
+        let silent = face(select);
+        assert!(
+            silent != on,
+            "reference selection button did not switch off"
+        );
+        click(select);
+        let selected = || {
+            assert!(
+                face(select) == on && face(ruler) == off,
+                "expected selection alone"
+            )
+        };
+        let measuring = || {
+            assert!(
+                face(select) == silent && face(ruler) != off,
+                "expected ruler alone"
+            )
+        };
+        selected();
+        click(ruler);
+        measuring();
+        click(select);
+        selected();
+        let _ = SetFocus(Some(f.owner.0));
+        SendMessageW(
+            f.owner.0,
+            WM_SYSKEYDOWN,
+            Some(WPARAM(b'R' as usize)),
+            Some(LPARAM(1 << 29)),
+        );
+        measuring();
+        SendMessageW(
+            f.owner.0,
+            WM_KEYDOWN,
+            Some(WPARAM(VK_ESCAPE.0 as usize)),
+            None,
+        );
+        selected();
+    });
+}
 impl Keys {
     unsafe fn held(held: &[VIRTUAL_KEY]) -> Self {
         let mut old = [0; 256];

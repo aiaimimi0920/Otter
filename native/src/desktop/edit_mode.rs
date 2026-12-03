@@ -20,6 +20,15 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, enabled: bool) -> Result
     super::menu_transition::finish(hwnd, state)
 }
 pub(super) unsafe fn toggle(hwnd: HWND, state: &State) -> Result<()> {
+    // The ruler temporarily owns pointer input without changing the prior
+    // editing tool. Choosing Select now means enter Select, not silence it.
+    if state.canvas.borrow().ruler.enabled {
+        super::pixel_ruler_hud::command(hwnd, state, super::pixel_ruler_hud::TOGGLE);
+        if state.canvas.borrow().ruler.enabled {
+            return Ok(());
+        }
+        return execute(hwnd, state, true);
+    }
     let enabled = {
         let canvas = state.canvas.borrow();
         canvas.tool != Tool::Select || canvas.crop_mode || !canvas.selection_enabled

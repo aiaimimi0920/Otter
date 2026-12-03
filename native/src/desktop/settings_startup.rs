@@ -38,6 +38,12 @@ impl Loaded {
                 .map_err(|error| Error::new(E_INVALIDARG, error))?
                 .policy;
             state.cache_policy.set(policy);
+            let rulers = source
+                .document()
+                .ruler_options()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?;
+            state.ruler_options.set(rulers);
+            state.canvas.borrow_mut().ruler.list.apply_options(rulers);
         }
         Ok(())
     }

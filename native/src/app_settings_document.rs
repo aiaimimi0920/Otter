@@ -74,6 +74,7 @@ impl Document {
         document.last_display_language_request()?;
         document.last_display_language_receipt()?;
         document.shortcut_settings()?;
+        document.ruler_options()?;
         Ok(document)
     }
 
@@ -287,6 +288,9 @@ use serde::Deserialize;
 #[path = "app_settings_shortcuts.rs"]
 mod shortcuts;
 pub use shortcuts::ShortcutSettings;
+#[path = "app_settings_rulers.rs"]
+mod rulers;
+pub use rulers::RulerOptions;
 
 struct BoundedOutput(Vec<u8>);
 impl Write for BoundedOutput {

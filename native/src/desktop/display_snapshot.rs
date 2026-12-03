@@ -37,12 +37,14 @@ pub(super) struct Stamp {
     display: Option<Arc<()>>,
     opacity: f32,
     style: super::export::style::Snapshot,
+    rulers: Option<u64>,
 }
 impl Stamp {
     pub fn same(&self, other: &Self) -> bool {
         self.document.same_version(&other.document)
             && self.opacity == other.opacity
             && self.style == other.style
+            && self.rulers == other.rulers
             && match (&self.display, &other.display) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -55,12 +57,19 @@ impl Stamp {
             display: frame.map(|frame| frame.identity.clone()),
             opacity: canvas.normal_opacity,
             style: super::export::style::Snapshot::capture_with_frame(canvas, frame),
+            rulers: Some(canvas.ruler.list.revision),
         }
+    }
+    pub fn geometry(canvas: &Canvas) -> Self {
+        let mut stamp = Self::capture(canvas, None);
+        stamp.rulers = None;
+        stamp
     }
     pub fn matches(&self, canvas: &Canvas, frame: Option<&Frame>) -> bool {
         self.document.matches(&canvas.editor)
             && self.opacity == canvas.normal_opacity
             && self.style == super::export::style::Snapshot::capture_with_frame(canvas, frame)
+            && self.rulers.is_none_or(|r| r == canvas.ruler.list.revision)
             && settled(canvas)
             && match (&self.display, frame) {
                 (None, None) => true,
@@ -70,6 +79,14 @@ impl Stamp {
                 _ => false,
             }
     }
+}
+/// Explicit user image exports only. Ordinary capture remains safe for clipboard/AI snapshots.
+pub(super) fn output(canvas: &Canvas, frame: Option<&Frame>) -> Option<(Image, Editor)> {
+    let (image, mut editor) = capture(canvas, frame)?;
+    if frame.is_none() {
+        super::pixel_ruler_hud::append_output(canvas, &mut editor).ok()?;
+    }
+    Some((image, editor))
 }
 pub(super) fn capture(canvas: &Canvas, frame: Option<&Frame>) -> Option<(Image, Editor)> {
     if !settled(canvas) {

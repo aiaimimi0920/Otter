@@ -45,7 +45,7 @@ impl Application {
             return;
         }
         let result = self.poll_workspace_autosave();
-        self.workspace_autosave_result(result, &mut notify);
+        self.workspace_autosave_result(result);
         if self.workspace_autosave_pending.is_some() {
             return; // Explicit save/save-as intent stays in its original slot for the existing UI path to consume after the automatic task is reaped.
         }
@@ -60,28 +60,13 @@ impl Application {
             return;
         }
         let result = self.start_workspace_autosave();
-        self.workspace_autosave_result(result, &mut notify);
+        self.workspace_autosave_result(result);
         self.start_checkpoint_with(&mut notify);
     }
-    unsafe fn workspace_autosave_result(
-        &mut self,
-        result: Result<()>,
-        notify: &mut impl FnMut(&Self, &crate::workspace_id::UnitId, &str, bool),
-    ) {
+    fn workspace_autosave_result(&mut self, result: Result<()>) {
         if let Err(error) = result {
             self.workspace_autosave.disable();
-            self.exit_requested.set(false);
-            if let Some(doc) = self.documents.iter().find(|doc| doc.is_alive()) {
-                notify(
-                    self,
-                    &doc.state.unit_id,
-                    &crate::ui_text::format(
-                        "app-workspace-autosave-stopped",
-                        &[("error", error.to_string().into())],
-                    ),
-                    true,
-                );
-            }
+            eprintln!("native-workspace-autosave-stopped: {error}");
         }
     }
     unsafe fn start_workspace_autosave(&mut self) -> Result<()> {

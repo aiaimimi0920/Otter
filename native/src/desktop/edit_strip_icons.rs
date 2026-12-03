@@ -11,6 +11,9 @@ macro_rules! svg {
 }
 pub(super) fn icon(command: usize) -> Icon {
     match command {
+        crate::desktop::pixel_ruler_hud::TOGGLE => Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 14L16 2L22 9L8 21ZM7 10L10 13M11 7L13 9M15 4L18 7"/></svg>"#,
+        ),
         0x56 => svg!("MoveMode"),
         0x53 | 0x6101 => svg!("SelectMode"),
         0x52 => svg!("RectTool"),

@@ -60,6 +60,12 @@ impl Application {
             )
             .map_err(|error| Error::new(E_INVALIDARG, error))?;
         self.naming_document = source.document().clone();
+        self.ruler_options.set(
+            source
+                .document()
+                .ruler_options()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?,
+        );
         self.recycle_policy = recycle;
         self.naming_source = Some(source);
         self.schedule_recycle_maintenance();
@@ -223,6 +229,11 @@ impl Application {
                 .map_err(|e| Error::new(E_INVALIDARG, e))?;
             self.cache_policy.set(cache);
             self.recycle_policy = recycle;
+            self.ruler_options.set(
+                next.document()
+                    .ruler_options()
+                    .map_err(|error| Error::new(E_INVALIDARG, error))?,
+            );
             self.naming_document = next.document().clone();
             self.naming_source = Some(next);
             self.locale_remote.reset_profile();

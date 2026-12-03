@@ -402,6 +402,8 @@ pub(super) struct State {
     naming_save_requested: Cell<bool>,
     naming_update_requested: Cell<bool>,
     naming_autosave: std::rc::Rc<Cell<bool>>,
+    ruler_options: std::rc::Rc<Cell<crate::app_settings_document::RulerOptions>>,
+    ruler_update_requested: Cell<bool>,
     display_language_request: std::rc::Rc<Cell<Option<crate::display_language::DisplayLanguage>>>,
     open_session_assets_requested: Cell<bool>,
     exit_requested: std::rc::Rc<Cell<bool>>,

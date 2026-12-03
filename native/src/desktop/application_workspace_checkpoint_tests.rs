@@ -254,7 +254,7 @@ fn busy_defers_stale_retries_latest_and_external_conflict_stops_once() {
             for _ in 0..3 {
                 app.pending_workspace_save_with(|_, _, _, _| panic!("duplicate error"));
             }
-            assert_eq!(warnings, 1);
+            assert_eq!(warnings, 0);
             assert_eq!(
                 std::fs::read(directory.path()).unwrap(),
                 b"external sentinel"

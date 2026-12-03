@@ -62,6 +62,13 @@ impl Application {
         state.copy_authority = self.copy_authority.clone();
         state.editable_clipboard = self.editable_clipboard.clone();
         state.naming_autosave = self.naming_autosave.clone();
+        state.ruler_options = self.ruler_options.clone();
+        state
+            .canvas
+            .borrow_mut()
+            .ruler
+            .list
+            .apply_options(self.ruler_options.get());
         state.display_language_request = self.locale.local.clone();
         state.workspace_autosave = self.workspace_autosave.clone();
         state.catalog = self.catalog.clone();

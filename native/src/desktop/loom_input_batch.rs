@@ -3,6 +3,9 @@ use super::super::loom_input_stamp::SourceStamp;
 #[cfg(test)]
 #[path = "loom_input_output_source_tests.rs"]
 mod output_tests;
+#[cfg(test)]
+#[path = "pixel_ruler_output_tests.rs"]
+mod ruler_output_tests;
 use super::*;
 #[path = "loom_input_data.rs"]
 mod data;
@@ -90,6 +93,30 @@ impl Source {
         editor: &Editor,
     ) -> Result<Self, Error> {
         Self::capture_raster(port, unit, width, height, pixels, editor, true)
+    }
+    pub(crate) fn capture_canvas(
+        port: String,
+        unit: UnitId,
+        canvas: &super::super::canvas::Canvas,
+    ) -> Result<Self, Error> {
+        let image = canvas.image.as_ref().ok_or(Error::InvalidInput)?;
+        let mut source = Self::capture(
+            port,
+            unit,
+            image.width,
+            image.height,
+            image.pixels.clone(),
+            &canvas.editor,
+        )?;
+        if let Data::Raster { editor, .. } = &mut source.data {
+            super::super::pixel_ruler_hud::append_output(canvas, editor)
+                .map_err(|_| Error::InvalidInput)?;
+        }
+        source.stamp = SourceStamp::Rulers {
+            document: canvas.editor.document_stamp(),
+            revision: canvas.ruler.list.revision,
+        };
+        Ok(source)
     }
     /// Shader's own src uses base images only; display owners separately own previews/annotations, which must not be rebaked into u_input.
     pub(crate) fn capture_base(port: String, unit: UnitId, editor: &Editor) -> Result<Self, Error> {

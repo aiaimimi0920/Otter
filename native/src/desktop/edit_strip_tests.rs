@@ -8,6 +8,8 @@ mod interaction;
 mod mirror;
 #[path = "edit_strip_move_tests.rs"]
 mod movement;
+#[path = "pixel_ruler_multi_window_tests.rs"]
+mod multi_ruler;
 #[path = "edit_strip_overlay_tests.rs"]
 mod overlays;
 #[path = "edit_property_window_tests.rs"]

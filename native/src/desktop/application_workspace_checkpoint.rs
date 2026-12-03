@@ -123,37 +123,26 @@ impl Application {
     }
     pub(super) unsafe fn pending_checkpoint_with(
         &mut self,
-        notify: &mut impl FnMut(&Self, &crate::workspace_id::UnitId, &str, bool),
+        _notify: &mut impl FnMut(&Self, &crate::workspace_id::UnitId, &str, bool),
     ) {
         if let Err(error) = self.poll_checkpoint() {
-            self.stop_checkpoint(error, notify);
+            self.stop_checkpoint(error);
         }
     }
     pub(super) unsafe fn start_checkpoint_with(
         &mut self,
-        notify: &mut impl FnMut(&Self, &crate::workspace_id::UnitId, &str, bool),
+        _notify: &mut impl FnMut(&Self, &crate::workspace_id::UnitId, &str, bool),
     ) {
         if let Err(error) = self.start_checkpoint() {
-            self.stop_checkpoint(error, notify);
+            self.stop_checkpoint(error);
         }
     }
-    unsafe fn stop_checkpoint(
-        &mut self,
-        error: Error,
-        notify: &mut impl FnMut(&Self, &crate::workspace_id::UnitId, &str, bool),
-    ) {
+    fn stop_checkpoint(&mut self, error: Error) {
         if let Some(owner) = &mut self.workspace_checkpoint {
             owner.stopped = true;
-            owner.exit = None;
+            // Leave an approved exit to its normal next-turn identity check.
         }
-        let message = crate::ui_text::format(
-            "app-workspace-checkpoint-stopped",
-            &[("error", error.to_string().into())],
-        );
         eprintln!("native-workspace-checkpoint-stopped: {error}");
-        if let Some(doc) = self.documents.iter().find(|doc| doc.is_alive()) {
-            notify(self, &doc.state.unit_id, &message, true);
-        }
     }
     unsafe fn start_checkpoint(&mut self) -> Result<()> {
         self.start_checkpoint_mode(false).map(|_| ())

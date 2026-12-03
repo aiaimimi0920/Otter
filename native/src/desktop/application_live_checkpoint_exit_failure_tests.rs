@@ -176,13 +176,11 @@ fn external_conflict_stops_once_preserves_external_file_and_explicit_discard_can
                 warnings += 1;
             });
         }
-        assert_eq!(warnings, 1);
-        assert!(!app.checkpoint_exit_waiting() && !app.checkpoint_pending());
+        assert_eq!(warnings, 0);
+        assert!(app.checkpoint_exit_waiting() && !app.checkpoint_pending());
         assert_eq!(directory.bytes(), external);
         assert!(app.documents[0].is_alive());
-        assert!(!app.close_requested_with(|_| panic!("failed exit is consumed")));
-        app.exit_requested.set(true);
-        assert!(app.close_requested_with(|_| Choice::Discard));
+        assert!(app.close_requested_with(|_| panic!("approved exit needs no second click")));
         assert_eq!(directory.bytes(), external);
         app.shutdown_live().unwrap();
     }
@@ -218,14 +216,13 @@ fn stopped_profile_live_manual_snapshot_allows_exit_only_with_unchanged_layout()
         .unwrap();
         app.exit_requested.set(true);
         let mut notices = 0;
+        // A changed layout invalidates the first approval. A fresh explicit exit
+        // after that cancellation does not require saving a rescue copy.
         assert!(!app.close_requested_automatically_with_notify(|_, _| notices += 1));
-        assert_eq!(notices, 1);
-        assert!(!app.exit_requested.get());
-        assert!(app.documents[0].is_alive() && IsWindow(Some(hwnd)).as_bool());
-        save_manual(&mut app, directory.0.join("rescue-after.json"));
-        assert_ne!(app.save_status(), save_state::Status::Unchanged);
+        assert!(app.documents[0].is_alive());
         app.exit_requested.set(true);
         assert!(app.close_requested_automatically_with_notify(|_, text| panic!("{text}")));
+        assert_eq!(notices, 0);
         assert!(app.documents.is_empty());
         assert_eq!(directory.bytes(), before);
         drop(source);

@@ -27,6 +27,11 @@ impl Canvas {
             .and_then(|views| views.rebind(self, &copy, frame));
         copy.tool = self.tool;
         if frame.is_none() {
+            copy.ruler.list.bind(&copy.editor);
+            copy.ruler.list.marks = self.ruler.list.marks.clone();
+            copy.ruler.list.visibility = self.ruler.list.visibility;
+            copy.ruler.enabled = self.ruler.enabled;
+            copy.ruler.presentation = self.ruler.presentation;
             copy.selected = self.selected;
             copy.multi_selection = self.multi_selection.clone();
             copy.transform_own = self.transform_own;

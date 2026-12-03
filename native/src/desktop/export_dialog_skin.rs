@@ -3,43 +3,13 @@
 use super::*;
 #[path = "export_dialog_button.rs"]
 pub(in crate::desktop) mod button;
-use windows::core::w;
-use windows::Win32::System::Registry::*;
 pub(in crate::desktop) const TITLE: u16 = 350;
-const LIGHT: windows::core::PCWSTR = w!("Otter.Export.Light");
-pub(in crate::desktop) unsafe fn palette(h: HWND) -> neuro_mini_ui::Palette {
-    let mut p = neuro_mini_ui::Palette::default();
-    if !GetPropW(GetAncestor(h, GA_ROOT), LIGHT).is_invalid() {
-        use crate::desktop::surface_control_colors as c;
-        p.surface = color(c::FOCUS_SURFACE.0).0;
-        p.text = color(c::FOCUS_INK.0).0;
-        p.muted = color(c::FOCUS_MUTED.0).0;
-        p.control = 0xffffff;
-        p.signal = p.text;
-    }
-    p
-}
-unsafe fn refresh(h: HWND) {
-    let mut value = 0u32;
-    let mut size = 4;
-    let ok = RegGetValueW(
-        HKEY_CURRENT_USER,
-        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-        w!("AppsUseLightTheme"),
-        RRF_RT_REG_DWORD,
-        None,
-        Some((&mut value as *mut u32).cast()),
-        Some(&mut size),
-    )
-    .is_ok();
-    if ok && value == 1 {
-        let _ = SetPropW(h, LIGHT, Some(HANDLE(1usize as *mut _)));
-    } else {
-        let _ = RemovePropW(h, LIGHT);
-    }
+pub(in crate::desktop) fn palette(_: HWND) -> neuro_mini_ui::Palette {
+    // Same palette owner as the pin toolbar and targets dialog. Windows'
+    // AppsUseLightTheme is not a request to replace Otter chrome with white.
+    neuro_mini_ui::Palette::default()
 }
 pub(in crate::desktop) unsafe fn install(h: HWND, combos: &[i32]) -> Result<()> {
-    refresh(h);
     for id in combos {
         if let Ok(combo) = GetDlgItem(Some(h), *id) {
             SetWindowSubclass(combo, Some(field), 0x4f44, 0).ok()?;
@@ -152,7 +122,6 @@ pub(in crate::desktop) unsafe fn message(
     lp: LPARAM,
 ) -> Option<isize> {
     if msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED {
-        refresh(h);
         let _ = RedrawWindow(
             Some(h),
             None,
@@ -160,8 +129,15 @@ pub(in crate::desktop) unsafe fn message(
             RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN,
         );
     }
-    if msg == WM_NCDESTROY {
-        let _ = RemovePropW(h, LIGHT);
+    if msg == WM_ERASEBKGND && wp.0 != 0 {
+        let dc = HDC(wp.0 as _);
+        let mut r = RECT::default();
+        if GetClientRect(h, &mut r).is_ok() {
+            let prev = SetDCBrushColor(dc, color(palette(h).surface));
+            FillRect(dc, &r, HBRUSH(GetStockObject(DC_BRUSH).0));
+            SetDCBrushColor(dc, prev);
+            return Some(1);
+        }
     }
     if msg == WM_NCHITTEST {
         let mut r = RECT::default();

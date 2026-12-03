@@ -6,6 +6,136 @@ use crate::editor::Tool;
 mod callout;
 #[path = "review_stamp_window_tests.rs"]
 mod review_stamp;
+#[path = "pixel_ruler_arrow_window_tests.rs"]
+mod ruler_arrow;
+#[path = "pixel_ruler_menu_window_tests.rs"]
+mod ruler_menu;
+
+#[test]
+fn ruler_compact_selectors_paint_five_states_and_route_menu_notifications() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        use otter_core::pixel_rulers::{Kind, Visibility};
+        use windows::Win32::{Graphics::Direct2D::Common::D2D_SIZE_U, UI::Controls::*};
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(true);
+        f.state.canvas.borrow_mut().ruler.enabled = true;
+        let mut faces = Vec::new();
+        for (index, kind, visibility, id, key) in [
+            (
+                0,
+                Kind::Line,
+                Visibility::Measuring,
+                edit_properties::RULER_KIND,
+                "pin-ruler-line",
+            ),
+            (
+                1,
+                Kind::Angle,
+                Visibility::Measuring,
+                edit_properties::RULER_KIND,
+                "pin-ruler-angle",
+            ),
+            (
+                2,
+                Kind::Line,
+                Visibility::Always,
+                edit_properties::RULER_VISIBILITY,
+                "pin-ruler-always",
+            ),
+            (
+                3,
+                Kind::Line,
+                Visibility::Measuring,
+                edit_properties::RULER_VISIBILITY,
+                "pin-ruler-measuring",
+            ),
+            (
+                4,
+                Kind::Line,
+                Visibility::Export,
+                edit_properties::RULER_VISIBILITY,
+                "pin-ruler-export",
+            ),
+        ] {
+            {
+                let mut c = f.state.canvas.borrow_mut();
+                c.ruler.list.kind = kind;
+                c.ruler.list.visibility = visibility;
+            }
+            refresh(&f.state);
+            let child = property(&f, id);
+            let mut caption = [0u16; 128];
+            let len = GetWindowTextW(child, &mut caption) as usize;
+            assert_eq!(
+                String::from_utf16_lossy(&caption[..len]),
+                crate::ui_text::text(key)
+            );
+            let mut r = RECT::default();
+            GetClientRect(child, &mut r).unwrap();
+            assert_eq!(r.right, (28 * GetDpiForWindow(child).max(96) / 96) as i32);
+            let dib = crate::software_dib::Bitmap::new(D2D_SIZE_U {
+                width: r.right as u32,
+                height: r.bottom as u32,
+            })
+            .unwrap();
+            let draw = DRAWITEMSTRUCT {
+                CtlType: ODT_BUTTON,
+                itemAction: ODA_DRAWENTIRE,
+                hwndItem: child,
+                hDC: dib.dc(),
+                rcItem: r,
+                ..Default::default()
+            };
+            SendMessageW(
+                GetParent(child).unwrap(),
+                WM_DRAWITEM,
+                None,
+                Some(LPARAM(&draw as *const _ as isize)),
+            );
+            let mut pixels = vec![0; (r.right * r.bottom * 4) as usize];
+            dib.copy_into(&mut pixels).unwrap();
+            assert!(
+                !faces.contains(&pixels),
+                "option {index} must paint a distinct face"
+            );
+            if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
+                let file = std::fs::File::create_new(
+                    std::path::Path::new(&dir).join(format!("ruler-option-{index}.png")),
+                )
+                .unwrap();
+                let mut encoder = png::Encoder::new(file, r.right as u32, r.bottom as u32);
+                encoder.set_color(png::ColorType::Rgb);
+                let rgb: Vec<_> = pixels
+                    .chunks_exact(4)
+                    .flat_map(|p| [p[2], p[1], p[0]])
+                    .collect();
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&rgb)
+                    .unwrap();
+            }
+            faces.push(pixels);
+            SendMessageW(child, BM_CLICK, None, None);
+            let mut message = MSG::default();
+            assert!(PeekMessageW(
+                &mut message,
+                Some(f.owner.0),
+                tool_panel::EXECUTE,
+                tool_panel::EXECUTE,
+                PM_REMOVE
+            )
+            .as_bool());
+            assert_eq!(message.wParam.0, usize::from(id));
+            assert_eq!(message.lParam.0, neuro_mini_ui::PROPERTY);
+            // Do not dispatch a foreground modal menu on a non-input desktop.
+            // Consume the pending edit just as the real handler does before
+            // opening its menu, so the next refresh is not held behind it.
+            assert!(neuro_mini_ui::take_property_edit(f.panel.0, id).is_some());
+            assert_eq!(f.state.canvas.borrow().ruler.list.visibility, visibility);
+        }
+    });
+}
 
 unsafe fn property(f: &Fixture, id: u16) -> HWND {
     GetDlgItem(

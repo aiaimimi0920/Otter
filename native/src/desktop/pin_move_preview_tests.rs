@@ -1,6 +1,5 @@
 //! The same cached image/border window retains its geometry during system moves; completion/cancellation/destruction leave no proxy.
 use super::*;
-
 #[test]
 fn move_starts_with_current_redaction_pixels_before_next_host_paint() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {

@@ -132,28 +132,22 @@ mod tests {
                 },
                 ..Default::default()
             };
-            for light in [false, true] {
-                if light {
-                    SetPropW(owner, super::LIGHT, Some(HANDLE(1usize as *mut _))).unwrap();
-                } else {
-                    let _ = RemovePropW(owner, super::LIGHT);
-                }
-                let p = skin::palette(button);
+            {
+                let p = neuro_mini_ui::Palette::default();
                 item.itemState = ODS_FLAGS(ODS_DISABLED.0 | ODS_HOTLIGHT.0);
                 draw(&item, true);
-                assert_eq!(px(0, 0), bgr(p.control), "disabled border (light={light})");
-                assert_eq!(px(2, 2), bgr(p.control), "disabled fill (light={light})");
+                assert_eq!(px(0, 0), bgr(p.control), "disabled border");
+                assert_eq!(px(2, 2), bgr(p.control), "disabled fill");
 
                 item.itemState = ODS_FLAGS(0);
                 draw(&item, true);
-                assert_eq!(px(0, 0), bgr(p.signal), "active border (light={light})");
-                assert_eq!(px(2, 2), bgr(p.control), "active fill (light={light})");
+                assert_eq!(px(0, 0), bgr(p.signal), "active border");
+                assert_eq!(px(2, 2), bgr(p.control), "active fill");
 
                 item.itemState = ODS_HOTLIGHT;
                 draw(&item, false);
-                assert_eq!(px(2, 2), bgr(p.text), "enabled hot fill (light={light})");
+                assert_eq!(px(2, 2), bgr(p.text), "enabled hot fill");
             }
-            let _ = RemovePropW(owner, super::LIGHT);
             let _ = SelectObject(dc, old);
             let _ = DeleteObject(HGDIOBJ(dib.0));
             let _ = DeleteDC(dc);

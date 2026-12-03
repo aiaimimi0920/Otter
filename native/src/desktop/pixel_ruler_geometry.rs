@@ -11,6 +11,39 @@ pub(super) struct Geometry {
     pub output: [u32; 2],
     pub client: [u32; 2],
     pub dpi: u32,
+    pub source: [f64; 2],
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ruler_source_points_preserve_crop_zoom_dpi_and_half_open_edges() {
+        for scale in [1., 1.5, 2.] {
+            let g = Geometry {
+                origin: [10. * scale, 20. * scale],
+                extent: [100. * scale, 80. * scale],
+                source: [30., 40.],
+                output: [100, 80],
+                client: [400, 300],
+                dpi: (96. * scale) as u32,
+            };
+            assert_eq!(
+                g.point([(20. * scale) as i32, (30. * scale) as i32], false),
+                Some([40., 50.])
+            );
+            assert!(g.point([0, 0], false).is_none());
+            assert_eq!(g.point([999, 999], true), Some([129., 119.]));
+        }
+        let g = Geometry {
+            origin: [0., 0.],
+            extent: [f64::NAN, 0.],
+            source: [0., 0.],
+            output: [0, 0],
+            client: [10, 10],
+            dpi: 96,
+        };
+        assert!(g.point([0, 0], true).is_none());
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::desktop) struct Reading {
@@ -40,7 +73,31 @@ impl Geometry {
             output: [w.round().max(1.) as u32, h.round().max(1.) as u32],
             client,
             dpi,
+            source: [x, y],
         })
+    }
+    pub fn point(self, p: [i32; 2], clamp: bool) -> Option<[f64; 2]> {
+        let mut result = [0.; 2];
+        for i in 0..2 {
+            if !self.extent[i].is_finite() || self.extent[i] <= 0. || self.output[i] == 0 {
+                return None;
+            }
+            let pixel = f64::from(p[i]) + 0.5;
+            if !clamp
+                && (!(0..self.client[i] as i32).contains(&p[i])
+                    || !(self.origin[i]..self.origin[i] + self.extent[i]).contains(&pixel))
+            {
+                return None;
+            }
+            result[i] = self.source[i]
+                + ((pixel - self.origin[i]) / self.extent[i] * f64::from(self.output[i]))
+                    .floor()
+                    .clamp(0., f64::from(self.output[i] - 1));
+        }
+        Some(result)
+    }
+    pub fn units(self) -> f64 {
+        f64::from(self.output[0]) / self.extent[0]
     }
     pub fn measure(
         self,

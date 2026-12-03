@@ -161,7 +161,7 @@ fn unsaved_target_and_exhausted_generation_fail_closed() {
                 assert!(warning);
                 warnings += 1;
             });
-            assert_eq!(warnings, 1);
+            assert_eq!(warnings, 0);
             assert!(!app.workspace_autosave.enabled() && app.save_job.is_none());
             for enabled in [false, true] {
                 app.workspace_autosave.enabled.set(enabled);

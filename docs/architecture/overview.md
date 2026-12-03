@@ -70,6 +70,7 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   in-process editable cache.
 
 - The hover ruler reads one horizontal and one vertical strip of the confirmed local pin presentation. It retains scalar distances only, never an original raster, and draws its HUD outside the magnifier's lower pass.
+- Manual [pin rulers](../features/PIN_RULERS.md) retain a bounded per-pin list of source-coordinate lines/angles, independently of hover sampling. Their shared vector recipe enters detached image/Art snapshots only after explicit export opt-in; clipboard/source documents and ordinary auxiliary display remain separate.
 - Review stamps reuse editable serial-badge geometry, text and paint. Their
   creation transactions add an annotation without advancing the number counter.
 

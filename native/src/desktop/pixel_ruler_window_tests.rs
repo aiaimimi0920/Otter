@@ -47,28 +47,33 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 .unwrap()
         };
         let baseline = png();
+        // Resident message settlement binds the extension projection even when
+        // a fresh capture has no attachments. Do not test a pre-settlement pin.
+        desktop::extension_overlay::sync(hwnd, &f.state).unwrap();
+        assert!(f.state.canvas.borrow().extension_views.is_some());
         for (entry, zoom) in [("menu", 1.), ("toolbar", 1.5), ("canvas", 1.)] {
             let menu = entry == "menu";
             {
                 let mut c = f.state.canvas.borrow_mut();
+                // Each entry scenario starts with no completed rulers. Persistence
+                // across mode switches is covered by the multi-ruler fixture.
+                c.ruler.list.marks.clear();
+                c.ruler.list.changed();
                 c.viewport.origin = Default::default();
                 c.viewport.scale = zoom * 96. / GetDpiForWindow(hwnd) as f32;
             }
             paint();
-            let sample = || {
+            let pixel = |x, y| {
                 f.state
                     .canvas
                     .borrow()
-                    .ruler_strip(desktop::ruler_surface::Strip {
-                        x: 48,
-                        y: 48,
-                        w: 1,
-                        h: 1,
-                    })
+                    .ruler_strip(desktop::ruler_surface::Strip { x, y, w: 1, h: 1 })
                     .unwrap()
                     .pixels
             };
+            let sample = || pixel(48, 48);
             let before = sample();
+            let end_before = pixel(84, 84);
             if menu {
                 context_menu::execute(hwnd, &f.state, hud::TOGGLE).unwrap();
             } else {
@@ -100,10 +105,10 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
             }
             assert!(f.state.canvas.borrow().ruler.enabled);
             paint();
-            assert_ne!(
+            assert_eq!(
                 sample(),
                 before,
-                "first-use hint paints before receiving a pointer event"
+                "entering measurement must not cover the image"
             );
             SendMessageW(
                 hwnd,
@@ -113,10 +118,10 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
             );
             paint();
             paint();
-            assert_ne!(
+            assert_eq!(
                 sample(),
                 before,
-                "a hover miss must leave the mode and manual drag hint visible"
+                "a hover miss must not paint an idle instruction"
             );
             assert!(f.state.canvas.borrow().ruler.reading.is_none());
             let bounds = || {
@@ -160,15 +165,50 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
             SendMessageW(hwnd, WM_LBUTTONUP, None, pt(84));
             paint();
             assert_ne!(sample(), before, "submitted line on own software surface");
+            assert_ne!(pixel(84, 84), end_before, "released endpoint not painted");
+            assert_eq!(pixel(84, 75), end_before, "outside segment and label");
             assert_eq!(bounds(), original);
             assert_eq!(
                 f.state.canvas.borrow().ruler.segment_size(),
                 Some([(60. / zoom) as u32; 2])
             );
             assert_eq!(png(), baseline);
+            if entry == "canvas" {
+                if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
+                    // Copy only this fixture's synthetic, submitted software surface.
+                    let mut r = RECT::default();
+                    GetClientRect(hwnd, &mut r).unwrap();
+                    assert!((1..=320).contains(&r.right) && (1..=260).contains(&r.bottom));
+                    let mut rgb = Vec::new();
+                    for y in 0..r.bottom as u32 {
+                        let row = f
+                            .state
+                            .canvas
+                            .borrow()
+                            .ruler_strip(desktop::ruler_surface::Strip {
+                                x: 0,
+                                y,
+                                w: r.right as u32,
+                                h: 1,
+                            })
+                            .unwrap();
+                        rgb.extend(row.pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]));
+                    }
+                    let file =
+                        std::fs::File::create_new(std::path::Path::new(&dir).join("ruler.png"))
+                            .unwrap();
+                    let mut encoder = png::Encoder::new(file, r.right as u32, r.bottom as u32);
+                    encoder.set_color(png::ColorType::Rgb);
+                    encoder
+                        .write_header()
+                        .unwrap()
+                        .write_image_data(&rgb)
+                        .unwrap();
+                }
+            }
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, pt(24));
             SendMessageW(hwnd, WM_CANCELMODE, None, None);
-            assert!(f.state.canvas.borrow().ruler.segment_size().is_none());
+            assert_eq!(f.state.canvas.borrow().ruler.list.marks.len(), 1);
             assert_ne!(
                 windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
                 hwnd
@@ -180,7 +220,7 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 Some(WPARAM((144 << 16) | 144)),
                 Some(LPARAM(&original as *const RECT as isize)),
             );
-            assert!(f.state.canvas.borrow().ruler.segment_size().is_none());
+            assert_eq!(f.state.canvas.borrow().ruler.list.marks.len(), 1);
             assert_ne!(
                 windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
                 hwnd
@@ -390,9 +430,15 @@ fn secondary_property_button_forwards_alt_r_while_edit_keeps_input() {
         let on = alt_r(button);
         assert!(desktop::tool_panel::translate(&f.state, &on));
         assert!(f.state.canvas.borrow().ruler.enabled);
+        // Enabling rulers replaces the text properties with the two ruler
+        // dropdowns. Send the second shortcut to the actual new child HWND.
+        let prop = neuro_mini_ui::property_window(f.panel.0).unwrap();
+        let button = FindWindowExW(Some(prop), None, windows::core::w!("BUTTON"), None).unwrap();
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(button));
         let off = alt_r(button);
         assert!(desktop::tool_panel::translate(&f.state, &off));
         assert!(!f.state.canvas.borrow().ruler.enabled);
+        let prop = neuro_mini_ui::property_window(f.panel.0).unwrap();
         let edit = FindWindowExW(Some(prop), None, windows::core::w!("EDIT"), None).unwrap();
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit));
         assert_eq!(

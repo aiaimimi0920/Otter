@@ -9,6 +9,11 @@ pub(super) struct Intent {
 }
 impl Intent {
     pub(super) unsafe fn capture(app: &Application) -> Result<Self> {
+        // Snapshot preparation observes committed edits. Observe before approving
+        // exit too, or that same edit can invalidate its own final checkpoint.
+        for document in &app.documents {
+            crate::desktop::extension_document::observe(&document.state);
+        }
         let live = app
             .live_sessions
             .iter()

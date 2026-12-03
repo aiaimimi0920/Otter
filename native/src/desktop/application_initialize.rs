@@ -71,6 +71,7 @@ impl Application {
             naming_source: None,
             naming_profile_target: None,
             naming_autosave: initial.state.naming_autosave.clone(),
+            ruler_options: initial.state.ruler_options.clone(),
             naming_autosave_request: false,
             catalog: initial.state.catalog.clone(),
             group_catalog: initial.state.group_catalog.clone(),

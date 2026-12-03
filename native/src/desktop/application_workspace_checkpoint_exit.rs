@@ -61,9 +61,9 @@ impl Application {
         }
         let owner = self.workspace_checkpoint.as_mut().unwrap();
         let pending = owner.exit.take().unwrap();
-        let committed = !owner.stopped && owner.revision == pending.revision;
+        let finished = owner.stopped || owner.revision == pending.revision;
         Some(
-            committed
+            finished
                 && self.save_job.is_none()
                 && restore_batch::guard::is_idle(self)
                 && pending.intent.matches(self),

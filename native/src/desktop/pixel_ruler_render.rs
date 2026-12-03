@@ -1,0 +1,135 @@
+//! One vector recipe for local overlays and explicit output snapshots; it never reads pixels.
+use super::collection::List;
+use crate::{
+    editor::{Editor, Tool},
+    stroke_style::{Color, StrokeStyle},
+    viewport::{Point, Viewport},
+};
+use otter_core::pixel_rulers::{Kind, Mark};
+use windows::{
+    core::{Error, Result},
+    Win32::{Foundation::E_FAIL, Graphics::Direct2D::*},
+};
+
+fn fail(e: impl std::fmt::Debug) -> Error {
+    Error::new(E_FAIL, format!("Ruler geometry: {e:?}"))
+}
+fn point(p: [f64; 2]) -> Point {
+    Point {
+        x: p[0] as f32,
+        y: p[1] as f32,
+    }
+}
+fn line(editor: &mut Editor, a: [f64; 2], b: [f64; 2], width: f32, color: Color) -> Result<()> {
+    editor.set_style(StrokeStyle::new(width, color).ok_or_else(|| fail("style"))?);
+    if !editor.begin(Tool::Line, point(a)).map_err(fail)? {
+        return Err(fail("begin"));
+    }
+    editor.extend(point(b)).map_err(fail)?;
+    editor.commit(); // A draft's coincident endpoint is deliberately not a committed line.
+    Ok(())
+}
+pub(super) fn append(
+    editor: &mut Editor,
+    marks: impl Iterator<Item = impl std::borrow::Borrow<Mark>>,
+) -> Result<()> {
+    let saved = editor.style();
+    for m in marks {
+        let m = m.borrow();
+        let unit = (m.em / 12.).clamp(1., 64.);
+        for (width, color) in [(3. * unit, Color(0, 0, 0)), (unit, Color(255, 255, 255))] {
+            for i in 1..m.count() {
+                line(editor, m.points[0], m.points[i], width, color)?;
+            }
+            for p in &m.points[..m.count()] {
+                let arm = f64::from(unit) * 4.;
+                line(editor, [p[0] - arm, p[1]], [p[0] + arm, p[1]], width, color)?;
+                line(editor, [p[0], p[1] - arm], [p[0], p[1] + arm], width, color)?;
+            }
+        }
+        let label = if !m.valid() {
+            String::from("—")
+        } else if m.kind == Kind::Angle {
+            crate::ui_text::format(
+                "pin-ruler-angle-reading",
+                &[("angle", format!("{:.1}", m.degrees()).into())],
+            )
+        } else {
+            let size = m.size();
+            crate::ui_text::format(
+                "pin-ruler-line-reading",
+                &[
+                    ("width", size[0].into()),
+                    ("height", size[1].into()),
+                    (
+                        "distance",
+                        format!(
+                            "{:.1}",
+                            otter_core::pixel_rulers::distance(m.points[0], m.points[1])
+                        )
+                        .into(),
+                    ),
+                    ("angle", format!("{:.1}", m.degrees()).into()),
+                ],
+            )
+        };
+        let p = m.label_origin();
+        let size = m.label_size();
+        // Tiny source images can still show their geometry. Do not fail the
+        // entire pin just because there is no room for a readable label.
+        if size[0] <= f64::from(unit) * 6. || size[1] <= f64::from(unit) * 6. {
+            continue;
+        }
+        editor.set_style(
+            StrokeStyle::new(unit, Color(0, 0, 0))
+                .unwrap()
+                .with_fill(Some(Color(0, 0, 0))),
+        );
+        if !editor.begin(Tool::Rectangle, point(p)).map_err(fail)? {
+            return Err(fail("label"));
+        }
+        editor
+            .extend(point([p[0] + size[0], p[1] + size[1]]))
+            .map_err(fail)?;
+        editor.commit();
+        let text = crate::text_annotation::TextAnnotation::new(&label, "Segoe UI", m.em, false)
+            .ok_or_else(|| fail("text"))?;
+        editor
+            .insert_text_with_style(
+                point([p[0] + f64::from(unit) * 3., p[1] + f64::from(unit) * 3.]),
+                point([
+                    size[0] - f64::from(unit) * 6.,
+                    size[1] - f64::from(unit) * 6.,
+                ]),
+                text,
+                StrokeStyle::new(unit, Color(255, 255, 255)).unwrap(),
+            )
+            .map_err(fail)?;
+    }
+    editor.set_style(saved);
+    Ok(())
+}
+pub(super) unsafe fn paint(
+    list: &List,
+    target: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    viewport: Viewport,
+) -> Result<()> {
+    let language = crate::ui_text::current_language();
+    let mut cache = list.cache.borrow_mut();
+    if !cache
+        .as_ref()
+        .is_some_and(|(r, l, _)| *r == list.revision && *l == language)
+    {
+        let mut editor = Editor::default();
+        append(&mut editor, list.items())?;
+        *cache = Some((list.revision, language, editor));
+    }
+    super::super::annotations::draw_committed(
+        target,
+        brush,
+        &cache.as_ref().unwrap().2,
+        viewport,
+        &mut list.effects.borrow_mut(),
+    )
+}

@@ -59,6 +59,159 @@ fn capture_edit_intent_shows_one_new_pin_with_prepared_edit_strip() {
             target.state.canvas.borrow().tool,
             crate::editor::Tool::Select
         );
+        let host = target.window.0;
+        let button = GetDlgItem(Some(target.panel.0), 0x6101).unwrap();
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        let dispatch = |app: &mut Application, hwnd, id, key, lp| {
+            PostMessageW(Some(hwnd), id, WPARAM(key), LPARAM(lp)).unwrap();
+            let mut msg = MSG::default();
+            assert!(PeekMessageW(&mut msg, Some(hwnd), id, id, PM_REMOVE).as_bool());
+            app.dispatch_local_message(&msg);
+        };
+        let rect = || {
+            let mut r = RECT::default();
+            GetWindowRect(host, &mut r).unwrap();
+            r
+        };
+        let initial = rect();
+        // Never allow DefWindowProc's modal system-menu loop on a test desktop.
+        // Observe what the OS requests after the *whole* Alt chord instead.
+        unsafe extern "system" fn watch_menu(
+            h: HWND,
+            m: u32,
+            w: WPARAM,
+            l: LPARAM,
+            _: usize,
+            data: usize,
+        ) -> LRESULT {
+            if m == WM_SYSCOMMAND && w.0 & 0xfff0 == SC_KEYMENU as usize {
+                (*(data as *const std::cell::Cell<bool>)).set(true);
+                return LRESULT(0);
+            }
+            windows::Win32::UI::Shell::DefSubclassProc(h, m, w, l)
+        }
+        let menu = std::cell::Cell::new(false);
+        let panel = target.panel.0;
+        for hwnd in [host, panel, button] {
+            windows::Win32::UI::Shell::SetWindowSubclass(
+                hwnd,
+                Some(watch_menu),
+                17,
+                &menu as *const _ as usize,
+            )
+            .ok()
+            .unwrap();
+        }
+        let _ = SetFocus(Some(button));
+        assert_eq!(GetFocus(), button);
+        dispatch(
+            &mut app,
+            button,
+            WM_SYSKEYDOWN,
+            VK_MENU.0 as usize,
+            0x20380001,
+        );
+        dispatch(&mut app, button, WM_SYSKEYDOWN, b'R' as usize, 1 << 29);
+        dispatch(&mut app, button, WM_SYSKEYUP, b'R' as usize, 0xe0130001);
+        dispatch(
+            &mut app,
+            button,
+            WM_SYSKEYUP,
+            VK_MENU.0 as usize,
+            0xc0380001,
+        );
+        for hwnd in [host, panel, button] {
+            windows::Win32::UI::Shell::RemoveWindowSubclass(hwnd, Some(watch_menu), 17)
+                .ok()
+                .unwrap();
+        }
+        assert!(
+            !menu.get(),
+            "completed Alt+R opened the system menu before dragging"
+        );
+        assert!(app.documents[1].state.canvas.borrow().ruler.enabled);
+        let xy = |x: isize, y: isize| x | (y << 16);
+        dispatch(&mut app, host, WM_LBUTTONDOWN, 1, xy(20, 20));
+        dispatch(&mut app, host, WM_MOUSEMOVE, 1, xy(85, 65));
+        assert_eq!(GetCapture(), host);
+        let reading = app.documents[1]
+            .state
+            .canvas
+            .borrow()
+            .ruler
+            .segment_size()
+            .unwrap();
+        assert!(reading[0] > 0 && reading[1] > 0);
+        dispatch(&mut app, host, WM_LBUTTONUP, 0, xy(85, 65));
+        assert_eq!(
+            app.documents[1].state.canvas.borrow().ruler.segment_size(),
+            Some(reading)
+        );
+        assert_eq!(rect(), initial);
+        dispatch(&mut app, host, WM_KEYDOWN, 27, 0);
+        assert!(!app.documents[1].state.canvas.borrow().ruler.enabled);
+        let mut keys = [0; 256];
+        keys[VK_MENU.0 as usize] = 0x80;
+        for focus in [host, button] {
+            let _ = SetFocus(Some(focus));
+            SetKeyboardState(&keys).unwrap();
+            dispatch(&mut app, focus, WM_KEYDOWN, b'R' as usize, 0x00130001);
+            SetKeyboardState(&[0; 256]).unwrap();
+            assert!(
+                app.documents[1].state.canvas.borrow().ruler.enabled,
+                "focused R with queue Alt discarded"
+            );
+            dispatch(&mut app, host, WM_KEYDOWN, 27, 0);
+            assert!(!app.documents[1].state.canvas.borrow().ruler.enabled);
+        }
+        // Simulate only this private UI thread's queue, never global input.
+        SetActiveWindow(host).unwrap();
+        let _ = SetFocus(None);
+        assert!(GetFocus().is_invalid());
+        SetKeyboardState(&keys).unwrap();
+        dispatch(&mut app, host, WM_SYSKEYDOWN, b'R' as usize, 0);
+        SetKeyboardState(&[0; 256]).unwrap();
+        assert!(app.documents[1].state.canvas.borrow().ruler.enabled);
+        // The normal release pins without opening the editing strip. Start
+        // from that state too, not just the explicit "capture and edit" path.
+        app.add_prepared(vec![prepared(true)], true).unwrap();
+        let doc = &app.documents[2];
+        let ordinary = doc.window.0;
+        let strip = doc.panel.0;
+        assert!(!IsWindowVisible(strip).as_bool());
+        crate::desktop::extension_overlay::sync(ordinary, &doc.state).unwrap();
+        assert!(doc.state.canvas.borrow().extension_views.is_some());
+        let _ = SetFocus(Some(ordinary));
+        dispatch(&mut app, ordinary, WM_SYSKEYDOWN, b'R' as usize, 1 << 29);
+        dispatch(&mut app, ordinary, WM_LBUTTONDOWN, 1, xy(20, 20));
+        dispatch(&mut app, ordinary, WM_MOUSEMOVE, 1, xy(85, 65));
+        assert_eq!(GetCapture(), ordinary);
+        dispatch(&mut app, ordinary, WM_LBUTTONUP, 0, xy(85, 65));
+        assert!(app.documents[2]
+            .state
+            .canvas
+            .borrow()
+            .ruler
+            .segment_size()
+            .is_some());
+        dispatch(&mut app, ordinary, WM_KEYDOWN, 27, 0);
+        dispatch(&mut app, ordinary, WM_KEYDOWN, VK_F4.0 as usize, 0);
+        assert!(IsWindowVisible(strip).as_bool());
+        let ruler =
+            GetDlgItem(Some(strip), crate::desktop::pixel_ruler_hud::TOGGLE as i32).unwrap();
+        SendMessageW(ruler, BM_CLICK, None, None);
+        let mut action = MSG::default();
+        let id = crate::desktop::tool_panel::EXECUTE;
+        assert!(PeekMessageW(&mut action, Some(ordinary), id, id, PM_REMOVE).as_bool());
+        assert_eq!(action.wParam.0, crate::desktop::pixel_ruler_hud::TOGGLE);
+        app.dispatch_local_message(&action);
+        assert!(app.documents[2].state.canvas.borrow().ruler.enabled);
+        dispatch(&mut app, ordinary, WM_LBUTTONDOWN, 1, xy(20, 20));
+        dispatch(&mut app, ordinary, WM_MOUSEMOVE, 1, xy(85, 65));
+        assert_eq!(GetCapture(), ordinary);
+        dispatch(&mut app, ordinary, WM_LBUTTONUP, 0, xy(85, 65));
+        let c = app.documents[2].state.canvas.borrow();
+        assert!(c.ruler.segment_size().is_some_and(|[x, y]| x > 0 && y > 0));
     })
 }
 #[test]

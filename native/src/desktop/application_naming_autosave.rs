@@ -45,7 +45,9 @@ impl Application {
         }
         // Explicit user save-as/save takes priority and must not be relabeled as automatic work.
         if self.documents.iter().any(|doc| {
-            doc.state.naming_save_requested.get() || doc.state.naming_update_requested.get()
+            doc.state.naming_save_requested.get()
+                || doc.state.naming_update_requested.get()
+                || doc.state.ruler_update_requested.get()
         }) {
             return Ok(());
         }
@@ -80,14 +82,22 @@ impl Application {
         Ok(())
     }
     pub(super) fn naming_autosave_blocks_exit(&self) -> bool {
-        self.naming_autosave.get()
-            && (self.naming_save_job.is_some()
-                || self.preferences_changed()
-                || (self.naming_source.is_none() && self.naming_profile_target.is_none()))
+        self.naming_save_job.is_some()
+            || self.documents.iter().any(|doc| {
+                (unsafe { doc.is_alive() })
+                    && (doc.state.naming_update_requested.get()
+                        || doc.state.naming_save_requested.get()
+                        || doc.state.ruler_update_requested.get())
+            })
+            || self.naming_autosave.get()
+                && (self.naming_save_job.is_some()
+                    || self.preferences_changed()
+                    || (self.naming_source.is_none() && self.naming_profile_target.is_none()))
     }
     fn preferences_changed(&self) -> bool {
         *self.naming.borrow() != *self.naming_document.naming()
             || self.naming_document.cache_policy().ok() != Some(self.cache_policy.get())
             || self.naming_document.recycle_policy().ok() != Some(self.recycle_policy)
+            || self.naming_document.ruler_options().ok() != Some(self.ruler_options.get())
     }
 }

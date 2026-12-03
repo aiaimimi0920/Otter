@@ -1,6 +1,8 @@
 //! Continuous/intermittent wheels on translucent pins share one visible frame; idle must not restore a second pixel copy.
 use super::*;
 use desktop::pin_window::{animation, preview, stationary};
+#[path = "pixel_ruler_handoff_window_tests.rs"]
+mod ruler;
 
 unsafe fn masked(hwnd: HWND) -> bool {
     let region = CreateRectRgn(0, 0, 0, 0);

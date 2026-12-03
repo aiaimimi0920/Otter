@@ -396,6 +396,7 @@ thread_local! {
     pub(in crate::desktop) static FAIL_SUBMIT: Cell<bool> = const { Cell::new(false) };
     pub(in crate::desktop) static SKIP_HOST_DRAW: Cell<bool> = const { Cell::new(false) };
     pub(super) static FAILED_HOST_VIEWPORT: Cell<Option<crate::viewport::Viewport>> = const { Cell::new(None) };
+    pub(in crate::desktop) static HANDOFF_VISIBILITY: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
 }
 pub(in crate::desktop) unsafe fn mask(hwnd: HWND) -> Result<()> {
     let region = CreateRectRgn(0, 0, 0, 0);
@@ -429,6 +430,11 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, restore: bool) {
             preview.quarantined.set(true);
             let _ = ShowWindow(preview.window.hwnd, SW_HIDE);
         }
+        #[cfg(test)]
+        HANDOFF_VISIBILITY.set(Some((
+            stale,
+            IsWindowVisible(preview.window.hwnd).as_bool(),
+        )));
         // Finish the final native frame while the region is still empty; do not expose an old-size GPU buffer first.
         let mut rect = RECT::default();
         if let Err(error) = GetWindowRect(hwnd, &mut rect) {

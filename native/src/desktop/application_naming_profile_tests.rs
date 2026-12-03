@@ -1,5 +1,63 @@
 //! Initial profile saving still uses no-overwrite publication; explicitly isolate the test directory and clean up known paths only.
 use super::*;
+#[test]
+fn ruler_profile_real_worker_coalesces_and_restart_installs_latest_options() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        use otter_core::pixel_rulers::{Kind, Visibility};
+        let _environment = environment();
+        let files = Files::new();
+        let profile = Profile(files.0.join("ruler-profile"));
+        let mut app = app();
+        app.install_profile_target(Some(profile.target()));
+        assert_eq!(app.ruler_options.get(), Default::default());
+        assert!(!app.naming_autosave.get());
+        let first = crate::app_settings_document::RulerOptions {
+            kind: Kind::Angle,
+            visibility: Visibility::Export,
+            single: true,
+        };
+        app.ruler_options.set(first);
+        app.naming.borrow_mut().sticker_save_pattern = "unsaved unrelated preference".into();
+        app.documents[0].state.ruler_update_requested.set(true);
+        app.pending_naming_save_with(|_, _| panic!("no chooser"))
+            .unwrap();
+        assert!(app.naming_autosave_blocks_exit());
+        let latest = crate::app_settings_document::RulerOptions {
+            visibility: Visibility::Always,
+            ..first
+        };
+        app.ruler_options.set(latest);
+        app.documents[0].state.ruler_update_requested.set(true);
+        finish_save(&mut app).unwrap(); // Discards only the superseded private stage.
+        assert!(!profile.target().exists());
+        assert!(app.naming_autosave_blocks_exit());
+        app.pending_naming_save_with(|_, _| panic!("no chooser"))
+            .unwrap();
+        finish_save(&mut app).unwrap();
+        assert!(!app.naming_autosave_blocks_exit());
+        assert_eq!(app.naming_document.ruler_options().unwrap(), latest);
+        assert_ne!(
+            app.naming_document.naming().sticker_save_pattern,
+            "unsaved unrelated preference"
+        );
+        assert_eq!(
+            app.naming.borrow().sticker_save_pattern,
+            "unsaved unrelated preference"
+        );
+        drop(app);
+        let loaded = crate::desktop::settings_startup::resolve_in_profile(
+            Some(&profile.target()),
+            true,
+            None,
+        )
+        .unwrap();
+        let state = State::new(None, false).unwrap();
+        loaded.install(&state).unwrap();
+        assert_eq!(state.ruler_options.get(), latest);
+        assert_eq!(state.canvas.borrow().ruler.list.options(), latest);
+        assert!(state.canvas.borrow().ruler.list.marks.is_empty());
+    });
+}
 struct Profile(PathBuf);
 impl Profile {
     fn target(&self) -> PathBuf {

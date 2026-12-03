@@ -16,6 +16,8 @@ mod fields;
 mod font_picker;
 #[path = "edit_property_menus.rs"]
 mod menus;
+#[path = "pixel_ruler_properties.rs"]
+pub(super) mod rulers;
 // The shared ruler fixture is also consumed by the unconditionally built
 // edit-strip tests. Only its domain-specific test cases need feature gating.
 #[cfg(test)]
@@ -56,6 +58,9 @@ pub(super) const SOLID_COLOR: u16 = 29;
 pub(super) const REVIEW_MARK: u16 = 30;
 pub(super) const CALLOUT: u16 = 31;
 pub(super) const CURVE: u16 = 32;
+pub(super) const RULER_KIND: u16 = 33;
+pub(super) const RULER_VISIBILITY: u16 = 34;
+pub(super) const RULER_SINGLE: u16 = 35;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,
@@ -143,7 +148,9 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         }
         MenuTarget::capture(&c)
     };
-    if matches!(id, STROKE | FILL | SOLID_COLOR | DASH | FONT | SHAPE) {
+    if matches!(id, RULER_KIND | RULER_VISIBILITY | RULER_SINGLE) {
+        super::tool_panel::popup::preserve(state, || rulers::execute(owner, state, id, &target))?;
+    } else if matches!(id, STROKE | FILL | SOLID_COLOR | DASH | FONT | SHAPE) {
         super::tool_panel::popup::preserve(state, || menus::execute(owner, state, id, &target))?;
     } else {
         let mut canvas = state.canvas.borrow_mut();

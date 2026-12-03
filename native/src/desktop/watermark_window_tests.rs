@@ -127,6 +127,30 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
     PostMessageW(Some(dialog), WM_COMMAND, WPARAM(330), LPARAM(0)).unwrap();
     let h = modal(tid, dialog.0 as isize);
     let _inner = Guard(h);
+    if pass == 0 {
+        for (window, name) in [(dialog, "export"), (h, "watermark")] {
+            print_owned_modal(window, name);
+        }
+    }
+    let bounds = |id| {
+        let mut r = RECT::default();
+        GetWindowRect(GetDlgItem(Some(h), id).unwrap(), &mut r).unwrap();
+        r
+    };
+    let preview = bounds(21);
+    let common = bounds(18);
+    let tile = bounds(13);
+    assert!(common.bottom <= tile.top && common.right < preview.left);
+    assert!(preview.bottom < bounds(1).top && bounds(20).right < bounds(1).left);
+    let mut outer = RECT::default();
+    GetWindowRect(h, &mut outer).unwrap();
+    for id in [1, 2, 10, 11, 12, 16, 17, 18, 19, 20, 21, 22] {
+        let r = bounds(id);
+        assert!(
+            r.left >= outer.left && r.right <= outer.right && r.bottom <= outer.bottom,
+            "clipped field {id}"
+        );
+    }
     for window in [dialog, h] {
         assert!(!read_field(window, 350).is_empty(), "custom title");
         assert_ne!(
@@ -182,6 +206,11 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
             }
             let palette = crate::desktop::dialog_controls::skin::palette(window);
             let color = crate::desktop::dialog_controls::color;
+            SendMessageW(window, WM_ERASEBKGND, Some(WPARAM(dc.0 as _)), None);
+            assert_eq!(
+                GetPixel(dc, 5, 5),
+                color(neuro_mini_ui::Palette::default().surface)
+            );
             if window == dialog {
                 let slider = GetDlgItem(Some(window), 313).unwrap();
                 SendMessageW(
@@ -244,8 +273,8 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
             assert!(DeleteObject(bmp2.into()).as_bool());
         }
         assert!(DeleteDC(dc).as_bool());
-        assert_ne!(light, dark);
-        assert_ne!(light_list, dark_list);
+        assert_eq!(light, dark, "the export page uses the toolbar theme");
+        assert_eq!(light_list, dark_list);
     }
     let combo = GetDlgItem(Some(h), 12).unwrap();
     assert_ne!(
@@ -297,6 +326,53 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         Some(WPARAM(if pass == 0 { 1 } else { 2 })),
         None,
     );
+}
+
+// Print the two fixture-owned clients, not the desktop or anything behind them.
+unsafe fn print_owned_modal(h: HWND, name: &str) {
+    use windows::Win32::Graphics::Gdi::*;
+    let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") else {
+        return;
+    };
+    let mut r = RECT::default();
+    GetClientRect(h, &mut r).unwrap();
+    assert!((1..=4096).contains(&r.right) && (1..=4096).contains(&r.bottom));
+    let dc = CreateCompatibleDC(None);
+    assert!(!dc.is_invalid());
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: r.right,
+            biHeight: -r.bottom,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+    let old = SelectObject(dc, bmp.into());
+    SendMessageW(
+        h,
+        WM_PRINT,
+        Some(WPARAM(dc.0 as usize)),
+        Some(LPARAM(4 | 8 | 16)),
+    );
+    GdiFlush().ok().unwrap();
+    let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), (r.right * r.bottom * 4) as usize);
+    let rgb: Vec<_> = bytes
+        .chunks_exact(4)
+        .flat_map(|p| [p[2], p[1], p[0]])
+        .collect();
+    SelectObject(dc, old);
+    assert!(DeleteObject(bmp.into()).as_bool() && DeleteDC(dc).as_bool());
+    let file =
+        std::fs::File::create_new(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+    let mut png = png::Encoder::new(file, r.right as u32, r.bottom as u32);
+    png.set_color(png::ColorType::Rgb);
+    png.write_header().unwrap().write_image_data(&rgb).unwrap();
 }
 #[test]
 fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {

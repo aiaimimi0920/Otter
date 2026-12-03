@@ -32,9 +32,15 @@ impl Prepared {
         naming: Settings,
         policy: crate::cache_policy::Policy,
         recycle: crate::session_library::recycle::policy::Policy,
+        rulers: crate::app_settings_document::RulerOptions,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        Self::prepare_fields(source, naming, Some(policy), Some(recycle), cancel)
+        let mut document = (**source.document()).clone();
+        document.set_naming(naming)?;
+        document.set_cache_policy(policy)?;
+        document.set_recycle_policy(recycle)?;
+        document.set_ruler_options(rulers)?;
+        Self::prepare_document(source, document, cancel)
     }
     fn prepare_fields(
         source: &Source,

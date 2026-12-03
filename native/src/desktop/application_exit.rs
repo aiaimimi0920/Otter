@@ -1,4 +1,4 @@
-//! Save the default scene on application exit without prompting for manual save-as; retain windows on failure and release owners only after commit.
+//! Best-effort default scene checkpoint on user exit. Explicit file saves retain their own failure UI.
 use super::*;
 
 #[cfg_attr(
@@ -83,22 +83,7 @@ impl Application {
         &mut self,
         notify: impl FnOnce(&Self, &str),
     ) -> bool {
-        if !self.modals.blocked()
-            && self.exit_requested.get()
-            && self.save_job.is_none()
-            && self.checkpoint_writes_stopped()
-            && self.exit_saved.is_none()
-            && !self
-                .saved_state
-                .as_ref()
-                .is_some_and(|stamp| stamp.matches_automatic(self))
-        {
-            self.exit_requested.set(false);
-            notify(self, crate::ui_text::text("app-exit-autosave-unavailable"));
-            return false;
-        }
-        // Discard skips only the manual save-as file; the default scene's final checkpoint must still complete afterward.
-        self.close_requested_with_notify(|_| Choice::Discard, notify)
+        self.close_requested_mode(|_| Choice::Discard, notify, true)
     }
     #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
     pub(super) unsafe fn close_requested_with(
@@ -115,6 +100,14 @@ impl Application {
         &mut self,
         choose: impl FnOnce(&Self) -> Choice,
         notify: impl FnOnce(&Self, &str),
+    ) -> bool {
+        self.close_requested_mode(choose, notify, false)
+    }
+    unsafe fn close_requested_mode(
+        &mut self,
+        choose: impl FnOnce(&Self) -> Choice,
+        notify: impl FnOnce(&Self, &str),
+        automatic: bool,
     ) -> bool {
         if self.modals.blocked() {
             return false;
@@ -157,7 +150,7 @@ impl Application {
         if self.exit_after_save {
             return false;
         }
-        if approved.is_none() && self.save_status() != save_state::Status::Unchanged {
+        if !automatic && approved.is_none() && self.save_status() != save_state::Status::Unchanged {
             let Ok(before) = exit_intent::Intent::capture(self) else {
                 return false;
             };
@@ -175,18 +168,27 @@ impl Application {
                 Choice::Discard => {}
             }
         }
-        let result = exit_intent::Intent::capture(self).and_then(|intent| {
-            if !intent.matches(self) {
-                return Err(Error::new(
+        let result = match exit_intent::Intent::capture(self) {
+            Ok(intent) if !intent.matches(self) => {
+                // A competing edit/open/save is not a checkpoint I/O failure.
+                if automatic {
+                    return false;
+                }
+                Err(Error::new(
                     E_ABORT,
                     crate::ui_text::text("app-exit-operations-pending"),
-                ));
+                ))
             }
-            self.begin_checkpoint_exit(intent)
-        });
+            Ok(intent) => self.begin_checkpoint_exit(intent),
+            Err(error) => Err(error),
+        };
         match result {
             Ok(true) => false,
             Ok(false) => self.close_confirmed(),
+            Err(error) if automatic => {
+                eprintln!("native-exit-checkpoint-skipped: {error}");
+                self.close_confirmed()
+            }
             Err(error) => {
                 notify(
                     self,

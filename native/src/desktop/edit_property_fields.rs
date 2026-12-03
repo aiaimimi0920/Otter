@@ -61,6 +61,9 @@ pub(super) use controls::shape_button_icon;
 pub(super) use controls::shape_icon;
 use controls::{action, color, field, number, shape_dropdown};
 pub(super) fn fields(c: &Canvas) -> Vec<Field> {
+    if c.ruler.enabled {
+        return rulers::fields(c);
+    }
     let Some(v) = view(c) else { return Vec::new() };
     let style = v.style;
     let tool = v.tool;

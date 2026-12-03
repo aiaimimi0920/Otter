@@ -30,6 +30,11 @@ mod preview;
 mod text;
 pub use preview::Preview;
 const ID: usize = 0x4f4d50;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PAINT_OBSERVER: RefCell<Option<Box<dyn FnMut(HDC, RECT)>>> =
+        RefCell::new(None);
+}
 
 #[derive(Clone)]
 pub struct Row {
