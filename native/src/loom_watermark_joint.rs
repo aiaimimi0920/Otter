@@ -78,7 +78,9 @@ fn loom_watermark_receiver_joint() {
 #[test]
 fn loom_watermark_profile_retains_invisible_and_rejects_stale_or_cancelled() {
     use crate::desktop::paired_watermark::profile::{read, write, Failure};
-    let root = crate::test_temp_root().join(format!(
+    let parent = crate::temp_root::local_c_temp_root();
+    let _parent_pins = crate::profile_directory::pin_existing(&parent).expect("pin fixture parent");
+    let root = parent.join(format!(
         "watermark-profile-{:?}",
         unsafe { windows::Win32::System::Com::CoCreateGuid() }.unwrap()
     ));
