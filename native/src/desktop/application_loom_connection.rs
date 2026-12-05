@@ -17,10 +17,6 @@ impl Application {
     pub(super) fn enable_local_loom(&mut self) {
         self.authorization.borrow_mut().targets.automatic = true;
         if let Some(profile) = profile() {
-            if let Ok(Some(remote)) = crate::loom_remote_connection::Document::load(&profile) {
-                self.local_loom.select(&remote.origin);
-                self.authorization.borrow_mut().origin = Some(remote.origin);
-            }
             match preference::load(&profile) {
                 Ok(Some(saved)) if saved.paused => {
                     self.local_loom.select(&saved.origin);
@@ -30,9 +26,18 @@ impl Application {
                 }
                 Ok(Some(saved)) => {
                     self.local_loom.select(&saved.origin);
+                    self.authorization.borrow_mut().origin = Some(saved.origin);
                     self.local_loom.enable(profile);
                 }
-                Ok(None) => self.local_loom.enable(profile),
+                Ok(None) => {
+                    if let Ok(Some(remote)) =
+                        crate::loom_remote_connection::Document::load(&profile)
+                    {
+                        self.local_loom.select(&remote.origin);
+                        self.authorization.borrow_mut().origin = Some(remote.origin);
+                    }
+                    self.local_loom.enable(profile);
+                }
                 Err(error) => self.authorization.borrow_mut().status = error,
             }
         }
@@ -91,7 +96,11 @@ impl Application {
                     }
                 }
             } else {
-                // This selection is already satisfied; do not pass it to generic Select and clear the current connection label again.
+                if !view.connected {
+                    // Retry the same owner without starting a second pairing worker.
+                    self.local_loom.refresh();
+                }
+                // Generic Select would clear the managed connection label again.
                 view.request = None;
             }
         }
@@ -190,6 +199,8 @@ impl Application {
                 }
             }
             Err(error) => {
+                view.connected = false;
+                view.loom_id = None;
                 if error == crate::loom_local_connection::Error::AwaitingApproval {
                     view.status = crate::ui_text::text("app-loom-awaiting-approval").into();
                     return stop_preference_failed;

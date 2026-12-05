@@ -187,7 +187,8 @@ fn loom_connection_local_rejects_unbound_tls_identity_before_touching_profile() 
             local,
             local_info,
             Path::new("invalid-relative-profile"),
-            &Cancel::new()
+            &Cancel::new(),
+            false,
         )
         .err(),
         Some(Error::Tls)
