@@ -76,6 +76,8 @@ pub mod source;
 mod trigger;
 #[path = "live_relay_wall_http.rs"]
 mod wall;
+#[path = "loom_watermark_http.rs"]
+mod watermark;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

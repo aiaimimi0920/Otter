@@ -4,6 +4,15 @@ use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 /// Pin ancestors level by level; reject reparse points and directory renames while held, shared by independent profile owners.
 pub fn pin(root: &Path) -> io::Result<Vec<std::fs::File>> {
+    open(root, true)
+}
+
+/// Read-only callers can recognize NotFound without creating anything or probing through junctions.
+pub fn pin_existing(root: &Path) -> io::Result<Vec<std::fs::File>> {
+    open(root, false)
+}
+
+fn open(root: &Path, create: bool) -> io::Result<Vec<std::fs::File>> {
     use std::{
         fs::OpenOptions,
         os::windows::fs::OpenOptionsExt,
@@ -36,7 +45,7 @@ pub fn pin(root: &Path) -> io::Result<Vec<std::fs::File>> {
             Component::RootDir | Component::Normal(_) => path.push(component),
             _ => return Err(invalid()),
         }
-        if matches!(component, Component::Normal(_)) {
+        if create && matches!(component, Component::Normal(_)) {
             if let Err(error) = std::fs::create_dir(&path) {
                 if error.kind() != io::ErrorKind::AlreadyExists {
                     return Err(error);

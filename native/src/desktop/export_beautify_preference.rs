@@ -1,4 +1,4 @@
-//! Global watermark policy only. Export drafts have no settings write authority.
+//! Global watermark policy reader. Export drafts have no settings write authority.
 use super::{Choice, Mark};
 use crate::ui_text::text;
 use std::{path::Path, sync::atomic::AtomicBool};
@@ -26,13 +26,12 @@ impl Preference {
     }
 
     pub fn load(root: Option<&Path>) -> Result<Self, String> {
-        let mut state = Self {
-            mark: Mark::default(),
+        let Some(root) = root else {
+            return Self::decode(None);
         };
-        let Some(root) = root else { return Ok(state) };
         crate::profile_directory::validate(root).map_err(|e| e.to_string())?;
         let bytes = match std::fs::symlink_metadata(root) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(state),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::decode(None),
             Err(e) => return Err(e.to_string()),
             Ok(_) => {
                 let _pins = crate::profile_directory::pin(root).map_err(|e| e.to_string())?;
@@ -45,10 +44,18 @@ impl Preference {
         };
         let bytes = match bytes {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(state),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::decode(None),
             Err(e) => return Err(e.to_string()),
         };
-        let styles: Styles = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        Self::decode(Some(&bytes))
+    }
+
+    pub(in crate::desktop) fn decode(bytes: Option<&[u8]>) -> Result<Self, String> {
+        let mut state = Self {
+            mark: Mark::default(),
+        };
+        let Some(bytes) = bytes else { return Ok(state) };
+        let styles: Styles = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         if let Some(mark) = styles.template {
             if !mark.valid() {
                 return Err(text("watermark-invalid").into());

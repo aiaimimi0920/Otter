@@ -295,6 +295,7 @@ impl Application {
             .chain(self.locale_reap_deadline())
             .chain(self.locale_remote.deadline())
             .chain(self.shortcut_remote.deadline())
+            .chain(self.watermark_remote.deadline())
             .chain(self.workflow_reap_deadline())
             .chain(self.input_jobs.deadline())
             .chain(self.live_freeze_reap_deadline())
