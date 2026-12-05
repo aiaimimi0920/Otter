@@ -72,10 +72,14 @@ test("repository source copies have distinct pinned source identities", () => {
   assert.deepEqual(sources.map(s => s.name).sort(), ["resvg", "roxmltree", "tiny-skia", "usvg"]);
   assert.equal(new Set(sources.map(s => s.sourceSha256)).size, 4);
   const workflow = fs.readFileSync(path.resolve(__dirname, "../../.github/workflows/build-otter-exe.yml"), "utf8");
-  const tests = workflow.indexOf("cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml");
+  const launcher = fs.readFileSync(path.resolve(__dirname, "../ci-windows-standard-tests.ps1"), "utf8");
+  const tests = [...workflow.matchAll(/ci-windows-standard-tests\.ps1 -NextestProfile ci/g)];
   const verification = workflow.indexOf("node scripts/release/third-party-sources.cjs .");
-  assert.ok(tests >= 0 && verification >= 0 && verification < tests);
+  assert.equal(tests.length, 2, "both slim and full must use the locked workspace launcher");
+  assert.ok(verification >= 0 && tests.every(call => verification < call.index));
   assert.match(workflow, /node scripts\/release\/third-party-sources\.cjs \.\r?\n\s+if \(\$LASTEXITCODE -ne 0\)/);
+  assert.match(launcher, /cargo nextest list --locked --offline --workspace --manifest-path native\/Cargo\.toml/);
+  assert.match(launcher, /cargo nextest run --binaries-metadata "\$tools\/binaries\.json"/);
 });
 
 test("local-added dependency modules do not inherit upstream code-size exemptions", async () => {
