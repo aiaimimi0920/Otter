@@ -59,7 +59,8 @@ fn run(mode: u8) {
     let _com = Apartment::new().unwrap();
     let (files, identity, _) = Files::new();
     let before = std::fs::read(files.root().join("device-identity.json")).unwrap();
-    let (listener, client, tls, pem) = fixture_with_pem();
+    let (listener, client, tls, pem) =
+        crate::device_session_client::tests::benchmark_repeated_loopback();
     let origin = client.origin().to_owned();
     std::fs::write(files.root().join("ca.pem"), pem).unwrap();
     let calls = match mode {

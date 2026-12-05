@@ -36,6 +36,14 @@ fn fixture() -> (TcpListener, Client, Arc<ServerConfig>) {
 pub(crate) fn fixture_with_pem() -> (TcpListener, Client, Arc<ServerConfig>, String) {
     fixture_with_host("localhost")
 }
+pub(crate) fn benchmark_repeated_loopback() -> (TcpListener, Client, Arc<ServerConfig>, String) {
+    let host = if std::env::var_os("OTTER_CI_BENCHMARK_IPV4").is_some() {
+        "127.0.0.1"
+    } else {
+        "localhost"
+    };
+    fixture_with_host(host)
+}
 /// Targeted repeated-configuration-resolution tests may select an explicit loopback IP; defaults still cover localhost/SNI contracts without extending deadlines.
 pub(crate) fn fixture_with_host(host: &str) -> (TcpListener, Client, Arc<ServerConfig>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

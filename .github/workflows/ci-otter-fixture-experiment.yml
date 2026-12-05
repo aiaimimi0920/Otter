@@ -9,13 +9,7 @@ permissions:
 
 jobs:
   build-windows-candidate:
-    name: ${{ matrix.lane }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {lane: localhost, ipv4: '0'}
-          - {lane: ipv4, ipv4: '1'}
+    name: Same-VM localhost and IPv4 pairs
     runs-on: windows-latest
 
     steps:
@@ -28,6 +22,11 @@ jobs:
       - name: Validate product versions before build setup
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\assert-release-version.ps1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
@@ -59,13 +58,22 @@ jobs:
           cargo fetch --locked --manifest-path native/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Test real JavaScript input peer and foreground with unchanged assertions
+      - name: Verify pinned third-party sources before compiling test executables
+        shell: powershell
+        run: node scripts/release/third-party-sources.cjs .
+
+      - name: Compare real JavaScript and projection on one VM and one test build
         shell: powershell
         env:
           OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          OTTER_CI_BENCHMARK_IPV4: ${{ matrix.ipv4 }}
-          OTTER_CI_BENCHMARK_OUTPUT: '1'
         run: |
-          $filter = 'test(/application_javascript_(input_real_fifo|event_target_phases|native_input_real_edit|native_enter_cancel|geometry_real_client|animation_deadline|timer_deadline)/)'
-          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -AccountPartition Standard -FilterExpr $filter
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $filter = 'test(/application_javascript_(input_real_fifo|event_target_phases|native_input_real_edit)/) | test(/::projection_offline_display_recovery_lost_reply_reopens_and_explicitly_retries$/) | test(/::group_menu_sends_each_target_after_canonical_and_reopens_both_bindings$/)'
+          $pairs = @('localhost,ipv4', 'ipv4,localhost', 'localhost,ipv4')
+          for ($index = 0; $index -lt $pairs.Count; $index++) {
+            foreach ($variant in $pairs[$index].Split(',')) {
+              Write-Host "Otter fixture pair $($index + 1): $variant"
+              $env:OTTER_CI_BENCHMARK_IPV4 = if ($variant -ceq 'ipv4') { '1' } else { '0' }
+              & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -AccountPartition Standard -FilterExpr $filter
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }

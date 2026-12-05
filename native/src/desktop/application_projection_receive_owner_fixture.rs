@@ -91,7 +91,8 @@ impl Fixture {
     ) -> Self {
         let (files, identity, _) = Files::new();
         let before = std::fs::read(files.root().join("device-identity.json")).unwrap();
-        let (listener, client, tls, pem) = fixture_with_pem();
+        let (listener, client, tls, pem) =
+            crate::device_session_client::tests::benchmark_repeated_loopback();
         let origin = client.origin().to_owned();
         let offline = path.starts_with("/v1/offline-projections/");
         std::fs::write(files.root().join("ca.pem"), pem).unwrap();
