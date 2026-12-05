@@ -16,16 +16,20 @@ pub(crate) fn connect(
     cancel: &Cancel,
     password: &str,
 ) -> Result<Connected, Error> {
-    if let Some(remote) = Document::load(profile)? {
-        if remote.origin == origin {
-            return remote.connect_with_password(profile, cancel, password);
-        }
-    }
-    // Local manifests already provide trust; old remote configuration cannot override the user's newly selected local address.
-    if let Some(result) =
-        crate::loom_local_connection::connect_selected_local(origin, profile, cancel)
-    {
+    let saved = Document::load(profile)?.filter(|remote| remote.origin == origin);
+    // The exact endpoint in the trusted local manifest takes precedence over a
+    // stale copy of that endpoint obtained through LAN discovery.
+    if let Some(result) = crate::loom_local_connection::connect_selected_local(
+        crate::loom_discovery::Config::from_env(),
+        origin,
+        saved.as_ref().map(|remote| remote.loom_id.as_str()),
+        profile,
+        cancel,
+    ) {
         return result;
+    }
+    if let Some(remote) = saved {
+        return remote.connect_with_password(profile, cancel, password);
     }
     let url = url::Url::parse(origin).map_err(|_| Error::Response)?;
     let ip = url

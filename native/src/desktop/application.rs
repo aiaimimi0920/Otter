@@ -201,6 +201,8 @@ mod surface_remount;
 mod surface_start;
 #[path = "application_wake.rs"]
 mod wake;
+#[path = "application_watermark_remote.rs"]
+mod watermark_remote;
 #[path = "application_window_state.rs"]
 mod window_state;
 #[path = "application_workspace_autosave.rs"]
@@ -239,6 +241,7 @@ pub(super) struct Application {
     locale: locale::Owner,
     locale_remote: locale_remote::Owner,
     shortcut_remote: shortcut_remote::Owner,
+    watermark_remote: watermark_remote::Owner,
     naming_document: std::sync::Arc<crate::app_settings_document::Document>,
     art_issuers: crate::art_issuer_trust::Authority,
     naming_source: Option<std::sync::Arc<crate::settings_source::Source>>,
@@ -359,6 +362,7 @@ impl Application {
         self.process_authorization();
         self.process_remote_locale();
         self.process_remote_shortcuts();
+        self.process_remote_watermark();
         for doc in &self.documents {
             if super::display_edit::settle(&doc.state) {
                 let _ =

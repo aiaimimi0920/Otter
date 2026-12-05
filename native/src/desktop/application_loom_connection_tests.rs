@@ -62,6 +62,8 @@ fn native_local_loom_bootstrap_and_sender() {
     assert!(std::env::var_os("OTTER_LOOM_TLS_CA_FILE").is_none());
     unsafe {
         let mut app = application(&profile);
+        app.locale_remote.enable();
+        app.watermark_remote.enabled = true;
         app.projection_profile
             .start(profile.clone(), app.execution_wake.callback());
         app.enable_local_loom();
@@ -160,15 +162,24 @@ fn native_local_loom_bootstrap_and_sender() {
             "created.json",
             json!({"envelope":binding.envelope(),"deviceId":device,"digest":binding.digest(),"productionBootstrap":true,"automaticInbox":true,"automaticTargets":true}),
         );
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(20);
         while !root.join("read-verified").exists() {
             assert!(Instant::now() < end);
+            app.process_remote_locale();
+            app.process_remote_watermark();
             std::thread::sleep(Duration::from_millis(5));
         }
         stop::run(&mut app, &profile, &binding, 9);
         app.shutdown();
         drop(app);
         drain_messages();
+        if root.join("stale-remote-config.json").is_file() {
+            std::fs::copy(
+                root.join("stale-remote-config.json"),
+                profile.join("loom-remote.json"),
+            )
+            .unwrap();
+        }
         // Reconnecting the same profile must neither repeat approval nor change the device epoch or public key.
         let mut again = application(&profile);
         again

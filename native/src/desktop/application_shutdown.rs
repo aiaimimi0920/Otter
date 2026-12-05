@@ -12,6 +12,7 @@ impl Application {
         self.local_loom.shutdown();
         self.locale_remote.shutdown();
         self.shortcut_remote.shutdown();
+        self.watermark_remote.shutdown();
         // Do not wait for network or driver cleanup in individual-window WM_CLOSE callbacks.
         self.execution_wake.close();
         self.extension_commands.shutdown();

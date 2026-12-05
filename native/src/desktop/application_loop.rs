@@ -27,6 +27,7 @@ impl Application {
             self.enable_local_loom();
             self.locale_remote.enable();
             self.shortcut_remote.enabled = true;
+            self.watermark_remote.enabled = true;
         } else {
             let mut view = self.authorization.borrow_mut();
             view.closed = true;

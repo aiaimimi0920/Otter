@@ -26,6 +26,7 @@ pub enum Error {
     AwaitingApproval,
     Store,
     Tls,
+    Session(crate::device_session_client::Error),
     DisconnectConfig(crate::device_authorization_config::Error),
     DisconnectExchange(crate::device_session_client::Error),
     Stopped,
@@ -113,6 +114,15 @@ pub(crate) fn connect(
     cancel: &Cancel,
 ) -> Result<Connected, Error> {
     if let Some(remote) = crate::loom_remote_connection::Document::load(profile)? {
+        if let Some(result) = connect_selected_local(
+            discovery,
+            &remote.origin,
+            Some(&remote.loom_id),
+            profile,
+            cancel,
+        ) {
+            return result;
+        }
         return remote.connect(profile, cancel);
     }
     connect_local(discovery, profile, cancel)
@@ -124,13 +134,14 @@ fn connect_local(
 ) -> Result<Connected, Error> {
     let local = http::Local::new(discovery.load_media().map_err(|_| Error::Discovery)?)?;
     let info = local.request("/v1/otter/identity", None, cancel)?;
-    connect_discovered_local(local, info, profile, cancel)
+    connect_discovered_local(local, info, profile, cancel, false)
 }
 fn connect_discovered_local(
     local: http::Local,
     info: Value,
     profile: &Path,
     cancel: &Cancel,
+    require_existing_approval: bool,
 ) -> Result<Connected, Error> {
     if info["protocolVersion"] != "loom.connection.v1" || info["discoverable"] != true {
         return Err(Error::LanDisabled);
@@ -188,11 +199,21 @@ fn connect_discovered_local(
         return Err(Error::Tls);
     }
     let store = Store::new(profile).map_err(|_| Error::Store)?;
-    let mut loaded = store.load_or_create().map_err(|_| Error::Store)?;
+    let mut loaded = if require_existing_approval {
+        store.load_existing().map_err(|error| match error {
+            crate::device_identity_store::Error::Missing => Error::DeviceDenied,
+            _ => Error::Store,
+        })?
+    } else {
+        store.load_or_create().map_err(|_| Error::Store)?
+    };
     let public = loaded.identity().public_key().map_err(|_| Error::Store)?;
     let registry = local.request("/v1/devices", None, cancel)?;
     let device = match own_device(registry, &public)? {
         Some(device) if device.approval == "approved" => device,
+        // A saved endpoint may now belong to another Loom installation. Only
+        // independently approved local pairing permits automatic recovery here.
+        _ if require_existing_approval => return Err(Error::DeviceDenied),
         Some(device) => {
             let registry = local.request(
                 &format!("/v1/devices/{}/approve", device.id),
@@ -219,7 +240,7 @@ fn connect_discovered_local(
         .issue_once(loaded.identity(), cancel.flag(), |handle| {
             cancel.install(handle)
         })
-        .map_err(|_| Error::Tls)?;
+        .map_err(Error::Session)?;
     cancel.clear();
     if cancel.is_stopped() {
         return Err(Error::Stopped);
@@ -237,18 +258,18 @@ fn connect_discovered_local(
     })
 }
 pub(crate) fn connect_selected_local(
+    discovery: loom_discovery::Config,
     origin: &str,
+    previous_loom: Option<&str>,
     profile: &Path,
     cancel: &Cancel,
 ) -> Option<Result<Connected, Error>> {
-    let local = http::Local::new(
-        crate::loom_discovery::Config::from_env()
-            .load_media()
-            .ok()?,
-    )
-    .ok()?;
+    let local = http::Local::new(discovery.load_media().ok()?).ok()?;
     let info = local.request("/v1/otter/identity", None, cancel).ok()?;
-    (info["endpoint"] == origin).then(|| connect_discovered_local(local, info, profile, cancel))
+    (info["endpoint"] == origin).then(|| {
+        let require_existing = previous_loom.is_some_and(|id| info["loomId"] != id);
+        connect_discovered_local(local, info, profile, cancel, require_existing)
+    })
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]

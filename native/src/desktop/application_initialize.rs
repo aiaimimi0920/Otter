@@ -66,6 +66,7 @@ impl Application {
             locale: locale::Owner::with_local(initial.state.display_language_request.clone()),
             locale_remote: Default::default(),
             shortcut_remote: Default::default(),
+            watermark_remote: Default::default(),
             naming_document: Default::default(),
             art_issuers: Default::default(),
             naming_source: None,

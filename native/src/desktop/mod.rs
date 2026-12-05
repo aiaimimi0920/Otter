@@ -209,6 +209,7 @@ mod node_settings;
 mod numeric_style;
 mod open_image;
 mod open_job;
+pub(crate) mod paired_watermark;
 mod parameter_action;
 mod parameter_dialog;
 mod parameter_display_value;
