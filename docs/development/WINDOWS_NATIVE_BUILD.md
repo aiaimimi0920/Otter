@@ -30,8 +30,8 @@ Real-foreground smoke cases have scheduling priority. The normal tier collects a
 Nextest failures in its selected inventory across both accounts; the full tier also
 runs doctests. Any failure still blocks packaging. On an official `main` repair push,
 CI first retests identifiable failed Nextest cases from the immediately preceding
-commit's failed product run, reusing the normal tier's compilation and binary
-inventory. A failed preflight stops early; a passing or empty
+commit's failed product run on the archive builder. The builder reuses the warmed
+compilation for the normal tier. A failed preflight stops distribution; a passing or empty
 preflight cannot replace the normal tier. Missing logs, non-test failures, PRs and
 manual dispatches use the normal gates directly. No history token is passed to tests.
 On disposable GitHub-hosted Windows runners only, the Nextest step temporarily
@@ -39,11 +39,19 @@ sets the **in-memory** foreground lock timeout to zero and restores the previous
 value before packaging. This allows isolated test processes to request focus
 without a human clicking through Windows Terminal. Tests must still obtain and
 verify the actual foreground HWND; no assertion, test or product policy is replaced.
-On an elevated GitHub-hosted Windows runner, the native Nextest step builds the
-full workspace inventory once. It runs worker and integration suites under a
-temporary standard local account and their exact complement on the runner's
-original interactive desktop. Both must pass. To run the worker's three-mode
-end-to-end check locally:
+One GitHub-hosted Windows runner builds a locked workspace Nextest archive after
+the third-party source gate. The test jobs restore it only for the same SHA, run
+attempt, and absolute checkout path, with the original lock, configuration and
+matching archive digest. Three separate VMs run disjoint shards under temporary
+non-administrator `OtterTestUser` accounts; another VM runs the complement on
+its original interactive desktop. `win32-serial` still permits one case at a time
+per VM. The stable `build-windows-exe` check verifies each selected test identity
+passed once in the expected account, plus the independent Release startup gate.
+The short-lived test archive is not a candidate or release package. If a repair
+requires another attempt, rerun **all jobs**, since test and startup evidence
+from different attempts do not satisfy the product gate.
+
+To run the worker's three-mode end-to-end check locally:
 
 ```powershell
 cargo nextest run --locked --offline --manifest-path native/Cargo.toml -p otter-media --lib -E 'test(=bounded_worker_process::session::tests::terminal_boundary_requires_successful_exit_and_no_extra_output)'

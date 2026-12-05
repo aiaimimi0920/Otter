@@ -2,10 +2,12 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location("previous", ROOT / "scripts/ci_previous_failures.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
@@ -44,3 +46,23 @@ class PreviousTests(unittest.TestCase):
         job["name"] = "compile-windows"
         self.assertEqual(MODULE.previous(SHA, read), "")
         self.assertEqual(MODULE.previous("0" * 40, lambda _: self.fail("no API expected")), "")
+
+    def test_distributed_failed_lanes_are_deduplicated_and_release_is_ignored(self):
+        run = dict(id=19, conclusion="failure", event="push", head_branch="main", head_sha=SHA)
+        jobs = [dict(id=20 + index, name=name, conclusion=conclusion) for index, (name, conclusion)
+                in enumerate((("standard-1", "success"), ("standard-2", "failure"),
+                              ("standard-3", "failure"), ("interactive", "failure"),
+                              ("windows-release", "failure")))]
+        logs = {"jobs/21/logs": LINE, "jobs/22/logs": LINE,
+                "jobs/23/logs": LINE.replace("suite::case", "desktop::case")}
+
+        def read(path):
+            if path.startswith("workflows/"):
+                return json.dumps({"workflow_runs": [run]})
+            if path == "runs/19/jobs?filter=latest":
+                return json.dumps({"jobs": jobs})
+            return logs[path].encode()
+
+        self.assertEqual(MODULE.previous(SHA, read),
+                         "(binary_id(=otter-native) & test(=desktop::case)) | "
+                         "(binary_id(=otter-native) & test(=suite::case))")

@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - ci/otter-product-topology-20261205
   workflow_dispatch:
     inputs:
       full_tests:
@@ -139,48 +140,83 @@ jobs:
           cargo fmt --all --check --manifest-path native/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run slim native tests with the locked graph
-        id: slim
-        if: needs.change-scope.outputs.test_tier == 'slim'
+      - name: Retest the previous failures before distributing the workspace tests
+        if: needs.change-scope.outputs.previous_failures != ''
         shell: powershell
         env:
           OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}
           PRIOR_FAILURES: ${{ needs.change-scope.outputs.previous_failures }}
         run: |
-          if (-not $env:OTTER_NEXTEST_FILTER) { throw 'Slim test tier requires a non-empty Nextest filter' }
-          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -FilterExpr $env:OTTER_NEXTEST_FILTER -PreviousFailures $env:PRIOR_FAILURES
+          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -PreviousFailures $env:PRIOR_FAILURES -PreflightOnly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run full native tests with the locked graph
-        id: full
-        if: needs.change-scope.outputs.test_tier == 'full'
+      - name: Build and hash the locked workspace test archive
         shell: powershell
         env:
           OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          PRIOR_FAILURES: ${{ needs.change-scope.outputs.previous_failures }}
-        run: |
-          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -PreviousFailures $env:PRIOR_FAILURES
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run full-tier doctests even when native tests failed
-        if: "!cancelled() && (steps.full.outcome == 'success' || steps.full.outcome == 'failure')"
+        run: .\scripts\ci-windows-nextest-archive.ps1 -Mode Build -Bundle "$env:RUNNER_TEMP/otter-nextest-bundle"
+      - name: Upload the exact-attempt test archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: otter-nextest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/otter-nextest-bundle
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Run full-tier doctests
+        if: needs.change-scope.outputs.test_tier == 'full'
         shell: powershell
         run: |
           cargo test --doc --locked --offline --workspace --no-fail-fast --manifest-path native/Cargo.toml -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+  windows-release:
+    needs: change-scope
+    if: needs.change-scope.outputs.full == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate product versions before build setup
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\assert-release-version.ps1
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+        with:
+          components: rustfmt
+      - name: Cache internal Release dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: internal-thin-cgu16-v1
+          workspaces: native -> ../../otter-ci-release-target
+      - name: Fetch locked native dependencies
+        shell: powershell
+        run: |
+          if (-not (Get-Command rc.exe,llvm-rc.exe -ErrorAction SilentlyContinue)) {
+            $env:OTTER_NATIVE_RC = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-rc.exe'
+            if (-not (Test-Path -LiteralPath $env:OTTER_NATIVE_RC -PathType Leaf)) { throw 'Windows resource compiler not found' }
+            "OTTER_NATIVE_RC=$env:OTTER_NATIVE_RC" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+          cargo fetch --locked --manifest-path native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify pinned third-party sources before Release compilation
+        shell: powershell
+        run: |
+          node scripts/release/third-party-sources.cjs .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and start the native Windows Release payload
         shell: powershell
         env:
-          SLIM_OUTCOME: ${{ steps.slim.outcome }}
-          FULL_OUTCOME: ${{ steps.full.outcome }}
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-        run: |
-          if ("$env:SLIM_OUTCOME/$env:FULL_OUTCOME" -notin 'success/skipped', 'skipped/success') {
-            throw 'Exactly one successful native test tier is required before the Release runtime gate.'
-          }
-          & .\scripts\ci-windows-internal-package.ps1 -RuntimeOnly
+        run: .\scripts\ci-windows-internal-package.ps1 -RuntimeOnly
 
       - name: Retain verified product startup evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -192,10 +228,84 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  native-tests:
+    name: ${{ matrix.lane }}
+    needs: [change-scope, build-windows-candidate]
+    if: needs.change-scope.outputs.full == 'true'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {lane: standard-1, account: Standard, shard: 'hash:1/3'}
+          - {lane: standard-2, account: Standard, shard: 'hash:2/3'}
+          - {lane: standard-3, account: Standard, shard: 'hash:3/3'}
+          - {lane: interactive, account: Interactive}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+      - name: Setup isolated native test runner
+        uses: taiki-e/install-action@a6b2e2dcd845ddd7f509ce4f3ed3d922b80cc5d9 # v2.84.0
+        with:
+          tool: cargo-nextest@0.9.140
+      - name: Download the exact-attempt test archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: otter-nextest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/otter-nextest-bundle
+      - name: Verify and restore the locked workspace test archive
+        shell: powershell
+        env:
+          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: .\scripts\ci-windows-nextest-archive.ps1 -Mode Restore -Bundle "$env:RUNNER_TEMP/otter-nextest-bundle"
+      - name: Plan the tier and the exact complementary account inventories
+        if: matrix.lane == 'interactive'
+        shell: powershell
+        env:
+          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}
+        run: .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -UseRestoredArchive -FilterExpr "$env:OTTER_NEXTEST_FILTER" -PlanDirectory "$env:RUNNER_TEMP/otter-nextest-plan"
+      - name: Upload the unsharded inventory
+        if: matrix.lane == 'interactive'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: otter-nextest-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/otter-nextest-plan
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run the selected native tests with the locked graph
+        shell: powershell
+        env:
+          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}
+          TIER: ${{ needs.change-scope.outputs.test_tier }}
+          ACCOUNT: ${{ matrix.account }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if (($env:TIER -eq 'slim' -and !$env:OTTER_NEXTEST_FILTER) -or
+              ($env:TIER -eq 'full' -and $env:OTTER_NEXTEST_FILTER) -or
+              $env:TIER -notin 'slim','full') { throw 'Unexpected native test selection' }
+          $options = @{AccountPartition=$env:ACCOUNT}
+          if ($env:SHARD) { $options.Shard = $env:SHARD }
+          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -UseRestoredArchive -RetainTestReports -FilterExpr "$env:OTTER_NEXTEST_FILTER" @options
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload executed test identities
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: otter-nextest-results-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/otter-nextest-reports/*.xml
+          if-no-files-found: error
+          retention-days: 14
+
   # Keep the stable check even on docs-only changes. The separate manual ZIP
   # workflow requires this check and product evidence from the exact main push.
   build-windows-exe:
-    needs: [change-scope, build-windows-candidate]
+    needs: [change-scope, build-windows-candidate, native-tests, windows-release]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -206,13 +316,45 @@ jobs:
           SCOPE: ${{ needs.change-scope.result }}
           FULL: ${{ needs.change-scope.outputs.full }}
           BUILD: ${{ needs.build-windows-candidate.result }}
+          TESTS: ${{ needs.native-tests.result }}
+          RELEASE: ${{ needs.windows-release.result }}
         run: |
           test "$SCOPE" = success
           if [ "$FULL" = false ]; then
             test "$BUILD" = skipped
+            test "$TESTS" = skipped
+            test "$RELEASE" = skipped
             echo 'Documentation checks passed; no executable was built.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           test "$FULL" = true
           test "$BUILD" = success
+          test "$TESTS" = success
+          test "$RELEASE" = success
+      - name: Checkout the audited source
+        if: needs.change-scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the exact-attempt unsharded inventory
+        if: needs.change-scope.outputs.full == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: otter-nextest-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/otter-nextest-plan
+      - name: Download the exact-attempt executed test identities
+        if: needs.change-scope.outputs.full == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: otter-nextest-results-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/otter-nextest-results
+      - name: Verify every planned test passed once in its original account
+        if: needs.change-scope.outputs.full == 'true'
+        shell: bash
+        run: |
+          results="$RUNNER_TEMP/otter-nextest-results"
+          for lane in standard-1 standard-2 standard-3 interactive; do
+            mv "$results/otter-nextest-results-$lane-$GITHUB_RUN_ATTEMPT" "$results/$lane"
+          done
+          python3 scripts/ci_verify_native_execution.py --plan "$RUNNER_TEMP/otter-nextest-plan" --results "$results"
           echo 'Product tests and Release startup passed. Use Package Otter Windows candidate for a verified ZIP.' >> "$GITHUB_STEP_SUMMARY"

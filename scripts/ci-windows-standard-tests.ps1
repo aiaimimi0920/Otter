@@ -7,7 +7,8 @@ param(
     [ValidatePattern('^hash:[1-3]/3$')][string]$Shard = '',
     [switch]$UseRestoredArchive,
     [switch]$RetainTestReports,
-    [string]$PlanDirectory = ''
+    [string]$PlanDirectory = '',
+    [switch]$PreflightOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -58,6 +59,10 @@ if ($Child) {
 }
 if (!$admin -or $env:GITHUB_ACTIONS -ne 'true' -or $env:OTTER_CI_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Only disposable GitHub-hosted Windows VMs may provision this fixture'
+}
+if ($PreflightOnly -and (!$PreviousFailures -or $FilterExpr -or $Shard -or $PlanDirectory -or
+    $RetainTestReports -or $AccountPartition -ne 'Both')) {
+    throw 'Preflight must cover the previous failures in both original accounts'
 }
 # Compile once with the pinned toolchain. Run the resulting binaries as a real
 # ordinary user; do not disable UAC, substitute a worker, or omit token tests.
@@ -201,7 +206,7 @@ try {
     }
     if ($PreviousFailures) {
         $retest = Invoke-NextestPartitions $PreviousFailures $true
-        if ($retest) { exit $retest }
+        if ($retest -or $PreflightOnly) { exit $retest }
     }
     exit (Invoke-NextestPartitions $FilterExpr $false)
 } finally {

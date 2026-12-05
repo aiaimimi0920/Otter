@@ -67,6 +67,45 @@ class VerifiedProductTests(unittest.TestCase):
         self.jobs[0] = job("build-windows-exe", "Require the selected gates", GATE.UPLOAD)
         self.assertTrue(GATE.product_evidence(SHA, True, self.read)["legacyPackage"])
 
+    def distributed_jobs(self):
+        self.jobs = [
+            job("build-windows-exe", "Require the selected gates", GATE.COVERAGE),
+            job("build-windows-candidate", *GATE.PRODUCT_CHECKS, GATE.ARCHIVE_BUILD,
+                GATE.ARCHIVE_UPLOAD, GATE.ARCHIVE_FULL_DOC),
+            job("windows-release", GATE.PRODUCT_CHECKS[0], GATE.RELEASE_SUPPLY_CHAIN,
+                GATE.STARTUP, GATE.STARTUP_RECEIPT),
+            *(job(lane, GATE.ARCHIVE_RESTORE, GATE.LANE_TEST, GATE.LANE_UPLOAD)
+              for lane in GATE.NATIVE_LANES),
+        ]
+        self.jobs[-1]["steps"].append(dict(name="Upload the unsharded inventory", conclusion="success"))
+
+    def test_distributed_attempt_requires_each_job_and_actual_coverage_proof(self):
+        self.distributed_jobs()
+        self.assertEqual(GATE.product_evidence(SHA, True, self.read), dict(runId=19, attempt=3, tier="full"))
+        for index, entry in enumerate(self.jobs.copy()):
+            with self.subTest(missing_job=entry["name"]):
+                self.jobs.pop(index)
+                with self.assertRaises(ValueError):
+                    GATE.product_evidence(SHA, True, self.read)
+                self.jobs.insert(index, entry)
+            for step in entry["steps"]:
+                with self.subTest(job=entry["name"], skipped_step=step["name"]):
+                    step["conclusion"] = "skipped"
+                    with self.assertRaises(ValueError):
+                        GATE.product_evidence(SHA, True, self.read)
+                    step["conclusion"] = "success"
+
+    def test_distributed_slim_only_accepts_an_explicitly_skipped_doctest(self):
+        self.distributed_jobs()
+        full = self.jobs[1]["steps"].pop()
+        with self.assertRaises(ValueError):
+            GATE.product_evidence(SHA, False, self.read)
+        full["conclusion"] = "skipped"
+        self.jobs[1]["steps"].append(full)
+        self.assertEqual(GATE.product_evidence(SHA, False, self.read)["tier"], "slim")
+        with self.assertRaises(ValueError):
+            GATE.product_evidence(SHA, True, self.read)
+
     def test_manual_candidate_must_verify_and_upload_the_zip_after_the_source_gate(self):
         self.query = self.query.replace(GATE.PRODUCT, GATE.CANDIDATE).replace("event=push", "event=workflow_dispatch")
         self.run["event"] = "workflow_dispatch"
