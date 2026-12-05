@@ -66,11 +66,10 @@ fn run(mode: u8) {
     let _com = Apartment::new().unwrap();
     let (input_ready, wait_for_input) = input_peer::foreground_gate(mode);
     let (files, store, _) = Files::new();
-    let (listener, client, server, pem) = fixture_with_pem();
-    let origin = format!(
-        "https://localhost:{}",
-        listener.local_addr().unwrap().port()
-    );
+    // The test peer only listens on IPv4; avoid an unserved IPv6 connect for every real TLS request.
+    let (listener, client, server, pem) =
+        crate::device_session_client::tests::fixture_with_host("127.0.0.1");
+    let origin = client.origin().to_owned();
     std::fs::write(files.root().join("fixture-ca.pem"), pem).unwrap();
     let peer =
         std::thread::spawn(move || input_peer::serve(listener, server, mode, wait_for_input));
