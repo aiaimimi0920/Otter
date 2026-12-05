@@ -2,7 +2,9 @@ param(
     [switch]$Child,
     [string]$NextestProfile = 'ci',
     [string]$FilterExpr = '',
-    [string]$PreviousFailures = ''
+    [string]$PreviousFailures = '',
+    [ValidateSet('Both', 'Standard', 'Interactive')][string]$AccountPartition = 'Both',
+    [ValidatePattern('^hash:[1-3]/3$')][string]$Shard = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -45,6 +47,9 @@ if ($Child) {
     if ($context.filter) {
         $nextestArgs += @('-E', [string]$context.filter)
     }
+    if ($context.shard) {
+        $nextestArgs += @('--partition', [string]$context.shard)
+    }
     & $context.python scripts/ci_hosted_foreground.py @nextestArgs
     exit $LASTEXITCODE
 }
@@ -77,28 +82,30 @@ $context = @{
 
 function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     $context.emptyPolicy = if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }
-    $context.filter = if ($Selection) { "($Selection) & ($ordinary)" } else { $ordinary }
-    [IO.File]::WriteAllText("$tools/context.json", ($context | ConvertTo-Json), $utf8)
-    Write-Host "Starting standard-account Nextest partition (preflight=$Preflight)."
-    $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-    try {
-        $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        while (-not $process.WaitForExit(60000)) {
-            $progress = 'no recent test counter'
-            foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
-                if ($line -match '^\s*(?:PASS|FAIL|SLOW)\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)') {
-                    $progress = "$($Matches[1])/$($Matches[2])"
+    $standardExit = 0
+    if ($AccountPartition -ne 'Interactive') {
+        $context.filter = if ($Selection) { "($Selection) & ($ordinary)" } else { $ordinary }
+        [IO.File]::WriteAllText("$tools/context.json", ($context | ConvertTo-Json), $utf8)
+        Write-Host "Starting standard-account Nextest partition (preflight=$Preflight)."
+        $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+        try {
+            $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            while (-not $process.WaitForExit(60000)) {
+                $progress = 'no recent test counter'
+                foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
+                    if ($line -match '^\s*(?:PASS|FAIL|SLOW)\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)') {
+                        $progress = "$($Matches[1])/$($Matches[2])"
+                    }
                 }
+                Write-Host "Standard-account Nextest: $progress; $([int]$timer.Elapsed.TotalSeconds)s elapsed."
             }
-            Write-Host "Standard-account Nextest: $progress; $([int]$timer.Elapsed.TotalSeconds)s elapsed."
-        }
-        $process.WaitForExit()
-        Get-Content -LiteralPath $stdout,$stderr | Out-Host
-        $standardExit = $process.ExitCode
-        Write-Host ('Otter CI phase nextest-standard (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
-    } finally {
-        $process.Dispose()
+            $process.WaitForExit()
+            Get-Content -LiteralPath $stdout,$stderr | Out-Host
+            $standardExit = $process.ExitCode
+            Write-Host ('Otter CI phase nextest-standard (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
+        } finally {
+            $process.Dispose()
     }
     # Nextest validates binary_id() against today's graph. A removed binary can
     # invalidate yesterday's exact filter (94); the normal tier remains mandatory.
@@ -109,6 +116,8 @@ function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     # 100 means test failure. Collect the other partition but never continue
     # after provisioning, discovery, foreground or runner failure.
     if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
+    }
+    if ($AccountPartition -eq 'Standard') { return $standardExit }
     $interactive = if ($Selection) { "($Selection) - ($ordinary)" } else { "not ($ordinary)" }
     Write-Host "Standard-account exit=$standardExit. Starting original-desktop Nextest partition (preflight=$Preflight)."
     $timer.Restart()
@@ -119,33 +128,38 @@ function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     return $standardExit
 }
 
-Copy-Item -LiteralPath (Get-Command cargo-nextest.exe).Source -Destination "$tools/cargo-nextest.exe"
-$user = 'OtterTestUser'
-$password = ConvertTo-SecureString ("T1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
-$account = New-LocalUser -Name $user -Password $password
+$context.shard = $Shard
+$account = $null
 try {
-    $sid = '*' + $account.SID.Value
-    # No access to the runner's profile, credentials, or release toolchain.
-    # Only these repository-owned test scratch/report directories are writable.
-    foreach ($dir in '.tmp','native/target/nextest','native/target/test-fixtures') {
-        $path = Join-Path $root $dir
-        [IO.Directory]::CreateDirectory($path) | Out-Null
-        icacls $path /grant "${sid}:(OI)(CI)M" | Out-Null
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($AccountPartition -ne 'Interactive') {
+        Copy-Item -LiteralPath (Get-Command cargo-nextest.exe).Source -Destination "$tools/cargo-nextest.exe"
+        $user = 'OtterTestUser'
+        $password = ConvertTo-SecureString ("T1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+        $account = New-LocalUser -Name $user -Password $password
+        $sid = '*' + $account.SID.Value
+        # No access to the runner's profile, credentials, or release toolchain.
+        # Only these repository-owned test scratch/report directories are writable.
+        foreach ($dir in '.tmp','native/target/nextest','native/target/test-fixtures') {
+            $path = Join-Path $root $dir
+            [IO.Directory]::CreateDirectory($path) | Out-Null
+            icacls $path /grant "${sid}:(OI)(CI)M" | Out-Null
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
     $credentials = [PSCredential]::new("$env:COMPUTERNAME\$user", $password)
     $stdout = Join-Path $env:RUNNER_TEMP 'standard-tests.out'
     $stderr = Join-Path $env:RUNNER_TEMP 'standard-tests.err'
+    }
     if ($PreviousFailures) {
         $retest = Invoke-NextestPartitions $PreviousFailures $true
         if ($retest) { exit $retest }
     }
     exit (Invoke-NextestPartitions $FilterExpr $false)
 } finally {
-    Remove-LocalUser -SID $account.SID
+    if ($account) { Remove-LocalUser -SID $account.SID }
     # Only remove the files this launcher created, never recurse a fixture tree.
     foreach ($name in 'cargo.json','binaries.json','context.json','cargo.exe','cargo-nextest.exe') {
-        Remove-Item -LiteralPath (Join-Path $tools $name) -Force
+        $path = Join-Path $tools $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
     }
     [IO.Directory]::Delete($tools)
 }
