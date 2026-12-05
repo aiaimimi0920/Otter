@@ -15,15 +15,15 @@ pub(super) unsafe fn caption(hwnd: HWND) -> String {
 }
 pub(super) unsafe fn tooltip(panel: HWND, child: HWND) -> String {
     use windows::Win32::{System::Threading::GetCurrentThreadId, UI::Controls::*};
-    let mut target = (panel, HWND::default());
+    let mut target = (panel, Vec::<HWND>::new());
     unsafe extern "system" fn find(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
-        let target = &mut *(data.0 as *mut (HWND, HWND));
+        let target = &mut *(data.0 as *mut (HWND, Vec<HWND>));
         let mut class = [0u16; 32];
         let length = GetClassNameW(hwnd, &mut class) as usize;
         if GetWindow(hwnd, GW_OWNER).ok() == Some(target.0)
             && String::from_utf16_lossy(&class[..length]) == "tooltips_class32"
         {
-            target.1 = hwnd;
+            target.1.push(hwnd);
         }
         true.into()
     }
@@ -33,7 +33,28 @@ pub(super) unsafe fn tooltip(panel: HWND, child: HWND) -> String {
         LPARAM(&mut target as *mut _ as isize),
     )
     .as_bool());
-    assert!(!target.1.is_invalid());
+    // The inline opacity lock and the property toolkit own separate tooltips.
+    // Match the exact HWND registered as a tool rather than window order.
+    let mut matching = target.1.into_iter().filter(|&hwnd| {
+        let mut info = TTTOOLINFOW {
+            cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+            hwnd: panel,
+            uId: child.0 as usize,
+            ..Default::default()
+        };
+        SendMessageW(
+            hwnd,
+            TTM_GETTOOLINFOW,
+            None,
+            Some(LPARAM(&mut info as *mut _ as isize)),
+        )
+        .0 != 0
+    });
+    let tooltip = matching.next().expect("tooltip not registered for child");
+    assert!(
+        matching.next().is_none(),
+        "multiple tooltip owners for child"
+    );
     let mut text = [0u16; 512];
     let mut info = TTTOOLINFOW {
         cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
@@ -43,7 +64,7 @@ pub(super) unsafe fn tooltip(panel: HWND, child: HWND) -> String {
         ..Default::default()
     };
     SendMessageW(
-        target.1,
+        tooltip,
         TTM_GETTEXTW,
         Some(WPARAM(text.len())),
         Some(LPARAM(&mut info as *mut _ as isize)),

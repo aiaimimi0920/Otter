@@ -47,8 +47,12 @@ unsafe fn start(app: &mut Application, files: &Files, origin: &str, count: usize
         ui::sender::groups::BASE,
     )
     .unwrap();
-    app.process_authorization_with_projection(|o| config(o, files.root()));
-    assert!(matches!(app.projection_sender.phase, Phase::Waiting(_)));
+    let mut prepared = 0;
+    app.process_authorization_with_projection(|o| {
+        prepared += 1;
+        config(o, files.root())
+    });
+    assert_eq!(prepared, 1, "the menu must reach sender preparation");
 }
 fn run(mode: u8) {
     let _serial = serial();
@@ -88,7 +92,13 @@ fn run(mode: u8) {
             },
         );
         let original = app.restored_session.as_ref().unwrap().original.clone();
-        wait_remote(&app);
+        // The capacity refusal occurs before I/O, so this same application
+        // tick can already have collected it. Successful sends must be pending.
+        if matches!(app.projection_sender.phase, Phase::Waiting(_)) {
+            wait_remote(&app);
+        } else {
+            assert!(mode == 4 && matches!(app.projection_sender.phase, Phase::Idle));
+        }
         if mode == 3 {
             app.documents[0].state.canvas.borrow_mut().normal_opacity = 0.5;
         }

@@ -76,8 +76,22 @@ fn live_chrome_gpu_pixels_match_theme_and_never_pollute_source_snapshot() {
         surface.draw().unwrap();
         let bytes = pixels(&surface);
         let at = |x: usize, y: usize| &bytes[(y * 128 + x) * 4..(y * 128 + x + 1) * 4];
-        assert_eq!(at(32, 0), &[94, 197, 34, 255]);
-        assert_eq!(at(32, 1), &[94, 197, 34, 255]);
+        // The 1.5px perimeter composites 92%-opaque green over the source:
+        // one fully covered row and a half-covered antialias boundary row.
+        for (row, coverage) in [(0, 1.0_f32), (1, 0.5)] {
+            let opacity = coverage * 0.92;
+            let sample = at(32, row);
+            for (channel, (source, green)) in
+                [(60, 94), (50, 197), (40, 34)].into_iter().enumerate()
+            {
+                let expected = (source as f32 * (1.0 - opacity) + green as f32 * opacity).round();
+                assert!(
+                    (f32::from(sample[channel]) - expected).abs() <= 2.0,
+                    "row {row}, channel {channel}: {sample:?}, expected {expected}"
+                );
+            }
+            assert_eq!(sample[3], 255);
+        }
         assert_eq!(at(32, 2), &[60, 50, 40, 255]);
         assert_eq!(at(10, 0), &[56, 255, 217, 255]);
         assert_eq!(at(0, 10), &[56, 255, 217, 255]);
