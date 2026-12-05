@@ -6,7 +6,8 @@ param(
     [ValidateSet('Both', 'Standard', 'Interactive')][string]$AccountPartition = 'Both',
     [ValidatePattern('^hash:[1-3]/3$')][string]$Shard = '',
     [switch]$UseRestoredArchive,
-    [switch]$RetainTestReports
+    [switch]$RetainTestReports,
+    [string]$PlanDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -62,6 +63,35 @@ if (!$admin -or $env:GITHUB_ACTIONS -ne 'true' -or $env:OTTER_CI_RUNNER_ENVIRONM
 # ordinary user; do not disable UAC, substitute a worker, or omit token tests.
 New-Item -ItemType Directory -Path $tools | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
+if ($PlanDirectory) {
+    if (!$UseRestoredArchive -or $PreviousFailures -or $Shard -or $AccountPartition -ne 'Both') {
+        throw 'An inventory needs unpartitioned exact-build metadata'
+    }
+    try {
+        $inventory = @(
+            'nextest', 'list',
+            '--binaries-metadata', 'native/target/nextest/binaries-metadata.json',
+            '--cargo-metadata', 'native/target/nextest/cargo-metadata.json',
+            '--config-file', 'native/.config/nextest.toml', '--profile', $NextestProfile,
+            '--message-format', 'json'
+        )
+        [IO.Directory]::CreateDirectory($PlanDirectory) | Out-Null
+        foreach ($kind in 'selected','standard','interactive') {
+            $expr = switch ($kind) {
+                selected { $FilterExpr }
+                standard { if ($FilterExpr) { "($FilterExpr) & ($ordinary)" } else { $ordinary } }
+                interactive { if ($FilterExpr) { "($FilterExpr) - ($ordinary)" } else { "not ($ordinary)" } }
+            }
+            $options = if ($expr) { @('-E', $expr) } else { @() }
+            $list = @(cargo @inventory @options)
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            [IO.File]::WriteAllText((Join-Path $PlanDirectory "$kind.json"), ($list -join "`n"), $utf8)
+        }
+        exit 0
+    } finally {
+        [IO.Directory]::Delete($tools)
+    }
+}
 if ($UseRestoredArchive) {
     Copy-Item -LiteralPath 'native/target/nextest/cargo-metadata.json' -Destination "$tools/cargo.json"
     Copy-Item -LiteralPath 'native/target/nextest/binaries-metadata.json' -Destination "$tools/binaries.json"
