@@ -71,11 +71,14 @@ def equivalent(expected, actual, label):
                          f"extra {len(extra)} (e.g. {min(extra, default=None)})")
 
 
-def verify(plan, results):
+def verify(plan, results, *, standard_shards=3):
+    if standard_shards not in (2, 3):
+        raise ValueError(f"Unsupported standard shard count: {standard_shards}")
     selected, standard, desktop = (planned(plan / f"{name}.json")
                                     for name in ("selected", "standard", "interactive"))
     equivalent(selected, combine((standard, desktop)), "account plan")
-    completed = combine(reported(results / f"standard-{i}" / "standard.xml") for i in (1, 2, 3))
+    completed = combine(reported(results / f"standard-{i}" / "standard.xml")
+                        for i in range(1, standard_shards + 1))
     equivalent(standard, completed, "standard account")
     equivalent(desktop, reported(results / "interactive" / "interactive.xml"), "original desktop")
     print(f"Verified {len(selected)} unique passes: standard={len(standard)}, desktop={len(desktop)}")
@@ -85,5 +88,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--standard-shards", type=int, choices=(2, 3), default=3)
     args = parser.parse_args()
-    verify(args.plan, args.results)
+    verify(args.plan, args.results, standard_shards=args.standard_shards)

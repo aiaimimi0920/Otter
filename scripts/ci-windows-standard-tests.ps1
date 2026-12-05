@@ -4,7 +4,7 @@ param(
     [string]$FilterExpr = '',
     [string]$PreviousFailures = '',
     [ValidateSet('Both', 'Standard', 'Interactive')][string]$AccountPartition = 'Both',
-    [ValidatePattern('^hash:[1-3]/3$')][string]$Shard = '',
+    [ValidatePattern('^hash:(?:[12]/2|[123]/3)$')][string]$Shard = '',
     [switch]$UseRestoredArchive,
     [switch]$RetainTestReports,
     [string]$PlanDirectory = '',
@@ -64,37 +64,37 @@ if ($PreflightOnly -and (!$PreviousFailures -or $FilterExpr -or $Shard -or $Plan
     $RetainTestReports -or $AccountPartition -ne 'Both')) {
     throw 'Preflight must cover the previous failures in both original accounts'
 }
+if ($Shard -and $AccountPartition -ne 'Standard') {
+    throw 'Only the standard-account inventory supports sharding'
+}
+$planOnly = $PlanDirectory -and $AccountPartition -eq 'Both'
+if ($PlanDirectory -and ($PreviousFailures -or $Shard -or
+    !($planOnly -and $UseRestoredArchive -or $AccountPartition -eq 'Interactive' -and $RetainTestReports))) {
+    throw 'An inventory needs unpartitioned exact-build metadata'
+}
 # Compile once with the pinned toolchain. Run the resulting binaries as a real
 # ordinary user; do not disable UAC, substitute a worker, or omit token tests.
 New-Item -ItemType Directory -Path $tools | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
-if ($PlanDirectory) {
-    if (!$UseRestoredArchive -or $PreviousFailures -or $Shard -or $AccountPartition -ne 'Both') {
-        throw 'An inventory needs unpartitioned exact-build metadata'
-    }
-    try {
-        $inventory = @(
-            'nextest', 'list',
-            '--binaries-metadata', 'native/target/nextest/binaries-metadata.json',
-            '--cargo-metadata', 'native/target/nextest/cargo-metadata.json',
-            '--config-file', 'native/.config/nextest.toml', '--profile', $NextestProfile,
-            '--message-format', 'json'
-        )
-        [IO.Directory]::CreateDirectory($PlanDirectory) | Out-Null
-        foreach ($kind in 'selected','standard','interactive') {
-            $expr = switch ($kind) {
-                selected { $FilterExpr }
-                standard { if ($FilterExpr) { "($FilterExpr) & ($ordinary)" } else { $ordinary } }
-                interactive { if ($FilterExpr) { "($FilterExpr) - ($ordinary)" } else { "not ($ordinary)" } }
-            }
-            $options = if ($expr) { @('-E', $expr) } else { @() }
-            $list = @(cargo @inventory @options)
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            [IO.File]::WriteAllText((Join-Path $PlanDirectory "$kind.json"), ($list -join "`n"), $utf8)
+function Write-NextestPlan {
+    $inventory = @(
+        'nextest', 'list',
+        '--binaries-metadata', "$tools/binaries.json",
+        '--cargo-metadata', "$tools/cargo.json",
+        '--config-file', 'native/.config/nextest.toml', '--profile', $NextestProfile,
+        '--message-format', 'json'
+    )
+    [IO.Directory]::CreateDirectory($PlanDirectory) | Out-Null
+    foreach ($kind in 'selected','standard','interactive') {
+        $expr = switch ($kind) {
+            selected { $FilterExpr }
+            standard { if ($FilterExpr) { "($FilterExpr) & ($ordinary)" } else { $ordinary } }
+            interactive { if ($FilterExpr) { "($FilterExpr) - ($ordinary)" } else { "not ($ordinary)" } }
         }
-        exit 0
-    } finally {
-        [IO.Directory]::Delete($tools)
+        $options = if ($expr) { @('-E', $expr) } else { @() }
+        $list = @(cargo @inventory @options)
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        [IO.File]::WriteAllText((Join-Path $PlanDirectory "$kind.json"), ($list -join "`n"), $utf8)
     }
 }
 if ($UseRestoredArchive) {
@@ -186,6 +186,10 @@ function Copy-TestReport([string]$Partition) {
 $context.shard = $Shard
 $account = $null
 try {
+    if ($PlanDirectory) {
+        Write-NextestPlan
+        if ($planOnly) { exit 0 }
+    }
     if ($AccountPartition -ne 'Interactive') {
         Copy-Item -LiteralPath (Get-Command cargo-nextest.exe).Source -Destination "$tools/cargo-nextest.exe"
         $user = 'OtterTestUser'

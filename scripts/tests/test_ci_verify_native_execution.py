@@ -36,15 +36,23 @@ class CoverageTests(unittest.TestCase):
     def write_report(self, lane, account, case, child="", binary="test-bin"):
         directory = self.root / lane
         directory.mkdir(exist_ok=True)
+        rows = "".join(f'<testcase name="{name}" classname="{binary}">{child}</testcase>'
+                       for name in case)
         (directory / f"{account}.xml").write_text(
-            '<testsuites tests="1" failures="0" errors="0">'
-            f'<testsuite name="{binary}" tests="1">'
-            f'<testcase name="{case}" classname="{binary}">{child}</testcase>'
+            f'<testsuites tests="{len(case)}" failures="0" errors="0">'
+            f'<testsuite name="{binary}" tests="{len(case)}">'
+            f'{rows}'
             '</testsuite></testsuites>', encoding="utf-8",
         )
 
     def test_exact_disjoint_selection_passes(self):
         gate.verify(self.plan, self.root)
+
+    def test_two_shard_experiment_still_requires_the_complete_standard_account(self):
+        with self.assertRaisesRegex(ValueError, "standard account"):
+            gate.verify(self.plan, self.root, standard_shards=2)
+        self.write_report("standard-2", "standard", "bc")
+        gate.verify(self.plan, self.root, standard_shards=2)
 
     def test_equal_counts_do_not_hide_wrong_account(self):
         self.write_report("standard-3", "standard", "d")
