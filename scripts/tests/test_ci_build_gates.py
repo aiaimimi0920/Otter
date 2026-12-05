@@ -244,6 +244,12 @@ class BuildGateTests(unittest.TestCase):
             self.assertNotIn("package(otter-native)", serial[0]["filter"])
             for guarded in ("binary(integration)", "desktop::", "clipboard", "capture", "window", "focus", "uia"):
                 self.assertIn(guarded, serial[0]["filter"])
+        for profile in config["profile"].values():
+            groups = [row for row in profile["overrides"] if row.get("test-group") == "win32-serial"]
+            self.assertEqual(len(groups), 1)
+            for scope in ("native_protocol::tests::layer_transfer",
+                          "device_session_client::tests::live_control::source_runtime::reconnect"):
+                self.assertIn(f"test(/^{scope}::/)", groups[0]["filter"])
 
 
 if __name__ == "__main__":

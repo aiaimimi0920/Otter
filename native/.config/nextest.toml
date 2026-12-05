@@ -18,7 +18,8 @@ filter = 'test(uia_select_system_relocation_preserves_selection_expand_and_chang
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'binary(integration) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|live_window_target::input_|stale_pool_size_delivers_full_static_frame/)'
+# Real layer transfers share Win32 Z-order; Source recovery fixtures share WARP readback capacity.
+filter = 'binary(integration) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|live_window_target::input_|stale_pool_size_delivers_full_static_frame/) or test(/^native_protocol::tests::layer_transfer::/) or test(/^device_session_client::tests::live_control::source_runtime::reconnect::/)'
 test-group = 'win32-serial'
 
 [profile.ci]
@@ -38,7 +39,7 @@ filter = 'test(uia_select_system_relocation_preserves_selection_expand_and_chang
 priority = 100
 
 [[profile.ci.overrides]]
-filter = 'binary(integration) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|live_window_target::input_|stale_pool_size_delivers_full_static_frame/)'
+filter = 'binary(integration) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|live_window_target::input_|stale_pool_size_delivers_full_static_frame/) or test(/^native_protocol::tests::layer_transfer::/) or test(/^device_session_client::tests::live_control::source_runtime::reconnect::/)'
 test-group = 'win32-serial'
 
 [profile.headless]
@@ -51,5 +52,5 @@ final-status-level = "flaky"
 default-filter = 'not test(/live_window_target::input_|live_browser_scroll::refresh::tests::|live_source_uia::process::tests::source_uia_owned_edit/)'
 
 [[profile.headless.overrides]]
-filter = 'binary(integration) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|stale_pool_size_delivers_full_static_frame/)'
+filter = 'binary(integration) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|stale_pool_size_delivers_full_static_frame/) or test(/^native_protocol::tests::layer_transfer::/) or test(/^device_session_client::tests::live_control::source_runtime::reconnect::/)'
 test-group = 'win32-serial'

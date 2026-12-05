@@ -48,10 +48,12 @@ fn source_close_denied_after_explicit_stop_is_not_unconfirmed_or_retried() {
     let (listener, client, tls, pem) = fixture_with_host("127.0.0.1");
     std::fs::write(files.root().join("fixture-ca.pem"), pem).unwrap();
     let (joined, done) = mpsc::channel();
+    let (observed, first_frame) = mpsc::channel();
     let peer = std::thread::spawn(move || {
         created(&listener, &tls);
         let mut media = socket(&listener, &tls, &mut std::collections::HashSet::new());
         frame(&mut media, 1);
+        observed.send(()).unwrap();
         let mut close = StreamOwned::new(
             ServerConnection::new(tls.clone()).unwrap(),
             accept(&listener),
@@ -65,7 +67,12 @@ fn source_close_denied_after_explicit_stop_is_not_unconfirmed_or_retried() {
     });
     let mut grant = Grant::new(session(&client.origin, u64::MAX));
     let (frames, budget, mut runtime) = start(&client.origin, files.root(), &mut grant);
-    spin(|| runtime.ready());
+    // A client-side send does not prove that the real peer observed its frame before Stop.
+    let mut peer_observed = false;
+    spin(|| {
+        peer_observed |= first_frame.try_recv().is_ok();
+        peer_observed && runtime.ready()
+    });
     runtime.request_stop();
     spin(|| runtime.test_finished());
     let outcome = runtime.try_join().unwrap();
