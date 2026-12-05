@@ -196,11 +196,15 @@ unsafe fn finish(hwnd: HWND, state: &State, color: Option<Color>) {
                 && session.style == canvas.editor.style()
             {
                 if let Some(fill) = session.fill {
-                    canvas.editor.set_style(if fill {
+                    let next = if fill {
                         session.style.with_fill(Some(color))
                     } else {
                         session.style.with_color(color)
-                    });
+                    };
+                    if canvas.tool == Tool::Text && canvas.tool_profiles.callout {
+                        canvas.tool_profiles.callout_style.record_from_style(next);
+                    }
+                    canvas.editor.set_style(next);
                 } else {
                     let mut palette = state.edit_palette.borrow_mut();
                     palette.active = neuro_mini_ui::Rgba::rgb(color.0, color.1, color.2);
@@ -208,6 +212,8 @@ unsafe fn finish(hwnd: HWND, state: &State, color: Option<Color>) {
                 }
                 state.capture_history.borrow_mut().color(color);
             }
+            drop(canvas);
+            super::text_input::inline::sync_active(hwnd, state);
         }
     }
     drop(session);

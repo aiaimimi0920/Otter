@@ -9,11 +9,15 @@ macro_rules! svg {
         )))
     };
 }
-pub(super) fn icon(command: usize) -> Icon {
+pub(in crate::desktop) fn icon(command: usize) -> Icon {
     match command {
         crate::desktop::pixel_ruler_hud::TOGGLE => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 14L16 2L22 9L8 21ZM7 10L10 13M11 7L13 9M15 4L18 7"/></svg>"#,
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 14.8 14.8 2.8 21.2 9.2 9.2 21.2ZM5.8 11.8 8.2 14.2M8.8 8.8 10.4 10.4M11.8 5.8 14.2 8.2"/></svg>"#,
         ),
+        crate::desktop::tool_commands::SOLID_REDACT => Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 5.5h16M4 18.5h16"/><rect x="3.5" y="8.5" width="17" height="7" rx="1.6" fill="currentColor" stroke="none"/></svg>"#,
+        ),
+        crate::desktop::tool_commands::CALLOUT => svg!("PropertyCallout"),
         0x56 => svg!("MoveMode"),
         0x53 | 0x6101 => svg!("SelectMode"),
         0x52 => svg!("RectTool"),

@@ -124,13 +124,15 @@ def stage_lock(stage):
 
 
 def run_job(arguments, cwd, environment, stdout, stderr, *, timeout, max_log=16 * 1024 * 1024,
-            stdin=None, on_poll=None):
+            stdin=None, on_poll=None, desktop=None, on_assigned=None):
     if not arguments or not os.path.isabs(arguments[0]) or timeout <= 0:
         raise ValueError("Explicit executable and positive build timeout required")
     if any(not isinstance(value, str) or "\0" in value for value in arguments):
         raise ValueError("Invalid build arguments")
     if any(not key or "=" in key or "\0" in key + value for key, value in environment.items()):
         raise ValueError("Invalid build environment")
+    if desktop is not None and (not desktop or "\0" in desktop):
+        raise ValueError("Invalid desktop name")
     handles, attributes, initialized = [], None, False
     job, process = None, ProcessInfo()
     start = time.monotonic()
@@ -156,6 +158,7 @@ def run_job(arguments, cwd, environment, stdout, stderr, *, timeout, max_log=16 
         require(update(attributes, 0, 0x20002, inherited, C.sizeof(inherited), None, None))
         startup = StartupEx()
         startup.startup.cb, startup.startup.flags = C.sizeof(startup), 0x100
+        startup.startup.desktop = desktop
         startup.startup.stdin, startup.startup.stdout, startup.startup.stderr = (handle.value for handle in handles)
         startup.attributes = C.cast(attributes, C.c_void_p)
         block = C.create_unicode_buffer("\0".join(key + "=" + value for key, value in sorted(environment.items())) + "\0\0")
@@ -164,6 +167,8 @@ def run_job(arguments, cwd, environment, stdout, stderr, *, timeout, max_log=16 
                                block, str(cwd), C.byref(startup), C.byref(process)))
         # The process remains suspended; assignment failure cannot leave an escaped descendant that has already executed.
         require(assign(job, process.process))
+        if on_assigned is not None:
+            on_assigned(job)  # Borrowed handle; duplicate it to inspect final accounting after cleanup.
         if resume(process.thread) == 0xFFFFFFFF:
             raise C.WinError(C.get_last_error())
         while True:

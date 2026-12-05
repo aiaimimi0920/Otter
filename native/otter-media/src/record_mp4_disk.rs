@@ -29,7 +29,9 @@ struct Disk {
     limit: u64,
 }
 pub(super) fn stream(file: &File, limit: u64) -> Result<IMFByteStream> {
-    if !(1..=256 << 20).contains(&limit) || file.metadata().map_err(io)?.len() != 0 {
+    if !(1..=crate::record_webp::MAX_RECORD_BYTES).contains(&limit)
+        || file.metadata().map_err(io)?.len() != 0
+    {
         return Err(E_INVALIDARG.into());
     }
     let s: IStream = Disk {

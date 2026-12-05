@@ -50,6 +50,8 @@ pub(super) fn state(state: &crate::desktop::State) -> bool {
     }
     let canvas = state.canvas.borrow();
     canvas.editor.draft().is_none()
+        // An angle keeps its uncommitted first arm after releasing mouse capture.
+        && !canvas.ruler.list.has_draft()
         && canvas.drag.is_none()
         && canvas.draft_pointer.is_none()
         && canvas.crop_drag.is_none()
@@ -101,5 +103,83 @@ mod tests {
         assert_eq!(source.execution_results.borrow().active(), Some(&request));
         assert!(source.execution_results.borrow_mut().cancel(&request));
         assert!(state(&source));
+    }
+
+    #[test]
+    fn local_angle_preserves_draft_and_invalidates_restoration_and_projection_but_not_output() {
+        use super::super::document::Document;
+        use crate::desktop::{
+            self as d, application::projection::receive::present::Visual,
+            document_window::DocumentWindow,
+        };
+        use otter_core::pixel_rulers::{Kind, Visibility};
+        use windows::Win32::{
+            Foundation::{E_ABORT, LPARAM, WPARAM},
+            UI::{Input::KeyboardAndMouse::GetCapture, WindowsAndMessaging::*},
+        };
+        d::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+            let _com = d::Apartment::new().unwrap();
+            let pin = d::State::new(
+                Some(crate::image_decode::Image {
+                    width: 96,
+                    height: 96,
+                    pixels: [17, 33, 49, 255].repeat(96 * 96).into(),
+                }),
+                true,
+            )
+            .unwrap();
+            pin.canvas.borrow_mut().software_renderer = true;
+            let doc = DocumentWindow::create(d::workspace_window_fixture::register(), pin, false)
+                .unwrap();
+            let hwnd = doc.window.0;
+            doc.show_content(SW_SHOWNOACTIVATE);
+            d::context_menu::execute(hwnd, &doc.state, d::pixel_ruler_hud::TOGGLE).unwrap();
+            {
+                let mut c = doc.state.canvas.borrow_mut();
+                c.ruler.list.kind = Kind::Angle;
+                c.ruler.list.set_visibility(Visibility::Always);
+            }
+            let original = Document::capture(&doc).unwrap();
+            let visual = Visual::capture(&doc).unwrap();
+            let output = d::display_snapshot::Stamp::capture(&doc.state.canvas.borrow(), None);
+            let send = |msg, x: i32, y: i32| {
+                SendMessageW(
+                    hwnd,
+                    msg,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(x as isize | (y as isize) << 16)),
+                )
+            };
+            let draft = || doc.state.canvas.borrow().ruler.list.draft_mark().cloned();
+            let assert_busy = || {
+                let pending = draft().unwrap();
+                assert!(!state(&doc.state));
+                assert_eq!(Document::capture(&doc).err().unwrap().code(), E_ABORT);
+                assert_eq!(original.mismatch(&doc), Some("busy"));
+                assert_eq!(draft(), Some(pending), "guards must not consume the draft");
+                assert!(output.matches(&doc.state.canvas.borrow(), None));
+            };
+            assert!(original.matches(&doc));
+            send(WM_LBUTTONDOWN, 16, 20);
+            assert_eq!(GetCapture(), hwnd);
+            assert_busy();
+            send(WM_LBUTTONUP, 72, 20);
+            assert_ne!(GetCapture(), hwnd);
+            assert_busy();
+            send(WM_MOUSEMOVE, 72, 68);
+            let expected = draft().unwrap();
+            send(WM_LBUTTONDOWN, 72, 68);
+            send(WM_LBUTTONUP, 72, 68);
+            assert!(draft().is_none());
+            assert!(state(&doc.state));
+            assert_eq!(original.mismatch(&doc), Some("display"));
+            assert!(Document::capture(&doc).unwrap().matches(&doc));
+            let confirmed = doc.state.canvas.borrow().confirmed_paints;
+            assert_eq!(visual.present(&doc).unwrap_err().code(), E_ABORT);
+            let c = doc.state.canvas.borrow();
+            assert_eq!(c.confirmed_paints, confirmed);
+            assert_eq!(c.ruler.list.marks.as_slice(), &[expected]);
+            assert!(output.matches(&c, None));
+        });
     }
 }

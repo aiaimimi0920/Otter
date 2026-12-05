@@ -9,10 +9,9 @@ fn presentation(status: Option<Status>) -> (MENU_ITEM_FLAGS, &'static str) {
             crate::ui_text::text("tray-autostart"),
         ),
         Some(Status::Disabled) => (MF_STRING, crate::ui_text::text("tray-autostart")),
-        Some(Status::OtherInstallation) => (
-            MF_STRING | MF_GRAYED,
-            crate::ui_text::text("tray-autostart-other"),
-        ),
+        Some(Status::OtherInstallation) => {
+            (MF_STRING, crate::ui_text::text("tray-autostart-other"))
+        }
         None => (
             MF_STRING | MF_GRAYED,
             crate::ui_text::text("tray-autostart-unavailable"),
@@ -36,7 +35,9 @@ fn update(
     query: impl FnOnce() -> std::io::Result<Status>,
     set: impl FnOnce(bool) -> std::io::Result<Status>,
 ) -> std::io::Result<()> {
-    let Some(expected @ (Status::Enabled | Status::Disabled)) = snapshot else {
+    let Some(expected @ (Status::Enabled | Status::Disabled | Status::OtherInstallation)) =
+        snapshot
+    else {
         return Err(std::io::Error::other("Startup state is unavailable"));
     };
     if query()? != expected {
@@ -44,7 +45,7 @@ fn update(
             "Startup state changed while menu was open",
         ));
     }
-    set(expected == Status::Disabled)?;
+    set(expected != Status::Enabled)?;
     Ok(())
 }
 pub(super) unsafe fn execute(hwnd: HWND, state: &State, snapshot: Option<Status>) {
@@ -68,20 +69,26 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, snapshot: Option<Status>
 mod tests {
     use super::*;
     #[test]
-    fn checked_state_is_actual_and_unknown_or_foreign_entries_are_disabled() {
+    fn checked_state_is_actual_unknown_is_disabled_and_foreign_entry_can_be_overwritten() {
         assert_eq!(
             presentation(Some(Status::Enabled)).0 & MF_CHECKED,
             MF_CHECKED
         );
-        for status in [None, Some(Status::OtherInstallation)] {
-            assert_eq!(presentation(status).0 & MF_GRAYED, MF_GRAYED);
-            assert!(update(
-                status,
-                || panic!("unknown read"),
-                |_| panic!("unknown write")
-            )
-            .is_err());
-        }
+        assert_eq!(presentation(None).0 & MF_GRAYED, MF_GRAYED);
+        assert!(update(None, || panic!("unknown read"), |_| panic!("unknown write")).is_err());
+        assert_eq!(
+            presentation(Some(Status::OtherInstallation)).0 & (MF_GRAYED | MF_CHECKED),
+            MENU_ITEM_FLAGS(0)
+        );
+        update(
+            Some(Status::OtherInstallation),
+            || Ok(Status::OtherInstallation),
+            |enabled| {
+                assert!(enabled);
+                Ok(Status::Enabled)
+            },
+        )
+        .unwrap();
         assert!(update(
             Some(Status::Disabled),
             || Ok(Status::Enabled),

@@ -98,9 +98,19 @@ mod document_window;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 mod document_window_smoke;
 mod drag_input;
+mod modal_shell;
+mod modal_slider;
+mod overlay_board;
+mod overlay_board_callout;
+mod overlay_board_dock;
+mod overlay_board_paint;
+mod overlay_board_strip;
+mod overlay_board_text;
+mod overlay_board_window;
 mod pixel_ruler_hud;
 mod record_entry;
 mod ruler_surface;
+mod watermark_detector;
 mod whiteboard_overlay;
 use capture_input::thumbnail_display;
 mod ai_clipboard_handoff;
@@ -329,6 +339,9 @@ use windows::{
 mod capture_history_ui;
 #[path = "frozen_library_ui.rs"]
 mod frozen_library_ui;
+#[cfg(test)]
+mod modal_bitmap_fixture;
+mod preferences_dialog;
 #[path = "reference_ui.rs"]
 mod reference_ui;
 #[path = "workspace_profile.rs"]
@@ -403,7 +416,8 @@ pub(super) struct State {
     naming_update_requested: Cell<bool>,
     naming_autosave: std::rc::Rc<Cell<bool>>,
     ruler_options: std::rc::Rc<Cell<crate::app_settings_document::RulerOptions>>,
-    ruler_update_requested: Cell<bool>,
+    opacity_floor_locked: std::rc::Rc<Cell<bool>>,
+    ruler_update_requested: std::rc::Rc<Cell<bool>>,
     display_language_request: std::rc::Rc<Cell<Option<crate::display_language::DisplayLanguage>>>,
     open_session_assets_requested: Cell<bool>,
     exit_requested: std::rc::Rc<Cell<bool>>,

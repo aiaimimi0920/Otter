@@ -3,7 +3,8 @@ use super::*;
 use windows::Win32::UI::Shell::*;
 pub(super) const FINISH: u32 = WM_APP + 0x583;
 pub(super) const CHANGE: u32 = WM_APP + 0x584;
-pub(super) const CANCEL: u32 = WM_APP + 0x585;
+pub(super) const BLUR: u32 = WM_APP + 0x585;
+pub(super) const CANCEL: u32 = WM_APP + 0x586;
 const ID: usize = 0x4f544954;
 pub(super) unsafe fn install(edit: HWND) -> Result<()> {
     if SetWindowSubclass(edit, Some(key), ID, 0).as_bool() {
@@ -70,7 +71,7 @@ unsafe extern "system" fn key(
     if msg == WM_KILLFOCUS {
         if let Ok(parent) = GetParent(hwnd) {
             // Do not close/activate windows within WM_KILLFOCUS; later verify instance identity before commit/reclamation.
-            send(parent, FINISH, true);
+            send(parent, BLUR, true);
         }
     }
     result

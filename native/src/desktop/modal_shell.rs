@@ -1,0 +1,409 @@
+//! Unified borderless dark-glass modal shell (#12161D + #D9FF38) for secondary dialogs.
+//! Applies right-angle borderless chrome, atomic offscreen surface/tab presentation, and owner-draw button locks.
+use crate::desktop::dialog_controls;
+use windows::{
+    core::{Result, BOOL},
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Dwm::{
+                DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
+                DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+            },
+            Gdi::*,
+        },
+        UI::{
+            Controls::{DRAWITEMSTRUCT, ODT_COMBOBOX},
+            HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::IsWindowEnabled,
+            WindowsAndMessaging::*,
+        },
+    },
+};
+
+#[path = "modal_aa.rs"]
+pub(in crate::desktop) mod aa;
+#[path = "modal_shell_controls.rs"]
+pub(in crate::desktop) mod controls;
+#[path = "modal_field.rs"]
+pub(in crate::desktop) mod field;
+#[path = "modal_present.rs"]
+mod present;
+pub(in crate::desktop) use present::{present_atomic, set_child_visible_quiet};
+#[path = "modal_segments.rs"]
+pub(in crate::desktop) mod segments;
+
+pub(in crate::desktop) const TITLE_ID: u16 = 350;
+pub(in crate::desktop) const CLOSE_ID: u16 = 359;
+
+pub(in crate::desktop) fn bg_modal() -> u32 {
+    0x12161D
+}
+pub(in crate::desktop) fn bg_field() -> u32 {
+    0x1D232D
+}
+pub(in crate::desktop) fn text_main() -> u32 {
+    neuro_mini_ui::Palette::default().text
+}
+pub(in crate::desktop) fn text_muted() -> u32 {
+    0x8E98A8
+}
+pub(in crate::desktop) fn accent() -> u32 {
+    neuro_mini_ui::Palette::default().signal
+}
+
+pub(in crate::desktop) const BG_HEADER: u32 = 0x12161D;
+pub(in crate::desktop) const BG_FOOTER: u32 = 0x0E1218;
+pub(in crate::desktop) const BG_CARD: u32 = 0x191E27;
+pub(in crate::desktop) const BORDER_OUTER: u32 = 0x282D37;
+pub(in crate::desktop) const BORDER_CARD: u32 = 0x262C36;
+pub(in crate::desktop) const BORDER_FIELD: u32 = 0x2D3440;
+const WM_MODAL_FIELD_BACKDROP: u32 = WM_APP + 0x724;
+
+pub(in crate::desktop) fn bgr(rgb: u32) -> COLORREF {
+    dialog_controls::color(rgb)
+}
+
+pub(in crate::desktop) fn px(hwnd: HWND, dip: i32) -> i32 {
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as i32;
+    (dip * dpi + 48) / 96
+}
+
+/// Enable crisp right-angle DWM frame, dark window attributes, dark edit/combo subclasses, and locked owner-draw buttons.
+pub(in crate::desktop) unsafe fn install(
+    hwnd: HWND,
+    edits: &[i32],
+    combos: &[i32],
+    buttons: &[i32],
+) -> Result<()> {
+    let dark: BOOL = true.into();
+    let corner = DWMWCP_DONOTROUND.0 as u32;
+    let border = bgr(BORDER_OUTER).0;
+    let caption = bgr(BG_HEADER).0;
+    let _ = SetWindowRgn(hwnd, None, false);
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        (&dark as *const BOOL).cast(),
+        std::mem::size_of::<BOOL>() as u32,
+    );
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        (&corner as *const u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    );
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_BORDER_COLOR,
+        (&border as *const u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    );
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_CAPTION_COLOR,
+        (&caption as *const u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    );
+    dialog_controls::skin::install(hwnd, combos)?;
+    for &id in edits {
+        if let Ok(ctl) = GetDlgItem(Some(hwnd), id) {
+            field::install(ctl)?;
+        }
+    }
+    for &id in buttons.iter().chain([CLOSE_ID as i32].iter()) {
+        if let Ok(ctl) = GetDlgItem(Some(hwnd), id) {
+            let _ = dialog_controls::button(ctl);
+            present::lock_ownerdraw_button(ctl);
+        }
+    }
+    Ok(())
+}
+
+/// Paint modal surface, optional DLU-defined card groups, and footer band into an offscreen batch.
+pub(in crate::desktop) unsafe fn paint_surface(
+    hwnd: HWND,
+    dc: HDC,
+    cards_dlu: &[[i32; 4]],
+    footer_dlu_y: Option<i32>,
+) {
+    paint_surface_with_dividers(hwnd, dc, cards_dlu, &[], footer_dlu_y);
+}
+
+/// Paint modal surface, card groups, section dividers, segment tracks, and right-angle outer border in one buffered pass.
+pub(in crate::desktop) unsafe fn paint_surface_with_dividers(
+    hwnd: HWND,
+    dc: HDC,
+    cards_dlu: &[[i32; 4]],
+    dividers_dlu: &[[i32; 3]],
+    footer_dlu_y: Option<i32>,
+) {
+    let mut rc = RECT::default();
+    if GetClientRect(hwnd, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
+        return;
+    }
+    let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
+        aa::fill(mem, rc, bg_modal());
+        if GetDlgItem(Some(hwnd), TITLE_ID as i32).is_ok() {
+            let mut hdr = RECT {
+                left: 0,
+                top: 0,
+                right: 4,
+                bottom: 24,
+            };
+            let hdr_bottom = if MapDialogRect(hwnd, &mut hdr).is_ok() && hdr.bottom > 0 {
+                hdr.bottom
+            } else {
+                px(hwnd, 44)
+            };
+            aa::fill(
+                mem,
+                RECT {
+                    bottom: hdr_bottom,
+                    ..rc
+                },
+                BG_HEADER,
+            );
+            aa::fill(
+                mem,
+                RECT {
+                    top: hdr_bottom - 1,
+                    bottom: hdr_bottom,
+                    ..rc
+                },
+                BORDER_CARD,
+            );
+        }
+
+        if let Some(fy) = footer_dlu_y {
+            let mut m = RECT {
+                left: 0,
+                top: fy,
+                right: 10,
+                bottom: fy + 1,
+            };
+            let _ = MapDialogRect(hwnd, &mut m);
+            let footer = RECT {
+                left: rc.left,
+                top: m.top,
+                right: rc.right,
+                bottom: rc.bottom,
+            };
+            aa::fill(mem, footer, BG_FOOTER);
+            let line = RECT {
+                bottom: m.top + 1,
+                ..footer
+            };
+            aa::fill(mem, line, BORDER_CARD);
+        }
+
+        for &[x, y, w, h] in cards_dlu {
+            if w <= 0 || h <= 0 {
+                continue;
+            }
+            let mut c = RECT {
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            };
+            if MapDialogRect(hwnd, &mut c).is_ok() {
+                aa::rounded(mem, c, px(hwnd, 6), BG_CARD, BORDER_CARD);
+            }
+        }
+        paint_dividers(hwnd, mem, dividers_dlu);
+        segments::paint(hwnd, mem);
+
+        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+        let old = SetDCBrushColor(mem, bgr(BORDER_OUTER));
+        FrameRect(mem, &rc, brush);
+        SetDCBrushColor(mem, old);
+        Ok(())
+    });
+}
+
+/// Draw crisp 1px horizontal section dividers `[x, y, w]` (in DLUs) inside modal cards.
+pub(in crate::desktop) unsafe fn paint_dividers(hwnd: HWND, dc: HDC, lines_dlu: &[[i32; 3]]) {
+    for &[x, y, w] in lines_dlu {
+        let mut r = RECT {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + 1,
+        };
+        if w > 0 && MapDialogRect(hwnd, &mut r).is_ok() {
+            aa::fill(
+                dc,
+                RECT {
+                    bottom: r.top + 1,
+                    ..r
+                },
+                BORDER_CARD,
+            );
+        }
+    }
+}
+
+/// Shared message handler for header drag, close button, dark control colors, and surface erase.
+pub(in crate::desktop) unsafe fn handle_chrome(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    cards_dlu: &[[i32; 4]],
+    footer_dlu_y: Option<i32>,
+) -> Option<isize> {
+    if msg == WM_ERASEBKGND && wp.0 != 0 {
+        paint_surface(hwnd, HDC(wp.0 as *mut _), cards_dlu, footer_dlu_y);
+        return Some(1);
+    }
+    if msg == WM_MODAL_FIELD_BACKDROP {
+        let child = HWND(wp.0 as _);
+        return Some(
+            (if child_inside_card(hwnd, child, cards_dlu) {
+                BG_CARD
+            } else {
+                bg_modal()
+            }) as isize
+                + 1,
+        );
+    }
+    if msg == WM_NCHITTEST {
+        let pt = POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        };
+        if let Ok(close) = GetDlgItem(Some(hwnd), CLOSE_ID as i32) {
+            let mut cr = RECT::default();
+            if GetWindowRect(close, &mut cr).is_ok() && PtInRect(&cr, pt).as_bool() {
+                return None;
+            }
+        }
+        if let Ok(title) = GetDlgItem(Some(hwnd), TITLE_ID as i32) {
+            let mut tr = RECT::default();
+            if GetWindowRect(title, &mut tr).is_ok() && PtInRect(&tr, pt).as_bool() {
+                SetWindowLongPtrW(
+                    hwnd,
+                    WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32),
+                    HTCAPTION as isize,
+                );
+                return Some(1);
+            }
+        }
+    }
+    if msg == WM_COMMAND && (wp.0 & 0xffff) == CLOSE_ID as usize {
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        return Some(1);
+    }
+    if msg == WM_DRAWITEM && lp.0 != 0 {
+        let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+        if wp.0 == TITLE_ID as usize {
+            controls::draw_header(hwnd, item);
+            return Some(1);
+        }
+        if wp.0 == CLOSE_ID as usize {
+            controls::draw_close(item);
+            return Some(1);
+        }
+        if item.CtlType == ODT_COMBOBOX {
+            return dialog_controls::skin::message(hwnd, msg, wp, lp);
+        }
+    }
+    if matches!(
+        msg,
+        WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN
+    ) {
+        let dc = HDC(wp.0 as *mut _);
+        let child = HWND(lp.0 as *mut _);
+        let mut class = [0u16; 16];
+        let len = if !child.is_invalid() {
+            GetClassNameW(child, &mut class) as usize
+        } else {
+            0
+        };
+        let cls = String::from_utf16_lossy(&class[..len]);
+        let is_edit = msg == WM_CTLCOLOREDIT || cls.eq_ignore_ascii_case("Edit");
+        let in_card = !is_edit && !child.is_invalid() && child_inside_card(hwnd, child, cards_dlu);
+        let bg = bgr(if field::installed(child) {
+            field::background(child)
+        } else if is_edit {
+            bg_field()
+        } else if in_card {
+            BG_CARD
+        } else if footer_dlu_y.is_some_and(|fy| child_in_footer(hwnd, child, fy)) {
+            BG_FOOTER
+        } else {
+            bg_modal()
+        });
+        let muted = !child.is_invalid() && !IsWindowEnabled(child).as_bool();
+        let _ = SetTextColor(
+            dc,
+            bgr(if muted {
+                text_muted()
+            } else if field::terminal(child) {
+                accent()
+            } else {
+                text_main()
+            }),
+        );
+        let _ = SetBkColor(dc, bg);
+        let _ = SetBkMode(dc, if is_edit { OPAQUE } else { TRANSPARENT });
+        SetDCBrushColor(dc, bg);
+        return Some(GetStockObject(DC_BRUSH).0 as isize);
+    }
+    None
+}
+
+unsafe fn child_rect(parent: HWND, child: HWND) -> Option<RECT> {
+    let mut r = RECT::default();
+    GetWindowRect(child, &mut r).ok()?;
+    let _ = MapWindowPoints(
+        None,
+        Some(parent),
+        std::slice::from_raw_parts_mut((&mut r as *mut RECT).cast::<POINT>(), 2),
+    );
+    Some(r)
+}
+
+unsafe fn child_inside_card(hwnd: HWND, child: HWND, cards_dlu: &[[i32; 4]]) -> bool {
+    let mut wrc = RECT::default();
+    if GetWindowRect(child, &mut wrc).is_err() {
+        return false;
+    }
+    let mut pt = POINT {
+        x: (wrc.left + wrc.right) / 2,
+        y: (wrc.top + wrc.bottom) / 2,
+    };
+    let _ = ScreenToClient(hwnd, &mut pt);
+    cards_dlu.iter().any(|&[x, y, w, h]| {
+        let mut c = RECT {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        };
+        MapDialogRect(hwnd, &mut c).is_ok() && PtInRect(&c, pt).as_bool()
+    })
+}
+
+unsafe fn child_in_footer(hwnd: HWND, child: HWND, footer_dlu_y: i32) -> bool {
+    if child.is_invalid() {
+        return false;
+    }
+    let mut wrc = RECT::default();
+    if GetWindowRect(child, &mut wrc).is_err() {
+        return false;
+    }
+    let mut pt = POINT {
+        x: wrc.left,
+        y: (wrc.top + wrc.bottom) / 2,
+    };
+    let _ = ScreenToClient(hwnd, &mut pt);
+    let mut m = RECT {
+        left: 0,
+        top: footer_dlu_y,
+        right: 4,
+        bottom: footer_dlu_y + 1,
+    };
+    MapDialogRect(hwnd, &mut m).is_ok() && pt.y >= m.top
+}

@@ -153,16 +153,31 @@ pub(super) unsafe fn copy_region(
     image: &Image,
     rect: RECT,
     origin: POINT,
+    release_archive: Option<&super::export_image_autosave::Shared>,
 ) -> Result<()> {
     copy_image(owner, image, rect)?;
+    archive_confirmed_region(
+        release_archive,
+        || publication_receipt(owner),
+        || super::export_image_autosave::frozen(image, rect, origin),
+    );
+    Ok(())
+}
+fn archive_confirmed_region(
+    release_archive: Option<&super::export_image_autosave::Shared>,
+    receipt: impl FnOnce() -> Result<Option<u32>>,
+    submit: impl FnOnce(),
+) {
+    // Frozen selectors still own their scope; post-selector deliveries must
+    // rebind to the initiating window, only after clipboard publication.
+    let _scope = release_archive.map(super::export_image_autosave::Selector::enter);
     if super::export_image_autosave::frozen_enabled() {
-        match publication_receipt(owner) {
-            Ok(Some(_)) => super::export_image_autosave::frozen(image, rect, origin),
+        match receipt() {
+            Ok(Some(_)) => submit(),
             Ok(None) => {}
             Err(e) => eprintln!("native-archive-receipt: {e}"),
         }
     }
-    Ok(())
 }
 /// Callers must finish writing files and keep them valid; this layer transfers only clipboard memory and does not own disk-file lifetime.
 /// Publication after EmptyClipboard may be partial; even on failure, prepared files cannot therefore be deleted immediately.

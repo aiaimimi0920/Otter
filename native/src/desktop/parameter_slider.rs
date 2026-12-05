@@ -1,9 +1,16 @@
 //! System trackbar and bounded position mapping; the dialog destroys child windows, with no threads or timers.
+use crate::desktop::modal_shell;
 use windows::{
     core::{w, Result},
     Win32::{
         Foundation::*,
-        UI::{Controls::*, WindowsAndMessaging::*},
+        Graphics::Gdi::*,
+        UI::{
+            Controls::*,
+            Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled},
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
+        },
     },
 };
 const TICKS: i32 = 10000;
@@ -98,6 +105,7 @@ impl Control {
             Some(WPARAM(1)),
             Some(LPARAM(TICKS as isize)),
         );
+        let _ = SetWindowSubclass(hwnd, Some(skin_proc), 1, 0);
         let mut control = Self { hwnd, range };
         control.sync(range);
         Ok(control)
@@ -110,6 +118,7 @@ impl Control {
             Some(WPARAM(1)),
             Some(LPARAM(range.position() as isize)),
         );
+        let _ = InvalidateRect(Some(self.hwnd), None, false);
     }
     pub unsafe fn changed(&self, child: LPARAM) -> Option<String> {
         if child.0 != self.hwnd.0 as isize {
@@ -117,6 +126,99 @@ impl Control {
         }
         let position = SendMessageW(self.hwnd, TBM_GETPOS, None, None).0 as i32;
         Some(self.range.value(position)?.to_string())
+    }
+}
+
+unsafe fn paint_trackbar(hwnd: HWND, dc: HDC) {
+    let mut rc = RECT::default();
+    if dc.is_invalid() || GetClientRect(hwnd, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
+        return;
+    }
+    let pos = (SendMessageW(hwnd, TBM_GETPOS, None, None).0 as i32).clamp(0, TICKS);
+    let enabled = IsWindowEnabled(hwnd).as_bool();
+    let focused = GetFocus() == hwnd && enabled;
+    let pad = modal_shell::px(hwnd, 7).min(rc.right / 3);
+    let th = modal_shell::px(hwnd, 4).max(3);
+    let kr = modal_shell::px(hwnd, 6).max(4);
+    let cy = rc.bottom / 2;
+    let [x0, x1] = [pad, (rc.right - pad).max(pad + 1)];
+    let kx = x0 + (((x1 - x0) as i64 * pos as i64 + (TICKS / 2) as i64) / TICKS as i64) as i32;
+    let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
+        modal_shell::aa::fill(mem, rc, modal_shell::BG_CARD);
+        let track = RECT {
+            left: x0,
+            top: cy - th / 2,
+            right: x1,
+            bottom: cy + (th + 1) / 2,
+        };
+        modal_shell::aa::rounded(mem, track, th / 2, 0x262E3B, 0x262E3B);
+        if kx > x0 {
+            let active = if enabled {
+                modal_shell::accent()
+            } else {
+                0x4A5568
+            };
+            let fill = RECT { right: kx, ..track };
+            modal_shell::aa::rounded(mem, fill, th / 2, active, active);
+        }
+        let knob = RECT {
+            left: kx - kr,
+            top: cy - kr,
+            right: kx + kr,
+            bottom: cy + kr,
+        };
+        let body = if enabled {
+            modal_shell::text_main()
+        } else {
+            modal_shell::BG_CARD
+        };
+        let ring = if focused { modal_shell::accent() } else { body };
+        modal_shell::aa::rounded(mem, knob, kr, body, ring);
+        Ok(())
+    });
+}
+
+unsafe extern "system" fn skin_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            paint_trackbar(hwnd, dc);
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            paint_trackbar(hwnd, HDC(wp.0 as _));
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(hwnd, Some(skin_proc), id);
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
+        _ => {
+            let out = DefSubclassProc(hwnd, msg, wp, lp);
+            if matches!(
+                msg,
+                WM_MOUSEMOVE
+                    | WM_LBUTTONDOWN
+                    | WM_LBUTTONUP
+                    | WM_KEYDOWN
+                    | WM_SETFOCUS
+                    | WM_KILLFOCUS
+            ) && IsWindow(Some(hwnd)).as_bool()
+            {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            out
+        }
     }
 }
 #[cfg(test)]

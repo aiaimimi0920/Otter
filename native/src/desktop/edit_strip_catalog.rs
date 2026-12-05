@@ -1,12 +1,12 @@
 //! Baseline primary-toolbar groups/icons; Otter retains business commands, while theme libraries consume only generic icons/buttons.
 use neuro_mini_ui::{Button, Item};
-pub(super) const SETTINGS: u16 = 0x6100;
-pub(super) const MODE: u16 = 0x6101;
-pub(super) const SHAPE: u16 = 0x6102;
-pub(super) const LINE: u16 = 0x6103;
-pub(super) const BRUSH: u16 = 0x6104;
-pub(super) const LABEL: u16 = 0x6105;
-pub(super) const EFFECT: u16 = 0x6106;
+pub(in crate::desktop) const SETTINGS: u16 = 0x6100;
+pub(in crate::desktop) const MODE: u16 = 0x6101;
+pub(in crate::desktop) const SHAPE: u16 = 0x6102;
+pub(in crate::desktop) const LINE: u16 = 0x6103;
+pub(in crate::desktop) const BRUSH: u16 = 0x6104;
+pub(in crate::desktop) const LABEL: u16 = 0x6105;
+pub(in crate::desktop) const EFFECT: u16 = 0x6106;
 pub(super) const RASTER: u16 = 0x6107;
 pub(super) const OCR: u16 = 0x6108;
 pub(super) const TRANSLATE: u16 = 0x6109;
@@ -48,13 +48,19 @@ pub(super) fn items() -> Vec<Item> {
     items.extend((0x6300..0x6308).map(Item::Slot));
     items
 }
-pub(super) fn choices(id: u16) -> &'static [usize] {
+pub(in crate::desktop) fn choices(id: u16) -> &'static [usize] {
     match id {
         SHAPE => &[0x52, 0x45, 0x54, 0x50],
         LINE => &[0x4c, 0x4b],
         BRUSH => &[0x42, 0x4a],
-        LABEL => &[0x58, 0x4e],
-        EFFECT => &[0x4d, 0x47, 0x21f1, 0x21f4],
+        LABEL => &[0x58, crate::desktop::tool_commands::CALLOUT, 0x4e],
+        EFFECT => &[
+            0x4d,
+            crate::desktop::tool_commands::SOLID_REDACT,
+            0x47,
+            0x21f1,
+            0x21f4,
+        ],
         RASTER => &[0x1022, 0x1023],
         _ => &[],
     }

@@ -1,18 +1,26 @@
-//! Native link picker; three dropdowns reference opening catalogs only, enqueue on confirmation, and never modify workspaces inside modals.
+//! Borderless dark-glass link picker; three dropdowns reference opening catalogs only and never modify workspaces inside modals.
 use super::link_catalog::Catalog;
 #[cfg(test)]
 use super::State;
+use crate::desktop::modal_shell::{self, controls::Style};
 use std::rc::Rc;
 use windows::{
     core::{Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+    },
 };
+
 #[cfg(test)]
 pub(super) const COMMAND: usize = 0x1090;
 const SOURCE: i32 = 101;
 const OUTPUT: i32 = 102;
 const INPUT: i32 = 103;
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
+const CARDS: [[i32; 4]; 1] = [[10, 28, 280, 96]];
+const FOOTER_Y: i32 = 130;
+
 struct Dialog {
     outgoing: bool,
     catalog: Rc<Catalog>,
@@ -21,6 +29,7 @@ struct Dialog {
     result: Option<(usize, usize, usize)>,
     failed: bool,
 }
+
 #[cfg(test)]
 pub(super) unsafe fn append(menu: HMENU, state: &State) -> Result<Option<Rc<Catalog>>> {
     let catalog = state.link_catalog.borrow().clone();
@@ -43,6 +52,7 @@ pub(super) unsafe fn append(menu: HMENU, state: &State) -> Result<Option<Rc<Cata
     )?;
     Ok(catalog)
 }
+
 #[cfg(test)]
 pub(super) unsafe fn apply(
     catalog: Option<Rc<Catalog>>,
@@ -137,6 +147,7 @@ pub(super) unsafe fn show_outgoing(
     show(hwnd, &mut dialog)?;
     Ok(dialog.result)
 }
+
 unsafe fn show(hwnd: HWND, dialog: &mut Dialog) -> Result<()> {
     let template = template(dialog.outgoing);
     if DialogBoxIndirectParamW(
@@ -155,6 +166,7 @@ unsafe fn show(hwnd: HWND, dialog: &mut Dialog) -> Result<()> {
         Ok(())
     }
 }
+
 fn endpoints(dialog: &Dialog, choice: usize) -> (usize, usize) {
     if dialog.outgoing {
         (dialog.fixed, choice)
@@ -166,6 +178,7 @@ fn endpoints(dialog: &Dialog, choice: usize) -> (usize, usize) {
 #[cfg(test)]
 #[path = "link_create_tests.rs"]
 pub(super) mod tests;
+
 unsafe fn fill<'a>(hwnd: HWND, id: i32, items: impl Iterator<Item = &'a str>) -> bool {
     let Ok(combo) = GetDlgItem(Some(hwnd), id) else {
         return false;
@@ -180,18 +193,18 @@ unsafe fn fill<'a>(hwnd: HWND, id: i32, items: impl Iterator<Item = &'a str>) ->
             Some(LPARAM(item.as_ptr() as isize)),
         )
         .0;
-        // Selection indices address the immutable catalog, not just the rows
-        // that survived insertion. Never accept a partial or reordered list.
         if usize::try_from(inserted).ok() != Some(index) {
             return false;
         }
     }
     SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(0)), None).0 == 0
 }
+
 unsafe fn selected(hwnd: HWND, id: i32) -> Option<usize> {
     let result = SendMessageW(GetDlgItem(Some(hwnd), id).ok()?, CB_GETCURSEL, None, None).0;
     usize::try_from(result).ok()
 }
+
 unsafe fn refresh_choice_ports(hwnd: HWND, dialog: &Dialog) -> bool {
     if let Some(choice) = selected(hwnd, SOURCE).and_then(|index| dialog.choices.get(index)) {
         let (source, target) = endpoints(dialog, *choice);
@@ -205,6 +218,7 @@ unsafe fn refresh_choice_ports(hwnd: HWND, dialog: &Dialog) -> bool {
         false
     }
 }
+
 unsafe fn initialize(hwnd: HWND, dialog: &Dialog) -> bool {
     let fixed = &dialog.catalog.endpoints[dialog.fixed];
     let (id, ports) = if dialog.outgoing {
@@ -221,22 +235,46 @@ unsafe fn initialize(hwnd: HWND, dialog: &Dialog) -> bool {
         && fill(hwnd, id, ports.iter().map(String::as_str))
         && refresh_choice_ports(hwnd, dialog)
 }
+
 unsafe fn fail(hwnd: HWND, pointer: *mut Dialog) {
     (*pointer).failed = true;
     let _ = EndDialog(hwnd, 0);
 }
+
 unsafe extern "system" fn procedure(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> isize {
+    if let Some(r) =
+        modal_shell::handle_chrome(hwnd, message, wparam, lparam, &CARDS, Some(FOOTER_Y))
+    {
+        return r;
+    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lparam.0);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = modal_shell::install(hwnd, &[], &[SOURCE, OUTPUT, INPUT], &[IDOK.0, IDCANCEL.0]);
+        SendMessageW(hwnd, DM_SETDEFID, Some(WPARAM(IDOK.0 as usize)), None);
         let pointer = lparam.0 as *mut Dialog;
         if !initialize(hwnd, &*pointer) {
             fail(hwnd, pointer);
         }
+        return 1;
+    }
+    if message == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), 0);
+        return 0;
+    }
+    if message == WM_DRAWITEM && lparam.0 != 0 {
+        let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
+        let style = if item.CtlID == IDOK.0 as u32 {
+            Style::Primary
+        } else {
+            Style::Ghost
+        };
+        modal_shell::controls::draw(item, style, modal_shell::BG_FOOTER);
         return 1;
     }
     if message == WM_CLOSE || message == WM_COMMAND && wparam.0 & 0xffff == IDCANCEL.0 as usize {
@@ -279,87 +317,100 @@ unsafe extern "system" fn procedure(
     }
     0
 }
+
 fn template(outgoing: bool) -> Vec<u32> {
-    fn string(data: &mut Vec<u16>, text: &str) {
-        data.extend(text.encode_utf16());
-        data.push(0);
-    }
-    fn dword(data: &mut Vec<u16>, value: u32) {
-        data.extend([value as u16, (value >> 16) as u16]);
-    }
-    let mut data = Vec::new();
+    let mut data = Vec::<u16>::new();
+    let string = |d: &mut Vec<u16>, t: &str| d.extend(t.encode_utf16().chain([0]));
+    let dword = |d: &mut Vec<u16>, v: u32| d.extend([v as u16, (v >> 16) as u16]);
     dword(
         &mut data,
-        WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
+        WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dword(&mut data, 0);
-    data.extend([8, 0, 0, 290, 155, 0, 0]);
-    string(
-        &mut data,
-        crate::ui_text::text("workspace-menu-create-link"),
-    );
-    data.push(9);
-    string(&mut data, "Microsoft YaHei UI");
-    let combo = WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWNLIST as u32;
-    for (id, class, style, x, y, width, height, text) in [
+    let combo = WS_TABSTOP.0
+        | WS_VSCROLL.0
+        | CBS_DROPDOWNLIST as u32
+        | CBS_OWNERDRAWFIXED as u32
+        | CBS_HASSTRINGS as u32;
+    let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
+    let items = [
+        (
+            modal_shell::TITLE_ID,
+            0x82,
+            0x000D,
+            0,
+            0,
+            300,
+            24,
+            crate::ui_text::text("workspace-menu-create-link"),
+        ),
+        (modal_shell::CLOSE_ID, 0x80, btn, 274, 4, 20, 16, ""),
         (
             201,
             0x82,
             0,
-            10,
-            12,
-            65,
-            14,
+            18,
+            38,
+            66,
+            13,
             if outgoing {
                 crate::ui_text::text("workspace-menu-target-window")
             } else {
                 crate::ui_text::text("workspace-menu-source-window")
             },
         ),
-        (SOURCE as u16, 0x85, combo, 80, 10, 200, 120, ""),
+        (SOURCE as u16, 0x85, combo, 88, 35, 194, 120, ""),
         (
             202,
             0x82,
             0,
-            10,
-            46,
-            65,
-            14,
+            18,
+            68,
+            66,
+            13,
             crate::ui_text::text("workspace-menu-source-port"),
         ),
-        (OUTPUT as u16, 0x85, combo, 80, 44, 200, 120, ""),
+        (OUTPUT as u16, 0x85, combo, 88, 65, 194, 120, ""),
         (
             203,
             0x82,
             0,
-            10,
-            80,
-            65,
-            14,
+            18,
+            98,
+            66,
+            13,
             crate::ui_text::text("workspace-menu-target-port"),
         ),
-        (INPUT as u16, 0x85, combo, 80, 78, 200, 120, ""),
-        (
-            IDOK.0 as u16,
-            0x80,
-            WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
-            160,
-            126,
-            55,
-            18,
-            crate::ui_text::text("workspace-menu-connect"),
-        ),
+        (INPUT as u16, 0x85, combo, 88, 95, 194, 120, ""),
         (
             IDCANCEL.0 as u16,
             0x80,
-            WS_TABSTOP.0,
-            225,
-            126,
-            55,
+            btn,
+            152,
+            136,
+            66,
             18,
             crate::ui_text::text("workspace-menu-cancel"),
         ),
-    ] {
+        (
+            IDOK.0 as u16,
+            0x80,
+            btn,
+            224,
+            136,
+            66,
+            18,
+            crate::ui_text::text("workspace-menu-connect"),
+        ),
+    ];
+    data.extend([items.len() as u16, 0, 0, 300, 160, 0, 0]);
+    string(
+        &mut data,
+        crate::ui_text::text("workspace-menu-create-link"),
+    );
+    data.push(9);
+    string(&mut data, "Microsoft YaHei UI");
+    for (id, class, style, x, y, width, height, text) in items {
         if data.len() % 2 != 0 {
             data.push(0);
         }

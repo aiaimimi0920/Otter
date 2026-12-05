@@ -2,13 +2,16 @@
 //! the geometry child warms up or times out. Only a stable, current hit can replace it.
 use super::*;
 use crate::{
-    capture_hover_session::{Session, REFINEMENT_LIMIT},
+    capture_hover_session::{Session, StartError, REFINEMENT_LIMIT},
     capture_uia_probe::Request,
     rect_hierarchy::{hit, Hierarchy, Rect},
 };
 use std::time::{Duration, Instant};
 type Candidate = crate::desktop::capture_windows::Candidate;
 const TIMER: usize = 0x3c21;
+const REFINE_TICK_MS: u32 = 10;
+const SLOT_RETRY_MS: u32 = 125;
+type Start = fn() -> std::result::Result<Session, StartError>;
 fn array(r: RECT) -> Rect {
     [r.left, r.top, r.right, r.bottom]
 }
@@ -22,7 +25,8 @@ fn local(r: Rect, origin: POINT) -> Option<RECT> {
 }
 pub(super) struct Hover {
     candidates: Vec<Candidate>,
-    session: Option<Session>,
+    session: std::result::Result<Session, StartError>,
+    start: Start,
     point: Option<POINT>,
     request: Option<(Request, Rect)>,
     hierarchy: Option<Hierarchy>,
@@ -32,8 +36,16 @@ pub(super) struct Hover {
 }
 impl Hover {
     pub fn new(candidates: Vec<Candidate>) -> Self {
+        Self::with_start(candidates, Session::try_start)
+    }
+    fn with_start(candidates: Vec<Candidate>, start: Start) -> Self {
         Self {
-            session: (!candidates.is_empty()).then(Session::start).flatten(),
+            session: if candidates.is_empty() {
+                Err(StartError::Unavailable)
+            } else {
+                start()
+            },
+            start,
             candidates,
             point: None,
             request: None,
@@ -60,7 +72,7 @@ impl Hover {
             .is_some_and(|tree| local(tree.root(), origin) == fallback && tree.recognizes([x, y]))
     }
     fn clear(&mut self) {
-        if let Some(s) = &mut self.session {
+        if let Ok(s) = &mut self.session {
             s.invalidate()
         }
         self.request = None;
@@ -69,9 +81,26 @@ impl Hover {
         self.owner = None;
         self.submitted = None;
     }
+    fn interval(&self) -> u32 {
+        if matches!(self.session, Err(StartError::Busy)) {
+            SLOT_RETRY_MS
+        } else {
+            REFINE_TICK_MS
+        }
+    }
     fn update(&mut self, now: Instant) -> Option<Rect> {
         let (req, root) = self.request?;
-        let s = self.session.as_mut()?;
+        if matches!(self.session, Err(StartError::Busy)) {
+            // A stable point needs no new mouse move to acquire the retired owner's slot.
+            // Start the bounded warm-up window only when this selector actually owns it.
+            self.session = (self.start)();
+            match self.session {
+                Ok(_) => self.since = now,
+                Err(StartError::Busy) => return None,
+                Err(StartError::Unavailable) => self.request = None,
+            }
+        }
+        let s = self.session.as_mut().ok()?;
         if let Some(rects) = s.poll() {
             self.request = None;
             let next = Hierarchy::new(root, req.point, &rects);
@@ -134,7 +163,7 @@ pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
         e.owner = previous_owner;
         state.hover.set(local(selected, state.origin));
     }
-    if e.session.is_none() {
+    if matches!(e.session, Err(StartError::Unavailable)) {
         return;
     }
     let Some((r, hwnd, pid)) = candidate else {
@@ -167,7 +196,7 @@ pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
         },
         array(root),
     ));
-    SetTimer(Some(h), TIMER, 10, None);
+    SetTimer(Some(h), TIMER, e.interval(), None);
 }
 pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) -> bool {
     let tick = msg == WM_TIMER && wp.0 == TIMER;
@@ -182,9 +211,12 @@ pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) 
     }
     let mut e = state.element.borrow_mut();
     let rect = if tick {
+        let interval = e.interval();
         let rect = e.update(Instant::now());
         if e.request.is_none() {
             let _ = KillTimer(Some(h), TIMER);
+        } else if e.interval() != interval {
+            SetTimer(Some(h), TIMER, e.interval(), None);
         }
         rect
     } else {
@@ -195,7 +227,7 @@ pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) 
         // A probe started by the preceding motion must not undo the user's
         // explicit wheel selection while the pointer remains stationary.
         if selected.is_some() && e.request.take().is_some() {
-            if let Some(session) = &mut e.session {
+            if let Ok(session) = &mut e.session {
                 session.invalidate();
             }
             e.submitted = None;

@@ -30,7 +30,7 @@ pub(super) struct View {
     factory: windows::Win32::Graphics::Direct2D::ID2D1Factory,
     scale: f32,
     pad: f32,
-    keyed: bool,
+    keyed: Cell<bool>,
     frame: RefCell<Option<Rc<Model>>>,
     anchor: Cell<u32>,
     active: Cell<u32>,
@@ -69,7 +69,7 @@ impl View {
             factory,
             scale,
             pad,
-            keyed,
+            keyed: Cell::new(keyed),
             frame: Default::default(),
             anchor: Cell::new(0),
             active: Cell::new(0),
@@ -97,9 +97,14 @@ impl View {
         // characters as the current input. The editable text remains intact.
         self.clear();
         let units: Vec<_> = text.content().encode_utf16().collect();
-        let native =
+        let probe =
             desktop::annotation_text::layout_units(text, 1., 1_000_000., 1_000_000., &units)?;
-        let size = desktop::annotation_text::measured(text, &native)?;
+        let size = desktop::annotation_text::measured(text, &probe)?;
+        let native = if text.align_v() != crate::text_annotation::TextAlignV::Top {
+            desktop::annotation_text::layout_units(text, 1., size.x, size.y, &units)?
+        } else {
+            probe
+        };
         let layout = crate::surface_text::Layout::from_annotation(native, units)?;
         *self.frame.borrow_mut() = Some(Rc::new(Model { layout, lf }));
         self.preferred.set(None);
@@ -107,6 +112,10 @@ impl View {
     }
     pub(super) fn clear(&self) {
         self.frame.borrow_mut().take();
+        self.invalidate();
+    }
+    pub(super) fn set_keyed(&self, keyed: bool) {
+        self.keyed.set(keyed);
         self.invalidate();
     }
     pub(super) fn invalidate(&self) {

@@ -35,7 +35,7 @@ pub(super) mod popup;
 #[path = "tool_panel_position.rs"]
 pub(super) mod position;
 #[path = "edit_strip.rs"]
-mod strip;
+pub(in crate::desktop) mod strip;
 #[cfg(test)]
 pub(super) use strip::icons_for_test;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]

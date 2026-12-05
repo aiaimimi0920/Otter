@@ -6,6 +6,8 @@ use windows::{
     core::{w, HSTRING},
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
 };
+#[path = "text_box_gesture.rs"]
+pub(super) mod box_drag;
 #[path = "annotation_callout_paint.rs"]
 pub(super) mod callout;
 #[path = "text_inline.rs"]
@@ -17,6 +19,9 @@ mod tests;
 pub(super) struct Pending {
     curve: Vec<Point>,
     tip: Option<Point>,
+    leader_color: Option<(crate::stroke_style::Color, f32)>,
+    align_h: crate::text_annotation::TextAlignH,
+    align_v: crate::text_annotation::TextAlignV,
     index: Option<usize>,
     point: Point,
     pixels: crate::pixels::Pixels,
@@ -61,6 +66,9 @@ impl Pending {
         Some(Self {
             tip: text.callout(),
             curve: text.curve().to_vec(),
+            leader_color: text.leader_color(),
+            align_h: text.align_h(),
+            align_v: text.align_v(),
             index: Some(index),
             point: stroke.points[0],
             pixels: canvas.image.as_ref()?.pixels.clone(),
@@ -173,6 +181,9 @@ pub(super) unsafe fn insert(hwnd: HWND, state: &State, point: Point) {
             canvas.image.as_ref().map(|image| Pending {
                 tip: None,
                 curve: Vec::new(),
+                leader_color: None,
+                align_h: canvas.tool_profiles.text_align_h,
+                align_v: canvas.tool_profiles.text_align_v,
                 index: None,
                 point,
                 pixels: image.pixels.clone(),
@@ -211,6 +222,9 @@ unsafe fn commit_content(
     if pending.text.as_ref().is_some_and(|text| {
         text.content().replace("\r\n", "\n").replace('\r', "\n")
             == content.replace("\r\n", "\n").replace('\r', "\n")
+            && text.align_h() == pending.align_h
+            && text.align_v() == pending.align_v
+            && text.leader_color() == pending.leader_color
     }) {
         return Ok(());
     }
@@ -233,10 +247,16 @@ unsafe fn commit_content(
     .ok_or_else(|| {
         windows::core::Error::new(E_FAIL, crate::ui_text::text("action-text-draft-rejected"))
     })?;
-    let text = text.with_geometry(pending.geometry);
+    let text = text
+        .with_geometry(pending.geometry)
+        .with_alignment(pending.align_h, pending.align_v);
     let text = if let Some(tip) = pending.tip {
         text.with_callout(tip)
             .and_then(|t| t.with_curve(&pending.curve))
+            .and_then(|t| t.with_leader_color(pending.leader_color))
+            .ok_or_else(|| edit_error(crate::editor::EditError::InvalidPoint))?
+    } else if pending.leader_color.is_some() {
+        text.with_leader_color(pending.leader_color)
             .ok_or_else(|| edit_error(crate::editor::EditError::InvalidPoint))?
     } else {
         text

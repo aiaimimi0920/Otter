@@ -32,12 +32,7 @@ pub(super) fn template() -> Vec<u32> {
             tr("share-import"),
         ),
         (2, 0x80, WS_TABSTOP.0 | BS_OWNERDRAW as u32, "×"),
-        (
-            101,
-            0x81,
-            WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
-            "",
-        ),
+        (101, 0x81, WS_TABSTOP.0 | ES_AUTOHSCROLL as u32, ""),
         (102, 0x82, 0, ""),
         (
             103,
@@ -139,17 +134,42 @@ pub(super) unsafe fn arrange(hwnd: HWND, m: &Model, dpi: u32) {
         (104, 8, 34, inner / 2 - 2, 28, true),
         (105, 10 + inner / 2, 34, inner / 2 - 2, 28, true),
         (103, 8, 70, inner, 32, m.receive && m.qr.get()),
-        (101, 8, 70, inner, 28, !m.qr.get()),
+        (
+            101,
+            if m.receive { 8 } else { 18 },
+            72,
+            inner - if m.receive { 0 } else { 20 },
+            28,
+            !m.qr.get(),
+        ),
         (
             102,
             8,
-            height - 68,
+            if !m.receive && !m.qr.get() {
+                106
+            } else {
+                height - 68
+            },
             inner,
             28,
             !m.status.borrow().is_empty(),
         ),
-        (108, 8, height - 36, 180, 28, !m.receive || account_linked),
-        (1, width - 96, height - 36, 88, 28, true),
+        (
+            108,
+            if m.receive { 8 } else { width / 2 + 3 },
+            height - 36,
+            if m.receive { 180 } else { inner / 2 - 7 },
+            28,
+            !m.receive || account_linked,
+        ),
+        (
+            1,
+            if m.receive { width - 96 } else { 12 },
+            height - 36,
+            if m.receive { 88 } else { inner / 2 - 7 },
+            28,
+            true,
+        ),
         (
             106,
             (width - qr_side) / 2,

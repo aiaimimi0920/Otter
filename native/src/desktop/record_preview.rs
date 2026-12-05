@@ -8,6 +8,7 @@ pub(super) struct Preview {
     pub audio: bool,
     pub duration: u32,
     pub bytes: u64,
+    pub dimensions: (u32, u32),
     frames: Vec<(u32, Image)>,
 }
 
@@ -57,7 +58,7 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
         image_webp::WebPDecoder::new(BufReader::new(&mut movie)).map_err(io::Error::other)?;
     let (w, h) = decoder.dimensions();
     let total = decoder.loop_duration();
-    if bytes > 256 << 20
+    if bytes > otter_runtime::record_webp::MAX_RECORD_BYTES
         || !decoder.is_animated()
         || !(1..=u64::from(otter_runtime::record_webp::MAX_DURATION_MS)).contains(&total)
         || !(1..=otter_runtime::record_webp::MAX_DURATION_MS * 60 / 1000)
@@ -107,6 +108,7 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
             audio,
             duration,
             bytes,
+            dimensions: (w, h),
             frames,
         },
     ))

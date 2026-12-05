@@ -29,6 +29,114 @@ fn settle_thumbnail(preview: &mut Preview) {
 }
 
 #[test]
+fn nested_preview_and_committed_png_use_the_same_dynamic_watermark_instant() {
+    let _apt = crate::desktop::Apartment::new().unwrap();
+    let mut src = source();
+    src.image = Image {
+        width: 360,
+        height: 72,
+        pixels: [37, 51, 79, 255].repeat(360 * 72).into(),
+    };
+    let mut preview = Preview::new(src);
+    preview.clock = Arc::new(Clock::fixed("2001-02-03", "04:05:06", "981173106987"));
+    let no_app = || panic!("time placeholders must not resolve source metadata");
+    let mut mark = super::super::Mark {
+        enabled: true,
+        size: 12,
+        pattern: "2001-02-03 04:05:06 981173106987".into(),
+        ..Default::default()
+    };
+    preview.mark(&mark, &no_app);
+    let reference = crate::desktop::export::decode_png(finish(&mut preview).to_vec());
+    assert!(reference.pixels != preview.source.image.pixels);
+
+    let mut nested = preview.fork();
+    mark.pattern = "{date} {time} {timestamp}".into();
+    nested.mark(&mark, &no_app);
+    settle_thumbnail(&mut nested);
+    assert!(nested.thumbnail.as_ref().unwrap().pixels == reference.pixels);
+    preview.mark(&mark, &no_app);
+    settle_thumbnail(&mut preview);
+    assert!(preview.thumbnail.as_ref().unwrap().pixels == reference.pixels);
+
+    let path = crate::test_temp_root().join(format!("otter-draft-clock-{:?}.png", unsafe {
+        windows::Win32::System::Com::CoCreateGuid().unwrap()
+    }));
+    super::super::Choice {
+        split: None,
+        format: preview.desired,
+        draft: preview.draft(),
+        path: path.clone(),
+    }
+    .commit()
+    .unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(crate::desktop::export::decode_png(bytes).pixels == reference.pixels);
+}
+
+#[test]
+fn quality_changes_reuse_pending_and_ready_previews_but_encode_the_selected_quality() {
+    let mut src = source();
+    src.image = Image {
+        width: 64,
+        height: 48,
+        pixels: (0..64 * 48)
+            .flat_map(|i| {
+                if i == 0 {
+                    [0; 4]
+                } else {
+                    [(i * 13) as u8, (i * 61) as u8, (i * 91) as u8, 255]
+                }
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    };
+    let mut preview = Preview::new(src);
+    for (low, high, matte) in [
+        (Format::Jpeg(14), Format::Jpeg(96), [255, 255, 255, 255]),
+        (
+            Format::WebpLossy(14),
+            Format::WebpLossy(96),
+            [36, 28, 24, 255],
+        ),
+    ] {
+        preview.request(low);
+        assert!(preview.poll());
+        let stop = preview.job.as_ref().unwrap().1.clone();
+        preview.request(high);
+        assert!(
+            !stop.load(Ordering::Acquire),
+            "quality alone cancelled {low:?}"
+        );
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !preview.job.as_ref().unwrap().2.is_finished() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(
+            !preview.poll(),
+            "discarded the in-flight thumbnail for {high:?}"
+        );
+        let cached = preview.thumbnail.as_ref().unwrap().pixels.clone();
+        assert_eq!(&cached[..4], &matte);
+        let high_draft = preview.draft();
+        preview.request(low);
+        assert!(!preview.poll());
+        assert!(preview
+            .thumbnail
+            .as_ref()
+            .unwrap()
+            .pixels
+            .same_storage(&cached));
+        let low_draft = preview.draft();
+        assert_eq!((low_draft.format, high_draft.format), (low, high));
+        let stop = AtomicBool::new(false);
+        assert!(high_draft.encode(&stop).unwrap() != low_draft.encode(&stop).unwrap());
+    }
+}
+
+#[test]
 fn badge_preview_matches_encoded_contrast_on_light_dark_and_busy_backgrounds() {
     let _apt = crate::desktop::Apartment::new().unwrap();
     for mode in [0, 1, 2] {
@@ -251,7 +359,7 @@ fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_r
         Err("superseded draft must not surface".to_owned())
     });
     a.job = Some((first, flag.clone(), job));
-    a.request(Format::WebpLossy(99));
+    a.request(Format::Jpeg(99)); // white matte supersedes the worker
     a.request(first);
     assert!(flag.load(Ordering::Acquire));
     assert!(a.poll() && a.result.is_none());

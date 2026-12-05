@@ -195,3 +195,159 @@ fn parameter_focus_restores_existing_draft_and_closes_real_settings_only() {
         app.shutdown();
     }
 }
+
+#[test]
+fn attached_bars_settings_and_drawer_clear_all_four_white_borders_stationary_and_moving() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let mut app = fixture();
+        let open = select(&mut app);
+        {
+            let doc = &app.documents[0];
+            desktop::context_menu::execute(doc.window.0, &doc.state, 0x52).unwrap();
+            desktop::tool_panel::refresh(doc.window.0);
+        }
+        let settings = settings_click(&app);
+        let host = app.documents[0].window.0;
+        let panel = app.documents[0].panel.0;
+        let secondary = neuro_mini_ui::property_window(panel).expect("rectangle property strip");
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(host).max(96);
+        let pad = desktop::pin_border_style::width(dpi) as i32;
+        assert!(pad >= 2);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        assert!(
+            GetMonitorInfoW(MonitorFromWindow(host, MONITOR_DEFAULTTONEAREST), &mut info,)
+                .as_bool()
+        );
+        let work = info.rcWork;
+        let assert_disjoint = |name: &str, outer: RECT, rect: RECT| {
+            assert!(
+                rect.right <= outer.left
+                    || rect.left >= outer.right
+                    || rect.bottom <= outer.top
+                    || rect.top >= outer.bottom,
+                "{name} ({rect:?}) overlapped outer white-border frame ({outer:?})"
+            );
+        };
+        // 1. Interior placement: top primary+secondary strips, left PinSettings, bottom drawer.
+        SetWindowPos(
+            host,
+            None,
+            work.left + 360,
+            work.top + 220,
+            240,
+            180,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        app.sync_workspace_chrome(true);
+        let (mut pin, mut bar, mut sec, mut side, mut drawer) = (
+            RECT::default(),
+            RECT::default(),
+            RECT::default(),
+            RECT::default(),
+            RECT::default(),
+        );
+        GetWindowRect(host, &mut pin).unwrap();
+        GetWindowRect(panel, &mut bar).unwrap();
+        GetWindowRect(secondary, &mut sec).unwrap();
+        GetWindowRect(settings, &mut side).unwrap();
+        GetWindowRect(open.window.0, &mut drawer).unwrap();
+        assert_eq!(bar.bottom, pin.top - pad, "top border clearance");
+        assert_eq!(sec.bottom, bar.top, "secondary stacked above primary");
+        assert_eq!(side.right, pin.left - pad, "left border clearance");
+        assert_eq!(side.top, pin.top - pad, "sidebar aligned with outer top");
+        assert_eq!(drawer.top, pin.bottom + pad, "bottom border clearance");
+
+        // 2. Dragging across interior, left-edge (right-side PinSettings), and top-edge (bottom-flipped strips).
+        SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+        for &(x, y, expect_right, expect_below) in &[
+            (work.left + 380, work.top + 240, false, false),
+            (work.left + 12, work.top + 240, true, false),
+            (work.left + 12, work.top + 14, true, true),
+        ] {
+            SetWindowPos(
+                host,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
+            let outer = RECT {
+                left: x - pad,
+                top: y - pad,
+                right: x + 240 + pad,
+                bottom: y + 180 + pad,
+            };
+            GetWindowRect(panel, &mut bar).unwrap();
+            GetWindowRect(secondary, &mut sec).unwrap();
+            GetWindowRect(settings, &mut side).unwrap();
+            GetWindowRect(open.window.0, &mut drawer).unwrap();
+            for (name, r) in [
+                ("edit_strip", bar),
+                ("secondary_strip", sec),
+                ("pin_settings", side),
+                ("node_drawer", drawer),
+            ] {
+                assert_disjoint(name, outer, r);
+            }
+            if expect_right {
+                assert_eq!(side.left, outer.right, "right border clearance");
+            } else {
+                assert_eq!(side.right, outer.left, "left border clearance");
+            }
+            if expect_below {
+                assert_eq!(
+                    sec.top, outer.bottom,
+                    "bottom border clearance with secondary"
+                );
+                assert_eq!(bar.top, sec.bottom);
+            } else {
+                assert_eq!(bar.bottom, outer.top, "top border clearance");
+            }
+            assert_eq!(
+                drawer.top, outer.bottom,
+                "bottom drawer clears moving border"
+            );
+        }
+        SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+
+        // 3. Hiding borders (Mode::None) removes the pad; restoring Mode::All restores all four pads.
+        SetWindowPos(
+            host,
+            None,
+            work.left + 360,
+            work.top + 220,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        app.chrome.ui.mode.set(Mode::None);
+        app.sync_workspace_chrome(true);
+        desktop::tool_panel::follow(host, &app.documents[0].state, WM_WINDOWPOSCHANGED);
+        GetWindowRect(host, &mut pin).unwrap();
+        GetWindowRect(panel, &mut bar).unwrap();
+        GetWindowRect(settings, &mut side).unwrap();
+        GetWindowRect(open.window.0, &mut drawer).unwrap();
+        assert_eq!(bar.bottom, pin.top);
+        assert_eq!(side.right, pin.left);
+        assert_eq!(drawer.top, pin.bottom);
+
+        app.chrome.ui.mode.set(Mode::All);
+        app.sync_workspace_chrome(true);
+        desktop::tool_panel::follow(host, &app.documents[0].state, WM_WINDOWPOSCHANGED);
+        GetWindowRect(panel, &mut bar).unwrap();
+        GetWindowRect(settings, &mut side).unwrap();
+        GetWindowRect(open.window.0, &mut drawer).unwrap();
+        assert_eq!(bar.bottom, pin.top - pad);
+        assert_eq!(side.right, pin.left - pad);
+        assert_eq!(drawer.top, pin.bottom + pad);
+        app.shutdown();
+    });
+}

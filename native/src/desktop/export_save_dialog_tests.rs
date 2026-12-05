@@ -1,4 +1,4 @@
-//! Private-desktop regression for the one-stop Neuro-themed export dialog.
+//! Private-desktop regression for the streamlined dark-glass Export & Collapsible Beautify modal.
 use super::*;
 use crate::desktop::image::Image;
 use windows::core::w;
@@ -9,6 +9,7 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let temp_dir =
             std::env::temp_dir().join(format!("otter-export-dialog-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir(&temp_dir).unwrap();
         let profile = temp_dir.join("profile");
         let owner = CreateWindowExW(
@@ -68,97 +69,171 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                     }
                 }
                 let guard = CloseOnDrop(dialog);
-                let pick = |id, n| {
-                    SendDlgItemMessageW(dialog, id, CB_SETCURSEL, WPARAM(n), LPARAM(0));
-                    SendMessageW(
-                        dialog,
-                        WM_COMMAND,
-                        Some(WPARAM(id as usize | ((CBN_SELCHANGE as usize) << 16))),
-                        None,
-                    );
-                };
+                let visible = |id| IsWindowVisible(GetDlgItem(Some(dialog), id).unwrap()).as_bool();
+
+                // Default PNG + Beautify OFF: quality slider & inner frame controls stay hidden.
+                assert!(!visible(layout::QUALITY_ID), "PNG hides quality slider");
+                assert!(
+                    !visible(beautify::BG_BASE),
+                    "Beautify OFF hides inner swatches"
+                );
+                assert!(
+                    !visible(beautify::PADDING),
+                    "Beautify OFF hides padding slider"
+                );
+
                 if pass != 0 {
-                    assert_eq!(read_field(dialog, beautify::ASPECT), "Auto");
-                    assert_eq!(
-                        read_field(dialog, beautify::HEADER),
-                        crate::ui_text::text("beautify-header-none")
+                    SendDlgItemMessageW(dialog, beautify::TOGGLE, BM_CLICK, WPARAM(0), LPARAM(0));
+                    assert!(visible(beautify::RATIO_BASE + 1));
+                    SendDlgItemMessageW(
+                        dialog,
+                        beautify::RATIO_BASE + 1,
+                        BM_CLICK,
+                        WPARAM(0),
+                        LPARAM(0),
                     );
-                    pick(beautify::ASPECT, 1);
-                    assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
                     if pass == 1 {
-                        return;
-                    } // CloseOnDrop sends IDCANCEL.
+                        return; // CloseOnDrop sends IDCANCEL.
+                    }
                     let _ =
                         PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
                     std::mem::forget(guard);
                     return;
                 }
-                pick(beautify::BACKGROUND, 1);
-                let rect_of = |id| {
-                    let mut rc = RECT::default();
-                    GetWindowRect(GetDlgItem(Some(dialog), id).unwrap(), &mut rc).unwrap();
-                    rc
-                };
-                let (l200, quality_rc, l201) =
-                    (rect_of(200), rect_of(layout::QUALITY_ID), rect_of(201));
-                assert!(
-                    quality_rc.top >= l200.bottom && quality_rc.bottom <= l201.top,
-                    "quality slider overlaps labels: {l200:?} / {quality_rc:?} / {l201:?}"
+
+                // Expand Beautify and verify presets, custom colors, ratio/header pills, and sliders.
+                SendDlgItemMessageW(dialog, beautify::TOGGLE, BM_CLICK, WPARAM(0), LPARAM(0));
+                assert!(visible(beautify::BG_BASE));
+                assert!(!visible(beautify::FIRST_COLOR));
+                SendDlgItemMessageW(
+                    dialog,
+                    beautify::BG_BASE + 8,
+                    BM_CLICK,
+                    WPARAM(0),
+                    LPARAM(0),
                 );
-                let (l306, shadow_rc) = (rect_of(306), rect_of(313));
-                assert!(
-                    shadow_rc.top >= l306.bottom,
-                    "shadow slider overlaps label 306: {l306:?} / {shadow_rc:?}"
-                );
-                for id in [332, 333] {
+                assert!(visible(beautify::FIRST_COLOR));
+
+                for id in [layout::PREVIEW_BEFORE, layout::PREVIEW_AFTER] {
                     let ctl = GetDlgItem(Some(dialog), id).unwrap();
+                    SendMessageW(ctl, BM_CLICK, None, None);
+                    SendMessageW(
+                        ctl,
+                        0x00F4,
+                        Some(WPARAM(BS_DEFPUSHBUTTON as usize)),
+                        Some(LPARAM(1)),
+                    );
                     assert_eq!(
                         GetWindowLongPtrW(ctl, GWL_STYLE) as u32 & 0xf,
-                        BS_OWNERDRAW as u32
+                        BS_OWNERDRAW as u32,
+                        "BM_SETSTYLE must never strip BS_OWNERDRAW and trigger UxTheme scale jitter"
                     );
-                    SendMessageW(ctl, BM_CLICK, None, None);
                 }
-                pick(beautify::ASPECT, 1);
-                label(dialog, beautify::PADDING, "999").unwrap();
-                assert!(
-                    !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
-                        GetDlgItem(Some(dialog), IDOK.0).unwrap()
-                    )
-                    .as_bool()
+
+                // Switching background swatches must clear #D9FF38 accent on the previous swatch even if focused.
+                SendDlgItemMessageW(dialog, beautify::BG_BASE, BM_CLICK, WPARAM(0), LPARAM(0));
+                SendDlgItemMessageW(
+                    dialog,
+                    beautify::BG_BASE + 1,
+                    BM_CLICK,
+                    WPARAM(0),
+                    LPARAM(0),
                 );
-                label(dialog, beautify::PADDING, "32").unwrap();
-                label(dialog, beautify::RADIUS, "9").unwrap();
-                let shadow_before = read_field(dialog, beautify::SHADOW);
-                SendDlgItemMessageW(dialog, 313, WM_KEYDOWN, WPARAM(0x27), LPARAM(0));
-                let shadow_after_right = read_field(dialog, beautify::SHADOW);
+                {
+                    use windows::Win32::{Graphics::Gdi::*, UI::Controls::*};
+                    let has_accent = |id: i32, state: ODS_FLAGS| {
+                        let btn = GetDlgItem(Some(dialog), id).unwrap();
+                        let mut rc = RECT::default();
+                        GetClientRect(btn, &mut rc).unwrap();
+                        let dc = CreateCompatibleDC(None);
+                        let bmp = CreateBitmap(rc.right, rc.bottom, 1, 32, None);
+                        let old = SelectObject(dc, bmp.into());
+                        let dis = DRAWITEMSTRUCT {
+                            CtlType: ODT_BUTTON,
+                            CtlID: id as u32,
+                            hwndItem: btn,
+                            itemState: state,
+                            hDC: dc,
+                            rcItem: rc,
+                            ..Default::default()
+                        };
+                        SendMessageW(
+                            dialog,
+                            WM_DRAWITEM,
+                            Some(WPARAM(id as usize)),
+                            Some(LPARAM(&dis as *const _ as isize)),
+                        );
+                        let target = modal_shell::bgr(modal_shell::accent());
+                        let mut found = false;
+                        for y in 0..rc.bottom {
+                            for x in 0..rc.right {
+                                if GetPixel(dc, x, y) == target {
+                                    found = true;
+                                }
+                            }
+                        }
+                        SelectObject(dc, old);
+                        let _ = DeleteObject(bmp.into());
+                        let _ = DeleteDC(dc);
+                        found
+                    };
+                    assert!(
+                        !has_accent(beautify::BG_BASE, ODS_FOCUS),
+                        "deselected swatch must not keep yellow highlight even with ODS_FOCUS"
+                    );
+                    assert!(
+                        has_accent(beautify::BG_BASE + 1, ODS_FLAGS(0)),
+                        "newly selected swatch must show yellow highlight"
+                    );
+                }
+
+                SendDlgItemMessageW(
+                    dialog,
+                    beautify::RATIO_BASE + 1,
+                    BM_CLICK,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+                SendDlgItemMessageW(
+                    dialog,
+                    beautify::HEADER_BASE + 1,
+                    BM_CLICK,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+                let shadow_before = read_field(dialog, beautify::SHADOW_LABEL);
+                SendDlgItemMessageW(
+                    dialog,
+                    beautify::SHADOW_SLIDER,
+                    WM_KEYDOWN,
+                    WPARAM(0x27),
+                    LPARAM(0),
+                );
+                let shadow_after_right = read_field(dialog, beautify::SHADOW_LABEL);
                 assert_ne!(shadow_after_right, shadow_before);
-                SendDlgItemMessageW(dialog, 313, WM_KEYDOWN, WPARAM(0x26), LPARAM(0));
-                let shadow_after_up = read_field(dialog, beautify::SHADOW);
-                assert_ne!(shadow_after_up, shadow_after_right);
-                SendDlgItemMessageW(dialog, 313, WM_KEYDOWN, WPARAM(0x28), LPARAM(0));
-                assert_eq!(read_field(dialog, beautify::SHADOW), shadow_after_right);
-                assert_eq!(read_field(dialog, beautify::ASPECT), "16:9");
-                pick(beautify::HEADER, 1);
-                assert_eq!(
-                    read_field(dialog, beautify::HEADER),
-                    crate::ui_text::text("beautify-header-mac")
+                SendDlgItemMessageW(
+                    dialog,
+                    beautify::SHADOW_SLIDER,
+                    WM_KEYDOWN,
+                    WPARAM(0x28),
+                    LPARAM(0),
                 );
-                pick(beautify::BACKGROUND, 9);
-                assert!(
-                    IsWindowVisible(GetDlgItem(Some(dialog), beautify::FIRST_COLOR).unwrap())
-                        .as_bool()
-                );
-                // Wait for initial PNG size to settle so label 201 shows exact encoded size.
+                assert_eq!(read_field(dialog, beautify::SHADOW_LABEL), shadow_before);
+
+                // Wait for initial PNG size to settle so label 201 shows ready state.
                 let pending_text = crate::ui_text::text("export-size-pending");
                 for _ in 0..300 {
-                    let status = read_field(dialog, 201);
+                    let status = read_field(dialog, layout::STATUS_LABEL_ID);
                     if !status.is_empty() && status != pending_text {
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
+
                 for cmd in [103usize, 104, 102] {
                     let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(cmd)), None);
+                    let expect_quality = matches!(cmd, 102 | 104);
+                    assert_eq!(visible(layout::QUALITY_ID), expect_quality);
                     let ok_enabled = GetDlgItem(Some(dialog), IDOK.0).is_ok_and(|btn| {
                         windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(btn).as_bool()
                     });
@@ -166,21 +241,19 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                         ok_enabled,
                         "IDOK must stay enabled without flicker across format switch"
                     );
-                    let status = read_field(dialog, 201);
+                    let status = read_field(dialog, layout::STATUS_LABEL_ID);
                     assert_ne!(
                         status, pending_text,
                         "size label must not flash back to pending during format switch"
                     );
                 }
+
                 let file_name = read_field(dialog, layout::FILE_EDIT_ID);
                 assert!(
                     file_name.ends_with(".jpg"),
                     "expected .jpg filename, got {file_name}"
                 );
-                let ok_enabled = GetDlgItem(Some(dialog), IDOK.0).is_ok_and(|btn| {
-                    windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(btn).as_bool()
-                });
-                assert!(ok_enabled, "export IDOK remained disabled");
+                crate::desktop::modal_bitmap_fixture::print(dialog, "export-expanded");
                 std::mem::forget(guard);
                 let _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
             });

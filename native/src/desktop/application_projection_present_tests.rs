@@ -1,5 +1,46 @@
-//! Negative post-save presentation cases and confirmation identity; all windows/configurations belong to this test.
+//! Post-save presentation and confirmation identity; all windows/configurations belong to the fixture.
 use super::*;
+
+#[test]
+fn projection_present_first_frame_binds_empty_rulers_without_invalidating_saved_pixels() {
+    use crate::desktop::{
+        application::projection::receive::present::Visual, document_window::DocumentWindow,
+        workspace_window_fixture,
+    };
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _com = Apartment::new().unwrap();
+        let image = crate::image_decode::Image {
+            width: 8,
+            height: 8,
+            pixels: [17, 83, 211, 255].repeat(64).into(),
+        };
+        let state = State::new(Some(image), true).unwrap();
+        // A private desktop can occlude DXGI. Use the real software HWND submission, not a synthetic paint counter.
+        state.canvas.borrow_mut().software_renderer = true;
+        let doc =
+            DocumentWindow::create(workspace_window_fixture::register(), state, false).unwrap();
+        assert!(!IsWindowVisible(doc.window.0).as_bool());
+        let visual = Visual::capture(&doc).unwrap();
+        {
+            let c = doc.state.canvas.borrow();
+            assert!(!c.ruler.list.current(&c.editor));
+            assert_eq!(c.confirmed_paints, 0);
+        }
+        visual.present(&doc).unwrap();
+        assert!(IsWindowVisible(doc.window.0).as_bool());
+        let mut c = doc.state.canvas.borrow_mut();
+        assert!(c.ruler.list.current(&c.editor));
+        let confirmed = c.confirmed_paints;
+        assert!(confirmed > 0);
+        c.normal_opacity = 0.5;
+        drop(c);
+        assert!(
+            visual.present(&doc).is_err(),
+            "a real output change must still invalidate the proof"
+        );
+        assert_eq!(doc.state.canvas.borrow().confirmed_paints, confirmed);
+    });
+}
 
 unsafe fn prevented(mode: u8) {
     let _serial = crate::loom_bridge_client::tests::execution_job::SERIAL

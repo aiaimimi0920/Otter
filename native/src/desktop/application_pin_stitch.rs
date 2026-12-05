@@ -100,7 +100,7 @@ pub(super) unsafe fn start(
         let identity = app.workspace.identity_stamp();
         let gate =
             crate::desktop::file_dialog::Guard::begin(&d.state.file_dialog).ok_or_else(stale)?;
-        let choice = dialog::choose(d.window.0)?;
+        let choice = dialog::choose(d.window.0, selected.len())?;
         drop(gate);
         let Some(choice) = choice else { return Ok(()) };
         if !identity.matches(&app.workspace)

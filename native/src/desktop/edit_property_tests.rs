@@ -80,6 +80,28 @@ fn creation_fields_match_real_tool_and_never_add_crop_or_generic_selection_prope
         ids(&c),
         vec![FILL, STROKE, SERIAL_RADIUS, FONT, REVIEW_MARK]
     );
+    c.select_tool(Tool::Text);
+    assert_eq!(
+        ids(&c),
+        vec![FILL, STROKE, SIZE, FONT, TEXT_ALIGN_H, TEXT_ALIGN_V]
+    );
+    assert!(c.select_callout());
+    assert!(c.tool_profiles.callout);
+    assert_eq!(
+        ids(&c),
+        vec![
+            FILL,
+            STROKE,
+            LEADER_COLOR,
+            SIZE,
+            FONT,
+            CALLOUT_CURVE,
+            TEXT_ALIGN_H,
+            TEXT_ALIGN_V,
+        ]
+    );
+    c.select_tool(Tool::Text);
+    assert!(!c.tool_profiles.callout);
     c.crop_mode = true;
     assert!(ids(&c).is_empty());
 }

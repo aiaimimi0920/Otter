@@ -44,7 +44,7 @@ fn executable_is_quoted_bounded_and_never_a_shell_command() {
     assert!(command(Path::new(&format!("C:\\{}.exe", "x".repeat(260)))).is_err());
 }
 #[test]
-fn explicit_enable_honors_disabled_state_and_does_not_claim_other_installations() {
+fn explicit_enable_honors_disabled_state_and_overwrites_other_installations_when_enabled() {
     let store = Memory::default();
     let expected = command(Path::new("C:\\Otter\\otter.exe")).unwrap();
     assert_eq!(status(&store, &expected).unwrap(), Status::Disabled);
@@ -61,10 +61,11 @@ fn explicit_enable_honors_disabled_state_and_does_not_claim_other_installations(
         status(&store, &expected).unwrap(),
         Status::OtherInstallation
     );
-    assert!(set(&store, &expected, true).is_err());
     assert!(set(&store, &expected, false).is_err());
     assert_eq!(store.writes.get(), writes);
     assert_eq!(store.command.borrow().as_ref(), Some(&other));
+    assert_eq!(set(&store, &expected, true).unwrap(), Status::Enabled);
+    assert_eq!(store.command.borrow().as_ref(), Some(&expected));
 }
 #[test]
 fn partial_approval_failure_is_reported_and_disable_is_idempotent() {

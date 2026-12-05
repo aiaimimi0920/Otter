@@ -51,6 +51,10 @@ qrcode = { version = "=0.14.1", default-features = false }
 # Pin the upstream chrono-optional fix until it reaches a registry release.
 rxing = { git = "https://github.com/rxing-core/rxing", rev = "912b1083ffd164b29e6b244e4845de9df06b107a", version = "=0.9.4", default-features = false, features = ["decoders", "qrcode", "encoding_rs"] }
 
+[build-dependencies]
+# Use the same locked parser as the runtime; no build-time download or new package.
+fluent-syntax = "=0.12.0"
+
 [dev-dependencies]
 otter-core = { path = "otter-core", version = "=0.3.2", features = ["test-support"] }
 otter-media = { path = "otter-media", version = "=0.3.2", features = ["test-support"] }
@@ -105,6 +109,7 @@ windows = { version = "=0.60.0", features = [
     "Win32_System_Ole",
     "Win32_System_SystemServices",
     "Win32_System_SystemInformation",
+    "Win32_System_Time",
     "Win32_System_Shutdown",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
@@ -138,6 +143,10 @@ strip = true
 # Performance audit optimization (Tier 0.3):
 # Override workspace `opt-level = "s"` on hot runtime, deflate/zlib/checksum, Base64, QuickJS C VM, and font/curve
 # crates so LTO does not propagate LLVM `optsize` (or MSVC `/Os` on `rquickjs-sys`) into inner pixel/codec/VM loops.
+[profile.release.package.otter-native]
+# Compact the host's Win32 dispatch and control paths, not the media/runtime crates.
+# Preserve default unwinding for worker failure reporting and staged-file recovery.
+opt-level = "z"
 [profile.release.package.otter-core]
 opt-level = 3
 [profile.release.package.otter-media]

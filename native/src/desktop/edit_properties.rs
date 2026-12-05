@@ -6,18 +6,24 @@ use windows::{
     core::Result,
     Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
 };
+#[path = "edit_property_align.rs"]
+pub(in crate::desktop) mod align;
 #[path = "edit_property_apply.rs"]
-mod apply;
+pub(in crate::desktop) mod apply;
+#[path = "edit_property_badge.rs"]
+pub(in crate::desktop) mod badge;
 #[path = "edit_property_color.rs"]
 mod color_picker;
 #[path = "edit_property_fields.rs"]
-mod fields;
+pub(in crate::desktop) mod fields;
 #[path = "edit_property_font.rs"]
 mod font_picker;
 #[path = "edit_property_menus.rs"]
 mod menus;
 #[path = "pixel_ruler_properties.rs"]
 pub(super) mod rulers;
+#[path = "edit_property_split.rs"]
+pub(in crate::desktop) mod split;
 // The shared ruler fixture is also consumed by the unconditionally built
 // edit-strip tests. Only its domain-specific test cases need feature gating.
 #[cfg(test)]
@@ -26,41 +32,45 @@ pub(super) mod redaction_output_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "edit_property_tests.rs"]
 mod tests;
-pub(super) const STROKE: u16 = 1;
-pub(super) const FILL: u16 = 2;
-pub(super) const WIDTH: u16 = 3;
-pub(super) const RADIUS: u16 = 4;
-pub(super) const DASH: u16 = 5;
-pub(super) const CONSTRAIN: u16 = 6;
-pub(super) const RATIO: u16 = 7;
-pub(super) const STEP: u16 = 8;
-pub(super) const SIDES: u16 = 9;
-pub(super) const ARROW: u16 = 10;
-pub(super) const ANGLE: u16 = 11;
-pub(super) const OPACITY: u16 = 12;
-pub(super) const SMOOTH: u16 = 13;
-pub(super) const GLOW: u16 = 14;
-pub(super) const SIZE: u16 = 15;
-pub(super) const SERIAL_RADIUS: u16 = 16;
-pub(super) const FONT: u16 = 17;
-pub(super) const CELL: u16 = 18;
-pub(super) const STRENGTH: u16 = 19;
-pub(super) const ONLY_MARKS: u16 = 20;
-pub(super) const EFFECT_RECT: u16 = 21;
-pub(super) const TEXT_BOX: u16 = 22;
-pub(super) const BOX_WIDTH: u16 = 23;
-pub(super) const BOX_PAD: u16 = 24;
-pub(super) const SPOT_DENSITY: u16 = 25;
-pub(super) const LENS_ZOOM: u16 = 26;
-pub(super) const SHAPE: u16 = 27;
-pub(super) const SOLID_MASK: u16 = 28;
-pub(super) const SOLID_COLOR: u16 = 29;
-pub(super) const REVIEW_MARK: u16 = 30;
-pub(super) const CALLOUT: u16 = 31;
-pub(super) const CURVE: u16 = 32;
-pub(super) const RULER_KIND: u16 = 33;
-pub(super) const RULER_VISIBILITY: u16 = 34;
-pub(super) const RULER_SINGLE: u16 = 35;
+pub(in crate::desktop) const STROKE: u16 = 1;
+pub(in crate::desktop) const FILL: u16 = 2;
+pub(in crate::desktop) const WIDTH: u16 = 3;
+pub(in crate::desktop) const RADIUS: u16 = 4;
+pub(in crate::desktop) const DASH: u16 = 5;
+pub(in crate::desktop) const CONSTRAIN: u16 = 6;
+pub(in crate::desktop) const RATIO: u16 = 7;
+pub(in crate::desktop) const STEP: u16 = 8;
+pub(in crate::desktop) const SIDES: u16 = 9;
+pub(in crate::desktop) const ARROW: u16 = 10;
+pub(in crate::desktop) const ANGLE: u16 = 11;
+pub(in crate::desktop) const OPACITY: u16 = 12;
+pub(in crate::desktop) const SMOOTH: u16 = 13;
+pub(in crate::desktop) const GLOW: u16 = 14;
+pub(in crate::desktop) const SIZE: u16 = 15;
+pub(in crate::desktop) const SERIAL_RADIUS: u16 = 16;
+pub(in crate::desktop) const FONT: u16 = 17;
+pub(in crate::desktop) const CELL: u16 = 18;
+pub(in crate::desktop) const STRENGTH: u16 = 19;
+pub(in crate::desktop) const ONLY_MARKS: u16 = 20;
+pub(in crate::desktop) const EFFECT_RECT: u16 = 21;
+pub(in crate::desktop) const SPOT_DENSITY: u16 = 25;
+pub(in crate::desktop) const LENS_ZOOM: u16 = 26;
+pub(in crate::desktop) const SHAPE: u16 = 27;
+pub(in crate::desktop) const SOLID_MASK: u16 = 28;
+pub(in crate::desktop) const SOLID_COLOR: u16 = 29;
+pub(in crate::desktop) const REVIEW_MARK: u16 = 30;
+#[allow(dead_code)]
+pub(in crate::desktop) const CALLOUT: u16 = 31;
+pub(in crate::desktop) const RULER_LINE: u16 = 33;
+#[allow(dead_code)]
+pub(in crate::desktop) const RULER_KIND: u16 = 33;
+pub(in crate::desktop) const RULER_VISIBILITY: u16 = 34;
+pub(in crate::desktop) const RULER_SINGLE: u16 = 35;
+pub(in crate::desktop) const RULER_ANGLE: u16 = 36;
+pub(in crate::desktop) const LEADER_COLOR: u16 = 37;
+pub(in crate::desktop) const CALLOUT_CURVE: u16 = 38;
+pub(in crate::desktop) const TEXT_ALIGN_H: u16 = 39;
+pub(in crate::desktop) const TEXT_ALIGN_V: u16 = 40;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,
@@ -81,7 +91,7 @@ pub(super) unsafe fn refresh(state: &State) {
         session.context = session.context.wrapping_add(1);
         session.target = Some(MenuTarget::capture(&c));
     }
-    let fields = fields::fields(&c);
+    let fields = fields::fields_for(&c, panel);
     let context = session.context;
     let enabled = ready_with(
         state,
@@ -93,6 +103,10 @@ pub(super) unsafe fn refresh(state: &State) {
     let captions = super::property_panel_captions::Captions::new(fields.iter());
     let result = (|| -> Result<()> {
         neuro_mini_ui::set_properties(panel, context, fields, enabled)?;
+        split::sync_buttons(
+            panel,
+            &[REVIEW_MARK, RULER_VISIBILITY, TEXT_ALIGN_H, TEXT_ALIGN_V],
+        );
         let (Some(owner), Some(root)) = (
             neuro_mini_ui::owner(panel),
             neuro_mini_ui::property_window(panel),
@@ -143,14 +157,37 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         {
             return Ok(());
         }
-        if !fields::fields(&c).iter().any(|f| f.id == id) {
+        if !fields::fields_for(&c, panel).iter().any(|f| f.id == id) {
             return Ok(());
         }
         MenuTarget::capture(&c)
     };
-    if matches!(id, RULER_KIND | RULER_VISIBILITY | RULER_SINGLE) {
-        super::tool_panel::popup::preserve(state, || rulers::execute(owner, state, id, &target))?;
-    } else if matches!(id, STROKE | FILL | SOLID_COLOR | DASH | FONT | SHAPE) {
+    let menu_req = split::take_menu_request(panel, id);
+    if id == RULER_VISIBILITY && menu_req {
+        let _expanded = split::ExpandedGuard::enter(panel, RULER_VISIBILITY);
+        refresh(state);
+        super::tool_panel::popup::preserve(state, || {
+            rulers::execute(owner, state, id, &target, true)
+        })?;
+    } else if matches!(
+        id,
+        RULER_LINE | RULER_ANGLE | RULER_VISIBILITY | RULER_SINGLE
+    ) {
+        rulers::execute(owner, state, id, &target, false)?;
+    } else if id == REVIEW_MARK && menu_req {
+        let _expanded = split::ExpandedGuard::enter(panel, REVIEW_MARK);
+        refresh(state);
+        super::tool_panel::popup::preserve(state, || badge::execute_menu(owner, state, &target))?;
+    } else if matches!(id, TEXT_ALIGN_H | TEXT_ALIGN_V) && menu_req {
+        let _expanded = split::ExpandedGuard::enter(panel, id);
+        refresh(state);
+        super::tool_panel::popup::preserve(state, || {
+            align::execute_menu(owner, state, id, &target)
+        })?;
+    } else if matches!(
+        id,
+        STROKE | FILL | SOLID_COLOR | LEADER_COLOR | DASH | FONT | SHAPE
+    ) {
         super::tool_panel::popup::preserve(state, || menus::execute(owner, state, id, &target))?;
     } else {
         let mut canvas = state.canvas.borrow_mut();
@@ -165,6 +202,7 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         if id == STRENGTH {
             super::blur_input::start(owner, state);
         }
+        super::text_input::inline::sync_active(owner, state);
         super::hit_region::update(owner, state)?;
         let _ = InvalidateRect(Some(owner), None, false);
         super::tool_panel::refresh(owner);

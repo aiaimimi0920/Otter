@@ -246,9 +246,12 @@ impl Session {
                 return Err(Error::TargetChanged);
             }
             let content = frame.0.ContentSize()?;
-            // Both full-window and cropped-window capture retain the last pre-minimization frame, without presenting taskbar-thumbnail dimensions.
+            // Both full-window and cropped-window capture retain the last pre-minimization / pre-tray-hide frame,
+            // never overwriting the Live Pin with unmapped empty textures while hidden or minimized.
             if self.window_target.as_ref().is_some_and(|target| unsafe {
-                windows::Win32::UI::WindowsAndMessaging::IsIconic(target.hwnd()).as_bool()
+                let hwnd = target.hwnd();
+                windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
+                    || !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool()
             }) {
                 continue;
             }
@@ -262,11 +265,15 @@ impl Session {
                 }
                 let bounds = match target.frame_bounds() {
                     Ok(bounds) => bounds,
-                    // The source may have just minimized before bounds are read; if identity remains valid, wait for restoration rather than treating the transition as a source change.
+                    // The source may have just minimized or hidden to tray before bounds are read; if identity remains valid, wait for restoration rather than treating the transition as a source change.
                     Err(_)
                         if target.validate().is_ok()
                             && unsafe {
-                                windows::Win32::UI::WindowsAndMessaging::IsIconic(target.hwnd())
+                                let hwnd = target.hwnd();
+                                windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
+                                    || !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(
+                                        hwnd,
+                                    )
                                     .as_bool()
                             } =>
                     {

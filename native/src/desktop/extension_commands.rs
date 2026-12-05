@@ -217,12 +217,28 @@ impl Owner {
                     if let Err(error) = result {
                         eprintln!("native-extension-command: {error}");
                         if let Some(document) = document {
+                            let (title, message) = if pending
+                                .intent
+                                .command
+                                .starts_with("neuro.official/text-translation.")
+                                && super::extension_command_job::remote_command_failure(&error)
+                            {
+                                (
+                                    "integration-translation-model-unavailable",
+                                    "integration-translation-model-configure",
+                                )
+                            } else {
+                                (
+                                    "integration-extension-incomplete",
+                                    "integration-extension-retry",
+                                )
+                            };
                             if let Err(error) = super::extension_notices::show(
                                 document.window.0,
                                 &document.state,
                                 None,
-                                crate::ui_text::text("integration-extension-incomplete"),
-                                crate::ui_text::text("integration-extension-retry"),
+                                crate::ui_text::text(title),
+                                crate::ui_text::text(message),
                             ) {
                                 eprintln!("native-extension-notice: {error}");
                             }

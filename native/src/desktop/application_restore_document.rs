@@ -72,7 +72,8 @@ impl Document {
             window: doc.window.0,
             rect,
             dpi,
-            display: display_snapshot::Stamp::capture(
+            // Replacement and projection validate the local presentation, not just exported pixels.
+            display: display_snapshot::Stamp::presentation(
                 &doc.state.canvas.borrow(),
                 doc.state.resolved_display.borrow().as_ref(),
             ),

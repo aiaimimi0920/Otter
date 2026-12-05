@@ -53,6 +53,8 @@ pub(super) fn shell_class(class: &[u16]) -> bool {
     [
         "Shell_TrayWnd",
         "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland",
         "TaskListThumbnailWnd",
         "MultitaskingViewFrame",
         "XamlExplorerHostIslandWindow",
@@ -88,6 +90,16 @@ mod tests {
         let mut input = Input::default();
         assert!(shell_class(
             &"Shell_TrayWnd".encode_utf16().collect::<Vec<_>>()
+        ));
+        assert!(shell_class(
+            &"NotifyIconOverflowWindow"
+                .encode_utf16()
+                .collect::<Vec<_>>()
+        ));
+        assert!(shell_class(
+            &"TopLevelWindowForOverflowXamlIsland"
+                .encode_utf16()
+                .collect::<Vec<_>>()
         ));
         assert!(!shell_class(
             &"Shell_TrayWnd.fake".encode_utf16().collect::<Vec<_>>()

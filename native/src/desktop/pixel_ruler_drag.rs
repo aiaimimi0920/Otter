@@ -91,7 +91,7 @@ pub(in crate::desktop) unsafe fn gesture(
         };
         let release = c.ruler.list.cancel();
         c.ruler.list.marks.remove(i);
-        c.ruler.list.changed();
+        c.ruler.list.marks_changed();
         drop(c);
         if release && GetCapture() == hwnd {
             let _ = ReleaseCapture();
@@ -183,8 +183,8 @@ pub(in crate::desktop) unsafe fn gesture(
                 geometry: g,
                 stamp,
             });
+            ruler.list.overlay_changed();
         }
-        ruler.list.changed();
         let capture = ruler.list.draft.as_ref().is_some_and(|d| d.active);
         drop(c);
         if capture {
@@ -219,11 +219,13 @@ pub(in crate::desktop) unsafe fn gesture(
                 // The first press is endpoint A; the release is vertex B.
                 // Geometry always stores [vertex, A, C], including the draft.
                 d.mark.points[2] = d.mark.points[0];
+                c.ruler.list.overlay_changed();
             } else {
                 c.ruler.list.commit();
             }
+        } else {
+            c.ruler.list.overlay_changed();
         }
-        c.ruler.list.changed();
         drop(c);
         if msg == WM_LBUTTONUP && GetCapture() == hwnd {
             let _ = ReleaseCapture();

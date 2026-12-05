@@ -1,151 +1,172 @@
-//! Native keyboard-accessible choices and numeric fields mutate only the current export draft.
+//! Range sliders, dynamic visibility, and click/drag event dispatch for Collapsible Beautify Frame.
 use super::*;
-use windows::{
-    core::{Error, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use crate::desktop::{
+    modal_shell::BG_CARD,
+    modal_slider::{RangeSlider, SLIDER_CHANGED},
 };
+use crate::ui_text::format as tr_fmt;
+use windows::Win32::UI::WindowsAndMessaging::BN_CLICKED;
 
-const PRESETS: [&str; 10] = [
-    "export-original-preset",
-    "beautify-sunset",
-    "beautify-ocean",
-    "beautify-violet",
-    "beautify-mint",
-    "beautify-slate",
-    "beautify-white",
-    "beautify-graphite",
-    "beautify-transparent",
-    "beautify-custom",
-];
-const HEADERS: [&str; 3] = [
-    "beautify-header-none",
-    "beautify-header-mac",
-    "beautify-header-windows",
-];
-
-pub(super) unsafe fn select(h: HWND, id: i32, index: usize) {
-    SendDlgItemMessageW(h, id, CB_SETCURSEL, WPARAM(index), LPARAM(0));
+pub(super) struct Sliders {
+    pub(super) padding: RangeSlider,
+    pub(super) radius: RangeSlider,
+    pub(super) shadow: RangeSlider,
 }
+
 impl Controls {
-    pub(in super::super) unsafe fn valid_numbers(&self, h: HWND) -> bool {
-        Self::parse_ratio(&super::super::read_field(h, ASPECT)).is_some()
-            && [(PADDING, 256), (RADIUS, 48)].into_iter().all(|(id, max)| {
-                super::super::read_field(h, id)
-                    .parse::<u32>()
-                    .is_ok_and(|n| n <= max)
-            })
-    }
-    pub(in super::super) unsafe fn initialize(&self, h: HWND) -> Result<()> {
-        for (_, ratio) in RATIOS {
-            let value = HSTRING::from(ratio);
-            if SendDlgItemMessageW(
+    pub(in super::super) unsafe fn initialize(&mut self, h: HWND) -> Result<()> {
+        let sliders = Sliders {
+            padding: RangeSlider::create_dlu(
                 h,
-                ASPECT,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(value.as_ptr() as isize),
-            )
-            .0 < 0
-            {
-                return Err(Error::from(E_OUTOFMEMORY));
-            }
-        }
-        SendDlgItemMessageW(h, ASPECT, CB_LIMITTEXT, WPARAM(9), LPARAM(0));
-        select(h, ASPECT, 0);
-        for (id, keys) in [
-            (BACKGROUND, PRESETS.as_slice()),
-            (HEADER, HEADERS.as_slice()),
-        ] {
-            for key in keys {
-                let string = HSTRING::from(text(key));
-                if SendDlgItemMessageW(
-                    h,
-                    id,
-                    CB_ADDSTRING,
-                    WPARAM(0),
-                    LPARAM(string.as_ptr() as isize),
-                )
-                .0 < 0
-                {
-                    return Err(Error::from(E_OUTOFMEMORY));
-                }
-            }
-        }
-        for (id, n) in [(PADDING, self.padding), (RADIUS, self.radius)] {
-            crate::desktop::dialog_controls::edit(GetDlgItem(Some(h), id)?)?;
-            SendDlgItemMessageW(h, id, 0xc5, WPARAM(3), LPARAM(0));
-            label(h, id, &n.to_string())?;
-        }
+                [16, 184, 58, 11],
+                PADDING,
+                0,
+                96,
+                self.padding as i32,
+                BG_CARD,
+            )?,
+            radius: RangeSlider::create_dlu(
+                h,
+                [81, 184, 58, 11],
+                RADIUS,
+                0,
+                48,
+                self.radius as i32,
+                BG_CARD,
+            )?,
+            shadow: RangeSlider::create_dlu(
+                h,
+                [146, 184, 58, 11],
+                SHADOW_SLIDER,
+                0,
+                60,
+                i32::from(self.strength),
+                BG_CARD,
+            )?,
+        };
+        self.sliders = Some(sliders);
+        self.sync_labels(h)?;
         Ok(())
     }
 
-    pub(in super::super) unsafe fn event(
-        &mut self,
+    pub(in super::super) unsafe fn sync_labels(&self, h: HWND) -> Result<()> {
+        label(
+            h,
+            PADDING_LABEL,
+            &tr_fmt(
+                "beautify-padding",
+                &[("value", self.padding.to_string().into())],
+            ),
+        )?;
+        label(
+            h,
+            RADIUS_LABEL,
+            &tr_fmt(
+                "beautify-radius",
+                &[("value", self.radius.to_string().into())],
+            ),
+        )?;
+        label(
+            h,
+            SHADOW_LABEL,
+            &tr_fmt(
+                "beautify-shadow-strength",
+                &[("value", self.strength.to_string().into())],
+            ),
+        )?;
+        Ok(())
+    }
+
+    pub(in super::super) unsafe fn relayout(
+        &self,
         h: HWND,
-        id: i32,
-        notify: u16,
-        shadow: Option<u8>,
-    ) -> bool {
-        let selected = || SendDlgItemMessageW(h, id, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as usize;
-        match id {
-            BACKGROUND if notify == CBN_SELCHANGE as u16 => {
-                let n = selected();
-                if n >= PRESETS.len() {
-                    return false;
-                }
-                self.enabled = n != 0;
-                self.background = n.saturating_sub(1);
+        card_y: i32,
+        on: bool,
+        custom_bg: bool,
+    ) {
+        use super::super::layout::{place_dlu, place_hwnd_dlu};
+        place_dlu(h, TOGGLE, 16, card_y + 3, 188, 24, true);
+        place_dlu(h, NOTE, 0, 0, 0, 0, false);
+
+        let sy = card_y + 34;
+        place_dlu(h, BACKGROUND_LABEL, 16, sy + 2, 72, 11, on);
+        place_dlu(h, FIRST_COLOR, 120, sy, 16, 14, on && custom_bg);
+        place_dlu(h, LAST_COLOR, 139, sy, 16, 14, on && custom_bg);
+        place_dlu(h, BG_BASE + 8, 160, sy, 44, 14, on);
+        for i in 0..8 {
+            place_dlu(h, BG_BASE + i, 16 + i * 24, sy + 16, 20, 15, on);
+        }
+
+        let ry = card_y + 67;
+        place_dlu(h, RATIO_LABEL, 16, ry, 188, 10, on);
+        let rx = [(17, 38), (57, 35), (94, 35), (131, 35), (168, 35)];
+        for (i, (x, w)) in rx.into_iter().enumerate() {
+            place_dlu(h, RATIO_BASE + i as i32, x, ry + 12, w, 14, on);
+        }
+        let py = card_y + 98;
+        place_dlu(h, PADDING_LABEL, 16, py, 58, 11, on);
+        place_dlu(h, RADIUS_LABEL, 81, py, 58, 11, on);
+        place_dlu(h, SHADOW_LABEL, 146, py, 58, 11, on);
+
+        if let Some(sl) = &self.sliders {
+            place_hwnd_dlu(h, sl.padding.hwnd(), 16, py + 11, 58, 11, on);
+            place_hwnd_dlu(h, sl.radius.hwnd(), 81, py + 11, 58, 11, on);
+            place_hwnd_dlu(h, sl.shadow.hwnd(), 146, py + 11, 58, 11, on);
+            sl.padding.set_visible(on);
+            sl.radius.set_visible(on);
+            sl.shadow.set_visible(on);
+        }
+
+        let hy = card_y + 124;
+        place_dlu(h, HEADER_BASE, 17, hy, 60, 13, on);
+        place_dlu(h, HEADER_BASE + 1, 80, hy, 60, 13, on);
+        place_dlu(h, HEADER_BASE + 2, 143, hy, 60, 13, on);
+    }
+
+    pub(in super::super) unsafe fn event(&mut self, h: HWND, id: i32, notify: u16) -> bool {
+        if notify == SLIDER_CHANGED {
+            let Some(sl) = &self.sliders else {
+                return false;
+            };
+            match id {
+                PADDING => self.padding = sl.padding.value().clamp(0, 96) as u32,
+                RADIUS => self.radius = sl.radius.value().clamp(0, 48) as u32,
+                SHADOW_SLIDER => self.strength = sl.shadow.value().clamp(0, 60) as u8,
+                _ => return false,
             }
-            HEADER if notify == CBN_SELCHANGE as u16 => {
-                self.header = match selected() {
+            self.enabled = true;
+            let _ = self.sync_labels(h);
+            return true;
+        }
+        if notify != BN_CLICKED as u16 {
+            return false;
+        }
+        match id {
+            TOGGLE => {
+                self.enabled = !self.enabled;
+                true
+            }
+            id if (BG_BASE..BG_BASE + 9).contains(&id) => {
+                self.background = (id - BG_BASE) as usize;
+                self.enabled = true;
+                true
+            }
+            id if (RATIO_BASE..RATIO_BASE + 5).contains(&id) => {
+                self.ratio = RATIOS[(id - RATIO_BASE) as usize].0;
+                self.enabled = true;
+                true
+            }
+            id if (HEADER_BASE..HEADER_BASE + 3).contains(&id) => {
+                self.header = match id - HEADER_BASE {
                     0 => Header::None,
                     1 => Header::Mac,
-                    2 => Header::Windows,
-                    _ => return false,
+                    _ => Header::Windows,
                 };
                 self.enabled = true;
+                true
             }
-            PADDING | RADIUS if notify == EN_CHANGE as u16 => {
-                let max = if id == PADDING { 256 } else { 48 };
-                let Some(n) = super::super::read_field(h, id)
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|n| *n <= max)
-                else {
-                    return false;
-                };
-                let field = if id == PADDING {
-                    &mut self.padding
-                } else {
-                    &mut self.radius
-                };
-                if *field == n {
-                    return false;
-                }
-                *field = n;
-                self.enabled = true;
-            }
-            313 if notify == super::super::layout::QUALITY_CHANGED => {
-                let Some(n) = shadow else {
-                    return false;
-                };
-                self.strength = n;
-                self.enabled = true;
-            }
-            ASPECT if notify == CBN_SELCHANGE as u16 => {
-                let Some((_, name)) = RATIOS.get(selected()) else {
-                    return false;
-                };
-                return self.set_ratio(name);
-            }
-            ASPECT if notify == CBN_EDITCHANGE as u16 => {
-                return self.set_ratio(&super::super::read_field(h, id))
-            }
-            FIRST_COLOR | LAST_COLOR if notify == BN_CLICKED as u16 => {
-                return self.choose_color(h, id)
-            }
-            _ => return false,
+            FIRST_COLOR | LAST_COLOR => self.choose_color(h, id),
+            _ => false,
         }
-        true
     }
 }

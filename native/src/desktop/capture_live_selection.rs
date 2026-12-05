@@ -66,10 +66,28 @@ fn contains(outer: RECT, inner: RECT) -> bool {
         && inner.right <= outer.right
         && inner.bottom <= outer.bottom
 }
+fn intersects(a: RECT, b: RECT) -> bool {
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
 fn resolve(candidates: Vec<Candidate>, screen: RECT, whole: bool) -> Result<Request> {
-    let selected = candidates
-        .into_iter()
-        .find(|candidate| contains(candidate.bounds, screen));
+    let mut prior_occludes = false;
+    let mut selected = None;
+    for candidate in candidates {
+        if contains(candidate.bounds, screen) {
+            selected = Some(candidate);
+            break;
+        }
+        if intersects(candidate.bounds, screen) {
+            prior_occludes = true;
+        }
+    }
+    // If a higher-Z foreground window partially overlaps a dragged region (`!whole`), never bind an occluded
+    // background window behind it (which would capture/hide/control the wrong window); capture the visible screen region instead.
+    if !whole && prior_occludes {
+        crate::capture_target::Target::resolve(screen)
+            .map_err(|error| Error::new(E_FAIL, format!("Invalid Live target: {error:?}")))?;
+        return Ok(Request::Region(screen));
+    }
     let Some(candidate) = selected else {
         if whole {
             return Err(Error::new(E_ABORT, "Selected Live window unavailable"));

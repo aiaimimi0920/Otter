@@ -20,11 +20,21 @@ unsafe fn button_face(dc: HDC, item: &DRAWITEMSTRUCT, active: bool) {
             || !GetPropW(item.hwndItem, windows::core::w!("NeuroMini.Button.Hover")).is_invalid());
     let pressed = !disabled && item.itemState.0 & ODS_SELECTED.0 != 0;
     let focus = item.itemState.0 & ODS_FOCUS.0 != 0;
-    SetDCBrushColor(dc, color(if hot || pressed { p.text } else { p.control }));
+    let primary = !disabled && item.CtlID == IDOK.0 as u32;
+    SetDCBrushColor(
+        dc,
+        color(if primary && !hot && !pressed {
+            p.signal
+        } else if hot || pressed {
+            p.text
+        } else {
+            p.control
+        }),
+    );
     FillRect(dc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
     let ink = color(if disabled {
         p.muted
-    } else if hot || pressed {
+    } else if primary || hot || pressed {
         p.control
     } else if active || focus {
         p.signal

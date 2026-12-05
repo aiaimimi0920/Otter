@@ -2,9 +2,7 @@ use super::{catalog::Catalogs, text_for, DisplayLanguage, FluentValue};
 
 #[test]
 fn bundled_messages_have_complete_sources_and_valid_arguments() {
-    Catalogs::embedded()
-        .unwrap()
-        .validate_embedded_completeness();
+    Catalogs::original().validate_embedded_completeness();
 }
 
 #[test]
@@ -16,6 +14,11 @@ fn static_labels_are_cached_without_leaking_per_lookup() {
     assert_eq!(
         text_for(DisplayLanguage::SimplifiedChinese, "common-save"),
         "保存"
+    );
+    assert_eq!(text_for(DisplayLanguage::English, "tray-tooltip"), "Otter");
+    assert_eq!(
+        text_for(DisplayLanguage::SimplifiedChinese, "tray-tooltip"),
+        "Otter"
     );
 }
 

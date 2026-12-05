@@ -12,7 +12,7 @@ const ENTRIES: &[(usize, &str)] = &[
     (crate::desktop::record_entry::COMMAND, "record-title"),
     (
         crate::desktop::whiteboard_overlay::COMMAND,
-        "whiteboard-laser",
+        "tray-whiteboard",
     ),
     (context_menu::OPEN, "tray-open-image"),
 ];
@@ -41,7 +41,6 @@ pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()
     }
     super::delay::append(menu, state)?;
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-    append_pass(menu, state)?;
     let sub = Menu(CreatePopupMenu()?);
     crate::desktop::device_authorization_ui::policy::append_choices(
         sub.0,
@@ -78,19 +77,6 @@ unsafe fn append_action(menu: HMENU, state: &State, command: usize, label: &str)
         &windows::core::HSTRING::from(tray_label(state, command, crate::ui_text::text(label))),
     )
 }
-unsafe fn append_pass(menu: HMENU, state: &State) -> Result<()> {
-    let pass_on = state.click.signals.enabled.get();
-    AppendMenuW(
-        menu,
-        MF_STRING | if pass_on { MF_CHECKED } else { MF_UNCHECKED },
-        crate::desktop::pin_click_through::RESTORE,
-        &windows::core::HSTRING::from(tray_label(
-            state,
-            crate::desktop::pin_click_through::RESTORE,
-            crate::ui_text::text("pin-pass-menu"),
-        )),
-    )
-}
 const RESTORE_SHAKE: usize = 0x21c1;
 pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
     let slots = state
@@ -105,7 +91,6 @@ pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
         crate::desktop::record_entry::COMMAND if slots[6] => Some("capture.record"),
         crate::desktop::whiteboard_overlay::COMMAND if slots[7] => Some("canvas.whiteboard"),
         crate::desktop::capture_countdown::THREE if slots[3] => Some("capture.delay"),
-        crate::desktop::pin_click_through::RESTORE if slots[4] => Some("pin.restore-input"),
         _ => None,
     };
     shortcut
@@ -132,10 +117,6 @@ pub(in crate::desktop) fn execute_with(
     true
 }
 pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> bool {
-    if command == crate::desktop::pin_click_through::RESTORE {
-        state.click.signals.toggle_all.set(true);
-        return true;
-    }
     if command == RESTORE_SHAKE {
         state.shake.signals.restore.set(true);
         return true;

@@ -136,6 +136,19 @@ class BuildGateTests(unittest.TestCase):
         ):
             self.assertIn(required, launcher)
 
+    def test_only_capture_uia_worker_callers_move_to_the_standard_account(self):
+        launcher = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
+        callers = re.search(r"(?ms)^\$captureUiaWorkers = @\(\n(.*?)^\) -join ' \| '$", launcher)
+        self.assertIsNotNone(callers, "missing exact capture UIA worker filter")
+        expected = (
+            "desktop::capture_region::release::element::provider_tests::owned_list_rows_refine_the_quick_selector_and_crop_current_row",
+            "capture_uia_probe::tests::owned_offscreen_control_returns_geometry_not_content",
+            "capture_uia_probe::tests::stalled_geometry_child_times_out_and_releases_job_capacity",
+        )
+        self.assertCountEqual([row.strip() for row in callers[1].splitlines()],
+                              [f"'test(={name})'" for name in expected])
+        self.assertRegex(launcher, r'(?m)^\$ordinary = ".*\| \$captureUiaWorkers\) - test\(foreground_guard\)"$')
+
     def test_preflight_does_not_replace_or_relax_normal_gates(self):
         candidate = job("build-windows-candidate")
         warmup = candidate.index("Retest previous failed native cases")

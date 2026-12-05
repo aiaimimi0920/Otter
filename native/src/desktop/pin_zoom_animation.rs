@@ -7,7 +7,9 @@ use std::{
 };
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 const TIMER: usize = 0x4f5d;
+const OPACITY_TIMER: usize = 0x4f5e;
 const IDLE: Duration = Duration::from_millis(180);
+const OPACITY_IDLE: Duration = Duration::from_millis(90);
 #[derive(Clone, Copy)]
 struct Motion {
     last: PinRect,
@@ -16,6 +18,7 @@ struct Motion {
 #[derive(Default)]
 pub(in crate::desktop) struct Animation {
     motion: Cell<Option<Motion>>,
+    opacity_wheel: Cell<Option<Instant>>,
     moving: Cell<bool>,
     move_escape: RefCell<Option<super::move_escape::Guard>>,
     pub(super) parked: Cell<bool>,
@@ -39,6 +42,18 @@ pub(in crate::desktop) fn zoom_busy(state: &State) -> bool {
     state.pin_animation.motion.get().is_some()
         || (super::preview::active(state)
             && (!state.pin_animation.parked.get() || state.error.borrow().is_some()))
+}
+pub(in crate::desktop) fn wheel_spinning(state: &State) -> bool {
+    state.pin_animation.motion.get().is_some() || state.pin_animation.opacity_wheel.get().is_some()
+}
+pub(super) unsafe fn defer_opacity_sidebar(hwnd: HWND, state: &State) {
+    if !crate::desktop::pin_settings::is_open(state) {
+        return;
+    }
+    state.pin_animation.opacity_wheel.set(Some(Instant::now()));
+    if SetTimer(Some(hwnd), OPACITY_TIMER, 32, None) == 0 {
+        state.pin_animation.opacity_wheel.set(None);
+    }
 }
 pub(in crate::desktop) fn moving(state: &State) -> bool {
     state.pin_animation.moving.get()
@@ -169,6 +184,9 @@ unsafe fn cancel(hwnd: HWND, state: &State) {
     if state.pin_animation.motion.take().is_some() {
         let _ = KillTimer(Some(hwnd), TIMER);
     }
+    if state.pin_animation.opacity_wheel.take().is_some() {
+        let _ = KillTimer(Some(hwnd), OPACITY_TIMER);
+    }
     super::preview::finish(hwnd, state, true);
 }
 pub(in crate::desktop) unsafe fn stop(hwnd: HWND, state: &State) {
@@ -227,6 +245,17 @@ pub(in crate::desktop) unsafe fn dispatch(
             cancel(hwnd, state);
         }
     }
+    if msg == WM_TIMER && wp.0 == OPACITY_TIMER {
+        if let Some(at) = state.pin_animation.opacity_wheel.get() {
+            if at.elapsed() >= OPACITY_IDLE || !IsWindowVisible(hwnd).as_bool() {
+                state.pin_animation.opacity_wheel.set(None);
+                let _ = KillTimer(Some(hwnd), OPACITY_TIMER);
+            }
+        } else {
+            let _ = KillTimer(Some(hwnd), OPACITY_TIMER);
+        }
+        return Some(LRESULT(0));
+    }
     if msg != WM_TIMER || wp.0 != TIMER {
         return None;
     }
@@ -253,7 +282,7 @@ pub(in crate::desktop) unsafe fn dispatch(
 #[cfg(test)]
 pub(in crate::desktop) unsafe fn settle(hwnd: HWND, state: &State) {
     let deadline = Instant::now() + Duration::from_secs(3);
-    while state.pin_animation.motion.get().is_some() {
+    while wheel_spinning(state) {
         assert!(Instant::now() < deadline, "zoom timer did not finish");
         let mut message = MSG::default();
         if PeekMessageW(&mut message, Some(hwnd), WM_TIMER, WM_TIMER, PM_REMOVE).as_bool() {

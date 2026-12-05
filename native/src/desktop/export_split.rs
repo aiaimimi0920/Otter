@@ -3,14 +3,14 @@
 use super::{read_field, Format};
 use crate::{
     desktop::{export, image::Image, Apartment},
-    image_smart_split::Page,
+    image_smart_split::{Failure, Page},
     pixels::Pixels,
     ui_text::{format, text},
 };
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, Ordering},
 };
 use windows::{
     core::{Error, Result as WinResult, HSTRING},
@@ -74,25 +74,41 @@ pub(super) unsafe fn selection(hwnd: HWND, fmt: Format) -> Result<Option<Page>, 
     };
     Ok(Some(page))
 }
-fn extract(image: &Image, horizontal: bool, range: Range<u32>) -> Result<Image, String> {
+fn check(stopped: &impl Fn() -> bool) -> WinResult<()> {
+    if stopped() {
+        Err(Error::from(E_ABORT))
+    } else {
+        Ok(())
+    }
+}
+fn extract(
+    image: &Image,
+    horizontal: bool,
+    range: Range<u32>,
+    stopped: impl Fn() -> bool,
+    reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
+) -> WinResult<Image> {
+    check(&stopped)?;
     let (x, y, w, h) = if horizontal {
         (range.start, 0, range.len() as u32, image.height)
     } else {
         (0, range.start, image.width, range.len() as u32)
     };
-    let count = crate::viewport::checked_image_bytes(w, h)
-        .ok_or_else(|| Error::from(E_INVALIDARG).to_string())?;
-    let budget = || Error::from(E_OUTOFMEMORY).to_string();
-    let mut lease = crate::pixels::reserve(count).ok_or_else(budget)?;
+    let count =
+        crate::viewport::checked_image_bytes(w, h).ok_or_else(|| Error::from(E_INVALIDARG))?;
+    let budget = || Error::from(E_OUTOFMEMORY);
+    let mut lease = reserve(count).ok_or_else(budget)?;
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(count).map_err(|_| budget())?;
     if !lease.grow_to(bytes.capacity()) {
         return Err(budget());
     }
     for row in y..y + h {
+        check(&stopped)?;
         let i = ((row * image.width + x) * 4) as usize;
         bytes.extend_from_slice(&image.pixels[i..i + w as usize * 4]);
     }
+    check(&stopped)?;
     Ok(Image {
         width: w,
         height: h,
@@ -106,12 +122,21 @@ pub(super) fn write_pages(
     stop: &AtomicBool,
 ) -> Result<(), String> {
     let before = |error: String| format("export-split-before", &[("error", error.into())]);
+    let stopped = || stop.load(Ordering::Acquire);
+    check(&stopped).map_err(|e| before(e.to_string()))?;
     let _apt = Apartment::new().map_err(|e| before(e.to_string()))?;
     let image = Image::from_encoded(&bytes).map_err(|e| before(e.to_string()))?;
     drop(bytes);
     let plan = page
-        .plan(image.width, image.height, &image.pixels)
-        .map_err(|_| before(text("export-split-plan-invalid").into()))?;
+        .plan_cancellable(image.width, image.height, &image.pixels, stopped)
+        .map_err(|error| {
+            before(match error {
+                Failure::Cancelled => Error::from(E_ABORT).to_string(),
+                Failure::Dimensions | Failure::TooManyParts => {
+                    text("export-split-plan-invalid").into()
+                }
+            })
+        })?;
     let stem = base
         .file_stem()
         .and_then(|n| n.to_str())
@@ -120,7 +145,14 @@ pub(super) fn write_pages(
     for (i, range) in plan.parts.into_iter().enumerate() {
         let path = part_path(i + 1);
         let save = || {
-            let tile = extract(&image, plan.horizontal, range)?;
+            let tile = extract(
+                &image,
+                plan.horizontal,
+                range,
+                stopped,
+                crate::pixels::reserve,
+            )
+            .map_err(|e| e.to_string())?;
             let encoded = export::png_raw(&tile, stop).map_err(|e| e.to_string())?;
             crate::session_file_write::Staged::prepare_bytes(&path, encoded, stop)
                 .and_then(|s| s.commit_new(stop))

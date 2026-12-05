@@ -59,8 +59,8 @@ fn direct_mp4_1080p_wall_clock_preserves_admitted_ids_and_pts() {
     measure::<1920, 1080>(60, 3600, 64, 12, true, true);
 }
 #[test]
-fn direct_mp4_ten_minutes_decodes_each_source_id_and_timestamp() {
-    measure::<128, 64>(60, 36000, 8, 16, false, true);
+fn direct_mp4_three_minutes_decodes_each_source_id_and_timestamp() {
+    measure::<128, 64>(60, 10_800, 8, 16, false, true);
 }
 #[test]
 fn direct_mp4_cancel_discards_private_stage_and_refuses_translucent_source() {
@@ -139,7 +139,13 @@ fn measure<const W: usize, const H: usize>(
     let ms = frames * 1000 / fps;
     let direct = full_motion && frames >= 3600;
     let mut s = if direct {
-        Session::direct_mp4(&dir.0, [W as u16, H as u16], 256 << 20, 0, &stop)
+        Session::direct_mp4(
+            &dir.0,
+            [W as u16, H as u16],
+            otter_runtime::record_webp::MAX_RECORD_BYTES,
+            0,
+            &stop,
+        )
     } else {
         Session::start(
             &dir.0,

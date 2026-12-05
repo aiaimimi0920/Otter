@@ -175,8 +175,16 @@ pub(in crate::desktop) unsafe fn execute(hwnd: HWND, state: &State, command: usi
         return crate::desktop::device_authorization_ui::execute(hwnd, state, command);
     }
     match command {
-        crate::desktop::naming_input::COMMAND => crate::desktop::naming_input::edit(hwnd, state),
-        crate::desktop::cache_input::COMMAND => crate::desktop::cache_input::edit(hwnd, state),
+        crate::desktop::naming_input::COMMAND => crate::desktop::reference_ui::preferences(
+            hwnd,
+            state,
+            crate::desktop::preferences_dialog::Page::Naming,
+        ),
+        crate::desktop::cache_input::COMMAND => crate::desktop::reference_ui::preferences(
+            hwnd,
+            state,
+            crate::desktop::preferences_dialog::Page::Cache,
+        ),
         NEW_WINDOW => request(hwnd, state),
         EXIT_APPLICATION => request_exit(hwnd, state),
         SAVE_SESSION_AS => save_ui::request(hwnd, state),

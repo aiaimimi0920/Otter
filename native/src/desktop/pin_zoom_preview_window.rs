@@ -187,6 +187,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     })
 }
 unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_WINDOWPOSCHANGING {
+        super::super::constrain_frame_order(hwnd, lp);
+    }
     if msg == WM_NCCREATE {
         SetWindowLongPtrW(
             hwnd,

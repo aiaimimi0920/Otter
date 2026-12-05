@@ -23,6 +23,7 @@ pub fn retain_restore_error(first: &mut Option<Error>, error: Error) {
 }
 struct Recovery {
     snapshot: Snapshot,
+    keep_tray_rendering: bool,
     retire: Box<dyn Fn() -> Result<()>>,
     restored: Cell<bool>,
     hide_attempted: Cell<bool>,
@@ -149,6 +150,14 @@ impl Lease {
         snapshot: Snapshot,
         retire: impl Fn() -> Result<()> + 'static,
     ) -> Result<bool> {
+        self.arm_mode(snapshot, false, retire)
+    }
+    pub fn arm_mode(
+        &self,
+        snapshot: Snapshot,
+        keep_tray_rendering: bool,
+        retire: impl Fn() -> Result<()> + 'static,
+    ) -> Result<bool> {
         if self.0.busy.get() {
             return Err(Error::new(E_ABORT, "Live visibility operation in progress"));
         }
@@ -169,6 +178,7 @@ impl Lease {
         }
         *saved = Some(Rc::new(Recovery {
             snapshot,
+            keep_tray_rendering,
             retire: Box::new(retire),
             restored: Cell::new(false),
             hide_attempted: Cell::new(false),
@@ -196,19 +206,28 @@ impl Lease {
             return Err(Error::new(E_ABORT, "Live recovery retirement is pending"));
         }
         if snapshot.hidden.get() {
-            // Later native minimization stops source rendering; restore logical hiding from the first snapshot without replacing recovery registration.
+            // Later native minimization or tray-hide (`SW_HIDE`) stops DWM rendering; restore logical hiding without replacing recovery registration.
             self.0.target.validate()?;
-            if unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(self.0.target.hwnd()) }
-                .as_bool()
-            {
-                snapshot.snapshot.apply_hidden()?;
+            let hwnd = self.0.target.hwnd();
+            let needs_rehide = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
+                    || ((snapshot.snapshot.visible || snapshot.keep_tray_rendering)
+                        && !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd)
+                            .as_bool())
+            };
+            if needs_rehide {
+                snapshot
+                    .snapshot
+                    .apply_hidden_mode(snapshot.keep_tray_rendering)?;
             }
             return Ok(false);
         }
         if snapshot.hide_attempted.replace(true) {
             return Err(Error::new(E_ABORT, "Live source hide rollback is pending"));
         }
-        let result = snapshot.snapshot.apply_hidden();
+        let result = snapshot
+            .snapshot
+            .apply_hidden_mode(snapshot.keep_tray_rendering);
         if result.is_ok() {
             snapshot.hidden.set(true);
         }

@@ -130,6 +130,10 @@ impl Job {
 fn diagnostic(error: Error) -> String {
     format!("extension command: {error:?}")
 }
+pub(super) fn remote_command_failure(diagnostic: &str) -> bool {
+    diagnostic.starts_with("extension command: Remote { code: \"invalid_input\"")
+        || diagnostic.starts_with("extension command: Remote { code: \"runtime_fault\"")
+}
 impl Drop for Job {
     fn drop(&mut self) {
         self.cancel();

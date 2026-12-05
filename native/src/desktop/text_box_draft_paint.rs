@@ -46,7 +46,7 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
             ..Default::default()
         })?;
     t.BindDC(dc, &rc)?;
-    t.SetTextAntialiasMode(if v.keyed {
+    t.SetTextAntialiasMode(if v.keyed.get() {
         D2D1_TEXT_ANTIALIAS_MODE_ALIASED
     } else {
         D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
@@ -78,12 +78,13 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
         brush.SetColor(&rgba(ink));
         m.layout.draw(&t, &brush, [0., 0.])?;
         if a == b && GetFocus() == v.edit {
-            brush.SetColor(&rgba(COLORREF(GetSysColor(COLOR_WINDOWTEXT))));
+            let caret = if ink == bg { COLORREF(0x00ffffff) } else { ink };
+            brush.SetColor(&rgba(caret));
             t.FillRectangle(
                 &D2D_RECT_F {
                     left: cx,
                     top: cy,
-                    right: cx + 1. / v.scale,
+                    right: cx + 1.5 / v.scale,
                     bottom: cy + ch,
                 },
                 &brush,

@@ -1,7 +1,7 @@
 //! Native layout/rendering for the baseline 250x300 search menu; picker still owns catalog, authorization, and creation transactions.
 use super::*;
+use crate::desktop::modal_shell;
 use windows::Win32::{Graphics::Gdi::*, UI::Controls::*};
-const SURFACE: u32 = 0x120d0a;
 
 pub(super) unsafe fn visible(hwnd: HWND, id: i32, shown: bool) {
     let child = GetDlgItem(Some(hwnd), id).unwrap_or_default();
@@ -83,7 +83,8 @@ pub(super) unsafe fn layout(hwnd: HWND) -> Result<()> {
         Some(WPARAM(0)),
         Some(LPARAM(px(30) as isize)),
     );
-    let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, px(18), px(18));
+    let _ = modal_shell::install(hwnd, &[SEARCH], &[], &[]);
+    let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, px(16), px(16));
     if region.is_invalid() {
         return Err(Error::from_win32());
     }
@@ -110,7 +111,10 @@ pub(super) unsafe fn paint(
         let result = neuro_mini_ui::paint_batch::window(hwnd, dc, |out| {
             let mut rect = RECT::default();
             GetClientRect(hwnd, &mut rect)?;
-            theme::fill(out, &rect, SURFACE);
+            SetDCBrushColor(out, modal_shell::bgr(modal_shell::bg_modal()));
+            FillRect(out, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
+            SetDCBrushColor(out, modal_shell::bgr(modal_shell::BORDER_OUTER));
+            FrameRect(out, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
             Ok(())
         });
         let _ = EndPaint(hwnd, &ps);
@@ -136,16 +140,19 @@ pub(super) unsafe fn paint(
     }
     if matches!(msg, WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX) {
         let dc = HDC(wp.0 as *mut _);
-        SetTextColor(dc, COLORREF(0x9f9a92));
-        SetBkColor(dc, COLORREF(SURFACE));
-        SetDCBrushColor(dc, COLORREF(SURFACE));
+        let bg = modal_shell::bgr(modal_shell::bg_modal());
+        SetTextColor(dc, modal_shell::bgr(modal_shell::text_muted()));
+        SetBkColor(dc, bg);
+        SetDCBrushColor(dc, bg);
         return Some(GetStockObject(DC_BRUSH).0 as isize);
     }
     None
 }
 unsafe fn draw(item: &DRAWITEMSTRUCT, ui: &Ui<'_>) {
     let list = item.CtlID == LIST as u32;
-    theme::fill(item.hDC, &item.rcItem, SURFACE);
+    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+    SetDCBrushColor(item.hDC, modal_shell::bgr(modal_shell::bg_modal()));
+    FillRect(item.hDC, &item.rcItem, brush);
     if list && item.itemID == u32::MAX {
         return;
     }
@@ -155,20 +162,38 @@ unsafe fn draw(item: &DRAWITEMSTRUCT, ui: &Ui<'_>) {
     if list {
         rect.bottom -= (2 * GetDpiForWindow(item.hwndItem).max(96) / 96) as i32;
     }
-    theme::fill(
+    let fill_rgb = if !allowed {
+        0x151921
+    } else if selected {
+        0x273120
+    } else {
+        modal_shell::BG_CARD
+    };
+    let pen = HPEN(GetStockObject(DC_PEN).0);
+    let ob = SelectObject(item.hDC, HGDIOBJ(brush.0));
+    let op = SelectObject(item.hDC, HGDIOBJ(pen.0));
+    SetDCBrushColor(item.hDC, modal_shell::bgr(fill_rgb));
+    SetDCPenColor(
         item.hDC,
-        &rect,
-        if !allowed {
-            0x191410
-        } else if selected {
-            0x433930
+        modal_shell::bgr(if selected && allowed {
+            modal_shell::accent()
         } else {
-            0x2d2620
-        },
+            modal_shell::BORDER_CARD
+        }),
     );
+    let r = modal_shell::px(item.hwndItem, 6);
+    let _ = RoundRect(item.hDC, rect.left, rect.top, rect.right, rect.bottom, r, r);
+    let _ = SelectObject(item.hDC, ob);
+    let _ = SelectObject(item.hDC, op);
     SetTextColor(
         item.hDC,
-        COLORREF(if allowed { 0xebe6e2 } else { 0x6b6159 }),
+        modal_shell::bgr(if !allowed {
+            modal_shell::text_muted()
+        } else if selected {
+            modal_shell::accent()
+        } else {
+            modal_shell::text_main()
+        }),
     );
     SetBkMode(item.hDC, TRANSPARENT);
     let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
@@ -195,12 +220,12 @@ unsafe fn draw(item: &DRAWITEMSTRUCT, ui: &Ui<'_>) {
             })
             .unwrap_or_default()
     } else if item.CtlID == CLEAR as u32 || item.CtlID == IDCANCEL.0 as u32 {
-        "×".into()
+        "✕".into()
     } else {
         text(item.hwndItem)
     };
-    rect.left += 6;
-    rect.right -= 6;
+    rect.left += 8;
+    rect.right -= 8;
     DrawTextW(
         item.hDC,
         &mut label.encode_utf16().collect::<Vec<_>>(),
@@ -212,8 +237,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT, ui: &Ui<'_>) {
             | if list { DT_LEFT } else { DT_CENTER },
     );
     if item.itemState.0 & ODS_FOCUS.0 != 0 {
-        SetDCBrushColor(item.hDC, COLORREF(0x38ffd9));
-        FrameRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
+        SetDCBrushColor(item.hDC, modal_shell::bgr(modal_shell::accent()));
+        FrameRect(item.hDC, &item.rcItem, brush);
     }
     SelectObject(item.hDC, old);
 }

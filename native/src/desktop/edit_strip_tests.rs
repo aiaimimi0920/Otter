@@ -278,7 +278,7 @@ fn anchors_prefer_above_then_below_and_respect_negative_work_area() {
 
 #[test]
 fn dropdown_modal_refresh_keeps_all_buttons_and_properties_in_their_real_state() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let f = Fixture::new();
         f.state
             .canvas
@@ -299,7 +299,47 @@ fn dropdown_modal_refresh_keeps_all_buttons_and_properties_in_their_real_state()
         )
         .unwrap();
         assert!(IsWindowEnabled(number).as_bool());
+        let popup_composited = |owner| {
+            unsafe extern "system" fn proc(
+                hwnd: HWND,
+                msg: u32,
+                wp: WPARAM,
+                lp: LPARAM,
+            ) -> LRESULT {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            let instance = HINSTANCE(GetModuleHandleW(None).unwrap().0);
+            let class = w!("Otter.EditStrip.PopupPaintTest");
+            let registered = RegisterClassW(&WNDCLASSW {
+                hInstance: instance,
+                lpszClassName: class,
+                lpfnWndProc: Some(proc),
+                ..Default::default()
+            });
+            assert!(registered != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
+            let popup = Window(
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    class,
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    40,
+                    40,
+                    Some(owner),
+                    None,
+                    Some(instance),
+                    None,
+                )
+                .unwrap(),
+            );
+            let _ = ShowWindow(popup.0, SW_SHOWNOACTIVATE);
+            GetWindowLongPtrW(popup.0, GWL_EXSTYLE) as u32 & WS_EX_COMPOSITED.0 != 0
+        };
         let result: Result<()> = super::super::popup::preserve(&f.state, || {
+            assert!(popup_composited(f.panel.0));
+            assert!(!popup_composited(f.owner.0));
             let _modal = crate::desktop::file_dialog::Guard::begin(&f.state.file_dialog).unwrap();
             // refresh runs after every host message; the original implementation disabled the whole bar through its own menu gate.
             SendMessageW(f.owner.0, WM_NULL, None, None);
@@ -313,6 +353,7 @@ fn dropdown_modal_refresh_keeps_all_buttons_and_properties_in_their_real_state()
         assert!(result.is_err());
         assert!(!f.state.file_dialog.get());
         assert!(!super::super::popup::active(&f.state));
+        assert!(!popup_composited(f.panel.0));
         assert_eq!(enabled(), before);
-    }
+    });
 }

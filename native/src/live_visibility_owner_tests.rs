@@ -303,3 +303,59 @@ fn explicit_b_input_rearms_recalled_minimized_source_for_all_peers() {
     assert_eq!(restored.normal_position, minimized.normal_position);
     assert_eq!(restored.layered, minimized.layered);
 }
+
+#[test]
+fn recalled_tray_hidden_source_rearms_background_rendering_and_restores_tray_hide_on_exit() {
+    let window = Window(unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("tray visibility owner fixture"),
+            WS_POPUP,
+            24,
+            24,
+            40,
+            40,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+    });
+    unsafe {
+        let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+    }
+    let mut owner = owner();
+    let protection = owner.acquire(window.target()).unwrap();
+    advance(&mut owner, |_| {
+        protection.poll().unwrap();
+        protection.source.armed.get()
+    });
+    protection.source.recalled.set(true);
+    advance(&mut owner, |owner| owner.journal.is_none());
+
+    // User shrinks the recalled browser/app to the system tray (`SW_HIDE`).
+    unsafe {
+        let _ = ShowWindow(window.0, SW_HIDE);
+    }
+    assert!(!unsafe { IsWindowVisible(window.0) }.as_bool());
+    assert!(protection.needs_background_resume());
+    assert!(owner.resume_minimized(&protection).unwrap());
+    advance(&mut owner, |_| {
+        protection.poll().unwrap();
+        protection.source.armed.get()
+    });
+    assert!(!protection.recalled());
+    assert!(unsafe { IsWindowVisible(window.0) }.as_bool());
+    let hidden = Snapshot::read(&window.target()).unwrap();
+    assert_eq!(hidden.layered.unwrap().alpha, 1);
+    assert_ne!(hidden.extended_style & WS_EX_TOOLWINDOW.0 as isize, 0);
+
+    // Closing the Live Pin restores the app's tray-hidden (`!visible`) state without popping it up on screen.
+    drop(protection);
+    owner.close();
+    advance(&mut owner, Owner::finished);
+    assert!(!unsafe { IsWindowVisible(window.0) }.as_bool());
+    assert_eq!(unsafe { GetWindowLongPtrW(window.0, GWL_EXSTYLE) }, 0);
+}

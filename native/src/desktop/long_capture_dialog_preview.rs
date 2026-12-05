@@ -5,8 +5,11 @@ use windows::Win32::{Graphics::Gdi::*, UI::Controls::DRAWITEMSTRUCT};
 pub(in crate::desktop) fn prepare(image: Image) -> Result<Image, crate::long_capture::Error> {
     prepare_with(image, crate::pixels::reserve)
 }
-pub(in crate::desktop) fn jpeg_preview(image: Image) -> Result<Image, crate::long_capture::Error> {
-    composite(image, Some(255), crate::pixels::reserve)
+pub(in crate::desktop) fn export_preview(
+    image: Image,
+    white_matte: bool,
+) -> Result<Image, crate::long_capture::Error> {
+    composite(image, Some(white_matte), crate::pixels::reserve)
 }
 fn prepare_with(
     image: Image,
@@ -16,7 +19,7 @@ fn prepare_with(
 }
 fn composite(
     image: Image,
-    matte: Option<u32>,
+    export_matte: Option<bool>,
     reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
 ) -> Result<Image, crate::long_capture::Error> {
     use crate::long_capture::Error;
@@ -42,15 +45,18 @@ fn composite(
     for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
         let x = index % image.width as usize;
         let y = index / image.width as usize;
-        let background = matte.unwrap_or(if ((x / 8) + (y / 8)).is_multiple_of(2) {
-            208u32
-        } else {
-            168
-        });
+        let even = ((x / 8) + (y / 8)).is_multiple_of(2);
+        let [b, g, r] = match (export_matte, even) {
+            (Some(true), _) => [255; 3],
+            (Some(false), true) => [0x24, 0x1c, 0x18],
+            (Some(false), false) => [0x31, 0x26, 0x20],
+            (None, true) => [208; 3],
+            (None, false) => [168; 3],
+        };
         let alpha = u32::from(pixel[3]);
-        for channel in &mut pixel[..3] {
-            *channel =
-                ((u32::from(*channel) * alpha + background * (255 - alpha) + 127) / 255) as u8;
+        for (channel, background) in pixel[..3].iter_mut().zip([b, g, r]) {
+            let foreground = u32::from(*channel) * export_matte.map_or(alpha, |_| 255);
+            *channel = ((foreground + background * (255 - alpha) + 127) / 255).min(255) as u8;
         }
         pixel[3] = 255;
     }
@@ -69,6 +75,10 @@ pub(in crate::desktop) unsafe fn paint_on(
     background: HBRUSH,
 ) {
     FillRect(item.hDC, &item.rcItem, background);
+    paint_pixels(item, image);
+}
+
+pub(in crate::desktop) unsafe fn paint_pixels(item: &DRAWITEMSTRUCT, image: Option<&Image>) {
     let Some(image) = image else {
         return;
     };
@@ -111,6 +121,21 @@ pub(in crate::desktop) unsafe fn paint_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn export_preview_composites_premultiplied_pixels_on_dark_or_jpeg_matte() {
+        let source = Image {
+            width: 9,
+            height: 1,
+            pixels: [0, 0, 50, 128].repeat(9).into(),
+        };
+        let dark = export_preview(source.clone(), false).unwrap();
+        let jpeg = export_preview(source.clone(), true).unwrap();
+        assert_eq!(&dark.pixels[..4], &[18, 14, 62, 255]);
+        assert_eq!(&dark.pixels[32..36], &[24, 19, 66, 255]);
+        assert_eq!(&jpeg.pixels[..4], &[127, 127, 177, 255]);
+        assert_eq!(&source.pixels[..4], &[0, 0, 50, 128]);
+    }
+
     #[test]
     fn transparent_holes_render_as_checkerboard_without_changing_covered_black_or_source() {
         let mut bytes = vec![0; 16 * 4];

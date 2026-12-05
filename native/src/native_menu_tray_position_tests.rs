@@ -36,6 +36,28 @@ fn tray_root_anchors_bottom_left_or_right_to_the_requested_point() {
     let owner = Owner::new();
     let work = work_area();
     let y = work.top + (work.bottom - work.top) / 2;
+    // The normal root has 13 rows (14 when shake recovery is available), not a 12-row viewport.
+    let rows = (1..=14)
+        .map(|id| {
+            let mut item = tree().remove(0);
+            item.children = None;
+            item.command = id;
+            item.label = "Pin".into();
+            item
+        })
+        .collect();
+    let compact =
+        Cascade::open_with_tray_mode(owner.0, rows, POINT { x: work.left, y }, true).unwrap();
+    let page = &compact.pages[0];
+    let capacity = ((work.bottom - work.top) / page.layout.row).max(1) as usize;
+    assert_eq!(page.visible, 14.min(capacity));
+    let rect = bounds(&compact, 0);
+    assert_eq!(
+        rect.bottom - rect.top,
+        page.visible as i32 * page.layout.row
+    );
+    assert!(rect.right - rect.left < page.layout.row * 10);
+    drop(compact);
     for (x, right) in [(work.left + 8, false), (work.right - 8, true)] {
         let point = POINT { x, y };
         let menu = tray(owner.0, point);

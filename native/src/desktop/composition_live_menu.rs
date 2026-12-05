@@ -23,6 +23,10 @@ pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {
     let menu = GetSystemMenu(hwnd, false);
     for (command, label) in [
         (
+            super::super::board::LIVE_BOARD_CMD,
+            &windows::core::HSTRING::from(crate::ui_text::text("live-board-menu")),
+        ),
+        (
             0x1f90,
             &windows::core::HSTRING::from(crate::ui_text::text("integration-disconnect-live")),
         ),
@@ -102,12 +106,24 @@ pub(super) unsafe fn handle(
         crate::desktop::application::chrome::ports::request(&state.chrome, hwnd);
         return true;
     }
+    if message == WM_SYSCOMMAND && (wp.0 & 0xfff0) == super::super::board::LIVE_BOARD_CMD {
+        if !state.closed.get() && !state.group_hidden.get() && !state.group_locked.get() {
+            super::pin::toggle_board(hwnd, state);
+        }
+        return true;
+    }
     let alt = message == WM_SYSKEYDOWN
         && local::pressed(VK_MENU)
         && !local::pressed(VK_CONTROL)
         && !local::pressed(VK_SHIFT)
         && !local::pressed(VK_LWIN)
         && !local::pressed(VK_RWIN);
+    if alt && wp.0 == usize::from(b'B') {
+        if !state.closed.get() && !state.group_hidden.get() && !state.group_locked.get() {
+            super::pin::toggle_board(hwnd, state);
+        }
+        return true;
+    }
     if alt && wp.0 == VK_DELETE.0 as usize {
         local::drag::cancel(hwnd, state);
         input::cancel(hwnd, state);
@@ -119,28 +135,7 @@ pub(super) unsafe fn handle(
     if (alt && wp.0 == VK_SPACE.0 as usize)
         || (state.drag.get().is_none() && message == WM_RBUTTONUP && corner(hwnd, state, lp))
     {
-        show_with(hwnd, state, |menu| {
-            if !IsWindowVisible(hwnd).as_bool() {
-                return 0;
-            }
-            let mut point = POINT::default();
-            if GetCursorPos(&mut point).is_err() {
-                return 0;
-            }
-            let _ = SetForegroundWindow(hwnd);
-            let command = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                point.x,
-                point.y,
-                None,
-                hwnd,
-                None,
-            )
-            .0 as usize;
-            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            command
-        });
+        show_themed(hwnd, state);
         return true;
     }
     // Right-clicking yellow corners belongs to the menu; never send an isolated down to the source window.
@@ -150,6 +145,80 @@ pub(super) unsafe fn handle(
     }
     false
 }
+pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> {
+    let tr = crate::ui_text::text;
+    let entry =
+        |command: usize, label: &str, enabled: bool, checked: bool| crate::native_menu::Item {
+            delete: None,
+            preview: None,
+            thumbnail: None,
+            command,
+            label: label.to_owned(),
+            enabled,
+            checked,
+            radio: false,
+            default: false,
+            separator: false,
+            children: None,
+        };
+    let sep = || crate::native_menu::Item {
+        delete: None,
+        preview: None,
+        thumbnail: None,
+        command: 0,
+        label: String::new(),
+        enabled: false,
+        checked: false,
+        radio: false,
+        default: false,
+        separator: true,
+        children: None,
+    };
+    let mut items = Vec::with_capacity(7);
+    {
+        let inp = state.input.borrow();
+        if inp.allowed && !inp.remote {
+            let label = if inp.failed {
+                tr("integration-source-control-failed")
+            } else {
+                tr("live-menu-control-source")
+            };
+            let active = inp.enabled || (inp.desired && !inp.failed);
+            items.push(entry(input::TOGGLE, label, true, active));
+        }
+    }
+    let unlocked = !state.group_locked.get() && !state.group_hidden.get();
+    items.push(entry(
+        super::super::board::LIVE_BOARD_CMD,
+        tr("live-board-menu"),
+        unlocked,
+        state.pin.board.is_active(),
+    ));
+    items.push(sep());
+    items.push(entry(0x1fe0, tr("live-menu-freeze-pin"), unlocked, false));
+    items.push(sep());
+    items.push(entry(0x1fd0, tr("live-menu-close-recycle"), true, false));
+    items.push(entry(0x1fc0, tr("live-menu-discard"), true, false));
+    items
+}
+
+unsafe fn show_themed(hwnd: HWND, state: &State) {
+    let items = streamlined_items(state);
+    show_with(hwnd, state, |_| {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return 0;
+        }
+        let mut point = POINT::default();
+        if GetCursorPos(&mut point).is_err() {
+            return 0;
+        }
+        crate::native_menu::cascade::track_auto_width(hwnd, items, point)
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+    });
+}
+
 unsafe fn show_with(hwnd: HWND, state: &State, select: impl FnOnce(HMENU) -> usize) {
     if state.menu_open.replace(true) {
         return;

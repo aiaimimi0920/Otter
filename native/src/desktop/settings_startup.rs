@@ -44,6 +44,11 @@ impl Loaded {
                 .map_err(|error| Error::new(E_INVALIDARG, error))?;
             state.ruler_options.set(rulers);
             state.canvas.borrow_mut().ruler.list.apply_options(rulers);
+            let opacity_locked = source
+                .document()
+                .pin_opacity_floor_locked()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?;
+            state.opacity_floor_locked.set(opacity_locked);
         }
         Ok(())
     }

@@ -203,3 +203,37 @@ fn drag_geometry_does_not_refresh_sidebar_fields_but_timer_and_exit_do() {
         );
     });
 }
+
+#[test]
+fn opacity_wheel_spin_defers_sidebar_rebuild_until_idle_settlement() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let f = Fixture::new();
+        let _ = ShowWindow(f.owner.0, SW_SHOWNOACTIVATE);
+        let _ = ShowWindow(f.panel.0, SW_SHOWNOACTIVATE);
+        let panel = open(&f);
+        let opacity_edit = field(panel, settings::OPACITY);
+        let read_text = |h: HWND| {
+            let mut buf = [0u16; 16];
+            let n = GetWindowTextW(h, &mut buf) as usize;
+            String::from_utf16_lossy(&buf[..n])
+        };
+        assert_eq!(read_text(opacity_edit), "100");
+        crate::desktop::pin_window::opacity_wheel(
+            f.owner.0,
+            &f.state,
+            WPARAM((-120i16 as u16 as usize) << 16),
+        );
+        assert!(crate::desktop::pin_window::animation::wheel_spinning(
+            &f.state
+        ));
+        crate::desktop::tool_panel::refresh(f.owner.0);
+        assert_eq!(
+            read_text(opacity_edit),
+            "100",
+            "sidebar must not rebuild synchronously on every wheel tick"
+        );
+        crate::desktop::pin_window::animation::settle(f.owner.0, &f.state);
+        crate::desktop::tool_panel::refresh(f.owner.0);
+        assert_eq!(read_text(opacity_edit), "88");
+    });
+}

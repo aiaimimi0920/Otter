@@ -203,40 +203,74 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
         return;
     };
     super::capture_countdown::cancel();
-    let run = || -> Result<()> {
-        let mut monitor = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        GetMonitorInfoW(
-            MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        )
-        .ok()?;
-        let board = Board::new(monitor.rcMonitor);
-        let code = DialogBoxIndirectParamW(
-            None,
-            template().as_ptr().cast(),
-            Some(owner),
-            Some(proc),
-            LPARAM(&board as *const _ as isize),
-        );
-        if let Some(e) = board.error.take() {
-            return Err(e);
-        }
-        if code == -1 {
-            return Err(Error::from_win32());
-        }
-        Ok(())
-    };
-    if let Err(e) = run() {
+    let _ = (template, proc, Board::new);
+    if let Err(e) = run_screen_whiteboard(owner, state) {
         MessageBoxW(
             Some(owner),
             &HSTRING::from(e.to_string()),
-            &HSTRING::from(crate::ui_text::text("whiteboard-laser")),
+            &HSTRING::from(crate::ui_text::text("tray-whiteboard")),
             MB_OK | MB_ICONWARNING,
         );
     }
+}
+
+unsafe fn run_screen_whiteboard(owner: HWND, state: &State) -> Result<()> {
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi).ok()?;
+    let bounds = mi.rcMonitor;
+    let session =
+        super::overlay_board_window::OverlayWindowSession::spawn(owner, bounds, true, true, false)?;
+    let mut msg = MSG::default();
+    while !session.is_closed() && IsWindow(Some(owner)).as_bool() {
+        let ret = GetMessageW(&mut msg, None, 0, 0).0;
+        if ret <= 0 {
+            if ret == 0 {
+                PostQuitMessage(msg.wParam.0 as i32);
+            }
+            break;
+        }
+        if msg.message == WM_KEYDOWN && msg.hwnd != session.canvas_hwnd() {
+            let mut cls = [0u16; 16];
+            let n = GetClassNameW(msg.hwnd, &mut cls) as usize;
+            let is_edit = String::from_utf16_lossy(&cls[..n]).eq_ignore_ascii_case("edit");
+            if !is_edit {
+                let ctrl = windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0;
+                if session.dispatch_global_key(msg.wParam.0, ctrl) {
+                    continue;
+                }
+            }
+        }
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    let exported = session.take_save_pin_snapshot();
+    drop(session);
+    if let Some(snapshot) = exported {
+        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+        let w = (bounds.right - bounds.left).max(1);
+        let h = (bounds.bottom - bounds.top).max(1);
+        if let Ok(tile) = super::capture::region(bounds.left, bounds.top, w, h) {
+            if let Ok(composed) = super::display_composition::compose(
+                &tile,
+                &snapshot,
+                &std::sync::atomic::AtomicBool::new(false),
+            ) {
+                let _ = super::open_job::start_pin(
+                    owner,
+                    state,
+                    composed,
+                    Some(POINT {
+                        x: bounds.left,
+                        y: bounds.top,
+                    }),
+                );
+            }
+        }
+    }
+    Ok(())
 }
 #[cfg(test)]
 #[path = "whiteboard_geometry.rs"]

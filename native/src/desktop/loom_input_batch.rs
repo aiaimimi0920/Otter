@@ -114,7 +114,7 @@ impl Source {
         }
         source.stamp = SourceStamp::Rulers {
             document: canvas.editor.document_stamp(),
-            revision: canvas.ruler.list.revision,
+            revision: canvas.ruler.list.output_revision,
         };
         Ok(source)
     }

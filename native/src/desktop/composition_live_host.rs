@@ -41,8 +41,9 @@ pub struct Host {
     failures: u64,
     opacity: f32,
     chrome_visible: bool,
-    pin_selected: bool,
+    chrome_flags: super::chrome::ChromeFlags,
     pin_editor: Option<std::rc::Rc<crate::editor::Editor>>,
+    live_board: Option<super::board::SharedLiveBoard>,
     presented: Presented,
 }
 impl Host {
@@ -63,8 +64,9 @@ impl Host {
             failures: 0,
             opacity: 1.0,
             chrome_visible: true,
-            pin_selected: false,
+            chrome_flags: Default::default(),
             pin_editor: None,
+            live_board: None,
             presented,
         })
     }
@@ -101,11 +103,27 @@ impl Host {
     pub(in crate::desktop) fn set_chrome_visible(&mut self, visible: bool) {
         self.chrome_visible = visible;
     }
-    pub(in crate::desktop) fn select_pin(&mut self, selected: bool) {
-        self.pin_selected = selected;
+    pub(in crate::desktop) fn set_chrome_flags(&mut self, flags: super::chrome::ChromeFlags) {
+        self.chrome_flags = flags;
     }
     pub(in crate::desktop) fn set_pin_editor(&mut self, editor: crate::editor::Editor) {
         self.pin_editor = Some(std::rc::Rc::new(editor));
+    }
+    pub(in crate::desktop) fn set_live_board(
+        &mut self,
+        board: Option<super::board::SharedLiveBoard>,
+    ) {
+        self.live_board = board;
+    }
+    pub(in crate::desktop) fn source_dimensions(&self) -> Option<[u32; 2]> {
+        self.surface
+            .as_ref()
+            .map(|s| [s.frame.resource.width, s.frame.resource.height])
+            .or_else(|| {
+                self.pending
+                    .as_ref()
+                    .map(|f| [f.resource.width, f.resource.height])
+            })
     }
     pub(super) fn content_size(&self, source: [u32; 2]) -> [f64; 2] {
         self.pin_editor
@@ -223,7 +241,8 @@ impl Host {
         }
         surface.set_opacity(self.opacity)?;
         surface.set_pin_editor(self.pin_editor.clone())?;
-        surface.draw_pin_chrome(self.chrome_visible, self.pin_selected)?;
+        surface.set_live_board(self.live_board.clone());
+        surface.draw_pin_chrome(self.chrome_visible, self.chrome_flags)?;
         if !present(surface)? {
             // Nonconfirmation is not termination: retain the latest frame for snapshots/next draw, without active retry loops.
             return Ok(false);

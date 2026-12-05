@@ -7,12 +7,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import subprocess
 import tempfile
 import time
 import uuid
-
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = "500dcfe826acc7d7aab070998c1607266f386e75"
@@ -37,8 +36,7 @@ def api(port, path, body, credential=None):
         conn.close()
 
 
-def pair(port, admin, name):
-    key = Ed25519PrivateKey.generate()
+def pair(port, admin, name, key):
     b64 = lambda b: base64.b64encode(b).decode("ascii")
     pending = api(port, "/v1/devices/requests", {
         "name": name, "kind": "computer", "address": "127.0.0.1",
@@ -56,9 +54,9 @@ def pair(port, admin, name):
     return device, reply["token"]
 
 
-def scenario(port, admin):
-    source, st = pair(port, admin, "Synthetic WARP source")
-    viewer, vt = pair(port, admin, "Synthetic direct viewer")
+def scenario(port, admin, new_key):
+    source, st = pair(port, admin, "Synthetic WARP source", new_key())
+    viewer, vt = pair(port, admin, "Synthetic direct viewer", new_key())
     sid = "f13-" + uuid.uuid4().hex
     proto = "loom.live.v1"
     now = time.time_ns() // 1_000_000
@@ -82,10 +80,41 @@ def scenario(port, admin):
     return dict(port=port, session=sid, source=source, viewer=viewer, st=st, vt=vt, snapshot=snapshot)
 
 
-def run(loom, tmp):
-    if (subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=loom, text=True).strip() != PIN
-            or subprocess.check_output(["git", "status", "--porcelain", "-uno"], cwd=loom)):
-        raise RuntimeError("expected clean pinned Loom candidate")
+def pinned_checkout(path):
+    if path.absolute().drive.upper() != "C:":
+        raise ValueError("the Loom fixture must be a local C: checkout")
+    loom = path.resolve(strict=True)
+    if loom.drive.upper() != "C:":
+        raise ValueError("the Loom fixture must resolve to local C:")
+    top, head = subprocess.check_output(
+        ["git", "rev-parse", "--show-toplevel", "HEAD"], cwd=loom, encoding="utf-8"
+    ).splitlines()
+    if Path(top) != loom or head != PIN:
+        raise ValueError(f"expected the root of the Loom fixture checkout at {PIN}")
+    changes = subprocess.check_output(
+        ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", "--", "."],
+        cwd=loom)
+    if changes:
+        raise ValueError(f"expected a clean Loom checkout at {PIN} (including non-ignored untracked files)")
+    return loom
+
+
+def scratch_parent(root):
+    if root.drive.upper() != "C:" or root.resolve(strict=True) != root:
+        raise ValueError("the Otter fixture must be a resolved local C: checkout")
+    parent = root / ".tmp"
+    try:
+        parent.mkdir()
+    except FileExistsError:
+        pass
+    entry = parent.lstat()
+    if (not stat.S_ISDIR(entry.st_mode) or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or parent.resolve(strict=True) != parent):
+        raise ValueError("Otter .tmp must be an ordinary directory inside the checkout")
+    return parent
+
+
+def run(loom, tmp, new_key):
     build = subprocess.check_output(["cargo", "build", "--locked", "--offline", "-p", "loom-daemon",
         "--no-default-features", "--features", "runtime-defaults", "--bin", "loom-daemon",
         "--message-format=json"], cwd=loom, text=True)
@@ -112,7 +141,7 @@ def run(loom, tmp):
                 time.sleep(.025)
             else:
                 raise RuntimeError(f"fixture listener unavailable (exit {proc.poll()})")
-            fixture = scenario(int(match[1]), admin)
+            fixture = scenario(int(match[1]), admin, new_key)
             child = os.environ.copy()
             child.update(OTTER_F13_FIXTURE=json.dumps(fixture), TMP=str(tmp), TEMP=str(tmp))
             subprocess.run(["cargo", "nextest", "run", "--locked", "--offline", "--workspace",
@@ -124,11 +153,26 @@ def run(loom, tmp):
             proc.wait(timeout=10)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("loom", type=Path)
-    parent = (ROOT/".tmp").resolve(strict=True)
-    if not parent.is_relative_to(ROOT) or parent.drive.upper() != "C:":
-        raise RuntimeError("fixture requires local project scratch space")
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Running the fixture requires Python cryptography with Ed25519 public_bytes_raw, "
+        "cargo-nextest and both locked Cargo graphs available offline."))
+    parser.add_argument("loom", type=Path, help=f"root of a separate clean local Loom checkout at {PIN}")
+    args = parser.parse_args(argv)
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+    except ImportError as exc:
+        parser.error(f"the F13 fixture requires Python cryptography with Ed25519 support: {exc}")
+    if not hasattr(Ed25519PublicKey, "public_bytes_raw"):
+        parser.error("the F13 fixture requires cryptography with Ed25519 public_bytes_raw support")
+    try:
+        loom = pinned_checkout(args.loom)
+        parent = scratch_parent(ROOT)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
     with tempfile.TemporaryDirectory(prefix="f13-joint-", dir=parent) as scratch:
-        run(parser.parse_args().loom.resolve(), Path(scratch))
+        run(loom, Path(scratch), Ed25519PrivateKey.generate)
+
+
+if __name__ == "__main__":
+    main()

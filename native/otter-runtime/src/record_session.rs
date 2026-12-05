@@ -56,7 +56,8 @@ impl<'a> Session<'a> {
         now: u64,
         stop: &'a AtomicBool,
     ) -> io::Result<Self> {
-        Self::open(directory, size, 60, 600_000, quota, now, stop, true, false)
+        let cap = u64::from(crate::record_webp::MAX_DURATION_MS);
+        Self::open(directory, size, 60, cap, quota, now, stop, true, false)
     }
     pub fn loopback_mp4(
         directory: &Path,
@@ -65,7 +66,8 @@ impl<'a> Session<'a> {
         now: u64,
         stop: &'a AtomicBool,
     ) -> io::Result<Self> {
-        Self::open(directory, size, 60, 600_000, quota, now, stop, true, true)
+        let cap = u64::from(crate::record_webp::MAX_DURATION_MS);
+        Self::open(directory, size, 60, cap, quota, now, stop, true, true)
     }
     fn pcm(&mut self, bytes: &[u8]) -> io::Result<()> {
         let stream::Stream::Direct { encoder, .. } = &mut self.stream else {
@@ -85,8 +87,7 @@ impl<'a> Session<'a> {
         loopback: bool,
     ) -> io::Result<Self> {
         if !matches!(fps, 15 | 30 | 60)
-            || (!direct
-                && !(1..=u64::from(crate::record_webp::MAX_DURATION_MS)).contains(&limit_ms))
+            || !(1..=u64::from(crate::record_webp::MAX_DURATION_MS)).contains(&limit_ms)
             || stop.load(Ordering::Acquire)
         {
             return Err(io::Error::other("invalid or cancelled recording session"));

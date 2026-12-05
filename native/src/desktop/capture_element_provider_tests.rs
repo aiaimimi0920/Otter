@@ -15,6 +15,7 @@ fn owned_list_rows_refine_the_quick_selector_and_crop_current_row() {
     let (send, recv) = mpsc::sync_channel(1);
     let (stop, stopped) = mpsc::channel::<()>();
     let provider = thread::spawn(move || unsafe {
+        let _physical = crate::capture_uia_probe::physical_pixels_for_test();
         let window = Source::new();
         let list = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
@@ -96,16 +97,21 @@ fn owned_list_rows_refine_the_quick_selector_and_crop_current_row() {
     });
     let (root, id, parent, rows) = recv.recv().unwrap();
     crate::desktop::workspace_window_fixture::with_private_input_desktop(move || {
+        let _physical = crate::capture_uia_probe::physical_pixels_for_test();
         let pt = POINT {
             x: root.left,
             y: root.top,
         };
         let result = select_with(root, vec![root], false, |h| unsafe {
             let state = &*(GetWindowLongPtrW(h, GWLP_USERDATA) as *const Selection);
+            let mut previous = Some(Session::start_selector_fixture_for_test().unwrap());
             {
                 let mut hover = state.element.borrow_mut();
-                hover.candidates.push((root, id, std::process::id()));
-                hover.session = Some(Session::start_selector_fixture_for_test().unwrap());
+                *hover = Hover::with_start(
+                    vec![(root, id, std::process::id())],
+                    Session::start_selector_fixture_for_test,
+                );
+                assert!(matches!(hover.session, Err(StartError::Busy)));
             }
             for (i, row) in rows.into_iter().enumerate() {
                 let p = LPARAM(((row[1] - pt.y + 4) as isize) << 16 | (row[0] - pt.x + 4) as isize);
@@ -115,6 +121,20 @@ fn owned_list_rows_refine_the_quick_selector_and_crop_current_row() {
                     local(array(root), pt),
                     "immediate fallback"
                 );
+                if i == 0 {
+                    let mut e = state.element.borrow_mut();
+                    let request = e
+                        .request
+                        .expect("a stationary point must arm the retry timer");
+                    assert_eq!(e.interval(), SLOT_RETRY_MS);
+                    e.since = Instant::now() - Duration::from_secs(3);
+                    drop(e);
+                    SendMessageW(h, WM_TIMER, Some(WPARAM(TIMER)), None);
+                    assert_eq!(state.element.borrow().request, Some(request));
+                    assert_eq!(state.hover.get(), local(array(root), pt));
+                    // Release the prior slot only after observing contention. No new motion.
+                    drop(previous.take());
+                }
                 let until = Instant::now() + Duration::from_secs(3);
                 while state.hover.get() != local(row, pt) {
                     assert!(Instant::now() < until, "current row {i} was never refined");

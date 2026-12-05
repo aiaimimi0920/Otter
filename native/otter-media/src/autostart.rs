@@ -1,4 +1,4 @@
-//! Current-user login startup; writes require explicit menu actions, without automatically taking over other Otter installations' startup entries.
+//! Current-user login startup; writes require explicit menu actions, allowing explicit enable to overwrite another Otter installation's entry.
 use std::{io, path::Path};
 #[path = "autostart_registry.rs"]
 pub mod registry;
@@ -57,7 +57,7 @@ fn status(store: &impl Store, expected: &[u8]) -> io::Result<Status> {
     )
 }
 fn set(store: &impl Store, expected: &[u8], enabled: bool) -> io::Result<Status> {
-    if status(store, expected)? == Status::OtherInstallation {
+    if !enabled && status(store, expected)? == Status::OtherInstallation {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "Startup belongs to another Otter installation",

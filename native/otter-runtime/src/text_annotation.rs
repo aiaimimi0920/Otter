@@ -1,9 +1,12 @@
 //! Bounded immutable text-annotation content; snapshots/copies share strings, and edits replace content rather than mutate it in place.
 use std::sync::Arc;
+#[path = "text_alignment.rs"]
+mod alignment;
 #[path = "text_box_style.rs"]
 mod box_style;
 #[path = "text_content.rs"]
 pub mod content;
+pub use alignment::{TextAlignH, TextAlignV};
 pub use box_style::TextBox;
 
 pub const MAX_TEXT_UNITS: usize = 65_536;
@@ -16,6 +19,9 @@ pub struct TextAnnotation {
     geometry: Option<TextBox>,
     callout: Option<crate::viewport::Point>,
     curve: Option<Arc<[crate::viewport::Point]>>,
+    leader_color: Option<(crate::stroke_style::Color, f32)>,
+    align_h: TextAlignH,
+    align_v: TextAlignV,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextFont {
@@ -81,6 +87,9 @@ impl TextAnnotation {
             geometry: None,
             callout: None,
             curve: None,
+            leader_color: None,
+            align_h: TextAlignH::Left,
+            align_v: TextAlignV::Top,
         })
     }
     pub fn new(content: &str, family: &str, font_size: f32, bold: bool) -> Option<Self> {
@@ -99,6 +108,9 @@ impl TextAnnotation {
             geometry: None,
             callout: None,
             curve: None,
+            leader_color: None,
+            align_h: TextAlignH::Left,
+            align_v: TextAlignV::Top,
         })
     }
     pub fn content(&self) -> &str {
@@ -135,9 +147,36 @@ impl TextAnnotation {
         if geometry.is_none() {
             self.callout = None;
             self.curve = None;
+            self.leader_color = None;
         }
         self.geometry = geometry;
         self
+    }
+    pub fn align_h(&self) -> TextAlignH {
+        self.align_h
+    }
+    pub fn align_v(&self) -> TextAlignV {
+        self.align_v
+    }
+    pub fn with_alignment(mut self, align_h: TextAlignH, align_v: TextAlignV) -> Self {
+        self.align_h = align_h;
+        self.align_v = align_v;
+        self
+    }
+    pub fn leader_color(&self) -> Option<(crate::stroke_style::Color, f32)> {
+        self.leader_color
+    }
+    pub fn with_leader_color(
+        mut self,
+        leader: Option<(crate::stroke_style::Color, f32)>,
+    ) -> Option<Self> {
+        if let Some((_, alpha)) = leader {
+            if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
+                return None;
+            }
+        }
+        self.leader_color = leader;
+        Some(self)
     }
     pub fn callout(&self) -> Option<crate::viewport::Point> {
         self.callout
@@ -184,6 +223,9 @@ impl TextAnnotation {
             geometry: self.geometry,
             callout: self.callout,
             curve: self.curve.clone(),
+            leader_color: self.leader_color,
+            align_h: self.align_h,
+            align_v: self.align_v,
         }
     }
 }

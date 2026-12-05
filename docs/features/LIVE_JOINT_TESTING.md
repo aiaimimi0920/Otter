@@ -63,6 +63,29 @@ operation, ordinary product GUI behavior or real OAuth. Account v2 between two L
 currently has only the PNG sharing path; see [QR and link projection](QR_PROJECTION.md).
 Public-network NAT or relay capability and acceptance require separate verification.
 
+## F13 synthetic region receiver (loopback only)
+
+This separate, opt-in launcher builds a clean Loom fixture at commit
+`500dcfe826acc7d7aab070998c1607266f386e75`. Use a dedicated checkout on local `C:`
+with no staged, modified or non-ignored untracked files. Do not switch an active
+Loom checkout or point at a running daemon. The joint run needs Windows, Python
+3.11+ with `cryptography` providing Ed25519 `public_bytes_raw`, `cargo-nextest`,
+and the locked Rust dependencies for both checkouts already available offline.
+
+```powershell
+python -B scripts/test-f13-loopback.py --help
+python -B scripts/test-f13-loopback.py C:\fixtures\Loom-f13
+```
+
+Help needs neither `cryptography` nor a fixture directory. To check the launcher's
+preflight without building either product, run
+`python -B -m unittest discover -s scripts/tests -p test_f13_loopback.py`.
+An actual joint run creates
+Otter's `.tmp` if absent, rejects a redirected scratch directory, and uses a fresh
+subdirectory for its listener log, profile and synthetic device data. It exercises
+synthetic region pixels, viewer reconnection and revocation on `127.0.0.1`, not real
+screen capture, the current Loom release, LAN delivery or two-machine acceptance.
+
 ## Single-machine WinForms input gate
 
 On an unlocked interactive Windows desktop, compile the dedicated in-repository fixture

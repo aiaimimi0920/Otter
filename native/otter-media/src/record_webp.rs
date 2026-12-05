@@ -9,9 +9,12 @@ use image_webp::{ColorType, WebPEncoder};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Silent capture keeps a bounded private delta stream; the disk quota still
-/// wins for noisy scenes. Audio sessions retain their own shorter PCM limit.
-pub const MAX_DURATION_MS: u32 = 300_000;
+/// Unified 3-minute region recording duration cap across silent, loopback audio, and direct MP4.
+pub const MAX_DURATION_MS: u32 = 180_000;
+/// Unified 5 GiB file-size cap for screen recordings.
+pub const MAX_RECORD_BYTES: u64 = 5 << 30;
+/// RIFF header stores `(file_len - 8)` in a 32-bit unsigned integer (~4 GiB container ceiling).
+pub const MAX_RIFF_WEBP_BYTES: u64 = u32::MAX as u64;
 /// Own the exact immutable buffer checked at admission; callers cannot label
 /// arbitrary pixels opaque and have the RGB encoder discard their alpha.
 pub struct OpaqueFrame(Pixels);
@@ -69,7 +72,7 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             held_ms: 0,
             total_ms: 0,
             end: 0,
-            quota: quota.min(256 << 20),
+            quota: quota.min(MAX_RIFF_WEBP_BYTES),
             stop,
         };
         s.append(b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0")?;
@@ -213,7 +216,9 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         self.rgb.clear();
         self.still.clear();
         self.rgb_lease.take();
-        self.patch(4, &(self.end as u32 - 8).to_le_bytes())?;
+        let riff_len = u32::try_from(self.end - 8)
+            .map_err(|_| io::Error::other("WebP RIFF container limit exceeded"))?;
+        self.patch(4, &riff_len.to_le_bytes())?;
         self.out.flush()?;
         self.check()?;
         Ok(self.out)

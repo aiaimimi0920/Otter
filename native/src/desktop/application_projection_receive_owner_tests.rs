@@ -19,6 +19,53 @@ mod reattach;
 mod visible;
 use fixture::{checkpoint, until, Fixture};
 
+unsafe fn checkpoint_conflict(fixture: &mut Fixture) {
+    let received_pixels = |fixture: &Fixture| {
+        let doc = fixture
+            .app
+            .documents
+            .iter()
+            .find(|doc| doc.state.unit_id.as_str() == fixture.ticket().unit())
+            .expect("received unit must retain its document");
+        assert!(doc.is_alive());
+        assert!(!IsWindowVisible(doc.window.0).as_bool());
+        let canvas = doc.state.canvas.borrow();
+        canvas.image.as_ref().unwrap().pixels.clone()
+    };
+    let before = received_pixels(fixture);
+    let path = fixture.files.root().join("workspace.json");
+    std::fs::write(&path, b"competing checkpoint").unwrap();
+    let poll = |fixture: &mut Fixture| {
+        fixture.app.pending_workspace_save_with(|_, _, message, _| {
+            panic!("background checkpoint must not notify the UI: {message}")
+        });
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while !fixture.app.checkpoint_writes_stopped() {
+        assert!(Instant::now() < end, "checkpoint did not stop on conflict");
+        poll(fixture);
+        std::thread::yield_now();
+    }
+    poll(fixture);
+    assert!(fixture.app.save_job.is_none());
+    assert!(!fixture.app.checkpoint_pending());
+    fixture.app.process_authorization_with_projection(|_| {
+        panic!("failed checkpoint must not request a displayed receipt")
+    });
+    assert!(!fixture.app.projection_receive.busy());
+    assert_eq!(
+        fixture.app.authorization.borrow().projection.status,
+        crate::ui_text::text("app-projection-reception-incomplete")
+    );
+    assert!(fixture
+        .app
+        .projection_checkpoint_inclusion(fixture.ticket())
+        .is_none());
+    assert!(fixture.unit_present());
+    assert!(received_pixels(fixture).same_storage(&before));
+    assert_eq!(std::fs::read(path).unwrap(), b"competing checkpoint");
+}
+
 unsafe fn run(case: u8) {
     run_routed(case, false)
 }
@@ -178,30 +225,7 @@ unsafe fn run_routed(case: u8, offline: bool) {
             .iter()
             .all(|doc| !IsWindowVisible(doc.window.0).as_bool()));
         if case == 6 {
-            let path = fixture.files.root().join("workspace.json");
-            std::fs::write(&path, b"competing checkpoint").unwrap();
-            let end = Instant::now() + Duration::from_secs(10);
-            let mut warnings = 0;
-            loop {
-                fixture.app.pending_workspace_save_with(|_, _, _, warning| {
-                    warnings += usize::from(warning)
-                });
-                if fixture.app.save_job.is_none() {
-                    break;
-                }
-                assert!(Instant::now() < end);
-                std::thread::yield_now();
-            }
-            fixture
-                .app
-                .process_authorization_with_projection(Config::from_env);
-            assert_eq!(warnings, 1);
-            assert!(!fixture.app.projection_receive.busy());
-            assert!(fixture
-                .app
-                .projection_checkpoint_inclusion(fixture.ticket())
-                .is_none());
-            assert_eq!(std::fs::read(path).unwrap(), b"competing checkpoint");
+            checkpoint_conflict(&mut fixture);
         } else {
             let mut retry = fixture.ticket().retry();
             assert_eq!(

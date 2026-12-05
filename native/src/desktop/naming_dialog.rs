@@ -1,21 +1,30 @@
-//! Bounded four-field native naming editor; dialogs hold drafts only, and cancellation changes neither shared settings nor files.
+//! Bounded four-field dark-glass naming editor; dialogs hold drafts only, and cancellation changes neither shared settings nor files.
+use crate::desktop::modal_shell::{self, controls::Style};
 use crate::file_naming_settings::Settings;
 use windows::{
     core::HSTRING,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+    },
 };
+
 #[path = "naming_dialog_template.rs"]
 mod layout;
+
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
 const LIMIT: usize = 4096;
+
 struct Input {
     initial: Settings,
+    active_edit: i32,
     result: Option<Settings>,
 }
 
 pub(super) unsafe fn show(owner: HWND, initial: Settings) -> Option<Settings> {
     let mut input = Input {
         initial,
+        active_edit: 101,
         result: None,
     };
     let template = layout::template();
@@ -48,9 +57,41 @@ fn parse(initial: &Settings, fields: &[String; 4]) -> Option<Settings> {
     Some(next)
 }
 
+unsafe fn append_chip(hwnd: HWND, edit_id: i32, token: &str) {
+    let mut buf = [0u16; LIMIT + 2];
+    let n = GetDlgItemTextW(hwnd, edit_id, &mut buf) as usize;
+    let cur = String::from_utf16_lossy(&buf[..n]);
+    if cur.len() + token.len() + 1 > LIMIT {
+        return;
+    }
+    let sep = if cur.is_empty() || cur.ends_with('_') || cur.ends_with('-') {
+        ""
+    } else {
+        "_"
+    };
+    let next = format!("{cur}{sep}{token}");
+    let _ = SetDlgItemTextW(hwnd, edit_id, &HSTRING::from(&next));
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if let Some(r) = modal_shell::handle_chrome(
+        hwnd,
+        message,
+        wp,
+        lp,
+        &layout::CARDS,
+        Some(layout::FOOTER_Y),
+    ) {
+        return r;
+    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let btns: Vec<i32> = [IDOK.0, IDCANCEL.0]
+            .into_iter()
+            .chain(layout::CHIP_BASE..layout::CHIP_BASE + 6)
+            .collect();
+        let _ = modal_shell::install(hwnd, &[101, 102, 103, 104], &[], &btns);
         let input = &*(lp.0 as *const Input);
         let values = [
             &input.initial.sticker_save_pattern,
@@ -72,15 +113,46 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
         return 1;
     }
+    if message == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), 0);
+        return 0;
+    }
+    if message == WM_DRAWITEM && lp.0 != 0 {
+        let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+        let (style, bg) = match item.CtlID as i32 {
+            x if x == IDOK.0 => (Style::Primary, modal_shell::BG_FOOTER),
+            x if x == IDCANCEL.0 => (Style::Ghost, modal_shell::BG_FOOTER),
+            x if (layout::CHIP_BASE..layout::CHIP_BASE + 6).contains(&x) => {
+                (Style::Chip, modal_shell::BG_CARD)
+            }
+            _ => return 0,
+        };
+        modal_shell::controls::draw(item, style, bg);
+        return 1;
+    }
     if message == WM_CLOSE || (message == WM_COMMAND && wp.0 & 0xffff == IDCANCEL.0 as usize) {
         let _ = EndDialog(hwnd, 0);
         return 1;
     }
-    if message != WM_COMMAND || wp.0 & 0xffff != IDOK.0 as usize {
+    if message != WM_COMMAND {
         return 0;
     }
     let input = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER)) as *mut Input;
     if input.is_null() {
+        return 0;
+    }
+    let id = (wp.0 & 0xffff) as i32;
+    let notify = ((wp.0 >> 16) & 0xffff) as u32;
+    if (101..=103).contains(&id) && notify == EN_SETFOCUS {
+        (*input).active_edit = id;
+        return 1;
+    }
+    if (layout::CHIP_BASE..layout::CHIP_BASE + 6).contains(&id) {
+        let token = layout::CHIPS[(id - layout::CHIP_BASE) as usize];
+        append_chip(hwnd, (*input).active_edit, token);
+        return 1;
+    }
+    if id != IDOK.0 {
         return 0;
     }
     // Read one extra character to reject oversized input rather than accepting truncated prefixes as valid drafts.

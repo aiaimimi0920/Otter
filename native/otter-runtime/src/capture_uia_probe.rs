@@ -13,6 +13,8 @@ use std::{
 };
 #[path = "capture_uia_geometry.rs"]
 mod geometry;
+#[cfg(any(test, feature = "test-support"))]
+pub use geometry::physical_pixels_for_test;
 pub const FLAG: &str = "--native-capture-geometry-worker";
 pub const BUDGET: Duration = Duration::from_millis(40);
 const LIMIT: usize = 128 * 1024 * 1024;
@@ -208,6 +210,7 @@ mod tests {
     fn owned_offscreen_control_returns_geometry_not_content() {
         use crate::live_source_uia_test_window::Window;
         use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
+        let _physical = physical_pixels_for_test();
         let window = Window::new();
         let mut r = RECT::default();
         unsafe { GetWindowRect(GetDlgItem(Some(window.hwnd), 101).unwrap(), &mut r).unwrap() };

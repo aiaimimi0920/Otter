@@ -2,19 +2,23 @@
 use super::*;
 impl Snapshot {
     pub fn apply_hidden(&self) -> Result<()> {
+        self.apply_hidden_mode(false)
+    }
+
+    /// Keep DWM + WGC compositing minimized or tray-hidden (`SW_HIDE`) windows at `alpha = 1` behind all windows;
+    /// when recovering a tray-hidden source, add `WS_EX_TOOLWINDOW` so its taskbar button remains absent until recalled.
+    pub fn apply_hidden_mode(&self, keep_tray_rendering: bool) -> Result<()> {
         self.target.validate()?;
         unsafe {
             let hwnd = self.target.hwnd();
-            // Register the original minimized snapshot before restoring a capturable window; do not change the source before ACK.
-            if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                self.target.validate()?;
-                if IsIconic(hwnd).as_bool() {
-                    return Err(Error::new(E_FAIL, "Live source remained minimized"));
-                }
-            }
-            let style =
+            let tray_hidden = (self.visible || keep_tray_rendering)
+                && !IsWindowVisible(hwnd).as_bool()
+                && !IsIconic(hwnd).as_bool();
+            let mut style =
                 self.extended_style | WS_EX_LAYERED.0 as isize | WS_EX_TRANSPARENT.0 as isize;
+            if tray_hidden {
+                style = (style | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+            }
             self.target.validate()?;
             SetLastError(ERROR_SUCCESS);
             let previous = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
@@ -30,6 +34,17 @@ impl Snapshot {
             }
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA)?;
             self.target.validate()?;
+            // Apply `alpha = 1` before `SW_SHOWNOACTIVATE` so un-minimizing or un-hiding a tray window never flashes on screen.
+            if IsIconic(hwnd).as_bool() || tray_hidden {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                self.target.validate()?;
+                if IsIconic(hwnd).as_bool() {
+                    return Err(Error::new(E_FAIL, "Live source remained minimized"));
+                }
+                if tray_hidden && !IsWindowVisible(hwnd).as_bool() {
+                    return Err(Error::new(E_FAIL, "Live source remained hidden"));
+                }
+            }
             SetWindowPos(
                 hwnd,
                 Some(HWND_BOTTOM),

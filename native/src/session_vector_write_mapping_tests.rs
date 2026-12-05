@@ -221,6 +221,41 @@ fn mapped_effects_scale_bounds_and_strength_but_not_unknown_extensions() {
 }
 
 #[test]
+fn mapped_solid_brush_and_rectangle_roundtrip_color_and_geometry_without_strength() {
+    let mut editor = Editor::default();
+    let mask = Some(crate::stroke_style::Color(13, 51, 107));
+    editor.set_style(editor.style().with_solid_mask(mask));
+    for rect in [false, true] {
+        editor.begin(Tool::Mosaic, Point { x: 8., y: 9. }).unwrap();
+        if rect {
+            editor.mark_effect_rect().unwrap();
+        }
+        editor.extend(Point { x: 27., y: 39. }).unwrap();
+        assert!(editor.commit());
+    }
+    let bytes = encode_mapped(&editor, None, mapping(), |_| unreachable!()).unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let raw = RawValue::from_string(String::from_utf8(bytes).unwrap()).unwrap();
+    let restored = crate::session_vectors::restore(Some(&raw)).unwrap();
+    assert_eq!(restored.editor.elements().len(), 2);
+    for (i, saved) in restored.editor.elements().iter().enumerate() {
+        let source = &editor.elements()[i];
+        assert!(data["elements"][i].get("strength").is_none());
+        assert_eq!(saved.solid_mask, mask);
+        assert_eq!(saved.effect_rect, i == 1);
+        assert_eq!(saved.width, source.width * 2.);
+        assert_eq!(
+            saved.points,
+            source
+                .points
+                .iter()
+                .map(|p| mapping().point(*p).unwrap())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn fractional_serial_radius_roundtrips_without_changing_editor() {
     let mut editor = Editor::default();
     editor

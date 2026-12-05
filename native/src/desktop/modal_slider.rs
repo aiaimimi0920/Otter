@@ -1,0 +1,283 @@
+//! Reusable dark-glass horizontal range slider (`i32` min..=max) with mouse drag,
+//! keyboard arrows, visibility toggle, and `(SLIDER_CHANGED << 16) | id` notifications.
+use crate::desktop::modal_shell::{self, accent, text_main, text_muted, BG_CARD, BORDER_FIELD};
+use std::cell::Cell;
+use windows::{
+    core::{w, Result},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        UI::{
+            Input::KeyboardAndMouse::*,
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
+        },
+    },
+};
+
+pub(in crate::desktop) const SLIDER_CHANGED: u16 = 0x5101;
+const SUBCLASS_ID: usize = 0x4F54_534C;
+
+struct SliderState {
+    min: i32,
+    max: i32,
+    command: i32,
+    bg_rgb: u32,
+    value: Cell<i32>,
+}
+
+pub(in crate::desktop) struct RangeSlider {
+    hwnd: HWND,
+    state: *const SliderState,
+}
+
+impl RangeSlider {
+    pub(in crate::desktop) unsafe fn create_dlu(
+        parent: HWND,
+        dlu: [i32; 4],
+        command: i32,
+        min: i32,
+        max: i32,
+        initial: i32,
+        bg_rgb: u32,
+    ) -> Result<Self> {
+        let mut rc = RECT {
+            left: dlu[0],
+            top: dlu[1],
+            right: dlu[0] + dlu[2],
+            bottom: dlu[1] + dlu[3],
+        };
+        MapDialogRect(parent, &mut rc)?;
+        Self::create_px(parent, rc, command, min, max, initial, bg_rgb)
+    }
+
+    pub(in crate::desktop) unsafe fn create_px(
+        parent: HWND,
+        rc: RECT,
+        command: i32,
+        min: i32,
+        max: i32,
+        initial: i32,
+        bg_rgb: u32,
+    ) -> Result<Self> {
+        let hi = max.max(min + 1);
+        let raw = Box::into_raw(Box::new(SliderState {
+            min,
+            max: hi,
+            command,
+            bg_rgb,
+            value: Cell::new(initial.clamp(min, hi)),
+        }));
+        let hwnd = match CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!(""),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(0x0100),
+            rc.left,
+            rc.top,
+            (rc.right - rc.left).max(16),
+            (rc.bottom - rc.top).max(12),
+            Some(parent),
+            Some(HMENU(command as usize as *mut _)),
+            None,
+            None,
+        ) {
+            Ok(h) => h,
+            Err(e) => {
+                drop(Box::from_raw(raw));
+                return Err(e);
+            }
+        };
+        if !SetWindowSubclass(hwnd, Some(proc), SUBCLASS_ID, raw as usize).as_bool() {
+            let _ = DestroyWindow(hwnd);
+            drop(Box::from_raw(raw));
+            return Err(windows::core::Error::from_win32());
+        }
+        Ok(Self { hwnd, state: raw })
+    }
+
+    pub(in crate::desktop) fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub(in crate::desktop) unsafe fn value(&self) -> i32 {
+        (*self.state).value.get()
+    }
+
+    pub(in crate::desktop) unsafe fn set_value(&self, v: i32) {
+        let s = &*self.state;
+        let clamped = v.clamp(s.min, s.max);
+        if s.value.replace(clamped) != clamped {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    pub(in crate::desktop) unsafe fn set_visible(&self, visible: bool) {
+        modal_shell::set_child_visible_quiet(self.hwnd, visible);
+        if IsWindowEnabled(self.hwnd).as_bool() != visible {
+            let _ = EnableWindow(self.hwnd, visible);
+        }
+    }
+}
+
+unsafe fn notify(hwnd: HWND, s: &SliderState) {
+    let _ = InvalidateRect(Some(hwnd), None, false);
+    if let Ok(parent) = GetParent(hwnd) {
+        let wp = (usize::from(SLIDER_CHANGED) << 16) | (s.command as u16 as usize);
+        let _ = SendMessageW(
+            parent,
+            WM_COMMAND,
+            Some(WPARAM(wp)),
+            Some(LPARAM(hwnd.0 as isize)),
+        );
+    }
+}
+
+unsafe fn set_from_x(hwnd: HWND, s: &SliderState, x: i32) {
+    let mut rc = RECT::default();
+    if GetClientRect(hwnd, &mut rc).is_err() {
+        return;
+    }
+    let pad = modal_shell::px(hwnd, 7);
+    let span = (rc.right - rc.left - pad * 2).max(1);
+    let ratio = ((x - pad) as f32 / span as f32).clamp(0.0, 1.0);
+    let next = (s.min as f32 + ratio * (s.max - s.min) as f32).round() as i32;
+    if s.value.replace(next) != next {
+        notify(hwnd, s);
+    }
+}
+
+unsafe fn paint(hwnd: HWND, out_dc: HDC, s: &SliderState) {
+    let mut rc = RECT::default();
+    let _ = GetClientRect(hwnd, &mut rc);
+    let _ = neuro_mini_ui::paint_batch::control(out_dc, rc, |dc| {
+        let enabled = IsWindowEnabled(hwnd).as_bool();
+        let focused = GetFocus() == hwnd;
+        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+        let pen = HPEN(GetStockObject(DC_PEN).0);
+        let ob = SelectObject(dc, HGDIOBJ(brush.0));
+        let op = SelectObject(dc, HGDIOBJ(pen.0));
+
+        SetDCBrushColor(dc, modal_shell::bgr(s.bg_rgb));
+        FillRect(dc, &rc, brush);
+
+        let pad = modal_shell::px(hwnd, 7);
+        let cy = (rc.top + rc.bottom) / 2;
+        let th = modal_shell::px(hwnd, 4).max(3);
+        SetDCBrushColor(dc, modal_shell::bgr(0x262E3B));
+        SetDCPenColor(dc, modal_shell::bgr(0x262E3B));
+        let _ = RoundRect(
+            dc,
+            rc.left + pad,
+            cy - th / 2,
+            rc.right - pad,
+            cy + (th + 1) / 2,
+            th,
+            th,
+        );
+
+        let span = (rc.right - rc.left - pad * 2).max(1);
+        let range = (s.max - s.min).max(1);
+        let kx = rc.left + pad + ((s.value.get() - s.min) * span + range / 2) / range;
+        let active_rgb = if enabled { accent() } else { text_muted() };
+        if kx > rc.left + pad {
+            SetDCBrushColor(dc, modal_shell::bgr(active_rgb));
+            SetDCPenColor(dc, modal_shell::bgr(active_rgb));
+            let _ = RoundRect(
+                dc,
+                rc.left + pad,
+                cy - th / 2,
+                kx,
+                cy + (th + 1) / 2,
+                th,
+                th,
+            );
+        }
+
+        let kr = modal_shell::px(hwnd, 6).max(4);
+        SetDCBrushColor(
+            dc,
+            modal_shell::bgr(if enabled { text_main() } else { BG_CARD }),
+        );
+        SetDCPenColor(
+            dc,
+            modal_shell::bgr(if focused && enabled {
+                accent()
+            } else {
+                BORDER_FIELD
+            }),
+        );
+        let _ = RoundRect(dc, kx - kr, cy - kr, kx + kr, cy + kr, kr * 2, kr * 2);
+
+        let _ = SelectObject(dc, ob);
+        let _ = SelectObject(dc, op);
+        Ok(())
+    });
+}
+
+unsafe extern "system" fn proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    raw: usize,
+) -> LRESULT {
+    let s = &*(raw as *const SliderState);
+    match msg {
+        WM_GETDLGCODE => LRESULT(DLGC_WANTARROWS as isize),
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            if !dc.is_invalid() {
+                paint(hwnd, dc, s);
+            }
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            paint(hwnd, HDC(wp.0 as *mut _), s);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN if IsWindowEnabled(hwnd).as_bool() => {
+            let _ = SetFocus(Some(hwnd));
+            SetCapture(hwnd);
+            set_from_x(hwnd, s, lp.0 as i16 as i32);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE if GetCapture() == hwnd => {
+            set_from_x(hwnd, s, lp.0 as i16 as i32);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP if GetCapture() == hwnd => {
+            set_from_x(hwnd, s, lp.0 as i16 as i32);
+            let _ = ReleaseCapture();
+            LRESULT(0)
+        }
+        WM_KEYDOWN if IsWindowEnabled(hwnd).as_bool() => {
+            let cur = s.value.get();
+            let next = match wp.0 as u16 {
+                0x25 | 0x28 => (cur - 1).max(s.min),
+                0x27 | 0x26 => (cur + 1).min(s.max),
+                0x24 => s.min,
+                0x23 => s.max,
+                _ => cur,
+            };
+            if s.value.replace(next) != next {
+                notify(hwnd, s);
+            }
+            LRESULT(0)
+        }
+        WM_ENABLE | WM_SETFOCUS | WM_KILLFOCUS => {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(hwnd, Some(proc), id);
+            drop(Box::from_raw(raw as *mut SliderState));
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
+        _ => DefSubclassProc(hwnd, msg, wp, lp),
+    }
+}

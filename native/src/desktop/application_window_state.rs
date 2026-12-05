@@ -63,6 +63,8 @@ impl Application {
         state.editable_clipboard = self.editable_clipboard.clone();
         state.naming_autosave = self.naming_autosave.clone();
         state.ruler_options = self.ruler_options.clone();
+        state.opacity_floor_locked = self.opacity_floor_locked.clone();
+        state.ruler_update_requested = self.ruler_update_requested.clone();
         state
             .canvas
             .borrow_mut()

@@ -32,7 +32,7 @@ impl SourceStamp {
                 let canvas = state.canvas.borrow();
                 document.matches(&canvas.editor)
                     && canvas.editor.draft().is_none()
-                    && *revision == canvas.ruler.list.revision
+                    && *revision == canvas.ruler.list.output_revision
             }
             Self::Output(stamp) => stamp.matches(&state.execution_results.borrow()),
             Self::Node {

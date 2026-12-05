@@ -1,5 +1,104 @@
 //! Initial profile saving still uses no-overwrite publication; explicitly isolate the test directory and clean up known paths only.
 use super::*;
+
+fn request_ruler_defaults(state: &State) -> crate::app_settings_document::RulerOptions {
+    let options = crate::app_settings_document::RulerOptions {
+        kind: otter_core::pixel_rulers::Kind::Angle,
+        visibility: otter_core::pixel_rulers::Visibility::Export,
+        single: true,
+    };
+    state.ruler_options.set(options);
+    state.ruler_update_requested.set(true);
+    options
+}
+
+#[test]
+fn cancelled_save_as_preserves_queued_ruler_defaults_without_saving_unrelated_edits() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _environment = environment();
+        let files = Files::new();
+        let mut app = app();
+        load(&mut app, &files);
+        app.naming.borrow_mut().sticker_save_pattern = "not authorized to save".into();
+        let expected = request_ruler_defaults(&app.documents[0].state);
+        queue_save(&app);
+        let hwnd = app.documents[0].window.0;
+        let mut choices = 0;
+        app.pending_naming_save_auto_with(|owner, _| {
+            assert_eq!(owner, hwnd);
+            choices += 1;
+            Ok(None)
+        })
+        .unwrap();
+        assert_eq!(choices, 1, "Save As keeps its explicit chooser");
+        assert!(app.naming_save_job.is_none());
+        assert_eq!(fs::read(files.source()).unwrap(), BASE);
+        assert!(app.naming_autosave_blocks_exit());
+        assert!(app
+            .naming_save_reap_deadline()
+            .is_some_and(|due| due <= Instant::now()));
+        settle(&mut app).unwrap();
+        let saved =
+            crate::app_settings_document::Document::decode(&fs::read(files.source()).unwrap())
+                .unwrap();
+        assert_eq!(saved.ruler_options().unwrap(), expected);
+        assert_eq!(saved.naming(), &Settings::default());
+        assert!(!files.target().exists());
+        assert!(!app.naming_autosave_blocks_exit());
+    });
+}
+
+#[test]
+fn closing_requesting_pin_before_or_during_ruler_save_preserves_default_and_source_checks() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _environment = environment();
+        for (start_first, replace_source) in [(false, false), (true, false), (true, true)] {
+            let files = Files::new();
+            let mut app = app();
+            load(&mut app, &files);
+            let pin = State::new(
+                Some(crate::image_decode::Image {
+                    width: 16,
+                    height: 16,
+                    pixels: [17, 33, 49, 255].repeat(16 * 16).into(),
+                }),
+                true,
+            )
+            .unwrap();
+            app.add_state(pin, false).unwrap();
+            let hwnd = app.documents[1].window.0;
+            let expected = request_ruler_defaults(&app.documents[1].state);
+            if start_first {
+                tick(&mut app).unwrap();
+                assert!(app.naming_save_job.is_some());
+            }
+            SendMessageW(hwnd, WM_CLOSE, None, None);
+            app.collect_closed(); // The production loop reaps closed pins before polling settings.
+            assert_eq!(app.documents.len(), 1);
+            assert!(app.naming_autosave_blocks_exit());
+            if replace_source {
+                app.naming_document = Default::default();
+                assert!(settle(&mut app).is_err());
+                assert_eq!(fs::read(files.source()).unwrap(), BASE);
+            } else {
+                settle(&mut app).unwrap();
+                let saved = crate::app_settings_document::Document::decode(
+                    &fs::read(files.source()).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(saved.ruler_options().unwrap(), expected);
+            }
+            assert!(!app.naming_autosave_blocks_exit());
+            tick(&mut app).unwrap();
+            assert!(
+                app.naming_save_job.is_none(),
+                "completion or failure must not spin"
+            );
+            assert!(app.naming_save_reap_deadline().is_none());
+        }
+    });
+}
+
 #[test]
 fn ruler_profile_real_worker_coalesces_and_restart_installs_latest_options() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {

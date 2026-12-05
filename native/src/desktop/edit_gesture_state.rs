@@ -5,7 +5,7 @@ impl Canvas {
     pub fn cancel_gesture(&mut self) -> bool {
         self.redaction_snap = None;
         let marquee = self.marquee.take().is_some();
-        let callout = self.callout_drag.take().is_some();
+        let callout = self.callout_drag.take().is_some() | self.text_box_drag.take().is_some();
         let cropped = self.crop_drag.take().is_some();
         let pending_scale = self.scale_pending.take().is_some();
         let scaled = self.scale_drag.take().is_some() | pending_scale;
@@ -64,7 +64,9 @@ impl Canvas {
         let changed = self.cancel_gesture()
             || self.tool != tool
             || self.crop_mode
-            || (tool == Tool::Select && !self.selection_enabled);
+            || (tool == Tool::Select && !self.selection_enabled)
+            || (tool == Tool::Mosaic && self.tool_profiles.solid_redact)
+            || (tool == Tool::Text && self.tool_profiles.callout);
         self.crop_mode = false;
         let style = self
             .tool_profiles
@@ -74,6 +76,38 @@ impl Canvas {
         if tool == Tool::Select {
             self.selection_enabled = true;
         }
+        self.selected = None;
+        self.multi_selection = None;
+        changed
+    }
+
+    pub fn select_solid_redact(&mut self) -> bool {
+        let changed = self.cancel_gesture()
+            || self.tool != Tool::Mosaic
+            || !self.tool_profiles.solid_redact
+            || self.crop_mode;
+        self.crop_mode = false;
+        let style = self
+            .tool_profiles
+            .switch_solid_redact(self.tool, self.editor.style());
+        self.editor.set_style(style);
+        self.tool = Tool::Mosaic;
+        self.selected = None;
+        self.multi_selection = None;
+        changed
+    }
+
+    pub fn select_callout(&mut self) -> bool {
+        let changed = self.cancel_gesture()
+            || self.tool != Tool::Text
+            || !self.tool_profiles.callout
+            || self.crop_mode;
+        self.crop_mode = false;
+        let style = self
+            .tool_profiles
+            .switch_callout(self.tool, self.editor.style());
+        self.editor.set_style(style);
+        self.tool = Tool::Text;
         self.selected = None;
         self.multi_selection = None;
         changed

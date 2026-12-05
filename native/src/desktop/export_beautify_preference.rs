@@ -1,13 +1,10 @@
 //! Global watermark policy only. Export drafts have no settings write authority.
 use super::{Choice, Mark};
 use crate::ui_text::text;
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
-};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 const FILE: &str = "static-export-policy.json";
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Styles {
     #[serde(default)]
@@ -16,8 +13,6 @@ struct Styles {
     template: Option<Mark>,
 }
 pub(in crate::desktop) struct Preference {
-    root: Option<PathBuf>,
-    before: Option<Vec<u8>>,
     pub(in crate::desktop) mark: Mark,
 }
 
@@ -32,8 +27,6 @@ impl Preference {
 
     pub fn load(root: Option<&Path>) -> Result<Self, String> {
         let mut state = Self {
-            root: root.map(Path::to_owned),
-            before: None,
             mark: Mark::default(),
         };
         let Some(root) = root else { return Ok(state) };
@@ -63,48 +56,7 @@ impl Preference {
             state.mark = mark;
         }
         state.mark.enabled = styles.watermark;
-        state.before = Some(bytes);
         Ok(state)
-    }
-
-    pub fn set_global(self, watermark: bool) -> Result<(), String> {
-        if self.mark.enabled == watermark {
-            return Ok(());
-        }
-        self.store(watermark, self.mark.clone())
-    }
-    pub(super) fn save_template(&self, template: &Mark) -> Result<(), String> {
-        if !template.valid() {
-            return Err(text("watermark-invalid").into());
-        }
-        let current = Self::load(self.root.as_deref())?;
-        current.store(current.mark.enabled, template.clone())
-    }
-    fn store(&self, watermark: bool, mut template: Mark) -> Result<(), String> {
-        let stop = &AtomicBool::new(false);
-        let root = self.root.as_ref().ok_or("Missing native profile")?;
-        template.enabled = false;
-        let _pins = crate::profile_directory::pin(&root).map_err(|e| e.to_string())?;
-        let path = root.join(FILE);
-        let bytes = serde_json::to_vec(&Styles {
-            watermark,
-            template: Some(template),
-        })
-        .map_err(|e| e.to_string())?;
-        let lease =
-            crate::pixels::reserve(bytes.capacity()).ok_or("Style byte budget exhausted")?;
-        let bytes = crate::pixels::Pixels::from_reserved(bytes, lease);
-        if let Some(before) = &self.before {
-            crate::session_file_replace::Replacement::prepare_bytes(&path, &before, bytes, stop)
-                .map_err(|e| e.to_string())?
-                .commit(stop)
-                .map_err(|_| text("beautify-preference-conflict").to_owned())?;
-        } else {
-            crate::session_file_write::Staged::prepare_bytes(&path, bytes, stop)
-                .and_then(|s| s.commit_new(stop))
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(())
     }
 }
 

@@ -29,7 +29,7 @@ mod scroll;
 mod update;
 #[cfg(test)]
 pub(crate) use modal::COMPACT_REQUEST;
-pub use modal::{track, track_compact, track_live, track_tray, track_tray_live};
+pub use modal::{track, track_auto_width, track_compact, track_live, track_tray, track_tray_live};
 
 struct Page {
     delete_pressed: Option<usize>,
@@ -100,7 +100,12 @@ impl Cascade {
             owner,
             tray_mode,
             row: (28 * dpi / 96) as i32,
-            width: (width * dpi / 96) as i32,
+            // Tray pages measure their own labels and shortcuts, not the pin gallery's width.
+            width: if tray_mode {
+                0
+            } else {
+                (width * dpi / 96) as i32
+            },
             closed: false,
             command: None,
             checklist: false,
@@ -172,37 +177,7 @@ impl Cascade {
             }
         }
         let work = monitor.rcWork;
-        let gallery = path.len() == 1 && self.galleries.contains_key(&path[0]);
-        let layout = super::layout::Layout {
-            columns: if gallery { 3 } else { 1 },
-            row: if gallery {
-                self.row * 80 / 28
-            } else {
-                self.row
-            }
-            .min(work.bottom - work.top)
-            .max(1),
-        };
-        let visible = self
-            .items(&path)
-            .len()
-            .div_ceil(layout.columns)
-            .clamp(1, if gallery { 5 } else { 12 })
-            .min(((work.bottom - work.top) / layout.row).max(1) as usize)
-            * layout.columns;
-        let desired = if gallery {
-            self.width * 248 / 320
-        } else {
-            Panel::preferred_width(
-                self.owner,
-                &self.rows(&path, 0, self.items(&path).len(), None),
-            )?
-            .max(self.width)
-        };
-        let size = SIZE {
-            cx: desired.min(work.right - work.left),
-            cy: (visible / layout.columns) as i32 * layout.row,
-        };
+        let (layout, visible, size) = self.page_size(&path, work)?;
         // Only tray roots anchor a lower corner to the mouse; child pages still expand sideways from parent-row top edges.
         let alignment = if self.tray_mode && path.is_empty() {
             let horizontal = if i64::from(anchor.right) + i64::from(size.cx) > i64::from(work.right)

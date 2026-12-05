@@ -3,8 +3,10 @@ use super::*;
 use crate::{live_frames::Frame, live_texture::Texture};
 use std::sync::Arc;
 use windows::core::IUnknown;
+#[path = "composition_live_board.rs"]
+pub(in crate::desktop) mod board;
 #[path = "composition_live_chrome.rs"]
-mod chrome;
+pub(in crate::desktop) mod chrome;
 #[path = "composition_live_edit_view.rs"]
 mod edit_view;
 #[path = "composition_live_host.rs"]
@@ -24,6 +26,7 @@ pub struct Surface {
     device: IUnknown,
     chrome: chrome::Chrome,
     overlay: Option<overlay::Overlay>,
+    live_board: Option<board::SharedLiveBoard>,
 }
 impl Surface {
     pub(super) fn viewport(&self, size: [u32; 2]) -> Option<crate::live_viewport::Viewport> {
@@ -48,6 +51,7 @@ impl Surface {
             device: device.cast()?,
             chrome,
             overlay: None,
+            live_board: None,
         })
     }
     /// Device changes require the host to rebuild the entire surface; failures leave current frames and bitmaps unchanged.
@@ -83,6 +87,9 @@ impl Surface {
             .transpose()?;
         Ok(())
     }
+    pub(super) fn set_live_board(&mut self, board: Option<board::SharedLiveBoard>) {
+        self.live_board = board;
+    }
     pub fn set_opacity(&mut self, opacity: f32) -> Result<()> {
         self.composition.set_opacity(opacity)
     }
@@ -90,9 +97,13 @@ impl Surface {
         self.draw_chrome(true)
     }
     pub(in crate::desktop) fn draw_chrome(&self, visible: bool) -> Result<()> {
-        self.draw_pin_chrome(visible, false)
+        self.draw_pin_chrome(visible, chrome::ChromeFlags::default())
     }
-    pub(in crate::desktop) fn draw_pin_chrome(&self, visible: bool, selected: bool) -> Result<()> {
+    pub(in crate::desktop) fn draw_pin_chrome(
+        &self,
+        visible: bool,
+        flags: chrome::ChromeFlags,
+    ) -> Result<()> {
         self.composition.ensure_attached()?;
         let size = self.composition.state.size;
         let viewport = crate::live_viewport::Viewport::fit(
@@ -128,11 +139,20 @@ impl Surface {
                 );
                 Ok(())
             };
+            let board_drawn = if let Some(lb) = &self.live_board {
+                lb.draw_in_surface(
+                    target,
+                    size,
+                    [self.frame.resource.width, self.frame.resource.height],
+                )
+            } else {
+                Ok(())
+            };
             if visible {
-                self.chrome.draw(target, size, selected);
+                self.chrome.draw(target, size, flags);
             }
             let ended = target.EndDraw(None, None);
-            painted.and(ended)
+            painted.and(board_drawn).and(ended)
         }
     }
     pub(super) fn present(&self) -> Result<bool> {

@@ -61,7 +61,33 @@ fn actual_controls_edit_shared_name_both_directions_reset_and_accept() {
                 3
             );
             assert_eq!(selected(hwnd, MODE, CB_GETCURSEL), Some(0));
-            choose(hwnd, 0, 2);
+            for id in [MODE, DEFAULT] {
+                let control = child(hwnd, id);
+                assert_eq!(GetWindowLongW(control, GWL_STYLE) as u32 & WS_VISIBLE.0, 0);
+                let mut rect = RECT::default();
+                GetClientRect(control, &mut rect).unwrap();
+                assert_eq!(rect.right, 0);
+                // COMBOBOX retains an OS-defined minimum selection-field height.
+                if id == DEFAULT {
+                    assert_eq!(rect.bottom, 0);
+                }
+            }
+            let list = child(hwnd, PORTS);
+            let mut item = RECT::default();
+            assert_ne!(
+                SendMessageW(
+                    list,
+                    LB_GETITEMRECT,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(&mut item as *mut _ as isize))
+                )
+                .0,
+                LB_ERR as isize
+            );
+            let hit = pill_bounds(item, 2, list);
+            let pt = ((hit.top + hit.bottom) / 2) << 16 | ((hit.left + hit.right) / 2) & 0xffff;
+            SendMessageW(list, WM_LBUTTONDOWN, None, Some(LPARAM(pt as isize)));
+            assert_eq!(selected(hwnd, MODE, CB_GETCURSEL), Some(2));
             SendMessageW(child(hwnd, PORTS), LB_SETCURSEL, Some(WPARAM(2)), None);
             refresh(
                 hwnd,
@@ -70,6 +96,7 @@ fn actual_controls_edit_shared_name_both_directions_reset_and_accept() {
             assert_eq!(selected(hwnd, MODE, CB_GETCURSEL), Some(2));
             choose(hwnd, 2, 0);
             choose(hwnd, 1, 2);
+            crate::desktop::modal_bitmap_fixture::print(hwnd, "port-visibility");
             command(hwnd, IDOK.0);
         })
         .unwrap();

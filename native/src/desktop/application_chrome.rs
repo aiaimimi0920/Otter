@@ -256,6 +256,16 @@ impl Owner {
         self.ui.drawers.borrow_mut().clear();
         self.ui.selected.borrow_mut().clear();
     }
+    pub(super) fn strip_host(&self, hwnd: HWND, root: HWND) -> Option<HWND> {
+        let endpoint = self
+            .ui
+            .input_windows
+            .borrow()
+            .iter()
+            .find(|(strip, _, _)| *strip == hwnd || *strip == root)
+            .map(|(_, endpoint, _)| *endpoint)?;
+        self.ui.node(endpoint).map(|node| HWND(node.hwnd as *mut _))
+    }
 }
 /// Preserve legacy corners in standalone Live tests or while the host is unbound; strictly follow the three-state policy after application binding.
 pub(in crate::desktop) fn live_frame(binding: &Binding) -> bool {

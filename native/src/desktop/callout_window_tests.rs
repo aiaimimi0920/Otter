@@ -1,13 +1,15 @@
-//! One native property click and a tip-to-box drag. Inspect the actual boxed
-//! EDIT and compare restored output, including pixels outside the text box.
+//! End-to-end window tests for the independent Callout Bubble tool (3-stage workflow, 3 colors, freehand curve, H/V alignment) and Plain Text gesture boxes.
 use super::*;
 use crate::{
     desktop::{self, export, text_input},
+    stroke_style::Color,
+    text_annotation::{TextAlignH, TextAlignV},
     viewport::Point,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+
 #[test]
-fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
+fn callout_peer_tool_three_stage_workflow_colors_curve_and_alignment_roundtrip() {
     desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = desktop::Apartment::new().unwrap();
         let f = Fixture::with_visibility(true);
@@ -18,23 +20,24 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
             .borrow_mut()
             .replace_image(crate::image_decode::Image {
                 width: 320,
-                height: 200,
-                pixels: [81, 91, 101, 255].repeat(320 * 200).into(),
+                height: 220,
+                pixels: [81, 91, 101, 255].repeat(320 * 220).into(),
             })
             .unwrap();
-        desktop::context_menu::execute(hwnd, &f.state, 0x58).unwrap();
+
+        // Activate independent Callout Bubble peer tool (command 0x21f6)
+        desktop::context_menu::execute(hwnd, &f.state, desktop::tool_commands::CALLOUT).unwrap();
         refresh(&f.state);
-        let button = property(&f, edit_properties::CALLOUT);
-        SendMessageW(button, BM_CLICK, None, None);
-        dispatch_property(&f);
         assert!(f.state.canvas.borrow().tool_profiles.callout);
+
         let dpi = GetDpiForWindow(hwnd) as f32;
         f.state.canvas.borrow_mut().viewport = crate::viewport::Viewport {
             origin: Point::default(),
             scale: 96. / dpi,
         };
-        let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
         f.state.canvas.borrow_mut().software_renderer = true;
+
+        let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
         let pixel = |x, y| {
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
             SendMessageW(hwnd, WM_PAINT, None, None);
@@ -46,148 +49,73 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
                 .pixels
                 .to_vec()
         };
-        let begin = || {
-            let under = pixel(84, 36);
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(72, 36));
-            assert!(f.state.inline_text.borrow().is_none());
-            assert!(f.state.canvas.borrow().callout_drag.is_some());
-            assert_ne!(pixel(84, 36), under, "box visible on first down");
-            let under = pixel(60, 44);
-            SendMessageW(hwnd, WM_MOUSEMOVE, None, p(48, 44));
-            assert_ne!(pixel(60, 44), under, "live leader before release");
-            SendMessageW(hwnd, WM_LBUTTONUP, None, p(12, 52));
-            let edit = GetFocus();
-            assert!(
-                GetWindow(edit, GW_CHILD).is_ok(),
-                "DirectWrite cover over real EDIT"
-            );
-            edit
-        };
-        begin();
-        text_input::inline::finish(hwnd, &f.state, false).unwrap();
-        assert!(f.state.canvas.borrow().editor.elements().is_empty());
-        let edit = begin();
-        let content = "Review 中文 text that wraps across multiple lines in a narrow balloon";
+
+        // Cycle H-align -> Center and V-align -> Middle via secondary bar buttons
+        for id in [edit_properties::TEXT_ALIGN_H, edit_properties::TEXT_ALIGN_V] {
+            SendMessageW(property(&f, id), BM_CLICK, None, None);
+            dispatch_property(&f);
+        }
+        assert_eq!(
+            f.state.canvas.borrow().tool_profiles.text_align_h,
+            TextAlignH::Center
+        );
+        assert_eq!(
+            f.state.canvas.borrow().tool_profiles.text_align_v,
+            TextAlignV::Middle
+        );
+
+        // Stage 1: Drag box (72, 36) -> (212, 96)
+        let under = pixel(100, 50);
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(72, 36));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(212, 96));
+        assert!(f.state.inline_text.borrow().is_none());
+        assert!(f.state.canvas.borrow().callout_drag.is_some());
+        assert_ne!(pixel(100, 50), under, "stage 1 box preview visible");
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(212, 96));
+        assert!(
+            f.state.inline_text.borrow().is_none(),
+            "stage 1 release advances to stage 2 leader aiming"
+        );
+
+        // Stage 2 (straight leader): aim & click at (16, 66)
+        let under_leader = pixel(44, 66);
+        SendMessageW(hwnd, WM_MOUSEMOVE, None, p(16, 66));
+        assert_ne!(
+            pixel(44, 66),
+            under_leader,
+            "stage 2 live straight leader preview"
+        );
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(16, 66));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(16, 66));
+
+        // Stage 3: Inline typing with DirectWrite cover
+        let edit = GetFocus();
+        assert!(
+            GetWindow(edit, GW_CHILD).is_ok(),
+            "DirectWrite cover over real EDIT in stage 3"
+        );
+        let content = "Three-stage 中文气泡";
         SetWindowTextW(edit, &windows::core::HSTRING::from(content)).unwrap();
         text_input::inline::finish(hwnd, &f.state, true).unwrap();
-        let mut c = f.state.canvas.borrow_mut();
-        let s = &c.editor.elements()[0];
-        let text = s.text.as_ref().unwrap();
-        assert_eq!(text.content(), content);
-        let tip = Point { x: 12., y: 52. };
-        assert_eq!(text.callout(), Some(tip));
-        assert!((s.points[0].x - 72.).abs() < 0.01);
-        assert!(s.points[1].y - s.points[0].y > 35.);
-        let baseline = |t: &crate::text_annotation::TextAnnotation| {
-            desktop::annotation_text::measure_flip_metrics(t)
-                .unwrap()
-                .baseline_from_top
-        };
-        let bytes =
-            crate::session_vector_write::encode(&c.editor, None, |t| Ok(baseline(t))).unwrap();
-        let raw =
-            serde_json::value::RawValue::from_string(String::from_utf8(bytes).unwrap()).unwrap();
-        let restored = crate::session_vectors::restore_with_text(Some(&raw), |t| {
-            Ok(crate::session_vectors::TextMetrics {
-                size: desktop::annotation_text::measure(t).unwrap(),
-                baseline: baseline(t),
-            })
-        })
-        .unwrap();
-        let render = |e: &crate::editor::Editor| {
-            let bytes = export::style::Snapshot::default()
-                .encoded_png(c.image.as_ref().unwrap(), e, 1.)
-                .unwrap();
-            export::decode_png(bytes.to_vec())
-        };
-        let orig = render(&c.editor);
-        let replay = render(&restored.editor);
-        assert_eq!(orig.pixels, replay.pixels);
-        // Wrapped font metrics determine the body's center and hence the
-        // attachment height. The tip-to-edge triangle is not horizontal.
-        let [a, t, b] = s.callout_triangle().unwrap();
-        let x = ((a.x + t.x + b.x) / 3.).floor() as usize;
-        let y = ((a.y + t.y + b.y) / 3.).floor() as usize;
-        assert!(x > 12 && x < 72 && y < orig.height as usize);
-        let offset = (y * orig.width as usize + x) * 4;
-        let crate::stroke_style::Color(red, green, blue) = s.fill.unwrap();
-        assert_eq!(
-            &orig.pixels[offset..offset + 4],
-            &[blue, green, red, 255],
-            "tail interior at {x},{y}"
-        );
-        let outside = ((y + 20) * orig.width as usize + x) * 4;
-        assert_eq!(&orig.pixels[outside..outside + 4], &[81, 91, 101, 255]);
-        assert!(c.editor.undo());
-        assert!(c.editor.elements().is_empty());
-        assert!(!c.editor.undo());
-        assert!(c.editor.redo());
-        assert_eq!(
-            c.editor.elements()[0].text.as_ref().unwrap().callout(),
-            Some(tip)
-        );
-        drop(c);
-        for (target, release) in [(42, 92), (210, 235)] {
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(release, 100));
-            SendMessageW(hwnd, WM_LBUTTONUP, None, p(target, 100));
-            SetWindowTextW(GetFocus(), windows::core::w!("Note")).unwrap();
-            text_input::inline::finish(hwnd, &f.state, true).unwrap();
-            let canvas = f.state.canvas.borrow();
-            let stroke = canvas.editor.elements().last().unwrap();
-            let [a, t, b] = stroke.callout_triangle().expect("an exposed leader");
-            assert_eq!(
-                t,
-                Point {
-                    x: target as f32,
-                    y: 100.
-                }
-            );
-            let x = ((a.x + t.x + b.x) / 3.).floor() as usize;
-            let y = ((a.y + t.y + b.y) / 3.).floor() as usize;
-            let png = export::style::Snapshot::default()
-                .encoded_png(canvas.image.as_ref().unwrap(), &canvas.editor, 1.)
-                .unwrap();
-            let out = export::decode_png(png.to_vec());
-            let offset = (y * out.width as usize + x) * 4;
-            let crate::stroke_style::Color(r, g, b) = stroke.fill.unwrap();
-            assert_eq!(
-                &out.pixels[offset..offset + 4],
-                &[b, g, r, 255],
-                "target {target}"
-            );
-        }
-        // A single curved gesture must keep the actual intermediate waypoint,
-        // not substitute a curve inferred from the box and tip.
-        f.state.canvas.borrow_mut().selected = None;
-        refresh(&f.state);
-        let jitter = || {
-            SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(130, 140));
-            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(132, 141));
-            SendMessageW(hwnd, WM_LBUTTONUP, None, p(131, 140));
-            SetWindowTextW(GetFocus(), windows::core::w!("Plain")).unwrap();
-            text_input::inline::finish(hwnd, &f.state, true).unwrap();
-            let c = f.state.canvas.borrow();
-            let t = c.editor.elements().last().unwrap().text.as_ref().unwrap();
-            assert_eq!(t.content(), "Plain");
-            assert!(t.callout().is_none() && t.curve().is_empty());
-        };
-        jitter();
-        f.state.canvas.borrow_mut().selected = None;
-        refresh(&f.state);
-        SendMessageW(property(&f, edit_properties::CURVE), BM_CLICK, None, None);
-        dispatch_property(&f);
-        assert!(f.state.canvas.borrow().tool_profiles.curved_callout);
-        jitter();
-        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(130, 100));
-        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(80, 22));
-        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(50, 22));
-        let preview_pixel = pixel(65, 22);
-        assert_ne!(&preview_pixel, &[81, 91, 101, 255]);
-        SendMessageW(hwnd, WM_LBUTTONUP, None, p(131, 100));
-        SetWindowTextW(GetFocus(), windows::core::w!("Curve")).unwrap();
-        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+
         {
-            let c = f.state.canvas.borrow();
+            let mut c = f.state.canvas.borrow_mut();
+            let s = &c.editor.elements()[0];
+            let text = s.text.as_ref().unwrap();
+            assert_eq!(text.content(), content);
+            assert_eq!(text.callout(), Some(Point { x: 16., y: 66. }));
+            assert_eq!(text.align_h(), TextAlignH::Center);
+            assert_eq!(text.align_v(), TextAlignV::Middle);
+            assert_eq!(text.leader_color(), Some((Color(239, 68, 68), 1.0)));
+            assert!((s.points[0].x - 72.).abs() < 0.01);
+            assert!((s.points[1].x - 212.).abs() < 0.01);
+            assert!((s.points[1].y - s.points[0].y - 60.).abs() < 1.0);
+
+            let baseline = |t: &crate::text_annotation::TextAnnotation| {
+                desktop::annotation_text::measure_flip_metrics(t)
+                    .unwrap()
+                    .baseline_from_top
+            };
             let bytes =
                 crate::session_vector_write::encode(&c.editor, None, |t| Ok(baseline(t))).unwrap();
             let raw = serde_json::value::RawValue::from_string(String::from_utf8(bytes).unwrap())
@@ -199,91 +127,203 @@ fn callout_button_drag_inline_commit_retains_tip_tail_wrap_and_history() {
                 })
             })
             .unwrap();
-            assert_eq!(
-                restored
-                    .editor
-                    .elements()
-                    .last()
-                    .unwrap()
-                    .text
-                    .as_ref()
-                    .unwrap()
-                    .curve(),
-                &[Point { x: 80., y: 22. }, Point { x: 50., y: 22. }]
-            );
-            let png = export::style::Snapshot::default()
-                .encoded_png(c.image.as_ref().unwrap(), &restored.editor, 1.)
-                .unwrap();
-            let image = export::decode_png(png.to_vec());
-            let offset = (22 * image.width as usize + 65) * 4;
-            assert_eq!(&image.pixels[offset..offset + 4], &preview_pixel);
+            let rt = restored.editor.elements()[0].text.as_ref().unwrap();
+            assert_eq!(rt.align_h(), TextAlignH::Center);
+            assert_eq!(rt.align_v(), TextAlignV::Middle);
+            assert_eq!(rt.leader_color(), Some((Color(239, 68, 68), 1.0)));
+
+            let render = |e: &crate::editor::Editor| {
+                let bytes = export::style::Snapshot::default()
+                    .encoded_png(c.image.as_ref().unwrap(), e, 1.)
+                    .unwrap();
+                export::decode_png(bytes.to_vec())
+            };
+            assert_eq!(render(&c.editor).pixels, render(&restored.editor).pixels);
+            assert!(c.editor.undo());
+            assert!(c.editor.elements().is_empty());
+            assert!(c.editor.redo());
+            c.selected = None;
         }
-        // Dragging past the image edge clamps the tip cleanly instead of discarding the callout.
-        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(40, 40));
+
+        // Toggle freehand curved leader ON via CALLOUT_CURVE button and draw >128 dense points
+        refresh(&f.state);
         SendMessageW(
-            hwnd,
-            WM_MOUSEMOVE,
-            Some(WPARAM(1)),
-            Some(LPARAM(
-                ((-12i16 as u16 as isize) << 16) | (-18i16 as u16 as isize),
-            )),
-        );
-        SendMessageW(
-            hwnd,
-            WM_LBUTTONUP,
+            property(&f, edit_properties::CALLOUT_CURVE),
+            BM_CLICK,
             None,
-            Some(LPARAM(
-                ((-12i16 as u16 as isize) << 16) | (-18i16 as u16 as isize),
-            )),
+            None,
         );
-        SetWindowTextW(GetFocus(), windows::core::w!("Edge")).unwrap();
+        dispatch_property(&f);
+        assert!(f.state.canvas.borrow().tool_profiles.curved_callout);
+
+        // Stage 1: quick click at (40, 120) -> default callout box
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(40, 120));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(40, 120));
+        // Stage 2: draw freehand brush curve >128 points out to x=290 and back to (230, 135)
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(220, 135));
+        for x in 221..=295 {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(x, 135));
+        }
+        for x in (230..=294).rev() {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(x, 135));
+        }
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(230, 135));
+        SetWindowTextW(GetFocus(), windows::core::w!("Freehand curve")).unwrap();
         text_input::inline::finish(hwnd, &f.state, true).unwrap();
-        assert_eq!(
-            f.state
-                .canvas
-                .borrow()
-                .editor
-                .elements()
-                .last()
-                .unwrap()
-                .text
-                .as_ref()
-                .unwrap()
-                .callout(),
-            Some(Point { x: 0., y: 0. })
+        {
+            let c = f.state.canvas.borrow();
+            let dense = c.editor.elements().last().unwrap().text.as_ref().unwrap();
+            assert_eq!(dense.callout(), Some(Point { x: 230., y: 135. }));
+            assert_eq!(dense.curve().len(), 128);
+            assert!(dense.curve().iter().any(|pt| pt.x >= 293.));
+        }
+
+        // Switch back to Plain Text peer tool (0x58): click creates free text, horizontal drag creates wrapped box
+        desktop::context_menu::execute(hwnd, &f.state, 0x58).unwrap();
+        refresh(&f.state);
+        assert!(!f.state.canvas.borrow().tool_profiles.callout);
+
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(24, 185));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(25, 185));
+        SetWindowTextW(GetFocus(), windows::core::w!("Free single line")).unwrap();
+        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+        assert!(f
+            .state
+            .canvas
+            .borrow()
+            .editor
+            .elements()
+            .last()
+            .unwrap()
+            .text
+            .as_ref()
+            .unwrap()
+            .geometry()
+            .is_none());
+
+        f.state.canvas.borrow_mut().selected = None;
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(24, 165));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(144, 195));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(144, 195));
+        SetWindowTextW(GetFocus(), windows::core::w!("Dragged wrapped box")).unwrap();
+        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+        let boxed = f
+            .state
+            .canvas
+            .borrow()
+            .editor
+            .elements()
+            .last()
+            .unwrap()
+            .text
+            .as_ref()
+            .unwrap()
+            .geometry()
+            .expect("horizontal drag creates wrapped box");
+        assert!((boxed.width() - 120.0).abs() < 0.01);
+        assert!((boxed.padding() - 8.0).abs() < 0.01);
+    });
+}
+
+#[test]
+fn callout_inbox_click_omits_arrow_and_live_text_color_updates_cover_and_commit() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(true);
+        let hwnd = f.owner.0;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        f.state
+            .canvas
+            .borrow_mut()
+            .replace_image(crate::image_decode::Image {
+                width: 320,
+                height: 220,
+                pixels: [64, 72, 84, 255].repeat(320 * 220).into(),
+            })
+            .unwrap();
+        desktop::context_menu::execute(hwnd, &f.state, desktop::tool_commands::CALLOUT).unwrap();
+        refresh(&f.state);
+        let dpi = GetDpiForWindow(hwnd) as f32;
+        f.state.canvas.borrow_mut().viewport = crate::viewport::Viewport {
+            origin: Point::default(),
+            scale: 96. / dpi,
+        };
+        f.state.canvas.borrow_mut().software_renderer = true;
+
+        let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
+
+        // Stage 1: Drag box (60, 40) -> (200, 95)
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(60, 40));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(200, 95));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(200, 95));
+
+        // Stage 2: Aim outside first (16, 65), then click inside box interactive bounds (120, 65)
+        SendMessageW(hwnd, WM_MOUSEMOVE, None, p(16, 65));
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(120, 65));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(120, 65));
+
+        // Stage 3: Live inline editing is active; clicking secondary property bar must NOT close it
+        let edit = GetFocus();
+        let cover = GetWindow(edit, GW_CHILD).expect("DirectWrite cover over EDIT");
+        let stroke_btn = property(&f, edit_properties::STROKE);
+        assert!(
+            !text_input::inline::before_message(
+                hwnd,
+                &f.state,
+                &MSG {
+                    hwnd: stroke_btn,
+                    message: WM_LBUTTONDOWN,
+                    ..Default::default()
+                },
+            ),
+            "clicking secondary property bar must keep inline callout editor open"
         );
-        // Crossing the box interior with >128 dense samples and folding back preserves the outer apex without an interior crossover spike.
-        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(80, 120));
-        for x in (82..=250).step_by(2) {
-            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(x, 122));
-        }
-        for step in 1..=60 {
-            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(250 - step, 122));
-        }
-        let apex_pixel = pixel(250, 122);
-        assert_ne!(&apex_pixel, &[81, 91, 101, 255]);
-        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(188, 122));
-        // The last two-pixel step points left. Its two wings must extend
-        // behind the tip, not vanish into the horizontal shaft.
-        let wings = [(194, 119), (194, 125)].map(|(x, y)| pixel(x, y));
-        assert!(wings.iter().all(|px| px.as_slice() != [81, 91, 101, 255]));
-        SendMessageW(hwnd, WM_LBUTTONUP, None, p(188, 122));
-        SetWindowTextW(GetFocus(), windows::core::w!("Dense")).unwrap();
+        assert!(f.state.inline_text.borrow().is_some());
+
+        // Apply cyan text color (6, 182, 212) while editing in Stage 3 and verify live cover pixels + commit
+        edit_properties::apply::rgba(
+            &mut f.state.canvas.borrow_mut(),
+            false,
+            neuro_mini_ui::Rgba::rgb(6, 182, 212),
+        );
+        text_input::inline::sync_active(hwnd, &f.state);
+        assert_eq!(GetFocus(), edit);
+        SetWindowTextW(edit, windows::core::w!("████")).unwrap();
+
+        let mut rc = RECT::default();
+        GetClientRect(cover, &mut rc).unwrap();
+        let dib = crate::software_dib::Bitmap::new(
+            windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+                width: rc.right.max(1) as u32,
+                height: rc.bottom.max(1) as u32,
+            },
+        )
+        .unwrap();
+        SendMessageW(
+            cover,
+            WM_PRINTCLIENT,
+            Some(WPARAM(dib.dc().0 as usize)),
+            Some(LPARAM(0x04)),
+        );
+        let mut raw = vec![0u8; (rc.right * rc.bottom * 4) as usize];
+        dib.copy_into(&mut raw).unwrap();
+        assert!(
+            raw.chunks_exact(4)
+                .any(|bgra| bgra[0] > 180 && bgra[1] > 150 && bgra[2] < 30),
+            "live DirectWrite cover must paint cyan text pixels during Stage 3 editing"
+        );
+
         text_input::inline::finish(hwnd, &f.state, true).unwrap();
         let c = f.state.canvas.borrow();
-        let dense = c.editor.elements().last().unwrap().text.as_ref().unwrap();
-        assert_eq!(dense.callout(), Some(Point { x: 188., y: 122. }));
-        assert_eq!(dense.curve().len(), 128);
-        assert!(dense.curve().iter().any(|pt| pt.x >= 248.));
-        let png = export::style::Snapshot::default()
-            .encoded_png(c.image.as_ref().unwrap(), &c.editor, 1.)
-            .unwrap();
-        let out = export::decode_png(png.to_vec());
-        let off = (122 * out.width as usize + 250) * 4;
-        assert_eq!(&out.pixels[off..off + 4], &apex_pixel);
-        for (y, expected) in [119, 125].into_iter().zip(wings) {
-            let off = (y * out.width as usize + 194) * 4;
-            assert_eq!(&out.pixels[off..off + 4], expected);
-        }
+        let stroke = &c.editor.elements()[0];
+        let text = stroke.text.as_ref().unwrap();
+        assert_eq!(stroke.color, Color(6, 182, 212));
+        assert_eq!(
+            text.callout(),
+            None,
+            "clicking inside box interactive range must omit arrow and leader line"
+        );
+        assert!(text.curve().is_empty());
+        assert_eq!(text.leader_color(), Some((Color(239, 68, 68), 1.0)));
     });
 }

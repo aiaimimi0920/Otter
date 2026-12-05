@@ -118,54 +118,74 @@ impl Hud {
         let prev = brush.GetColor();
         let wide: Vec<u16> = text.encode_utf16().collect();
         let size = t.GetSize();
-        let max_w = (size.width - 12.).clamp(1., 268.);
-        let max_h = (size.height - 8.).max(1.);
         if let Ok(factory) = super::annotation_text::shared_factory() {
             if let Ok(fmt) = factory.CreateTextFormat(
                 w!("Segoe UI"),
                 None,
-                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_WEIGHT_MEDIUM,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 12.,
-                w!(""),
+                w!("zh-CN"),
             ) {
-                if let Ok(layout) = factory.CreateTextLayout(&wide, &fmt, max_w, max_h) {
+                let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                if let Ok(layout) = factory.CreateTextLayout(&wide, &fmt, 4096., 4096.) {
                     let mut metrics = DWRITE_TEXT_METRICS::default();
                     let _ = layout.GetMetrics(&mut metrics);
-                    let width = (metrics.widthIncludingTrailingWhitespace + 12.)
-                        .clamp(120., 280.)
-                        .min(size.width);
-                    let height = (metrics.height + 8.).max(50.).min(size.height);
-                    let left = (at[0] + 8.).min(size.width - width).max(0.);
-                    let top = (at[1] + 8.).min(size.height - height).max(0.);
-                    let rect = D2D_RECT_F {
-                        left,
-                        top,
-                        right: (left + width).min(size.width),
-                        bottom: (top + height).min(size.height),
+                    let width = metrics.widthIncludingTrailingWhitespace.ceil() + 20.;
+                    let height = metrics.height.ceil() + 12.;
+                    let left = if at[0] + 12. + width <= size.width {
+                        at[0] + 12.
+                    } else if at[0] - 12. - width >= 0. {
+                        at[0] - 12. - width
+                    } else {
+                        (size.width - width).max(0.)
+                    };
+                    let top = if at[1] + 12. + height <= size.height {
+                        at[1] + 12.
+                    } else if at[1] - 12. - height >= 0. {
+                        at[1] - 12. - height
+                    } else {
+                        (size.height - height).max(0.)
+                    };
+                    let pill = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left,
+                            top,
+                            right: left + width,
+                            bottom: top + height,
+                        },
+                        radiusX: 6.,
+                        radiusY: 6.,
                     };
                     brush.SetColor(&D2D1_COLOR_F {
-                        r: 0.,
-                        g: 0.,
-                        b: 0.,
-                        a: 0.88,
+                        r: 9. / 255.,
+                        g: 12. / 255.,
+                        b: 17. / 255.,
+                        a: 0.90,
                     });
-                    t.FillRectangle(&rect, brush);
+                    t.FillRoundedRectangle(&pill, brush);
                     brush.SetColor(&D2D1_COLOR_F {
                         r: 1.,
                         g: 1.,
                         b: 1.,
+                        a: 0.20,
+                    });
+                    t.DrawRoundedRectangle(&pill, brush, 1., None);
+                    brush.SetColor(&D2D1_COLOR_F {
+                        r: 247. / 255.,
+                        g: 248. / 255.,
+                        b: 239. / 255.,
                         a: 1.,
                     });
                     t.DrawTextLayout(
                         D2D_POINT_2F {
-                            x: left + 6.,
-                            y: top + 4.,
+                            x: left + 10.,
+                            y: top + 6.,
                         },
                         &layout,
                         brush,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                 }
             }
@@ -182,9 +202,8 @@ pub(super) unsafe fn command(hwnd: HWND, s: &State, id: usize) {
         let entering = id == TOGGLE && !c.ruler.enabled;
         drop(c);
         if entering {
-            // Hand the still-current parked image back before cancelling a
-            // draft changes the ruler revision. Otherwise finish sees a stale
-            // stamp and quarantines the only visible layer before host paint.
+            // Return the parked image before changing its presentation mode;
+            // otherwise handoff would quarantine it before host paint.
             super::pin_window::animation::stop(hwnd, s);
             if super::pin_window::preview::active(s) {
                 return; // Failed preparation retains the safe frame; retry is explicit.
@@ -301,7 +320,7 @@ pub(super) fn prepare(c: &mut Canvas, admitted: bool, client: [u32; 2], dpi: u32
         } else {
             c.ruler.list.draft = None;
         }
-        c.ruler.list.changed();
+        c.ruler.list.overlay_changed();
     }
     if c.ruler.list.draft.is_some() || !c.ruler.list.marks.is_empty() {
         c.ruler.clear();

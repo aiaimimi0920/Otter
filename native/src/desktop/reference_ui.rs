@@ -48,12 +48,8 @@ pub(super) unsafe fn request(hwnd: HWND, state: &State, command: usize) -> Resul
         return Ok(());
     }
     if command == CONFIGURE {
-        view.configure_recycle = Some(state.unit_id.clone());
-        if let Err(error) = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0)) {
-            view.configure_recycle = None;
-            return Err(error);
-        }
-        return Ok(());
+        drop(view);
+        return preferences(hwnd, state, super::preferences_dialog::Page::Recycle);
     }
     let Some(source) = view.source.clone() else {
         return Ok(());
@@ -72,6 +68,30 @@ pub(super) unsafe fn request(hwnd: HWND, state: &State, command: usize) -> Resul
     });
     if let Err(error) = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0)) {
         view.reference = None;
+        return Err(error);
+    }
+    Ok(())
+}
+pub(super) unsafe fn preferences(
+    hwnd: HWND,
+    state: &State,
+    page: super::preferences_dialog::Page,
+) -> Result<()> {
+    if state.modals.blocked() || !IsWindow(Some(hwnd)).as_bool() {
+        return Ok(());
+    }
+    let mut view = state.frozen_library.borrow_mut();
+    if view.busy
+        || view.request.is_some()
+        || view.reference.is_some()
+        || view.configure_recycle.is_some()
+    {
+        return Ok(());
+    }
+    view.configure_recycle = Some(state.unit_id.clone());
+    view.preferences_page = page;
+    if let Err(error) = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0)) {
+        view.configure_recycle = None;
         return Err(error);
     }
     Ok(())

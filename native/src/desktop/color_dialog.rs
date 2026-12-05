@@ -1,30 +1,120 @@
-//! Local resource owner for the system color dialog; no document/configuration/workspace access, with modal/stale admission handled by callers.
+//! Unified modern-inspector color picker facade; replaces legacy ChooseColorW and fixes topmost Z-order across all desktop entry points.
 use crate::stroke_style::Color;
-use windows::Win32::{
-    Foundation::{COLORREF, HWND},
-    UI::Controls::Dialogs::*,
+use neuro_mini_ui::{ColorAction, ColorResult, Rgba};
+use std::cell::{Cell, RefCell};
+use windows::{
+    core::{Error, Result},
+    Win32::{
+        Foundation::{HWND, POINT, RECT},
+        Graphics::Gdi::{DeleteObject, HBRUSH, HFONT, HGDIOBJ},
+        UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect},
+    },
 };
-pub(super) unsafe fn choose(hwnd: HWND, color: Color) -> Option<Color> {
-    let Color(r, g, b) = color;
-    let mut custom = [COLORREF(0x00ffffff); 16];
-    let mut options = CHOOSECOLORW {
-        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-        hwndOwner: hwnd,
-        rgbResult: COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16),
-        lpCustColors: custom.as_mut_ptr(),
-        Flags: CC_FULLOPEN | CC_RGBINIT,
-        ..Default::default()
-    };
-    if !ChooseColorW(&mut options).as_bool() {
-        let error = CommDlgExtendedError();
-        if error != COMMON_DLG_ERRORS(0) {
-            eprintln!("Native color dialog failed: {error:?}");
-        }
-        return None;
-    }
-    let value = options.rgbResult.0;
-    Some(Color(value as u8, (value >> 8) as u8, (value >> 16) as u8))
+
+#[path = "color_picker_controls.rs"]
+mod controls;
+#[path = "color_picker_input.rs"]
+mod input;
+#[path = "color_picker_layout.rs"]
+mod layout;
+#[path = "color_picker_paint.rs"]
+mod paint;
+#[path = "color_picker_value.rs"]
+mod value;
+
+pub(super) struct Options {
+    pub initial: Rgba,
+    pub palette: Vec<Rgba>,
+    pub allow_alpha: bool,
+    pub screen_pick: bool,
 }
+
+struct Data {
+    initial: Rgba,
+    value: Cell<value::Hsva>,
+    mode: Cell<value::CodeMode>,
+    palette: RefCell<Vec<Rgba>>,
+    removed: RefCell<Vec<Rgba>>,
+    selected: Cell<Option<usize>>,
+    hot_swatch: Cell<Option<usize>>,
+    hot_remove: Cell<bool>,
+    scroll: Cell<i32>,
+    drag: Cell<Option<u8>>,
+    updating: Cell<bool>,
+    closed: Cell<bool>,
+    action: Cell<ColorAction>,
+    error: RefCell<Option<Error>>,
+    layout: layout::Layout,
+    renderer: paint::Renderer,
+    font: HFONT,
+    small_font: HFONT,
+    edit_brush: HBRUSH,
+}
+
+impl Drop for Data {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(self.font.0));
+            let _ = DeleteObject(HGDIOBJ(self.small_font.0));
+            let _ = DeleteObject(HGDIOBJ(self.edit_brush.0));
+        }
+    }
+}
+
+pub(super) unsafe fn track(owner: HWND, anchor: RECT, options: Options) -> Result<ColorResult> {
+    input::track(owner, anchor, options)
+}
+
+pub(super) unsafe fn cursor_anchor(fallback_hwnd: HWND) -> RECT {
+    let mut pt = POINT::default();
+    if GetCursorPos(&mut pt).is_ok() {
+        return RECT {
+            left: pt.x - 14,
+            top: pt.y - 14,
+            right: pt.x + 14,
+            bottom: pt.y + 4,
+        };
+    }
+    let mut rc = RECT::default();
+    if !fallback_hwnd.is_invalid() && GetWindowRect(fallback_hwnd, &mut rc).is_ok() {
+        return RECT {
+            left: rc.left + 16,
+            top: rc.top + 16,
+            right: rc.left + 44,
+            bottom: rc.top + 44,
+        };
+    }
+    RECT {
+        left: 120,
+        top: 120,
+        right: 148,
+        bottom: 148,
+    }
+}
+
+pub(super) unsafe fn choose_anchored(hwnd: HWND, color: Color, anchor: RECT) -> Option<Color> {
+    let Color(r, g, b) = color;
+    let res = track(
+        hwnd,
+        anchor,
+        Options {
+            initial: Rgba::rgb(r, g, b),
+            palette: value::default_opaque_palette(),
+            allow_alpha: false,
+            screen_pick: false,
+        },
+    )
+    .ok()?;
+    match res.action {
+        ColorAction::Apply(c) => Some(Color(c.r, c.g, c.b)),
+        _ => None,
+    }
+}
+
+pub(super) unsafe fn choose(hwnd: HWND, color: Color) -> Option<Color> {
+    choose_anchored(hwnd, color, cursor_anchor(hwnd))
+}
+
 pub(super) fn parse_hex(text: &str) -> Option<Color> {
     if text.len() != 7
         || !text.starts_with('#')
@@ -35,9 +125,11 @@ pub(super) fn parse_hex(text: &str) -> Option<Color> {
     let value = u32::from_str_radix(&text[1..], 16).ok()?;
     Some(Color((value >> 16) as u8, (value >> 8) as u8, value as u8))
 }
+
 pub(super) fn hex(Color(r, g, b): Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -73,18 +73,28 @@ pub(super) fn append(
                 ],
             )
         };
-        let p = m.label_origin();
-        let size = m.label_size();
+        let text = crate::text_annotation::TextAnnotation::new(&label, "Segoe UI", m.em, false)
+            .ok_or_else(|| fail("text"))?;
+        let measured = unsafe { crate::desktop::annotation_text::measure(&text) }?;
+        let pad_x = f64::from(unit) * 4.0;
+        let pad_y = f64::from(unit) * 3.0;
+        let size = [
+            f64::from(measured.x) + pad_x * 2.0,
+            f64::from(measured.y) + pad_y * 2.0,
+        ];
         // Tiny source images can still show their geometry. Do not fail the
         // entire pin just because there is no room for a readable label.
-        if size[0] <= f64::from(unit) * 6. || size[1] <= f64::from(unit) * 6. {
+        if m.bounds[2] <= f64::from(unit) * 6. || m.bounds[3] <= f64::from(unit) * 6. {
             continue;
         }
-        editor.set_style(
-            StrokeStyle::new(unit, Color(0, 0, 0))
-                .unwrap()
-                .with_fill(Some(Color(0, 0, 0))),
-        );
+        let p = m.label_origin_for(size);
+        let bg_style = StrokeStyle::new(unit, Color(235, 238, 244))
+            .unwrap()
+            .with_fill(Some(Color(9, 12, 17)))
+            .with_paint_alpha(crate::stroke_style::PaintAlpha::new(0.22, 0.90).unwrap())
+            .with_corner_radius_value(5.0 * unit)
+            .unwrap();
+        editor.set_style(bg_style);
         if !editor.begin(Tool::Rectangle, point(p)).map_err(fail)? {
             return Err(fail("label"));
         }
@@ -92,17 +102,12 @@ pub(super) fn append(
             .extend(point([p[0] + size[0], p[1] + size[1]]))
             .map_err(fail)?;
         editor.commit();
-        let text = crate::text_annotation::TextAnnotation::new(&label, "Segoe UI", m.em, false)
-            .ok_or_else(|| fail("text"))?;
         editor
             .insert_text_with_style(
-                point([p[0] + f64::from(unit) * 3., p[1] + f64::from(unit) * 3.]),
-                point([
-                    size[0] - f64::from(unit) * 6.,
-                    size[1] - f64::from(unit) * 6.,
-                ]),
+                point([p[0] + pad_x, p[1] + pad_y]),
+                measured,
                 text,
-                StrokeStyle::new(unit, Color(255, 255, 255)).unwrap(),
+                StrokeStyle::new(unit, Color(247, 248, 239)).unwrap(),
             )
             .map_err(fail)?;
     }
@@ -119,11 +124,11 @@ pub(super) unsafe fn paint(
     let mut cache = list.cache.borrow_mut();
     if !cache
         .as_ref()
-        .is_some_and(|(r, l, _)| *r == list.revision && *l == language)
+        .is_some_and(|(r, l, _)| *r == list.overlay_revision && *l == language)
     {
         let mut editor = Editor::default();
         append(&mut editor, list.items())?;
-        *cache = Some((list.revision, language, editor));
+        *cache = Some((list.overlay_revision, language, editor));
     }
     super::super::annotations::draw_committed(
         target,

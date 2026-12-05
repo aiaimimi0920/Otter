@@ -1,251 +1,335 @@
-//! Neuro-themed one-stop export dialog layout and custom dark quality slider control.
-use crate::desktop::dialog_controls;
-use std::cell::Cell;
+//! Layout constants, dynamic card geometry, and accordion positioning for the dark-glass Export modal.
+use crate::desktop::modal_slider::RangeSlider;
 use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Input::KeyboardAndMouse::*,
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+    core::Result,
+    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
 };
 
+pub(super) const FMT_PNG: i32 = 101;
+pub(super) const FMT_JPEG: i32 = 102;
+pub(super) const FMT_WEBP_LOSSLESS: i32 = 103;
+pub(super) const FMT_WEBP_LOSSY: i32 = 104;
 pub(super) const QUALITY_ID: i32 = 105;
-pub(super) const PREVIEW_ID: i32 = 310;
 pub(super) const BROWSE_ID: i32 = 106;
 pub(super) const DIR_EDIT_ID: i32 = 107;
 pub(super) const FILE_EDIT_ID: i32 = 108;
-pub(super) const QUALITY_CHANGED: u16 = 0x5101;
-const SLIDER_SUBCLASS: usize = 0x455851;
 
-struct SliderData {
-    min: u8,
-    command: i32,
-    value: Cell<u8>,
+pub(super) const QUALITY_LABEL_ID: i32 = 200;
+pub(super) const STATUS_LABEL_ID: i32 = 201;
+pub(super) const DIR_LABEL_ID: i32 = 203;
+pub(super) const FILE_LABEL_ID: i32 = 204;
+
+pub(super) const PREVIEW_ID: i32 = 310;
+pub(super) const SPLIT_LABEL_ID: i32 = 320;
+pub(super) const SPLIT_COMBO_ID: i32 = 321;
+
+pub(super) const WM_VIS_SWITCH: i32 = 330;
+pub(super) const WM_INV_SWITCH: i32 = 331;
+pub(super) const PREVIEW_BEFORE: i32 = 332;
+pub(super) const PREVIEW_AFTER: i32 = 333;
+pub(super) const WM_CONFIG_BTN: i32 = 334;
+pub(super) const WM_LSB_HINT: i32 = 335;
+pub(super) const PREVIEW_HEADING: i32 = 351;
+pub(super) const FORMAT_LABEL: i32 = 352;
+pub(super) const FORMAT_TAG: i32 = 353;
+pub(super) const QUALITY_VALUE: i32 = 354;
+pub(super) const PREVIEW_EXTENT: i32 = 355;
+pub(super) const FOOTER_NOTE: i32 = 356;
+
+pub(super) const MODAL_W: i32 = 384;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct LayoutFlags {
+    pub lossy: bool,
+    pub beautify: bool,
+    pub custom_bg: bool,
+    pub lsb_hint: bool,
+    pub long: bool,
 }
 
-pub(super) struct QualitySlider {
-    hwnd: HWND,
-    data: *const SliderData,
+pub(super) struct CardLayout {
+    pub cards: [[i32; 4]; 5],
+    pub dividers: [[i32; 3]; 2],
+    pub footer_y: i32,
+    pub beautify_y: i32,
+    pub wm_y: i32,
+    pub dest_y: i32,
 }
 
-impl QualitySlider {
-    pub(super) unsafe fn create(parent: HWND, rect: RECT, initial: u8) -> Result<Self> {
-        Self::range(parent, rect, initial, QUALITY_ID, 1)
-    }
-    pub(super) unsafe fn range(
-        parent: HWND,
-        rect: RECT,
-        initial: u8,
-        command: i32,
-        min: u8,
-    ) -> Result<Self> {
-        let data = Box::into_raw(Box::new(SliderData {
-            min,
-            command,
-            value: Cell::new(initial.clamp(min, 100)),
-        }));
-        let hwnd = match CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            w!(""),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(0x0100), // SS_NOTIFY
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-            Some(parent),
-            Some(HMENU(command as usize as *mut _)),
-            None,
-            None,
-        ) {
-            Ok(h) => h,
-            Err(e) => {
-                drop(Box::from_raw(data));
-                return Err(e);
-            }
-        };
-        if !SetWindowSubclass(hwnd, Some(slider_proc), SLIDER_SUBCLASS, data as usize).as_bool() {
-            let _ = DestroyWindow(hwnd);
-            drop(Box::from_raw(data));
-            return Err(windows::core::Error::from_win32());
-        }
-        Ok(Self { hwnd, data })
-    }
-
-    pub(super) unsafe fn value(&self) -> u8 {
-        (*self.data).value.get()
-    }
-
-    pub(super) unsafe fn set_enabled(&self, enabled: bool) {
-        let _ = EnableWindow(self.hwnd, enabled);
-        let _ = InvalidateRect(Some(self.hwnd), None, false);
+pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
+    let c1_h = if flags.lossy { 68 } else { 40 };
+    let beautify_y = 30 + c1_h + 5;
+    let c2_h = if flags.beautify { 142 } else { 30 };
+    let wm_y = beautify_y + c2_h + 5;
+    let c3_h = if flags.lsb_hint { 50 } else { 25 };
+    let dest_y = wm_y + c3_h;
+    let c4_h = if flags.long { 64 } else { 45 };
+    let footer_y = (dest_y + c4_h + 6).max(204);
+    let preview_h = footer_y - 36;
+    CardLayout {
+        cards: [
+            [8, 30, 204, c1_h],
+            [8, beautify_y, 204, c2_h],
+            [8, wm_y, 204, c3_h + c4_h],
+            [0, 0, 0, 0],
+            [218, 30, 158, preview_h],
+        ],
+        dividers: [
+            if flags.beautify {
+                [16, beautify_y + 30, 188]
+            } else {
+                [0, 0, 0]
+            },
+            [16, dest_y, 188],
+        ],
+        footer_y,
+        beautify_y,
+        wm_y,
+        dest_y,
     }
 }
 
-unsafe fn set_from_x(hwnd: HWND, data: &SliderData, x: i32) {
-    let mut rc = RECT::default();
-    if GetClientRect(hwnd, &mut rc).is_err() {
+pub(super) unsafe fn place_dlu(hwnd: HWND, id: i32, x: i32, y: i32, w: i32, h: i32, vis: bool) {
+    let Ok(ctl) = GetDlgItem(Some(hwnd), id) else {
         return;
-    }
-    let pad = 6;
-    let span = (rc.right - rc.left - pad * 2).max(1);
-    let ratio = ((x - pad) as f32 / span as f32).clamp(0.0, 1.0);
-    let next = (f32::from(data.min) + ratio * f32::from(100 - data.min)).round() as u8;
-    if data.value.replace(next) != next {
-        let _ = InvalidateRect(Some(hwnd), None, false);
-        if let Ok(parent) = GetParent(hwnd) {
-            let wp = (usize::from(QUALITY_CHANGED) << 16) | data.command as usize;
-            let _ = SendMessageW(
-                parent,
-                WM_COMMAND,
-                Some(WPARAM(wp)),
-                Some(LPARAM(hwnd.0 as isize)),
-            );
+    };
+    place_hwnd_dlu(hwnd, ctl, x, y, w, h, vis);
+}
+
+pub(super) unsafe fn place_hwnd_dlu(
+    modal: HWND,
+    ctl: HWND,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    vis: bool,
+) {
+    let mut rc = RECT {
+        left: x,
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    };
+    let cur_vis = (GetWindowLongPtrW(ctl, GWL_STYLE) & WS_VISIBLE.0 as isize) != 0;
+    let vis_flag = if vis != cur_vis {
+        if vis {
+            SWP_SHOWWINDOW
+        } else {
+            SWP_HIDEWINDOW
         }
+    } else {
+        SET_WINDOW_POS_FLAGS(0)
+    };
+    if MapDialogRect(modal, &mut rc).is_ok() {
+        let _ = SetWindowPos(
+            ctl,
+            None,
+            rc.left,
+            rc.top,
+            rc.right - rc.left,
+            rc.bottom - rc.top,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS | vis_flag,
+        );
+    } else if vis_flag.0 != 0 {
+        crate::desktop::modal_shell::set_child_visible_quiet(ctl, vis);
     }
 }
 
-unsafe fn paint_slider(hwnd: HWND, dc: HDC, data: &SliderData) {
-    let mut rc = RECT::default();
-    let _ = GetClientRect(hwnd, &mut rc);
-    let p = dialog_controls::skin::palette(hwnd);
-    let enabled = IsWindowEnabled(hwnd).as_bool();
-    let focused = GetFocus() == hwnd;
-    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-    let fill = |l: i32, t: i32, r: i32, b: i32, rgb: u32| {
-        if r > l && b > t {
-            SetDCBrushColor(dc, dialog_controls::color(rgb));
-            FillRect(
-                dc,
-                &RECT {
-                    left: l,
-                    top: t,
-                    right: r,
-                    bottom: b,
-                },
-                brush,
-            );
+pub(super) unsafe fn apply_accordion(
+    hwnd: HWND,
+    flags: LayoutFlags,
+    quality_slider: Option<&RangeSlider>,
+    beautify: &super::beautify::Controls,
+) -> Result<CardLayout> {
+    let geom = compute(flags);
+    // Card 1: conditional quality row
+    place_dlu(hwnd, QUALITY_LABEL_ID, 16, 70, 128, 11, flags.lossy);
+    place_dlu(hwnd, QUALITY_VALUE, 148, 70, 56, 11, flags.lossy);
+    if let Some(sl) = quality_slider {
+        place_hwnd_dlu(hwnd, sl.hwnd(), 16, 82, 188, 11, flags.lossy);
+        sl.set_visible(flags.lossy);
+    }
+
+    // Card 2: collapsible beautify controls
+    beautify.relayout(hwnd, geom.beautify_y, flags.beautify, flags.custom_bg);
+
+    // Card 3: dual watermark switches + configure chip + conditional LSB-lossy note
+    let wy = geom.wm_y;
+    place_dlu(hwnd, WM_VIS_SWITCH, 16, wy + 5, 61, 15, true);
+    place_dlu(hwnd, WM_INV_SWITCH, 80, wy + 5, 75, 15, true);
+    place_dlu(hwnd, WM_CONFIG_BTN, 158, wy + 5, 46, 15, true);
+    place_dlu(hwnd, WM_LSB_HINT, 16, wy + 23, 188, 23, flags.lsb_hint);
+
+    // Card 4: destination file & folder (+ optional long PNG split)
+    let dy = geom.dest_y;
+    place_dlu(hwnd, FILE_LABEL_ID, 0, 0, 0, 0, false);
+    place_dlu(hwnd, FILE_EDIT_ID, 16, dy + 5, 188, 16, true);
+    place_dlu(hwnd, DIR_LABEL_ID, 0, 0, 0, 0, false);
+    place_dlu(hwnd, DIR_EDIT_ID, 16, dy + 24, 138, 16, true);
+    place_dlu(hwnd, BROWSE_ID, 158, dy + 24, 46, 16, true);
+    if flags.long {
+        place_dlu(hwnd, SPLIT_LABEL_ID, 16, dy + 45, 136, 12, true);
+        place_dlu(hwnd, SPLIT_COMBO_ID, 156, dy + 43, 48, 80, true);
+    }
+    let fy = geom.footer_y;
+    place_dlu(hwnd, PREVIEW_ID, 226, 52, 142, fy - 76, true);
+    place_dlu(hwnd, PREVIEW_EXTENT, 226, fy - 20, 42, 12, true);
+    place_dlu(hwnd, STATUS_LABEL_ID, 270, fy - 20, 98, 12, true);
+    place_dlu(hwnd, FOOTER_NOTE, 8, fy + 8, 232, 12, true);
+    place_dlu(hwnd, IDCANCEL.0, 246, fy + 5, 56, 18, true);
+    place_dlu(hwnd, IDOK.0, 308, fy + 5, 68, 18, true);
+    let mut desired = RECT {
+        right: MODAL_W,
+        bottom: fy + 28,
+        ..Default::default()
+    };
+    MapDialogRect(hwnd, &mut desired)?;
+    let mut client = RECT::default();
+    let mut window = RECT::default();
+    GetClientRect(hwnd, &mut client)?;
+    GetWindowRect(hwnd, &mut window)?;
+    if client.bottom != desired.bottom {
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            window.right - window.left,
+            window.bottom - window.top - client.bottom + desired.bottom,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+        )?;
+    }
+    Ok(geom)
+}
+
+pub(super) fn active_format_id(fmt: crate::desktop::export::codec::Format) -> i32 {
+    use crate::desktop::export::codec::Format;
+    match fmt {
+        Format::Png => FMT_PNG,
+        Format::Jpeg(_) => FMT_JPEG,
+        Format::WebpLossless => FMT_WEBP_LOSSLESS,
+        Format::WebpLossy(_) => FMT_WEBP_LOSSY,
+    }
+}
+
+pub(super) unsafe fn draw_button(
+    item: &windows::Win32::UI::Controls::DRAWITEMSTRUCT,
+    panel: &super::Panel,
+) -> bool {
+    use crate::desktop::modal_shell::{self, controls::Style};
+    let id = item.CtlID as i32;
+    let (style, bg) = match id {
+        _ if id == IDOK.0 => (Style::Primary, modal_shell::BG_FOOTER),
+        _ if id == IDCANCEL.0 => (Style::Ghost, modal_shell::BG_FOOTER),
+        BROWSE_ID => (Style::Ghost, modal_shell::BG_CARD),
+        FMT_PNG | FMT_JPEG | FMT_WEBP_LOSSLESS | FMT_WEBP_LOSSY => (
+            Style::Segment {
+                active: id == active_format_id(panel.preview.desired),
+            },
+            modal_shell::BG_CARD,
+        ),
+        PREVIEW_BEFORE => (
+            Style::Segment {
+                active: panel.before,
+            },
+            modal_shell::BG_CARD,
+        ),
+        PREVIEW_AFTER => (
+            Style::Segment {
+                active: !panel.before,
+            },
+            modal_shell::BG_CARD,
+        ),
+        WM_VIS_SWITCH => (
+            Style::InlineSwitch {
+                on: panel.mark.enabled,
+            },
+            modal_shell::BG_CARD,
+        ),
+        WM_INV_SWITCH => (
+            Style::InlineSwitch {
+                on: panel.mark.invisible.enabled,
+            },
+            modal_shell::BG_CARD,
+        ),
+        WM_CONFIG_BTN => (Style::Chip, modal_shell::BG_CARD),
+        _ => {
+            let Some(bs) = panel.beautify.style_for(id) else {
+                return false;
+            };
+            (bs, modal_shell::BG_CARD)
         }
     };
-    fill(rc.left, rc.top, rc.right, rc.bottom, p.surface);
-    let pad = 6;
-    let cy = (rc.top + rc.bottom) / 2;
-    let track_h = 4;
-    fill(
-        rc.left + pad,
-        cy - track_h / 2,
-        rc.right - pad,
-        cy + track_h / 2,
-        p.control,
-    );
-    let span = (rc.right - rc.left - pad * 2).max(1);
-    let range = i32::from(100 - data.min);
-    let knob_x =
-        rc.left + pad + (i32::from(data.value.get() - data.min) * span + range / 2) / range;
-    let accent = if enabled { p.signal } else { p.muted };
-    fill(
-        rc.left + pad,
-        cy - track_h / 2,
-        knob_x,
-        cy + track_h / 2,
-        accent,
-    );
-    let kw = 4;
-    let kh = ((rc.bottom - rc.top) / 2 - 2).clamp(5, 9);
-    fill(
-        knob_x - kw,
-        cy - kh,
-        knob_x + kw,
-        cy + kh,
-        if enabled { p.text } else { p.muted },
-    );
-    if focused && enabled {
-        SetDCBrushColor(dc, dialog_controls::color(p.signal));
-        FrameRect(dc, &rc, brush);
-    }
+    modal_shell::controls::draw(item, style, bg);
+    true
 }
 
-unsafe extern "system" fn slider_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    id: usize,
-    raw: usize,
-) -> LRESULT {
-    let data = &*(raw as *const SliderData);
-    match msg {
-        WM_GETDLGCODE => LRESULT(DLGC_WANTARROWS as isize),
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut ps);
-            if !dc.is_invalid() {
-                paint_slider(hwnd, dc, data);
-            }
-            let _ = EndPaint(hwnd, &ps);
-            LRESULT(0)
+pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result<()> {
+    use crate::desktop::modal_shell;
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+    let buttons: Vec<i32> = [
+        FMT_PNG,
+        FMT_JPEG,
+        FMT_WEBP_LOSSLESS,
+        FMT_WEBP_LOSSY,
+        WM_VIS_SWITCH,
+        WM_INV_SWITCH,
+        WM_CONFIG_BTN,
+        BROWSE_ID,
+        PREVIEW_BEFORE,
+        PREVIEW_AFTER,
+        IDOK.0,
+        IDCANCEL.0,
+    ]
+    .into_iter()
+    .chain(super::beautify::Controls::button_ids())
+    .collect();
+    let combos: &[i32] = if panel.long { &[SPLIT_COMBO_ID] } else { &[] };
+    modal_shell::install(hwnd, &[DIR_EDIT_ID, FILE_EDIT_ID], combos, &buttons)?;
+    use super::beautify::{HEADER_BASE as H, RATIO_BASE as R};
+    modal_shell::segments::register(
+        hwnd,
+        &[
+            &[FMT_PNG, FMT_JPEG, FMT_WEBP_LOSSY, FMT_WEBP_LOSSLESS],
+            &[PREVIEW_AFTER, PREVIEW_BEFORE],
+            &[R, R + 1, R + 2, R + 3, R + 4],
+            &[H, H + 1, H + 2],
+        ],
+    )?;
+    for edit_id in [DIR_EDIT_ID, FILE_EDIT_ID] {
+        if let Ok(edit) = GetDlgItem(Some(hwnd), edit_id) {
+            SendMessageW(
+                edit,
+                0x00C5,
+                Some(WPARAM(super::PATH_LIMIT)),
+                Some(LPARAM(0)),
+            );
         }
-        WM_PRINTCLIENT if wp.0 != 0 => {
-            paint_slider(hwnd, HDC(wp.0 as *mut _), data);
-            LRESULT(0)
-        }
-        WM_LBUTTONDOWN if IsWindowEnabled(hwnd).as_bool() => {
-            let _ = SetFocus(Some(hwnd));
-            SetCapture(hwnd);
-            set_from_x(hwnd, data, lp.0 as i16 as i32);
-            LRESULT(0)
-        }
-        WM_MOUSEMOVE if GetCapture() == hwnd => {
-            set_from_x(hwnd, data, lp.0 as i16 as i32);
-            LRESULT(0)
-        }
-        WM_LBUTTONUP if GetCapture() == hwnd => {
-            set_from_x(hwnd, data, lp.0 as i16 as i32);
-            let _ = ReleaseCapture();
-            LRESULT(0)
-        }
-        WM_KEYDOWN if IsWindowEnabled(hwnd).as_bool() => {
-            let cur = data.value.get();
-            let next = match wp.0 as u16 {
-                0x25 | 0x28 => cur.saturating_sub(1).max(data.min),
-                0x27 | 0x26 => (cur + 1).min(100),
-                0x24 => data.min,
-                0x23 => 100,
-                _ => cur,
-            };
-            if data.value.replace(next) != next {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                if let Ok(parent) = GetParent(hwnd) {
-                    let cmd = (usize::from(QUALITY_CHANGED) << 16) | data.command as usize;
-                    let _ = SendMessageW(
-                        parent,
-                        WM_COMMAND,
-                        Some(WPARAM(cmd)),
-                        Some(LPARAM(hwnd.0 as isize)),
-                    );
-                }
-            }
-            LRESULT(0)
-        }
-        WM_ENABLE => {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            DefSubclassProc(hwnd, msg, wp, lp)
-        }
-        WM_SETFOCUS | WM_KILLFOCUS => {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            DefSubclassProc(hwnd, msg, wp, lp)
-        }
-        WM_NCDESTROY => {
-            let _ = RemoveWindowSubclass(hwnd, Some(slider_proc), id);
-            drop(Box::from_raw(raw as *mut SliderData));
-            DefSubclassProc(hwnd, msg, wp, lp)
-        }
-        _ => DefSubclassProc(hwnd, msg, wp, lp),
     }
+    super::split::initialize(hwnd)?;
+    panel.slider = Some(RangeSlider::create_dlu(
+        hwnd,
+        [16, 82, 188, 11],
+        QUALITY_ID,
+        1,
+        100,
+        i32::from(panel.quality),
+        modal_shell::BG_CARD,
+    )?);
+    panel.beautify.initialize(hwnd)?;
+    super::label(hwnd, QUALITY_VALUE, &format!("{}%", panel.quality))?;
+    super::sync_invisible_label(hwnd, &panel.mark)?;
+
+    let dir_str = panel.default_dir.to_string_lossy().into_owned();
+    super::label(hwnd, DIR_EDIT_ID, &dir_str)?;
+    let initial_file =
+        super::unique_filename(&panel.default_dir, &panel.stem, panel.preview.desired.ext());
+    super::label(hwnd, FILE_EDIT_ID, &initial_file)?;
+    if let Ok(edit) = GetDlgItem(Some(hwnd), FILE_EDIT_ID) {
+        let _ = SetFocus(Some(edit));
+    }
+    super::sync_layout(hwnd, panel)?;
+    Ok(())
 }

@@ -119,7 +119,11 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     }
     if state.canvas.borrow().minified.is_some()
         && (((COLOR..=EDIT_TEXT).contains(&command) && !matches!(command, EXPORT | OPEN))
-            || tool_for_command(command).is_some())
+            || tool_for_command(command).is_some()
+            || matches!(
+                command,
+                super::tool_commands::SOLID_REDACT | super::tool_commands::CALLOUT
+            ))
     {
         return Ok(());
     }
@@ -262,6 +266,12 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         }
         APPLY_STYLE => {
             state.canvas.borrow_mut().restyle_target();
+        }
+        super::tool_commands::SOLID_REDACT => {
+            state.canvas.borrow_mut().select_solid_redact();
+        }
+        super::tool_commands::CALLOUT => {
+            state.canvas.borrow_mut().select_callout();
         }
         key => {
             if let Some(tool) = tool_for_command(key) {

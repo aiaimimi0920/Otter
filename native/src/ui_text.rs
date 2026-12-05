@@ -9,6 +9,8 @@ use std::sync::OnceLock;
 mod catalog;
 #[path = "ui_text_contract.rs"]
 mod contract;
+#[path = "ui_text_literals.rs"]
+mod literals;
 
 static LANGUAGE: AtomicU8 = AtomicU8::new(DisplayLanguage::English as u8);
 static CATALOGS: OnceLock<catalog::Catalogs> = OnceLock::new();
@@ -30,7 +32,6 @@ pub fn current_language() -> DisplayLanguage {
 
 /// The Application owner persists settings and refreshes windows around this call.
 pub fn set_language(language: DisplayLanguage) {
-    catalogs();
     LANGUAGE.store(language as u8, Ordering::Relaxed);
 }
 
@@ -42,7 +43,7 @@ pub fn text(id: &str) -> &'static str {
 /// Borrow from immutable, once-initialized storage rather than leaking allocations.
 #[track_caller]
 pub fn text_for(language: DisplayLanguage, id: &str) -> &'static str {
-    catalogs().text(language, id)
+    literals::get(language, id).unwrap_or_else(|| catalogs().text(language, id))
 }
 
 #[track_caller]
@@ -56,6 +57,10 @@ pub fn format_for(
     id: &str,
     arguments: &[(&str, FluentValue<'_>)],
 ) -> String {
+    if let Some(label) = literals::get(language, id) {
+        assert!(arguments.is_empty(), "incorrect arguments for {id}");
+        return label.to_owned();
+    }
     catalogs().format(language, id, arguments)
 }
 

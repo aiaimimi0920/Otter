@@ -28,10 +28,10 @@ pub(super) struct Control {
     pub(super) hover: Option<crate::live_hover_owner::Owner>,
     tracking: pointer_tracking::Tracking,
     ime: ime::Anchor,
-    allowed: bool,
-    desired: bool,
-    remote: bool,
-    enabled: bool,
+    pub(super) allowed: bool,
+    pub(super) desired: bool,
+    pub(super) remote: bool,
+    pub(super) enabled: bool,
     pending: bool,
     buttons: u8,
     pointer: Option<[f64; 2]>,
@@ -40,7 +40,7 @@ pub(super) struct Control {
     events: VecDeque<Event>,
     stop: Option<StopSignal>,
     shown: Option<(bool, bool)>,
-    failed: bool,
+    pub(super) failed: bool,
     notice: bool,
 }
 impl LiveWindow {
@@ -254,13 +254,14 @@ fn resumable(state: &State) -> bool {
     input.allowed
         && input.desired
         && !state.pin.selected.get()
+        && !state.pin.board.blocks_source_input()
         && !input.remote
         && !input.failed
         && !state.closed.get()
         && !state.group_locked.get()
         && !state.group_hidden.get()
 }
-unsafe fn resume(state: &State) {
+pub(super) unsafe fn resume(state: &State) {
     if resumable(state)
         && ![0x11, 0x12, 0x10]
             .iter()
@@ -293,6 +294,9 @@ pub(super) unsafe fn handle(
         return Some(Ok(()));
     }
     if !state.popup.get() && super::art::handle(hwnd, state, message, wp, lp) {
+        return Some(Ok(()));
+    }
+    if !state.popup.get() && super::pin::board_input(hwnd, state, message, wp, lp) {
         return Some(Ok(()));
     }
     if !state.popup.get() && super::local::drag::handle(hwnd, state, message, wp, lp) {

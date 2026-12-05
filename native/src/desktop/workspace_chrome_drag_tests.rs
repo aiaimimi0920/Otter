@@ -147,7 +147,15 @@ fn shared_frame_and_toolbar_do_not_visit_old_positions_during_each_drag_step() {
                     };
                     let attached =
                         desktop::tool_panel::moving_positions(host, &doc.state, proposed).unwrap();
-                    assert!(attached.iter().any(|(h, _)| *h == panel));
+                    let panel_rect = attached
+                        .iter()
+                        .find(|(h, _)| *h == panel)
+                        .expect("edit strip in moving batch")
+                        .1;
+                    assert!(
+                        panel_rect.bottom <= y - padding || panel_rect.top >= y + 120 + padding,
+                        "edit strip ({panel_rect:?}) must not overlap top/bottom white border (padding={padding}, y={y})"
+                    );
                     trace
                         .expected
                         .borrow_mut()

@@ -189,8 +189,18 @@ fn alt_wheel_clamps_and_other_modifiers_keep_original_zoom_behavior() {
         fixture.opacity(0.97, 0.9, 0.97);
         fixture.wheel(&[VK_CONTROL, VK_MENU], -120);
         fixture.opacity(0.97, 0.9, 0.97);
+        // Default global opacity lock enforces a 5% floor on Alt+Wheel without mutating existing <5% pins.
+        assert!(fixture.state.opacity_floor_locked.get());
+        fixture.wheel(&[VK_MENU], i16::MIN);
+        fixture.opacity(0.05, 0.9, 0.05);
+        fixture.state.canvas.borrow_mut().normal_opacity = 0.02;
+        fixture.state.canvas.borrow_mut().window_opacity = 0.02;
+        fixture.wheel(&[VK_MENU], -120);
+        fixture.opacity(0.02, 0.9, 0.02);
+        fixture.state.opacity_floor_locked.set(false);
         fixture.wheel(&[VK_MENU], i16::MIN);
         fixture.opacity(0.0, 0.9, 0.0);
+        fixture.state.opacity_floor_locked.set(true);
         fixture.wheel(&[VK_MENU], i16::MAX);
         fixture.opacity(1.0, 0.9, 1.0);
         fixture.wheel(&[VK_MENU], 0);

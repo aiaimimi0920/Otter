@@ -163,7 +163,7 @@ fn inspect_tree(path: &Path, catalogs: &Catalogs, count: &mut usize) {
 
 #[test]
 fn literal_ui_message_references_exist_and_static_lookups_have_no_arguments() {
-    let catalogs = Catalogs::embedded().unwrap();
+    let catalogs = Catalogs::original();
     let mut count = 0;
     inspect_tree(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),

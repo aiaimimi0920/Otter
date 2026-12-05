@@ -1,21 +1,18 @@
 //! Final capture after release selection; ordinary selections do not pre-capture pixels, preserving original dynamic range and delivery transactions.
 use super::*;
 pub(super) enum Delivery {
-    Action(
-        Box<crate::capture_job::PreparedCapture>,
-        POINT,
-        otter_core::capture_commit_intent::Intent,
-        Option<crate::desktop::capture_window_meta::Meta>,
-    ),
+    Copy(Image, POINT),
+    Export(Image),
     Delayed(Image, POINT),
     Recording(super::long_capture_dialog::Output),
     Image(Image, Option<POINT>),
     Long(Image, POINT, crate::long_capture::Axis, (u32, u32)),
-    Prepared(
-        Box<crate::capture_job::PreparedCapture>,
-        POINT,
-        Option<crate::desktop::capture_window_meta::Meta>,
-    ),
+    Prepared {
+        prepared: Box<crate::capture_job::PreparedCapture>,
+        origin: POINT,
+        meta: Option<crate::desktop::capture_window_meta::Meta>,
+        edit: bool,
+    },
 }
 pub(super) fn recording_context(
     output: &super::long_capture_dialog::Output,
@@ -62,50 +59,125 @@ fn screen(origin: POINT, width: u32, height: u32) -> Result<RECT> {
     })
 }
 pub(super) fn acquire_with<T>(
-    select: impl FnOnce() -> Result<Option<RECT>>,
-    capture: impl FnOnce(RECT) -> Result<Option<T>>,
+    new_pin: bool,
+    select: impl FnOnce() -> Result<Option<(RECT, Intent)>>,
+    owner: impl Fn() -> Result<bool>,
+    confirm_replace: impl FnOnce() -> bool,
+    capture: impl FnOnce(RECT, Intent) -> Result<Option<T>>,
 ) -> Result<Option<T>> {
-    match select()? {
-        Some(screen) => capture(screen),
-        None => Ok(None),
+    let Some((screen, intent)) = select()? else {
+        return Ok(None);
+    };
+    if !owner()? {
+        return Ok(None);
     }
+    // Both the selector and the discard prompt pump messages. Never prompt for
+    // another document or acquire pixels on an expired confirmation.
+    if !new_pin && intent == Intent::Pin && (!confirm_replace() || !owner()?) {
+        return Ok(None);
+    }
+    capture(screen, intent)
 }
-pub(super) unsafe fn prepare(hwnd: HWND, state: &State, screen: RECT) -> Result<Option<Delivery>> {
+pub(super) unsafe fn prepare(
+    hwnd: HWND,
+    state: &State,
+    screen: RECT,
+    intent: Intent,
+) -> Result<Option<Delivery>> {
+    let mode = crate::capture_dynamic::Mode::parse(
+        std::env::var("OTTER_CAPTURE_DYNAMIC_RANGE").ok().as_deref(),
+    );
+    // The selector (and any replacement confirmation) must leave the compositor before sampling.
+    crate::desktop::smoke_timing::run("capture-release-flush", || DwmFlush())?;
+    prepare_with(
+        screen,
+        intent,
+        || {
+            crate::desktop::smoke_timing::run("capture-acquire-preview", || {
+                crate::desktop::capture::wait_quick(hwnd, screen, mode)
+            })
+            .map_err(|error| Error::new(E_FAIL, error))
+        },
+        |origin| {
+            let root = std::env::var_os("OTTER_NATIVE_PROFILE_DIR");
+            let local = std::env::var_os("LOCALAPPDATA");
+            let profile =
+                crate::settings_profile::select(None, root.as_deref(), local.as_deref(), false)
+                    .map_err(|error| Error::new(E_FAIL, error))?
+                    .and_then(|selection| selection.path.parent().map(|path| path.to_owned()))
+                    .ok_or_else(|| Error::new(E_FAIL, "Missing native capture profile"))?;
+            let meta = crate::desktop::capture_window_meta::region(
+                state,
+                origin,
+                screen.right.abs_diff(screen.left),
+                screen.bottom.abs_diff(screen.top),
+            );
+            crate::desktop::smoke_timing::run("capture-acquire-and-stage", || {
+                crate::desktop::capture::wait_cached(
+                    hwnd,
+                    crate::desktop::capture::CachedRequest {
+                        screen,
+                        mode,
+                        standard_region: true,
+                        gain: 1.0,
+                        profile,
+                        stem: "Otter_hdr_capture".into(),
+                        policy: state.cache_policy.get(),
+                    },
+                )
+            })
+            .map(|result| result.map(|prepared| (prepared, meta)))
+            .map_err(|error| Error::new(E_FAIL, error))
+        },
+    )
+}
+fn prepare_with(
+    screen: RECT,
+    intent: Intent,
+    direct: impl FnOnce() -> Result<Option<crate::capture_dynamic::Outcome>>,
+    document: impl FnOnce(
+        POINT,
+    ) -> Result<
+        Option<(
+            crate::capture_job::PreparedCapture,
+            Option<crate::desktop::capture_window_meta::Meta>,
+        )>,
+    >,
+) -> Result<Option<Delivery>> {
     let origin = POINT {
         x: screen.left,
         y: screen.top,
     };
-    let meta = crate::desktop::capture_window_meta::region(
-        state,
-        origin,
-        screen.right.abs_diff(screen.left),
-        screen.bottom.abs_diff(screen.top),
-    );
-    let mode = std::env::var("OTTER_CAPTURE_DYNAMIC_RANGE").ok();
-    let root = std::env::var_os("OTTER_NATIVE_PROFILE_DIR");
-    let local = std::env::var_os("LOCALAPPDATA");
-    let profile = crate::settings_profile::select(None, root.as_deref(), local.as_deref(), false)
-        .map_err(|error| Error::new(E_FAIL, error))?
-        .and_then(|selection| selection.path.parent().map(|path| path.to_owned()))
-        .ok_or_else(|| Error::new(E_FAIL, "Missing native capture profile"))?;
-    // The selection window is destroyed; wait for its DWM changes to commit before capturing the final desktop. Ordinary captures preserve existing pins.
-    super::super::smoke_timing::run("capture-release-flush", || DwmFlush())?;
-    super::super::smoke_timing::run("capture-acquire-and-stage", || {
-        super::super::capture::wait_cached(
-            hwnd,
-            super::super::capture::CachedRequest {
-                screen,
-                mode: crate::capture_dynamic::Mode::parse(mode.as_deref()),
-                standard_region: true,
-                gain: 1.0,
-                profile,
-                stem: "Otter_hdr_capture".into(),
-                policy: state.cache_policy.get(),
-            },
-        )
-    })
-    .map(|result| result.map(|prepared| Delivery::Prepared(Box::new(prepared), origin, meta)))
-    .map_err(|error| Error::new(E_FAIL, error))
+    match intent {
+        Intent::Pin | Intent::PinAndEdit => {
+            Ok(
+                document(origin)?.map(|(prepared, meta)| Delivery::Prepared {
+                    prepared: Box::new(prepared),
+                    origin,
+                    meta,
+                    edit: intent == Intent::PinAndEdit,
+                }),
+            )
+        }
+        Intent::CopyOnly | Intent::ExportDialog => direct()?
+            .map(|outcome| {
+                let frame = outcome
+                    .frame
+                    .into_checked_preview(screen)
+                    .map_err(|_| Error::new(E_INVALIDARG, "Invalid capture preview"))?;
+                let image = Image {
+                    width: frame.width,
+                    height: frame.height,
+                    pixels: frame.pixels,
+                };
+                Ok(if intent == Intent::CopyOnly {
+                    Delivery::Copy(image, origin)
+                } else {
+                    Delivery::Export(image)
+                })
+            })
+            .transpose(),
+    }
 }
 #[cfg(test)]
 #[path = "capture_release_delivery_tests.rs"]
@@ -119,7 +191,7 @@ mod tests {
             let _apartment = crate::desktop::Apartment::new().unwrap();
             let state = State::new(None, true).unwrap();
             let window = window();
-            run_delivery(window.0, &state, true, || {
+            run_delivery(window.0, &state, true, |_| {
                 Ok(Some(Delivery::Recording(
                     super::super::long_capture_dialog::Output {
                         image: Image {
@@ -177,12 +249,13 @@ mod tests {
             let state = State::new(None, true).unwrap();
             let window = window();
             let start = std::time::Instant::now();
-            run_delivery(window.0, &state, true, || {
-                Ok(Some(Delivery::Prepared(
-                    Box::new(prepared()),
-                    POINT::default(),
-                    None,
-                )))
+            run_delivery(window.0, &state, true, |_| {
+                Ok(Some(Delivery::Prepared {
+                    prepared: Box::new(prepared()),
+                    origin: POINT::default(),
+                    meta: None,
+                    edit: false,
+                }))
             })
             .unwrap();
             eprintln!(
@@ -221,12 +294,13 @@ mod tests {
             let _apartment = crate::desktop::Apartment::new().unwrap();
             let state = State::new(None, true).unwrap();
             let window = window();
-            run_delivery(window.0, &state, true, || {
-                Ok(Some(Delivery::Prepared(
-                    Box::new(prepared()),
-                    POINT { x: -30, y: 10 },
-                    None,
-                )))
+            run_delivery(window.0, &state, true, |_| {
+                Ok(Some(Delivery::Prepared {
+                    prepared: Box::new(prepared()),
+                    origin: POINT { x: -30, y: 10 },
+                    meta: None,
+                    edit: false,
+                }))
             })
             .unwrap();
             super::super::super::open_job::finish(window.0, &state, true);
@@ -241,12 +315,51 @@ mod tests {
         }
     }
     #[test]
+    fn edit_release_from_replace_command_queues_a_new_editable_pin_and_keeps_source() {
+        unsafe {
+            let _apartment = crate::desktop::Apartment::new().unwrap();
+            let state = State::new(None, true).unwrap();
+            let window = window();
+            let source = state.canvas.borrow().editor.document_stamp();
+            let region = RECT {
+                left: -30,
+                top: 10,
+                right: -29,
+                bottom: 11,
+            };
+            run_delivery(window.0, &state, false, |owner| {
+                acquire_with(
+                    false,
+                    || Ok(Some((region, Intent::PinAndEdit))),
+                    owner,
+                    || panic!("editing a new pin must not request discard"),
+                    |region, intent| {
+                        prepare_with(
+                            region,
+                            intent,
+                            || panic!("not a flat output"),
+                            |_| Ok(Some((prepared(), None))),
+                        )
+                    },
+                )
+            })
+            .unwrap();
+            assert!(source.matches(&state.canvas.borrow().editor));
+            let pins = state.new_pin.borrow();
+            let [pin] = pins.as_deref().unwrap() else {
+                panic!("expected exactly one new pin")
+            };
+            assert!(pin.edit_on_open && pin.capture_source.is_some());
+            assert_eq!(pin.capture_origin, Some(POINT { x: -30, y: 10 }));
+        }
+    }
+    #[test]
     fn long_delivery_preserves_initial_viewport_not_stitched_output_dimensions() {
         unsafe {
             let _apartment = crate::desktop::Apartment::new().unwrap();
             let state = State::new(None, true).unwrap();
             let window = window();
-            run_delivery(window.0, &state, true, || {
+            run_delivery(window.0, &state, true, |_| {
                 Ok(Some(Delivery::Long(
                     Image {
                         width: 3,
@@ -324,13 +437,14 @@ mod tests {
             let _apartment = crate::desktop::Apartment::new().unwrap();
             let state = State::new(None, true).unwrap();
             let window = window();
-            let result = run_delivery(window.0, &state, false, || {
+            let result = run_delivery(window.0, &state, false, |_| {
                 state.canvas.borrow_mut().editor = crate::editor::Editor::default();
-                Ok(Some(Delivery::Prepared(
-                    Box::new(prepared()),
-                    POINT::default(),
-                    None,
-                )))
+                Ok(Some(Delivery::Prepared {
+                    prepared: Box::new(prepared()),
+                    origin: POINT::default(),
+                    meta: None,
+                    edit: false,
+                }))
             });
             assert!(result.is_err());
             assert!(state.open_job.borrow().is_none());

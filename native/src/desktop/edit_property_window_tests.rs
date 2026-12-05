@@ -25,14 +25,14 @@ fn ruler_compact_selectors_paint_five_states_and_route_menu_notifications() {
                 0,
                 Kind::Line,
                 Visibility::Measuring,
-                edit_properties::RULER_KIND,
+                edit_properties::RULER_LINE,
                 "pin-ruler-line",
             ),
             (
                 1,
                 Kind::Angle,
                 Visibility::Measuring,
-                edit_properties::RULER_KIND,
+                edit_properties::RULER_ANGLE,
                 "pin-ruler-angle",
             ),
             (

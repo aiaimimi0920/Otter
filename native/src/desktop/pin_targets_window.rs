@@ -5,6 +5,8 @@ mod layout;
 #[path = "pin_targets_scroll.rs"]
 mod scroll;
 #[cfg(test)]
+use layout::draw;
+#[cfg(test)]
 #[path = "pin_targets_window_tests.rs"]
 mod tests;
 use std::{
@@ -319,11 +321,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         Rc::increment_strong_count(ptr);
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
         (*ptr).hwnd.set(Some(hwnd));
-        for id in [1, 3, 4] {
-            if let Ok(button) = GetDlgItem(Some(hwnd), id) {
-                let _ = crate::desktop::dialog_controls::button(button);
-            }
-        }
+        let _ = crate::desktop::modal_shell::install(hwnd, &[], &[], &[1, 3, 4]);
         if let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
             let _ = SetWindowSubclass(list, Some(list_proc), 1, ptr as usize);
         }
@@ -389,7 +387,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             1
         }
         WM_DRAWITEM => {
-            draw(&model, &*(lp.0 as *const DRAWITEMSTRUCT));
+            layout::draw(&model, &*(lp.0 as *const DRAWITEMSTRUCT));
             1
         }
         WM_CTLCOLORDLG | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
@@ -432,73 +430,4 @@ unsafe extern "system" fn list_proc(
         scroll::changed(hwnd);
     }
     result
-}
-unsafe fn draw(m: &Model, item: &DRAWITEMSTRUCT) {
-    if item.CtlID == scroll::ID as u32 {
-        scroll::paint(item);
-        return;
-    }
-    if item.CtlID != LIST as u32 {
-        crate::desktop::dialog_controls::draw_action_button(item);
-        return;
-    }
-    let palette = neuro_mini_ui::Palette::default();
-    let row = m.rows.borrow().get(item.itemID as usize).cloned();
-    let hovered = m.hover.get() == Some(item.itemID as usize);
-    let active = item.itemState.0 & (ODS_SELECTED.0 | ODS_FOCUS.0) != 0 || hovered;
-    let bg = if active {
-        palette.control
-    } else {
-        palette.surface
-    };
-    SetDCBrushColor(item.hDC, color(bg));
-    FillRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
-    // Empty-list focus notifications use itemID == -1; erase only the background when there are no rows, never pass an empty Vec to DrawTextW.
-    let Some(row) = row else { return };
-    let _ = SetBkMode(item.hDC, TRANSPARENT);
-    let enabled = row.enabled;
-    let _ = SetTextColor(
-        item.hDC,
-        color(if enabled { palette.text } else { palette.muted }),
-    );
-    let mut rect = item.rcItem;
-    let mut text = {
-        // Fix checkbox and text starting positions rather than depending on widths of different Unicode glyphs.
-        let dpi = GetDpiForWindow(item.hwndItem).max(96) as i32;
-        let size = 14 * dpi / 96;
-        let left = rect.left + 6 * dpi / 96;
-        let top = (rect.top + rect.bottom - size) / 2;
-        let mark = RECT {
-            left,
-            top,
-            right: left + size,
-            bottom: top + size,
-        };
-        SetDCBrushColor(
-            item.hDC,
-            color(if enabled { palette.text } else { palette.muted }),
-        );
-        FrameRect(item.hDC, &mark, HBRUSH(GetStockObject(DC_BRUSH).0));
-        if row.checked {
-            let mut check = "✓".encode_utf16().collect::<Vec<_>>();
-            let mut bounds = mark;
-            DrawTextW(
-                item.hDC,
-                &mut check,
-                &mut bounds,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
-        }
-        rect.left = mark.right + 6 * dpi / 96;
-        row.name.encode_utf16().collect::<Vec<_>>()
-    };
-    if text.is_empty() {
-        return;
-    }
-    DrawTextW(
-        item.hDC,
-        &mut text,
-        &mut rect,
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-    );
 }

@@ -83,3 +83,28 @@ pub(super) fn sanitize(
     }
     Some(scene)
 }
+pub(super) fn outline_ocr_blocks(scene: &mut Value) {
+    if scene.get("id").and_then(Value::as_str) != Some("ocr-overlay-root") {
+        return;
+    }
+    let Some(children) = scene.get_mut("children").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for child in children {
+        if !child
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with("ocr-block-"))
+        {
+            continue;
+        }
+        if !child.get("style").is_some_and(Value::is_object) {
+            child["style"] = serde_json::json!({});
+        }
+        let style = child["style"].as_object_mut().unwrap();
+        if style.get("borderColor").is_none_or(Value::is_null) {
+            style.insert("borderColor".into(), "rgba(66,200,222,0.58)".into());
+            style.insert("borderWidth".into(), 1.into());
+        }
+    }
+}

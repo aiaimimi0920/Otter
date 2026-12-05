@@ -35,15 +35,14 @@ fn pin_tree_matches_main_order_and_only_adds_clipboard() {
                 crate::ui_text::text("library-add-favorite"),
                 crate::ui_text::text("library-favorites"),
                 crate::ui_text::text("library-empty-favorites"),
-                crate::ui_text::text("library-search-favorites"),
                 "",
                 crate::ui_text::text("clipboard-history")
             ]
         );
-        for i in [2, 6, 10] {
+        for i in [2, 6, 9] {
             assert!(tree[i].children.is_some());
         }
-        for i in [4, 9] {
+        for i in [4, 8] {
             assert!(tree[i].separator);
         }
         assert_eq!(tree[1].command, reference::RECYCLE);
@@ -84,9 +83,10 @@ fn tray_tree_has_no_clipboard_libraries_or_hidden_restore_entry() {
                 crate::ui_text::text("tray-capture"),
                 crate::ui_text::text("tray-live-capture"),
                 crate::ui_text::text("tray-long-capture"),
+                crate::ui_text::text("record-title"),
+                crate::ui_text::text("tray-whiteboard"),
                 crate::ui_text::text("tray-delay"),
                 "",
-                crate::ui_text::text("pin-pass-menu"),
                 crate::ui_text::text("tray-receive"),
                 crate::ui_text::text("tray-open-image"),
                 crate::ui_text::text("tray-autostart"),
@@ -94,11 +94,18 @@ fn tray_tree_has_no_clipboard_libraries_or_hidden_restore_entry() {
             ]
         );
         assert!(snapshot.history.is_none() && snapshot.frozen.is_none());
-        assert!(snapshot
-            .tree
-            .iter()
-            .enumerate()
-            .all(|(i, item)| item.children.is_some() == matches!(i, 3 | 6)
-                && item.separator == (i == 4)));
+        let submenus = [
+            crate::ui_text::text("tray-delay"),
+            crate::ui_text::text("tray-receive"),
+        ];
+        for item in &snapshot.tree {
+            let label = item.label.as_str();
+            assert_eq!(
+                item.children.is_some(),
+                submenus.contains(&label),
+                "{label}"
+            );
+            assert_eq!(item.separator, label.is_empty(), "{label}");
+        }
     }
 }

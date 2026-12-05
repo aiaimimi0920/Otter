@@ -9,13 +9,16 @@ use std::{
 use windows::Win32::UI::Controls::Dialogs::*;
 
 pub(super) struct Pending {
-    origin: crate::workspace_id::UnitId,
-    owner: std::rc::Rc<std::cell::Cell<bool>>,
+    // Explicit file operations belong to the requesting window. Ruler defaults belong to the application.
+    owner: Option<(
+        crate::workspace_id::UnitId,
+        std::rc::Rc<std::cell::Cell<bool>>,
+    )>,
     before: Settings,
     before_cache: crate::cache_policy::Policy,
     before_recycle: crate::session_library::recycle::policy::Policy,
     before_rulers: crate::app_settings_document::RulerOptions,
-    ruler_only: bool,
+    before_opacity_locked: bool,
     source: Arc<Document>,
     job: crate::desktop::naming_save_job::Job,
     automatic: bool,
@@ -51,7 +54,15 @@ impl Application {
         if self.modals.blocked() || self.locale_busy() {
             return None;
         }
-        self.naming_save_job.as_ref()?.job.deadline()
+        match &self.naming_save_job {
+            Some(pending) => pending.job.deadline(),
+            // A native Save As modal may consume posted thread messages. An unscheduled
+            // ruler request gets one turn after it returns, even if the user cancelled.
+            None => self
+                .ruler_update_requested
+                .get()
+                .then(std::time::Instant::now),
+        }
     }
 
     pub(super) unsafe fn pending_naming_save(&mut self) {
@@ -87,8 +98,7 @@ impl Application {
             if self.documents.iter().any(|doc| {
                 doc.is_alive()
                     && (doc.state.naming_save_requested.get()
-                        || doc.state.naming_update_requested.get()
-                        || doc.state.ruler_update_requested.get())
+                        || doc.state.naming_update_requested.get())
             }) {
                 self.execution_wake.callback()();
             }
@@ -98,11 +108,13 @@ impl Application {
                 return Ok(None);
             }
             let staged = result.map_err(|message| Error::new(E_FAIL, message))?;
-            if !self.documents.iter().any(|doc| {
-                doc.state.unit_id == pending.origin
-                    && doc.is_alive()
-                    && std::rc::Rc::ptr_eq(&doc.state.file_dialog, &pending.owner)
-            }) || (!pending.ruler_only
+            if pending.owner.as_ref().is_some_and(|(origin, owner)| {
+                !self.documents.iter().any(|doc| {
+                    doc.state.unit_id == *origin
+                        && doc.is_alive()
+                        && std::rc::Rc::ptr_eq(&doc.state.file_dialog, owner)
+                })
+            }) || (pending.owner.is_some()
                 && (*self.naming.borrow() != pending.before
                     || self.cache_policy.get() != pending.before_cache
                     || self.recycle_policy != pending.before_recycle))
@@ -113,20 +125,18 @@ impl Application {
                     "Naming settings or source changed during save",
                 ));
             }
-            if self.ruler_options.get() != pending.before_rulers {
-                if !pending.ruler_only {
+            if self.ruler_options.get() != pending.before_rulers
+                || self.opacity_floor_locked.get() != pending.before_opacity_locked
+            {
+                if pending.owner.is_some() {
                     return Err(Error::new(
                         E_ABORT,
                         "Ruler settings changed during explicit save",
                     ));
                 }
-                // Rapid ruler choices coalesce behind the single settings worker.
-                // Drop only this unpublished stage; all owner/source checks above
-                // still apply, and the next request saves the latest options.
-                if let Some(doc) = self.documents.iter().find(|doc| doc.is_alive()) {
-                    doc.state.ruler_update_requested.set(true);
-                    self.execution_wake.callback()();
-                }
+                // Rapid ruler/opacity choices coalesce behind the single settings worker.
+                // Drop only this unpublished stage after checking its source.
+                self.ruler_update_requested.set(true);
                 return Ok(None);
             }
             match staged {
@@ -165,46 +175,39 @@ impl Application {
                     self.schedule_recycle_maintenance();
                 }
             }
+            // Both explicit and ruler-only saves published the current ruler defaults.
+            self.ruler_update_requested.set(false);
             return Ok(warning);
         }
         let automatic = std::mem::take(&mut self.naming_autosave_request);
-        let mut requester = None;
+        let mut requester: Option<(&DocumentWindow, bool)> = None;
         for doc in &self.documents {
             let update = doc.state.naming_update_requested.replace(false);
             let save_as = doc.state.naming_save_requested.replace(false);
-            let rulers = doc.state.ruler_update_requested.replace(false);
-            let priority = if save_as {
-                2
-            } else if update {
-                1
-            } else {
-                0
-            };
-            if (update || save_as || rulers)
+            if (update || save_as)
                 && doc.is_alive()
                 && requester
                     .as_ref()
-                    .is_none_or(|(_, _, previous)| priority > *previous)
+                    .is_none_or(|(_, previous)| save_as && !*previous)
             {
                 // Save-as takes priority within the same batch; do not implicitly turn a new-file selection into an overwrite.
-                requester = Some((doc.state.unit_id.clone(), doc.window.0, priority));
+                requester = Some((doc, save_as));
             }
         }
-        let Some((origin, hwnd, priority)) = requester else {
-            return Ok(None);
-        };
-        let update = priority < 2;
-        let ruler_only = priority == 0;
+        let ruler_only = requester.is_none();
+        if ruler_only {
+            // One attempt per request: a source or filesystem failure must not spin.
+            if !self.ruler_update_requested.replace(false) {
+                return Ok(None);
+            }
+        }
+        let update = !requester.is_some_and(|(_, save_as)| save_as);
         let before = self.naming.borrow().clone();
         let before_cache = self.cache_policy.get();
         let before_recycle = self.recycle_policy;
         let before_rulers = self.ruler_options.get();
+        let before_opacity_locked = self.opacity_floor_locked.get();
         let source = self.naming_document.clone();
-        let doc = self
-            .documents
-            .iter()
-            .find(|doc| doc.state.unit_id == origin)
-            .ok_or_else(|| Error::new(E_ABORT, "Naming requester closed"))?;
         let loaded = if update {
             self.naming_source.clone()
         } else {
@@ -236,17 +239,20 @@ impl Application {
             self.naming_profile_target
                 .clone()
                 .expect("profile target checked")
-        } else if let Some(path) = choose(hwnd, &doc.state)? {
-            path
         } else {
-            return Ok(None);
+            let (doc, _) = requester.expect("save-as has an explicit requester");
+            let Some(path) = choose(doc.window.0, &doc.state)? else {
+                return Ok(None);
+            };
+            path
         };
-        let owner = doc.state.file_dialog.clone();
-        if self.source_window(&origin) != Some(hwnd)
+        if requester
+            .is_some_and(|(doc, _)| self.source_window(&doc.state.unit_id) != Some(doc.window.0))
             || *self.naming.borrow() != before
             || self.cache_policy.get() != before_cache
             || self.recycle_policy != before_recycle
             || self.ruler_options.get() != before_rulers
+            || self.opacity_floor_locked.get() != before_opacity_locked
             || !Arc::ptr_eq(&self.naming_document, &source)
         {
             return Err(Error::new(
@@ -271,6 +277,7 @@ impl Application {
                 before_cache,
                 before_recycle,
                 before_rulers,
+                before_opacity_locked,
                 self.execution_wake.callback(),
             )
         } else {
@@ -281,22 +288,23 @@ impl Application {
                 before_cache,
                 before_recycle,
                 before_rulers,
+                before_opacity_locked,
                 update,
                 self.execution_wake.callback(),
             )
         }
         .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
         self.naming_save_job = Some(Pending {
-            origin,
-            owner,
+            owner: requester
+                .map(|(doc, _)| (doc.state.unit_id.clone(), doc.state.file_dialog.clone())),
             before,
             before_cache,
             before_recycle,
             before_rulers,
-            ruler_only,
+            before_opacity_locked,
             source,
             job,
-            automatic: automatic && update,
+            automatic: automatic && update && !ruler_only,
         });
         Ok(None)
     }

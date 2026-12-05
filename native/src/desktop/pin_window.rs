@@ -31,6 +31,46 @@ pub(super) mod preview;
 pub(super) mod stationary;
 pub use animation::wheel;
 
+/// USER32 may raise the clicked, parked image HWND without moving the masked host.
+/// Keep the frame immediately above its host in the existing band, below the
+/// visible editing tools. Do this before the move so no wrong-order frame is shown.
+pub(super) unsafe fn constrain_frame_order(frame: HWND, lp: LPARAM) {
+    let Some(pos) = (lp.0 as *mut WINDOWPOS).as_mut() else {
+        return;
+    };
+    if pos.flags.contains(SWP_NOZORDER)
+        || pos.hwndInsertAfter == HWND_TOPMOST
+        || pos.hwndInsertAfter == HWND_NOTOPMOST
+    {
+        return;
+    }
+    let Ok(owner) = GetWindow(frame, GW_OWNER) else {
+        return;
+    };
+    // Live hosts also own ordinary rings, but their window data is not State.
+    if GetClassLongPtrW(owner, GCLP_WNDPROC) != super::procedure::window_proc as *const () as usize
+    {
+        return;
+    }
+    let Some(state) = (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const State).as_ref() else {
+        return;
+    };
+    let strip = state.tool_panel.get();
+    if state.lifetime.owns(owner)
+        && IsWindowVisible(strip).as_bool()
+        && GetWindow(strip, GW_OWNER).ok() == Some(owner)
+        && neuro_mini_ui::is_toolbar(strip)
+    {
+        if let Ok(previous) = GetWindow(owner, GW_HWNDPREV) {
+            if previous == frame {
+                pos.flags |= SWP_NOZORDER;
+            } else {
+                pos.hwndInsertAfter = previous;
+            }
+        }
+    }
+}
+
 pub(super) unsafe fn close_on_escape(hwnd: HWND, state: &State, lp: LPARAM) -> bool {
     let close = can_close_on_escape(state, lp);
     if close {
@@ -67,7 +107,36 @@ pub(super) unsafe fn can_close_on_escape(state: &State, lp: LPARAM) -> bool {
 }
 
 pub(super) unsafe fn opacity_wheel(hwnd: HWND, state: &State, wp: WPARAM) {
-    let delta = (wp.0 >> 16) as i16;
+    let mut deltas = vec![(wp.0 >> 16) as i16];
+    let proxy = preview::handle(state);
+    for _ in 0..255 {
+        let mut queued = MSG::default();
+        if !PeekMessageW(&mut queued, None, 0, 0, PM_NOREMOVE).as_bool()
+            || queued.message != WM_MOUSEWHEEL
+            || (queued.hwnd != hwnd && Some(queued.hwnd) != proxy)
+            || queued.wParam.0 as u16 != wp.0 as u16
+            || !state.lifetime.owns(hwnd)
+        {
+            break;
+        }
+        let destination = queued.hwnd;
+        if !PeekMessageW(
+            &mut queued,
+            Some(destination),
+            WM_MOUSEWHEEL,
+            WM_MOUSEWHEEL,
+            PM_REMOVE,
+        )
+        .as_bool()
+        {
+            break;
+        }
+        deltas.push((queued.wParam.0 >> 16) as i16);
+    }
+    if stationary::active(state) {
+        animation::stop(hwnd, state);
+    }
+    let locked = state.opacity_floor_locked.get();
     let changed = {
         let mut canvas = state.canvas.borrow_mut();
         // Ordinary and minimized views save opacity separately; minimized adjustments must not overwrite the expansion restore value.
@@ -76,13 +145,22 @@ pub(super) unsafe fn opacity_wheel(hwnd: HWND, state: &State, wp: WPARAM) {
         } else {
             &mut canvas.normal_opacity
         };
-        let next = (*opacity + f32::from(delta) * 0.001).clamp(0.0, 1.0);
-        let changed = next != *opacity;
-        *opacity = next;
-        canvas.window_opacity = next;
-        changed
+        let initial = *opacity;
+        let mut current = initial;
+        for delta in deltas {
+            let floor = if locked && delta < 0 {
+                current.min(0.05)
+            } else {
+                0.0
+            };
+            current = (current + f32::from(delta) * 0.001).clamp(floor, 1.0);
+        }
+        *opacity = current;
+        canvas.window_opacity = current;
+        current != initial
     };
     if changed {
+        animation::defer_opacity_sidebar(hwnd, state);
         // Reuse WM_PAINT's GPU/CPU opacity commit; never hold a Canvas borrow across Win32 calls.
         let _ = InvalidateRect(Some(hwnd), None, false);
     }

@@ -75,6 +75,7 @@ impl Document {
         document.last_display_language_receipt()?;
         document.shortcut_settings()?;
         document.ruler_options()?;
+        document.pin_opacity_floor_locked()?;
         Ok(document)
     }
 
@@ -291,6 +292,8 @@ pub use shortcuts::ShortcutSettings;
 #[path = "app_settings_rulers.rs"]
 mod rulers;
 pub use rulers::RulerOptions;
+#[path = "app_settings_pin_opacity.rs"]
+mod pin_opacity;
 
 struct BoundedOutput(Vec<u8>);
 impl Write for BoundedOutput {

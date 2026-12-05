@@ -6,7 +6,7 @@ pub(super) fn select_with_targets(
     targets: Vec<crate::desktop::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
     visible: bool,
-    recording: bool,
+    purpose: Purpose,
     ready: impl FnOnce(HWND),
 ) -> Result<Option<(RECT, Intent, bool)>> {
     let width = screen
@@ -24,7 +24,7 @@ pub(super) fn select_with_targets(
     };
     let _paint = crate::desktop::buffered_paint::Session::new()?;
     let state = Selection {
-        recording,
+        purpose,
         whole: Cell::new(false),
         element: std::cell::RefCell::new(element::Hover::new(targets)),
         intent: Cell::new(Intent::Pin),
@@ -55,7 +55,7 @@ pub(super) fn select_with_targets(
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
-            style: if recording {
+            style: if purpose == Purpose::Recording {
                 CS_DBLCLKS
             } else {
                 Default::default()
@@ -74,10 +74,10 @@ pub(super) fn select_with_targets(
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | extra,
                 class.lpszClassName,
-                &HSTRING::from(crate::ui_text::text(if recording {
-                    "record-select-title"
-                } else {
-                    "capture-region-quick-title"
+                &HSTRING::from(crate::ui_text::text(match purpose {
+                    Purpose::Recording => "record-select-title",
+                    Purpose::Delayed => "tray-delay",
+                    Purpose::Ordinary => "capture-region-quick-title",
                 })),
                 WS_POPUP,
                 screen.left,
@@ -215,7 +215,7 @@ mod tests {
                 vec![],
                 None,
                 false,
-                true,
+                Purpose::Recording,
                 |hwnd| {
                     SendMessageW(hwnd, WM_LBUTTONDBLCLK, None, Some(LPARAM(60 | (50 << 16))));
                     cancel_if_unfinished(hwnd);
@@ -237,7 +237,7 @@ mod tests {
                 vec![],
                 None,
                 false,
-                true,
+                Purpose::Recording,
                 |hwnd| {
                     let start = Some(LPARAM(50 | (40 << 16)));
                     let end = Some(LPARAM(110 | (80 << 16)));

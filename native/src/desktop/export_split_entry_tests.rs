@@ -6,6 +6,55 @@ use std::cell::RefCell;
 use windows::core::w;
 
 #[test]
+fn stopped_page_export_rejects_even_before_preview_decode() {
+    let bytes = vec![1, 2, 3].into();
+    let failure = write_pages(
+        Path::new("not-a-destination"),
+        bytes,
+        Page::Wide,
+        &AtomicBool::new(true),
+    )
+    .unwrap_err();
+    assert_eq!(
+        failure,
+        format(
+            "export-split-before",
+            &[("error", Error::from(E_ABORT).to_string().into())]
+        )
+    );
+}
+
+#[test]
+fn cancellation_mid_page_copy_drops_partial_pixels_and_returns_the_lease() {
+    let image = Image {
+        width: 8,
+        height: 8,
+        pixels: vec![73; 8 * 8 * 4].into(),
+    };
+    for horizontal in [false, true] {
+        let budget = crate::byte_budget::Budget::new(8 * 4 * 4);
+        let rows = std::cell::Cell::new(0);
+        let result = extract(
+            &image,
+            horizontal,
+            2..6,
+            || {
+                if budget.used() == 0 {
+                    return false; // Before allocation.
+                }
+                rows.set(rows.get() + 1);
+                rows.get() >= 3 // Two rows have already been copied.
+            },
+            |size| budget.reserve(size),
+        );
+        assert_eq!(result.err().unwrap().code(), E_ABORT);
+        assert_eq!(rows.get(), 3);
+        assert_eq!(budget.used(), 0);
+        assert!(image.pixels.iter().all(|&b| b == 73));
+    }
+}
+
+#[test]
 fn paginated_stitch_reconstructs_white_translucent_and_uncovered_pixels() {
     use crate::image_stitch::{Flat, Layout, Options};
     let _apt = Apartment::new().unwrap();

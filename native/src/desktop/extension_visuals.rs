@@ -1,10 +1,9 @@
 //! Extension views within original Canvas; prepare declarative Surfaces only, without overlay HWNDs or independent presentation layers.
 use super::canvas::Canvas;
 use super::{display_frame::Frame, extension_document::Source};
-use crate::{
-    extension_visual::{Bounds, Visual},
-    surface_presentation::Presentation,
-};
+#[cfg(test)]
+use crate::extension_visual::Bounds;
+use crate::{extension_visual::Visual, surface_presentation::Presentation};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -56,18 +55,15 @@ impl Views {
         Ok(views)
     }
     fn resize(&self, unit_size: [f32; 2]) -> Result<()> {
-        if self.size.get() == unit_size
-            || self
-                .items
-                .iter()
-                .all(|(v, _)| matches!(v.bounds, Bounds::Fixed(_)))
-        {
+        let previous = self.size.get();
+        if previous == unit_size {
             return Ok(());
         }
-        // Relayout only unit-sized baseline fallbacks/placeholders; fixed declarative scenes are neither reparsed nor remeasured.
+        // Reflow any scene whose resolved viewport bounds change with the unit size (including full-unit 8192x8192 overlays).
+        let mut changed = false;
         for (v, p) in &self.items {
-            if matches!(v.bounds, Bounds::UnitInset(_)) {
-                let bounds = v.bounds.resolve(unit_size);
+            let bounds = v.bounds.resolve(unit_size);
+            if v.bounds.resolve(previous) != bounds {
                 let size = [bounds[2].max(1.), bounds[3].max(1.)];
                 let mut p = p.borrow_mut();
                 p.reflow(
@@ -76,10 +72,13 @@ impl Views {
                     size,
                 )?;
                 p.embed_controls()?;
+                changed = true;
             }
         }
         self.size.set(unit_size);
-        *self.regions.borrow_mut() = self.build_regions();
+        if changed {
+            *self.regions.borrow_mut() = self.build_regions();
+        }
         Ok(())
     }
     pub(super) fn bind(self, canvas: &Canvas, frame: Option<&Frame>) -> Bound {

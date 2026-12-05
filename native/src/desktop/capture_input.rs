@@ -115,26 +115,22 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
     let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
         return;
     };
-    if !route.new_pin && !super::open_image::confirm_replace(hwnd, state) {
+    if !route.quick_region && !route.new_pin && !super::open_image::confirm_replace(hwnd, state) {
         return;
     }
     super::capture_countdown::cancel();
-    let result = run_delivery(hwnd, state, route.new_pin, || {
+    let result = run_delivery(hwnd, state, route.new_pin, |owner| {
         // Ordinary region captures preserve the current desktop; specialized Live/scrolling captures retain their own visibility policies.
         let _hidden = (!route.quick_region).then(|| Hidden::for_state(hwnd, state));
         DwmFlush()?;
         if route.quick_region {
             let last = state.capture_history.borrow().last_region.clone();
-            let Some((screen, intent)) = super::capture_region::select_with_intent(last)? else {
-                return Ok(None);
-            };
-            return Ok(
-                dynamic::prepare(hwnd, state, screen)?.map(|delivery| match delivery {
-                    Delivery::Prepared(p, o, m) if intent != Intent::Pin => {
-                        Delivery::Action(p, o, intent, m)
-                    }
-                    other => other,
-                }),
+            return dynamic::acquire_with(
+                route.new_pin,
+                || super::capture_region::select_with_intent(last),
+                owner,
+                || super::open_image::confirm_replace(hwnd, state),
+                |screen, intent| dynamic::prepare(hwnd, state, screen, intent),
             );
         }
         if command == LONG_RECORDING {
@@ -208,7 +204,7 @@ pub(super) unsafe fn select_delay_region(hwnd: HWND, state: &State) -> Result<Op
     }
     DwmFlush()?;
     let last = state.capture_history.borrow().last_region.clone();
-    super::capture_region::select_realtime(super::capture_windows::snapshot()?, last)
+    super::capture_region::select_delayed(super::capture_windows::snapshot()?, last)
 }
 
 pub(super) unsafe fn delayed(hwnd: HWND, state: &State, region: RECT) -> Result<()> {
@@ -221,7 +217,7 @@ pub(super) unsafe fn delayed(hwnd: HWND, state: &State, region: RECT) -> Result<
     let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
         return Ok(());
     };
-    run_delivery(hwnd, state, true, || {
+    run_delivery(hwnd, state, true, |_| {
         let width = region.right.saturating_sub(region.left);
         let height = region.bottom.saturating_sub(region.top);
         let image = super::capture::region(region.left, region.top, width, height)?;
@@ -250,7 +246,7 @@ pub(super) unsafe fn run_positioned(
     new_pin: bool,
     capture: impl FnOnce() -> Result<Option<(Image, Option<POINT>)>>,
 ) -> Result<()> {
-    run_delivery(hwnd, state, new_pin, || {
+    run_delivery(hwnd, state, new_pin, |_| {
         capture().map(|result| result.map(|(image, origin)| Delivery::Image(image, origin)))
     })
 }
@@ -258,25 +254,31 @@ unsafe fn run_delivery(
     hwnd: HWND,
     state: &State,
     new_pin: bool,
-    capture: impl FnOnce() -> Result<Option<Delivery>>,
+    capture: impl FnOnce(&dyn Fn() -> Result<bool>) -> Result<Option<Delivery>>,
 ) -> Result<()> {
     state.canvas.borrow_mut().cancel_gesture();
     if GetCapture() == hwnd {
         ReleaseCapture()?;
     }
     let stamp = state.canvas.borrow().editor.document_stamp();
+    let owner = || {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return Ok(false);
+        }
+        if !stamp.matches(&state.canvas.borrow().editor) {
+            return Err(Error::new(E_ABORT, "Document changed during capture"));
+        }
+        Ok(true)
+    };
     let image = {
         let _scope = super::export_image_autosave::Selector::enter(&state.image_archive);
-        capture()?
+        capture(&owner)?
     };
     let Some(delivery) = image else {
         return Ok(());
     };
-    if !IsWindow(Some(hwnd)).as_bool() {
+    if !owner()? {
         return Ok(());
-    }
-    if !stamp.matches(&state.canvas.borrow().editor) {
-        return Err(Error::new(E_ABORT, "Document changed during capture"));
     }
     match delivery {
         Delivery::Delayed(image, origin) => {
@@ -297,36 +299,22 @@ unsafe fn run_delivery(
                 super::open_job::start_image(hwnd, state, image, origin)
             }
         }
-        Delivery::Action(
+        Delivery::Copy(image, origin) => {
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: image.width as i32,
+                bottom: image.height as i32,
+            };
+            super::clipboard::copy_region(hwnd, &image, rect, origin, Some(&state.image_archive))
+        }
+        Delivery::Export(image) => super::export_job::capture_dialog(hwnd, state, image),
+        Delivery::Prepared {
             prepared,
             origin,
-            intent @ (Intent::CopyOnly | Intent::ExportDialog),
-            _,
-        ) => {
-            let frame = prepared.into_preview();
-            let image = Image {
-                width: frame.width,
-                height: frame.height,
-                pixels: frame.pixels,
-            };
-            if intent == Intent::CopyOnly {
-                let rect = RECT {
-                    left: 0,
-                    top: 0,
-                    right: image.width as i32,
-                    bottom: image.height as i32,
-                };
-                super::clipboard::copy_region(hwnd, &image, rect, origin)
-            } else {
-                super::export_job::capture_dialog(hwnd, state, image)
-            }
-        }
-        Delivery::Prepared(..) | Delivery::Action(..) => {
-            let (prepared, origin, meta, edit) = match delivery {
-                Delivery::Prepared(p, o, m) => (p, o, m, false),
-                Delivery::Action(p, o, _, m) => (p, o, m, true),
-                _ => unreachable!(),
-            };
+            meta,
+            edit,
+        } => {
             super::open_job::start_capture_destination(hwnd, state, new_pin || edit, || {
                 let captured = super::smoke_timing::run("capture-commit", || {
                     prepared.commit(&std::sync::atomic::AtomicBool::new(false), || {

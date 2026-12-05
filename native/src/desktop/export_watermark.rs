@@ -8,6 +8,16 @@ use otter_core::{
 use std::sync::atomic::{AtomicBool, Ordering};
 #[path = "watermark_glyphs.rs"]
 mod glyphs;
+#[path = "export_watermark_time.rs"]
+mod time;
+pub(in crate::desktop) use time::Clock;
+
+#[derive(Clone, Copy)]
+pub(in crate::desktop) struct Layer<'a> {
+    pub settings: &'a Settings,
+    pub app: Option<&'a str>,
+    pub clock: &'a Clock,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +30,8 @@ pub(in crate::desktop) struct Settings {
     pub size: u8,
     pub rgb: u32,
     pub opacity: u8,
+    #[serde(default)]
+    pub invisible: otter_core::invisible_watermark::Config,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -32,6 +44,7 @@ impl Default for Settings {
             size: 32,
             rgb: 0xffffff,
             opacity: 65,
+            invisible: Default::default(),
         }
     }
 }
@@ -39,6 +52,9 @@ fn invalid() -> Error {
     Error::new(E_INVALIDARG, crate::ui_text::text("watermark-invalid"))
 }
 impl Settings {
+    pub fn has_any(&self) -> bool {
+        self.enabled || self.invisible.enabled
+    }
     pub fn valid(&self) -> bool {
         watermark_text::validate(&self.pattern).is_ok()
             && self.position <= 5
@@ -47,6 +63,7 @@ impl Settings {
             && (8..=96).contains(&self.size)
             && self.rgb <= 0xffffff
             && (5..=80).contains(&self.opacity)
+            && self.invisible.valid()
     }
     fn layout(&self) -> Layout {
         match self.position {
@@ -62,9 +79,9 @@ impl Settings {
         }
     }
     pub fn app(&self, resolve: &dyn Fn() -> Option<String>) -> Option<String> {
-        (self.enabled && self.valid() && self.pattern.contains("{sourceApp}"))
-            .then(resolve)
-            .flatten()
+        let needs_app = (self.enabled && self.pattern.contains("{sourceApp}"))
+            || (self.invisible.enabled && self.invisible.pattern.contains("{sourceApp}"));
+        (self.valid() && needs_app).then(resolve).flatten()
     }
 }
 pub(in crate::desktop) fn paint_default(
@@ -75,7 +92,17 @@ pub(in crate::desktop) fn paint_default(
     if !settings.enabled {
         return Ok(());
     }
-    unsafe { paint(bitmap, settings, None, stop) }
+    unsafe {
+        paint(
+            bitmap,
+            Layer {
+                settings,
+                app: None,
+                clock: &Clock::default(),
+            },
+            stop,
+        )
+    }
 }
 /// Only for user-facing disk outputs that already own a flat PNG. Never mutate the shared bytes.
 pub(in crate::desktop) fn disk_png(
@@ -83,7 +110,15 @@ pub(in crate::desktop) fn disk_png(
     stop: &AtomicBool,
 ) -> std::result::Result<crate::pixels::Pixels, String> {
     let mark = crate::desktop::export_job::ExportPreference::current()?.mark;
-    if !mark.enabled {
+    disk_png_with(png, &mark, &Clock::default(), stop)
+}
+pub(in crate::desktop) fn disk_png_with(
+    png: crate::pixels::Pixels,
+    mark: &Settings,
+    clock: &Clock,
+    stop: &AtomicBool,
+) -> std::result::Result<crate::pixels::Pixels, String> {
+    if !mark.has_any() {
         return Ok(png);
     }
     let _apt = Apartment::new().map_err(|e| e.to_string())?;
@@ -97,58 +132,106 @@ pub(in crate::desktop) fn disk_png(
     .encode_wrapped(
         codec::Format::Png,
         None,
-        Some((&mark, None)),
+        Some(Layer {
+            settings: mark,
+            app: None,
+            clock,
+        }),
         stop,
         |_, _| Ok(()),
     )
     .map_err(|e| e.to_string())
 }
-pub(in crate::desktop) unsafe fn paint(
-    bitmap: &IWICBitmap,
-    s: &Settings,
-    app: Option<&str>,
-    stop: &AtomicBool,
-) -> Result<()> {
-    let (mut w, mut h) = (0, 0);
-    bitmap.GetSize(&mut w, &mut h)?;
-    paint_scaled(bitmap, s, app, stop, [w, h])
-}
-pub(in crate::desktop) unsafe fn paint_scaled(
-    bitmap: &IWICBitmap,
-    s: &Settings,
-    app: Option<&str>,
-    stop: &AtomicBool,
+pub(in crate::desktop) fn embed_invisible_bgra(
+    pixels: &mut [u8],
     [width, height]: [u32; 2],
+    Layer {
+        settings: s,
+        app,
+        clock,
+    }: Layer<'_>,
+    lossy: bool,
 ) -> Result<()> {
     if !s.valid() {
         return Err(invalid());
     }
-    let (mut w, mut h) = (0, 0);
-    bitmap.GetSize(&mut w, &mut h)?;
-    let (sx, sy) = (w as f32 / width as f32, h as f32 / height as f32);
-    let now = windows::Win32::System::SystemInformation::GetLocalTime();
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| invalid())?
-        .as_millis()
-        .to_string();
-    let text = watermark_text::render(
-        &s.pattern,
-        &watermark_text::Context {
-            width,
-            height,
-            date: &format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay),
-            time: &format!("{:02}:{:02}:{:02}", now.wHour, now.wMinute, now.wSecond),
-            timestamp: &timestamp,
+    if !s.invisible.enabled {
+        return Ok(());
+    }
+    let payload = invisible_payload(
+        [width, height],
+        Layer {
+            settings: s,
+            app,
+            clock,
         },
-        || app,
+    )?;
+    let alg = s.invisible.effective_algorithm(lossy);
+    // Skip gracefully only if a tiny icon lacks enough carrier blocks; never corrupt pixels.
+    match otter_core::invisible_watermark::embed_bgra(
+        pixels,
+        width,
+        height,
+        &payload,
+        alg,
+        s.invisible.strength,
+        &s.invisible.key,
+    ) {
+        Ok(()) | Err(otter_core::invisible_watermark::Error::ImageTooSmall) => Ok(()),
+        Err(_) => Err(invalid()),
+    }
+}
+
+pub(super) fn invisible_payload([width, height]: [u32; 2], layer: Layer<'_>) -> Result<String> {
+    watermark_text::render(
+        &layer.settings.invisible.pattern,
+        &layer.clock.context(width, height)?,
+        || layer.app,
     )
     .map_err(|e| match e {
         watermark_text::Error::SourceUnavailable => {
             Error::new(E_INVALIDARG, crate::ui_text::text("watermark-no-source"))
         }
         _ => invalid(),
-    })?;
+    })
+}
+
+pub(in crate::desktop) unsafe fn paint(
+    bitmap: &IWICBitmap,
+    layer: Layer<'_>,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let (mut w, mut h) = (0, 0);
+    bitmap.GetSize(&mut w, &mut h)?;
+    paint_scaled(bitmap, layer, stop, [w, h])
+}
+pub(in crate::desktop) unsafe fn paint_scaled(
+    bitmap: &IWICBitmap,
+    Layer {
+        settings: s,
+        app,
+        clock,
+    }: Layer<'_>,
+    stop: &AtomicBool,
+    [width, height]: [u32; 2],
+) -> Result<()> {
+    if !s.valid() {
+        return Err(invalid());
+    }
+    if !s.enabled {
+        return Ok(());
+    }
+    let (mut w, mut h) = (0, 0);
+    bitmap.GetSize(&mut w, &mut h)?;
+    let (sx, sy) = (w as f32 / width as f32, h as f32 / height as f32);
+    let text = watermark_text::render(&s.pattern, &clock.context(width, height)?, || app).map_err(
+        |e| match e {
+            watermark_text::Error::SourceUnavailable => {
+                Error::new(E_INVALIDARG, crate::ui_text::text("watermark-no-source"))
+            }
+            _ => invalid(),
+        },
+    )?;
     let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
     let (size, runs) = glyphs::shape(&factory, &text, s.size)?;
     let target = factory.CreateWicBitmapRenderTarget(

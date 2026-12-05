@@ -217,6 +217,9 @@ fn element(
         "serialArrowTip",
         "calloutTip",
         "calloutCurve",
+        "leaderColor",
+        "alignH",
+        "alignV",
         "sourceOffset",
         "zoomTenths",
         "zoomPercent",
@@ -226,7 +229,7 @@ fn element(
     object.insert("id".into(), stroke.annotation_id().into());
     object.insert("type".into(), kind.into());
     if kind == "text-box" || object.contains_key("boxWidth") {
-        for key in ["boxWidth", "boxPadding", "bold"] {
+        for key in ["boxWidth", "boxHeight", "boxPadding", "bold"] {
             object.remove(key);
         }
     }
@@ -290,11 +293,17 @@ fn element(
                 return Err(Error::Unsupported);
             }
             object.insert("boxWidth".into(), finite(b.width())?);
+            if b.min_height() > 0.0 {
+                object.insert("boxHeight".into(), finite(b.min_height())?);
+            }
             mapping::callout(&mut object, text, Ok)?;
             object.insert("boxPadding".into(), finite(b.padding())?);
             object.insert("bold".into(), text.bold().into());
         } else if stroke.tool == Tool::Text && text.bold() {
             return Err(Error::Unsupported);
+        }
+        if stroke.tool == Tool::Text {
+            mapping::text_alignment(&mut object, text);
         }
         let (x, y) = if stroke.tool == Tool::Serial {
             let radius = (b.x - a.x) / 2.0;

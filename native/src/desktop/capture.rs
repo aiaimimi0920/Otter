@@ -6,7 +6,8 @@ pub use dynamic::region as dynamic_region;
 #[path = "capture_wait_dialog.rs"]
 mod wait_dialog;
 pub use wait_dialog::show as wait_dynamic;
-pub(super) use wait_dialog::stage as stage_worker;
+pub(super) use wait_dialog::show_quick as wait_quick;
+pub(super) use wait_dialog::stage_video_near;
 pub use wait_dialog::{show_cached as wait_cached, CachedRequest};
 use windows::{
     core::{Error, Result},

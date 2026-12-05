@@ -230,6 +230,7 @@ impl Application {
                 }
             }
             for doc in &self.documents {
+                desktop::tool_panel::follow(doc.window.0, &doc.state, WM_WINDOWPOSCHANGED);
                 let _ = InvalidateRect(Some(doc.window.0), None, false);
             }
             for session in &self.live_sessions {

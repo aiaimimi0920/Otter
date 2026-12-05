@@ -5,10 +5,10 @@ a hardware acceptance record.
 
 * **Local path for a CLI:** Right-click a settled static pin and choose **Copy flattened PNG path for AI**. Only the absolute path is published as text. The PNG contains the committed composite, not editable layers or OCR metadata. The latest path from each pin has a deny-write/delete lease until that pin closes or replaces it. After release, normal receipt-verified cache quota/retention applies; this is not a permanent read-only archive. No command is executed, and no network or Loom context slot is opened.
 
-* **Pixel ruler:** Toggle it in a static pin's context menu or press Alt+R on the focused pin. Drag to show the horizontal and vertical differences in cropped export pixels without moving the pin; Esc leaves measurement. Hover measures edges only on the visible submitted presentation. Neither the line nor the readout is exported. Live, mirrored, minified, extension-overlay and translucent pins are not measured.
-* **Leader bubbles:** Click to place the box, then press and drag to the target. Release fixes the leader endpoint and opens the wrapped text editor. The thin line follows the box's edge in the saved annotation and export. Esc before commit discards the draft.
-* **Review stamps:** Select the number tool (`N`) and cycle its badge control
-  through ✓, ✗, !, ?, and back to numbering. Set the outline/glyph and fill
+* **Pixel ruler:** Toggle it on a local static pin's editing toolbar or press `Alt+R` on the focused pin. Drag a line to measure in source-image pixels; `Esc` leaves measurement. Hover guides measure only the visible presentation and, like unfinished rulers, never enter output. Completed manual lines and angles are excluded by default. **Display and export → Allow export** includes them in explicit image exports and downstream Art image inputs, not clipboard copies, AI handoff, automatic archives or the stored source. See [pin rulers](PIN_RULERS.md#output-boundary).
+* **Text and leader bubbles:** With the text tool (`X`), click to place free text or drag horizontally to size a wrapped text box. Toggle **Leader bubble**, press to place the box, and drag to the target; release fixes the leader endpoint and opens the wrapped text editor. Esc before commit discards the draft.
+* **Review stamps:** Select the number tool (`N`) and click its badge control to cycle
+  through ✓, ✗, !, ?, and numbering, or use its bottom-right dropdown arrow to select directly from the badge menu. Set the outline/glyph and fill
   colors as for a numbered badge. Click to stamp, or drag from its center to
   set its radius. Each stamp is one undoable vector annotation.
 
@@ -38,14 +38,11 @@ a hardware acceptance record.
 
 * **Recording limits:** Silent region/window capture allows five minutes; explicit audio capture retains its one-minute limit. The private lossless staging file and the final output each have a 256 MiB limit, which noisy footage can reach earlier. The selected 15, 30 or 60 fps is an admission ceiling, not a guarantee of new source frames. Silent MP4 stores an unchanged interval as one sample with its duration instead of manufacturing duplicate images.
 * **Search stored items:** History matches stored color, ID, dimensions and UTC date.
-  In the pin menu, **Search favorites…** also matches notes, source labels or
-  OCR summaries when already saved. Multiple words must all match; searching
-  does not run OCR or load full-resolution images.
 
 * **Built-in shortcuts:** Choose the authorized Otter device in Loom, edit its
   policy, and wait for the device's reply. Queued is not applied. Otter reads the
   saved policy locally on its next offline start. The master switch is separate;
-  full-screen game suppression is off by default. Delay, restore input and toggle
+  full-screen game suppression is off by default. Delay and toggle
   shortcuts have no default global binding.
 * **Region selection:** Ordinary capture still commits on mouse release. `Z` toggles
   the pixel loupe; `Tab` selects HEX/RGB/HSL, and `C` copies the current colour.
@@ -53,9 +50,7 @@ a hardware acceptance record.
   clicking assigns a colour instead of copying. `R` recalls the last successfully
   delivered ordinary region in this run. The tray offers 3 s / 5 s delay and cancellation.
 * **Archive:** Copy and ordinary-capture archiving are separate, initially off.
-  The tray shows the destination before enabling either option. It defaults to
-  `saved/` under the profile selected at startup; that subfolder is created only
-  after confirmation. Without a profile, choose an existing fixed-local folder.
+  The tray no longer exposes archive options; opening the tray cannot grant file writes.
   Pending images keep their authorized directory even if you change the destination.
   If the selected path no longer identifies that directory, the write fails;
   an existing PNG is never replaced. An unsuccessful archive does not undo
@@ -64,8 +59,7 @@ a hardware acceptance record.
   pending. Archiving is not a copy of editable workspace history.
 * **Solid redaction:** Under Mosaic, enable **Solid redaction** to overwrite covered pixels, including fractional edges. Unlike an opaque-looking vector shape, the public clipboard publishes only flat pixels. Otter can paste an editable copy while the clipboard still belongs to that copy operation.
 * **Copying a pin:** `Ctrl+C` queues the image; it does not wait for encoding or for another app to release the clipboard. Wait for **Pin image copied** before pasting in another window. An earlier paste can still read the previous image. This confirms a completed write, not ongoing ownership: a subsequent copy in another app takes precedence.
-* **Beautified export:** Open the detailed export panel (`Ctrl+S` or **Export**). Choose an effect or return to Original. The ratio list accepts presets or a custom `X:Y`; it adds outer canvas without stretching the image. Compare the redacted input and export preview using the two buttons beneath the preview. Comparing never changes the export draft. Transparency checkerboards are not exported. The full-resolution encoder uses the same draft; only the explicit watermark default action persists a template.
-  After a successful export the next dialog restores your style. Cancelling or failing to write the image leaves the previous style unchanged.
+* **Beautified export:** Open the detailed export panel (`Ctrl+S` or **Export**). Choose an effect or return to Original. A preset or custom `X:Y` ratio adds outer canvas without stretching the image. The two preview buttons compare the redacted input with a thumbnail of the effect; neither changes the draft. The preview does not show exact compression artifacts or file size, and its transparency checkerboard is not exported. Confirming encodes the full-resolution image from the current draft. Saving the image does not remember its beautify style. Save a watermark template explicitly to reuse it as a default.
 * **Region release:** Ordinary release pins immediately. Hold the left button and pause the mouse to nudge the pointer and end corner one physical pixel with the arrows. No extra confirmation. Holding `Ctrl` (copy only), `Alt` (pin and edit), or `Ctrl+Shift` (open export) on release commits immediately.
 * **Static editing:** Rectangular Blur/Mosaic use the same effects as their brush
   counterparts. Text boxes have wrapping and padding; serial arrows keep the number's
@@ -85,17 +79,17 @@ a hardware acceptance record.
   annotations above them also remain editable; only lower highlighter/redaction
   layers can be rasterized, preserving mask order and the magnifier's sample.
 * **Mouse pass-through:** On a static pin, finish or cancel any active edit first.
-  Use the tray's restore action even if the optional restore shortcut is unavailable.
-  The shortcut restores the topmost matching pin under the pointer, or all
-  pass-through pins if there is no match. Live and Art use different input paths.
+  Click the tray icon (or focus it and press Enter) to restore input to all pins,
+  even without a registered shortcut. The default global toggle is `Ctrl+Alt+4`.
+  Live and Art use different input paths.
 * **Desktop layout:** Select pins or a group to align, compact, distribute or lay out
   a grid within each monitor's work area. Distribution needs at least three pins per
   applicable group. Layout undo does not move a pin that was independently moved
   after the operation. The tray can restore pins temporarily hidden by a shake.
 * **Export:** Export the current display as PNG, white-backed JPEG, lossless WebP or lossy
   WebP with lossless alpha. A quality of 100 is still a lossy format, not a switch
-  to lossless mode. The byte count describes the current settings; wait for it before
-  confirming. HDR original export is separate: it exports source data, **not** a
+  to lossless mode. Check the saved file for its actual byte count.
+  HDR original export is separate: it exports source data, **not** a
   redacted image. Editable workspaces retain source data too. For sensitive content,
   remove the source pixels in the flattened output, or use coarse rectangular mosaic
   and inspect the result. Blur is not irreversible; neither the editable workspace

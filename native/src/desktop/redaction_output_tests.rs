@@ -25,9 +25,16 @@ pub(in crate::desktop) fn fixture_sized(rect: bool, width: u32, height: u32) -> 
     c.pinned = true;
     c.viewport.origin = Point::default();
     c.select_tool(desktop::tool_commands::tool_for_command(0x4d).unwrap());
-    assert!(fields::fields(&c).iter().any(|f| f.id == SOLID_MASK));
+    assert_eq!(
+        fields::fields(&c).iter().map(|f| f.id).collect::<Vec<_>>(),
+        vec![EFFECT_RECT, WIDTH, CELL]
+    );
+    assert!(c.select_solid_redact());
+    assert_eq!(
+        fields::fields(&c).iter().map(|f| f.id).collect::<Vec<_>>(),
+        vec![EFFECT_RECT, WIDTH, SOLID_COLOR]
+    );
     unsafe {
-        apply::value(&mut c, SOLID_MASK, None).unwrap();
         color_picker::apply_mask(
             &mut c,
             neuro_mini_ui::ColorAction::Apply(neuro_mini_ui::Rgba {

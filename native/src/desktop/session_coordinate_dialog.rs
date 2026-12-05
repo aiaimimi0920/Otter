@@ -1,10 +1,18 @@
-//! Legacy-session coordinate input: empty defaults, bounded length, and a synchronous modal owner; never infer historical values from current monitors.
+//! Borderless dark-glass legacy-session coordinate input: empty defaults, bounded length, never infers historical values from current monitors.
+use crate::desktop::modal_shell::{self, controls::Style};
 use crate::session_placement::Space;
 use windows::{
     core::HSTRING,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+    },
 };
+
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
+const CARDS: [[i32; 4]; 1] = [[10, 28, 270, 108]];
+const FOOTER_Y: i32 = 142;
+
 struct Input {
     result: Option<Space>,
 }
@@ -43,13 +51,33 @@ fn parse(x: &str, y: &str, scale: &str) -> Option<Space> {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if let Some(r) = modal_shell::handle_chrome(hwnd, message, wp, lp, &CARDS, Some(FOOTER_Y)) {
+        return r;
+    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = modal_shell::install(hwnd, &[101, 102, 103], &[], &[IDOK.0, IDCANCEL.0]);
+        SendMessageW(hwnd, DM_SETDEFID, Some(WPARAM(IDOK.0 as usize)), None);
         for id in [101, 102, 103] {
             if let Ok(edit) = GetDlgItem(Some(hwnd), id) {
                 SendMessageW(edit, 0x00C5, Some(WPARAM(64)), Some(LPARAM(0)));
             }
         }
+        return 1;
+    }
+    if message == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), 0);
+        return 0;
+    }
+    if message == WM_DRAWITEM && lp.0 != 0 {
+        let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+        let style = if item.CtlID == IDOK.0 as u32 {
+            Style::Primary
+        } else {
+            Style::Ghost
+        };
+        modal_shell::controls::draw(item, style, modal_shell::BG_FOOTER);
         return 1;
     }
     if message == WM_CLOSE || (message == WM_COMMAND && wp.0 & 0xffff == IDCANCEL.0 as usize) {
@@ -85,115 +113,97 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
 }
 
 fn template() -> Vec<u32> {
-    fn string(data: &mut Vec<u16>, text: &str) {
-        data.extend(text.encode_utf16());
-        data.push(0);
-    }
-    fn dword(data: &mut Vec<u16>, value: u32) {
-        data.extend([value as u16, (value >> 16) as u16]);
-    }
-    let mut data = Vec::new();
+    let mut data = Vec::<u16>::new();
+    let string = |d: &mut Vec<u16>, t: &str| d.extend(t.encode_utf16().chain([0]));
+    let dword = |d: &mut Vec<u16>, v: u32| d.extend([v as u16, (v >> 16) as u16]);
     dword(
         &mut data,
-        WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
+        WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dword(&mut data, 0);
-    data.extend([9, 0, 0, 280, 142, 0, 0]);
-    string(&mut data, crate::ui_text::text("session-coordinates-title"));
-    data.push(9);
-    string(&mut data, "Microsoft YaHei UI");
-    for (id, class, style, x, y, width, height, text) in [
+    let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
+    let edt = WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32;
+    let items = [
+        (
+            modal_shell::TITLE_ID,
+            0x82,
+            0x000D,
+            0,
+            0,
+            290,
+            24,
+            crate::ui_text::text("session-coordinates-title"),
+        ),
+        (modal_shell::CLOSE_ID, 0x80, btn, 264, 4, 20, 16, ""),
         (
             201,
             0x82,
             0,
-            10,
-            12,
+            18,
+            36,
             68,
-            14,
+            13,
             crate::ui_text::text("session-origin-x"),
         ),
-        (
-            101,
-            0x81,
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
-            82,
-            10,
-            188,
-            16,
-            "",
-        ),
+        (101, 0x81, edt, 90, 34, 182, 16, ""),
         (
             202,
             0x82,
             0,
-            10,
-            36,
+            18,
+            58,
             68,
-            14,
+            13,
             crate::ui_text::text("session-origin-y"),
         ),
-        (
-            102,
-            0x81,
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
-            82,
-            34,
-            188,
-            16,
-            "",
-        ),
+        (102, 0x81, edt, 90, 56, 182, 16, ""),
         (
             203,
             0x82,
             0,
-            10,
-            60,
+            18,
+            80,
             68,
-            14,
+            13,
             crate::ui_text::text("session-scale"),
         ),
-        (
-            103,
-            0x81,
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
-            82,
-            58,
-            188,
-            16,
-            "",
-        ),
+        (103, 0x81, edt, 90, 78, 182, 16, ""),
         (
             104,
             0x82,
             0,
-            10,
-            82,
-            260,
+            18,
+            100,
+            254,
             28,
             crate::ui_text::text("session-coordinates-help"),
         ),
         (
-            IDOK.0 as u16,
-            0x80,
-            WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
-            150,
-            116,
-            55,
-            18,
-            crate::ui_text::text("common-ok"),
-        ),
-        (
             IDCANCEL.0 as u16,
             0x80,
-            WS_TABSTOP.0,
-            215,
-            116,
-            55,
+            btn,
+            142,
+            148,
+            66,
             18,
             crate::ui_text::text("common-cancel"),
         ),
-    ] {
+        (
+            IDOK.0 as u16,
+            0x80,
+            btn,
+            214,
+            148,
+            66,
+            18,
+            crate::ui_text::text("common-ok"),
+        ),
+    ];
+    data.extend([items.len() as u16, 0, 0, 290, 172, 0, 0]);
+    string(&mut data, crate::ui_text::text("session-coordinates-title"));
+    data.push(9);
+    string(&mut data, "Microsoft YaHei UI");
+    for (id, class, style, x, y, width, height, text) in items {
         if data.len() % 2 != 0 {
             data.push(0);
         }

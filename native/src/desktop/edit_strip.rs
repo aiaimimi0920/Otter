@@ -7,13 +7,13 @@ use windows::{
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
 };
 #[path = "edit_strip_catalog.rs"]
-mod catalog;
+pub(in crate::desktop) mod catalog;
 #[path = "edit_strip_icons.rs"]
-mod icons;
+pub(in crate::desktop) mod icons;
 #[path = "edit_strip_menus.rs"]
-mod menus;
+pub(in crate::desktop) mod menus;
 #[path = "edit_strip_position.rs"]
-mod position;
+pub(in crate::desktop) mod position;
 #[cfg(test)]
 use position::anchored;
 pub(in crate::desktop) use position::moving_positions;
@@ -176,24 +176,40 @@ pub(super) unsafe fn refresh(state: &State) {
         return;
     };
     let tool = canvas.tool;
+    let solid_redact = canvas.tool_profiles.solid_redact;
+    let callout = canvas.tool_profiles.callout;
     let selection_enabled = canvas.selection_enabled;
     let measuring = canvas.ruler.enabled;
     let crop = canvas.crop_mode;
     drop(canvas);
+    let peer_command = if tool == crate::editor::Tool::Mosaic && solid_redact {
+        Some(super::super::tool_commands::SOLID_REDACT)
+    } else if tool == crate::editor::Tool::Text && callout {
+        Some(super::super::tool_commands::CALLOUT)
+    } else {
+        None
+    };
     for item in catalog::items() {
         let neuro_mini_ui::Item::Button(button) = item else {
             continue;
         };
         let mut command = choice(panel, button.id);
-        if let Some(entry) = super::super::tool_commands::TOOLS.iter().find(|entry| {
-            button.id != catalog::MODE
-                && (entry.tool == tool
-                    || (entry.tool == crate::editor::Tool::SpotRect && tool.spotlight()))
-                && catalog::choices(button.id).contains(&entry.id)
-        }) {
-            command = entry.id;
+        if let Some(peer) = peer_command.filter(|c| catalog::choices(button.id).contains(c)) {
+            command = peer;
             if GetPropW(panel, &key(button.id)).0 as usize != command {
                 let _ = SetPropW(panel, &key(button.id), Some(HANDLE(command as *mut _)));
+            }
+        } else if peer_command.is_none() {
+            if let Some(entry) = super::super::tool_commands::TOOLS.iter().find(|entry| {
+                button.id != catalog::MODE
+                    && (entry.tool == tool
+                        || (entry.tool == crate::editor::Tool::SpotRect && tool.spotlight()))
+                    && catalog::choices(button.id).contains(&entry.id)
+            }) {
+                command = entry.id;
+                if GetPropW(panel, &key(button.id)).0 as usize != command {
+                    let _ = SetPropW(panel, &key(button.id), Some(HANDLE(command as *mut _)));
+                }
             }
         }
         let active = (matches!(button.id, catalog::OCR | catalog::TRANSLATE)
@@ -213,6 +229,8 @@ pub(super) unsafe fn refresh(state: &State) {
             || !crop
                 && if button.id == catalog::MODE {
                     !measuring && tool == crate::editor::Tool::Select && selection_enabled
+                } else if let Some(peer) = peer_command {
+                    command == peer
                 } else {
                     super::super::tool_commands::TOOLS.iter().any(|entry| {
                         entry.id == command
@@ -234,6 +252,10 @@ pub(super) unsafe fn refresh(state: &State) {
             } else {
                 crate::ui_text::text("edit-select")
             }
+        } else if command == super::super::tool_commands::SOLID_REDACT {
+            crate::ui_text::text("tool-solid-redact")
+        } else if command == super::super::tool_commands::CALLOUT {
+            crate::ui_text::text("tool-callout")
         } else {
             super::super::tool_commands::TOOLS
                 .iter()

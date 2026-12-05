@@ -162,7 +162,9 @@ pub fn restore_with_resources(
     let mut ids = Vec::with_capacity(ordered.len());
     for (_, id, element) in ordered {
         let kind = element["type"].as_str().ok_or(Error::Shape)?;
-        if (element.get("calloutTip").is_some() || element.get("calloutCurve").is_some())
+        if (element.get("calloutTip").is_some()
+            || element.get("calloutCurve").is_some()
+            || element.get("leaderColor").is_some())
             && kind != "text-callout"
         {
             return Err(Error::Unsupported);

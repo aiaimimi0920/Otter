@@ -44,11 +44,11 @@ impl Application {
             return Ok(());
         }
         // Explicit user save-as/save takes priority and must not be relabeled as automatic work.
-        if self.documents.iter().any(|doc| {
-            doc.state.naming_save_requested.get()
-                || doc.state.naming_update_requested.get()
-                || doc.state.ruler_update_requested.get()
-        }) {
+        if self.ruler_update_requested.get()
+            || self.documents.iter().any(|doc| {
+                doc.state.naming_save_requested.get() || doc.state.naming_update_requested.get()
+            })
+        {
             return Ok(());
         }
         let source = self.naming_source.as_ref();
@@ -83,11 +83,11 @@ impl Application {
     }
     pub(super) fn naming_autosave_blocks_exit(&self) -> bool {
         self.naming_save_job.is_some()
+            || self.ruler_update_requested.get()
             || self.documents.iter().any(|doc| {
                 (unsafe { doc.is_alive() })
                     && (doc.state.naming_update_requested.get()
-                        || doc.state.naming_save_requested.get()
-                        || doc.state.ruler_update_requested.get())
+                        || doc.state.naming_save_requested.get())
             })
             || self.naming_autosave.get()
                 && (self.naming_save_job.is_some()
@@ -99,5 +99,7 @@ impl Application {
             || self.naming_document.cache_policy().ok() != Some(self.cache_policy.get())
             || self.naming_document.recycle_policy().ok() != Some(self.recycle_policy)
             || self.naming_document.ruler_options().ok() != Some(self.ruler_options.get())
+            || self.naming_document.pin_opacity_floor_locked().ok()
+                != Some(self.opacity_floor_locked.get())
     }
 }

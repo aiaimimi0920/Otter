@@ -14,6 +14,7 @@ pub enum Page {
 pub enum Failure {
     Dimensions,
     TooManyParts,
+    Cancelled,
 }
 pub struct Plan {
     pub horizontal: bool,
@@ -21,6 +22,23 @@ pub struct Plan {
 }
 impl Page {
     pub fn plan(self, w: u32, h: u32, pixels: &[u8]) -> Result<Plan, Failure> {
+        self.plan_cancellable(w, h, pixels, || false)
+    }
+    pub fn plan_cancellable(
+        self,
+        w: u32,
+        h: u32,
+        pixels: &[u8],
+        stopped: impl Fn() -> bool,
+    ) -> Result<Plan, Failure> {
+        let check = || {
+            if stopped() {
+                Err(Failure::Cancelled)
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
         let horizontal = w > h;
         let (long, cross) = (w.max(h), w.min(h));
         if long <= THRESHOLD || crate::viewport::checked_image_bytes(w, h) != Some(pixels.len()) {
@@ -47,7 +65,9 @@ impl Page {
                 (line * w + i) as usize * 4
             }
         };
-        let score = |line: u32| {
+        let score = |line: u32| -> Result<_, Failure> {
+            // Bound cancellation latency by one admitted scanline, not a whole page search.
+            check()?;
             let mut sums = [0u64; 4];
             let mut squares = 0u64;
             for i in 0..cross {
@@ -63,10 +83,10 @@ impl Page {
                     .iter()
                     .map(|&s| u128::from(s) * u128::from(s))
                     .sum::<u128>();
-            (
+            Ok((
                 variance,
                 u64::from(cross) * 765 - sums[..3].iter().sum::<u64>(),
-            )
+            ))
         };
         let mut parts = Vec::new();
         let mut start = 0;
@@ -77,10 +97,10 @@ impl Page {
             let target = start + ideal;
             let low = target.saturating_sub(64).max(start + ideal.div_ceil(2));
             let high = target.saturating_add(64).min(long - 1);
-            let mut prev = score(low - 1);
+            let mut prev = score(low - 1)?;
             let mut best = (u128::MAX, u64::MAX, u32::MAX, u32::MAX);
             for line in low..=high {
-                let next = score(line);
+                let next = score(line)?;
                 best = best.min((
                     prev.0 + next.0,
                     prev.1 + next.1,
@@ -92,6 +112,7 @@ impl Page {
             parts.push(start..best.3);
             start = best.3;
         }
+        check()?;
         parts.push(start..long);
         Ok(Plan { horizontal, parts })
     }
@@ -100,6 +121,20 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_during_candidate_scan_discards_the_plan_on_both_axes() {
+        let data = vec![255; 2501 * 8 * 4];
+        for (w, h) in [(2501, 8), (8, 2501)] {
+            let calls = std::cell::Cell::new(0);
+            // There is only one cut: the request changes while scoring its band.
+            let result = Page::Pixels(2500).plan_cancellable(w, h, &data, || {
+                calls.set(calls.get() + 1);
+                calls.get() >= 5
+            });
+            assert_eq!(result.err(), Some(Failure::Cancelled));
+            assert_eq!(calls.get(), 5);
+        }
+    }
     #[test]
     fn text_band_both_axes_preserves_contiguous_coverage() {
         for horizontal in [false, true] {

@@ -46,10 +46,12 @@ unsafe fn show_group(owner: HWND, state: &State, id: u16) -> Result<usize> {
         },
     )
 }
-pub(super) fn label(command: usize) -> &'static str {
+pub(in crate::desktop) fn label(command: usize) -> &'static str {
     match command {
         0x1022 => crate::ui_text::text("edit-rasterize-selection"),
         0x1023 => crate::ui_text::text("edit-rasterize-all"),
+        crate::desktop::tool_commands::SOLID_REDACT => crate::ui_text::text("tool-solid-redact"),
+        crate::desktop::tool_commands::CALLOUT => crate::ui_text::text("tool-callout"),
         _ => crate::desktop::tool_commands::TOOLS
             .iter()
             .find(|entry| entry.id == command)

@@ -53,7 +53,7 @@ impl Availability {
             capture_blocked: !super::capture_input::exclusive_available(state)
                 || state.new_pin.try_borrow().ok()?.is_some(),
             blur_tool: canvas.tool == Tool::Blur,
-            mosaic_tool: canvas.tool == Tool::Mosaic,
+            mosaic_tool: canvas.tool == Tool::Mosaic && !canvas.tool_profiles.solid_redact,
             selected_blur: super::blur_input::selected_strength(canvas).is_some(),
             image,
             busy,
@@ -96,6 +96,7 @@ impl Availability {
         }
         match command {
             menu::OPEN => true,
+            super::tool_commands::SOLID_REDACT | super::tool_commands::CALLOUT => self.image,
             super::capture_input::COMMAND
             | super::record_entry::COMMAND
             | super::whiteboard_overlay::COMMAND

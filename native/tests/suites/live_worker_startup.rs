@@ -34,9 +34,10 @@ fn pump_until<T>(worker: thread::JoinHandle<T>) -> T {
 fn product_capture_geometry_worker_resolves_owned_control_and_rejects_password() {
     use otter_runtime::{
         capture_hover_session::{Session, REFINEMENT_LIMIT},
-        capture_uia_probe::Request,
+        capture_uia_probe::{physical_pixels_for_test, Request},
     };
     let product = product();
+    let _physical = physical_pixels_for_test();
     let window = Window::new();
     let rect = |id| unsafe {
         let mut r = RECT::default();

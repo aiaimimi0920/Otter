@@ -245,6 +245,8 @@ pub(super) struct Application {
     naming_profile_target: Option<std::path::PathBuf>,
     naming_autosave: std::rc::Rc<std::cell::Cell<bool>>,
     ruler_options: std::rc::Rc<std::cell::Cell<crate::app_settings_document::RulerOptions>>,
+    opacity_floor_locked: std::rc::Rc<std::cell::Cell<bool>>,
+    ruler_update_requested: std::rc::Rc<std::cell::Cell<bool>>,
     naming_autosave_request: bool,
     pub(super) catalog: std::rc::Rc<std::cell::RefCell<super::capability_catalog::Catalog>>,
     input_jobs: super::loom_input_tasks::Tasks,

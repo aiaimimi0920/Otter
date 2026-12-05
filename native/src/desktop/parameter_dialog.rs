@@ -1,21 +1,28 @@
-//! Native input dialog for one public parameter; own only independent values during modals, without application/document borrows.
+//! Borderless dark-glass input modal for one public Art parameter; owns independent values without document borrows.
 use super::parameter_value::{Spec, MAX_TEXT};
+use crate::desktop::modal_shell::{self, controls::Style};
 use serde_json::Value;
 use windows::{
     core::HSTRING,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+    },
 };
+
 const INPUT: i32 = 101;
 const ERROR: i32 = 102;
 const DOWN: usize = 103;
 const UP: usize = 104;
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
+
 struct Input {
     slider: Option<super::parameter_slider::Control>,
     spec: Spec,
     text: String,
     result: Option<Value>,
 }
+
 pub(super) unsafe fn show(owner: HWND, spec: Spec, text: String) -> Option<Value> {
     let template = template(&spec);
     let mut input = Input {
@@ -39,14 +46,39 @@ pub(super) unsafe fn show(owner: HWND, spec: Spec, text: String) -> Option<Value
     }
     input.result
 }
+
 unsafe extern "system" fn procedure(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> isize {
+    let ptr_peek = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER)) as *const Input;
+    let (extra, sl_extra) = if !ptr_peek.is_null() {
+        (
+            if (*ptr_peek).spec.multiline { 80 } else { 0 },
+            if (*ptr_peek).spec.number { 24 } else { 0 },
+        )
+    } else {
+        (0, 0)
+    };
+    let card = [[10, 28, 250, 62 + extra + sl_extra]];
+    let footer_y = 96 + extra + sl_extra;
+    if let Some(r) =
+        modal_shell::handle_chrome(hwnd, message, wparam, lparam, &card, Some(footer_y))
+    {
+        return r;
+    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lparam.0);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = modal_shell::install(
+            hwnd,
+            &[INPUT],
+            &[],
+            &[IDOK.0, IDCANCEL.0, DOWN as i32, UP as i32],
+        );
+        SendMessageW(hwnd, DM_SETDEFID, Some(WPARAM(IDOK.0 as usize)), None);
         let input = &*(lparam.0 as *const Input);
         let _ = SetDlgItemTextW(hwnd, INPUT, &HSTRING::from(&input.text));
         let _ = SetDlgItemTextW(hwnd, ERROR, &HSTRING::from(input.spec.hint()));
@@ -55,13 +87,13 @@ unsafe extern "system" fn procedure(
             SendMessageW(edit, 0x00B1, Some(WPARAM(0)), Some(LPARAM(-1)));
         }
         let range = input.spec.slider(&input.text);
-        let extra = if input.spec.multiline { 80 } else { 0 };
+        let ex = if input.spec.multiline { 80 } else { 0 };
         if let Some(range) = range {
             let mut rect = RECT {
-                left: 10,
-                top: 30 + extra,
-                right: 250,
-                bottom: 48 + extra,
+                left: 16,
+                top: 56 + ex,
+                right: 254,
+                bottom: 74 + ex,
             };
             if MapDialogRect(hwnd, &mut rect).is_ok() {
                 match super::parameter_slider::Control::create(hwnd, rect, range) {
@@ -70,6 +102,21 @@ unsafe extern "system" fn procedure(
                 }
             }
         }
+        return 1;
+    }
+    if message == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), 0);
+        return 0;
+    }
+    if message == WM_DRAWITEM && lparam.0 != 0 {
+        let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
+        let (style, bg) = match item.CtlID as usize {
+            x if x == IDOK.0 as usize => (Style::Primary, modal_shell::BG_FOOTER),
+            x if x == IDCANCEL.0 as usize => (Style::Ghost, modal_shell::BG_FOOTER),
+            DOWN | UP => (Style::Ghost, modal_shell::BG_CARD),
+            _ => return 0,
+        };
+        modal_shell::controls::draw(item, style, bg);
         return 1;
     }
     if message == WM_HSCROLL
@@ -143,35 +190,32 @@ unsafe extern "system" fn procedure(
     }
     1
 }
+
 fn template(spec: &Spec) -> Vec<u32> {
-    fn string(data: &mut Vec<u16>, text: &str) {
-        data.extend(text.encode_utf16());
-        data.push(0);
-    }
-    fn dword(data: &mut Vec<u16>, value: u32) {
-        data.extend([value as u16, (value >> 16) as u16]);
-    }
-    let extra = if spec.multiline { 80 } else { 0 };
-    let slider_extra = if spec.number { 26 } else { 0 };
-    let mut data = Vec::new();
+    let extra = if spec.multiline { 80u16 } else { 0u16 };
+    let slider_extra = if spec.number { 24u16 } else { 0u16 };
+    let fy = 96 + extra + slider_extra;
+    let mut data = Vec::<u16>::new();
+    let string = |d: &mut Vec<u16>, t: &str| d.extend(t.encode_utf16().chain([0]));
+    let dword = |d: &mut Vec<u16>, v: u32| d.extend([v as u16, (v >> 16) as u16]);
     dword(
         &mut data,
-        WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
+        WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_SETFONT as u32,
     );
     dword(&mut data, 0);
-    data.extend([
-        if spec.number { 6 } else { 4 },
-        0,
-        0,
-        260,
-        100 + extra + slider_extra,
-        0,
-        0,
-    ]);
-    string(&mut data, &spec.title);
-    data.push(9);
-    string(&mut data, "Microsoft YaHei UI");
+    let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
     let mut controls = vec![
+        (
+            modal_shell::TITLE_ID,
+            0x82,
+            0x000D,
+            0,
+            0,
+            270,
+            24,
+            spec.title.as_str(),
+        ),
+        (modal_shell::CLOSE_ID, 0x80, btn, 244, 4, 20, 16, ""),
         (
             INPUT as u16,
             0x81,
@@ -185,9 +229,9 @@ fn template(spec: &Spec) -> Vec<u32> {
                 } else {
                     ES_AUTOHSCROLL as u32
                 },
-            10,
-            10,
-            if spec.number { 180 } else { 240 },
+            16,
+            35,
+            if spec.number { 182 } else { 238 },
             16 + extra,
             "",
         ),
@@ -195,39 +239,43 @@ fn template(spec: &Spec) -> Vec<u32> {
             ERROR as u16,
             0x82,
             0,
-            10,
-            32 + extra + slider_extra,
-            240,
+            16,
+            56 + extra + slider_extra,
+            238,
             28,
             "",
         ),
         (
-            IDOK.0 as u16,
-            0x80,
-            WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
-            130,
-            72 + extra + slider_extra,
-            55,
-            18,
-            crate::ui_text::text("common-ok"),
-        ),
-        (
             IDCANCEL.0 as u16,
             0x80,
-            WS_TABSTOP.0,
-            195,
-            72 + extra + slider_extra,
-            55,
+            btn,
+            122,
+            fy + 5,
+            64,
             18,
             crate::ui_text::text("common-cancel"),
+        ),
+        (
+            IDOK.0 as u16,
+            0x80,
+            btn,
+            192,
+            fy + 5,
+            68,
+            18,
+            crate::ui_text::text("common-ok"),
         ),
     ];
     if spec.number {
         controls.extend([
-            (DOWN as u16, 0x80, WS_TABSTOP.0, 195, 10, 25, 16, "−"),
-            (UP as u16, 0x80, WS_TABSTOP.0, 225, 10, 25, 16, "+"),
+            (DOWN as u16, 0x80, btn, 202, 35, 24, 16, "−"),
+            (UP as u16, 0x80, btn, 230, 35, 24, 16, "+"),
         ]);
     }
+    data.extend([controls.len() as u16, 0, 0, 270, fy + 28, 0, 0]);
+    string(&mut data, &spec.title);
+    data.push(9);
+    string(&mut data, "Microsoft YaHei UI");
     for (id, class, style, x, y, width, height, text) in controls {
         if data.len() % 2 != 0 {
             data.push(0);
@@ -262,7 +310,6 @@ mod tests {
             result: None,
         };
         unsafe {
-            // The template lacks WS_VISIBLE; verify only owned hidden dialogs, without opening user modal UI.
             let hwnd = CreateDialogIndirectParamW(
                 None,
                 template.as_ptr().cast(),
@@ -272,6 +319,7 @@ mod tests {
             )
             .unwrap();
             assert!(!IsWindowVisible(hwnd).as_bool());
+            crate::desktop::modal_bitmap_fixture::print(hwnd, "parameter-input");
             let slider = GetDlgItem(Some(hwnd), super::super::parameter_slider::ID).unwrap();
             SendMessageW(
                 slider,

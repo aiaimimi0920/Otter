@@ -31,6 +31,7 @@ pub struct Watcher {
     mouse: Option<HHOOK>,
     foreground: HWINEVENTHOOK,
     minimize: HWINEVENTHOOK,
+    hide: HWINEVENTHOOK,
     event: OwnedHandle,
     _thread: PhantomData<Rc<()>>,
 }
@@ -48,6 +49,7 @@ impl Watcher {
             mouse: None,
             foreground: HWINEVENTHOOK::default(),
             minimize: HWINEVENTHOOK::default(),
+            hide: HWINEVENTHOOK::default(),
             event: unsafe { OwnedHandle::from_raw_handle(raw.0) },
             _thread: PhantomData,
         };
@@ -92,6 +94,18 @@ impl Watcher {
             if owner.minimize.is_invalid() {
                 return Err(Error::from_win32());
             }
+            owner.hide = SetWinEventHook(
+                EVENT_OBJECT_HIDE,
+                EVENT_OBJECT_HIDE,
+                None,
+                Some(hide_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            if owner.hide.is_invalid() {
+                return Err(Error::from_win32());
+            }
         }
         Ok(owner)
     }
@@ -128,6 +142,9 @@ impl Drop for Watcher {
             }
             if !self.minimize.is_invalid() {
                 let _ = UnhookWinEvent(self.minimize);
+            }
+            if !self.hide.is_invalid() {
+                let _ = UnhookWinEvent(self.hide);
             }
         }
     }
@@ -197,6 +214,19 @@ unsafe extern "system" fn window_event(
     _: u32,
 ) {
     wake();
+}
+unsafe extern "system" fn hide_event(
+    _: HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if object == OBJID_WINDOW.0 && child == 0 {
+        wake();
+    }
 }
 
 #[cfg(test)]

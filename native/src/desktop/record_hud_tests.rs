@@ -119,9 +119,11 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
         }),
         flags: Default::default(),
         fps: Cell::new(30),
+        last_status: Cell::new(None),
         closing: Cell::new(false),
         job: Default::default(),
         output: Default::default(),
+        ui: Default::default(),
     };
     unsafe {
         let h = CreateDialogIndirectParamW(
@@ -255,9 +257,11 @@ fn direct_mp4_stays_disabled_for_undersized_region_and_toggle_updates_status() {
             launch: Box::new(|_, _, _| Err(io::Error::other("unused"))),
             flags: Default::default(),
             fps: Cell::new(30),
+            last_status: Cell::new(None),
             closing: Cell::new(false),
             job: Default::default(),
             output: Default::default(),
+            ui: Default::default(),
         };
         let h = CreateDialogIndirectParamW(
             None,
@@ -281,6 +285,18 @@ fn direct_mp4_stays_disabled_for_undersized_region_and_toggle_updates_status() {
             let n = GetDlgItemTextW(h, 10, &mut buf);
             String::from_utf16(&buf[..n as usize]).unwrap()
         };
+        assert_eq!(read_status(), status_text(0, 30, 0, "record-status"));
+        // A sentinel on this owned control detects even an identical WM_SETTEXT write.
+        SetDlgItemTextW(h, 10, w!("sentinel")).unwrap();
+        hud.flags.elapsed.store(999, Ordering::Release);
+        status(h, &hud).unwrap();
+        assert_eq!(read_status(), "sentinel");
+        hud.flags.elapsed.store(1000, Ordering::Release);
+        hud.flags.staged.store(1025, Ordering::Relaxed);
+        status(h, &hud).unwrap();
+        assert_eq!(read_status(), status_text(1, 30, 2, "record-status"));
+        hud.flags.elapsed.store(0, Ordering::Release);
+        hud.flags.staged.store(0, Ordering::Relaxed);
         press(11);
         assert_eq!(
             hud.flags.direct_mp4.load(Ordering::Acquire),
@@ -304,4 +320,65 @@ fn direct_mp4_stays_disabled_for_undersized_region_and_toggle_updates_status() {
     };
     check(rect(-300, -200, -268, -168), false);
     check(rect(-300, -200, -250, -140), true);
+}
+
+#[test]
+fn fullscreen_region_places_protected_hud_without_no_space_error_and_switches_segments() {
+    let full = rect(0, 0, 1920, 1080);
+    let hud = Hud {
+        hint: Default::default(),
+        window: None,
+        rect: full,
+        work: full,
+        launch: Box::new(|_, _, _| Err(io::Error::other("unused"))),
+        flags: Default::default(),
+        fps: Cell::new(30),
+        last_status: Cell::new(None),
+        closing: Cell::new(false),
+        job: Default::default(),
+        output: Default::default(),
+        ui: Default::default(),
+    };
+    unsafe {
+        let h = CreateDialogIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&hud as *const _ as isize),
+        )
+        .unwrap();
+        let _window = crate::desktop::Window(h);
+        assert!(
+            hud.output.borrow().is_none(),
+            "fullscreen region must not fail with record-no-space"
+        );
+        let press = |id| {
+            SendMessageW(
+                h,
+                WM_COMMAND,
+                Some(WPARAM(id as usize)),
+                Some(LPARAM(GetDlgItem(Some(h), id).unwrap().0 as isize)),
+            )
+        };
+        press(layout::ID_FPS_15);
+        assert_eq!(hud.fps.get(), 15);
+        press(layout::ID_MODE_DIRECT);
+        assert_eq!(hud.fps.get(), 60);
+        assert!(hud.flags.direct_mp4.load(Ordering::Acquire));
+        press(layout::ID_MODE_TRIM);
+        assert!(!hud.flags.direct_mp4.load(Ordering::Acquire));
+
+        use otter_runtime::record_session::audio::Source;
+        press(layout::ID_AUDIO_SYS);
+        assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Loopback);
+        press(layout::ID_AUDIO_SYS);
+        assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Silent);
+
+        assert!(!hud.ui.countdown_enabled.get());
+        press(layout::ID_DELAY_3S);
+        assert!(hud.ui.countdown_enabled.get());
+        press(layout::ID_DELAY_3S);
+        assert!(!hud.ui.countdown_enabled.get());
+    }
 }

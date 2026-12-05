@@ -62,6 +62,11 @@ fn empty_catalog_click_is_safe_and_loaded_names_are_painted() {
             command: 20,
         }];
         menu.update(&rows, true, true, false);
+        crate::desktop::modal_bitmap_fixture::print_with_surface(
+            menu.hwnd(),
+            "pin-targets",
+            neuro_mini_ui::Palette::default().surface,
+        );
         let (_, loaded) = painted_control(list);
         let start = 28 * GetDpiForWindow(list).max(96) as usize / 96;
         assert!(

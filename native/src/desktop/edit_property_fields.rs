@@ -5,17 +5,24 @@ use crate::{
     stroke_style::{Color, StrokeStyle},
 };
 use neuro_mini_ui::{PropertyField as Field, PropertyKind as Kind};
-pub(super) struct View {
+pub(in crate::desktop) struct View {
     pub tool: Tool,
     pub selected: Option<usize>,
     pub style: StrokeStyle,
 }
-pub(super) fn view(c: &Canvas) -> Option<View> {
+pub(in crate::desktop) fn view(c: &Canvas) -> Option<View> {
     if c.crop_mode || c.minified.is_some() {
         return None;
     }
     let selected = if c.tool == Tool::Select {
         Some(c.selected_index()?)
+    } else if c.tool == Tool::Text {
+        c.inline_text_hidden.filter(|&i| {
+            c.editor
+                .elements()
+                .get(i)
+                .is_some_and(|s| s.tool == Tool::Text)
+        })
     } else if c.tool == Tool::Magnifier {
         c.selected_index().filter(|&i| {
             c.editor
@@ -58,11 +65,14 @@ pub(super) fn view(c: &Canvas) -> Option<View> {
 mod controls;
 #[cfg(test)]
 pub(super) use controls::shape_button_icon;
-pub(super) use controls::shape_icon;
+pub(in crate::desktop) use controls::shape_icon;
 use controls::{action, color, field, number, shape_dropdown};
 pub(super) fn fields(c: &Canvas) -> Vec<Field> {
+    fields_for(c, HWND::default())
+}
+pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
     if c.ruler.enabled {
-        return rulers::fields(c);
+        return rulers::fields_for(c, panel);
     }
     let Some(v) = view(c) else { return Vec::new() };
     let style = v.style;
@@ -289,6 +299,17 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
                 style.paint_alpha().stroke(),
                 tool == Tool::Serial,
             ));
+            let is_callout = tool == Tool::Text
+                && text.map_or(profiles.callout, |t| {
+                    t.callout().is_some() || t.leader_color().is_some()
+                });
+            if is_callout {
+                let (lc, la) = text.and_then(|t| t.leader_color()).unwrap_or((
+                    profiles.callout_style.leader_color,
+                    profiles.callout_style.leader_alpha,
+                ));
+                f.push(color(LEADER_COLOR, "edit-leader-color", Some(lc), la, true));
+            }
             let size = if tool == Tool::Serial {
                 v.selected
                     .map(|i| {
@@ -316,39 +337,24 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
             ));
             f.push(action(FONT, "edit-font", font, false));
             if tool == Tool::Serial && v.selected.is_none() {
-                f.push(action(
-                    REVIEW_MARK,
-                    "edit-review-mark",
-                    profiles.review_mark.map_or("1", |m| m.glyph()),
-                    profiles.review_mark.is_some(),
+                f.push(badge::field(
+                    profiles.review_mark,
+                    badge::is_expanded(panel),
                 ));
             }
             if tool == Tool::Text {
-                let b = match text {
-                    Some(t) => t.geometry(),
-                    None => profiles.text_box,
-                };
-                f.push(action(TEXT_BOX, "edit-text-wrap", "", b.is_some()));
-                if v.selected.is_none() {
-                    f.push(action(CALLOUT, "edit-text-callout", "", profiles.callout));
-                    if profiles.callout {
-                        f.push(action(
-                            CURVE,
-                            if profiles.curved_callout {
-                                "edit-callout-curve"
-                            } else {
-                                "edit-callout-straight"
-                            },
-                            "",
-                            profiles.curved_callout,
-                        ));
-                    }
+                if is_callout && v.selected.is_none() {
+                    f.push(action(
+                        CALLOUT_CURVE,
+                        "edit-callout-curve-toggle",
+                        "",
+                        profiles.curved_callout,
+                    ));
                 }
-                if let Some(b) = b {
-                    f.push(number(BOX_WIDTH, "edit-box-width", b.width(), 8, 16384));
-                    f.push(number(BOX_PAD, "edit-box-padding", b.padding(), 0, 256));
-                    f.push(number(RADIUS, "edit-radius", style.corner_radius(), 0, 999));
-                }
+                let align_h = text.map_or(profiles.text_align_h, |t| t.align_h());
+                let align_v = text.map_or(profiles.text_align_v, |t| t.align_v());
+                f.push(align::field_h(align_h, panel));
+                f.push(align::field_v(align_v, panel));
             }
             f
         }
@@ -369,11 +375,7 @@ pub(super) fn fields(c: &Canvas) -> Vec<Field> {
             } else {
                 number(CELL, "edit-mosaic-cell", style.mosaic_cell(), 2, 64)
             };
-            let mut fields = vec![shape, brush, parameter];
-            if tool == Tool::Mosaic {
-                fields.push(action(SOLID_MASK, "edit-solid-mask", "", solid.is_some()));
-            }
-            fields
+            vec![shape, brush, parameter]
         }
         Tool::Eraser => vec![
             number(WIDTH, "edit-eraser-size", style.width(), 4, 96),

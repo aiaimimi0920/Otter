@@ -5,7 +5,7 @@
   "sourceTree": "e11235e2b9a7341c2d536f1f04dbeda9560b782b",
   "checkerSha256": "307b390ad64ccf6a1e7afef65ab2a4f8e4b8ff1053a2b2475f213045fafe68ea",
   "lexerSha256": "10559db76afa5e1e218c20c2b1cec56f943b70b8b0a7f383efea0ba629ffbbbc",
-  "policySha256": "45ad5ad2abffc04d2bd6f05a2f168dfd78187f3aa676c0cf8d44c7d9f01552d6",
+  "policySha256": "9886a7298ece79ce65dce9bf4334bf4ec0a32eda3dc289e989102f361a66f18c",
   "files": [
     {
       "path": "__tests__/integration/api.browser.test.ts",

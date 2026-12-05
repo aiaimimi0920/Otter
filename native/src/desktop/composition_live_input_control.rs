@@ -171,4 +171,10 @@ impl LiveWindow {
             .as_ref()
             .map(|owner| owner.identity())
     }
+    pub(in crate::desktop) fn defer_input_resume_if_desired(&self) {
+        let mut input = self.state.input.borrow_mut();
+        if input.allowed && input.desired && !input.remote && !input.failed {
+            input.request = Some(true);
+        }
+    }
 }

@@ -147,7 +147,7 @@ pub(super) unsafe fn begin_with_viewport(
         let canvas = source.zoom_snapshot(frame.as_ref())?.ok_or_else(|| {
             windows::core::Error::new(E_FAIL, "Zoom preview requires a complete document")
         })?;
-        (canvas, Stamp::capture(&source, frame.as_ref()))
+        (canvas, Stamp::presentation(&source, frame.as_ref()))
     };
     let preview = Rc::new(Preview {
         window: window::Window::new(hwnd, state)?,
@@ -318,7 +318,7 @@ pub(super) unsafe fn refresh_snapshot(hwnd: HWND, state: &State, rect: PinRect) 
         let canvas = source.zoom_snapshot(frame.as_ref())?.ok_or_else(|| {
             windows::core::Error::new(E_FAIL, "Stationary pin requires a complete document")
         })?;
-        (canvas, Stamp::capture(&source, frame.as_ref()))
+        (canvas, Stamp::presentation(&source, frame.as_ref()))
     };
     let old = preview.canvas.replace(Some(canvas));
     if let Err(error) = preview.present(hwnd, state, rect) {

@@ -148,6 +148,11 @@ impl Panel {
                 None,
                 None,
             )?;
+            let mut aff = 0;
+            if GetWindowDisplayAffinity(owner, &mut aff).is_ok() && aff == WDA_EXCLUDEFROMCAPTURE.0
+            {
+                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
             if !SetWindowSubclass(
                 hwnd,
                 Some(input::procedure),

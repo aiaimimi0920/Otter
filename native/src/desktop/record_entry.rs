@@ -31,6 +31,7 @@ mod hud;
 #[path = "record_preview.rs"]
 mod preview;
 pub(super) const COMMAND: usize = 0x230b;
+const HUD_REFRESH_MS: u32 = 100;
 #[derive(Default)]
 struct Controls {
     direct_mp4: AtomicBool,
@@ -144,7 +145,7 @@ unsafe fn run(owner: HWND) -> Result<()> {
         ..Default::default()
     };
     GetMonitorInfoW(monitor, &mut info).ok()?;
-    let Some(movie) = hud::show(owner, rect, info.rcWork, window)? else {
+    let Some((movie, recorded_rect)) = hud::show(owner, rect, info.rcWork, window)? else {
         return Ok(());
     };
     if !IsWindow(Some(owner)).as_bool() {
@@ -153,17 +154,18 @@ unsafe fn run(owner: HWND) -> Result<()> {
     let (movie, choice) = if movie.direct_mp4() {
         (movie, codec::Choice::full(codec::Format::Mp4))
     } else {
-        let Some((movie, preview)) = super::capture::stage_worker(owner, move |stop| {
-            preview::prepare(movie, stop).map_err(|e| e.to_string())
-        })
-        .map_err(fail)?
+        let Some((movie, preview)) =
+            super::capture::stage_video_near(owner, Some(recorded_rect), move |stop| {
+                preview::prepare(movie, stop).map_err(|e| e.to_string())
+            })
+            .map_err(fail)?
         else {
             return Ok(());
         };
         if !IsWindow(Some(owner)).as_bool() {
             return Ok(());
         }
-        let Some(choice) = export_dialog::choose(owner, preview)? else {
+        let Some(choice) = export_dialog::choose(owner, preview, Some(recorded_rect))? else {
             return Ok(());
         };
         (movie, choice)
@@ -174,7 +176,7 @@ unsafe fn run(owner: HWND) -> Result<()> {
         return Ok(());
     };
     let dirs = crate::install_file_leases::directories(&path, |_, _| Ok(())).map_err(fail)?;
-    let out = super::capture::stage_worker(owner, move |cancel| {
+    let out = super::capture::stage_video_near(owner, Some(recorded_rect), move |cancel| {
         super::export_image_autosave::archive_file::Staged::prepare_recording(
             dirs.last().expect("leased directory"),
             movie,

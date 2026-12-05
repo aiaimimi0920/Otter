@@ -17,6 +17,8 @@ use windows::{
 mod connections;
 #[path = "pin_settings_fields.rs"]
 mod fields;
+#[path = "pin_settings_opacity_lock.rs"]
+mod opacity_lock;
 #[path = "pin_settings_position.rs"]
 mod position;
 pub(in crate::desktop) use connections::connection_popup_idle;
@@ -35,6 +37,7 @@ pub(super) const FLIP_Y: u16 = 105;
 pub(super) const FIT: u16 = 106;
 pub(super) const BORDER: u16 = 107;
 pub(super) const RADIUS: u16 = 108;
+pub(super) const OPACITY_LOCK: u16 = 109;
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -138,6 +141,10 @@ pub(super) unsafe fn refresh(state: &State) {
     let Some(owner) = neuro_mini_ui::owner(state.tool_panel.get()) else {
         return;
     };
+    if super::pin_window::animation::wheel_spinning(state) {
+        position::follow(owner, state);
+        return;
+    }
     connections::poll_targets(owner, state);
     if let Err(e) = refresh_at(owner, state) {
         eprintln!("native-pin-settings-refresh: {e}");
@@ -293,8 +300,9 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
     if !current() || panel.window() != Some(root) {
         return Ok(());
     }
-    position::place(owner, &panel)?;
+    position::place(owner, state, &panel)?;
     if current() && panel.window() == Some(root) {
+        opacity_lock::sync(root, owner, state.opacity_floor_locked.get(), enabled);
         panel.show(true);
     }
     Ok(())
@@ -310,6 +318,20 @@ pub(in crate::desktop) unsafe fn execute_with(
     id: u16,
     copy: impl FnOnce(HWND, &State, u16) -> Result<()>,
 ) -> Result<()> {
+    if id == OPACITY_LOCK {
+        if ready(state)
+            && state.lifetime.owns(owner)
+            && IsWindowVisible(state.tool_panel.get()).as_bool()
+        {
+            state
+                .opacity_floor_locked
+                .set(!state.opacity_floor_locked.get());
+            state.ruler_update_requested.set(true);
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            super::tool_panel::refresh(owner);
+        }
+        return Ok(());
+    }
     let panel = state.pin_settings.borrow().panel.clone();
     let Some(edit) = panel.and_then(|p| p.take_edit(id)) else {
         return Ok(());

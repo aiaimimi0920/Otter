@@ -64,6 +64,27 @@ fn empty_host_stays_hidden_after_mouse_or_keyboard_tray_activation() {
         let state = State::new(None, false).unwrap();
         let owner = window();
         start_with(&state, || install_with(&state.tray.installed, |_| true)).unwrap();
+        let menu_items = || {
+            let (menu, _) = build_menu(&state).unwrap();
+            crate::native_menu::snapshot(menu.0).unwrap()
+        };
+        let initial_items = menu_items();
+        // Even an empty host with no registered shortcut can restore every pass-through pin.
+        for (event, global, count) in [(NIN_SELECT, false, 1), (NIN_KEYSELECT, true, 0)] {
+            state.click.signals.enabled.set(global);
+            state.click.signals.count.set(count);
+            dispatch(
+                owner.0,
+                &state,
+                CALLBACK,
+                WPARAM(0),
+                LPARAM(((ID << 16) | event) as isize),
+            );
+            assert!(state.click.signals.all.replace(false));
+            assert!(!IsWindowVisible(owner.0).as_bool());
+        }
+        state.click.signals.enabled.set(false);
+        state.click.signals.count.set(0);
         for hidden in [false, true] {
             state.tray.hidden.set(hidden);
             for event in [NIN_SELECT, NIN_KEYSELECT] {
@@ -81,9 +102,18 @@ fn empty_host_stays_hidden_after_mouse_or_keyboard_tray_activation() {
                 assert!(!canvas.pinned && canvas.image.is_none());
             }
         }
-        let (menu, _) = build_menu(&state).unwrap();
-        assert_eq!(GetMenuItemCount(Some(menu.0)), 12);
-        let items = crate::native_menu::snapshot(menu.0).unwrap();
+        let items = menu_items();
+        // Activation must preserve the baseline tested by the tray builder, including order.
+        assert_eq!(items.len(), initial_items.len());
+        for (before, after) in initial_items.iter().zip(&items) {
+            assert_eq!(after.separator, before.separator);
+            assert_eq!(after.children.is_some(), before.children.is_some());
+            if before.children.is_some() {
+                assert_eq!(after.label, before.label);
+            } else if !before.separator {
+                assert_eq!(after.command, before.command);
+            }
+        }
         let language = items
             .iter()
             .find(|item| item.label == crate::ui_text::text("tray-language"))

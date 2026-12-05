@@ -72,6 +72,15 @@ pub enum Frame {
     },
 }
 impl Frame {
+    /// Direct delivery has no document or cache. Bind the converted pair to the
+    /// selected physical rectangle before letting its existing preview escape.
+    pub(crate) fn into_checked_preview(self, screen: RECT) -> Result<SdrFrame, Error> {
+        validate_output(
+            &self,
+            capture_target::dimensions(screen).map_err(|_| Error::Dimensions)?,
+        )?;
+        Ok(self.into_parts().0)
+    }
     /// Transfer, do not copy; callers must preserve the HDR original and never publish the SDR preview as the original.
     pub fn into_parts(self) -> (SdrFrame, Option<HdrFrame>) {
         match self {

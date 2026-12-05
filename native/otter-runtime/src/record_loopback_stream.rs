@@ -114,7 +114,7 @@ impl Loopback {
         cancel: &AtomicBool,
         sink: impl FnMut(&[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        if cancel.load(Ordering::Acquire) || elapsed > 600_000 {
+        if cancel.load(Ordering::Acquire) || elapsed > MAX_DURATION_MS {
             return Err(io::Error::other("invalid loopback session"));
         }
         if !active && self.segment.is_none() && self.base == elapsed {

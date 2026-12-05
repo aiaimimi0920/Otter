@@ -46,27 +46,81 @@ pub(super) unsafe fn choose_color(hwnd: HWND, state: &State, fill: bool) {
         let _ = ReleaseCapture();
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
-    let initial = if fill {
+    let initial_rgb = if fill {
         style.fill().unwrap_or(style.color())
     } else {
         style.color()
     };
-    let Some(color) = super::color_dialog::choose(hwnd, initial) else {
+    let initial_alpha = if fill {
+        if style.fill().is_some() {
+            style.paint_alpha().fill()
+        } else {
+            0.0
+        }
+    } else {
+        style.paint_alpha().stroke()
+    };
+    let anchor = super::color_dialog::cursor_anchor(hwnd);
+    let palette = state.edit_palette.borrow().colors.clone();
+    let Ok(result) = super::color_dialog::track(
+        hwnd,
+        anchor,
+        super::color_dialog::Options {
+            initial: neuro_mini_ui::Rgba {
+                r: initial_rgb.0,
+                g: initial_rgb.1,
+                b: initial_rgb.2,
+                a: (initial_alpha * 255.0).round() as u8,
+            },
+            palette,
+            allow_alpha: true,
+            screen_pick: true,
+        },
+    ) else {
         return;
     };
     if !IsWindow(Some(hwnd)).as_bool() {
         return;
     }
-    let mut canvas = state.canvas.borrow_mut();
-    if !stamp.matches(&canvas.editor) || canvas.tool != tool || canvas.editor.style() != style {
-        return;
+    state
+        .edit_palette
+        .borrow_mut()
+        .record(state, result.palette, result.removed);
+    match result.action {
+        neuro_mini_ui::ColorAction::Apply(rgba) => {
+            let mut canvas = state.canvas.borrow_mut();
+            if !stamp.matches(&canvas.editor) || canvas.tool != tool {
+                return;
+            }
+            let cur = canvas.editor.style();
+            let old_alpha = cur.paint_alpha();
+            let a = rgba.a as f32 / 255.0;
+            let next = if fill {
+                cur.with_fill(
+                    (rgba.a != 0).then_some(crate::stroke_style::Color(rgba.r, rgba.g, rgba.b)),
+                )
+                .with_paint_alpha(
+                    crate::stroke_style::PaintAlpha::new(old_alpha.stroke(), a).unwrap(),
+                )
+            } else {
+                cur.with_color(if rgba.a == 0 {
+                    cur.color()
+                } else {
+                    crate::stroke_style::Color(rgba.r, rgba.g, rgba.b)
+                })
+                .with_paint_alpha(
+                    crate::stroke_style::PaintAlpha::new(a, old_alpha.fill()).unwrap(),
+                )
+            };
+            canvas.editor.set_style(next);
+            state.edit_palette.borrow_mut().active = rgba;
+        }
+        neuro_mini_ui::ColorAction::ScreenPick => {
+            drop(_dialog);
+            let _ = super::screen_color::start(hwnd, state, fill);
+        }
+        neuro_mini_ui::ColorAction::Cancel => {}
     }
-    let style = canvas.editor.style();
-    canvas.editor.set_style(if fill {
-        style.with_fill(Some(color))
-    } else {
-        style.with_color(color)
-    });
 }
 
 pub(super) fn adjust_width(state: &State, increment: f32) {

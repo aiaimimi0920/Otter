@@ -2,6 +2,49 @@
 use super::*;
 
 impl Cascade {
+    pub(super) fn page_size(
+        &self,
+        path: &[usize],
+        work: RECT,
+    ) -> Result<(super::super::layout::Layout, usize, SIZE)> {
+        let gallery = path.len() == 1 && self.galleries.contains_key(&path[0]);
+        let height = (work.bottom - work.top).max(1);
+        let layout = super::super::layout::Layout {
+            columns: if gallery { 3 } else { 1 },
+            row: (if gallery {
+                self.row * 80 / 28
+            } else {
+                self.row
+            })
+            .clamp(1, height),
+        };
+        let available = (height / layout.row) as usize;
+        let limit = if gallery {
+            5
+        } else if self.tray_mode {
+            available
+        } else {
+            12
+        };
+        let count = self.items(path).len();
+        let rows = count
+            .div_ceil(layout.columns)
+            .clamp(1, limit.min(available));
+        let desired = if gallery {
+            self.width * 248 / 320
+        } else {
+            Panel::preferred_width(self.owner, &self.rows(path, 0, count, None))?.max(self.width)
+        };
+        Ok((
+            layout,
+            rows * layout.columns,
+            SIZE {
+                cx: desired.min(work.right - work.left),
+                cy: rows as i32 * layout.row,
+            },
+        ))
+    }
+
     pub(super) fn sync_geometry(&mut self) -> Result<()> {
         let mut moved = false;
         let mut preview_anchor_moved = false;

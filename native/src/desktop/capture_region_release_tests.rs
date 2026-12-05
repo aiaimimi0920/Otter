@@ -194,6 +194,55 @@ fn default_release_commits_plain_and_modifier_shortcuts_without_confirmation() {
 }
 
 #[test]
+fn delayed_selector_draws_no_ordinary_shortcut_hint_and_returns_only_the_region() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let area = RECT {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 320,
+        };
+        let render = |purpose| {
+            let mut painted = 0;
+            let result = select_with_targets(area, vec![], vec![], None, false, purpose, |hwnd| {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(60, 110));
+                SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), at(140, 190));
+                let state = state(hwnd);
+                let bitmap = crate::software_dib::Bitmap::new(
+                    windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+                        width: 960,
+                        height: 320,
+                    },
+                )
+                .unwrap();
+                paint::render(state.outline.get(), state, bitmap.dc(), &area).unwrap();
+                GdiFlush().ok().unwrap();
+                painted = bitmap
+                    .pixels()
+                    .iter()
+                    .filter(|pixel| pixel[..3] != [255, 0, 255])
+                    .count();
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(12)), at(140, 190));
+                if !state.done.get() {
+                    cancel(hwnd);
+                }
+            })
+            .unwrap()
+            .unwrap();
+            (result, painted)
+        };
+        let (ordinary, hint_pixels) = render(Purpose::Ordinary);
+        let (delayed, delay_pixels) = render(Purpose::Delayed);
+        let (recording, plain_pixels) = render(Purpose::Recording);
+        assert_eq!(ordinary.1, Intent::ExportDialog);
+        assert_eq!(delayed, (ordinary.0, Intent::Pin, false));
+        assert_eq!(delayed, recording);
+        assert!(plain_pixels > 0 && hint_pixels > plain_pixels);
+        assert_eq!(delay_pixels, plain_pixels);
+    });
+}
+
+#[test]
 fn shift_drag_on_release_selector_previews_without_committing() {
     let rect = select_with(screen(), vec![], false, |hwnd| unsafe {
         SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(70, 80));

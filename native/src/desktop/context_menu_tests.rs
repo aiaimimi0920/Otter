@@ -93,16 +93,32 @@ fn native_menu_owns_items_and_releases_handle() {
 }
 #[test]
 fn actual_pin_builder_excludes_migration_and_editing_commands() {
+    use crate::desktop::{group_lock, reference_ui as reference};
+
     unsafe {
         let state = State::new(None, true).unwrap();
         let menu = pin::build(&state).unwrap();
         let tree = crate::native_menu::snapshot(menu.0).unwrap();
-        assert_eq!(tree.len(), 8);
+        assert_eq!(
+            tree.iter()
+                .map(|row| (!row.separator).then_some(row.command))
+                .collect::<Vec<_>>(),
+            [
+                Some(EXPORT),
+                Some(reference::RECYCLE),
+                Some(reference::RECYCLE_ROOT),
+                Some(reference::CLEAR_RECYCLE),
+                None,
+                Some(reference::SET),
+                Some(reference::REFERENCE_ROOT),
+                Some(reference::CLEAR_REFERENCE),
+                Some(group_lock::pin::COMMAND),
+            ]
+        );
         assert_eq!(tree[0].label, crate::ui_text::text("common-save"));
-        assert_eq!(tree[0].command, EXPORT);
         assert!(!tree[0].enabled);
-        assert!(tree
-            .iter()
-            .all(|row| !matches!(row.command, OPEN | COLOR | UNDO | REDO | APPLY_STYLE)));
+        let lock = tree.last().unwrap();
+        assert_eq!(lock.label, crate::ui_text::text("pin-lock-position"));
+        assert!(lock.enabled && !lock.checked);
     }
 }

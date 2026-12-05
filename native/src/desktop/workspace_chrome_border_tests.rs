@@ -3,7 +3,8 @@ use super::*;
 
 #[test]
 fn pure_z_order_changes_keep_each_border_immediately_above_its_host() {
-    desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = desktop::Apartment::new().unwrap();
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let mut observed = Vec::new();
@@ -46,6 +47,57 @@ fn pure_z_order_changes_keep_each_border_immediately_above_its_host() {
             observed.contains(&true) && observed.contains(&false),
             "{observed:?}"
         );
+        {
+            let doc = &app.documents[0];
+            let host = doc.window.0;
+            let frame = border_handle(&ui, 0);
+            {
+                let mut canvas = doc.state.canvas.borrow_mut();
+                canvas.pinned = true;
+                canvas
+                    .replace_image(desktop::image::Image {
+                        width: 8,
+                        height: 8,
+                        pixels: [20, 80, 160, 255].repeat(64).into(),
+                    })
+                    .unwrap();
+            }
+            desktop::pin_window::fit(host, &doc.state);
+            let strip = desktop::tool_panel::create(host, &doc.state, true).unwrap();
+            assert!(neuro_mini_ui::is_toolbar(strip.0) && IsWindowVisible(strip.0).as_bool());
+            for leased in [false, true] {
+                if leased {
+                    SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+                    assert_eq!(
+                        desktop::pin_window::preview::handle(&doc.state),
+                        Some(frame)
+                    );
+                }
+                // A click can raise the frame itself (the parked pin's input HWND)
+                // without a WM_WINDOWPOSCHANGED on the obscured document.
+                SetWindowPos(
+                    frame,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                )
+                .unwrap();
+                assert_eq!(GetWindow(frame, GW_HWNDNEXT).unwrap(), host);
+                let mut above = GetWindow(frame, GW_HWNDPREV).ok();
+                while let Some(h) = above {
+                    if h == strip.0 {
+                        break;
+                    }
+                    above = GetWindow(h, GW_HWNDPREV).ok();
+                }
+                assert_eq!(above, Some(strip.0), "strip below frame, leased={leased}");
+            }
+            SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+            SendMessageW(host, WM_CANCELMODE, None, None);
+        }
         app.shutdown();
     });
 }

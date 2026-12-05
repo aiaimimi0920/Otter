@@ -1,5 +1,7 @@
 //! Tools own their numeric properties; color/fill are remembered by baseline tool families without leaking into other creation tools.
 use crate::{editor::Tool, stroke_style::StrokeStyle};
+#[path = "callout_profile.rs"]
+pub mod callout_profile;
 #[path = "tool_paint_profiles.rs"]
 pub mod paint;
 #[path = "tool_paint_reset.rs"]
@@ -9,6 +11,8 @@ pub struct ToolProfiles {
     paint: paint::Profiles,
     serial_style: StrokeStyle,
     before_serial: Option<StrokeStyle>,
+    before_callout: Option<StrokeStyle>,
+    pub callout_style: callout_profile::CalloutProfile,
     serial_radius: u16,
     pub review_mark: Option<crate::editor::stamp::Mark>,
     blur_strength: f32,
@@ -20,9 +24,14 @@ pub struct ToolProfiles {
     brush_smoothing: u8,
     brush_highlighter: bool,
     pub effect_rect: bool,
+    pub solid_redact: bool,
+    solid_redact_width: f32,
+    solid_redact_color: crate::stroke_style::Color,
     pub text_box: Option<crate::text_annotation::TextBox>,
     pub callout: bool,
     pub curved_callout: bool,
+    pub text_align_h: crate::text_annotation::TextAlignH,
+    pub text_align_v: crate::text_annotation::TextAlignV,
     paintbrush_smoothing: u8,
     pub spotlight_shape: Tool,
     pub lens: crate::editor::Lens,
@@ -40,6 +49,8 @@ impl Default for ToolProfiles {
             serial_style: StrokeStyle::default()
                 .with_fill(Some(crate::stroke_style::Color(0, 0, 0))),
             before_serial: None,
+            before_callout: None,
+            callout_style: Default::default(),
             serial_radius: 14,
             review_mark: None,
             blur_strength: 8.0,
@@ -51,9 +62,14 @@ impl Default for ToolProfiles {
             brush_smoothing: 0,
             brush_highlighter: false,
             effect_rect: false,
+            solid_redact: false,
+            solid_redact_width: 28.0,
+            solid_redact_color: crate::stroke_style::Color(0, 0, 0),
             text_box: None,
             callout: false,
             curved_callout: false,
+            text_align_h: Default::default(),
+            text_align_v: Default::default(),
             paintbrush_smoothing: 50,
             spotlight_shape: Tool::SpotRect,
             lens: crate::editor::Lens::default(),
@@ -193,9 +209,62 @@ impl ToolProfiles {
     }
 
     pub fn switch(&mut self, previous: Tool, next: Tool, current: StrokeStyle) -> StrokeStyle {
+        let current = self.leave_peer_submode(previous, current);
         let properties = self.switch_properties(previous, next, current);
         self.paint.switch(previous, next, current, properties)
     }
+
+    pub fn switch_solid_redact(&mut self, previous: Tool, current: StrokeStyle) -> StrokeStyle {
+        if previous == Tool::Mosaic && self.solid_redact {
+            return current;
+        }
+        let base = if previous == Tool::Mosaic {
+            self.styles[12] = current.with_solid_mask(None);
+            current
+        } else {
+            self.switch(previous, Tool::Mosaic, current)
+        };
+        self.solid_redact = true;
+        base.with_width_value(self.solid_redact_width)
+            .unwrap_or(base)
+            .with_solid_mask(Some(self.solid_redact_color))
+    }
+
+    pub fn switch_callout(&mut self, previous: Tool, current: StrokeStyle) -> StrokeStyle {
+        if previous == Tool::Text && self.callout {
+            return current;
+        }
+        let base = if previous == Tool::Text {
+            current
+        } else {
+            self.switch(previous, Tool::Text, current)
+        };
+        self.before_callout = Some(base);
+        self.callout = true;
+        if self.text_box.is_none() {
+            self.text_box = crate::text_annotation::TextBox::new(180.0, 8.0);
+        }
+        self.callout_style.to_style(base)
+    }
+
+    fn leave_peer_submode(&mut self, previous: Tool, current: StrokeStyle) -> StrokeStyle {
+        if previous == Tool::Mosaic && self.solid_redact {
+            self.solid_redact_width = current.width();
+            if let Some(rgb) = current.solid_mask() {
+                self.solid_redact_color = rgb;
+            }
+            self.solid_redact = false;
+            return self.styles[12];
+        }
+        if previous == Tool::Text && self.callout {
+            self.callout_style.record_from_style(current);
+            self.callout = false;
+            self.text_box = None;
+            return self.before_callout.take().unwrap_or(current);
+        }
+        current
+    }
+
     fn switch_properties(
         &mut self,
         previous: Tool,
@@ -203,6 +272,9 @@ impl ToolProfiles {
         current: StrokeStyle,
     ) -> StrokeStyle {
         if previous == next {
+            if next == Tool::Mosaic {
+                return self.styles[12].with_solid_mask(None);
+            }
             return current;
         }
         let current = if previous == Tool::Serial {
@@ -249,7 +321,7 @@ impl ToolProfiles {
         result = result.with_dash(stored.dash());
         if next == Tool::Mosaic {
             result = result.with_mosaic_cell_value(stored.mosaic_cell()).unwrap();
-            result = result.with_solid_mask(stored.solid_mask());
+            result = result.with_solid_mask(None);
         }
         if next == Tool::Polygon {
             result = result.with_sides(stored.sides());

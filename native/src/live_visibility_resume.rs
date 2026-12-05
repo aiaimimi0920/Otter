@@ -1,13 +1,23 @@
 //! User restores recalled/minimized A from B: fresh snapshot/restoration ACK precede transparent background rendering again.
 use super::*;
-use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 impl Protection {
     pub fn recalled(&self) -> bool {
         self.source.recalled.get()
     }
+    pub fn needs_background_resume(&self) -> bool {
+        if !self.source.recalled.get() {
+            return false;
+        }
+        let hwnd = self.source.target.hwnd();
+        unsafe {
+            IsIconic(hwnd).as_bool()
+                || (self.source.was_visible && !IsWindowVisible(hwnd).as_bool())
+        }
+    }
 }
 impl Owner {
-    /// Call only for actual input intent on local B. false means old-record retirement/helper exit awaits settlement, never input-edge retry.
+    /// Re-register transparent DWM background rendering when a recalled source is minimized or hidden to tray (`SW_HIDE`).
     pub fn resume_minimized(&mut self, protection: &Protection) -> io::Result<bool> {
         if self.closing {
             return Err(io::Error::other("Live recovery is closing"));
@@ -17,7 +27,7 @@ impl Owner {
             return Err(io::Error::other("Live recovery source is not owned"));
         }
         source.target.validate().map_err(io::Error::other)?;
-        if !source.recalled.get() || !unsafe { IsIconic(source.target.hwnd()) }.as_bool() {
+        if !protection.needs_background_resume() {
             return Ok(true);
         }
         if self.draining || !source.ticket.borrow().retired() {

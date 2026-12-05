@@ -10,8 +10,14 @@ mod paint;
 
 const NON_RUDE: windows::core::PCWSTR = w!("NonRudeHWND");
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Ordinary,
+    Delayed,
+    Recording,
+}
 struct Selection {
-    recording: bool,
+    purpose: Purpose,
     whole: Cell<bool>,
     element: std::cell::RefCell<element::Hover>,
     intent: Cell<Intent>,
@@ -61,16 +67,23 @@ pub(in crate::desktop) fn select(
     targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
 ) -> Result<Option<(RECT, Intent)>> {
-    select_mode(windows, targets, last, false).map(|s| s.map(|(r, i, _)| (r, i)))
+    select_mode(windows, targets, last, Purpose::Ordinary).map(|s| s.map(|(r, i, _)| (r, i)))
+}
+pub(in crate::desktop) fn delayed(
+    windows: Vec<RECT>,
+    last: Option<crate::capture_last_region::Last>,
+) -> Result<Option<RECT>> {
+    select_mode(windows, vec![], last, Purpose::Delayed).map(|s| s.map(|(r, _, _)| r))
 }
 pub(in crate::desktop) fn record(windows: Vec<RECT>) -> Result<Option<(RECT, bool)>> {
-    select_mode(windows, vec![], None, true).map(|s| s.map(|(r, _, whole)| (r, whole)))
+    select_mode(windows, vec![], None, Purpose::Recording)
+        .map(|s| s.map(|(r, _, whole)| (r, whole)))
 }
 fn select_mode(
     windows: Vec<RECT>,
     targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
-    recording: bool,
+    purpose: Purpose,
 ) -> Result<Option<(RECT, Intent, bool)>> {
     let screen = unsafe {
         let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -84,7 +97,7 @@ fn select_mode(
             bottom: bottom.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop height overflow"))?,
         }
     };
-    select_with_targets(screen, windows, targets, last, true, recording, |_| {})
+    select_with_targets(screen, windows, targets, last, true, purpose, |_| {})
 }
 #[cfg(test)]
 fn select_with(
@@ -113,8 +126,16 @@ fn select_intent(
     visible: bool,
     ready: impl FnOnce(HWND),
 ) -> Result<Option<(RECT, Intent)>> {
-    select_with_targets(screen, windows, vec![], last, visible, false, ready)
-        .map(|s| s.map(|(r, i, _)| (r, i)))
+    select_with_targets(
+        screen,
+        windows,
+        vec![],
+        last,
+        visible,
+        Purpose::Ordinary,
+        ready,
+    )
+    .map(|s| s.map(|(r, i, _)| (r, i)))
 }
 #[path = "capture_region_release_window.rs"]
 mod window;
@@ -177,7 +198,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         return LRESULT(0);
     }
     match message {
-        WM_LBUTTONDBLCLK if state.recording => {
+        WM_LBUTTONDBLCLK if state.purpose == Purpose::Recording => {
             if let Some(rect) = super::super::capture_windows::pick(&state.windows, point) {
                 model.cancel_drag();
                 model.rect = Some(rect);
@@ -187,7 +208,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 state.done.set(true);
             }
         }
-        WM_KEYDOWN if !state.recording && bar::nudge(hwnd, state, wp) => {}
+        WM_KEYDOWN if state.purpose != Purpose::Recording && bar::nudge(hwnd, state, wp) => {}
         WM_KEYDOWN if region_keys(state, wp) => {}
         WM_LBUTTONDOWN => {
             state.pointer.set(Some(point));
@@ -243,22 +264,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             let mut model = state.model.get();
             model.mouse(point, wp);
             model.release();
-            if state.press.take() == Some(point) && model.rect.is_none() && !state.recording {
+            if state.press.take() == Some(point)
+                && model.rect.is_none()
+                && state.purpose != Purpose::Recording
+            {
                 model.rect = state.hover.get();
             }
             state.model.set(model);
             if model.rect.is_some() && !state.adjusting.get() {
-                let release_intent = if state.recording {
-                    Intent::Pin
-                } else {
-                    Intent::release(
+                if state.purpose == Purpose::Ordinary {
+                    state.intent.set(Intent::release(
                         wp.0 & 8 != 0,
                         GetKeyState(VK_MENU.0 as i32) < 0,
                         wp.0 & 4 != 0,
-                    )
-                };
-                if !state.recording {
-                    state.intent.set(release_intent);
+                    ));
                 }
                 state.accepted.set(true);
                 state.done.set(true);
@@ -278,7 +297,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
         WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => state.done.set(true),
         WM_KEYDOWN
-            if !state.recording
+            if state.purpose != Purpose::Recording
                 && wp.0 == 0x43
                 && GetKeyState(VK_CONTROL.0 as i32) >= 0
                 && !state.model.get().is_dragging() =>

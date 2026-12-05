@@ -45,6 +45,18 @@ pub(super) unsafe fn draw_cached(
     let Some(end) = stroke.points.get(1) else {
         return Ok(());
     };
+    let box_rect = D2D_RECT_F {
+        left: viewport.origin.x + start.x.min(end.x) * viewport.scale,
+        top: viewport.origin.y + start.y.min(end.y) * viewport.scale,
+        right: viewport.origin.x + start.x.max(end.x) * viewport.scale,
+        bottom: viewport.origin.y + start.y.max(end.y) * viewport.scale,
+    };
+    let radius = if text.geometry().is_some() && stroke.corner_radius > 0.0 {
+        (stroke.corner_radius * viewport.scale)
+            .min((box_rect.right - box_rect.left).min(box_rect.bottom - box_rect.top) * 0.5)
+    } else {
+        0.0
+    };
     if let Some(crate::stroke_style::Color(r, g, b)) = stroke.fill.filter(|_| stroke.visible_fill())
     {
         let foreground = brush.GetColor();
@@ -54,26 +66,48 @@ pub(super) unsafe fn draw_cached(
             b: f32::from(b) / 255.0,
             a: stroke.paint_alpha.fill(),
         });
-        super::text_input::callout::tail(target, brush, stroke, viewport)?;
-        let rect = D2D_RECT_F {
-            left: viewport.origin.x + start.x.min(end.x) * viewport.scale,
-            top: viewport.origin.y + start.y.min(end.y) * viewport.scale,
-            right: viewport.origin.x + start.x.max(end.x) * viewport.scale,
-            bottom: viewport.origin.y + start.y.max(end.y) * viewport.scale,
-        };
-        if text.geometry().is_some() && stroke.corner_radius > 0.0 {
-            let radius = (stroke.corner_radius * viewport.scale)
-                .min((rect.right - rect.left).min(rect.bottom - rect.top) * 0.5);
+        if text.leader_color().is_none() {
+            super::text_input::callout::tail(target, brush, stroke, viewport)?;
+        }
+        if radius > 0.0 {
             target.FillRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
-                    rect,
+                    rect: box_rect,
                     radiusX: radius,
                     radiusY: radius,
                 },
                 brush,
             );
         } else {
-            target.FillRectangle(&rect, brush);
+            target.FillRectangle(&box_rect, brush);
+        }
+        brush.SetColor(&foreground);
+    }
+    if let Some((crate::stroke_style::Color(lr, lg, lb), la)) =
+        text.leader_color().filter(|(_, a)| *a > 0.0)
+    {
+        let foreground = brush.GetColor();
+        brush.SetColor(&D2D1_COLOR_F {
+            r: f32::from(lr) / 255.0,
+            g: f32::from(lg) / 255.0,
+            b: f32::from(lb) / 255.0,
+            a: la,
+        });
+        super::text_input::callout::tail(target, brush, stroke, viewport)?;
+        let border_w = 1.6 * viewport.scale;
+        if radius > 0.0 {
+            target.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: box_rect,
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                brush,
+                border_w,
+                None,
+            );
+        } else if text.geometry().is_some() {
+            target.DrawRectangle(&box_rect, brush, border_w, None);
         }
         brush.SetColor(&foreground);
     }
@@ -129,7 +163,10 @@ pub(super) unsafe fn measured(text: &TextAnnotation, layout: &IDWriteTextLayout)
             .map_or(metrics.widthIncludingTrailingWhitespace.ceil() + 8.0, |b| {
                 b.width()
             }),
-        y: metrics.height.ceil() + 2.0 * text.padding(),
+        y: (metrics.height.ceil() + 2.0 * text.padding()).max(
+            text.geometry()
+                .map_or(0.0, crate::text_annotation::TextBox::min_height),
+        ),
     })
 }
 
@@ -223,6 +260,18 @@ pub(super) unsafe fn layout_units(
     } else {
         DWRITE_WORD_WRAPPING_NO_WRAP
     })?;
+    format.SetTextAlignment(match text.align_h() {
+        crate::text_annotation::TextAlignH::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+        crate::text_annotation::TextAlignH::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+        crate::text_annotation::TextAlignH::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+    })?;
+    if height < 500_000.0 {
+        format.SetParagraphAlignment(match text.align_v() {
+            crate::text_annotation::TextAlignV::Top => DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+            crate::text_annotation::TextAlignV::Middle => DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            crate::text_annotation::TextAlignV::Bottom => DWRITE_PARAGRAPH_ALIGNMENT_FAR,
+        })?;
+    }
     let inset = 2.0 * text.padding() * scale;
     factory.CreateTextLayout(
         content,

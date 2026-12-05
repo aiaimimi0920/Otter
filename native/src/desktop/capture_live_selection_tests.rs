@@ -111,4 +111,31 @@ fn frozen_identity_resolves_crop_or_whole_and_never_retargets_changed_window() {
         .unwrap(),
         Request::Region(_)
     ));
+
+    // A foreground window partially overlapping a dragged region must prevent binding an occluded
+    // background window behind it (falling back to `Request::Region` of visible desktop pixels).
+    let (_front_win, mut front) = candidate();
+    let (_back_win, mut back) = candidate();
+    front.bounds = RECT {
+        left: 20,
+        top: 20,
+        right: 80,
+        bottom: 80,
+    };
+    back.bounds = RECT {
+        left: 0,
+        top: 0,
+        right: 120,
+        bottom: 120,
+    };
+    let dragged = RECT {
+        left: 10,
+        top: 10,
+        right: 90,
+        bottom: 90,
+    };
+    assert!(matches!(
+        resolve(vec![front, back], dragged, false).unwrap(),
+        Request::Region(r) if r == dragged
+    ));
 }

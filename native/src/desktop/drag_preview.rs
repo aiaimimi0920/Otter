@@ -34,14 +34,32 @@ pub(super) fn prepare_bounded(
     source: &IWICBitmap,
     max: u32,
 ) -> Result<Preview> {
+    // Shell helpers premultiply internally; deliver straight alpha to avoid
+    // darkening translucent images again.
+    prepare_bounded_format(factory, source, max, &GUID_WICPixelFormat32bppBGRA)
+}
+
+pub(super) fn prepare_bounded_pbgra(
+    factory: &IWICImagingFactory,
+    source: &IWICBitmap,
+    max: u32,
+) -> Result<Preview> {
+    prepare_bounded_format(factory, source, max, &GUID_WICPixelFormat32bppPBGRA)
+}
+
+fn prepare_bounded_format(
+    factory: &IWICImagingFactory,
+    source: &IWICBitmap,
+    max: u32,
+    format: &windows::core::GUID,
+) -> Result<Preview> {
     unsafe {
         let (mut width, mut height) = (0, 0);
         source.GetSize(&mut width, &mut height)?;
         let (width, height) = bounded_dimensions(width, height, max)?;
         let scaler = factory.CreateBitmapScaler()?;
         scaler.Initialize(source, width, height, WICBitmapInterpolationModeFant)?;
-        // Shell helpers premultiply internally; deliver straight alpha to avoid darkening translucent images again.
-        let converted = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, &scaler)?;
+        let converted = WICConvertBitmapSource(format, &scaler)?;
         let size = (width * height * 4) as usize;
         let mut lease = crate::pixels::reserve(size)
             .ok_or_else(|| Error::new(E_OUTOFMEMORY, "Drag preview budget exhausted"))?;

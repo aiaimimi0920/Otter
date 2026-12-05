@@ -112,6 +112,74 @@ fn archive_frozen_crops_only_the_selected_pixels_and_reaps_admitted_writes() {
 }
 
 #[test]
+fn frozen_archive_deduplicates_before_dynamic_watermark_but_keeps_pixel_and_policy_changes() {
+    let _apt = super::super::Apartment::new().unwrap();
+    let directory = Directory::new();
+    let target = grant(&directory.0).unwrap();
+    let frozen = FrozenCache::default();
+    let rect = RECT {
+        left: 1,
+        top: 0,
+        right: 193,
+        bottom: 64,
+    };
+    let bounds = [-199, 10, -7, 74];
+    let request = |outside: u8, inside: u8| {
+        let mut pixels = [12, 34, 56, 255].repeat(193 * 64);
+        pixels[0] = outside; // First pixel is deliberately outside the selection.
+        pixels[4] = inside;
+        Request {
+            key: Arc::new(Key {
+                directory: directory.0.clone(),
+                id: target.id,
+                source: Source::Frozen,
+            }),
+            target: target.clone(),
+            payload: Payload::Frozen(
+                Image {
+                    width: 193,
+                    height: 64,
+                    pixels: pixels.into(),
+                },
+                rect,
+                bounds,
+            ),
+            frozen: frozen.clone(),
+        }
+    };
+    let early = watermark::Clock::fixed("2001-02-03", "04:05:06", "111111");
+    let late = watermark::Clock::fixed("2025-11-29", "21:59:37", "999999");
+    let mut mark = watermark::Settings {
+        enabled: true,
+        size: 12,
+        pattern: "{time} {timestamp}".into(),
+        ..Default::default()
+    };
+    request(19, 12).write_with(&mark, &early).unwrap();
+    request(200, 12).write_with(&mark, &late).unwrap();
+    assert_eq!(directory.files().len(), 1);
+    let first = Image::open(&directory.0.join("Otter_region.png")).unwrap();
+    assert_eq!((first.width, first.height), (192, 64));
+    assert_eq!(&first.pixels[..4], &[12, 34, 56, 255]);
+    assert!(first.pixels.chunks_exact(4).any(|p| p != [12, 34, 56, 255]));
+
+    mark.rgb = 0xff0080;
+    request(200, 12).write_with(&mark, &early).unwrap();
+    assert_eq!(directory.files().len(), 2);
+    let second = Image::open(&directory.0.join("Otter_region_2.png")).unwrap();
+    assert!(
+        second.pixels != first.pixels,
+        "new policy must reach the writer"
+    );
+    request(200, 27).write_with(&mark, &early).unwrap();
+    assert_eq!(directory.files().len(), 3);
+    let third = Image::open(&directory.0.join("Otter_region_3.png")).unwrap();
+    assert_eq!(&third.pixels[..4], &[27, 34, 56, 255]);
+    request(201, 27).write_with(&mark, &late).unwrap();
+    assert_eq!(directory.files().len(), 3);
+}
+
+#[test]
 fn failed_write_is_reported_once_and_does_not_poison_retry_or_replace_a_file() {
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::{FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS};

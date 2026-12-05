@@ -23,7 +23,6 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
         WIDTH => svg!("PropertyLineWidth"),
         RADIUS => svg!("PropertyRadius"),
         EFFECT_RECT => svg!("PropertyMaskArea"),
-        TEXT_BOX => svg!("PropertyTextBox"),
         SOLID_MASK => svg!("PropertyMaskFill"),
         SERIAL_RADIUS => svg!("PropertySerialRadius"),
         STEP => svg!("PropertyStep"),
@@ -31,7 +30,9 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
         SIDES => svg!("PropertyPolygonSides"),
         ARROW => svg!("PropertyArrowHead"),
         CALLOUT => svg!("PropertyCallout"),
-        CURVE => svg!("PropertyLeaderCurve"),
+        CALLOUT_CURVE => Some(Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18C6 7 18 17 20 6"/><path d="M15.5 6H20v4.5"/></svg>"#,
+        )),
         ANGLE => svg!("PropertyAngleSnap"),
         GLOW => svg!("PropertyHighlighterGlow"),
         ONLY_MARKS => svg!("PropertyAnnotationsOnlyFocused"),
@@ -47,7 +48,7 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
     }
 }
 
-pub(in crate::desktop::edit_properties) fn shape_icon(index: usize) -> neuro_mini_ui::Icon {
+pub(in crate::desktop) fn shape_icon(index: usize) -> neuro_mini_ui::Icon {
     use neuro_mini_ui::Icon;
     match index {
         1 => Icon::svg(
@@ -66,8 +67,8 @@ pub(in crate::desktop::edit_properties) fn shape_icon(index: usize) -> neuro_min
 mod tests {
     use super::*;
     #[test]
-    fn text_box_callout_curve_and_arrow_have_distinct_supported_icons() {
-        let icons = [TEXT_BOX, CALLOUT, CURVE, ARROW].map(|id| icon(id).unwrap());
+    fn callout_and_arrow_have_distinct_supported_icons() {
+        let icons = [CALLOUT, ARROW].map(|id| icon(id).unwrap());
         for (i, glyph) in icons.iter().enumerate() {
             glyph.validate().unwrap();
             assert!(!icons[..i].contains(glyph));
@@ -96,7 +97,6 @@ mod tests {
             WIDTH,
             RADIUS,
             EFFECT_RECT,
-            TEXT_BOX,
             SOLID_MASK,
             SERIAL_RADIUS,
             STEP,
@@ -104,7 +104,6 @@ mod tests {
             SIDES,
             ARROW,
             CALLOUT,
-            CURVE,
             ANGLE,
             GLOW,
             ONLY_MARKS,

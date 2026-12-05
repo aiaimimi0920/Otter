@@ -13,6 +13,7 @@ fn fixture() -> Watcher {
         mouse: None,
         foreground: HWINEVENTHOOK::default(),
         minimize: HWINEVENTHOOK::default(),
+        hide: HWINEVENTHOOK::default(),
         event: unsafe { OwnedHandle::from_raw_handle(event.0) },
         _thread: PhantomData,
     }
@@ -41,6 +42,32 @@ fn callbacks_coalesce_into_owned_event_and_snapshot_rearms_without_polling() {
         watcher.snapshot().unwrap().1.is_none(),
         "Window events never mint intent"
     );
+    assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_TIMEOUT);
+    unsafe {
+        hide_event(
+            HWINEVENTHOOK::default(),
+            EVENT_OBJECT_HIDE,
+            HWND::default(),
+            OBJID_CLIENT.0,
+            0,
+            0,
+            0,
+        );
+    }
+    assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_TIMEOUT);
+    unsafe {
+        hide_event(
+            HWINEVENTHOOK::default(),
+            EVENT_OBJECT_HIDE,
+            HWND::default(),
+            OBJID_WINDOW.0,
+            0,
+            0,
+            0,
+        );
+    }
+    assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_OBJECT_0);
+    assert!(watcher.snapshot().unwrap().1.is_none());
     assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_TIMEOUT);
     let now = unsafe { GetTickCount64() };
     update(|input| input.mouse_down(true, false, now, 1));

@@ -159,12 +159,18 @@ impl Open {
     unsafe fn place_with(&self, node: &Node, held: bool) -> Result<()> {
         let (width, height) = self.data.size.get();
         let shown = self.shown(node);
+        let pad = self
+            .data
+            .chrome
+            .upgrade()
+            .filter(|ui| !ui.blocked() && node.frame(ui.mode.get()))
+            .map_or(0, |_| desktop::pin_border_style::width(node.dpi) as i32);
         let desired = RECT {
             left: node
                 .rect
                 .left
                 .saturating_add((node.rect.right - node.rect.left - width) / 2),
-            top: node.rect.bottom,
+            top: node.rect.bottom.saturating_add(pad),
             right: 0,
             bottom: 0,
         };

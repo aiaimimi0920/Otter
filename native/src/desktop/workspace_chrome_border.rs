@@ -400,6 +400,10 @@ pub(super) unsafe fn order(ui: &Ui, host: HWND) {
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_WINDOWPOSCHANGING => {
+            desktop::pin_window::constrain_frame_order(hwnd, lp);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_NCCREATE => {
             SetWindowLongPtrW(
                 hwnd,

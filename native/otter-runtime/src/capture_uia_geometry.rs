@@ -34,6 +34,13 @@ impl Drop for Physical {
         unsafe { SetThreadDpiAwarenessContext(self.0) };
     }
 }
+/// Libtest bypasses desktop startup. Keep owned window creation, row bounds and
+/// synthetic selector coordinates in the same physical pixels as the real worker.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn physical_pixels_for_test() -> impl Drop {
+    Physical::enter().expect("set capture fixture thread DPI")
+}
 impl Drop for Apartment {
     fn drop(&mut self) {
         unsafe { CoUninitialize() }

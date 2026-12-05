@@ -9,13 +9,19 @@ use std::{
 };
 struct Keys([u8; 256]);
 impl Keys {
-    unsafe fn control() -> Self {
+    unsafe fn hold(vk: VIRTUAL_KEY) -> Self {
         let mut old = [0; 256];
         GetKeyboardState(&mut old).unwrap();
         let mut held = [0; 256];
-        held[VK_CONTROL.0 as usize] = 0x80;
+        held[vk.0 as usize] = 0x80;
         SetKeyboardState(&held).unwrap();
         Self(old)
+    }
+    unsafe fn control() -> Self {
+        Self::hold(VK_CONTROL)
+    }
+    unsafe fn alt() -> Self {
+        Self::hold(VK_MENU)
     }
 }
 impl Drop for Keys {
@@ -32,12 +38,21 @@ fn data(global: bool) -> Value {
         "hook.unit.attachments.read",
         "hook.unit.attachments.write"
     ]);
-    v["contributions"]["commands"].as_array_mut().unwrap().push(json!({"id":"run-ocr",
-        "commandId":desktop::extension_command_route::OCR,"pluginId":crate::extension_visual::OCR,"scopeId":"scope:ocr",
-        "when":"unit.hasImage","payload":{"permissions":["hook.unit.image.read","hook.unit.attachments.write"]}}));
-    v["contributions"]["shortcuts"] = json!([{"id":"recognize-shortcut","pluginId":crate::extension_visual::OCR,
-        "scopeId":"scope:ocr","commandId":desktop::extension_command_route::OCR,"when":"unit.hasImage",
-        "payload":{"keys":if global { "Ctrl+Alt+Shift+F11" } else { "Ctrl+4" },"global":global}}]);
+    v["contributions"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"run-ocr",
+            "commandId":desktop::extension_command_route::OCR,
+            "pluginId":crate::extension_visual::OCR,"scopeId":"scope:ocr",
+            "when":"unit.hasImage","payload":{"permissions":["hook.unit.image.read","hook.unit.attachments.write"]}}));
+    v["contributions"]["shortcuts"] = json!([
+        {"id":"recognize-shortcut","pluginId":crate::extension_visual::OCR,
+            "scopeId":"scope:ocr","commandId":desktop::extension_command_route::OCR,"when":"unit.hasImage",
+            "payload":{"keys":if global { "Ctrl+Alt+Shift+F11" } else { "Ctrl+4" },"global":global}},
+        {"id":"toggle-shortcut","pluginId":crate::extension_visual::OCR,
+            "scopeId":"scope:ocr","commandId":desktop::extension_command_route::OCR_OVERLAY,"when":"unit.kind == 'sticker'",
+            "payload":{"keys":"Alt+4"}}
+    ]);
     v
 }
 unsafe fn app(global: bool) -> Application {
@@ -205,6 +220,47 @@ fn registered_global_message_executes_for_last_selected_unit_not_first_window_an
         app.extensions.shutdown();
         app.sync_extension_shortcuts();
         assert!(!app.translate_extension_shortcuts(&message));
+        app.shutdown();
+    }
+}
+#[test]
+fn local_alt_toggle_routes_from_preview_and_toolbar_and_restores_selection_mode() {
+    unsafe {
+        let _apartment = desktop::Apartment::new().unwrap();
+        let _keys = Keys::alt();
+        let mut app = app(false);
+        app.sync_workspace_chrome(true);
+        {
+            let doc = &app.documents[2];
+            doc.state.canvas.borrow_mut().software_renderer = true;
+            let _ = ShowWindow(doc.window.0, SW_SHOWNOACTIVATE);
+            SendMessageW(doc.window.0, WM_PAINT, None, None);
+            desktop::pin_window::wheel(doc.window.0, &doc.state, WPARAM(120usize << 16), LPARAM(0));
+            desktop::tool_panel::prepare(doc.panel.0, &doc.state).unwrap();
+            let _ = ShowWindow(doc.panel.0, SW_SHOWNOACTIVATE);
+            doc.state
+                .canvas
+                .borrow_mut()
+                .select_tool(crate::editor::Tool::Brush);
+        }
+        let preview = desktop::pin_window::preview::handle(&app.documents[2].state)
+            .expect("zoom wheel should create preview window");
+        let alt_four = MSG {
+            hwnd: preview,
+            message: WM_SYSKEYDOWN,
+            wParam: WPARAM(b'4' as usize),
+            ..Default::default()
+        };
+        assert!(app.translate_extension_shortcuts(&alt_four));
+        assert_eq!(
+            desktop::extension_commands::requested_command(&app.documents[2].state).as_deref(),
+            Some(desktop::extension_command_route::OCR_OVERLAY)
+        );
+        assert_eq!(
+            app.documents[2].state.canvas.borrow().tool,
+            crate::editor::Tool::Select
+        );
+        assert!(app.documents[2].state.canvas.borrow().selection_enabled);
         app.shutdown();
     }
 }

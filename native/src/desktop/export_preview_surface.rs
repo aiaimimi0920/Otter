@@ -5,6 +5,8 @@ use crate::desktop::{drag_preview, thumbnail_display};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use windows::Win32::Foundation::E_OUTOFMEMORY;
+#[path = "export_preview_lens.rs"]
+pub(in crate::desktop) mod lens;
 
 #[derive(Clone)]
 pub(in crate::desktop) struct Draft {
@@ -12,13 +14,21 @@ pub(in crate::desktop) struct Draft {
     pub format: codec::Format,
     pub wrapper: Option<source_resolution::beautify::Settings>,
     pub mark: Option<(watermark::Settings, Option<String>)>,
+    pub clock: Arc<watermark::Clock>,
 }
 impl Draft {
+    fn watermark(&self) -> Option<watermark::Layer<'_>> {
+        self.mark.as_ref().map(|(settings, app)| watermark::Layer {
+            settings,
+            app: app.as_deref(),
+            clock: &self.clock,
+        })
+    }
     pub fn encode(&self, stop: &AtomicBool) -> Result<crate::pixels::Pixels> {
         self.source.encode_wrapped(
             self.format,
             self.wrapper.as_ref(),
-            self.mark.as_ref().map(|(s, a)| (s, a.as_deref())),
+            self.watermark(),
             stop,
             |_, _| Ok(()),
         )
@@ -36,7 +46,15 @@ impl Cache {
     pub fn before(&self) -> Option<&Image> {
         self.0.get().map(|flat| &flat.before)
     }
-    pub fn render(&self, draft: &Draft, stop: &AtomicBool) -> Result<Image> {
+    pub fn extent(&self) -> Option<(u32, u32)> {
+        self.0.get().map(|flat| flat.full)
+    }
+    pub fn render(
+        &self,
+        draft: &Draft,
+        diagnostic: bool,
+        stop: &AtomicBool,
+    ) -> Result<(Image, Option<lens::Outcome>)> {
         let _apt = Apartment::new()?;
         unsafe {
             let wic: IWICImagingFactory =
@@ -71,7 +89,7 @@ impl Cache {
                     height,
                     pixels: crate::pixels::Pixels::from_reserved(data, lease),
                 };
-                let before = thumbnail_display::prepare(small.clone())
+                let before = thumbnail_display::export_preview(small.clone(), false)
                     .map_err(|e| Error::new(E_FAIL, format!("Flattened preview: {e:?}")))?;
                 let _ = self.0.set(Flat {
                     small,
@@ -109,21 +127,27 @@ impl Cache {
                 image.width * 4,
                 &image.pixels,
             )?;
-            if let Some((s, app)) = &draft.mark {
-                watermark::paint_scaled(&bmp, s, app.as_deref(), stop, [full.0, full.1])?;
+            if let Some(mark) = draft.watermark() {
+                watermark::paint_scaled(&bmp, mark, stop, [full.0, full.1])?;
             }
-            let preview = drag_preview::prepare_bounded(&wic, &bmp, 384)?;
+            let preview = drag_preview::prepare_bounded_pbgra(&wic, &bmp, 384)?;
             let image = Image {
                 width: preview.width,
                 height: preview.height,
                 pixels: preview.pixels,
             };
-            if matches!(draft.format, codec::Format::Jpeg(_)) {
-                thumbnail_display::jpeg_preview(image)
+            let diagnostic = if diagnostic {
+                draft
+                    .watermark()
+                    .filter(|m| m.settings.invisible.enabled)
+                    .map(|m| lens::measure(&image, full, m, draft.format, stop))
+                    .transpose()?
             } else {
-                thumbnail_display::prepare(image)
-            }
-            .map_err(|e| Error::new(E_FAIL, format!("Export preview: {e:?}")))
+                None
+            };
+            let show = thumbnail_display::export_preview(image, draft.format.white_matte())
+                .map_err(|e| Error::new(E_FAIL, format!("Export preview: {e:?}")))?;
+            Ok((show, diagnostic))
         }
     }
 }

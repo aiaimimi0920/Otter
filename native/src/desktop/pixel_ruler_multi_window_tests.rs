@@ -119,7 +119,7 @@ fn multi_ruler_window_keeps_lines_hides_restores_and_deletes_topmost() {
             top.points[0][0] += 5.;
             top.points[1][0] -= 5.;
             c.ruler.list.marks.push(top);
-            c.ruler.list.changed();
+            c.ruler.list.marks_changed();
         }
         let originals = f.state.canvas.borrow().ruler.list.marks[..2].to_vec();
         let mut p = POINT { x: 60, y: 30 };
@@ -175,8 +175,7 @@ fn angle_ruler_window_two_stage_handles_zoom_cancel_and_shared_visibility() {
         let m = f.state.canvas.borrow().ruler.list.marks[0].clone();
         {
             let mut c = f.state.canvas.borrow_mut();
-            c.ruler.list.visibility = Visibility::Always;
-            c.ruler.list.changed();
+            c.ruler.list.set_visibility(Visibility::Always);
             c.viewport.scale *= 1.5;
         }
         SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);

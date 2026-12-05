@@ -41,7 +41,7 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
         windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).clamp(96, 768),
         state.adjusting.get(),
         true,
-        (!state.recording && !state.adjusting.get()).then_some(bounds),
+        (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some(bounds),
     )?;
     frame.commit()
 }

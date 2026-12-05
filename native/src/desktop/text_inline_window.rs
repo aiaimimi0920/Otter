@@ -7,13 +7,48 @@ pub(super) struct Window {
     hwnd: HWND,
     edit: HWND,
     marker: Box<u8>,
-    font: HFONT,
+    pub(super) font: std::cell::Cell<HFONT>,
     epoch: usize,
-    backing: Option<desktop::Window>,
-    keyed: bool,
+    pub(super) backing: std::cell::RefCell<Option<desktop::Window>>,
+    pub(super) keyed: std::cell::Cell<bool>,
     inset: Option<i32>,
-    radius_px: i32,
+    pub(super) radius_px: std::cell::Cell<i32>,
     view: Option<Rc<boxed::View>>,
+}
+pub(super) unsafe fn make_font(
+    font: &crate::text_annotation::TextFont,
+    scale: f32,
+    keyed: bool,
+) -> Result<HFONT> {
+    let h = CreateFontW(
+        -(font.font_size() * scale).round().clamp(1.0, 2048.0) as i32,
+        0,
+        0,
+        0,
+        if font.bold() {
+            FW_BOLD.0 as i32
+        } else {
+            FW_MEDIUM.0 as i32
+        },
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        if keyed {
+            NONANTIALIASED_QUALITY
+        } else {
+            CLEARTYPE_QUALITY
+        },
+        DEFAULT_PITCH.0 as u32,
+        &HSTRING::from(font.family()),
+    );
+    if h.is_invalid() {
+        Err(Error::from_win32())
+    } else {
+        Ok(h)
+    }
 }
 impl Window {
     pub(super) unsafe fn new(
@@ -74,17 +109,17 @@ impl Window {
             hwnd,
             edit: HWND::default(),
             marker: Box::new(0),
-            font: HFONT::default(),
+            font: std::cell::Cell::new(HFONT::default()),
             epoch,
-            backing: None,
-            keyed: paint.keyed(),
+            backing: std::cell::RefCell::new(None),
+            keyed: std::cell::Cell::new(paint.keyed()),
             view: None,
             inset: geometry.map(|b| (b.padding() * scale).round() as i32),
-            radius_px: if geometry.is_some() && paint.has_fill() {
+            radius_px: std::cell::Cell::new(if geometry.is_some() && paint.has_fill() {
                 (style.corner_radius() * scale).round() as i32
             } else {
                 0
-            },
+            }),
         };
         if let Err(error) = SetPropW(
             hwnd,
@@ -101,10 +136,11 @@ impl Window {
         GetWindowDisplayAffinity(owner, &mut affinity)?;
         SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(affinity))?;
         paint.install(hwnd)?;
-        ui.backing = paint.backing(class, owner)?;
-        if let Some(backing) = &ui.backing {
-            SetWindowDisplayAffinity(backing.0, WINDOW_DISPLAY_AFFINITY(affinity))?;
+        let backing = paint.backing(class, owner)?;
+        if let Some(b) = &backing {
+            SetWindowDisplayAffinity(b.0, WINDOW_DISPLAY_AFFINITY(affinity))?;
         }
+        *ui.backing.borrow_mut() = backing;
         ui.edit = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("EDIT"),
@@ -135,35 +171,9 @@ impl Window {
             None,
             None,
         )?;
-        ui.font = CreateFontW(
-            -(font.font_size() * scale).round().clamp(1.0, 2048.0) as i32,
-            0,
-            0,
-            0,
-            if font.bold() {
-                FW_BOLD.0 as i32
-            } else {
-                FW_MEDIUM.0 as i32
-            },
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            // Anti-aliasing against the key leaves a colored fringe after composition.
-            if ui.keyed {
-                NONANTIALIASED_QUALITY
-            } else {
-                CLEARTYPE_QUALITY
-            },
-            DEFAULT_PITCH.0 as u32,
-            &HSTRING::from(font.family()),
-        );
-        if ui.font.is_invalid() {
-            return Err(Error::from_win32());
-        }
-        SendMessageW(ui.edit, WM_SETFONT, Some(WPARAM(ui.font.0 as usize)), None);
+        let hfont = make_font(font, scale, ui.keyed.get())?;
+        ui.font.set(hfont);
+        SendMessageW(ui.edit, WM_SETFONT, Some(WPARAM(hfont.0 as usize)), None);
         // EDIT stores CRLF pairs; the model counts one unit for a normalized newline.
         SendMessageW(
             ui.edit,
@@ -194,9 +204,23 @@ impl Window {
         SetWindowTextW(ui.edit, &HSTRING::from(initial))?;
         messages::install(ui.edit)?;
         if let Some(b) = geometry {
-            ui.view = Some(boxed::View::install(ui.edit, scale, b.padding(), ui.keyed)?);
+            ui.view = Some(boxed::View::install(
+                ui.edit,
+                scale,
+                b.padding(),
+                ui.keyed.get(),
+            )?);
         }
         Ok(ui)
+    }
+    pub(super) fn popup_hwnd(&self) -> HWND {
+        self.hwnd
+    }
+    pub(super) fn edit_hwnd(&self) -> HWND {
+        self.edit
+    }
+    pub(super) fn boxed_view(&self) -> Option<&Rc<boxed::View>> {
+        self.view.as_ref()
     }
     pub(super) unsafe fn measure(
         &self,
@@ -253,7 +277,7 @@ impl Window {
     }
     pub(super) unsafe fn keyed_edit_point(&self, mut point: POINT) -> Option<POINT> {
         let mut rect = RECT::default();
-        (self.keyed
+        (self.keyed.get()
             && self.alive()
             && ScreenToClient(self.edit, &mut point).as_bool()
             && GetClientRect(self.edit, &mut rect).is_ok()
@@ -273,9 +297,10 @@ impl Window {
             size.y as i32,
             SWP_NOACTIVATE | SWP_NOZORDER,
         )?;
-        if let Some(backing) = &self.backing {
+        let backing_hwnd = self.backing.borrow().as_ref().map(|b| b.0);
+        if let Some(b_hwnd) = backing_hwnd {
             SetWindowPos(
-                backing.0,
+                b_hwnd,
                 Some(self.hwnd),
                 origin.x,
                 origin.y,
@@ -284,12 +309,15 @@ impl Window {
                 SWP_NOACTIVATE,
             )?;
         }
-        if self.radius_px > 0 {
+        let radius = self.radius_px.get();
+        if radius > 0 {
             let (w, h) = (size.x as i32, size.y as i32);
-            paint::rounded(self.hwnd, w, h, self.radius_px)?;
-            if let Some(backing) = &self.backing {
-                paint::rounded(backing.0, w, h, self.radius_px)?;
+            paint::rounded(self.hwnd, w, h, radius)?;
+            if let Some(b_hwnd) = backing_hwnd {
+                paint::rounded(b_hwnd, w, h, radius)?;
             }
+        } else {
+            let _ = SetWindowRgn(self.hwnd, None, true);
         }
         SetWindowPos(
             self.edit,
@@ -327,8 +355,9 @@ impl Window {
         Ok(())
     }
     pub(super) unsafe fn show(&self) -> Result<()> {
-        if let Some(backing) = &self.backing {
-            let _ = ShowWindow(backing.0, SW_SHOWNOACTIVATE);
+        let backing_hwnd = self.backing.borrow().as_ref().map(|b| b.0);
+        if let Some(b_hwnd) = backing_hwnd {
+            let _ = ShowWindow(b_hwnd, SW_SHOWNOACTIVATE);
         }
         let _ = ShowWindow(self.edit, SW_SHOWNOACTIVATE);
         let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -356,8 +385,9 @@ impl Window {
         if self.alive() {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
-        if let Some(backing) = &self.backing {
-            let _ = ShowWindow(backing.0, SW_HIDE);
+        let backing_hwnd = self.backing.borrow().as_ref().map(|b| b.0);
+        if let Some(b_hwnd) = backing_hwnd {
+            let _ = ShowWindow(b_hwnd, SW_HIDE);
         }
     }
     pub(super) unsafe fn text(&self) -> Result<String> {
@@ -419,8 +449,9 @@ impl Drop for Window {
                 let _ = RemovePropW(self.hwnd, MARKER);
                 let _ = DestroyWindow(self.hwnd);
             }
-            if !self.font.is_invalid() {
-                let _ = DeleteObject(HGDIOBJ(self.font.0));
+            let hfont = self.font.get();
+            if !hfont.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(hfont.0));
             }
         }
     }

@@ -1,236 +1,464 @@
-//! Native export control layout; keep slider behavior independent of page choices.
-use super::layout::{BROWSE_ID, DIR_EDIT_ID, FILE_EDIT_ID, PREVIEW_ID};
+//! Borderless dark-glass dialog template for the streamlined Export & Collapsible Beautify modal.
+use super::{beautify, layout::*};
+use crate::desktop::modal_shell;
 use crate::ui_text::text as tr;
 use windows::Win32::UI::WindowsAndMessaging::*;
-pub(super) fn template(long: bool) -> Vec<u32> {
-    fn text(v: &mut Vec<u16>, s: &str) {
-        v.extend(s.encode_utf16());
-        v.push(0);
-    }
-    fn dword(v: &mut Vec<u16>, n: u32) {
-        v.extend([n as u16, (n >> 16) as u16]);
-    }
-    let mut v = Vec::new();
-    dword(
-        &mut v,
-        WS_POPUP.0
-            | WS_CLIPCHILDREN.0
-            | WS_BORDER.0
-            | WS_SYSMENU.0
-            | DS_MODALFRAME as u32
-            | DS_SETFONT as u32,
-    );
-    dword(&mut v, 0);
-    let extra = if long { 24 } else { 0 };
-    v.extend([if long { 32 } else { 30 }, 0, 0, 552, 280 + extra, 0, 0]);
-    text(&mut v, tr("export-title"));
-    v.push(9);
-    text(&mut v, "Microsoft YaHei UI");
 
-    let owner_btn = WS_TABSTOP.0 | 0x000B; // BS_OWNERDRAW
-    let edit_style = WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32;
-    for (id, class, style, x, y, w, h, s) in [
-        (350, 0x82, 0x000d, 0, 0, 552, 20, tr("export-title")),
-        (202, 0x82, 0, 12, 9, 256, 13, tr("export-format-label")),
-        (101, 0x80, owner_btn, 12, 24, 44, 18, "PNG"),
-        (102, 0x80, owner_btn, 60, 24, 44, 18, "JPEG"),
-        (
-            103,
-            0x80,
-            owner_btn,
-            108,
-            24,
-            78,
-            18,
-            tr("export-webp-lossless"),
-        ),
-        (
-            104,
-            0x80,
-            owner_btn,
-            190,
-            24,
-            78,
-            18,
-            tr("export-webp-lossy"),
-        ),
-        (200, 0x82, 0, 12, 47, 256, 13, ""),
-        (201, 0x82, 0, 12, 81, 256, 13, ""),
-        (203, 0x82, 0, 12, 101, 54, 16, tr("export-folder-label")),
-        (DIR_EDIT_ID as u16, 0x81, edit_style, 68, 98, 144, 18, ""),
-        (
-            BROWSE_ID as u16,
-            0x80,
-            owner_btn,
-            216,
-            98,
-            52,
-            18,
-            tr("export-browse-folder"),
-        ),
-        (204, 0x82, 0, 12, 124, 54, 16, tr("export-filename-label")),
-        (FILE_EDIT_ID as u16, 0x81, edit_style, 68, 121, 200, 18, ""),
-        (301, 0x82, 0, 12, 150, 54, 16, tr("export-effect-label")),
-        (
-            302,
-            0x85,
-            WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWNLIST as u32,
-            68,
-            147,
-            104,
-            130,
-            "",
-        ),
-        (
-            303,
-            0x85,
-            WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWN as u32 | CBS_AUTOHSCROLL as u32,
-            176,
-            147,
-            92,
-            100,
-            "",
-        ),
-        (
-            304,
-            0x81,
-            edit_style | ES_NUMBER as u32,
-            68,
-            170,
-            60,
-            18,
-            "",
-        ),
-        (311, 0x82, 0, 12, 173, 54, 16, tr("export-padding-label")),
-        (312, 0x82, 0, 142, 173, 60, 16, tr("export-radius-label")),
-        (
-            305,
-            0x81,
-            edit_style | ES_NUMBER as u32,
-            208,
-            170,
-            60,
-            18,
-            "",
-        ),
-        (306, 0x82, 0, 12, 196, 74, 13, ""),
-        (
-            307,
-            0x85,
-            WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWNLIST as u32,
-            80,
-            198,
-            68,
-            90,
-            "",
-        ),
-        (
-            332,
-            0x80,
-            owner_btn,
-            128,
-            234 + extra,
-            68,
-            18,
-            tr("export-before"),
-        ),
-        (
-            333,
-            0x80,
-            owner_btn,
-            200,
-            234 + extra,
-            68,
-            18,
-            tr("export-after"),
-        ),
-        (308, 0x80, owner_btn, 152, 198, 56, 18, ""),
-        (309, 0x80, owner_btn, 212, 198, 56, 18, ""),
-        (
-            PREVIEW_ID as u16,
-            0x82,
-            0x000D,
-            280,
-            9,
-            260,
-            220 + extra,
-            "",
-        ),
-        (
-            330,
-            0x80,
-            owner_btn,
-            12,
-            234 + extra,
-            110,
-            18,
-            tr("watermark-title"),
-        ),
-        (
-            IDOK.0 as u16,
-            0x80,
-            owner_btn,
-            380,
-            234 + extra,
-            88,
-            18,
-            tr("export-confirm-button"),
-        ),
-        (
-            IDCANCEL.0 as u16,
-            0x80,
-            owner_btn,
-            472,
-            234 + extra,
-            68,
-            18,
-            tr("common-cancel"),
-        ),
-    ]
-    .into_iter()
-    .chain(
-        [
-            (320, 0x82, 0, 12, 226, 187, 16, tr("export-split-label")),
-            (
-                321,
-                0x85,
-                WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWN as u32 | CBS_AUTOHSCROLL as u32,
-                200,
-                224,
-                68,
-                80,
-                "",
-            ),
-        ]
-        .into_iter()
-        .take(if long { 2 } else { 0 }),
-    ) {
-        if !v.len().is_multiple_of(2) {
+pub(super) fn template(long: bool) -> Vec<u32> {
+    let mut v = Vec::<u16>::new();
+    let dw = |v: &mut Vec<u16>, n: u32| v.extend([n as u16, (n >> 16) as u16]);
+    let s = |v: &mut Vec<u16>, t: &str| v.extend(t.encode_utf16().chain([0]));
+
+    dw(&mut v, WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_SETFONT as u32);
+    dw(&mut v, 0);
+    let footer_y = compute(LayoutFlags {
+        long,
+        ..Default::default()
+    })
+    .footer_y as u16;
+    let modal_h = footer_y + 28;
+    let items = items_spec(long, footer_y);
+    v.extend([items.len() as u16, 0, 0, MODAL_W as u16, modal_h, 0, 0]);
+    s(&mut v, tr("export-title"));
+    v.push(9);
+    s(&mut v, "Microsoft YaHei UI");
+
+    for (id, cls, style, x, y, w, h, label) in items {
+        if v.len() % 2 != 0 {
             v.push(0);
         }
-        let combo = if class == 0x85 {
+        let combo = if cls == 0x85 {
             CBS_OWNERDRAWFIXED as u32 | CBS_HASSTRINGS as u32
         } else {
             0
         };
-        dword(&mut v, WS_CHILD.0 | WS_VISIBLE.0 | style | combo);
-        dword(&mut v, 0);
-        v.extend([
-            x,
-            if id == 350 { y } else { y + 20 },
-            w,
-            h,
-            id,
-            0xffff,
-            class,
-        ]);
-        text(&mut v, s);
+        dw(&mut v, WS_CHILD.0 | WS_VISIBLE.0 | style | combo);
+        dw(&mut v, 0);
+        v.extend([x, y, w, h, id, 0xFFFF, cls]);
+        s(&mut v, label);
         v.push(0);
     }
-    if !v.len().is_multiple_of(2) {
+    if v.len() % 2 != 0 {
         v.push(0);
     }
     v.chunks_exact(2)
         .map(|p| u32::from(p[0]) | (u32::from(p[1]) << 16))
         .collect()
+}
+
+fn items_spec(long: bool, footer_y: u16) -> Vec<(u16, u16, u32, u16, u16, u16, u16, &'static str)> {
+    let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
+    let edt = WS_TABSTOP.0 | ES_AUTOHSCROLL as u32;
+    let preview_h = footer_y - 76;
+    let mut out = vec![
+        // Header + Close
+        (
+            modal_shell::TITLE_ID,
+            0x82,
+            0x000D,
+            2,
+            2,
+            344,
+            20,
+            tr("export-title"),
+        ),
+        (modal_shell::CLOSE_ID, 0x80, btn, 360, 4, 16, 16, ""),
+        // Card 1: Format pills + conditional quality readout
+        (FMT_PNG as u16, 0x80, btn, 17, 49, 38, 15, "PNG"),
+        (FMT_JPEG as u16, 0x80, btn, 57, 49, 40, 15, "JPEG"),
+        (FMT_WEBP_LOSSY as u16, 0x80, btn, 99, 49, 40, 15, "WebP"),
+        (
+            FMT_WEBP_LOSSLESS as u16,
+            0x80,
+            btn,
+            141,
+            49,
+            62,
+            15,
+            tr("export-webp-lossless"),
+        ),
+        (
+            FORMAT_LABEL as u16,
+            0x82,
+            0,
+            16,
+            35,
+            62,
+            11,
+            tr("export-format-label"),
+        ),
+        (FORMAT_TAG as u16, 0x82, 2, 80, 35, 124, 11, ""),
+        (QUALITY_VALUE as u16, 0x82, 2, 148, 70, 56, 11, ""),
+        (QUALITY_LABEL_ID as u16, 0x82, 0, 16, 70, 128, 11, ""),
+        (beautify::NOTE as u16, 0x82, 0, 0, 0, 0, 0, ""),
+        (
+            beautify::BACKGROUND_LABEL as u16,
+            0x82,
+            0,
+            16,
+            109,
+            72,
+            11,
+            tr("beautify-background-label"),
+        ),
+        (
+            beautify::RATIO_LABEL as u16,
+            0x82,
+            0,
+            16,
+            142,
+            188,
+            10,
+            tr("beautify-ratio-label"),
+        ),
+        // Card 2: Collapsible Beautify Frame controls
+        (
+            beautify::TOGGLE as u16,
+            0x80,
+            btn,
+            16,
+            78,
+            188,
+            24,
+            tr("export-beautify-switch"),
+        ),
+        ((beautify::BG_BASE) as u16, 0x80, btn, 16, 123, 20, 15, ""),
+        (
+            (beautify::BG_BASE + 1) as u16,
+            0x80,
+            btn,
+            40,
+            123,
+            20,
+            15,
+            "",
+        ),
+        (
+            (beautify::BG_BASE + 2) as u16,
+            0x80,
+            btn,
+            64,
+            123,
+            20,
+            15,
+            "",
+        ),
+        (
+            (beautify::BG_BASE + 3) as u16,
+            0x80,
+            btn,
+            88,
+            123,
+            20,
+            15,
+            "",
+        ),
+        (
+            (beautify::BG_BASE + 4) as u16,
+            0x80,
+            btn,
+            112,
+            123,
+            20,
+            15,
+            "",
+        ),
+        (
+            (beautify::BG_BASE + 5) as u16,
+            0x80,
+            btn,
+            136,
+            123,
+            20,
+            15,
+            "",
+        ),
+        (
+            (beautify::BG_BASE + 6) as u16,
+            0x80,
+            btn,
+            160,
+            123,
+            20,
+            15,
+            "",
+        ),
+        (
+            (beautify::BG_BASE + 7) as u16,
+            0x80,
+            btn,
+            184,
+            123,
+            20,
+            15,
+            "",
+        ),
+        (
+            (beautify::BG_BASE + 8) as u16,
+            0x80,
+            btn,
+            160,
+            107,
+            44,
+            14,
+            tr("beautify-custom"),
+        ),
+        (
+            (beautify::RATIO_BASE) as u16,
+            0x80,
+            btn,
+            17,
+            154,
+            38,
+            14,
+            "Auto",
+        ),
+        (
+            (beautify::RATIO_BASE + 1) as u16,
+            0x80,
+            btn,
+            57,
+            154,
+            35,
+            14,
+            "16:9",
+        ),
+        (
+            (beautify::RATIO_BASE + 2) as u16,
+            0x80,
+            btn,
+            94,
+            154,
+            35,
+            14,
+            "4:3",
+        ),
+        (
+            (beautify::RATIO_BASE + 3) as u16,
+            0x80,
+            btn,
+            131,
+            154,
+            35,
+            14,
+            "1:1",
+        ),
+        (
+            (beautify::RATIO_BASE + 4) as u16,
+            0x80,
+            btn,
+            168,
+            154,
+            35,
+            14,
+            "9:16",
+        ),
+        (
+            beautify::FIRST_COLOR as u16,
+            0x80,
+            btn,
+            120,
+            107,
+            16,
+            14,
+            "",
+        ),
+        (beautify::LAST_COLOR as u16, 0x80, btn, 139, 107, 16, 14, ""),
+        (beautify::PADDING_LABEL as u16, 0x82, 0, 16, 173, 58, 11, ""),
+        (beautify::RADIUS_LABEL as u16, 0x82, 0, 81, 173, 58, 11, ""),
+        (beautify::SHADOW_LABEL as u16, 0x82, 0, 146, 173, 58, 11, ""),
+        (
+            beautify::HEADER_BASE as u16,
+            0x80,
+            btn,
+            17,
+            199,
+            60,
+            13,
+            tr("beautify-header-none"),
+        ),
+        (
+            (beautify::HEADER_BASE + 1) as u16,
+            0x80,
+            btn,
+            80,
+            199,
+            60,
+            13,
+            tr("beautify-header-mac"),
+        ),
+        (
+            (beautify::HEADER_BASE + 2) as u16,
+            0x80,
+            btn,
+            143,
+            199,
+            60,
+            13,
+            tr("beautify-header-windows"),
+        ),
+        // Card 3: Dual Watermark row
+        (
+            WM_VIS_SWITCH as u16,
+            0x80,
+            btn,
+            16,
+            115,
+            61,
+            15,
+            tr("export-visible-wm"),
+        ),
+        (
+            WM_INV_SWITCH as u16,
+            0x80,
+            btn,
+            80,
+            115,
+            75,
+            15,
+            tr("export-invisible-wm"),
+        ),
+        (
+            WM_CONFIG_BTN as u16,
+            0x80,
+            btn,
+            158,
+            115,
+            46,
+            15,
+            tr("export-config-wm"),
+        ),
+        (
+            WM_LSB_HINT as u16,
+            0x82,
+            windows::Win32::System::SystemServices::SS_OWNERDRAW.0,
+            16,
+            133,
+            188,
+            23,
+            tr("export-lsb-lossy-hint"),
+        ),
+        // Card 4: Destination Filename & Folder
+        (FILE_LABEL_ID as u16, 0x82, 0, 0, 0, 0, 0, ""),
+        (FILE_EDIT_ID as u16, 0x81, edt, 16, 140, 188, 16, ""),
+        (DIR_LABEL_ID as u16, 0x82, 0, 0, 0, 0, 0, ""),
+        (DIR_EDIT_ID as u16, 0x81, edt, 16, 159, 138, 16, ""),
+        (
+            BROWSE_ID as u16,
+            0x80,
+            btn,
+            158,
+            159,
+            46,
+            16,
+            tr("export-browse-folder"),
+        ),
+        // Right Column: Live Image Preview Stage
+        (
+            PREVIEW_HEADING as u16,
+            0x82,
+            0,
+            226,
+            36,
+            54,
+            11,
+            tr("export-preview-heading"),
+        ),
+        (
+            PREVIEW_AFTER as u16,
+            0x80,
+            btn,
+            283,
+            34,
+            41,
+            14,
+            tr("export-after"),
+        ),
+        (
+            PREVIEW_BEFORE as u16,
+            0x80,
+            btn,
+            326,
+            34,
+            41,
+            14,
+            tr("export-before"),
+        ),
+        (PREVIEW_ID as u16, 0x82, 0x000D, 226, 52, 142, preview_h, ""),
+        (
+            PREVIEW_EXTENT as u16,
+            0x82,
+            0,
+            226,
+            footer_y - 20,
+            52,
+            11,
+            "",
+        ),
+        (
+            FOOTER_NOTE as u16,
+            0x82,
+            0,
+            8,
+            footer_y + 8,
+            232,
+            12,
+            tr("export-footer-note"),
+        ),
+        // Footer: Status + Cancel + Export
+        (
+            STATUS_LABEL_ID as u16,
+            0x82,
+            0x4002,
+            270,
+            footer_y - 20,
+            98,
+            12,
+            "",
+        ),
+        (
+            IDCANCEL.0 as u16,
+            0x80,
+            btn,
+            246,
+            footer_y + 5,
+            56,
+            18,
+            tr("common-cancel"),
+        ),
+        (
+            IDOK.0 as u16,
+            0x80,
+            btn,
+            308,
+            footer_y + 5,
+            68,
+            18,
+            tr("export-confirm-button"),
+        ),
+    ];
+    if long {
+        out.push((
+            SPLIT_LABEL_ID as u16,
+            0x82,
+            0,
+            16,
+            180,
+            136,
+            12,
+            tr("export-split-label"),
+        ));
+        out.push((
+            SPLIT_COMBO_ID as u16,
+            0x85,
+            WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWN as u32 | CBS_AUTOHSCROLL as u32,
+            156,
+            178,
+            48,
+            80,
+            "",
+        ));
+    }
+    out.shrink_to_fit();
+    out
 }

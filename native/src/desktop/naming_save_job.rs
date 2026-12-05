@@ -29,6 +29,7 @@ impl Job {
         policy: crate::cache_policy::Policy,
         recycle: crate::session_library::recycle::policy::Policy,
         rulers: crate::app_settings_document::RulerOptions,
+        opacity_floor_locked: bool,
         create_parent: bool,
         notify: Notify,
     ) -> std::io::Result<Self> {
@@ -41,6 +42,7 @@ impl Job {
                 document.set_recycle_policy(recycle)?;
             }
             document.set_ruler_options(rulers)?;
+            document.set_pin_opacity_floor_locked(opacity_floor_locked);
             let next = crate::settings_source::Source::from_document(path.clone(), document)?;
             if create_parent {
                 if signal.load(Ordering::Acquire) {
@@ -62,17 +64,25 @@ impl Job {
         policy: crate::cache_policy::Policy,
         recycle: crate::session_library::recycle::policy::Policy,
         rulers: crate::app_settings_document::RulerOptions,
+        opacity_floor_locked: bool,
         notify: Notify,
     ) -> std::io::Result<Self> {
         Self::spawn(notify, move |signal| {
             let prepared = if let Some(naming) = naming {
                 crate::settings_update::Prepared::prepare_with_policy(
-                    &source, naming, policy, recycle, rulers, signal,
+                    &source,
+                    naming,
+                    policy,
+                    recycle,
+                    rulers,
+                    opacity_floor_locked,
+                    signal,
                 )
             } else {
-                // Ruler preferences do not implicitly enable naming/cache autosave.
+                // Ruler/opacity preferences do not implicitly enable naming/cache autosave.
                 let mut document = (**source.document()).clone();
                 document.set_ruler_options(rulers)?;
+                document.set_pin_opacity_floor_locked(opacity_floor_locked);
                 crate::settings_update::Prepared::prepare_document(&source, document, signal)
             };
             prepared.map(Ready::Update)

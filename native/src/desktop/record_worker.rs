@@ -6,6 +6,15 @@ enum Candidate {
     Window(window_capture::FittedFrame),
     Region(crate::pixels::Pixels),
 }
+
+// Direct MP4 asks the filesystem for its current size. Sample in wall time,
+// not the stoppable presentation clock, and never catch up missed UI samples.
+fn sample_staged(next: &mut u64, now: u64, target: &AtomicU64, read: impl FnOnce() -> u64) {
+    if now >= *next {
+        target.store(read(), Ordering::Relaxed);
+        *next = now.saturating_add(u64::from(HUD_REFRESH_MS));
+    }
+}
 pub(super) fn worker(
     rect: RECT,
     window: Option<WindowTarget>,
@@ -55,24 +64,14 @@ pub(super) fn worker(
         }
         let mut sound = audio::Input::open(mode, direct)
             .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
+        let quota = otter_runtime::record_webp::MAX_RECORD_BYTES;
+        let limit_ms = u64::from(otter_runtime::record_webp::MAX_DURATION_MS);
         let mut s = if direct && mode == audio::Source::Loopback {
-            Session::loopback_mp4(&std::env::temp_dir(), size, 256 << 20, 0, cancel)
+            Session::loopback_mp4(&std::env::temp_dir(), size, quota, 0, cancel)
         } else if direct {
-            Session::direct_mp4(&std::env::temp_dir(), size, 256 << 20, 0, cancel)
+            Session::direct_mp4(&std::env::temp_dir(), size, quota, 0, cancel)
         } else {
-            Session::start(
-                &std::env::temp_dir(),
-                size,
-                fps,
-                if sound.is_some() {
-                    60_000
-                } else {
-                    u64::from(otter_runtime::record_webp::MAX_DURATION_MS)
-                },
-                256 << 20,
-                0,
-                cancel,
-            )
+            Session::start(&std::env::temp_dir(), size, fps, limit_ms, quota, 0, cancel)
         }
         .map_err(|e| e.to_string())?;
         let epoch = sound
@@ -85,6 +84,7 @@ pub(super) fn worker(
         let clock = || start.elapsed().as_millis() as u64;
         let timer = otter_runtime::record_session::wait_timer::WaitTimer::new();
         let mut audio_paused = false;
+        let mut next_size_sample = 0;
         loop {
             let generation = flags.pause.generation();
             source.retire(generation);
@@ -191,10 +191,43 @@ pub(super) fn worker(
                 }
             }
             flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
-            flags.staged.store(s.staged_bytes(), Ordering::Relaxed);
+            sample_staged(&mut next_size_sample, now, &flags.staged, || {
+                s.staged_bytes()
+            });
             // Bound idle wakeups. Capture time counts toward the next slot.
             timer
                 .wait(Duration::from_millis(s.next_wake_ms()).saturating_sub(tick_start.elapsed()));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_size_reads_at_hud_rate_even_while_paused_and_never_catches_up() {
+        let mut next = 0;
+        let bytes = AtomicU64::new(0);
+        let mut reads = 0;
+        // The worker still handles all 120 ticks, including one second of pause.
+        for frame in 0..120 {
+            sample_staged(&mut next, frame * 1000 / 60, &bytes, || {
+                reads += 1;
+                if frame < 60 {
+                    frame + 1
+                } else {
+                    60
+                }
+            });
+        }
+        assert_eq!((reads, bytes.load(Ordering::Relaxed)), (20, 60));
+        for _ in 0..10 {
+            sample_staged(&mut next, 10_000, &bytes, || {
+                reads += 1;
+                999
+            });
+        }
+        assert_eq!((reads, bytes.load(Ordering::Relaxed)), (21, 999));
+    }
 }

@@ -15,6 +15,9 @@ pub(in crate::desktop) enum Format {
     WebpLossy(u8),
 }
 impl Format {
+    pub fn white_matte(self) -> bool {
+        matches!(self, Self::Jpeg(_))
+    }
     pub fn ext(self) -> &'static str {
         match self {
             Self::Png => "png",
@@ -54,7 +57,7 @@ impl Source {
         &self,
         fmt: Format,
         wrapper: Option<&source_resolution::beautify::Settings>,
-        mark: Option<(&watermark::Settings, Option<&str>)>,
+        mark: Option<watermark::Layer<'_>>,
         stop: &AtomicBool,
         thumbnail: impl FnOnce(&IWICImagingFactory, &IWICBitmap) -> Result<()>,
     ) -> Result<Pixels> {
@@ -89,8 +92,10 @@ impl Source {
         } else {
             composed
         };
-        if let Some((settings, app)) = mark {
-            unsafe { watermark::paint(&composed.bitmap, settings, app, stop)? };
+        if let Some(mark) = mark {
+            if mark.settings.enabled {
+                unsafe { watermark::paint(&composed.bitmap, mark, stop)? };
+            }
         }
         thumbnail(&wic, &composed.bitmap)?;
         let (mut w, mut h) = (0, 0);
@@ -131,7 +136,8 @@ impl Source {
                 .ok_or_else(budget)?,
         };
         let mut encoding = crate::pixels::reserve(workspace).ok_or_else(budget)?;
-        if fmt == Format::Png {
+        let has_invisible = mark.is_some_and(|m| m.settings.invisible.enabled);
+        if fmt == Format::Png && !has_invisible {
             let (stream, size) = encode_bitmap(&wic, &composed.bitmap)?;
             drop(composed);
             check(stop)?;
@@ -147,6 +153,19 @@ impl Source {
                 .CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
         }
         drop(composed);
+        if let Some(mark) = mark.filter(|m| m.settings.invisible.enabled) {
+            let lossy = matches!(fmt, Format::Jpeg(_) | Format::WebpLossy(_));
+            watermark::embed_invisible_bgra(&mut pixels, [w, h], mark, lossy)?;
+        }
+        if fmt == Format::Png {
+            let bmp = unsafe {
+                wic.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppPBGRA, w * 4, &pixels)?
+            };
+            let (stream, size) = encode_bitmap(&wic, &bmp)?;
+            drop(bmp);
+            check(stop)?;
+            return stream_pixels(stream, size);
+        }
         match fmt {
             Format::Jpeg(q) => {
                 for i in 0..n / 4 {

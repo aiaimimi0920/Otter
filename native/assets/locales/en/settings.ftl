@@ -1,10 +1,11 @@
 tray-language = Language
-tray-tooltip = Otter · Click to restore
+tray-tooltip = Otter
 tray-exit = Exit
 tray-capture = Capture
 tray-live-capture = Live capture…
 tray-long-capture = Scrolling capture
 tray-open-image = Edit image
+tray-detect-watermark = Detect invisible watermark…
 tray-receive = Receive projection
 tray-autostart = Start with Windows
 tray-autostart-other = Start with Windows (another Otter installation)

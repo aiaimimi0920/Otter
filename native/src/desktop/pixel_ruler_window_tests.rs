@@ -58,7 +58,7 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
                 // Each entry scenario starts with no completed rulers. Persistence
                 // across mode switches is covered by the multi-ruler fixture.
                 c.ruler.list.marks.clear();
-                c.ruler.list.changed();
+                c.ruler.list.marks_changed();
                 c.viewport.origin = Default::default();
                 c.viewport.scale = zoom * 96. / GetDpiForWindow(hwnd) as f32;
             }
@@ -259,7 +259,7 @@ fn private_pin_hover_measures_only_presented_mask_in_export_coordinates() {
         };
         paint();
         let menu = context_menu::build(&f.state).unwrap();
-        assert_ne!(
+        assert_eq!(
             GetMenuState(menu.0, hud::TOGGLE as u32, MF_BYCOMMAND),
             u32::MAX
         );

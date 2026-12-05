@@ -40,7 +40,8 @@ impl Choice {
         }
     }
 }
-const LIMIT: usize = 256 << 20;
+const LIMIT: u64 = otter_runtime::record_webp::MAX_RECORD_BYTES;
+const DECODER_MEMORY_LIMIT: usize = 256 << 20;
 fn check(stop: &AtomicBool) -> io::Result<()> {
     if stop.load(Ordering::Acquire) {
         Err(io::Error::other("recording export cancelled"))
@@ -168,10 +169,7 @@ pub(in crate::desktop) fn encode(
     if audio.is_some() && choice.format != Format::Mp4 {
         return Err(io::Error::other("audio grant requires MP4"));
     }
-    if out.metadata()?.len() != 0
-        || out.stream_position()? != 0
-        || source.encoded_len() > LIMIT as u64
-    {
+    if out.metadata()?.len() != 0 || out.stream_position()? != 0 || source.encoded_len() > LIMIT {
         return Err(io::Error::other("invalid recording extent"));
     }
     let direct = source.direct_mp4();
@@ -216,19 +214,19 @@ pub(in crate::desktop) fn encode(
     let working = count * stride + count * 4;
     let _lease =
         pixels::reserve(working).ok_or_else(|| io::Error::other("recording decoder budget"))?;
-    dec.set_memory_limit(LIMIT);
+    dec.set_memory_limit(DECODER_MEMORY_LIMIT);
     let mut rgb = vec![0; count * stride];
     let size = [w as u16, h as u16];
     let mut sink = match choice.format {
-        Format::Webp => Sink::Webp(Webp::start(out, size, LIMIT as u64, stop)?),
-        Format::Gif => Sink::Gif(Gif::start(out, size, LIMIT, stop)?),
+        Format::Webp => Sink::Webp(Webp::start(out, size, LIMIT, stop)?),
+        Format::Gif => Sink::Gif(Gif::start(out, size, LIMIT as usize, stop)?),
         Format::Mp4 => {
             let open = if audio.is_some() {
                 Mp4::audio_on_disk
             } else {
                 Mp4::on_disk
             };
-            Sink::Mp4(open(out, LIMIT as u64, [w, h], fps, stop).map_err(io::Error::other)?)
+            Sink::Mp4(open(out, LIMIT, [w, h], fps, stop).map_err(io::Error::other)?)
         }
     };
     let mut mp4_bgra = if choice.format == Format::Mp4 {

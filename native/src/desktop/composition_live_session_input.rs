@@ -14,27 +14,24 @@ impl Session {
         if self.stopping
             || self.remote_input.is_some()
             || self.capture_result.is_some()
-            || self.window.as_ref().is_none_or(|w| {
-                !w.is_alive() || !w.source_activation_requested() || w.group_input_blocked()
-            })
+            || self
+                .window
+                .as_ref()
+                .is_none_or(|w| !w.is_alive() || w.group_input_blocked())
         {
             return;
         }
         let Some(protection) = &self.protection else {
             return;
         };
-        if !protection.recalled()
-            || self.target.as_ref().is_none_or(|target| unsafe {
-                !windows::Win32::UI::WindowsAndMessaging::IsIconic(target.hwnd()).as_bool()
-            })
-        {
+        if !protection.needs_background_resume() {
             return;
         }
         match owner.resume_minimized(protection) {
             Ok(_) => {
                 self.disable_input();
                 if let Some(window) = &self.window {
-                    window.defer_input_resume();
+                    window.defer_input_resume_if_desired();
                 }
             }
             Err(error) => {
@@ -58,7 +55,10 @@ impl Session {
             return;
         }
         if self.target.as_ref().is_some_and(|target| unsafe {
-            windows::Win32::UI::WindowsAndMessaging::IsIconic(target.hwnd()).as_bool()
+            let hwnd = target.hwnd();
+            windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
+                || (self.protection.is_some()
+                    && !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool())
         }) {
             // Background recovery initiated by B must await a new journal ACK, without clearing the queued first input.
             if self.protection.is_some()

@@ -1,26 +1,36 @@
-//! Validate service-address drafts only on confirmation; standard Win32 dialogs provide Tab, Enter, Escape, and focus restoration.
+//! Dark-glass Loom authorization & Art ID input dialog; validates drafts on confirmation and zeroes secrets.
+use crate::desktop::modal_shell::{self, controls::Style};
 use windows::{
     core::HSTRING,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+    },
 };
+
 #[path = "device_authorization_dialog_template.rs"]
 mod layout;
+
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
+
 struct Input<'a> {
     initial: &'a str,
     result: Option<String>,
     art: bool,
     password: zeroize::Zeroizing<String>,
 }
+
 pub(super) unsafe fn show(
     owner: HWND,
     initial: &str,
 ) -> Option<(String, zeroize::Zeroizing<String>)> {
     show_input(owner, initial, false)
 }
+
 pub(super) unsafe fn show_art(owner: HWND) -> Option<String> {
     show_input(owner, "", true).map(|(value, _)| value)
 }
+
 unsafe fn show_input(
     owner: HWND,
     initial: &str,
@@ -48,20 +58,25 @@ unsafe fn show_input(
     }
     input.result.map(|value| (value, input.password))
 }
+
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    let ptr = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER)) as *mut Input<'_>;
+    let art_flag = !ptr.is_null() && (*ptr).art;
+    if let Some(r) = modal_shell::handle_chrome(
+        hwnd,
+        message,
+        wp,
+        lp,
+        layout::cards(art_flag),
+        Some(layout::footer_y(art_flag)),
+    ) {
+        return r;
+    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
         let input = &*(lp.0 as *const Input<'_>);
-        for id in [1, 2] {
-            if let Ok(button) = GetDlgItem(Some(hwnd), id) {
-                let _ = crate::desktop::dialog_controls::button(button);
-            }
-        }
-        for id in [101, 102] {
-            if let Ok(edit) = GetDlgItem(Some(hwnd), id) {
-                let _ = crate::desktop::dialog_controls::edit(edit);
-            }
-        }
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = modal_shell::install(hwnd, &[101, 102], &[], &[1, 2]);
         if let Ok(edit) = GetDlgItem(Some(hwnd), 102) {
             let _ = ShowWindow(edit, if input.art { SW_HIDE } else { SW_SHOW });
             SendMessageW(edit, 0x00C5, Some(WPARAM(256)), Some(LPARAM(0)));
@@ -82,46 +97,49 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         place(hwnd);
         return 0;
     }
-    if let Some(result) = crate::desktop::dialog_controls::background(message, wp, lp) {
-        return result;
+    if message == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), 0);
+        return 0;
     }
-    if message == WM_DRAWITEM {
-        let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
-        crate::desktop::dialog_controls::draw_button(item, item.CtlID == IDOK.0 as u32);
+    if message == WM_DRAWITEM && lp.0 != 0 {
+        let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+        let style = if item.CtlID == IDOK.0 as u32 {
+            Style::Primary
+        } else {
+            Style::Ghost
+        };
+        modal_shell::controls::draw(item, style, modal_shell::BG_FOOTER);
         return 1;
     }
     if message == WM_CLOSE || (message == WM_COMMAND && wp.0 & 0xffff == IDCANCEL.0 as usize) {
         let _ = EndDialog(hwnd, 0);
         return 1;
     }
-    if message != WM_COMMAND || wp.0 & 0xffff != IDOK.0 as usize {
+    if message != WM_COMMAND || wp.0 & 0xffff != IDOK.0 as usize || ptr.is_null() {
         return 0;
     }
-    let input = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER)) as *mut Input<'_>;
-    if input.is_null() {
-        return 0;
-    }
+    let input = &mut *ptr;
     let mut buffer = [0u16; 2050];
     let count = GetDlgItemTextW(hwnd, 101, &mut buffer) as usize;
     let value = String::from_utf16_lossy(&buffer[..count]);
-    let validated = if (*input).art {
+    let validated = if input.art {
         crate::live_relay_viewer_identity::identifier(&value).then_some(value.clone())
     } else {
         crate::device_session_attempt::canonical_origin(&value).ok()
     };
     if let Some(origin) = validated {
-        if !(*input).art {
+        if !input.art {
             let mut secret = zeroize::Zeroizing::new([0u16; 257]);
             let count = GetDlgItemTextW(hwnd, 102, &mut *secret) as usize;
-            (*input).password = zeroize::Zeroizing::new(String::from_utf16_lossy(&secret[..count]));
+            input.password = zeroize::Zeroizing::new(String::from_utf16_lossy(&secret[..count]));
         }
-        (*input).result = Some(origin);
+        input.result = Some(origin);
         let _ = EndDialog(hwnd, 1);
     } else {
         let _ = SetDlgItemTextW(
             hwnd,
             103,
-            &HSTRING::from(if (*input).art {
+            &HSTRING::from(if input.art {
                 crate::ui_text::text("device-dialog-art-invalid")
             } else {
                 crate::ui_text::text("device-dialog-endpoint-invalid")
@@ -206,6 +224,7 @@ mod tests {
             )
             .unwrap();
             let edit = GetDlgItem(Some(hwnd), 101).unwrap();
+            crate::desktop::modal_bitmap_fixture::print(hwnd, "device-authorization");
             assert_eq!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0, 0);
             for id in [1, 2] {
                 let button = GetDlgItem(Some(hwnd), id).unwrap();

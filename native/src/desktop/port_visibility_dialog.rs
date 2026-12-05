@@ -1,26 +1,38 @@
-//! One modal port draft; neither borrow Application nor modify Workspace or the graph in window callbacks.
+//! Dark-glass Port Visibility modal with one-click inline `[默认 | 显示 | 隐藏]` pills per row.
+//! Holds an isolated draft only; neither borrows Application nor mutates Workspace inside callbacks.
 use super::*;
-use crate::desktop::document_window::parameter_panel::theme;
+use crate::desktop::modal_shell::{self, controls::Style};
 use std::cell::{Cell, RefCell};
-use windows::Win32::{Graphics::Gdi::*, UI::Controls::*};
+use windows::Win32::{
+    Graphics::Gdi::*,
+    UI::{
+        Controls::*,
+        Input::KeyboardAndMouse::{SetFocus, VK_LEFT, VK_RIGHT},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+    },
+};
+
 #[path = "port_visibility_model.rs"]
 mod model;
 #[path = "port_visibility_template.rs"]
 mod template;
 pub(super) use model::Model;
+
 const PORTS: u16 = 101;
 const MODE: u16 = 102;
 const DEFAULT: u16 = 103;
 const STATUS: u16 = 104;
-// DWL_USER is still 8 on x64; the Dialog pointer follows the message result and DLGPROC, so do not reuse 32-bit offsets.
+const LIST_SUB: usize = 0x504F_5254;
 const DWLP_USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
+
 struct Dialog {
     model: RefCell<Model>,
     accepted: Cell<bool>,
     protected: bool,
     error: RefCell<Option<Error>>,
 }
+
 pub(super) unsafe fn show(
     owner: HWND,
     model: Model,
@@ -51,12 +63,29 @@ pub(super) unsafe fn show(
         .get()
         .then(|| dialog.model.into_inner().visibility))
 }
+
 unsafe fn child(hwnd: HWND, id: u16) -> HWND {
     GetDlgItem(Some(hwnd), id as i32).unwrap_or_default()
 }
+
 unsafe fn selected(hwnd: HWND, id: u16, message: u32) -> Option<usize> {
     usize::try_from(SendMessageW(child(hwnd, id), message, None, None).0).ok()
 }
+
+unsafe fn apply_mode_edit(hwnd: HWND, dialog: &Dialog, index: usize, mode: usize) {
+    let valid = dialog.model.borrow_mut().edit(index, mode).is_ok();
+    let _ = SetWindowTextW(
+        child(hwnd, STATUS),
+        &HSTRING::from(if valid {
+            ""
+        } else {
+            crate::ui_text::text("port-limit-exceeded")
+        }),
+    );
+    refresh(hwnd, dialog);
+    let _ = InvalidateRect(Some(child(hwnd, PORTS)), None, false);
+}
+
 unsafe fn refresh(hwnd: HWND, dialog: &Dialog) {
     let Some(index) = selected(hwnd, PORTS, LB_GETCURSEL) else {
         return;
@@ -78,6 +107,187 @@ unsafe fn refresh(hwnd: HWND, dialog: &Dialog) {
         }),
     );
 }
+
+unsafe fn pill_bounds(rc: RECT, pill_idx: usize, hwnd: HWND) -> RECT {
+    let w = modal_shell::px(hwnd, 54);
+    let gap = modal_shell::px(hwnd, 4);
+    let total = w * 3 + gap * 2;
+    let x0 = rc.right - modal_shell::px(hwnd, 12) - total + (pill_idx as i32) * (w + gap);
+    let pad_y = modal_shell::px(hwnd, 8);
+    RECT {
+        left: x0,
+        top: rc.top + pad_y,
+        right: x0 + w,
+        bottom: rc.bottom - pad_y,
+    }
+}
+
+unsafe extern "system" fn list_proc(
+    list: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    raw: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(list, Some(list_proc), id);
+        return DefSubclassProc(list, msg, wp, lp);
+    }
+    if msg == WM_KEYDOWN && [VK_LEFT.0 as usize, VK_RIGHT.0 as usize].contains(&wp.0) {
+        if let Ok(parent) = GetParent(list) {
+            let dialog = &*(raw as *const Dialog);
+            if let Some(row) = selected(parent, PORTS, LB_GETCURSEL) {
+                let current = dialog.model.borrow().mode(row);
+                if let Some(current) = current {
+                    let delta = if wp.0 == VK_LEFT.0 as usize { 2 } else { 1 };
+                    apply_mode_edit(parent, dialog, row, (current + delta) % 3);
+                }
+            }
+        }
+        return LRESULT(0);
+    }
+    if msg == WM_LBUTTONDOWN {
+        let hit = SendMessageW(list, LB_ITEMFROMPOINT, None, Some(lp)).0 as usize;
+        if (hit >> 16) == 0 {
+            let row = hit & 0xffff;
+            let mut item_rc = RECT::default();
+            if SendMessageW(
+                list,
+                LB_GETITEMRECT,
+                Some(WPARAM(row)),
+                Some(LPARAM(&mut item_rc as *mut _ as isize)),
+            )
+            .0 != LB_ERR as isize
+            {
+                let pt = POINT {
+                    x: lp.0 as i16 as i32,
+                    y: (lp.0 >> 16) as i16 as i32,
+                };
+                for m in 0..3 {
+                    if PtInRect(&pill_bounds(item_rc, m, list), pt).as_bool() {
+                        let _ = SetFocus(Some(list));
+                        SendMessageW(list, LB_SETCURSEL, Some(WPARAM(row)), None);
+                        if let Ok(parent) = GetParent(list) {
+                            apply_mode_edit(parent, &*(raw as *const Dialog), row, m);
+                        }
+                        return LRESULT(0);
+                    }
+                }
+            }
+        }
+    }
+    DefSubclassProc(list, msg, wp, lp)
+}
+
+unsafe fn draw_port_row(item: &DRAWITEMSTRUCT, dialog: &Dialog) {
+    let rc = item.rcItem;
+    let selected_row = item.itemState.0 & ODS_SELECTED.0 != 0;
+    let hwnd = item.hwndItem;
+    let px = |n| modal_shell::px(hwnd, n);
+    let _ = neuro_mini_ui::paint_batch::control(item.hDC, rc, |dc| {
+        modal_shell::aa::fill(dc, rc, modal_shell::bg_modal());
+        if item.itemID != u32::MAX {
+            let idx = item.itemID as usize;
+            let info = {
+                let m = dialog.model.borrow();
+                m.rows
+                    .get(idx)
+                    .map(|r| (r.label.clone(), m.mode(idx).unwrap_or(0)))
+            };
+            if let Some((lbl, active_mode)) = info {
+                let card = RECT {
+                    top: rc.top + px(2),
+                    bottom: rc.bottom - px(2),
+                    ..rc
+                };
+                modal_shell::aa::rounded(
+                    dc,
+                    card,
+                    px(10),
+                    modal_shell::BG_CARD,
+                    if selected_row {
+                        0x405063
+                    } else {
+                        modal_shell::BORDER_CARD
+                    },
+                );
+                let first = pill_bounds(rc, 0, hwnd);
+                let last = pill_bounds(rc, 2, hwnd);
+                modal_shell::segments::track(
+                    hwnd,
+                    dc,
+                    modal_shell::aa::inset(
+                        RECT {
+                            right: last.right,
+                            ..first
+                        },
+                        -px(3),
+                    ),
+                );
+                let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
+                let ui_font = if font.0 == 0 {
+                    GetStockObject(DEFAULT_GUI_FONT)
+                } else {
+                    HGDIOBJ(font.0 as _)
+                };
+                // The stock monospace font cannot render international port
+                // names; use the dialog's Unicode font for those rows.
+                let old_f = SelectObject(
+                    dc,
+                    if lbl.is_ascii() {
+                        GetStockObject(ANSI_FIXED_FONT)
+                    } else {
+                        ui_font
+                    },
+                );
+                let _ = SetBkMode(dc, TRANSPARENT);
+                let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::text_main()));
+                let first_pill = pill_bounds(rc, 0, item.hwndItem);
+                let mut text_rc = rc;
+                text_rc.left += modal_shell::px(item.hwndItem, 8);
+                text_rc.right =
+                    (first_pill.left - modal_shell::px(item.hwndItem, 6)).max(text_rc.left);
+                let mut wchars: Vec<u16> = lbl.encode_utf16().collect();
+                if !wchars.is_empty() {
+                    DrawTextW(
+                        dc,
+                        &mut wchars,
+                        &mut text_rc,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+                }
+                SelectObject(dc, ui_font);
+                let keys = ["port-use-default", "port-visible", "port-hidden"];
+                for (m, key) in keys.into_iter().enumerate() {
+                    let mut pr = pill_bounds(rc, m, item.hwndItem);
+                    let on = active_mode == m;
+                    if on {
+                        modal_shell::aa::rounded(dc, pr, px(7), 0x313B27, modal_shell::accent());
+                    }
+                    let _ = SetTextColor(
+                        dc,
+                        modal_shell::bgr(if on {
+                            modal_shell::accent()
+                        } else {
+                            modal_shell::text_muted()
+                        }),
+                    );
+                    let mut ptxt: Vec<u16> = crate::ui_text::text(key).encode_utf16().collect();
+                    DrawTextW(
+                        dc,
+                        &mut ptxt,
+                        &mut pr,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+                }
+                let _ = SelectObject(dc, old_f);
+            }
+        }
+        Ok(())
+    });
+}
+
 unsafe fn init(hwnd: HWND, dialog: &Dialog) -> Result<()> {
     SetWindowDisplayAffinity(
         hwnd,
@@ -87,10 +297,23 @@ unsafe fn init(hwnd: HWND, dialog: &Dialog) -> Result<()> {
             WDA_NONE
         },
     )?;
-    crate::desktop::tool_panel::font::update(
-        hwnd,
-        windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd),
-    )?;
+    modal_shell::install(hwnd, &[], &[MODE as i32], &[IDOK.0, IDCANCEL.0])?;
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd);
+    crate::desktop::tool_panel::font::update(hwnd, dpi)?;
+    let list = child(hwnd, PORTS);
+    SendMessageW(
+        list,
+        LB_SETITEMHEIGHT,
+        Some(WPARAM(0)),
+        Some(LPARAM(modal_shell::px(hwnd, 40) as isize)),
+    );
+    let _ = SetWindowSubclass(
+        list,
+        Some(list_proc),
+        LIST_SUB,
+        (dialog as *const Dialog) as usize,
+    );
+
     let labels: Vec<_> = dialog
         .model
         .borrow()
@@ -100,7 +323,7 @@ unsafe fn init(hwnd: HWND, dialog: &Dialog) -> Result<()> {
         .collect();
     for label in labels {
         if SendMessageW(
-            child(hwnd, PORTS),
+            list,
             LB_ADDSTRING,
             None,
             Some(LPARAM(HSTRING::from(label).as_ptr() as isize)),
@@ -122,12 +345,13 @@ unsafe fn init(hwnd: HWND, dialog: &Dialog) -> Result<()> {
             return Err(Error::from(E_OUTOFMEMORY));
         }
     }
-    SendMessageW(child(hwnd, PORTS), LB_SETCURSEL, Some(WPARAM(0)), None);
+    SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
     SendMessageW(hwnd, DM_SETDEFID, Some(WPARAM(IDOK.0 as usize)), None);
     fonts(hwnd);
     refresh(hwnd, dialog);
     Ok(())
 }
+
 unsafe fn fonts(hwnd: HWND) {
     for id in [
         PORTS,
@@ -147,10 +371,22 @@ unsafe fn fonts(hwnd: HWND) {
         );
     }
 }
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     std::panic::catch_unwind(|| dispatch(hwnd, msg, wp, lp)).unwrap_or(0)
 }
+
 unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if let Some(r) = modal_shell::handle_chrome(
+        hwnd,
+        msg,
+        wp,
+        lp,
+        &template::CARDS,
+        Some(template::FOOTER_Y),
+    ) {
+        return r;
+    }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, DWLP_USER, lp.0);
     }
@@ -186,6 +422,12 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 let _ = EndDialog(hwnd, 0);
             } else {
                 fonts(hwnd);
+                SendMessageW(
+                    child(hwnd, PORTS),
+                    LB_SETITEMHEIGHT,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(modal_shell::px(hwnd, 40) as isize)),
+                );
                 let _ = SetWindowPos(
                     hwnd,
                     None,
@@ -208,41 +450,35 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 let _ = EndDialog(hwnd, 1);
             } else if id == PORTS && code == LBN_SELCHANGE {
                 refresh(hwnd, dialog);
+                let _ = InvalidateRect(Some(child(hwnd, PORTS)), None, false);
             } else if id == MODE && code == CBN_SELCHANGE {
                 if let (Some(index), Some(mode)) = (
                     selected(hwnd, PORTS, LB_GETCURSEL),
                     selected(hwnd, MODE, CB_GETCURSEL),
                 ) {
-                    let valid = dialog.model.borrow_mut().edit(index, mode).is_ok();
-                    let _ = SetWindowTextW(
-                        child(hwnd, STATUS),
-                        &HSTRING::from(if valid {
-                            ""
-                        } else {
-                            crate::ui_text::text("port-limit-exceeded")
-                        }),
-                    );
-                    refresh(hwnd, dialog);
+                    apply_mode_edit(hwnd, dialog, index, mode);
                 }
             }
             1
         }
-        WM_ERASEBKGND => {
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            theme::fill(HDC(wp.0 as *mut _), &rect, theme::PANEL);
-            1
-        }
         WM_DRAWITEM if lp.0 != 0 => {
-            theme::button(&*(lp.0 as *const DRAWITEMSTRUCT));
+            let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+            if item.CtlID == PORTS as u32 {
+                draw_port_row(item, dialog);
+            } else {
+                let style = if item.CtlID == IDOK.0 as u32 {
+                    Style::Primary
+                } else {
+                    Style::Ghost
+                };
+                modal_shell::controls::draw(item, style, modal_shell::BG_FOOTER);
+            }
             1
-        }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
-            theme::colors(msg, wp, lp, false).0
         }
         _ => 0,
     }
 }
+
 #[cfg(test)]
 #[path = "port_visibility_dialog_tests.rs"]
 mod tests;

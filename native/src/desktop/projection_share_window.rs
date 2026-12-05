@@ -207,13 +207,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
         let m = &*ptr;
         m.hwnd.set(Some(hwnd));
-        for id in [1, 2, 103, 104, 105, 108, 109, 110] {
-            if let Ok(button) = GetDlgItem(Some(hwnd), id) {
-                let _ = crate::desktop::dialog_controls::button(button);
-            }
-        }
+        let _ = crate::desktop::modal_shell::install(
+            hwnd,
+            &[101],
+            &[],
+            &[1, 2, 103, 104, 105, 108, 109, 110],
+        );
+        let _ = crate::desktop::modal_shell::segments::register(hwnd, &[&[104, 105], &[109, 110]]);
         if let Ok(edit) = GetDlgItem(Some(hwnd), 101) {
-            let _ = crate::desktop::dialog_controls::edit(edit);
             SendMessageW(edit, 0x00c5, Some(WPARAM(MAX_TEXT)), Some(LPARAM(0)));
             SendMessageW(
                 edit,
@@ -294,14 +295,39 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             1
         }
+        WM_ERASEBKGND if wp.0 != 0 => {
+            use crate::desktop::modal_shell::{self, aa, px};
+            let dc = HDC(wp.0 as _);
+            modal_shell::paint_surface(hwnd, dc, &[], None);
+            if !m.receive && !m.qr.get() {
+                let mut bounds = RECT::default();
+                if GetClientRect(hwnd, &mut bounds).is_ok() {
+                    aa::rounded(
+                        dc,
+                        RECT {
+                            left: px(hwnd, 8),
+                            top: px(hwnd, 66),
+                            right: bounds.right - px(hwnd, 8),
+                            bottom: px(hwnd, 136),
+                        },
+                        px(hwnd, 10),
+                        modal_shell::BG_CARD,
+                        modal_shell::BORDER_CARD,
+                    );
+                }
+            }
+            1
+        }
         WM_DRAWITEM => {
             draw(m, &*(lp.0 as *const DRAWITEMSTRUCT));
             1
         }
-        WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
-            crate::desktop::dialog_controls::background(message, wp, lp).unwrap()
+        WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
+            crate::desktop::modal_shell::handle_chrome(hwnd, message, wp, lp, &[], None)
+                .unwrap_or(0)
         }
-        _ => 0,
+        _ => crate::desktop::modal_shell::handle_chrome(hwnd, message, wp, lp, &[], None)
+            .unwrap_or(0),
     }
 }
 unsafe fn choose(m: &Rc<Model>) -> Result<()> {
@@ -400,9 +426,25 @@ unsafe fn draw(m: &Model, item: &DRAWITEMSTRUCT) {
         }
         return;
     }
-    let active = (item.CtlID == 104 && m.qr.get())
-        || (item.CtlID == 105 && !m.qr.get())
-        || (item.CtlID == 109 && !m.public.get())
-        || (item.CtlID == 110 && m.public.get());
-    crate::desktop::dialog_controls::draw_button(item, active);
+    if item.CtlID == 2 {
+        crate::desktop::modal_shell::controls::draw_close(item);
+        return;
+    }
+    use crate::desktop::modal_shell::{self, controls::Style};
+    let style = match item.CtlID {
+        1 => Style::Primary,
+        104 => Style::Segment { active: m.qr.get() },
+        105 => Style::Segment {
+            active: !m.qr.get(),
+        },
+        109 => Style::Segment {
+            active: !m.public.get(),
+        },
+        110 => Style::Segment {
+            active: m.public.get(),
+        },
+        108 if !m.receive => Style::Danger,
+        _ => Style::Ghost,
+    };
+    modal_shell::controls::draw(item, style, modal_shell::bg_modal());
 }

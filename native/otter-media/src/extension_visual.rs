@@ -22,7 +22,12 @@ pub enum Bounds {
 impl Bounds {
     pub fn resolve(self, size: [f32; 2]) -> [f32; 4] {
         match self {
-            Self::Fixed(bounds) => bounds,
+            Self::Fixed([x, y, w, h]) => [
+                x,
+                y,
+                w.min((size[0] - x).max(0.)),
+                h.min((size[1] - y).max(0.)),
+            ],
             Self::UnitInset(inset) => [
                 inset,
                 inset,
@@ -163,6 +168,8 @@ pub fn source_current(store: &Store, item: &Stored, revision: u64) -> bool {
             })
 }
 fn prepare(d: Descriptor<'_>, attachment: &Stored) -> Option<Visual> {
+    let outline_ocr =
+        attachment.attachment.plugin() == OCR && attachment.attachment.type_id() == OCR_RESULT;
     if d.fallback {
         return scene::sanitize(
             d.payload.get("surfaceScene")?,
@@ -170,7 +177,12 @@ fn prepare(d: Descriptor<'_>, attachment: &Stored) -> Option<Visual> {
             true,
             attachment.visible,
         )
-        .map(|scene| visual(d, attachment, scene));
+        .map(|mut scene| {
+            if outline_ocr {
+                scene::outline_ocr_blocks(&mut scene);
+            }
+            visual(d, attachment, scene)
+        });
     }
     let attached = d.payload.get("attachmentScenePath").map(|path| {
         let path = path.as_str()?.strip_prefix('/')?;
@@ -193,7 +205,7 @@ fn prepare(d: Descriptor<'_>, attachment: &Stored) -> Option<Visual> {
         }
         scene::sanitize(value, d.command, true, attachment.visible)
     });
-    let scene = attached.flatten().or_else(|| {
+    let mut scene = attached.flatten().or_else(|| {
         scene::sanitize(
             d.payload.get("scene")?,
             d.command,
@@ -201,6 +213,9 @@ fn prepare(d: Descriptor<'_>, attachment: &Stored) -> Option<Visual> {
             attachment.visible,
         )
     })?;
+    if outline_ocr {
+        scene::outline_ocr_blocks(&mut scene);
+    }
     Some(visual(d, attachment, scene))
 }
 fn visual(d: Descriptor<'_>, attachment: &Stored, scene: Value) -> Visual {

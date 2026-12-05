@@ -22,7 +22,8 @@ pub enum Source {
     Microphone,
 }
 const BYTES_MS: usize = 96; // 48 kHz mono PCM16
-const MAX: usize = 60_000 * BYTES_MS;
+pub const MAX_DURATION_MS: u64 = crate::record_webp::MAX_DURATION_MS as u64;
+const MAX: usize = (MAX_DURATION_MS as usize) * BYTES_MS;
 // A timestamp one QPC unit before consent is still before consent, even
 // though its distance is smaller than one sample period. Both sinks must
 // clip that sample rather than truncate the signed offset towards zero.
@@ -47,7 +48,7 @@ impl Track {
         })
     }
     pub fn slice(&self, start: u32, end: u32) -> io::Result<&[u8]> {
-        if start >= end || end > 60_000 {
+        if start >= end || u64::from(end) > MAX_DURATION_MS {
             return Err(io::Error::other("invalid audio trim"));
         }
         let last = self.origin + end as usize * BYTES_MS;
@@ -111,7 +112,7 @@ impl Capture {
         if cancel.load(Ordering::Acquire) {
             return Err(io::Error::other("audio cancelled"));
         }
-        if elapsed > 60_000 {
+        if elapsed > MAX_DURATION_MS {
             return Err(io::Error::other("audio duration limit"));
         }
         if let Some((base, offset)) = self.segment {
@@ -170,7 +171,11 @@ impl Capture {
         let first = self
             .first
             .ok_or_else(|| io::Error::other("empty audio timeline"))?;
-        if self.segment.is_some() || elapsed > 60_000 || first > elapsed || first >= 60_000 {
+        if self.segment.is_some()
+            || elapsed > MAX_DURATION_MS
+            || first > elapsed
+            || first >= MAX_DURATION_MS
+        {
             return Err(io::Error::other("unsealed audio timeline"));
         }
         if self.source == Source::Microphone && self.track.end <= first as usize * BYTES_MS {

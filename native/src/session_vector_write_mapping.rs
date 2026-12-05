@@ -11,6 +11,9 @@ pub(super) fn callout(
     };
     if let Some(tip) = text.callout() {
         object.insert("calloutTip".into(), encode(tip)?);
+        if let Some((rgb, alpha)) = text.leader_color() {
+            object.insert("leaderColor".into(), color(rgb, alpha).into());
+        }
         if !text.curve().is_empty() {
             object.insert(
                 "calloutCurve".into(),
@@ -25,6 +28,17 @@ pub(super) fn callout(
         }
     }
     Ok(())
+}
+pub(super) fn text_alignment(
+    object: &mut Map<String, Value>,
+    text: &crate::text_annotation::TextAnnotation,
+) {
+    if text.align_h() != crate::text_annotation::TextAlignH::Left {
+        object.insert("alignH".into(), text.align_h().as_str().into());
+    }
+    if text.align_v() != crate::text_annotation::TextAlignV::Top {
+        object.insert("alignV".into(), text.align_v().as_str().into());
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Mapping {
@@ -173,6 +187,9 @@ impl Mapping {
             object.insert("fontSize".into(), finite(text.font_size())?);
             if let Some(b) = text.geometry() {
                 object.insert("boxWidth".into(), finite(b.width())?);
+                if b.min_height() > 0.0 {
+                    object.insert("boxHeight".into(), finite(b.min_height())?);
+                }
                 object.insert("boxPadding".into(), finite(b.padding())?);
             }
             if stroke.tool == Tool::Text {
@@ -205,7 +222,7 @@ impl Mapping {
         } else if valid.with_corner_radius_value(radius).is_none() {
             return Err(Error::Unsupported);
         }
-        if matches!(stroke.tool, Tool::Blur | Tool::Mosaic) {
+        if matches!(stroke.tool, Tool::Blur | Tool::Mosaic) && stroke.solid_mask.is_none() {
             let strength = number(object.get("strength").ok_or(Error::Shape)?)?;
             if (stroke.tool == Tool::Blur && !(1.0..=64.0).contains(&strength))
                 || (stroke.tool == Tool::Mosaic

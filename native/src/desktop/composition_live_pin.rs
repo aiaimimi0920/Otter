@@ -1,11 +1,135 @@
 //! Yellow corners select Live pins; local keys bypass source-input queues, and application single slots prepare edit snapshots.
 use super::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*};
 
 #[derive(Default)]
 pub(super) struct Pin {
     pub selected: Cell<bool>,
     pub request: Cell<Option<(usize, isize, [u8; 256])>>,
+    pub board: super::super::board::SharedLiveBoard,
+    pub guide: super::super::chrome::GuideState,
+}
+
+impl Pin {
+    pub(super) fn chrome_flags(&self) -> super::super::chrome::ChromeFlags {
+        let hovered = self.guide.corner_hovered.get();
+        super::super::chrome::ChromeFlags {
+            selected: self.selected.get(),
+            corner_hovered: hovered,
+            show_guide: !self.board.is_active() && (hovered || self.guide.intro_visible.get()),
+        }
+    }
+}
+
+pub(super) unsafe fn arm_intro_guide(hwnd: HWND, state: &State) {
+    state.pin.guide.intro_visible.set(true);
+    let _ = SetTimer(
+        Some(hwnd),
+        super::super::chrome::LIVE_GUIDE_TIMER,
+        3600,
+        None,
+    );
+}
+
+pub(super) unsafe fn sync_board_input(hwnd: HWND, state: &State) {
+    if state.pin.board.blocks_source_input() {
+        input::suspend(hwnd, state);
+    } else {
+        state.pin.selected.set(false);
+        if !state.popup_noactivate.get() && IsWindowVisible(hwnd).as_bool() {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+        input::resume(state);
+    }
+}
+
+pub(super) unsafe fn toggle_board(hwnd: HWND, state: &State) {
+    state.pin.board.toggle(hwnd);
+    sync_board_input(hwnd, state);
+}
+
+pub(super) unsafe fn board_input(
+    hwnd: HWND,
+    state: &State,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> bool {
+    if state.closed.get() || state.group_locked.get() || state.group_hidden.get() {
+        return false;
+    }
+    if msg == WM_TIMER && wp.0 == super::super::board::LIVE_BOARD_TIMER {
+        state.pin.board.on_timer(hwnd);
+        return true;
+    }
+    if msg == WM_TIMER && wp.0 == super::super::chrome::LIVE_GUIDE_TIMER {
+        let _ = KillTimer(Some(hwnd), super::super::chrome::LIVE_GUIDE_TIMER);
+        if state.pin.guide.intro_visible.replace(false) {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        return true;
+    }
+    if !state.pin.board.is_active() {
+        if msg == WM_SETCURSOR && (lp.0 & 0xffff) == HTCLIENT as isize {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_ok() && ScreenToClient(hwnd, &mut pt).as_bool() {
+                let packed = LPARAM(
+                    (u32::from(pt.x as i16 as u16) | (u32::from(pt.y as i16 as u16) << 16))
+                        as isize,
+                );
+                if menu::corner(hwnd, state, packed) {
+                    if let Ok(cur) = LoadCursorW(None, IDC_SIZEALL) {
+                        SetCursor(Some(cur));
+                        return true;
+                    }
+                }
+            }
+        } else if msg == WM_MOUSEMOVE {
+            let hot = menu::corner(hwnd, state, lp);
+            if state.pin.guide.corner_hovered.replace(hot) != hot {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        } else if msg == WM_MOUSELEAVE && state.pin.guide.corner_hovered.replace(false) {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+    if msg == crate::desktop::overlay_board_text::INLINE_EDIT_MSG {
+        return state.pin.board.on_inline_msg(hwnd, wp, lp);
+    }
+    if msg == crate::desktop::overlay_board_strip::STRIP_EXEC_MSG {
+        let handled = state.pin.board.on_strip_exec(hwnd, wp, lp);
+        if handled {
+            sync_board_input(hwnd, state);
+        }
+        return handled;
+    }
+    if !state.pin.board.is_active() {
+        return false;
+    }
+    let Ok(rect) = local::client_rect(hwnd) else {
+        return false;
+    };
+    let size = [rect.width, rect.height];
+    let source_size = state
+        .host
+        .borrow()
+        .as_ref()
+        .and_then(Host::source_dimensions)
+        .unwrap_or(size);
+    let consumed = state
+        .pin
+        .board
+        .handle_input(hwnd, size, source_size, msg, wp, lp);
+    if consumed {
+        sync_board_input(hwnd, state);
+        if msg == WM_LBUTTONDOWN && !state.popup_noactivate.get() && IsWindowVisible(hwnd).as_bool()
+        {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
+    consumed
 }
 pub(super) unsafe fn select(hwnd: HWND, state: &State) {
     if !state.pin.selected.replace(true) {

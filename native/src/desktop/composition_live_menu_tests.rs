@@ -242,3 +242,96 @@ fn live_frameless_alt_delete_uses_recycle_close_and_failure_notice_is_deduplicat
         assert!(window.take_recycle_request());
     }
 }
+#[test]
+fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
+    use crate::desktop::composition::live::board::LIVE_BOARD_CMD;
+    let _apartment = Apartment::new().unwrap();
+    assert_ne!(LIVE_BOARD_CMD & 0xfff0, input::TOGGLE & 0xfff0);
+    unsafe {
+        let (_source, window) = window();
+        window.allow_input().unwrap();
+        window.request_default_input();
+        assert_eq!(window.take_input_request(), Some(true));
+        window.input_status(true, false, None);
+
+        // Opening `LiveBoard` suspends source input while drawing is active.
+        SendMessageW(
+            window.hwnd,
+            WM_SYSCOMMAND,
+            Some(WPARAM(LIVE_BOARD_CMD)),
+            None,
+        );
+        assert!(window.state.pin.board.is_active());
+        assert!(window.state.pin.board.blocks_source_input());
+        assert_eq!(window.take_input_request(), Some(false));
+
+        // Closing `LiveBoard` immediately re-arms source-control resume (`request == Some(true)`).
+        SendMessageW(
+            window.hwnd,
+            WM_SYSCOMMAND,
+            Some(WPARAM(LIVE_BOARD_CMD)),
+            None,
+        );
+        assert!(!window.state.pin.board.is_active());
+        assert!(!window.state.pin.board.blocks_source_input());
+        assert_eq!(window.take_input_request(), Some(true));
+
+        // Selecting a corner never spawns a floating `LiveBoard` trigger pill inside the Live Pin surface.
+        window.state.pin.selected.set(true);
+        SendMessageW(
+            window.hwnd,
+            WM_LBUTTONDOWN,
+            None,
+            Some(LPARAM(64 | (16 << 16))),
+        );
+        assert!(!window.state.pin.board.is_active());
+        window.state.pin.selected.set(false);
+
+        // Streamlined themed menu keeps only high-frequency actions and reflects toggle checkmarks.
+        let win_cmds: Vec<usize> = streamlined_items(&window.state)
+            .into_iter()
+            .filter(|item| !item.separator)
+            .map(|item| item.command)
+            .collect();
+        assert_eq!(
+            win_cmds,
+            vec![input::TOGGLE, LIVE_BOARD_CMD, 0x1fe0, 0x1fd0, 0x1fc0]
+        );
+        let (_region_source, region_win) = self::window();
+        let region_cmds: Vec<usize> = streamlined_items(&region_win.state)
+            .into_iter()
+            .filter(|item| !item.separator)
+            .map(|item| item.command)
+            .collect();
+        assert_eq!(region_cmds, vec![LIVE_BOARD_CMD, 0x1fe0, 0x1fd0, 0x1fc0]);
+
+        // Intro guide banner arms on show and auto-dismisses once `LIVE_GUIDE_TIMER` fires.
+        pin::arm_intro_guide(window.hwnd, &window.state);
+        assert!(window.state.pin.chrome_flags().show_guide);
+        SendMessageW(
+            window.hwnd,
+            WM_TIMER,
+            Some(WPARAM(
+                crate::desktop::composition::live::chrome::LIVE_GUIDE_TIMER,
+            )),
+            None,
+        );
+        assert!(!window.state.pin.chrome_flags().show_guide);
+
+        // When viewport presentation is active, corner hover toggles guide visibility.
+        let corner_lp = LPARAM(2 | (2 << 16));
+        if corner(window.hwnd, &window.state, corner_lp) {
+            SendMessageW(window.hwnd, WM_MOUSEMOVE, None, Some(corner_lp));
+            assert!(window.state.pin.guide.corner_hovered.get());
+            assert!(window.state.pin.chrome_flags().show_guide);
+            SendMessageW(
+                window.hwnd,
+                WM_MOUSEMOVE,
+                None,
+                Some(LPARAM(64 | (64 << 16))),
+            );
+            assert!(!window.state.pin.guide.corner_hovered.get());
+            assert!(!window.state.pin.chrome_flags().show_guide);
+        }
+    }
+}

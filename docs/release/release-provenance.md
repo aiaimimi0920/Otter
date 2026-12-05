@@ -34,7 +34,10 @@ package or runtime gates, and does not authorize a formal release.
    not a documentation-only or compilation-only check (`slim` product gates on ordinary public releases,
    or `full` for unknown/shared inputs, and `full` native + doctest gates on every 5th public
    `vx.y.z` milestone release). Its `vx.y.z.0` artifact is still internal.
-2. Create a new lowercase three-part tag at that commit. Dispatch `public-portable.yml` **on the tag**.
+2. Create a new lowercase three-part tag at that commit, strictly greater than all existing official
+   `vx.y.z` tags. CI counts these tags in numeric version order, not creation-date order.
+   Never backfill an older missing version or move, rename or delete a counted tag; this keeps
+   a previous release's ordinal and required milestone gates stable. Dispatch `public-portable.yml` **on the tag**.
    The workflow checks the full product run, enforces the OSV verdict on the exact lock, then builds the
    EXE and DLL afresh from a clean tag reachable from `origin/main`, without restoring a compiled
    target. Only internal CI uses the cleaned, reusable ThinLTO target. There is no internal ZIP input.

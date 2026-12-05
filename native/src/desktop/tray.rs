@@ -12,12 +12,8 @@ use windows::{
 pub(super) const COMMAND: usize = 0x1047;
 #[path = "tray_actions.rs"]
 pub(super) mod actions;
-#[path = "tray_image_archive.rs"]
-mod archive;
 #[path = "tray_capture_delay.rs"]
 mod delay;
-#[path = "export_global_menu.rs"]
-mod export_settings;
 #[path = "tray_language.rs"]
 mod language;
 #[path = "tray_startup.rs"]
@@ -258,6 +254,13 @@ pub(super) unsafe fn restore_with(
 }
 
 unsafe fn activate(hwnd: HWND, state: &State) {
+    // Keep an independent recovery route when the user's global shortcut is unbound.
+    // Recover without activating a pin, including when this is the empty resident host.
+    let pass = &state.click.signals;
+    if pass.enabled.get() || pass.count.get() != 0 {
+        pass.all.set(true);
+        return;
+    }
     // Empty hosts carry only tray/hotkeys; imageless Art still retains recall eligibility via pinned.
     if empty_host(state) || state.shake.hidden.get() {
         return;
@@ -293,7 +296,6 @@ impl Drop for Menu {
 unsafe fn build_menu(state: &State) -> Result<(Menu, Option<crate::autostart::Status>)> {
     let menu = Menu(CreatePopupMenu()?);
     actions::append(menu.0, state)?;
-    export_settings::append(menu.0, state)?;
     AppendMenuW(menu.0, MF_SEPARATOR, 0, None)?;
     language::append(menu.0)?;
     let startup = startup::append(menu.0)?;
@@ -338,8 +340,6 @@ unsafe fn menu(hwnd: HWND, state: &State, position: WPARAM) -> Result<()> {
             _ => {
                 if !delay::execute(hwnd, state, command)?
                     && !language::execute(hwnd, state, command)?
-                    && !export_settings::execute(command)?
-                    && !archive::execute(hwnd, state, command)?
                     && !actions::execute(hwnd, state, command)
                 {
                     let _ = Shell_NotifyIconW(NIM_SETFOCUS, &data(hwnd));

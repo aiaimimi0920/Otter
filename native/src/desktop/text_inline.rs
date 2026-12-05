@@ -16,6 +16,9 @@ mod boxed;
 mod messages;
 #[path = "text_inline_paint.rs"]
 mod paint;
+#[path = "text_inline_restyle.rs"]
+mod restyle;
+pub(in crate::desktop) use restyle::sync_active;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "text_inline_tests.rs"]
 mod tests;
@@ -23,7 +26,7 @@ mod tests;
 mod window;
 
 pub(in crate::desktop) struct Session {
-    pending: Pending,
+    pending: std::cell::RefCell<Pending>,
     ui: window::Window,
 }
 pub(in crate::desktop) unsafe fn begin(hwnd: HWND, state: &State, pending: Pending) -> Result<()> {
@@ -41,9 +44,13 @@ pub(in crate::desktop) unsafe fn begin(hwnd: HWND, state: &State, pending: Pendi
         scale,
         pending.geometry,
     )?;
-    let session = Rc::new(Session { pending, ui });
+    let hidden = pending.index;
+    let session = Rc::new(Session {
+        pending: std::cell::RefCell::new(pending),
+        ui,
+    });
     *state.inline_text.borrow_mut() = Some(session.clone());
-    state.canvas.borrow_mut().inline_text_hidden = session.pending.index;
+    state.canvas.borrow_mut().inline_text_hidden = hidden;
     let _ = InvalidateRect(Some(hwnd), None, false);
     let result = resize(hwnd, state, &session).and_then(|()| session.ui.show());
     if result.is_err() {
@@ -59,9 +66,34 @@ unsafe fn resize(hwnd: HWND, state: &State, session: &Session) -> Result<()> {
         .ui
         .draft(true)
         .inspect_err(|_| session.ui.clear_layout())?;
-    let font = &session.pending.font;
+    let (
+        font,
+        geometry,
+        align_h,
+        align_v,
+        p_tip,
+        p_curve,
+        p_leader_color,
+        p_point,
+        p_style,
+        p_index,
+    ) = {
+        let p = session.pending.borrow();
+        (
+            p.font.clone(),
+            p.geometry,
+            p.align_h,
+            p.align_v,
+            p.tip,
+            p.curve.clone(),
+            p.leader_color,
+            p.point,
+            p.style,
+            p.index,
+        )
+    };
     let measure = TextAnnotation::restored(
-        if content.is_empty() && session.pending.geometry.is_none() {
+        if content.is_empty() && geometry.is_none() {
             "M"
         } else {
             &content
@@ -74,33 +106,41 @@ unsafe fn resize(hwnd: HWND, state: &State, session: &Session) -> Result<()> {
         session.ui.clear_layout();
         Error::new(E_INVALIDARG, "Invalid inline text")
     })?
-    .with_geometry(session.pending.geometry);
+    .with_geometry(geometry)
+    .with_alignment(align_h, align_v);
     let measured = session.ui.measure(&measure, crlf)?;
-    if session.pending.index.is_none() {
-        if let Some(tip) = session.pending.tip {
-            let text = measure
+    if p_tip.is_some() || p_leader_color.is_some() {
+        let mut text = measure.clone();
+        if let Some(tip) = p_tip {
+            text = text
                 .with_callout(tip)
-                .and_then(|t| t.with_curve(&session.pending.curve))
+                .and_then(|t| t.with_curve(&p_curve))
                 .ok_or_else(|| Error::from(E_INVALIDARG))?;
-            state.canvas.borrow_mut().inline_callout = Some(
-                crate::editor::Stroke::preview_text(
-                    session.pending.point,
-                    measured,
-                    text,
-                    session.pending.style,
-                )
-                .map_err(super::edit_error)?,
-            );
-            let _ = InvalidateRect(Some(hwnd), None, false);
         }
+        if p_leader_color.is_some() {
+            text = text
+                .with_leader_color(p_leader_color)
+                .ok_or_else(|| Error::from(E_INVALIDARG))?;
+        }
+        let callout_origin = {
+            let canvas = state.canvas.borrow();
+            p_index
+                .and_then(|i| canvas.editor.elements().get(i))
+                .map_or(p_point, |s| s.points[0])
+        };
+        state.canvas.borrow_mut().inline_callout = Some(
+            crate::editor::Stroke::preview_text(callout_origin, measured, text, p_style)
+                .map_err(super::edit_error)?,
+        );
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    } else {
+        state.canvas.borrow_mut().inline_callout = None;
     }
     let (viewport, anchor) = {
         let canvas = state.canvas.borrow();
-        let anchor = session
-            .pending
-            .index
+        let anchor = p_index
             .and_then(|i| canvas.editor.elements().get(i))
-            .map_or(session.pending.point, |stroke| {
+            .map_or(p_point, |stroke| {
                 crate::rotation::rotate(
                     stroke.points[0],
                     crate::rotation::center(&stroke.points),
@@ -119,8 +159,8 @@ unsafe fn resize(hwnd: HWND, state: &State, session: &Session) -> Result<()> {
         return Err(Error::from_win32());
     }
     // Initially leave eight characters of blank width; content alone expands it afterward, while system EDIT scrolls extreme sizes/long text.
-    let boxed = session.pending.geometry.is_some();
-    let initial = if !boxed && session.pending.index.is_none() {
+    let boxed = geometry.is_some();
+    let initial = if !boxed && p_index.is_none() {
         font.font_size() * 8.0 + 8.0
     } else {
         0.0
@@ -144,10 +184,10 @@ pub(in crate::desktop) unsafe fn finish(hwnd: HWND, state: &State, commit: bool)
         let _ = SetFocus(Some(hwnd));
     }
     let result = if commit && state.lifetime.owns(hwnd) && !state.session_end.paused() {
-        session
-            .ui
-            .text()
-            .and_then(|content| super::commit_content(state, &session.pending, &content))
+        session.ui.text().and_then(|content| {
+            let pending = session.pending.borrow();
+            super::commit_content(state, &pending, &content)
+        })
     } else {
         Ok(())
     };
@@ -173,6 +213,13 @@ fn report(result: Result<()>) -> bool {
         false
     }
 }
+unsafe fn keeping_for_properties(state: &State, target: HWND) -> bool {
+    if state.file_dialog.get() || desktop::tool_panel::popup::active(state) {
+        return true;
+    }
+    let panel = state.tool_panel.get();
+    !panel.is_invalid() && !target.is_invalid() && neuro_mini_ui::property_contains(panel, target)
+}
 pub(in crate::desktop) unsafe fn before_message(hwnd: HWND, state: &State, message: &MSG) -> bool {
     let session = state.inline_text.borrow().clone();
     let Some(session) = session else {
@@ -191,6 +238,9 @@ pub(in crate::desktop) unsafe fn before_message(hwnd: HWND, state: &State, messa
             | WM_NCLBUTTONDOWN
             | WM_NCRBUTTONDOWN
     );
+    if outside && click && keeping_for_properties(state, message.hwnd) {
+        return false;
+    }
     let save = message.message == WM_KEYDOWN
         && message.wParam.0 == 0x53
         && GetKeyState(VK_CONTROL.0 as i32) < 0;
@@ -223,6 +273,12 @@ pub(in crate::desktop) unsafe fn dispatch(
             return Some(LRESULT(MA_NOACTIVATE as isize));
         }
     }
+    if msg == messages::BLUR {
+        if session.ui.matches(wp, lp) && !keeping_for_properties(state, GetFocus()) {
+            report(finish(hwnd, state, true));
+        }
+        return Some(LRESULT(0));
+    }
     if matches!(msg, messages::FINISH | messages::CHANGE | messages::CANCEL) {
         if session.ui.matches(wp, lp) {
             let result = if msg != messages::CHANGE {
@@ -245,6 +301,8 @@ pub(in crate::desktop) unsafe fn dispatch(
             canvas.inline_text_hidden = None;
         }
         drop(retired); // The host is being destroyed; neither repaint nor return focus to an HWND about to become invalid.
+    } else if msg == desktop::tool_panel::EXECUTE && lp.0 == neuro_mini_ui::PROPERTY {
+        return None;
     } else if matches!(
         msg,
         WM_LBUTTONDOWN

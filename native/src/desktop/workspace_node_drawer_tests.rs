@@ -47,12 +47,15 @@ fn repeated_caret_clicks_publish_centered_drawer_and_leave_no_black_caret_box() 
                 let mut drawer = RECT::default();
                 // Drawers attach to actual image client areas, excluding ordinary windows' invisible resize frames.
                 let host = app.documents[0].window.0;
+                let pad = desktop::pin_border_style::width(
+                    windows::Win32::UI::HiDpi::GetDpiForWindow(host),
+                ) as i32;
                 GetClientRect(host, &mut pin).unwrap();
                 let mut origin = POINT::default();
                 ClientToScreen(host, &mut origin).ok().unwrap();
                 OffsetRect(&mut pin, origin.x, origin.y).ok().unwrap();
                 GetWindowRect(open.window.0, &mut drawer).unwrap();
-                assert_eq!(drawer.top, pin.bottom);
+                assert_eq!(drawer.top, pin.bottom + pad);
                 assert!((drawer.left + drawer.right - pin.left - pin.right).abs() <= 1);
                 let region = CreateRectRgn(0, 0, 0, 0);
                 assert_ne!(GetWindowRgn(open.window.0, region), RGN_ERROR);

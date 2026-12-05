@@ -16,7 +16,7 @@ fn number(raw: Option<&str>, min: i32, max: i32) -> Result<f32> {
         .ok_or_else(invalid)?;
     Ok(v as f32)
 }
-pub(super) fn restyle(c: &mut Canvas, index: Option<usize>, style: StrokeStyle) {
+pub(in crate::desktop) fn restyle(c: &mut Canvas, index: Option<usize>, style: StrokeStyle) {
     if let Some(i) = index {
         if c.editor.restyle(i, style) {
             c.selected = Some((i, c.editor.revision()));
@@ -37,7 +37,7 @@ pub(super) fn color(c: &mut Canvas, fill: bool, color: Option<Color>) {
         });
     rgba(c, fill, color);
 }
-pub(super) fn rgba(c: &mut Canvas, fill: bool, color: neuro_mini_ui::Rgba) {
+pub(in crate::desktop) fn rgba(c: &mut Canvas, fill: bool, color: neuro_mini_ui::Rgba) {
     let Some(v) = fields::view(c) else { return };
     let old = v.style.paint_alpha();
     let alpha = color.a as f32 / 255.0;
@@ -54,9 +54,45 @@ pub(super) fn rgba(c: &mut Canvas, fill: bool, color: neuro_mini_ui::Rgba) {
             })
             .with_paint_alpha(crate::stroke_style::PaintAlpha::new(alpha, old.fill()).unwrap())
     };
+    if v.selected.is_none() && v.tool == Tool::Text && c.tool_profiles.callout {
+        c.tool_profiles.callout_style.record_from_style(style);
+    }
     restyle(c, v.selected, style);
 }
-pub(super) unsafe fn font(c: &mut Canvas, family: &str, size: Option<f32>) -> Result<()> {
+pub(in crate::desktop) unsafe fn leader_rgba(
+    c: &mut Canvas,
+    color: neuro_mini_ui::Rgba,
+) -> Result<()> {
+    let Some(v) = fields::view(c) else {
+        return Ok(());
+    };
+    let rgb = Color(color.r, color.g, color.b);
+    let alpha = color.a as f32 / 255.0;
+    if let Some(i) = v.selected {
+        let Some(pending) = super::super::text_input::Pending::selected(c) else {
+            return Ok(());
+        };
+        let Some(t) = pending.text() else {
+            return Ok(());
+        };
+        let text = t
+            .clone()
+            .with_leader_color(Some((rgb, alpha)))
+            .ok_or_else(invalid)?;
+        let measured = super::super::annotation_text::measure(&text)?;
+        pending.commit(c, text, measured)?;
+        c.selected = Some((i, c.editor.revision()));
+    } else {
+        c.tool_profiles.callout_style.leader_color = rgb;
+        c.tool_profiles.callout_style.leader_alpha = alpha;
+    }
+    Ok(())
+}
+pub(in crate::desktop) unsafe fn font(
+    c: &mut Canvas,
+    family: &str,
+    size: Option<f32>,
+) -> Result<()> {
     let Some(v) = fields::view(c) else {
         return Ok(());
     };
@@ -83,7 +119,7 @@ pub(super) unsafe fn font(c: &mut Canvas, family: &str, size: Option<f32>) -> Re
     }
     Ok(())
 }
-pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result<()> {
+pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result<()> {
     let Some(v) = fields::view(c) else {
         return Ok(());
     };
@@ -91,8 +127,10 @@ pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result
     let tool = v.tool;
     let next = match id {
         REVIEW_MARK if tool == Tool::Serial && v.selected.is_none() => {
-            c.tool_profiles.review_mark =
-                crate::editor::stamp::Mark::next(c.tool_profiles.review_mark);
+            c.tool_profiles.review_mark = match raw {
+                Some(choice) => badge::decode_choice(choice).ok_or_else(invalid)?,
+                None => crate::editor::stamp::Mark::next(c.tool_profiles.review_mark),
+            };
             return Ok(());
         }
         SOLID_MASK if tool == Tool::Mosaic => {
@@ -158,48 +196,55 @@ pub(super) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result
             return Ok(());
         }
         CALLOUT if tool == Tool::Text && v.selected.is_none() => {
-            c.tool_profiles.callout = !c.tool_profiles.callout;
-            if c.tool_profiles.callout && c.tool_profiles.text_box.is_none() {
-                c.tool_profiles.text_box = crate::text_annotation::TextBox::new(160., 6.);
+            if c.tool_profiles.callout {
+                c.select_tool(Tool::Text);
+            } else {
+                c.select_callout();
             }
             return Ok(());
         }
-        CURVE if tool == Tool::Text && v.selected.is_none() && c.tool_profiles.callout => {
+        CALLOUT_CURVE if tool == Tool::Text && v.selected.is_none() => {
             c.tool_profiles.curved_callout = !c.tool_profiles.curved_callout;
             return Ok(());
         }
-        TEXT_BOX | BOX_WIDTH | BOX_PAD if tool == Tool::Text => {
-            let old = match v.selected {
-                Some(i) => c.editor.elements()[i]
-                    .text
-                    .as_ref()
-                    .and_then(|t| t.geometry()),
-                None => c.tool_profiles.text_box,
-            };
-            let b = match (id, old) {
-                (TEXT_BOX, Some(_)) => None,
-                (TEXT_BOX, None) => crate::text_annotation::TextBox::new(320.0, 8.0),
-                (BOX_WIDTH, Some(b)) => Some(
-                    crate::text_annotation::TextBox::new(number(raw, 8, 16384)?, b.padding())
-                        .ok_or_else(invalid)?,
-                ),
-                (BOX_PAD, Some(b)) => Some(
-                    crate::text_annotation::TextBox::new(b.width(), number(raw, 0, 256)?)
-                        .ok_or_else(invalid)?,
-                ),
-                _ => return Err(invalid()),
-            };
+        TEXT_ALIGN_H | TEXT_ALIGN_V if tool == Tool::Text => {
             if let Some(i) = v.selected {
-                let pending = super::super::text_input::Pending::selected(c).ok_or_else(invalid)?;
-                let text = pending.text().ok_or_else(invalid)?.clone().with_geometry(b);
-                let size = super::super::annotation_text::measure(&text)?;
-                pending.commit(c, text, size)?;
+                let Some(pending) = super::super::text_input::Pending::selected(c) else {
+                    return Ok(());
+                };
+                let Some(t) = pending.text() else {
+                    return Ok(());
+                };
+                let next_h = if id == TEXT_ALIGN_H {
+                    match raw {
+                        Some(s) => align::decode_h(s).ok_or_else(invalid)?,
+                        None => t.align_h().next(),
+                    }
+                } else {
+                    t.align_h()
+                };
+                let next_v = if id == TEXT_ALIGN_V {
+                    match raw {
+                        Some(s) => align::decode_v(s).ok_or_else(invalid)?,
+                        None => t.align_v().next(),
+                    }
+                } else {
+                    t.align_v()
+                };
+                let text = t.clone().with_alignment(next_h, next_v);
+                let measured = super::super::annotation_text::measure(&text)?;
+                pending.commit(c, text, measured)?;
                 c.selected = Some((i, c.editor.revision()));
+            } else if id == TEXT_ALIGN_H {
+                c.tool_profiles.text_align_h = match raw {
+                    Some(s) => align::decode_h(s).ok_or_else(invalid)?,
+                    None => c.tool_profiles.text_align_h.next(),
+                };
             } else {
-                c.tool_profiles.text_box = b;
-                if b.is_none() {
-                    c.tool_profiles.callout = false;
-                }
+                c.tool_profiles.text_align_v = match raw {
+                    Some(s) => align::decode_v(s).ok_or_else(invalid)?,
+                    None => c.tool_profiles.text_align_v.next(),
+                };
             }
             return Ok(());
         }

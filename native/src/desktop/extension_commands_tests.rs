@@ -454,3 +454,15 @@ fn shutdown_wakes_resource_rendezvous_without_ui_polling_or_leaking_worker() {
             .is_empty());
     }
 }
+#[test]
+fn remote_translation_failure_classifier_matches_invalid_input_and_runtime_fault_only() {
+    assert!(super::super::extension_command_job::remote_command_failure(
+        "extension command: Remote { code: \"invalid_input\", message: \"capability runtime command did not succeed\" }"
+    ));
+    assert!(super::super::extension_command_job::remote_command_failure(
+        "extension command: Remote { code: \"runtime_fault\", message: \"model failed\" }"
+    ));
+    assert!(
+        !super::super::extension_command_job::remote_command_failure("extension command: Closed")
+    );
+}

@@ -99,6 +99,7 @@ pub struct Canvas {
     pub viewport: Viewport,
     pub(super) ruler: super::pixel_ruler_hud::Hud,
     pub(super) callout_drag: Option<super::text_input::callout::Drag>,
+    pub(super) text_box_drag: Option<super::text_input::box_drag::Drag>,
     pub(super) inline_callout: Option<crate::editor::Stroke>,
     pub(super) client_size: Option<Point>,
     pub(super) crop_mode: bool,
@@ -398,13 +399,11 @@ impl Canvas {
                         }
                         if !pass.lower() {
                             if let Some(stroke) = &self.inline_callout {
-                                super::annotation_text::draw_cached(
+                                super::text_input::callout::draw_inline_frame(
                                     target,
                                     &resources.brush,
                                     stroke,
                                     self.viewport,
-                                    false,
-                                    &mut resources.effects.annotations,
                                 )?;
                             }
                             if let Some(drag) = self.callout_drag.as_ref() {
@@ -414,6 +413,9 @@ impl Canvas {
                                     self.viewport,
                                     &mut resources.effects.annotations,
                                 );
+                            }
+                            if let Some(drag) = self.text_box_drag.as_ref() {
+                                drag.paint(target, &resources.brush, self.viewport);
                             }
                             self.ruler.paint(target, &resources.brush, self.viewport)?;
                         }

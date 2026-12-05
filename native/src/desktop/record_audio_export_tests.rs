@@ -186,7 +186,7 @@ fn protected_audio_choice_reads_trimmed_aac_tone_and_rejects_image_formats_and_c
         let dirs = crate::install_file_leases::directories(&d.0, |_, _| Ok(())).unwrap();
         let dir = dirs.last().unwrap();
         let source = || movie(&d, &stop).with_audio(Some(tones()));
-        for (id, fmt, _) in FORMATS.into_iter().take(2) {
+        for (id, fmt) in FORMATS.into_iter().take(2) {
             assert!(click_with(id, &d, None, true).is_none());
             assert!(Staged::prepare_recording(dir, source(), Choice::full(fmt), &stop).is_err());
         }
@@ -216,7 +216,7 @@ fn child_exit_before_publication_reclaims_all_three_encoded_files() {
         let d = Dir(path, pins);
         let stop = AtomicBool::new(false);
         let mut prepared = Vec::new();
-        for (_, fmt, _) in FORMATS {
+        for (_, fmt) in FORMATS {
             let m = movie(&d, &stop).with_audio((fmt == Format::Mp4).then(tones));
             prepared.push(
                 Staged::prepare_recording(d.1.last().unwrap(), m, Choice::full(fmt), &stop)

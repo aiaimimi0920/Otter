@@ -1,7 +1,8 @@
 //! A modal owns one immutable source, one running encoder and one latest request.
 //! Cancelled encoders never touch windows or files; the permit lives until worker exit.
 use crate::desktop::export::codec::{Format, Source};
-use crate::desktop::export::preview_surface::{Cache, Draft};
+use crate::desktop::export::preview_surface::{lens, Cache, Draft};
+use crate::desktop::export::watermark::Clock;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -30,10 +31,11 @@ impl Drop for Slot {
 }
 
 type Image = crate::desktop::image::Image;
-type Candidate = Image;
+type Candidate = (Image, Option<lens::Outcome>);
 pub(super) struct Preview {
     source: Arc<Source>,
     cache: Arc<Cache>,
+    clock: Arc<Clock>,
     pub desired: Format,
     mark: Option<(crate::desktop::export::watermark::Settings, Option<String>)>,
     wrapper: Option<crate::desktop::export::source_resolution::beautify::Settings>,
@@ -44,41 +46,76 @@ pub(super) struct Preview {
     )>,
     pub result: Option<Result<(), String>>,
     pub thumbnail: Option<Image>,
+    diagnostic_enabled: bool,
+    pub diagnostic: Option<lens::Outcome>,
 }
 impl Preview {
     pub fn before(&self) -> Option<&Image> {
         self.cache.before()
     }
-    /// An independent draft for the nested watermark dialog; share only the
-    /// immutable source and its already-flattened thumbnail cache.
+
+    pub fn extent(&self) -> Option<(u32, u32)> {
+        let full = self.cache.extent()?;
+        match self.wrapper {
+            Some(wrapper) => otter_core::beautify_layout::Canvas::fit(
+                full,
+                wrapper.padding,
+                wrapper.header.height(),
+                wrapper.ratio,
+            )
+            .map(|canvas| (canvas.width, canvas.height)),
+            None => Some(full),
+        }
+    }
+    /// The nested editor has independent style choices but the same source,
+    /// flattened thumbnail cache and watermark instant as the final export.
     pub fn fork(&self) -> Self {
         Self {
             source: self.source.clone(),
             cache: self.cache.clone(),
+            clock: self.clock.clone(),
             desired: self.desired,
             mark: self.mark.clone(),
             wrapper: self.wrapper,
             job: None,
             result: None,
             thumbnail: None,
+            diagnostic_enabled: false,
+            diagnostic: None,
         }
     }
     pub fn new(source: Source) -> Self {
         Self {
             source: Arc::new(source),
             cache: Default::default(),
+            clock: Default::default(),
             desired: Format::Png,
             mark: None,
             wrapper: None,
             job: None,
             result: None,
             thumbnail: None,
+            diagnostic_enabled: false,
+            diagnostic: None,
+        }
+    }
+    pub fn enable_diagnostic(&mut self) {
+        if !self.diagnostic_enabled {
+            self.diagnostic_enabled = true;
+            self.invalidate();
         }
     }
     pub fn request(&mut self, next: Format) {
         if self.desired != next {
+            // The thumbnail is an effects proxy. Only JPEG's white matte
+            // changes its pixels; quality still belongs to the final encoder.
+            if self.diagnostic_enabled
+                || self.desired.white_matte() != next.white_matte()
+                || matches!(self.result, Some(Err(_)))
+            {
+                self.invalidate();
+            }
             self.desired = next;
-            self.invalidate();
         }
     }
     pub fn wrap(
@@ -93,6 +130,7 @@ impl Preview {
     fn invalidate(&mut self) {
         self.result = None;
         self.thumbnail = None;
+        self.diagnostic = None;
         if let Some((_, stop, _)) = &self.job {
             stop.store(true, Ordering::Release);
         }
@@ -103,7 +141,7 @@ impl Preview {
         resolve: &dyn Fn() -> Option<String>,
     ) {
         let next = settings
-            .enabled
+            .has_any()
             .then(|| (settings.clone(), settings.app(resolve)));
         if self.mark != next {
             self.mark = next;
@@ -122,9 +160,10 @@ impl Preview {
             let value = job
                 .join()
                 .unwrap_or_else(|_| Err("Image encoder stopped".into()));
-            if self.desired == fmt && !stop.load(Ordering::Acquire) {
-                self.result = Some(value.map(|image| {
+            if self.desired.white_matte() == fmt.white_matte() && !stop.load(Ordering::Acquire) {
+                self.result = Some(value.map(|(image, diagnostic)| {
                     self.thumbnail = Some(image);
+                    self.diagnostic = diagnostic;
                 }));
             }
         }
@@ -140,6 +179,7 @@ impl Preview {
             let draft = self.draft();
             let cache = self.cache.clone();
             let fmt = self.desired;
+            let diagnostic = self.diagnostic_enabled;
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
             match std::thread::Builder::new()
@@ -147,7 +187,9 @@ impl Preview {
                 .spawn(move || {
                     let _slot = slot;
                     let _permit = permit;
-                    cache.render(&draft, &flag).map_err(|e| e.to_string())
+                    cache
+                        .render(&draft, diagnostic, &flag)
+                        .map_err(|e| e.to_string())
                 }) {
                 Ok(job) => self.job = Some((fmt, stop, job)),
                 Err(e) => self.result = Some(Err(e.to_string())),
@@ -162,6 +204,7 @@ impl Preview {
             format: self.desired,
             wrapper: self.wrapper,
             mark: self.mark.clone(),
+            clock: self.clock.clone(),
         }
     }
 }

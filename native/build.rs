@@ -1,7 +1,11 @@
 //! The native host and tests use the same Common Controls v6 activation context.
+#[path = "build_support/locale_tables.rs"]
+mod locale_tables;
 #[path = "build_support/windows_resources.rs"]
 mod windows_resources;
 fn main() {
+    locale_tables::generate();
+    println!("cargo:rerun-if-changed=build_support/locale_tables.rs");
     println!("cargo:rerun-if-changed=windows.manifest");
     println!("cargo:rerun-if-changed=assets/branding/icon.ico");
     println!("cargo:rerun-if-env-changed=CARGO_MANIFEST_DIR");

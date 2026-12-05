@@ -2,13 +2,16 @@
 use crate::{
     capture_dynamic::{Mode, Outcome},
     capture_job::{CaptureJob, PreparedCapture},
+    desktop::modal_shell::{self, controls::Style},
 };
 use std::cell::{Cell, RefCell};
 use windows::{
     core::HSTRING,
     Win32::{
         Foundation::*,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
+        UI::{
+            Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*,
+        },
     },
 };
 #[path = "capture_wait_hidden.rs"]
@@ -27,6 +30,8 @@ struct Input<T = Outcome> {
     terminal: RefCell<Option<String>>,
     protect: bool,
     quiet: bool,
+    anchor: Option<RECT>,
+    scene: layout::Scene,
 }
 impl<T> Input<T> {
     fn new(factory: Factory<T>, protect: bool) -> Self {
@@ -38,6 +43,8 @@ impl<T> Input<T> {
             terminal: RefCell::new(None),
             protect,
             quiet: false,
+            anchor: None,
+            scene: layout::Scene::Capture,
         }
     }
 }
@@ -52,10 +59,24 @@ pub unsafe fn show(
     standard_region: bool,
     gain: f32,
 ) -> Result<Option<Outcome>, String> {
-    let input = Input::new(
+    run(owner, raw_input(screen, mode, standard_region, gain))
+}
+fn raw_input(screen: RECT, mode: Mode, standard_region: bool, gain: f32) -> Input {
+    let mut input = Input::new(
         Box::new(move || CaptureJob::start(screen, mode, standard_region, gain)),
         true,
     );
+    input.anchor = Some(screen);
+    input
+}
+/// Ordinary direct outputs share the protected quiet wait, but never start a cache job.
+pub(in crate::desktop) unsafe fn show_quick(
+    owner: HWND,
+    screen: RECT,
+    mode: Mode,
+) -> Result<Option<Outcome>, String> {
+    let mut input = raw_input(screen, mode, true, 1.0);
+    input.quiet = true;
     run(owner, input)
 }
 /// Snapshot one capture and cache destination; never read mutable settings during modal-message reentrancy.
@@ -77,6 +98,7 @@ pub unsafe fn show_cached(
     request: CachedRequest,
 ) -> Result<Option<PreparedCapture>, String> {
     let quiet = request.standard_region;
+    let anchor = request.screen;
     let mut input = Input::new(
         Box::new(move || {
             CaptureJob::start_cached(
@@ -92,16 +114,18 @@ pub unsafe fn show_cached(
         true,
     );
     input.quiet = quiet;
+    input.anchor = Some(anchor);
     run(owner, input)
 }
-pub(in crate::desktop) unsafe fn stage<T: Send + 'static>(
+pub(in crate::desktop) unsafe fn stage_video_near<T: Send + 'static>(
     owner: HWND,
+    anchor: Option<RECT>,
     work: impl FnOnce(&std::sync::atomic::AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> Result<Option<T>, String> {
-    run(
-        owner,
-        Input::new(Box::new(move || CaptureJob::spawn(work)), true),
-    )
+    let mut input = Input::new(Box::new(move || CaptureJob::spawn(work)), true);
+    input.anchor = anchor;
+    input.scene = layout::Scene::Video;
+    run(owner, input)
 }
 unsafe fn run<T>(owner: HWND, input: Input<T>) -> Result<Option<T>, String> {
     if input.quiet {
@@ -109,7 +133,7 @@ unsafe fn run<T>(owner: HWND, input: Input<T>) -> Result<Option<T>, String> {
         input.job.borrow_mut().take();
         return input.result.into_inner().unwrap_or(Ok(None));
     }
-    let template = layout::template();
+    let template = layout::template_for(input.scene);
     let result = DialogBoxIndirectParamW(
         None,
         template.as_ptr().cast(),
@@ -168,9 +192,13 @@ unsafe fn cancel<T>(hwnd: HWND, input: &Input<T>, error: Option<&str>) {
     if let Ok(button) = GetDlgItem(Some(hwnd), 2) {
         let _ = EnableWindow(button, false);
     }
+    modal_shell::present_atomic(hwnd);
     poll(hwnd, input);
 }
 unsafe extern "system" fn procedure<T>(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if let Some(res) = modal_shell::handle_chrome(hwnd, message, wp, lp, &layout::CARDS, None) {
+        return res;
+    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
     }
@@ -178,6 +206,20 @@ unsafe extern "system" fn procedure<T>(hwnd: HWND, message: u32, wp: WPARAM, lp:
     let Some(input) = pointer.as_ref() else {
         return 0;
     };
+    if message == WM_DRAWITEM && lp.0 != 0 {
+        let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+        match item.CtlID {
+            103 => {
+                layout::draw_status(hwnd, item, input.cancelling.get());
+                return 1;
+            }
+            2 => {
+                modal_shell::controls::draw(item, Style::Ghost, modal_shell::BG_CARD);
+                return 1;
+            }
+            _ => {}
+        }
+    }
     match message {
         WM_INITDIALOG => {
             if input.protect {
@@ -189,7 +231,20 @@ unsafe extern "system" fn procedure<T>(hwnd: HWND, message: u32, wp: WPARAM, lp:
                     );
                     return 1;
                 }
+                let mut affinity = 0;
+                if GetWindowDisplayAffinity(hwnd, &mut affinity).is_err()
+                    || affinity != WDA_EXCLUDEFROMCAPTURE.0
+                {
+                    finish(
+                        hwnd,
+                        input,
+                        Err("Capture dialog exclusion was not applied".into()),
+                    );
+                    return 1;
+                }
             }
+            let _ = modal_shell::install(hwnd, &[], &[], &[2]);
+            layout::place_dialog(hwnd, input.anchor);
             let factory = input.factory.borrow_mut().take();
             let Some(factory) = factory else {
                 return 1;

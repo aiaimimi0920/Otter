@@ -1,5 +1,60 @@
 use super::*;
 #[test]
+fn post_selector_copy_uses_its_own_archive_consent_and_requires_a_receipt() {
+    use crate::desktop::export_image_autosave as archive;
+    use std::cell::Cell;
+
+    let releasing: archive::Shared = Default::default();
+    let foreign: archive::Shared = Default::default();
+    // A real capability scoped to a disposable empty directory; no clipboard
+    // or image-file writes are needed to prove admission.
+    let folder = crate::test_temp_root().join(format!("otter-copy-release-{:?}", unsafe {
+        windows::Win32::System::Com::CoCreateGuid().unwrap()
+    }));
+    std::fs::create_dir(&folder).unwrap();
+    releasing.borrow_mut().target = Some(archive::grant(&folder).unwrap());
+    for (enabled, confirmed) in [(true, true), (true, false), (false, true)] {
+        releasing.borrow_mut().copy = enabled;
+        foreign.borrow_mut().copy = !enabled;
+        let scope = archive::Selector::enter(&foreign);
+        let checked = Cell::new(false);
+        let submitted = Cell::new(false);
+        archive_confirmed_region(
+            Some(&releasing),
+            || {
+                checked.set(true);
+                Ok(confirmed.then_some(41))
+            },
+            || {
+                assert!(archive::frozen_enabled());
+                submitted.set(true);
+            },
+        );
+        assert_eq!(checked.get(), enabled);
+        assert_eq!(submitted.get(), enabled && confirmed);
+        assert_eq!(archive::frozen_enabled(), !enabled);
+        drop(scope);
+        assert!(!archive::frozen_enabled());
+    }
+
+    // A frozen selector still inherits its enclosing consent; a failed
+    // receipt does not admit an archive or turn a successful copy into an error.
+    releasing.borrow_mut().copy = true;
+    let scope = archive::Selector::enter(&releasing);
+    let inherited = Cell::new(false);
+    archive_confirmed_region(None, || Ok(Some(42)), || inherited.set(true));
+    assert!(inherited.get());
+    archive_confirmed_region(
+        None,
+        || Err(Error::new(E_FAIL, "injected receipt failure")),
+        || panic!("a failed receipt is not an archive authorization"),
+    );
+    drop(scope);
+    drop(releasing);
+    std::fs::remove_dir(crate::temp_root::fixture_directory(&folder)).unwrap();
+}
+
+#[test]
 fn publication_receipt_requires_all_transfers_and_uses_final_receipt() {
     let sequence = std::cell::Cell::new(41);
     assert_eq!(

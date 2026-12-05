@@ -66,24 +66,35 @@ impl Mark {
         }
     }
     pub fn label_origin(&self) -> Point {
+        self.label_origin_for(self.label_size())
+    }
+    pub fn label_origin_for(&self, size: Point) -> Point {
         let p = if self.kind == Kind::Angle {
             self.points[0]
         } else {
             self.points[1]
         };
-        let size = self.label_size();
+        let gap = f64::from(self.em) * 0.65;
         std::array::from_fn(|i| {
-            (p[i] + f64::from(self.em) * 0.5).clamp(
-                self.bounds[i],
-                self.bounds[i] + self.bounds[i + 2] - size[i],
-            )
+            let max_origin = (self.bounds[i] + self.bounds[i + 2] - size[i]).max(self.bounds[i]);
+            let preferred = p[i] + gap;
+            if preferred <= max_origin {
+                preferred.max(self.bounds[i])
+            } else {
+                let flipped = p[i] - gap - size[i];
+                if flipped >= self.bounds[i] {
+                    flipped.min(max_origin)
+                } else {
+                    preferred.clamp(self.bounds[i], max_origin)
+                }
+            }
         })
     }
     pub fn label_size(&self) -> Point {
         [
-            (f64::from(self.em) * if self.kind == Kind::Angle { 7. } else { 18. })
+            (f64::from(self.em) * if self.kind == Kind::Angle { 8.5 } else { 20.0 })
                 .min(self.bounds[2]),
-            (f64::from(self.em) * if self.kind == Kind::Angle { 2. } else { 3.5 })
+            (f64::from(self.em) * if self.kind == Kind::Angle { 3.0 } else { 4.8 })
                 .min(self.bounds[3]),
         ]
     }

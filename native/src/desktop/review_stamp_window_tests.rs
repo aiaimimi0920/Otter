@@ -95,6 +95,25 @@ fn badge_property_click_places_resizes_and_round_trips_review_marks() {
             assert_eq!(c.editor.serial_count(), u32::from(step == 4));
             assert!(c.editor.undo());
         }
+        // Corner clicks request the compact badge menu without advancing the cycle.
+        desktop::context_menu::execute(f.owner.0, &f.state, 0x4e).unwrap();
+        refresh(&f.state);
+        let button = property(&f, edit_properties::REVIEW_MARK);
+        let mut rc = RECT::default();
+        GetClientRect(button, &mut rc).unwrap();
+        let corner_lp = Some(LPARAM((((rc.bottom - 2) << 16) | (rc.right - 2)) as isize));
+        let before_mark = f.state.canvas.borrow().tool_profiles.review_mark;
+        SendMessageW(button, WM_LBUTTONDOWN, Some(WPARAM(1)), corner_lp);
+        SendMessageW(button, WM_LBUTTONUP, Some(WPARAM(0)), corner_lp);
+        assert!(edit_properties::badge::take_menu_request(f.panel.0));
+        // Clear the queued BN_CLICKED by switching tool so modal menu isn't blocked in headless test.
+        f.state.canvas.borrow_mut().select_tool(Tool::Brush);
+        dispatch_property(&f);
+        assert_eq!(
+            f.state.canvas.borrow().tool_profiles.review_mark,
+            before_mark
+        );
+
         // A queued click belongs to its creation profile, not the next tool.
         desktop::context_menu::execute(f.owner.0, &f.state, 0x4e).unwrap();
         refresh(&f.state);

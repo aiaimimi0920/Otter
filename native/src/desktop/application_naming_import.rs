@@ -66,6 +66,12 @@ impl Application {
                 .ruler_options()
                 .map_err(|error| Error::new(E_INVALIDARG, error))?,
         );
+        self.opacity_floor_locked.set(
+            source
+                .document()
+                .pin_opacity_floor_locked()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?,
+        );
         self.recycle_policy = recycle;
         self.naming_source = Some(source);
         self.schedule_recycle_maintenance();
@@ -232,6 +238,11 @@ impl Application {
             self.ruler_options.set(
                 next.document()
                     .ruler_options()
+                    .map_err(|error| Error::new(E_INVALIDARG, error))?,
+            );
+            self.opacity_floor_locked.set(
+                next.document()
+                    .pin_opacity_floor_locked()
                     .map_err(|error| Error::new(E_INVALIDARG, error))?,
             );
             self.naming_document = next.document().clone();

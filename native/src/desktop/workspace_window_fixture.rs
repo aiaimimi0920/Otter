@@ -47,6 +47,7 @@ pub(crate) fn with_private_desktop(test: impl FnOnce()) {
             DESKTOP_CONTROL_FLAGS(0),
             DESKTOP_CREATEWINDOW.0
                 | DESKTOP_CREATEMENU.0
+                | DESKTOP_HOOKCONTROL.0
                 | DESKTOP_READOBJECTS.0
                 | DESKTOP_WRITEOBJECTS.0,
             None,

@@ -16,6 +16,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             SendDlgItemMessageW(hwnd, 6, BM_CLICK, WPARAM(0), LPARAM(0));
             let _ = SetDlgItemTextW(hwnd, 7, &HSTRING::from("5"));
             let _ = SetDlgItemTextW(hwnd, 9, &HSTRING::from(path.to_string_lossy().as_ref()));
+            if command == 2 {
+                crate::desktop::modal_bitmap_fixture::print(hwnd, "pin-stitch");
+            }
             let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(command), LPARAM(0));
         }
         false.into()

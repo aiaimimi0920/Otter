@@ -237,3 +237,57 @@ fn quiet_wait_escape_still_cancels_and_joins_the_capture_worker() {
         assert!(run(owner.0, input).unwrap().is_none());
     }
 }
+
+#[test]
+fn video_scene_displays_video_processing_copy_while_capture_keeps_screenshot_copy() {
+    unsafe {
+        for (scene, expected_key, expected_title_key) in [
+            (
+                layout::Scene::Capture,
+                "capture-wait-progress",
+                "capture-wait-title",
+            ),
+            (
+                layout::Scene::Video,
+                "record-wait-progress",
+                "record-wait-title",
+            ),
+        ] {
+            let mut input = Input::new(Box::new(|| CaptureJob::spawn(|_| Ok(outcome()))), false);
+            input.scene = scene;
+            let tpl = layout::template_for(scene);
+            let hwnd = Window(
+                CreateDialogIndirectParamW(
+                    None,
+                    tpl.as_ptr().cast(),
+                    None,
+                    Some(procedure::<Outcome>),
+                    LPARAM(&input as *const _ as isize),
+                )
+                .unwrap(),
+            );
+            let mut status_buf = [0u16; 128];
+            let status_ctl = GetDlgItem(Some(hwnd.0), 103).unwrap();
+            let len = GetWindowTextW(status_ctl, &mut status_buf) as usize;
+            assert_eq!(
+                String::from_utf16_lossy(&status_buf[..len]),
+                crate::ui_text::text(expected_key)
+            );
+            let mut title_buf = [0u16; 128];
+            let title_ctl = GetDlgItem(Some(hwnd.0), i32::from(modal_shell::TITLE_ID)).unwrap();
+            let tlen = GetWindowTextW(title_ctl, &mut title_buf) as usize;
+            assert_eq!(
+                String::from_utf16_lossy(&title_buf[..tlen]),
+                crate::ui_text::text(expected_title_key)
+            );
+            settle(hwnd.0, &input);
+        }
+        assert_eq!(
+            crate::ui_text::text_for(
+                crate::ui_text::DisplayLanguage::SimplifiedChinese,
+                "record-wait-progress",
+            ),
+            "正在视频处理......"
+        );
+    }
+}

@@ -35,19 +35,33 @@ pub(super) fn append(
         .unwrap_or("Segoe UI");
     let callout = element["type"] == "text-callout";
     let boxed = callout || element["type"] == "text-box";
-    if !boxed && (element.get("boxWidth").is_some() || element.get("boxPadding").is_some()) {
+    if !boxed
+        && (element.get("boxWidth").is_some()
+            || element.get("boxPadding").is_some()
+            || element.get("boxHeight").is_some())
+    {
         return Err(Error::Unsupported);
     }
     let geometry = if boxed {
-        Some(
-            crate::text_annotation::TextBox::new(
-                number(&element["boxWidth"])?,
-                number(&element["boxPadding"])?,
-            )
-            .ok_or(Error::Geometry)?,
+        let mut tb = crate::text_annotation::TextBox::new(
+            number(&element["boxWidth"])?,
+            number(&element["boxPadding"])?,
         )
+        .ok_or(Error::Geometry)?;
+        if let Some(h) = element.get("boxHeight") {
+            tb = tb.with_min_height(number(h)?).ok_or(Error::Geometry)?;
+        }
+        Some(tb)
     } else {
         None
+    };
+    let align_h = match element.get("alignH").and_then(Value::as_str) {
+        None => crate::text_annotation::TextAlignH::Left,
+        Some(raw) => crate::text_annotation::TextAlignH::parse(raw).ok_or(Error::Style)?,
+    };
+    let align_v = match element.get("alignV").and_then(Value::as_str) {
+        None => crate::text_annotation::TextAlignV::Top,
+        Some(raw) => crate::text_annotation::TextAlignV::parse(raw).ok_or(Error::Style)?,
     };
     let text = TextAnnotation::restored(
         element["text"].as_str().ok_or(Error::Shape)?,
@@ -60,11 +74,17 @@ pub(super) fn append(
         },
     )
     .ok_or(Error::Style)?
-    .with_geometry(geometry);
+    .with_geometry(geometry)
+    .with_alignment(align_h, align_v);
     let text = if callout {
-        let text = text
+        let mut text = text
             .with_callout(point(&element["calloutTip"])?)
             .ok_or(Error::Geometry)?;
+        if let Some(leader) = element.get("leaderColor") {
+            text = text
+                .with_leader_color(Some(color(leader)?))
+                .ok_or(Error::Style)?;
+        }
         if let Some(path) = element.get("calloutCurve") {
             let points = path
                 .as_array()

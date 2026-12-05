@@ -218,3 +218,69 @@ fn offline_badge_uses_production_canvas_and_shared_zoom_without_activating_ocr()
         assert_eq!(&*read(&mut copy).bytes, &*baseline.bytes);
     });
 }
+#[test]
+fn full_unit_percentage_overlay_maps_to_pin_viewport_and_reflows_on_resize() {
+    software_tests::fixture_mode(true, |_, hwnd| {
+        let mut c = Canvas::new(Some(image())).unwrap();
+        c.pinned = true;
+        c.software_renderer = true;
+        c.viewport = Viewport {
+            origin: Point::default(),
+            scale: 1.,
+        };
+        let mut data = crate::extension_visual::tests::catalog_value();
+        data["contributions"]["renderers"][0]["payload"]["payload"]["bounds"] =
+            serde_json::json!({"x":0,"y":0,"width":8192,"height":8192});
+        let catalog =
+            crate::loom_extension_snapshot::Snapshot::parse(&serde_json::to_vec(&data).unwrap())
+                .unwrap();
+        let mut store = crate::extension_visual::tests::attachments();
+        let mut raw = serde_json::to_value(&store.items()[0]).unwrap();
+        raw["payload"]["surfaceScene"] = serde_json::json!({
+            "id":"ocr-overlay-root",
+            "type":"stack",
+            "layout":{"position":"relative","width":"100%","height":"100%"},
+            "children":[{
+                "id":"ocr-block-0",
+                "type":"stack",
+                "layout":{"position":"absolute","left":"25%","top":"25%","width":"50%","height":"50%"},
+                "style":{"background":"#ff0000","borderColor":null,"borderWidth":null},
+                "children":[{
+                    "id":"ocr-text-0",
+                    "type":"text",
+                    "props":{"text":"OCR","selectable":true},
+                    "layout":{"width":"100%","height":"100%"},
+                    "style":{"color":"#ffffff","whiteSpace":"nowrap"}
+                }]
+            }]
+        });
+        raw["payloadDigest"] = crate::unit_attachment_json::digest(&raw["payload"]).into();
+        store = crate::unit_attachment_store::tests::store(vec![raw]);
+        c.extension_views = Some(
+            Views::prepare(
+                crate::extension_visual::project(Some(&catalog), &store, 4),
+                [64.; 2],
+            )
+            .unwrap()
+            .bind(&c, None),
+        );
+        let views = c.extension_views.as_ref().unwrap().shared();
+        assert_eq!(views.rects().len(), 1);
+        assert!((views.rects()[0].left - 16.).abs() < 1.5);
+        assert!((views.rects()[0].right - 48.).abs() < 1.5);
+        c.paint(hwnd, 64, 64, 96).unwrap();
+        let first = read(&mut c);
+        assert_eq!(
+            &first.bytes[(42 * 64 + 42) * 4..(42 * 64 + 43) * 4],
+            &[0, 0, 255, 255]
+        );
+        let border_px = &first.bytes[(32 * 64 + 16) * 4..(32 * 64 + 17) * 4];
+        assert_ne!(border_px, &[255; 4]);
+        assert_ne!(border_px, &[0, 0, 255, 255]);
+        assert_eq!(&first.bytes[(4 * 64 + 4) * 4..(4 * 64 + 5) * 4], &[255; 4]);
+        c.paint(hwnd, 96, 64, 96).unwrap();
+        let _ = read(&mut c);
+        assert!((views.rects()[0].left - 24.).abs() < 1.5);
+        assert!((views.rects()[0].right - 72.).abs() < 1.5);
+    });
+}

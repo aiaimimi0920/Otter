@@ -3,28 +3,9 @@
 use super::contract::{self, Contracts};
 use super::{DisplayLanguage, FluentValue};
 use fluent_bundle::{concurrent::FluentBundle, FluentArgs, FluentResource};
-use std::collections::{BTreeMap, BTreeSet};
-
-macro_rules! resources {
-    ($language:literal) => {
-        &[
-            include_str!(concat!("../assets/locales/", $language, "/common.ftl")),
-            include_str!(concat!("../assets/locales/", $language, "/actions.ftl")),
-            include_str!(concat!("../assets/locales/", $language, "/menus.ftl")),
-            include_str!(concat!("../assets/locales/", $language, "/dialogs.ftl")),
-            include_str!(concat!("../assets/locales/", $language, "/application.ftl")),
-            include_str!(concat!("../assets/locales/", $language, "/integration.ftl")),
-            include_str!(concat!("../assets/locales/", $language, "/settings.ftl")),
-            include_str!(concat!("../assets/locales/", $language, "/workspace.ftl")),
-            include_str!(concat!(
-                "../assets/locales/",
-                $language,
-                "/workspace-menus.ftl"
-            )),
-            include_str!(concat!("../assets/locales/", $language, "/native.ftl")),
-        ]
-    };
-}
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 struct Catalog {
     bundle: FluentBundle<FluentResource>,
@@ -94,7 +75,19 @@ pub(super) struct Catalogs {
 
 impl Catalogs {
     pub(super) fn embedded() -> Result<Self, String> {
-        Self::new(resources!("en"), resources!("zh-Hans"))
+        Self::new(
+            &[include_str!(concat!(env!("OUT_DIR"), "/dynamic-en.ftl"))],
+            &[include_str!(concat!(env!("OUT_DIR"), "/dynamic-zh.ftl"))],
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn original() -> Self {
+        Self::new(
+            &[include_str!(concat!(env!("OUT_DIR"), "/full-en.ftl"))],
+            &[include_str!(concat!(env!("OUT_DIR"), "/full-zh.ftl"))],
+        )
+        .unwrap()
     }
 
     pub(super) fn new(english: &[&str], chinese: &[&str]) -> Result<Self, String> {
@@ -146,9 +139,16 @@ impl Catalogs {
             .contracts
             .get(id)
             .unwrap_or_else(|| panic!("unknown interface message: {id}"));
-        let supplied: BTreeSet<String> = values.iter().map(|(key, _)| (*key).to_owned()).collect();
-        assert_eq!(values.len(), supplied.len(), "duplicate arguments for {id}");
-        assert_eq!(&supplied, required, "incorrect arguments for {id}");
+        for (i, (key, _)) in values.iter().enumerate() {
+            assert!(
+                !values[..i].iter().any(|(old, _)| old == key),
+                "duplicate arguments for {id}"
+            );
+        }
+        assert!(
+            required.len() == values.len() && values.iter().all(|(key, _)| required.contains(*key)),
+            "incorrect arguments for {id}"
+        );
         let mut arguments = FluentArgs::new();
         for (key, value) in values {
             arguments.set(*key, value.clone());
@@ -183,6 +183,24 @@ impl Catalogs {
             }
             for catalog in [&self.english, &self.chinese] {
                 catalog.resolve(id, Some(&arguments)).unwrap();
+            }
+            for language in [DisplayLanguage::English, DisplayLanguage::SimplifiedChinese] {
+                let expected = self
+                    .localized(language)
+                    .resolve(id, Some(&arguments))
+                    .unwrap();
+                if parameters.is_empty() {
+                    assert_eq!(super::text_for(language, id), expected, "{language:?} {id}");
+                }
+                let supplied = parameters
+                    .iter()
+                    .map(|key| (key.as_str(), FluentValue::from(2)))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    super::format_for(language, id, &supplied),
+                    expected,
+                    "{language:?} {id}"
+                );
             }
         }
     }

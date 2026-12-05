@@ -369,3 +369,59 @@ fn vanished_source_still_waits_for_retirement_then_releases_registry_slot() {
     registry.retry_pending().unwrap();
     assert!(registry.entries.is_empty());
 }
+
+#[test]
+fn tray_hidden_source_restores_invisible_background_rendering_without_taskbar_button() {
+    let window = Window(unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("tray fixture"),
+            WS_POPUP,
+            20,
+            20,
+            48,
+            48,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+    });
+    unsafe {
+        let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+    }
+    let before = Snapshot::read(&window.target())
+        .unwrap()
+        .recovery_record()
+        .unwrap();
+    let mut registry = Registry::default();
+    let lease = registry.acquire(window.target()).unwrap();
+    lease
+        .arm_mode(Snapshot::read(&window.target()).unwrap(), true, || Ok(()))
+        .unwrap();
+    assert!(lease.hide().unwrap());
+
+    // Shrinking the source app to the system tray (`SW_HIDE`) must re-enable invisible `alpha = 1` DWM rendering
+    // with `WS_EX_TOOLWINDOW` so WGC keeps streaming without leaving a taskbar ghost button.
+    unsafe {
+        let _ = ShowWindow(window.0, SW_HIDE);
+    }
+    assert!(!unsafe { IsWindowVisible(window.0).as_bool() });
+    assert!(!lease.hide().unwrap());
+    assert!(unsafe { IsWindowVisible(window.0).as_bool() });
+    let hidden = Snapshot::read(&window.target()).unwrap();
+    assert_eq!(hidden.layered.unwrap().alpha, 1);
+    assert_ne!(hidden.extended_style & WS_EX_TRANSPARENT.0 as isize, 0);
+    assert_ne!(hidden.extended_style & WS_EX_TOOLWINDOW.0 as isize, 0);
+
+    drop(lease);
+    assert_eq!(
+        Snapshot::read(&window.target())
+            .unwrap()
+            .recovery_record()
+            .unwrap(),
+        before
+    );
+}

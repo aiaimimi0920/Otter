@@ -100,7 +100,10 @@ fn validated(bytes: &[u8]) -> Result<Manifest, Error> {
             return Err(Error::Capabilities);
         }
     }
-    if !names.contains("brain.plan") {
+    if !["loom.runtime.probe.v1", "ai.chat.v1", "brain.plan"]
+        .iter()
+        .any(|required| names.contains(required))
+    {
         return Err(Error::Capabilities);
     }
     Ok(manifest)

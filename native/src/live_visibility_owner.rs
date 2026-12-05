@@ -17,6 +17,7 @@ use std::{
 
 struct Source {
     target: Target,
+    was_visible: bool,
     snapshot: RefCell<Option<Snapshot>>,
     ticket: RefCell<Ticket>,
     armed: Cell<bool>,
@@ -51,7 +52,7 @@ impl Protection {
         }; // Win32 hiding/rollback may synchronously enter window procedures; do not borrow ticket across calls.
         if let Some((snapshot, ticket)) = registration {
             self.lease
-                .arm(snapshot, move || ticket.retire())
+                .arm_mode(snapshot, source.was_visible, move || ticket.retire())
                 .map_err(io::Error::other)?;
             source.armed.set(true);
         }
@@ -127,8 +128,10 @@ impl Owner {
             self.journal = Some(Journal::start()?);
         }
         let ticket = self.journal.as_mut().unwrap().register(record)?;
+        let was_visible = snapshot.visible;
         let source = Rc::new(Source {
             target,
+            was_visible,
             snapshot: RefCell::new(Some(snapshot)),
             ticket: RefCell::new(ticket),
             armed: Cell::new(false),
@@ -201,7 +204,7 @@ impl Owner {
                 self.draining = false;
             }
         }
-        if self.sources.iter().all(|source| source.recalled.get()) {
+        if self.sources.is_empty() {
             self.watcher.take();
         }
         // E_PENDING means asynchronous retirement wait, not window-restoration failure.

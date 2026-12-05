@@ -13,11 +13,39 @@ unsafe fn editable(hwnd: HWND) -> bool {
         .iter()
         .any(|class| class.as_wide() == name)
 }
-unsafe fn document_for(documents: &[DocumentWindow], hwnd: HWND) -> Option<&DocumentWindow> {
+unsafe fn document_for<'a>(
+    documents: &'a [DocumentWindow],
+    chrome: &super::chrome::Owner,
+    hwnd: HWND,
+) -> Option<&'a DocumentWindow> {
+    if hwnd.is_invalid() {
+        return None;
+    }
     let root = GetAncestor(hwnd, GA_ROOTOWNER);
-    documents
-        .iter()
-        .find(|d| d.is_alive() && (d.window.0 == hwnd || d.window.0 == root))
+    let strip_host = chrome.strip_host(hwnd, root);
+    documents.iter().find(|d| {
+        d.is_alive()
+            && (d.window.0 == hwnd
+                || d.window.0 == root
+                || Some(d.window.0) == strip_host
+                || desktop::pin_window::preview::handle(&d.state) == Some(hwnd)
+                || desktop::pin_window::preview::handle(&d.state) == Some(root)
+                || d.panel.0 == hwnd
+                || IsChild(d.panel.0, hwnd).as_bool()
+                || d.parameters.as_ref().is_some_and(|panel| {
+                    panel.handle() == hwnd || IsChild(panel.handle(), hwnd).as_bool()
+                }))
+    })
+}
+fn enters_overlay_selection(command: &str) -> bool {
+    matches!(
+        command,
+        desktop::extension_command_route::OCR
+            | desktop::extension_command_route::OCR_OVERLAY
+            | desktop::extension_command_route::TRANSLATE
+            | desktop::extension_command_route::TRANSLATION_OVERLAY
+            | "neuro.official/text-translation.toggle"
+    )
 }
 impl Application {
     pub(super) unsafe fn sync_extension_shortcuts(&mut self) {
@@ -45,7 +73,7 @@ impl Application {
             }) else {
                 return false;
             };
-            let Some(document) = document_for(&self.documents, message.hwnd) else {
+            let Some(document) = document_for(&self.documents, &self.chrome, message.hwnd) else {
                 return false;
             };
             if editable(message.hwnd) {
@@ -81,7 +109,7 @@ impl Application {
             || !desktop::tool_panel_availability::Availability::capture(state)
                 .is_some_and(|a| a.extension_allowed())
             || global
-                && document_for(&self.documents, GetForegroundWindow()).is_some()
+                && document_for(&self.documents, &self.chrome, GetForegroundWindow()).is_some()
                 && editable(GetFocus())
         {
             return global;
@@ -101,6 +129,14 @@ impl Application {
             return global;
         }
         *self.extension_shortcuts.target.borrow_mut() = Some(state.unit_id.clone());
+        if enters_overlay_selection(&definition.command)
+            && IsWindowVisible(state.tool_panel.get()).as_bool()
+            && state.canvas.borrow().editor.draft().is_none()
+        {
+            if let Err(error) = desktop::edit_mode::execute(document.window.0, state, true) {
+                eprintln!("native-extension-shortcut-mode: {error}");
+            }
+        }
         if let Err(error) = desktop::extension_commands::request_command(
             document.window.0,
             state,

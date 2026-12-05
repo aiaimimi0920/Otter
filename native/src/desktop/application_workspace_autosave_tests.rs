@@ -62,7 +62,34 @@ fn stale_candidate_and_disable_enable_aba_never_commit_old_snapshot() {
 }
 #[test]
 fn conflict_stops_once_and_preserves_external_file_and_memory() {
-    unsafe {
+    const CHILD: &str = "OTTER_TEST_WORKSPACE_AUTOSAVE_CONFLICT";
+    if std::env::var_os(CHILD).is_none() {
+        // Observe the real stderr diagnostic without redirecting output in the shared test process.
+        use std::os::windows::process::CommandExt;
+        let profile = smoke_session_fixture::Directory::new().unwrap();
+        let thread = std::thread::current();
+        let output = crate::test_process::run(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+                .args(["--exact", thread.name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .env("OTTER_NATIVE_PROFILE_DIR", profile.path()),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let reports: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("native-workspace-autosave-stopped:"))
+            .collect();
+        assert!(
+            matches!(reports.as_slice(), [error] if error.contains("Session file differs from retained baseline")),
+            "{stderr}"
+        );
+        return;
+    }
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         run(|instance| {
             let (mut app, path) = smoke::fixture(instance).unwrap();
             smoke::toggle(&app, 0).unwrap();
@@ -78,16 +105,14 @@ fn conflict_stops_once_and_preserves_external_file_and_memory() {
             let external = std::fs::read(&path.target()).unwrap();
             app.start_workspace_autosave().unwrap();
             ready(&app);
-            let mut warnings = Vec::new();
             for _ in 0..3 {
-                app.pending_workspace_save_with(|_, _, message, warning| {
-                    warnings.push((message.to_owned(), warning))
+                app.pending_workspace_save_with(|_, _, message, _| {
+                    panic!("background autosave must not open a dialog: {message}")
                 });
             }
-            assert_eq!(warnings.len(), 1);
-            assert!(warnings[0].1);
             assert!(!app.workspace_autosave.enabled());
             assert!(app.save_job.is_none());
+            assert!(app.workspace_autosave_pending.is_none());
             assert!(app
                 .restored_session
                 .as_ref()
@@ -97,7 +122,7 @@ fn conflict_stops_once_and_preserves_external_file_and_memory() {
             assert_eq!(std::fs::read(&path.target()).unwrap(), external);
             assert_eq!(app.documents[0].state.canvas.borrow().normal_opacity, 0.5);
         });
-    }
+    });
 }
 #[test]
 fn manual_request_is_retained_while_auto_job_owns_the_slot() {

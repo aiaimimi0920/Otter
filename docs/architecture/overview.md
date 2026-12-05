@@ -11,6 +11,12 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- The language catalogs ship inside the binary. Independent literal labels in both languages share a read-only index; messages with variables, references or missing translations retain Fluent resolution and English fallback. The application does not open translation files at startup.
+
+- Secondary dialogs retain native HWND focus, editing and IME behind shared dark
+  field frames and segment tracks. Preferences from naming, cache, and recycle
+  entry points share one validated draft and use the existing settings save path.
+
 - A confirmed two-pin comparison resolves the compiled-in `otter.bundled.pixel-compare.v1` Art definition. Its `before` and `after` inputs are flattened independently, and only its committed `output_image` heat map is paired with `before` for presentation. The protected comparison window is also used for existing external Art results; it has no fallback comparison algorithm.
 
 - The whiteboard Live **candidate** has only a memory receiver. It binds an explicit short-lived physical selection to the direct publication's source lease, session/epoch, sole viewer, board generation and editor revision. A mask decision for every pixel must belong to the same selected frame; it is applied before drawing and again before delivery. Missing/changed observations retire the candidate. Membership in `viewerDevices` is not proof of a connected receiver. No capture producer, raw/H264 transport, or remote input capability is connected here.
@@ -60,8 +66,11 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   pixels independently of both source HWNDs; no Loom execution or clipboard is involved.
 
 - Manual export applies optional DirectWrite glyph outlines to the flattened,
-  decorated WIC bitmap before preview and encoding. The profile stores the
-  template only after a successful save, never its expanded source label.
+  decorated WIC bitmap. A draft shares one clock sample across watermark preview
+  and encoding. The residual lens measures and blind-decodes bounded preview
+  pixels off the UI thread; its PSNR and CRC result do not predict the final
+  encoded artifact. Only explicitly saved watermark defaults persist; exporting an
+  image does not save its expanded text or its beautify style.
 
 - Explicit pin copy prepares flattened formats off the UI thread. If another
   window briefly holds the clipboard before transfer, the same request may

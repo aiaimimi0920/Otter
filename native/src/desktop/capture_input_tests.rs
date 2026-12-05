@@ -75,3 +75,36 @@ fn normal_capture_keeps_existing_windows_visible_on_cancel_failure_and_delivery(
         assert_eq!(documents[0].image.pixels.as_ref(), &[0, 0, 255, 255]);
     }
 }
+
+#[test]
+fn replace_region_rechecks_document_after_selection_and_after_discard_prompt() {
+    unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let state = State::new(None, true).unwrap();
+        let host = window(false);
+        for change_during_prompt in [false, true] {
+            let prompted = std::cell::Cell::new(false);
+            let result = run_delivery(host.0, &state, false, |owner| {
+                dynamic::acquire_with(
+                    false,
+                    || {
+                        if !change_during_prompt {
+                            state.canvas.borrow_mut().editor = crate::editor::Editor::default();
+                        }
+                        Ok(Some((RECT::default(), Intent::Pin)))
+                    },
+                    owner,
+                    || {
+                        prompted.set(true);
+                        state.canvas.borrow_mut().editor = crate::editor::Editor::default();
+                        true
+                    },
+                    |_, _| panic!("A replaced document must never authorize sampling"),
+                )
+            });
+            assert!(matches!(result, Err(error) if error.code() == E_ABORT));
+            assert_eq!(prompted.get(), change_during_prompt);
+            assert!(state.open_job.borrow().is_none() && state.new_pin.borrow().is_none());
+        }
+    }
+}

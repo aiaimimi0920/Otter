@@ -31,7 +31,7 @@ fn reopened_profile_controls_drag_and_archive_png_not_the_flat_copy() {
         if phase == "legacy" {
             assert!(!settings.mark.enabled);
         } else {
-            settings.set_global(enabled).unwrap();
+            fs::write(&policy, format!(r#"{{"watermark":{enabled}}}"#)).unwrap();
         }
         let thread = std::thread::current();
         let output = std::process::Command::new(std::env::current_exe().unwrap())

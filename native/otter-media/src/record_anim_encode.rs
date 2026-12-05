@@ -36,7 +36,7 @@ impl<'a, W: Write> Gif<'a, W> {
             size,
             previous: None,
             elapsed: 0,
-            remaining: byte_limit.min(256 * 1024 * 1024),
+            remaining: byte_limit.min(crate::record_webp::MAX_RECORD_BYTES as usize),
             stop,
         };
         s.put(b"GIF89a")?;

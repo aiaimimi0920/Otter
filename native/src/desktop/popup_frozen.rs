@@ -48,7 +48,6 @@ pub(super) struct LibraryMenu {
     previews: preview::Previews,
     thumbnail_slots: [Vec<usize>; 2],
     roots: [usize; 2],
-    search_slot: usize,
     source: Option<Source>,
     loaded: [usize; 2],
     data: Option<index::Index>,
@@ -98,14 +97,7 @@ impl LibraryMenu {
                 tree.push(parent);
             }
         }
-        let search_slot = tree.len();
-        tree.push(row(
-            SEARCH,
-            crate::ui_text::text("library-search-favorites").into(),
-            false,
-        ));
         Self {
-            search_slot,
             previews: preview::Previews::new(workers.previews.clone(), workers.notify.clone()),
             thumbnail_slots: Default::default(),
             roots,
@@ -236,12 +228,6 @@ impl LibraryMenu {
         Ok(())
     }
     fn update_reference(&self, menu: &mut Cascade) -> Result<()> {
-        menu.replace_action(
-            self.search_slot,
-            SEARCH,
-            crate::ui_text::text("library-search-favorites"),
-            !self.removing && self.entries(1).is_some_and(|e| !e.is_empty()),
-        )?;
         use super::super::reference_ui::{CLEAR_RECYCLE, CLEAR_REFERENCE};
         for (library, (command, label)) in [
             (CLEAR_RECYCLE, "library-empty-recycle-bin"),

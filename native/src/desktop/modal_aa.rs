@@ -1,0 +1,187 @@
+//! Small GDI primitives with 4×4 sample coverage at their rounded corners.
+use super::*;
+use std::ffi::c_void;
+
+pub(in crate::desktop) unsafe fn fill(dc: HDC, rc: RECT, rgb: u32) {
+    let old = SetDCBrushColor(dc, bgr(rgb));
+    FillRect(dc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
+    SetDCBrushColor(dc, old);
+}
+
+pub(in crate::desktop) fn inset(r: RECT, n: i32) -> RECT {
+    RECT {
+        left: r.left + n,
+        top: r.top + n,
+        right: r.right - n,
+        bottom: r.bottom - n,
+    }
+}
+
+pub(in crate::desktop) unsafe fn rounded(dc: HDC, rc: RECT, radius: i32, body: u32, edge: u32) {
+    rounded_impl(dc, rc, radius, Some(body), edge);
+}
+
+pub(super) unsafe fn outline(dc: HDC, rc: RECT, radius: i32, edge: u32) {
+    rounded_impl(dc, rc, radius, None, edge);
+}
+
+unsafe fn rounded_impl(dc: HDC, rc: RECT, radius: i32, body: Option<u32>, edge: u32) {
+    let [w, h] = [rc.right - rc.left, rc.bottom - rc.top];
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let r = radius.clamp(0, w.min(h) / 2);
+    if r == 0 {
+        if let Some(body) = body {
+            fill(dc, rc, body);
+        }
+        return;
+    }
+    // Opaque strips never need rasterization. DIB size is bounded by the corner,
+    // not by the dimensions of the window, card, or destination DC.
+    let r = r.min(64);
+    let [l, t, x, y] = [rc.left, rc.top, rc.right, rc.bottom];
+    let rect = |left, top, right, bottom| RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    if let Some(body) = body {
+        fill(dc, rect(l + r, t, x - r, y), body);
+        fill(dc, rect(l, t + r, l + r, y - r), body);
+        fill(dc, rect(x - r, t + r, x, y - r), body);
+    }
+    if Some(edge) != body {
+        fill(dc, rect(l + r, t, x - r, t + 1), edge);
+        fill(dc, rect(l + r, y - 1, x - r, y), edge);
+        fill(dc, rect(l, t + r, l + 1, y - r), edge);
+        fill(dc, rect(x - 1, t + r, x, y - r), edge);
+    }
+    let corner = |xx, yy| {
+        let outer = coverage(xx, yy, r, 0);
+        let inner = if body == Some(edge) {
+            outer
+        } else {
+            coverage(xx, yy, r, 1)
+        };
+        match body {
+            Some(body) => pixel(body, edge, inner, outer),
+            None => pixel(edge, edge, 0, outer - inner),
+        }
+    };
+    unsafe {
+        dib(dc, rect(l, t, l + r, t + r), corner);
+        dib(dc, rect(x - r, t, x, t + r), |x, y| corner(r - x - 1, y));
+        dib(dc, rect(l, y - r, l + r, y), |x, y| corner(x, r - y - 1));
+        dib(dc, rect(x - r, y - r, x, y), |x, y| {
+            corner(r - x - 1, r - y - 1)
+        });
+    }
+}
+
+fn coverage(x: i32, y: i32, radius: i32, inset: i32) -> u32 {
+    // Sample at odd eighths so no sample falls on a pixel boundary.
+    let center = radius * 8;
+    let limit = ((radius - inset) * 8).max(0).pow(2);
+    let mut count = 0;
+    for sy in [1, 3, 5, 7] {
+        for sx in [1, 3, 5, 7] {
+            let dx = x * 8 + sx - center;
+            let dy = y * 8 + sy - center;
+            count += u32::from(dx * dx + dy * dy < limit);
+        }
+    }
+    count
+}
+
+fn pixel(body: u32, edge: u32, inner: u32, outer: u32) -> u32 {
+    let c = |shift: u32| {
+        ((((body >> shift) & 255) * inner + ((edge >> shift) & 255) * (outer - inner) + 8) / 16)
+            << shift
+    };
+    ((outer * 255 + 8) / 16) << 24 | c(16) | c(8) | c(0)
+}
+
+pub(super) fn mix(a: u32, b: u32, step: u32, span: u32) -> u32 {
+    [0, 8, 16].into_iter().fold(0, |out, shift| {
+        let x = (a >> shift) & 255;
+        let y = (b >> shift) & 255;
+        out | (((x * (span - step) + y * step + span / 2) / span) << shift)
+    })
+}
+
+pub(super) unsafe fn swatch(dc: HDC, rc: RECT, first: u32, last: u32, checker: bool) {
+    let d = rc.right - rc.left;
+    if !(2..=128).contains(&d) || rc.bottom - rc.top != d {
+        return;
+    }
+    dib(dc, rc, |x, y| {
+        let edge = |p: i32| p.min(d - p - 1);
+        let coverage = coverage(edge(x), edge(y), d / 2, 0);
+        let rgb = if checker {
+            if (x / 4 + y / 4) % 2 == 0 {
+                0x181C24
+            } else {
+                0x465063
+            }
+        } else {
+            mix(first, last, (x + y) as u32, (2 * (d - 1)) as u32)
+        };
+        pixel(rgb, rgb, coverage, coverage)
+    });
+}
+
+/// Keep premultiplied BGRA for AlphaBlend; GDI clipping remains authoritative.
+unsafe fn dib(dc: HDC, rc: RECT, sample: impl Fn(i32, i32) -> u32) {
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mem = CreateCompatibleDC(Some(dc));
+    if mem.is_invalid() {
+        return;
+    }
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    if let Ok(bitmap) = CreateDIBSection(Some(mem), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+        if !bits.is_null() {
+            let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
+            for (i, dst) in pixels.iter_mut().enumerate() {
+                let i = i as i32;
+                *dst = sample(i % w, i / w);
+            }
+            let old = SelectObject(mem, HGDIOBJ(bitmap.0));
+            let _ = AlphaBlend(
+                dc,
+                rc.left,
+                rc.top,
+                w,
+                h,
+                mem,
+                0,
+                0,
+                w,
+                h,
+                BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                    ..Default::default()
+                },
+            );
+            let _ = SelectObject(mem, old);
+        }
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    }
+    let _ = DeleteDC(mem);
+}

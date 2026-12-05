@@ -118,11 +118,12 @@ fn quota_cancel_and_flush_error_never_finalize_a_partial_recording() {
     assert!(header.frame(pix.clone(), 1).is_err());
     assert!(bytes.len() <= 40 && bytes.last() != Some(&0x3b));
     let mut output = Vec::new();
+    let limit_cs = u16::try_from(crate::record_webp::MAX_DURATION_MS / 10).unwrap();
     let writer = Gif::start(&mut output, [1, 1], 4096, &stop)
         .unwrap()
-        .frame(pix.clone(), 5999)
+        .frame(pix.clone(), limit_cs)
         .unwrap();
-    assert!(writer.frame(pix.clone(), 2).is_err());
+    assert!(writer.frame(pix.clone(), 1).is_err());
     assert_ne!(output.last(), Some(&0x3b));
     let mut output = Vec::new();
     let writer = Gif::start(&mut output, [1, 1], 4096, &stop)

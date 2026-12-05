@@ -31,7 +31,6 @@ impl Application {
                     || doc.state.naming_import_requested.get()
                     || doc.state.naming_save_requested.get()
                     || doc.state.naming_update_requested.get()
-                    || doc.state.ruler_update_requested.get()
                     || doc.state.capture_protection_requested.get()
                     || doc.state.workflow_sync_requested.get().is_some()
                     || doc.state.live_request.borrow().is_some()

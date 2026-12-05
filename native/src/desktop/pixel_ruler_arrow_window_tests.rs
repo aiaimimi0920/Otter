@@ -56,10 +56,7 @@ fn ruler_arrow_mouse_routes_owned_property_root_without_bypassing_foreground() {
         // A non-input desktop cannot prove foreground popup acceptance.
         // Assert that limitation, rather than fake it in the production guard.
         assert!(GetForegroundWindow().is_invalid());
-        for id in [
-            edit_properties::RULER_KIND,
-            edit_properties::RULER_VISIBILITY,
-        ] {
+        for id in [edit_properties::RULER_VISIBILITY] {
             let _ = SetActiveWindow(f.owner.0);
             let _ = SetFocus(Some(f.owner.0));
             let (child, point) = press(&f, id);
@@ -104,10 +101,7 @@ fn ruler_arrow_outside_release_cancels_without_notification_or_preference_change
         f.state.canvas.borrow_mut().ruler.enabled = true;
         refresh(&f.state);
         let before = f.state.canvas.borrow().ruler.list.options();
-        for id in [
-            edit_properties::RULER_KIND,
-            edit_properties::RULER_VISIBILITY,
-        ] {
+        for id in [edit_properties::RULER_VISIBILITY] {
             let (child, _) = press(&f, id);
             let outside = LPARAM(-1);
             SendMessageW(child, WM_MOUSEMOVE, Some(WPARAM(1)), Some(outside));
@@ -131,7 +125,7 @@ fn ruler_arrow_queued_click_never_adopts_another_pins_active_window() {
         f.state.canvas.borrow_mut().ruler.enabled = true;
         refresh(&f.state);
         let before = f.state.canvas.borrow().ruler.list.options();
-        let (child, point) = press(&f, edit_properties::RULER_KIND);
+        let (child, point) = press(&f, edit_properties::RULER_VISIBILITY);
         SendMessageW(child, WM_LBUTTONUP, None, Some(point));
         let _ = SetActiveWindow(other.owner.0);
         let _ = SetFocus(Some(other.owner.0));

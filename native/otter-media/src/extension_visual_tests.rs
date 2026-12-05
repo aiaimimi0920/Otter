@@ -226,3 +226,43 @@ fn local_text_copy_requires_the_exact_official_plugin_type_and_schema_combinatio
         assert_eq!(visuals[0].revision, 1);
     }
 }
+#[test]
+fn full_unit_renderer_bounds_clamp_to_unit_size_and_outline_unselected_ocr_blocks() {
+    let mut v = catalog_value();
+    v["contributions"]["renderers"][0]["payload"]["payload"]["bounds"] =
+        json!({"x":0,"y":0,"width":8192,"height":8192});
+    let c = Snapshot::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
+    let mut a = f::attachment();
+    a["overlayVisible"] = true.into();
+    a["payload"]["surfaceScene"] = json!({
+        "id":"ocr-overlay-root",
+        "type":"stack",
+        "layout":{"width":"100%","height":"100%"},
+        "children":[
+            {"id":"ocr-block-0","type":"text","props":{"text":"Alpha"},"style":{"background":"#fefefe","borderColor":null,"borderWidth":null}},
+            {"id":"ocr-block-1","type":"text","props":{"text":"Beta"},"style":{"background":"#202a14","borderColor":"#b7f34a","borderWidth":2}}
+        ]
+    });
+    let digest = unit_attachment_json::digest(&a["payload"]);
+    a["payloadDigest"] = digest.clone().into();
+    let store = f::store(vec![a]);
+    let visuals = project(Some(&c), &store, 4);
+    assert_eq!(visuals.len(), 1);
+    assert_eq!(
+        visuals[0].bounds.resolve([450., 145.]),
+        [0., 0., 450., 145.]
+    );
+    assert_eq!(
+        Bounds::Fixed([4., 6., 32., 20.]).resolve([64., 64.]),
+        [4., 6., 32., 20.]
+    );
+    let children = visuals[0].scene["children"].as_array().unwrap();
+    assert_eq!(children[0]["style"]["borderColor"], "rgba(66,200,222,0.58)");
+    assert_eq!(children[0]["style"]["borderWidth"], 1);
+    assert_eq!(children[1]["style"]["borderColor"], "#b7f34a");
+    assert_eq!(children[1]["style"]["borderWidth"], 2);
+    assert_eq!(
+        unit_attachment_json::digest(store.items()[0].attachment.payload().unwrap()),
+        digest
+    );
+}

@@ -33,6 +33,7 @@ impl Prepared {
         policy: crate::cache_policy::Policy,
         recycle: crate::session_library::recycle::policy::Policy,
         rulers: crate::app_settings_document::RulerOptions,
+        opacity_floor_locked: bool,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut document = (**source.document()).clone();
@@ -40,6 +41,7 @@ impl Prepared {
         document.set_cache_policy(policy)?;
         document.set_recycle_policy(recycle)?;
         document.set_ruler_options(rulers)?;
+        document.set_pin_opacity_floor_locked(opacity_floor_locked);
         Self::prepare_document(source, document, cancel)
     }
     fn prepare_fields(

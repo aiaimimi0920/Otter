@@ -21,28 +21,14 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
                 MF_STRING,
             )?;
         }
-        if available
-            && !state.pin_locked.get()
-            && state.resolved_display.borrow().is_none()
-            && !state.canvas.borrow().live_pin
-        {
-            use crate::desktop::pixel_ruler_hud::{TOGGLE, TOLERANCE};
+        // Enter the ruler from the toolbar or Alt+R. Its in-mode tolerance control
+        // remains reachable without adding another permanent entry to the pin menu.
+        if available && !state.pin_locked.get() && state.resolved_display.borrow().is_none() {
             let c = state.canvas.borrow();
-            label(
-                menu.0,
-                TOGGLE,
-                crate::ui_text::text("pin-ruler-toggle"),
-                MF_STRING
-                    | if c.ruler.enabled {
-                        MF_CHECKED
-                    } else {
-                        MF_UNCHECKED
-                    },
-            )?;
-            if c.ruler.enabled {
+            if !c.live_pin && c.ruler.enabled {
                 label(
                     menu.0,
-                    TOLERANCE,
+                    super::super::pixel_ruler_hud::TOLERANCE,
                     &crate::ui_text::format(
                         "pin-ruler-tolerance",
                         &[("value", c.ruler.tolerance.into())],

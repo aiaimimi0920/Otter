@@ -5,12 +5,7 @@ use std::cell::Cell;
 mod drawing;
 #[path = "capture_region_release.rs"]
 mod release;
-pub(super) fn select_realtime(
-    windows: Vec<RECT>,
-    last: Option<crate::capture_last_region::Last>,
-) -> Result<Option<RECT>> {
-    release::select(windows, vec![], last).map(|s| s.map(|(r, _)| r))
-}
+pub(super) use release::delayed as select_delayed;
 pub(super) use release::record as select_record_target;
 pub(super) fn select_with_intent(
     last: Option<crate::capture_last_region::Last>,
@@ -398,7 +393,7 @@ unsafe extern "system" fn procedure(
         WM_KEYDOWN if wparam.0 == 0x43 && !state.model.get().is_dragging() => {
             let result = if GetKeyState(VK_CONTROL.0 as i32) < 0 {
                 state.model.get().rect.map(|rect| {
-                    super::clipboard::copy_region(hwnd, state.image, rect, state.origin)
+                    super::clipboard::copy_region(hwnd, state.image, rect, state.origin, None)
                 })
             } else {
                 let mut screen = POINT::default();

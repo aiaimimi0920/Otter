@@ -29,6 +29,18 @@ fn accepts_main_manifest_and_remote_https_metadata_without_changing_bridge_targe
     value["transport"]["auth"] = json!("bearer");
     value["transport"]["authToken"] = json!("fixture-token");
     assert!(check(&value).is_ok());
+
+    // Loom 0.3.1+ publishes `ai.chat.v1` and `loom.runtime.probe.v1` instead of legacy `brain.plan`.
+    for valid_caps in [
+        json!(["ai.chat.v1", "loom.runtime.probe.v1"]),
+        json!(["loom.runtime.probe.v1"]),
+        json!(["ai.chat.v1"]),
+        json!(["brain.plan"]),
+    ] {
+        value["capabilities"] = valid_caps;
+        assert!(check(&value).is_ok());
+        assert!(parse_media(&serde_json::to_vec(&value).unwrap()).is_ok());
+    }
 }
 #[test]
 fn rejects_missing_or_invalid_metadata_and_capabilities() {
@@ -46,6 +58,8 @@ fn rejects_missing_or_invalid_metadata_and_capabilities() {
     }
     for capabilities in [
         json!([]),
+        json!(["unrelated.capability"]),
+        json!(["loom.runtime.probe.v1", "loom.runtime.probe.v1"]),
         json!(["brain.plan", "brain.plan"]),
         json!(["brain.plan", ""]),
     ] {

@@ -1,7 +1,10 @@
 //! Session-local authority for optional image archives. The worker consumes the exact
 //! published PNG or immutable screenshot, never a later view of a document.
-use super::{display_snapshot::Stamp, export_job::ExportJob, image::Image, State};
+use super::{
+    display_snapshot::Stamp, export::watermark, export_job::ExportJob, image::Image, State,
+};
 use crate::{pixels::Pixels, workspace_id::UnitId};
+use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -19,7 +22,7 @@ pub(super) use directory::grant;
 pub(super) use directory::Target;
 enum Source {
     Document(UnitId, Stamp),
-    Frozen([i32; 4]),
+    Frozen,
 }
 struct Key {
     directory: PathBuf,
@@ -46,7 +49,7 @@ enum Payload {
         super::export::style::Snapshot,
         f32,
     ),
-    Frozen(Image, RECT),
+    Frozen(Image, RECT, [i32; 4]),
 }
 type FrozenCache =
     Arc<std::sync::Mutex<VecDeque<(PathBuf, directory::DirectoryId, [i32; 4], [u8; 32])>>>;
@@ -58,38 +61,51 @@ struct Request {
 }
 impl Request {
     fn write(self) -> Result<(), String> {
+        let policy = super::export_job::ExportPreference::current()?;
+        self.write_with(&policy.mark, &watermark::Clock::default())
+    }
+
+    fn write_with(
+        self,
+        mark: &watermark::Settings,
+        clock: &watermark::Clock,
+    ) -> Result<(), String> {
         let cancel = AtomicBool::new(false);
+        let mut receipt = None;
         let png = match self.payload {
             Payload::Encoded(png) => png,
             Payload::Pin(image, editor, style, opacity) => style
                 .encoded_png(&image, &editor, opacity)
                 .map_err(|e| e.to_string())?,
-            Payload::Frozen(image, rect) => {
+            Payload::Frozen(image, rect, bounds) => {
                 let cropped = super::capture_crop::crop(&image, rect).map_err(|e| e.to_string())?;
+                drop(image);
+                // Only the selected pixels and effective template identify a
+                // frozen result. Time expansion never enters the receipt.
+                let mut digest = Sha256::new();
+                digest.update(cropped.pixels.as_ref());
+                if mark.enabled {
+                    serde_json::to_writer(&mut digest, mark).map_err(|e| e.to_string())?;
+                }
+                let key = (
+                    self.target.path.clone(),
+                    self.target.id,
+                    bounds,
+                    digest.finalize().into(),
+                );
+                if self
+                    .frozen
+                    .lock()
+                    .map_err(|_| "Invalid archive cache")?
+                    .contains(&key)
+                {
+                    return Ok(());
+                }
+                receipt = Some(key);
                 super::export::png_raw(&cropped, &cancel).map_err(|e| e.to_string())?
             }
         };
-        let png = super::export::watermark::disk_png(png, &cancel)?;
-        let receipt = if let Source::Frozen(bounds) = &self.key.source {
-            let digest = ring::digest::digest(&ring::digest::SHA256, &png);
-            let key = (
-                self.key.directory.clone(),
-                self.key.id,
-                *bounds,
-                digest.as_ref().try_into().expect("SHA-256"),
-            );
-            if self
-                .frozen
-                .lock()
-                .map_err(|_| "Invalid archive cache")?
-                .contains(&key)
-            {
-                return Ok(());
-            }
-            Some(key)
-        } else {
-            None
-        };
+        let png = watermark::disk_png_with(png, mark, clock, &cancel)?;
         let stem = if receipt.is_some() {
             "Otter_region"
         } else {
@@ -189,12 +205,13 @@ impl Owner {
             }
             if let Some((key, job)) = self.active.take() {
                 match job.complete() {
-                    Ok(()) => {
+                    Ok(()) if matches!(key.source, Source::Document(..)) => {
                         if self.done.len() == 256 {
                             self.done.pop_front();
                         }
                         self.done.push_back(key);
                     }
+                    Ok(()) => {}
                     Err(e) => self.error = Some(e),
                 }
             }
@@ -266,8 +283,8 @@ pub(super) fn frozen(image: &Image, rect: RECT, origin: POINT) {
                 return;
             };
             owner.submit(
-                Source::Frozen([r.left, r.top, r.right, r.bottom]),
-                Payload::Frozen(image.clone(), rect),
+                Source::Frozen,
+                Payload::Frozen(image.clone(), rect, [r.left, r.top, r.right, r.bottom]),
             );
         }
     }

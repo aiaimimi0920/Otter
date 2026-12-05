@@ -34,9 +34,11 @@ fn state() -> Hud {
         },
         flags: Default::default(),
         fps: Cell::new(30),
+        last_status: Cell::new(None),
         closing: Cell::new(false),
         job: Default::default(),
         output: Default::default(),
+        ui: Default::default(),
     }
 }
 #[test]

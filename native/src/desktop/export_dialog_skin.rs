@@ -17,6 +17,85 @@ pub(in crate::desktop) unsafe fn install(h: HWND, combos: &[i32]) -> Result<()> 
     }
     Ok(())
 }
+pub(in crate::desktop) unsafe fn lossy_warning(item: &DRAWITEMSTRUCT) {
+    use crate::desktop::modal_shell::{aa, px, BG_CARD};
+    let dc = item.hDC;
+    let mut bounds = item.rcItem;
+    let saved = SaveDC(dc);
+    if saved == 0 {
+        return;
+    }
+    aa::fill(dc, bounds, BG_CARD);
+    aa::rounded(dc, bounds, px(item.hwndItem, 6), 0x332718, 0x6b4e23);
+    bounds.left += px(item.hwndItem, 8);
+    bounds.right -= px(item.hwndItem, 8);
+    let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
+    if font.0 != 0 {
+        SelectObject(dc, HGDIOBJ(font.0 as _));
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color(0xfbbf24));
+    let mut text: Vec<u16> = crate::ui_text::text("export-lsb-lossy-hint")
+        .encode_utf16()
+        .collect();
+    DrawTextW(
+        dc,
+        &mut text,
+        &mut bounds,
+        DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+    );
+    let _ = RestoreDC(dc, saved);
+}
+
+/// Separate the preview canvas from the form without painting into the image itself.
+pub(in crate::desktop) unsafe fn preview(
+    item: &DRAWITEMSTRUCT,
+    image: Option<&crate::desktop::image::Image>,
+) {
+    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+    let previous = SetDCBrushColor(item.hDC, color(palette(item.hwndItem).control));
+    FillRect(item.hDC, &item.rcItem, brush);
+    let mut inset = *item;
+    let margin = (windows::Win32::UI::HiDpi::GetDpiForWindow(item.hwndItem).max(96) / 12) as i32;
+    inset.rcItem.left += margin;
+    inset.rcItem.top += margin;
+    inset.rcItem.right -= margin;
+    inset.rcItem.bottom -= margin;
+    if inset.rcItem.left < inset.rcItem.right && inset.rcItem.top < inset.rcItem.bottom {
+        use crate::desktop::modal_shell::{aa, px, BORDER_CARD};
+        let dc = item.hDC;
+        let stage = inset.rcItem;
+        let cell = px(item.hwndItem, 8);
+        aa::fill(dc, stage, 0x181c24);
+        SetDCBrushColor(dc, color(0x202631));
+        for (row, y) in (stage.top..stage.bottom).step_by(cell as usize).enumerate() {
+            for x in (stage.left + if row % 2 == 0 { cell } else { 0 }..stage.right)
+                .step_by((cell * 2) as usize)
+            {
+                FillRect(
+                    dc,
+                    &RECT {
+                        left: x,
+                        top: y,
+                        right: (x + cell).min(stage.right),
+                        bottom: (y + cell).min(stage.bottom),
+                    },
+                    brush,
+                );
+            }
+        }
+        crate::desktop::thumbnail_display::paint_pixels(&inset, image);
+        let frame_rc = RECT {
+            left: stage.left - 1,
+            top: stage.top - 1,
+            right: stage.right + 1,
+            bottom: stage.bottom + 1,
+        };
+        SetDCBrushColor(dc, color(BORDER_CARD));
+        FrameRect(dc, &frame_rc, brush);
+    }
+    SetDCBrushColor(item.hDC, previous);
+}
 unsafe extern "system" fn field(
     h: HWND,
     msg: u32,

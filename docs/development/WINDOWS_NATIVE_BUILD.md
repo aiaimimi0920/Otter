@@ -111,6 +111,26 @@ and [projection joint testing](JOINT_TESTING.md) for real desktop integration ch
 Keep the EXE and adjacent DLL together when trying the complete package. Internal packages are unsigned
 and are not public releases.
 
+## Measuring Release footprint
+
+Compare **bare x64 Release EXEs**, not an installer or ZIP. Keep each EXE with
+its matching DLL and record SHA-256, source revision/tree, compiler and profile.
+On Windows, run from the repository root with trusted binaries on the local `C:` drive:
+
+```powershell
+python -I -B scripts/tests/measure-native-runtime.py --baseline $oldExe --baseline-sha256 $oldSha --candidate $newExe --candidate-sha256 $newSha --rounds 5 --idle-seconds 5
+```
+
+The meter verifies both digests. It alternates both builds, discards the warm-up
+and writes the observations and paired deltas to a new `.tmp/runtime-meter-*/measurement.json`.
+Hidden workspace and synthetic 1080p session checks paint twice and recreate the
+device. Their wall time covers startup **through exit**; peak commit and CPU
+include the watchdog. A separate idle scenario measures a resident workspace on
+a non-interactive window station with a fresh profile and no Loom discovery.
+This does not measure Explorer tray integration, an interactive screen capture,
+real recording throughput or GPU memory. Summed working sets can count shared
+pages twice. Check ranges and host load before attributing timing differences.
+
 ## Investigating unexpected exits
 
 Preserve the affected package, workspace and original diagnostics. Record EXE/DLL digests,

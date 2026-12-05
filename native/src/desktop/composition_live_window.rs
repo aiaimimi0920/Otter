@@ -93,6 +93,9 @@ impl State {
         self.drag_starting.set(false);
         self.input.borrow_mut().cancel();
         self.closed.set(true);
+        unsafe {
+            self.pin.board.stop(HWND::default());
+        }
         let host = self.host.borrow_mut().take();
         drop(host);
     }
@@ -254,6 +257,7 @@ impl LiveWindow {
         }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            pin::arm_intro_guide(self.hwnd, &self.state);
             wheel::sync(self.hwnd, &self.state);
         }
         Ok(())
@@ -374,6 +378,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
         wheel::sync(hwnd, state);
+        state.pin.board.on_window_moved();
     }
     let result = if let Some(result) = input::handle(hwnd, state, message, wp, lp) {
         result
@@ -400,15 +405,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 }
                 Ok(())
             }
-            WM_SYSCOMMAND if wp.0 & 0xfff0 == 0x1fa0 => {
+            WM_SYSCOMMAND if matches!(wp.0 & 0xfff0, 0x1fa0 | 0x1fb0) => {
                 if !state.group_locked.get() && !state.group_hidden.get() {
-                    state.link_requested.set(true);
-                }
-                Ok(())
-            }
-            WM_SYSCOMMAND if wp.0 & 0xfff0 == 0x1fb0 => {
-                if !state.group_locked.get() && !state.group_hidden.get() {
-                    state.snapshot_requested.set(true);
+                    if wp.0 & 0xfff0 == 0x1fa0 {
+                        state.link_requested.set(true);
+                    } else {
+                        state.snapshot_requested.set(true);
+                    }
                 }
                 Ok(())
             }
@@ -417,12 +420,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 state.recycle_requested.set(true);
                 Ok(())
             }
-            WM_SYSCOMMAND if wp.0 & 0xfff0 == 0x1fd0 => {
-                state.recycle_requested.set(true);
-                Ok(())
-            }
-            WM_SYSCOMMAND if wp.0 & 0xfff0 == 0x1fe0 => {
-                state.freeze_requested.set(true);
+            WM_SYSCOMMAND if matches!(wp.0 & 0xfff0, 0x1fd0 | 0x1fe0) => {
+                if wp.0 & 0xfff0 == 0x1fd0 {
+                    state.recycle_requested.set(true);
+                } else {
+                    state.freeze_requested.set(true);
+                }
                 Ok(())
             }
             notification::MESSAGE => state
@@ -479,7 +482,8 @@ unsafe fn paint(hwnd: HWND, state: &State) -> Result<()> {
         }
         state.with_host(|host| {
             host.set_opacity(state.opacity.get())?;
-            host.select_pin(state.pin.selected.get());
+            host.set_chrome_flags(state.pin.chrome_flags());
+            host.set_live_board(Some(state.pin.board.clone()));
             host.set_chrome_visible(crate::desktop::application::chrome::live_frame(
                 &state.chrome,
             ));

@@ -7,3 +7,5 @@ for the current PowerShell entry points. `native-candidate/` handles exact input
 `loom-connection/` handles [explicit import of public Loom connection details](../docs/features/LOOM_CONNECTION.md#importing-public-connection-details), not private credentials.
 The package runtime and joint test runners reuse [`native-angle/build_job.py`](native-angle/build_job.py)
 for Windows child-process cleanup. They do not use ANGLE to build the product.
+For paired Release memory, CPU and EXE measurements, use the
+[isolated runtime meter](../docs/development/WINDOWS_NATIVE_BUILD.md#measuring-release-footprint).

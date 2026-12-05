@@ -1,274 +1,334 @@
-//! Transactional modal. Edits belong to this dialog until OK; the outer
-//! export still owns the final file/preference commit.
+//! Streamlined dark-glass Watermark Settings modal:
+//! - Subtab 0: Visible watermark (6-way position pills, modern color swatch, sliders, conditional tile fields)
+//! - Subtab 1: Invisible blind watermark (DCT / DWT / LSB algorithm selector, strength, passkey, ×32 lens)
+//! - Subtab 2: Built-in blind watermark detector (inspect local files or clipboard)
 use super::{label, read_field, Mark, USER};
-use crate::desktop::dialog_controls;
+use crate::desktop::{
+    color_dialog, dialog_controls,
+    modal_shell::{self, controls::Style},
+    modal_slider::{RangeSlider, SLIDER_CHANGED},
+};
+use crate::stroke_style::Color;
 use crate::ui_text::text;
 use windows::{
-    core::{Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    core::Result,
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::InvalidateRect,
+        UI::{
+            Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*,
+        },
+    },
 };
 
-const POSITIONS: [&str; 6] = [
-    "watermark-tile",
-    "watermark-tl",
-    "watermark-tr",
-    "watermark-bl",
-    "watermark-br",
-    "watermark-bc",
-];
-fn template() -> Vec<u32> {
-    let mut v = Vec::new();
-    let dw = |v: &mut Vec<u16>, n: u32| v.extend([n as u16, (n >> 16) as u16]);
-    let string = |v: &mut Vec<u16>, s: &str| v.extend(s.encode_utf16().chain([0]));
-    dw(
-        &mut v,
-        WS_POPUP.0 | WS_BORDER.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
-    );
-    dw(&mut v, 0);
-    v.extend([24, 0, 0, 432, 249, 0, 0]);
-    string(&mut v, text("watermark-title"));
-    v.push(9);
-    string(&mut v, "Microsoft YaHei UI");
-    let mut item = |id, class, style, x, y, w, h, s: &str| {
-        if v.len() % 2 != 0 {
-            v.push(0);
-        }
-        dw(&mut v, style | WS_CHILD.0 | WS_VISIBLE.0);
-        dw(&mut v, 0);
-        v.extend([
-            x,
-            if id == 350 { y } else { y + 20 },
-            w,
-            h,
-            id,
-            0xffff,
-            class,
-        ]);
-        string(&mut v, s);
-        v.push(0);
-    };
-    item(350, 0x82, 0x000d, 0, 0, 432, 20, text("watermark-title"));
-    item(
-        10,
-        0x80,
-        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        8,
-        6,
-        184,
-        16,
-        text("watermark-enable"),
-    );
-    // Keep stable control IDs for validation. Tab order follows the visible
-    // form: content/appearance first, tiling-only fields last.
-    for (row, (i, key)) in [
-        (0, "watermark-pattern"),
-        (1, "watermark-position"),
-        (5, "watermark-size"),
-        (7, "watermark-opacity"),
-        (6, "watermark-color"),
-        (2, "watermark-angle"),
-        (3, "watermark-step-x"),
-        (4, "watermark-step-y"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        // Leave a visual break before the three tile-only parameters.
-        let y = 26 + row as u16 * 19 + if row >= 5 { 7 } else { 0 };
-        item(40 + i as u16, 0x82, 0, 8, y + 2, 82, 15, text(key));
-        if i == 1 {
-            item(
-                12,
-                0x85,
-                WS_TABSTOP.0
-                    | WS_VSCROLL.0
-                    | CBS_DROPDOWNLIST as u32
-                    | CBS_OWNERDRAWFIXED as u32
-                    | CBS_HASSTRINGS as u32,
-                94,
-                y,
-                98,
-                100,
-                "",
-            );
-        } else {
-            item(
-                11 + i as u16,
-                0x81,
-                WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
-                94,
-                y,
-                98,
-                17,
-                "",
-            );
-        }
-    }
-    item(19, 0x82, 0, 8, 187, 416, 18, "");
-    item(22, 0x82, 0, 202, 6, 222, 14, text("watermark-preview"));
-    item(21, 0x82, 0x000D, 202, 23, 222, 160, "");
-    item(
-        20,
-        0x80,
-        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        8,
-        208,
-        124,
-        18,
-        text("watermark-set-default"),
-    );
-    item(
-        1,
-        0x80,
-        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        262,
-        208,
-        88,
-        18,
-        text("common-ok"),
-    );
-    item(
-        2,
-        0x80,
-        WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-        359,
-        208,
-        65,
-        18,
-        text("common-cancel"),
-    );
-    v.push(0);
-    v.chunks_exact(2)
-        .map(|p| p[0] as u32 | ((p[1] as u32) << 16))
-        .collect()
-}
-unsafe fn init(h: HWND, s: &Mark) -> Result<()> {
-    SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
-    dialog_controls::skin::install(h, &[12])?;
-    for id in [1, 2, 10, 20] {
-        dialog_controls::button(GetDlgItem(Some(h), id)?)?;
-    }
-    label(
-        h,
-        10,
-        text(if s.enabled {
-            "watermark-active"
-        } else {
-            "watermark-inactive"
-        }),
-    )?;
-    for key in POSITIONS {
-        let label = HSTRING::from(text(key));
-        if SendDlgItemMessageW(
-            h,
-            12,
-            CB_ADDSTRING,
-            WPARAM(0),
-            LPARAM(label.as_ptr() as isize),
-        )
-        .0 < 0
-        {
-            return Err(windows::core::Error::new(
-                E_FAIL,
-                "Watermark layout control",
-            ));
-        }
-    }
-    SendDlgItemMessageW(h, 12, CB_SETCURSEL, WPARAM(s.position as usize), LPARAM(0));
-    for (id, val) in [
-        (11, s.pattern.clone()),
-        (13, s.angle.to_string()),
-        (14, s.step[0].to_string()),
-        (15, s.step[1].to_string()),
-        (16, s.size.to_string()),
-        (17, format!("#{:06X}", s.rgb)),
-        (18, s.opacity.to_string()),
-    ] {
-        dialog_controls::edit(GetDlgItem(Some(h), id)?)?;
-        SendDlgItemMessageW(
-            h,
-            id,
-            0x00c5,
-            WPARAM(if id == 11 { 256 } else { 12 }),
-            LPARAM(0),
-        );
-        label(h, id, &val)?;
-    }
-    Ok(())
-}
-unsafe fn read(h: HWND, enabled: bool) -> Option<Mark> {
-    let color = read_field(h, 17);
-    let hex = color.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let s = Mark {
-        enabled,
-        pattern: read_field(h, 11),
-        position: SendDlgItemMessageW(h, 12, CB_GETCURSEL, WPARAM(0), LPARAM(0))
-            .0
-            .try_into()
-            .ok()?,
-        angle: read_field(h, 13).parse().ok()?,
-        step: [
-            read_field(h, 14).parse().ok()?,
-            read_field(h, 15).parse().ok()?,
-        ],
-        size: read_field(h, 16).parse().ok()?,
-        rgb: u32::from_str_radix(hex, 16).ok()?,
-        opacity: read_field(h, 18).parse().ok()?,
-    };
-    s.valid().then_some(s)
-}
+#[path = "watermark_dialog_invisible.rs"]
+mod inv;
+#[path = "watermark_dialog_template.rs"]
+mod tpl;
+use tpl::*;
+
 struct Session<'a> {
     preview: super::worker::Preview,
     resolve: &'a dyn Fn() -> Option<String>,
+    size_slider: Option<RangeSlider>,
+    opacity_slider: Option<RangeSlider>,
+    tab: u8,
+    xray: bool,
+    detected: String,
     ready: bool,
     valid: bool,
-    preference: &'a super::preference::Preference,
     value: Mark,
     error: Option<windows::core::Error>,
 }
+
+unsafe fn sync_slider_labels(h: HWND, s: &Mark) {
+    let _ = label(h, VIS_SIZE_VAL, &format!("{} px", s.size));
+    let _ = label(h, VIS_OPACITY_VAL, &format!("{}%", s.opacity));
+}
+
+unsafe fn init(h: HWND, session: &mut Session<'_>) -> Result<()> {
+    SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
+    let buttons: Vec<i32> = [
+        TAB_VIS,
+        TAB_INV,
+        TAB_DET,
+        VIS_SWITCH,
+        VIS_COLOR_BTN,
+        INV_SWITCH,
+        INV_ALG_DCT,
+        INV_ALG_DWT,
+        INV_ALG_LSB,
+        INV_CHIP_DATE,
+        INV_CHIP_TIME,
+        INV_LENS_EYE,
+        INV_LENS_XRAY,
+        DET_FILE,
+        DET_CLIP,
+        DET_COPY,
+        IDOK.0,
+        IDCANCEL.0,
+    ]
+    .into_iter()
+    .chain(POS_BASE..POS_BASE + 6)
+    .chain(CHIP_BASE..CHIP_BASE + 4)
+    .chain(VIS_PRESET_BASE..VIS_PRESET_BASE + 4)
+    .chain(INV_STR_BASE..INV_STR_BASE + 3)
+    .collect();
+    let edits = [
+        VIS_PATTERN,
+        VIS_ANGLE,
+        VIS_STEP_X,
+        VIS_STEP_Y,
+        INV_PAYLOAD,
+        INV_KEY,
+        DET_KEY,
+        DET_OUT,
+    ];
+    modal_shell::install(h, &edits, &[], &buttons)?;
+    modal_shell::segments::register(
+        h,
+        &[
+            &[TAB_VIS, TAB_INV, TAB_DET],
+            &[INV_STR_BASE, INV_STR_BASE + 1, INV_STR_BASE + 2],
+            &[INV_LENS_EYE, INV_LENS_XRAY],
+        ],
+    )?;
+
+    let s = &session.value;
+    for (id, lim, val) in [
+        (VIS_PATTERN, 256, s.pattern.clone()),
+        (VIS_ANGLE, 8, s.angle.to_string()),
+        (VIS_STEP_X, 12, s.step[0].to_string()),
+        (VIS_STEP_Y, 12, s.step[1].to_string()),
+        (INV_PAYLOAD, 256, s.invisible.pattern.clone()),
+        (INV_KEY, 128, s.invisible.key.clone()),
+        (DET_KEY, 128, s.invisible.key.clone()),
+    ] {
+        SendDlgItemMessageW(h, id, 0x00C5, WPARAM(lim), LPARAM(0));
+        label(h, id, &val)?;
+    }
+    session.size_slider = Some(RangeSlider::create_dlu(
+        h,
+        [16, 198, 90, 11],
+        VIS_SIZE_SLIDER,
+        8,
+        96,
+        i32::from(s.size),
+        modal_shell::BG_CARD,
+    )?);
+    session.opacity_slider = Some(RangeSlider::create_dlu(
+        h,
+        [114, 198, 90, 11],
+        VIS_OPACITY_SLIDER,
+        5,
+        80,
+        i32::from(s.opacity),
+        modal_shell::BG_CARD,
+    )?);
+    let _ = modal_shell::field::set_unit(h, VIS_ANGLE, modal_shell::field::Unit::Deg);
+    let _ = modal_shell::field::set_unit(h, VIS_STEP_X, modal_shell::field::Unit::Px);
+    let _ = modal_shell::field::set_unit(h, VIS_STEP_Y, modal_shell::field::Unit::Px);
+    inv::init_detector(h)?;
+    let freq = s.invisible.algorithm != otter_core::invisible_watermark::Algorithm::Lsb;
+    for sid in INV_STR_BASE..INV_STR_BASE + 3 {
+        if let Ok(btn) = GetDlgItem(Some(h), sid) {
+            let _ = EnableWindow(btn, freq);
+        }
+    }
+    sync_slider_labels(h, s);
+    apply_tab(h, session);
+    Ok(())
+}
+
+unsafe fn sync_tab_controls(h: HWND, s: &Session<'_>) {
+    sync_visibility(h, s.tab, s.value.position == 0);
+    if let Some(sl) = &s.size_slider {
+        sl.set_visible(s.tab == 0);
+    }
+    if let Some(sl) = &s.opacity_slider {
+        sl.set_visible(s.tab == 0);
+    }
+}
+
+unsafe fn apply_tab(h: HWND, s: &Session<'_>) {
+    sync_tab_controls(h, s);
+    modal_shell::present_atomic(h);
+}
+
+unsafe fn refresh_preview(h: HWND, s: &Session<'_>) {
+    if s.tab == 1 {
+        let (status, psnr) =
+            inv::lens_labels(&s.preview, s.value.invisible.enabled, s.valid, s.xray);
+        let _ = label(h, INV_LENS_STATUS, &status);
+        let _ = label(h, INV_PSNR, &psnr);
+    }
+    if let Ok(v) = GetDlgItem(Some(h), PREVIEW_BOX) {
+        let _ = InvalidateRect(Some(v), None, false);
+    }
+}
+
+unsafe fn poll_preview(h: HWND, s: &mut Session<'_>) {
+    if s.tab == 1 {
+        s.preview.enable_diagnostic();
+    }
+    if s.preview.poll() {
+        SetTimer(Some(h), 33, 30, None);
+    }
+    refresh_preview(h, s);
+}
+
+unsafe fn read_draft(
+    h: HWND,
+    current: &Mark,
+    sz: Option<&RangeSlider>,
+    op: Option<&RangeSlider>,
+) -> Option<Mark> {
+    let mut next = current.clone();
+    next.pattern = read_field(h, VIS_PATTERN);
+    next.angle = read_field(h, VIS_ANGLE).trim().parse().ok()?;
+    next.step = [
+        read_field(h, VIS_STEP_X).trim().parse().ok()?,
+        read_field(h, VIS_STEP_Y).trim().parse().ok()?,
+    ];
+    if let Some(sl) = sz {
+        next.size = sl.value().clamp(8, 96) as u8;
+    }
+    if let Some(sl) = op {
+        next.opacity = sl.value().clamp(5, 80) as u8;
+    }
+    next.invisible.pattern = read_field(h, INV_PAYLOAD);
+    next.invisible.key = read_field(h, INV_KEY);
+    next.valid().then_some(next)
+}
+
+unsafe fn draw_control(item: &DRAWITEMSTRUCT, s: &Session<'_>) -> bool {
+    let id = item.CtlID as i32;
+    let (style, bg) = match id {
+        _ if id == IDOK.0 => (Style::Primary, modal_shell::BG_FOOTER),
+        _ if id == IDCANCEL.0 => (Style::Ghost, modal_shell::BG_FOOTER),
+        TAB_VIS => (
+            Style::Segment { active: s.tab == 0 },
+            modal_shell::BG_HEADER,
+        ),
+        TAB_INV => (
+            Style::Segment { active: s.tab == 1 },
+            modal_shell::BG_HEADER,
+        ),
+        TAB_DET => (
+            Style::Segment { active: s.tab == 2 },
+            modal_shell::BG_HEADER,
+        ),
+        VIS_SWITCH => (
+            Style::SwitchCard {
+                on: s.value.enabled,
+                note: text("watermark-visible-note"),
+            },
+            modal_shell::BG_CARD,
+        ),
+        INV_SWITCH => (
+            Style::SwitchCard {
+                on: s.value.invisible.enabled,
+                note: text("watermark-invisible-note"),
+            },
+            modal_shell::BG_CARD,
+        ),
+        VIS_COLOR_BTN => (
+            Style::Swatch {
+                rgb: s.value.rgb,
+                active: !VIS_PRESETS.contains(&s.value.rgb),
+            },
+            modal_shell::BG_CARD,
+        ),
+        id if (VIS_PRESET_BASE..VIS_PRESET_BASE + 4).contains(&id) => {
+            let rgb = VIS_PRESETS[(id - VIS_PRESET_BASE) as usize];
+            (
+                Style::Swatch {
+                    rgb,
+                    active: rgb == s.value.rgb,
+                },
+                modal_shell::BG_CARD,
+            )
+        }
+        id if (POS_BASE..POS_BASE + 6).contains(&id) => (
+            Style::Pill {
+                active: i32::from(s.value.position) == id - POS_BASE,
+            },
+            modal_shell::BG_CARD,
+        ),
+        id if (CHIP_BASE..CHIP_BASE + 4).contains(&id)
+            || matches!(id, INV_CHIP_DATE | INV_CHIP_TIME) =>
+        {
+            (Style::Chip, modal_shell::BG_CARD)
+        }
+        INV_ALG_DCT | INV_ALG_DWT | INV_ALG_LSB => {
+            let index = (id - INV_ALG_DCT) as usize;
+            let (detail, badge, tone) = [
+                ("watermark-dct-detail", "watermark-dct-badge", 0xD9FF38),
+                ("watermark-dwt-detail", "watermark-dwt-badge", 0x7DD3FC),
+                ("watermark-lsb-detail", "watermark-lsb-badge", 0xFBBF24),
+            ][index];
+            (
+                Style::Algorithm {
+                    active: s.value.invisible.algorithm.index() == index,
+                    detail: text(detail),
+                    badge: text(badge),
+                    tone,
+                },
+                modal_shell::BG_CARD,
+            )
+        }
+        id if (INV_STR_BASE..INV_STR_BASE + 3).contains(&id) => (
+            Style::Segment {
+                active: s.value.invisible.strength.index() == (id - INV_STR_BASE) as usize,
+            },
+            modal_shell::BG_CARD,
+        ),
+        INV_LENS_EYE => (Style::Segment { active: !s.xray }, modal_shell::BG_CARD),
+        INV_LENS_XRAY => (Style::Segment { active: s.xray }, modal_shell::BG_CARD),
+        _ => return inv::draw_detector_button(item),
+    };
+    modal_shell::controls::draw(item, style, bg);
+    true
+}
+
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
-    if let Some(result) = dialog_controls::skin::message(h, msg, wp, lp) {
-        return result;
-    }
-    if let Some(bg) = dialog_controls::background_for(h, msg, wp, lp) {
-        return bg;
-    }
     let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
-    if msg == WM_DRAWITEM && matches!(wp.0, 1 | 2 | 10 | 20) {
-        let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
-        dialog_controls::skin::button::draw(
-            item,
-            wp.0 == 1 || (wp.0 == 10 && !ptr.is_null() && (*ptr).value.enabled),
+    let (tab, tile) = if ptr.is_null() {
+        (0, true)
+    } else {
+        ((*ptr).tab, (*ptr).value.position == 0)
+    };
+    if msg == WM_ERASEBKGND && wp.0 != 0 {
+        let dc = windows::Win32::Graphics::Gdi::HDC(wp.0 as *mut _);
+        let divs: &[[i32; 3]] = if tab == 0 && tile {
+            &[[16, 211, 188]]
+        } else {
+            &[]
+        };
+        modal_shell::paint_surface_with_dividers(
+            h,
+            dc,
+            cards_for_tab(tab, tile),
+            divs,
+            Some(FOOTER_Y),
         );
         return 1;
     }
-    if msg == WM_DRAWITEM && wp.0 == 21 && !ptr.is_null() {
-        let s = &*ptr;
-        let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
-        use windows::Win32::Graphics::Gdi::{GetStockObject, SetDCBrushColor, DC_BRUSH, HBRUSH};
-        SetDCBrushColor(
-            item.hDC,
-            dialog_controls::color(dialog_controls::skin::palette(h).surface),
-        );
-        crate::desktop::thumbnail_display::paint_on(
-            item,
-            s.preview.thumbnail.as_ref().filter(|_| s.valid),
-            HBRUSH(GetStockObject(DC_BRUSH).0),
-        );
-        return 1;
+    if let Some(res) =
+        modal_shell::handle_chrome(h, msg, wp, lp, cards_for_tab(tab, tile), Some(FOOTER_Y))
+    {
+        return res;
     }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, USER, lp.0);
         let session = &mut *(lp.0 as *mut Session);
-        if let Err(e) = init(h, &session.value) {
+        if let Err(e) = init(h, session) {
             session.error = Some(e);
             let _ = EndDialog(h, 0);
         } else {
             session.ready = true;
-            let _ = PostMessageW(Some(h), WM_COMMAND, WPARAM(10), LPARAM(0));
+            session.preview.mark(&session.value, session.resolve);
+            poll_preview(h, session);
         }
         return 1;
     }
@@ -276,99 +336,145 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         SetWindowLongPtrW(h, USER, 0);
         return 0;
     }
-    let id = (wp.0 & 0xffff) as i32;
-    if !ptr.is_null()
-        && (*ptr).ready
-        && ((msg == WM_COMMAND && (10..=18).contains(&id)) || (msg == WM_TIMER && wp.0 == 33))
-    {
-        let s = &mut *ptr;
-        if msg == WM_COMMAND {
-            if id == 10 && lp.0 != 0 && GetDlgItem(Some(h), 10).is_ok_and(|b| b.0 as isize == lp.0)
-            {
-                s.value.enabled = !s.value.enabled;
-                let _ = label(
-                    h,
-                    10,
-                    text(if s.value.enabled {
-                        "watermark-active"
-                    } else {
-                        "watermark-inactive"
-                    }),
-                );
-            }
-            let mark = read(h, s.value.enabled);
-            s.valid = mark.is_some();
-            if let Some(value) = mark {
-                let _ = label(h, 19, "");
-                s.preview.mark(&value, s.resolve);
-                for id in [13, 14, 15, 42, 43, 44] {
-                    if let Ok(child) = GetDlgItem(Some(h), id) {
-                        let _ = ShowWindow(
-                            child,
-                            if value.position == 0 {
-                                SW_SHOW
-                            } else {
-                                SW_HIDE
-                            },
-                        );
-                    }
+    if ptr.is_null() {
+        return 0;
+    }
+    let s = &mut *ptr;
+    if msg == WM_DRAWITEM && lp.0 != 0 {
+        let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+        if item.CtlID as i32 == PREVIEW_BOX {
+            use crate::desktop::export::preview_surface::lens::Outcome;
+            let shown = if s.tab == 1 && s.xray && s.value.invisible.enabled {
+                match &s.preview.diagnostic {
+                    Some(Outcome::Ready { residual, .. }) => Some(residual),
+                    _ => None,
                 }
-            }
+            } else {
+                s.preview.thumbnail.as_ref()
+            };
+            dialog_controls::skin::preview(item, shown.filter(|_| s.valid));
+            return 1;
         }
-        if s.preview.poll() {
-            SetTimer(Some(h), 33, 30, None);
-        } else {
+        if draw_control(item, s) {
+            return 1;
+        }
+    }
+
+    let id = (wp.0 & 0xFFFF) as i32;
+    let notify = ((wp.0 >> 16) & 0xFFFF) as u16;
+    if msg == WM_TIMER && wp.0 == 33 {
+        if !s.preview.poll() {
             let _ = KillTimer(Some(h), 33);
         }
-        if let Ok(view) = GetDlgItem(Some(h), 21) {
-            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(view), None, false);
-        }
+        refresh_preview(h, s);
         return 1;
     }
-    if msg == WM_CLOSE || (msg == WM_COMMAND && id == 2) {
+    if msg == WM_CLOSE || (msg == WM_COMMAND && id == IDCANCEL.0) {
         let _ = EndDialog(h, 0);
         return 1;
     }
-    if msg == WM_COMMAND && matches!(id, 1 | 20) {
-        if let Some(value) = ptr.as_ref().and_then(|s| read(h, s.value.enabled)) {
-            let ptr = GetWindowLongPtrW(h, USER) as *mut Session;
-            if !ptr.is_null() {
-                if id == 20 {
-                    let result = (*ptr).preference.save_template(&value);
-                    let _ = label(
-                        h,
-                        19,
-                        result
-                            .as_ref()
-                            .err()
-                            .map(String::as_str)
-                            .unwrap_or(text("watermark-default-saved")),
-                    );
-                    return 1;
-                }
-                (*ptr).value = value;
-                let _ = EndDialog(h, 1);
-            }
+    if msg == WM_COMMAND && id == IDOK.0 {
+        if let Some(valid_mark) = read_draft(
+            h,
+            &s.value,
+            s.size_slider.as_ref(),
+            s.opacity_slider.as_ref(),
+        ) {
+            s.value = valid_mark;
+            let _ = EndDialog(h, 1);
         } else {
-            let _ = label(h, 19, text("watermark-invalid"));
+            let _ = label(h, ERR_LABEL, text("watermark-invalid"));
+        }
+        return 1;
+    }
+    if msg == WM_COMMAND && s.ready {
+        if matches!(id, TAB_VIS | TAB_INV | TAB_DET) {
+            s.tab = (id - TAB_VIS) as u8;
+            sync_tab_controls(h, s);
+            poll_preview(h, s);
+            modal_shell::present_atomic(h);
+            return 1;
+        }
+        if id == VIS_SWITCH {
+            s.value.enabled = !s.value.enabled;
+        } else if (POS_BASE..POS_BASE + 6).contains(&id) {
+            s.value.position = (id - POS_BASE) as u8;
+            sync_tab_controls(h, s);
+        } else if (CHIP_BASE..CHIP_BASE + 4).contains(&id) {
+            inv::insert_token(h, VIS_PATTERN, TOKENS[(id - CHIP_BASE) as usize]);
+        } else if (VIS_PRESET_BASE..VIS_PRESET_BASE + 4).contains(&id) {
+            s.value.rgb = VIS_PRESETS[(id - VIS_PRESET_BASE) as usize];
+        } else if id == VIS_COLOR_BTN {
+            let [_, r, g, b] = s.value.rgb.to_be_bytes();
+            let mut anchor = RECT::default();
+            if let Ok(btn) = GetDlgItem(Some(h), VIS_COLOR_BTN) {
+                let _ = GetWindowRect(btn, &mut anchor);
+            }
+            if let Some(Color(nr, ng, nb)) =
+                color_dialog::choose_anchored(h, Color(r, g, b), anchor)
+            {
+                s.value.rgb = (u32::from(nr) << 16) | (u32::from(ng) << 8) | u32::from(nb);
+            }
+        } else if notify == SLIDER_CHANGED && matches!(id, VIS_SIZE_SLIDER | VIS_OPACITY_SLIDER) {
+            if let Some(sl) = &s.size_slider {
+                s.value.size = sl.value() as u8;
+            }
+            if let Some(sl) = &s.opacity_slider {
+                s.value.opacity = sl.value() as u8;
+            }
+            sync_slider_labels(h, &s.value);
+        } else if !inv::handle_subtab_command(h, id, &mut s.value, &mut s.xray, &mut s.detected)
+            && !matches!(
+                id,
+                VIS_PATTERN | VIS_ANGLE | VIS_STEP_X | VIS_STEP_Y | INV_PAYLOAD | INV_KEY
+            )
+        {
+            return 0;
+        }
+
+        let draft = read_draft(
+            h,
+            &s.value,
+            s.size_slider.as_ref(),
+            s.opacity_slider.as_ref(),
+        );
+        s.valid = draft.is_some();
+        if let Some(valid_mark) = draft {
+            s.value = valid_mark;
+            let _ = label(h, ERR_LABEL, "");
+            s.preview.mark(&s.value, s.resolve);
+            poll_preview(h, s);
+        } else {
+            refresh_preview(h, s);
+        }
+        if notify != EN_CHANGE as u16 && notify != SLIDER_CHANGED {
+            modal_shell::present_atomic(h);
         }
         return 1;
     }
     0
 }
+
 pub(super) unsafe fn choose(
     owner: HWND,
     current: &Mark,
-    preference: &super::preference::Preference,
     preview: super::worker::Preview,
     resolve: &dyn Fn() -> Option<String>,
 ) -> Result<Option<Mark>> {
     let mut session = Session {
         preview,
         resolve,
+        size_slider: None,
+        opacity_slider: None,
+        tab: if !current.enabled && current.invisible.enabled {
+            1
+        } else {
+            0
+        },
+        xray: false,
+        detected: String::new(),
         ready: false,
         valid: true,
-        preference,
         value: current.clone(),
         error: None,
     };

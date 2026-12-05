@@ -174,7 +174,7 @@ fn check_format_buttons() {
         }
         let _runtime = Runtime;
         assert!(click(2, &d, None).is_none());
-        for (id, fmt, _) in FORMATS {
+        for (id, fmt) in FORMATS {
             for span in [None, Some(["50", "200"])] {
                 let c = click(id, &d, span).unwrap();
                 assert_eq!(c.format, fmt);
@@ -255,6 +255,7 @@ fn invalid_trim_and_cancel_leave_no_publishable_choice_or_files() {
         .unwrap();
         let _win = crate::desktop::Window(h);
         let own = GetDlgItem(Some(h), 20).unwrap();
+        crate::desktop::modal_bitmap_fixture::print(h, "record-trim");
         SendMessageW(h, WM_COMMAND, Some(WPARAM(20)), Some(LPARAM(0)));
         SendMessageW(
             h,
@@ -275,7 +276,7 @@ fn invalid_trim_and_cancel_leave_no_publishable_choice_or_files() {
 #[test]
 fn cancelled_format_export_never_returns_publishable_stage() {
     let d = Dir::new();
-    for (_, fmt, _) in FORMATS {
+    for (_, fmt) in FORMATS {
         let m = movie(&d, &AtomicBool::new(false));
         let dirs = crate::install_file_leases::directories(&d.0, |_, _| Ok(())).unwrap();
         assert!(Staged::prepare_recording(
@@ -339,4 +340,28 @@ fn check_long_duration() {
     );
     assert!(drive(20, Some(["0", "1000000"])).is_none());
     assert!(drive(20, Some(["125001", "125000"])).is_none());
+}
+
+#[test]
+fn export_dialog_places_near_recorded_region_instead_of_top_left_origin() {
+    let work = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+    let region = RECT {
+        left: 1100,
+        top: 520,
+        right: 1500,
+        bottom: 820,
+    };
+    let (x, y) = layout::placement_near_region(360, 320, region, work, 10);
+    assert_eq!(x, 1510, "fits right of recorded region");
+    assert!((500..=620).contains(&y));
+    assert_ne!((x, y), (0, 0));
+
+    let fullscreen = work;
+    let (fx, fy) = layout::placement_near_region(360, 320, fullscreen, work, 10);
+    assert_eq!((fx, fy), ((1920 - 360) / 2, (1040 - 320) / 2));
 }

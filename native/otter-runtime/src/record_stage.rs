@@ -10,7 +10,7 @@ use windows::Win32::{
     Storage::FileSystem::{FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE},
     System::Com::CoCreateGuid,
 };
-pub(super) const MAX_BYTES: u64 = 256 << 20;
+pub(super) const MAX_BYTES: u64 = crate::record_webp::MAX_RECORD_BYTES;
 pub(super) struct Stage {
     pub(super) file: File,
     _dirs: Vec<File>,

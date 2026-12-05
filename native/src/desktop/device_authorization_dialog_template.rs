@@ -1,6 +1,26 @@
-//! Single service-address input layout; no browser, external fonts, or persistent render thread.
+//! Borderless dark-glass Loom connection / Art ID input layout (fixing header label overlap).
+use crate::desktop::modal_shell;
 use crate::ui_text::text as tr;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub(super) fn cards(art: bool) -> &'static [[i32; 4]] {
+    const LOOM: [[i32; 4]; 1] = [[10, 28, 320, 88]];
+    const ART: [[i32; 4]; 1] = [[10, 28, 320, 62]];
+    if art {
+        &ART
+    } else {
+        &LOOM
+    }
+}
+
+pub(super) fn footer_y(art: bool) -> i32 {
+    if art {
+        98
+    } else {
+        124
+    }
+}
+
 pub(super) fn template(art: bool) -> Vec<u32> {
     fn string(data: &mut Vec<u16>, text: &str) {
         data.extend(text.encode_utf16());
@@ -15,51 +35,32 @@ pub(super) fn template(art: bool) -> Vec<u32> {
         WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     dword(&mut data, 0);
-    data.extend([8, 0, 0, 340, 162, 0, 0]);
-    string(
-        &mut data,
-        if art {
-            tr("device-dialog-art-preview")
-        } else {
-            tr("device-dialog-connect-loom")
-        },
-    );
-    data.push(9);
-    string(&mut data, "Microsoft YaHei UI");
-    for (id, class, style, x, y, width, height, text) in [
+    let fy = footer_y(art) as u16;
+    let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
+    let items = [
         (
-            200,
+            modal_shell::TITLE_ID,
             0x82,
+            0x000D,
             0,
-            10,
-            6,
-            320,
-            14,
+            0,
+            340,
+            24,
             if art {
                 tr("device-dialog-open-art")
             } else {
                 tr("device-dialog-connect-loom")
             },
         ),
-        (202, 0x82, 0, 10, 52, 112, 14, tr("device-dialog-code")),
-        (
-            102,
-            0x81,
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32,
-            126,
-            50,
-            204,
-            18,
-            "",
-        ),
+        (modal_shell::CLOSE_ID, 0x80, btn, 314, 4, 20, 16, ""),
         (
             201,
             0x82,
             0,
-            10,
-            10,
-            320,
-            14,
+            18,
+            34,
+            304,
+            12,
             if art {
                 "Art ID"
             } else {
@@ -70,20 +71,41 @@ pub(super) fn template(art: bool) -> Vec<u32> {
             101,
             0x81,
             WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
-            10,
-            28,
-            320,
             18,
+            48,
+            304,
+            17,
             "",
         ),
-        (103, 0x82, 0, 10, 78, 320, 28, ""),
+        (202, 0x82, 0, 18, 72, 108, 13, tr("device-dialog-code")),
+        (
+            102,
+            0x81,
+            WS_BORDER.0 | WS_TABSTOP.0 | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32,
+            128,
+            70,
+            194,
+            17,
+            "",
+        ),
+        (103, 0x82, 0, 18, if art { 69 } else { 92 }, 304, 20, ""),
+        (
+            IDCANCEL.0 as u16,
+            0x80,
+            btn,
+            186,
+            fy + 5,
+            68,
+            18,
+            tr("common-cancel"),
+        ),
         (
             IDOK.0 as u16,
             0x80,
-            WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-            210,
-            120,
-            55,
+            btn,
+            260,
+            fy + 5,
+            70,
             18,
             if art {
                 tr("common-ok")
@@ -91,31 +113,25 @@ pub(super) fn template(art: bool) -> Vec<u32> {
                 tr("device-dialog-connect")
             },
         ),
-        (
-            IDCANCEL.0 as u16,
-            0x80,
-            WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-            275,
-            120,
-            55,
-            18,
-            tr("common-cancel"),
-        ),
-    ] {
+    ];
+    data.extend([items.len() as u16, 0, 0, 340, fy + 28, 0, 0]);
+    string(
+        &mut data,
+        if art {
+            tr("device-dialog-art-preview")
+        } else {
+            tr("device-dialog-connect-loom")
+        },
+    );
+    data.push(9);
+    string(&mut data, "Microsoft YaHei UI");
+    for (id, class, style, x, y, width, height, text) in items {
         if data.len() % 2 != 0 {
             data.push(0);
         }
         dword(&mut data, WS_CHILD.0 | WS_VISIBLE.0 | style);
         dword(&mut data, 0);
-        data.extend([
-            x,
-            if id == 200 { y } else { y + 14 },
-            width,
-            height,
-            id,
-            0xffff,
-            class,
-        ]);
+        data.extend([x, y, width, height, id, 0xffff, class]);
         string(&mut data, text);
         data.push(0);
     }

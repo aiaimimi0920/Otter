@@ -304,6 +304,9 @@ fn quiet_text_creation_remains_editable_but_existing_text_cannot_be_picked() {
     let pending = Pending {
         tip: None,
         curve: Vec::new(),
+        leader_color: None,
+        align_h: Default::default(),
+        align_v: Default::default(),
         geometry: None,
         index: None,
         point: Point { x: 130.0, y: 130.0 },

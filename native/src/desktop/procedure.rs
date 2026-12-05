@@ -99,6 +99,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if super::text_input::callout::dispatch(hwnd, state, msg, wp, lp) {
         return LRESULT(0);
     }
+    if super::text_input::box_drag::dispatch(hwnd, state, msg, wp, lp) {
+        return LRESULT(0);
+    }
     if matches!(msg, WM_DESTROY | WM_NCDESTROY) {
         render_recovery::close(hwnd);
         super::open_job::cancel(state);

@@ -6,12 +6,12 @@
 
 Finish redacting and annotating a static pin, then right-click **Copy flattened PNG path for AI**. This copies a local cache path, not an image or command. Otter does not connect to an assistant. Ordinary `Ctrl+C` still copies the image.
 
-On a static local pin, choose **Pixel ruler · drag to measure** or press `Alt+R` with the pin focused. Hold the left button and drag between two points to see horizontal and vertical differences in export pixels. Release to keep the reading; Esc exits. Hover without dragging for visible run dimensions and margins. Neither the line nor the numbers are exported.
+On a static local pin, choose **Pixel ruler · drag to measure** or press `Alt+R` with the pin focused. Drag a line to measure in source-image pixels; release to keep it. `Esc` exits measurement. Hover without dragging to see visible color-run dimensions and margins. Those guides and unfinished rulers are never exported. Completed manual lines and angles are excluded by default. Choose **Display and export → Allow export** to include them in explicit image exports and downstream Art image inputs, but not clipboard copies or **Copy flattened PNG path for AI**. See [pin rulers](../features/PIN_RULERS.md#output-boundary).
 
-For a leader bubble, press at the top-left of the text box, hold and drag to the target, then release to type. Drag the selected center to move the box while keeping its target fixed, or drag the tip to retarget it.
+With the text tool (`X`), click to type free text or drag horizontally to create a wrapped text box. For a leader bubble, enable **Leader bubble**, press to place the box, hold and drag to the target, then release to type. Drag the selected center to move the box while keeping its target fixed, or drag the tip to retarget it.
 
-To review a pin, select the number tool (`N`). Its badge control cycles through
-✓, ✗, !, ?, then back to numbers. Click to place or drag to size a stamp.
+To review a pin, select the number tool (`N`). Click its badge control to cycle through
+✓, ✗, !, ?, and numbers, or click the bottom-right corner arrow to pick directly from the badge menu. Click to place or drag to size a stamp.
 
 With `Ctrl+1`, drag and release to pin immediately. Keep the left button down and pause the mouse; each arrow moves the pointer and the rectangle's end corner by one physical pixel without moving the anchor. Continue dragging or release at the adjusted corner. Hold Shift for a square or Space to move the rectangle. Holding `Ctrl` (copy), `Alt` (pin and edit), or `Ctrl+Shift` (export) on release commits immediately.
 
@@ -31,7 +31,7 @@ splitting. On a collision, earlier `_partNN.png` files stay in place.
 
 Press `L` on a pin in browse mode to lock its size and position. To unlock it,
 press `L` again or use its context menu. In history, type a dimension or date
-to narrow the list. **Search favorites…** can also match saved notes or cached OCR.
+to narrow the list.
 
 - This guide uses English control names. Right-click the tray icon and choose **Language / 语言 → English / 简体中文** to change Otter's display language; no capability package is required.
 - Windows 10 or 11 x64. Download the portable ZIP from GitHub Releases, verify its SHA-256, extract it completely and run `otter-native.exe`. Keep `otter_live_hover_hook.dll` in the same directory. The portable EXE is not Authenticode signed; `-internal.zip` files are development builds, not public releases.
@@ -59,10 +59,9 @@ UAC secure-desktop capture and overlays are unsupported. Live capture does not g
 4. Press **`Esc`** to cancel the current gesture, selection or dialog first. When the pin is idle, Esc closes it; this is not deletion of the source file. Use **`Delete`** to delete a selected annotation.
 5. Press **`Ctrl+S`** to save the selected image. In browse/pan mode, hold **`Shift`** to drag a PNG copy into File Explorer; editing tools may use Shift for their own actions.
 
-To cover text completely, choose **Mosaic → Solid redaction**. Drag a brush stroke
-or enable **Rectangular mask**. The default is opaque black; **Mask color**
-cycles through white, dark gray and black. Hold `Alt` when starting on a cached OCR
-line to cover its whole box without asking Loom to recognize it again.
+In the export dialog, use the before/after controls above the preview to compare the effect, not the final file size. Confirm to encode the full-resolution image. Changes to the watermark here apply only to this export. To change the default for this PC, use the Otter settings in Loom Desktop.
+
+To cover text completely, choose **Solid redaction** directly from the effect tool group on the primary toolbar, then drag a brush stroke or enable **Rectangular mask**. The default is opaque black, and **Mask color** opens the color picker for custom opaque redaction colors. Hold `Alt` when starting on a cached OCR line to cover its whole box without asking Loom to recognize it again.
 
 Read more: [brush and Bézier editing](../features/BEZIER_EDITING.md) · [features and shortcuts](../FEATURES.md).
 

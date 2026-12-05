@@ -99,3 +99,93 @@ pub(super) fn template() -> Vec<u32> {
         .map(|p| u32::from(p[0]) | (u32::from(p[1]) << 16))
         .collect()
 }
+
+pub(super) unsafe fn draw(m: &Model, item: &windows::Win32::UI::Controls::DRAWITEMSTRUCT) {
+    use windows::Win32::{
+        Graphics::Gdi::*,
+        UI::{Controls::*, HiDpi::GetDpiForWindow},
+    };
+    if item.CtlID == scroll::ID as u32 {
+        scroll::paint(item);
+        return;
+    }
+    if item.CtlID != LIST as u32 {
+        crate::desktop::dialog_controls::draw_action_button(item);
+        return;
+    }
+    let palette = neuro_mini_ui::Palette::default();
+    let row = m.rows.borrow().get(item.itemID as usize).cloned();
+    let hovered = m.hover.get() == Some(item.itemID as usize);
+    let active = item.itemState.0 & (ODS_SELECTED.0 | ODS_FOCUS.0) != 0 || hovered;
+    let bg = if active {
+        palette.control
+    } else {
+        palette.surface
+    };
+    SetDCBrushColor(item.hDC, color(bg));
+    FillRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
+    let Some(row) = row else { return };
+    let _ = SetBkMode(item.hDC, TRANSPARENT);
+    let enabled = row.enabled;
+    let _ = SetTextColor(
+        item.hDC,
+        color(if enabled { palette.text } else { palette.muted }),
+    );
+    let mut rect = item.rcItem;
+    let mut text = {
+        let dpi = GetDpiForWindow(item.hwndItem).max(96) as i32;
+        let size = 14 * dpi / 96;
+        let left = rect.left + 6 * dpi / 96;
+        let top = (rect.top + rect.bottom - size) / 2;
+        let mark = RECT {
+            left,
+            top,
+            right: left + size,
+            bottom: top + size,
+        };
+        SetDCBrushColor(
+            item.hDC,
+            color(if row.checked && enabled {
+                palette.signal
+            } else if enabled {
+                palette.text
+            } else {
+                palette.muted
+            }),
+        );
+        FrameRect(item.hDC, &mark, HBRUSH(GetStockObject(DC_BRUSH).0));
+        if row.checked {
+            let _ = SetTextColor(
+                item.hDC,
+                color(if enabled {
+                    palette.signal
+                } else {
+                    palette.muted
+                }),
+            );
+            let mut check = "✓".encode_utf16().collect::<Vec<_>>();
+            let mut bounds = mark;
+            DrawTextW(
+                item.hDC,
+                &mut check,
+                &mut bounds,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            let _ = SetTextColor(
+                item.hDC,
+                color(if enabled { palette.text } else { palette.muted }),
+            );
+        }
+        rect.left = mark.right + 6 * dpi / 96;
+        row.name.encode_utf16().collect::<Vec<_>>()
+    };
+    if text.is_empty() {
+        return;
+    }
+    DrawTextW(
+        item.hDC,
+        &mut text,
+        &mut rect,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+}

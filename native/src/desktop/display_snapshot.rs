@@ -14,6 +14,7 @@ pub(super) fn settled(c: &Canvas) -> bool {
 pub(super) fn locally_settled(c: &Canvas) -> bool {
     !c.blocks_wheel()
         && c.callout_drag.is_none()
+        && c.text_box_drag.is_none()
         && c.erase_pending.is_none()
         && !c.erase_display.as_ref().is_some_and(|r| {
             r.revision == c.editor.revision()
@@ -31,13 +32,19 @@ pub(super) fn ready(s: &super::State) -> bool {
     s.inline_text.borrow().is_none() && settled(&s.canvas.borrow())
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Rulers {
+    Output(u64),
+    Overlay(u64, bool),
+}
+
 #[derive(Clone)]
 pub(super) struct Stamp {
     document: DocumentStamp,
     display: Option<Arc<()>>,
     opacity: f32,
     style: super::export::style::Snapshot,
-    rulers: Option<u64>,
+    rulers: Option<Rulers>,
 }
 impl Stamp {
     pub fn same(&self, other: &Self) -> bool {
@@ -57,8 +64,19 @@ impl Stamp {
             display: frame.map(|frame| frame.identity.clone()),
             opacity: canvas.normal_opacity,
             style: super::export::style::Snapshot::capture_with_frame(canvas, frame),
-            rulers: Some(canvas.ruler.list.revision),
+            rulers: frame
+                .is_none()
+                .then_some(Rulers::Output(canvas.ruler.list.output_revision)),
         }
+    }
+    /// The parked/moving pin can display local-only rulers; its cache is not an output.
+    pub fn presentation(canvas: &Canvas, frame: Option<&Frame>) -> Self {
+        let mut stamp = Self::capture(canvas, frame);
+        stamp.rulers = frame.is_none().then_some(Rulers::Overlay(
+            canvas.ruler.list.overlay_revision,
+            canvas.ruler.enabled,
+        ));
+        stamp
     }
     pub fn geometry(canvas: &Canvas) -> Self {
         let mut stamp = Self::capture(canvas, None);
@@ -69,7 +87,13 @@ impl Stamp {
         self.document.matches(&canvas.editor)
             && self.opacity == canvas.normal_opacity
             && self.style == super::export::style::Snapshot::capture_with_frame(canvas, frame)
-            && self.rulers.is_none_or(|r| r == canvas.ruler.list.revision)
+            && self.rulers.is_none_or(|r| match r {
+                Rulers::Output(revision) => revision == canvas.ruler.list.output_revision,
+                Rulers::Overlay(revision, enabled) => {
+                    revision == canvas.ruler.list.overlay_revision
+                        && enabled == canvas.ruler.enabled
+                }
+            })
             && settled(canvas)
             && match (&self.display, frame) {
                 (None, None) => true,
