@@ -1,0 +1,74 @@
+name: Otter CI experiment - host test debug info
+
+on:
+  push:
+    branches: [ci/otter-test-debug-experiment-20261205]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-candidate:
+    name: ${{ matrix.variant }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [control, host-no-debug]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate product versions
+        shell: powershell
+        run: .\scripts\assert-release-version.ps1
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+        with:
+          components: rustfmt
+      - name: Setup isolated native test runner
+        uses: taiki-e/install-action@a6b2e2dcd845ddd7f509ce4f3ed3d922b80cc5d9 # v2.84.0
+        with:
+          tool: cargo-nextest@0.9.140
+      - name: Restore identical dependency cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: internal-thin-cgu16-v1
+          save-if: false
+          workspaces: |
+            native
+            native -> ../../otter-ci-release-target
+      - name: Fetch and verify locked test dependencies
+        shell: powershell
+        run: |
+          if (-not (Get-Command rc.exe,llvm-rc.exe -ErrorAction SilentlyContinue)) {
+            $env:OTTER_NATIVE_RC = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-rc.exe'
+            if (-not (Test-Path -LiteralPath $env:OTTER_NATIVE_RC -PathType Leaf)) { throw 'Windows resource compiler not found' }
+            "OTTER_NATIVE_RC=$env:OTTER_NATIVE_RC" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+          cargo fetch --locked --manifest-path native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/release/third-party-sources.cjs .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile the unchanged workspace tests with one profile variable
+        shell: powershell
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $options = @()
+          if ($env:VARIANT -ceq 'host-no-debug') {
+            $options = @('--config', 'profile.test.package.otter-native.debug=0')
+          } elseif ($env:VARIANT -cne 'control') {
+            throw 'Unexpected benchmark profile'
+          }
+          $archive = Join-Path $env:RUNNER_TEMP 'test-benchmark.tar.zst'
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          cargo nextest archive --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --archive-file $archive --zstd-level 1 @options
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host ('Otter test benchmark {0}: {1:F3}s, archive {2} bytes' -f $env:VARIANT, $timer.Elapsed.TotalSeconds, (Get-Item -LiteralPath $archive).Length)
