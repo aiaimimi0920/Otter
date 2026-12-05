@@ -29,6 +29,10 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 status-level = "fail"
 final-status-level = "flaky"
 
+[profile.ci.junit]
+path = "junit.xml"
+store-failure-output = false
+
 [[profile.ci.overrides]]
 filter = 'test(uia_select_system_relocation_preserves_selection_expand_and_change_queue) or test(javascript_foreground_guard_restores_owned_foreground_on_unwind)'
 priority = 100

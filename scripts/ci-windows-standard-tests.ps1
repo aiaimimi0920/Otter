@@ -4,7 +4,9 @@ param(
     [string]$FilterExpr = '',
     [string]$PreviousFailures = '',
     [ValidateSet('Both', 'Standard', 'Interactive')][string]$AccountPartition = 'Both',
-    [ValidatePattern('^hash:[1-3]/3$')][string]$Shard = ''
+    [ValidatePattern('^hash:[1-3]/3$')][string]$Shard = '',
+    [switch]$UseRestoredArchive,
+    [switch]$RetainTestReports
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -60,14 +62,19 @@ if (!$admin -or $env:GITHUB_ACTIONS -ne 'true' -or $env:OTTER_CI_RUNNER_ENVIRONM
 # ordinary user; do not disable UAC, substitute a worker, or omit token tests.
 New-Item -ItemType Directory -Path $tools | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
-$metadata = @(cargo metadata --locked --offline --manifest-path native/Cargo.toml --format-version 1)
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-[IO.File]::WriteAllText("$tools/cargo.json", ($metadata -join "`n"), $utf8)
-$compileTimer = [Diagnostics.Stopwatch]::StartNew()
-$bins = @(cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --list-type binaries-only --message-format json)
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-Write-Host ('Otter CI phase nextest-build: {0:F3}s' -f $compileTimer.Elapsed.TotalSeconds)
-[IO.File]::WriteAllText("$tools/binaries.json", ($bins -join "`n"), $utf8)
+if ($UseRestoredArchive) {
+    Copy-Item -LiteralPath 'native/target/nextest/cargo-metadata.json' -Destination "$tools/cargo.json"
+    Copy-Item -LiteralPath 'native/target/nextest/binaries-metadata.json' -Destination "$tools/binaries.json"
+} else {
+    $metadata = @(cargo metadata --locked --offline --manifest-path native/Cargo.toml --format-version 1)
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    [IO.File]::WriteAllText("$tools/cargo.json", ($metadata -join "`n"), $utf8)
+    $compileTimer = [Diagnostics.Stopwatch]::StartNew()
+    $bins = @(cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --list-type binaries-only --message-format json)
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    Write-Host ('Otter CI phase nextest-build: {0:F3}s' -f $compileTimer.Elapsed.TotalSeconds)
+    [IO.File]::WriteAllText("$tools/binaries.json", ($bins -join "`n"), $utf8)
+}
 $cargo = rustup which cargo
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Copy-Item -LiteralPath $cargo -Destination "$tools/cargo.exe"
@@ -116,6 +123,9 @@ function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     # 100 means test failure. Collect the other partition but never continue
     # after provisioning, discovery, foreground or runner failure.
     if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
+        if ($RetainTestReports -and !$Preflight -and !$standardExit) {
+            Copy-TestReport 'standard'
+        }
     }
     if ($AccountPartition -eq 'Standard') { return $standardExit }
     $interactive = if ($Selection) { "($Selection) - ($ordinary)" } else { "not ($ordinary)" }
@@ -123,9 +133,19 @@ function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     $timer.Restart()
     python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --status-level pass $context.emptyPolicy --no-fail-fast -E $interactive | Out-Host
     $interactiveExit = $LASTEXITCODE
+    if ($RetainTestReports -and !$Preflight -and !$interactiveExit) {
+        Copy-TestReport 'interactive'
+    }
     Write-Host ('Otter CI phase nextest-interactive (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
     if ($interactiveExit) { return $interactiveExit }
     return $standardExit
+}
+
+function Copy-TestReport([string]$Partition) {
+    $report = Join-Path $root "native/target/nextest/$NextestProfile/junit.xml"
+    $reports = Join-Path $env:RUNNER_TEMP 'otter-nextest-reports'
+    [IO.Directory]::CreateDirectory($reports) | Out-Null
+    Copy-Item -LiteralPath $report -Destination (Join-Path $reports "$Partition.xml")
 }
 
 $context.shard = $Shard
