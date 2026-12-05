@@ -2,7 +2,11 @@ name: Otter CI experiment - one Windows wave with two standard shards
 
 on:
   push:
-    branches: [ci/otter-one-wave-full-20261205, ci/otter-one-wave-slim-20261205]
+    branches:
+      - ci/otter-one-wave-full-20261205
+      - ci/otter-one-wave-slim-20261205
+      - ci/otter-one-wave-profile-control-slim-20261205
+      - ci/otter-one-wave-profile-optimized-slim-20261205
 
 permissions:
   contents: read
@@ -20,7 +24,7 @@ jobs:
           - {lane: interactive, account: Interactive}
           - {lane: startup}
     env:
-      TIER: ${{ github.ref_name == 'ci/otter-one-wave-slim-20261205' && 'slim' || 'full' }}
+      TIER: ${{ contains(github.ref_name, '-slim-') && 'slim' || 'full' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,9 +97,11 @@ jobs:
           OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           ACCOUNT: ${{ matrix.account }}
           SHARD: ${{ matrix.shard }}
+          HOST_TEST_NO_DEBUG: ${{ startsWith(github.ref_name, 'ci/otter-one-wave-profile-optimized-') }}
         run: |
           $options = @{AccountPartition=$env:ACCOUNT}
           if ($env:SHARD) { $options.Shard = $env:SHARD }
+          if ($env:HOST_TEST_NO_DEBUG -eq 'true') { $options.BenchmarkHostTestNoDebug = $true }
           if ($env:ACCOUNT -eq 'Interactive') { $options.PlanDirectory = "$env:RUNNER_TEMP/otter-nextest-plan" }
           if ($env:TIER -eq 'slim') {
             # Use the same frozen OCR-fix diff as the earlier slim A/B, not a shortened test list.

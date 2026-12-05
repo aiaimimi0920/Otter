@@ -8,7 +8,8 @@ param(
     [switch]$UseRestoredArchive,
     [switch]$RetainTestReports,
     [string]$PlanDirectory = '',
-    [switch]$PreflightOnly
+    [switch]$PreflightOnly,
+    [switch]$BenchmarkHostTestNoDebug
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -67,6 +68,10 @@ if ($PreflightOnly -and (!$PreviousFailures -or $FilterExpr -or $Shard -or $Plan
 if ($Shard -and $AccountPartition -ne 'Standard') {
     throw 'Only the standard-account inventory supports sharding'
 }
+if ($BenchmarkHostTestNoDebug -and ($UseRestoredArchive -or $PreviousFailures -or $AccountPartition -eq 'Both' -or
+    $env:GITHUB_REF -cnotmatch '^refs/heads/ci/otter-one-wave-profile-optimized-(slim|full)-20261205$')) {
+    throw 'The host-only test profile override is restricted to the isolated benchmark'
+}
 $planOnly = $PlanDirectory -and $AccountPartition -eq 'Both'
 if ($PlanDirectory -and ($PreviousFailures -or $Shard -or
     !($planOnly -and $UseRestoredArchive -or $AccountPartition -eq 'Interactive' -and $RetainTestReports))) {
@@ -105,7 +110,12 @@ if ($UseRestoredArchive) {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     [IO.File]::WriteAllText("$tools/cargo.json", ($metadata -join "`n"), $utf8)
     $compileTimer = [Diagnostics.Stopwatch]::StartNew()
-    $bins = @(cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --list-type binaries-only --message-format json)
+    $profileOptions = @()
+    if ($BenchmarkHostTestNoDebug) {
+        $profileOptions = @('--config', 'profile.test.package.otter-native.debug=0')
+        Write-Host 'Otter CI benchmark: otter-native test debug=0'
+    }
+    $bins = @(cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --list-type binaries-only --message-format json @profileOptions)
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     Write-Host ('Otter CI phase nextest-build: {0:F3}s' -f $compileTimer.Elapsed.TotalSeconds)
     [IO.File]::WriteAllText("$tools/binaries.json", ($bins -join "`n"), $utf8)
