@@ -7,7 +7,8 @@ param(
     [ValidatePattern('^(?:hash|balance):[12]/2$')][string]$Shard = '',
     [switch]$RetainTestReports,
     [string]$PlanDirectory = '',
-    [switch]$PreflightOnly
+    [switch]$PreflightOnly,
+    [switch]$SlimHostLineTables
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -60,8 +61,11 @@ if (!$admin -or $env:GITHUB_ACTIONS -ne 'true' -or $env:OTTER_CI_RUNNER_ENVIRONM
     throw 'Only disposable GitHub-hosted Windows VMs may provision this fixture'
 }
 if ($PreflightOnly -and (!$PreviousFailures -or $FilterExpr -or $Shard -or $PlanDirectory -or
-    $RetainTestReports -or $AccountPartition -ne 'Both')) {
+    $RetainTestReports -or $SlimHostLineTables -or $AccountPartition -ne 'Both')) {
     throw 'Preflight must cover the previous failures in both original accounts'
+}
+if ($SlimHostLineTables -and [string]::IsNullOrWhiteSpace($FilterExpr)) {
+    throw 'Slim host line tables require a selected test filter'
 }
 if ($Shard -and $AccountPartition -ne 'Standard') {
     throw 'Only the standard-account inventory supports sharding'
@@ -100,8 +104,14 @@ function Write-NextestPlan {
 $metadata = @(cargo metadata --locked --offline --manifest-path native/Cargo.toml --format-version 1)
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 [IO.File]::WriteAllText("$tools/cargo.json", ($metadata -join "`n"), $utf8)
+# Scope line tables to this test build. Inventory, preflight and both accounts
+# reuse its binaries; doctests and Release must not inherit the override.
+$buildOptions = @()
+if ($SlimHostLineTables) {
+    $buildOptions = @('--config', "profile.test.package.otter-native.debug='line-tables-only'")
+}
 $compileTimer = [Diagnostics.Stopwatch]::StartNew()
-$bins = @(cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --list-type binaries-only --message-format json)
+$bins = @(cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --list-type binaries-only --message-format json @buildOptions)
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Write-Host ('Otter CI phase nextest-build: {0:F3}s' -f $compileTimer.Elapsed.TotalSeconds)
 [IO.File]::WriteAllText("$tools/binaries.json", ($bins -join "`n"), $utf8)

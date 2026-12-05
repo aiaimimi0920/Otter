@@ -173,6 +173,7 @@ jobs:
               $env:TIER -notin 'slim','full' -or
               $env:SHARD_MODE -notin 'hash','balance') { throw 'Unexpected native test selection' }
           $options = @{AccountPartition=$env:ACCOUNT}
+          if ($env:TIER -eq 'slim') { $options.SlimHostLineTables = $true }
           if ($env:SHARD) { $options.Shard = "$($env:SHARD_MODE):$($env:SHARD)" }
           if ($env:ACCOUNT -eq 'Interactive') {
             $options.PlanDirectory = "$env:RUNNER_TEMP/otter-nextest-plan"

@@ -46,8 +46,10 @@ locked third-party sources and builds the exact checkout; executable test artifa
 are not exchanged. The standard jobs run disjoint shards as temporary non-administrator
 `OtterTestUser` accounts. The other job runs the account complement on its original desktop.
 Sharding keeps measured slow cases together where selected, otherwise uses a hash split.
-Both tiers keep the same test build profile; doctests and Release keep their own build
-settings. `win32-serial` still permits one case at a time per VM.
+Both tiers use the same test profile and selection rules. Only the `slim` Nextest build
+uses `line-tables-only` for `otter-native` so host panics retain source locations;
+`full`, standalone preflight, doctests and Release keep their default build settings.
+`win32-serial` still permits one case at a time per VM.
 The stable `build-windows-exe` check requires successful contracts, every selected
 test identity passed once in the expected account, and the independent Release startup.
 If a repair requires another attempt, rerun **all jobs**; evidence from different attempts

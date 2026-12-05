@@ -163,6 +163,23 @@ class BuildGateTests(unittest.TestCase):
         ):
             self.assertIn(required, launcher)
 
+    def test_slim_host_line_tables_are_scoped_to_the_test_build(self):
+        lanes = job("native-tests")
+        launcher = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
+        switch = "if ($env:TIER -eq 'slim') { $options.SlimHostLineTables = $true }"
+        override = "profile.test.package.otter-native.debug='line-tables-only'"
+        self.assertIn(switch, lanes)
+        self.assertEqual(WORKFLOW.count("SlimHostLineTables"), 1)
+        self.assertIn("if ($SlimHostLineTables -and [string]::IsNullOrWhiteSpace($FilterExpr))", launcher)
+        self.assertRegex(launcher, r"(?s)if \(\$PreflightOnly -and .*?\$RetainTestReports -or \$SlimHostLineTables")
+        self.assertIn(f'''if ($SlimHostLineTables) {{
+    $buildOptions = @('--config', "{override}")
+}}''', launcher)
+        self.assertEqual(launcher.count("$buildOptions"), 2)
+        self.assertEqual(launcher.count("@buildOptions"), 1)
+        self.assertIn("--list-type binaries-only --message-format json @buildOptions)", launcher)
+        self.assertNotIn(override, WORKFLOW + PUBLIC_WORKFLOW)
+
     def test_release_validation_does_not_use_public_identity_or_attestation(self):
         source = job("source", PUBLIC_WORKFLOW)
         self.assertIn('test "$GITHUB_REF" = refs/heads/main', source)
