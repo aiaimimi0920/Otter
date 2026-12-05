@@ -1,0 +1,71 @@
+name: Otter CI experiment - IPv4-only TLS fixture A/B
+
+on:
+  push:
+    branches: [ci/otter-fixture-experiment-20261205]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-candidate:
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {lane: localhost, ipv4: '0'}
+          - {lane: ipv4, ipv4: '1'}
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate product versions before build setup
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\assert-release-version.ps1
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+        with:
+          components: rustfmt
+
+      - name: Setup isolated native test runner
+        uses: taiki-e/install-action@a6b2e2dcd845ddd7f509ce4f3ed3d922b80cc5d9 # v2.84.0
+        with:
+          tool: cargo-nextest@0.9.140
+
+      - name: Cache native Rust dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: internal-thin-cgu16-v1
+          save-if: false
+          workspaces: |
+            native
+            native -> ../../otter-ci-release-target
+
+      - name: Fetch locked native dependencies
+        shell: powershell
+        run: |
+          if (-not (Get-Command rc.exe,llvm-rc.exe -ErrorAction SilentlyContinue)) {
+            $env:OTTER_NATIVE_RC = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-rc.exe'
+            if (-not (Test-Path -LiteralPath $env:OTTER_NATIVE_RC -PathType Leaf)) { throw 'Windows resource compiler not found' }
+            "OTTER_NATIVE_RC=$env:OTTER_NATIVE_RC" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+          cargo fetch --locked --manifest-path native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test real JavaScript input peer and foreground with unchanged assertions
+        shell: powershell
+        env:
+          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OTTER_CI_BENCHMARK_IPV4: ${{ matrix.ipv4 }}
+          OTTER_CI_BENCHMARK_OUTPUT: '1'
+        run: |
+          $filter = 'test(/application_javascript_(input_real_fifo|event_target_phases|native_input_real_edit|native_enter_cancel|geometry_real_client|animation_deadline|timer_deadline)/)'
+          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -AccountPartition Standard -FilterExpr $filter
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

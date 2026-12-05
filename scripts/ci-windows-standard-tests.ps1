@@ -28,6 +28,7 @@ if ($Child) {
     $env:GITHUB_ACTIONS = $context.github
     $env:OTTER_CI_RUNNER_ENVIRONMENT = $context.hosted
     $env:RUNNER_OS = $context.os
+    if ($context.benchmarkIpv4) { $env:OTTER_CI_BENCHMARK_IPV4 = '1' }
     $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
     $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
     $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
@@ -49,6 +50,9 @@ if ($Child) {
     }
     if ($context.shard) {
         $nextestArgs += @('--partition', [string]$context.shard)
+    }
+    if ($context.benchmarkOutput) {
+        $nextestArgs += @('--success-output', 'immediate')
     }
     & $context.python scripts/ci_hosted_foreground.py @nextestArgs
     exit $LASTEXITCODE
@@ -78,6 +82,8 @@ $context = @{
     python = (Get-Command python.exe).Source
     rustBin = (Split-Path -Parent $cargo)
     profile = $NextestProfile
+    benchmarkIpv4 = $env:OTTER_CI_BENCHMARK_IPV4 -ceq '1'
+    benchmarkOutput = $env:OTTER_CI_BENCHMARK_OUTPUT -ceq '1'
 }
 
 function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {

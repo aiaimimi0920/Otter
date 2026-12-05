@@ -66,11 +66,16 @@ fn run(mode: u8) {
     let _com = Apartment::new().unwrap();
     let (input_ready, wait_for_input) = input_peer::foreground_gate(mode);
     let (files, store, _) = Files::new();
-    let (listener, client, server, pem) = fixture_with_pem();
-    let origin = format!(
-        "https://localhost:{}",
-        listener.local_addr().unwrap().port()
-    );
+    // The test peer only binds IPv4. Compare explicit IPv4 with the original
+    // dual-address localhost setup without changing TLS, grant or UI assertions.
+    let host = if std::env::var_os("OTTER_CI_BENCHMARK_IPV4").is_some() {
+        "127.0.0.1"
+    } else {
+        "localhost"
+    };
+    let (listener, client, server, pem) =
+        crate::device_session_client::tests::fixture_with_host(host);
+    let origin = format!("https://{host}:{}", listener.local_addr().unwrap().port());
     std::fs::write(files.root().join("fixture-ca.pem"), pem).unwrap();
     let peer =
         std::thread::spawn(move || input_peer::serve(listener, server, mode, wait_for_input));
