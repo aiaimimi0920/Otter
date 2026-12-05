@@ -37,7 +37,7 @@ pub(super) const FLIP_Y: u16 = 105;
 pub(super) const FIT: u16 = 106;
 pub(super) const BORDER: u16 = 107;
 pub(super) const RADIUS: u16 = 108;
-pub(super) const OPACITY_LOCK: u16 = 109;
+pub(super) const OPACITY_LOCK: u16 = 111;
 
 #[derive(Default)]
 pub(super) struct Session {

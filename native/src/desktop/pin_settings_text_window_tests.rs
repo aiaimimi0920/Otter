@@ -147,6 +147,7 @@ fn actual_copy_buttons_share_a_row_copy_hidden_full_text_and_keep_document_and_t
             }
             ui_text::set_language(language);
             refresh(&f.state);
+            let opacity_floor_locked = f.state.opacity_floor_locked.get();
             for (id, expected) in [
                 (cached::OCR, " 原文😀\n全文 "),
                 (cached::TRANSLATION, " 译文\n全文 "),
@@ -158,6 +159,7 @@ fn actual_copy_buttons_share_a_row_copy_hidden_full_text_and_keep_document_and_t
                     assert_eq!(text, expected);
                     Ok(())
                 });
+                assert_eq!(f.state.opacity_floor_locked.get(), opacity_floor_locked);
                 // The Action's HWND name is an accessibility label; visible feedback requires checking actual owner-drawn output.
                 assert_ne!(painted(field(window, id)), before);
                 assert_eq!(caption(field(window, id)), ui_text::text("pin-text-copied"));
