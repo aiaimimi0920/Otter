@@ -89,6 +89,7 @@ $context = @{
 
 function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     $context.emptyPolicy = if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }
+    $timer = [Diagnostics.Stopwatch]::new()
     $standardExit = 0
     if ($AccountPartition -ne 'Interactive') {
         $context.filter = if ($Selection) { "($Selection) & ($ordinary)" } else { $ordinary }
@@ -97,7 +98,7 @@ function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
         $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
         try {
             $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
-            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $timer.Start()
             while (-not $process.WaitForExit(60000)) {
                 $progress = 'no recent test counter'
                 foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
@@ -113,16 +114,15 @@ function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
             Write-Host ('Otter CI phase nextest-standard (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
         } finally {
             $process.Dispose()
-    }
-    # Nextest validates binary_id() against today's graph. A removed binary can
-    # invalidate yesterday's exact filter (94); the normal tier remains mandatory.
-    if ($Preflight -and $standardExit -eq 94) {
-        Write-Warning 'Prior filter no longer matches the test graph; running normal gates.'
-        return 0
-    }
-    # 100 means test failure. Collect the other partition but never continue
-    # after provisioning, discovery, foreground or runner failure.
-    if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
+        }
+        # A removed binary can invalidate yesterday's exact filter (94).
+        if ($Preflight -and $standardExit -eq 94) {
+            Write-Warning 'Prior filter no longer matches the test graph; running normal gates.'
+            return 0
+        }
+        # 100 means test failure. Collect the other partition but never
+        # continue after provisioning, discovery, foreground or runner failure.
+        if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
         if ($RetainTestReports -and !$Preflight -and !$standardExit) {
             Copy-TestReport 'standard'
         }
