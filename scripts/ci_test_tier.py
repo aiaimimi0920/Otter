@@ -136,6 +136,16 @@ def decide_tier(scope_data, version_data, existing_tags, force_full=False):
     }
 
 
+def shard_mode(tier, filter_expr):
+    # These generated slim patterns include the measured receive-owner group.
+    # Other slim domains keep a hash split instead of scheduling an empty lane.
+    if tier == "full" or (tier == "slim" and any(
+        name in filter_expr for name in ("desktop::", "projection_")
+    )):
+        return "balance"
+    return "hash"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scope-file", default=".ci-change-scope.json", type=Path)
@@ -170,6 +180,7 @@ def main(argv=None):
             handle.write(f"tier={decision['tier']}\n")
             handle.write(f"reason={decision['reason']}\n")
             handle.write(f"filter={decision['filter']}\n")
+            handle.write(f"shard_mode={shard_mode(decision['tier'], decision['filter'])}\n")
     print(f"Selected test tier: {decision['tier']} ({decision['reason']})")
     return 0
 

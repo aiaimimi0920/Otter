@@ -4,7 +4,8 @@ fn stale_selection(source_changed: bool) {
     let _serial = serial();
     let _com = Apartment::new().unwrap();
     let (files, identity, _) = Files::new();
-    let (listener, client, tls, pem) = fixture_with_pem();
+    let (listener, client, tls, pem) =
+        crate::device_session_client::tests::fixture_with_host("127.0.0.1");
     let origin = client.origin().to_owned();
     std::fs::write(files.root().join("ca.pem"), pem).unwrap();
     let server = peer::start_stopping(listener, tls, files.root().to_owned(), 6, false);

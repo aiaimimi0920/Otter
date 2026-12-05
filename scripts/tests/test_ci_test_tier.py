@@ -94,6 +94,19 @@ class TierDecisionTests(unittest.TestCase):
         self.assertIn("desktop::", broad)
         self.assertNotIn("desktop::mod_24", broad)
 
+    def test_only_slim_selections_with_the_measured_hot_domain_use_balance(self):
+        for path, mode in (
+            ("native/src/desktop/pin_escape_tests.rs", "balance"),
+            ("native/src/projection_inbox.rs", "balance"),
+            ("native/src/surface_svg_tests.rs", "hash"),
+            ("native/src/loom_bridge_client.rs", "hash"),
+            ("version-state.json", "hash"),
+        ):
+            with self.subTest(path=path):
+                filt = TIER.slim_filter_for_paths([path])
+                self.assertEqual(TIER.shard_mode("slim", filt), mode)
+        self.assertEqual(TIER.shard_mode("full", ""), "balance")
+
     def test_real_nested_names_are_selected_without_filename_inference(self):
         for path, name in (
             ("native/src/surface_svg_bidi_tests.rs", "image_decode::surface::tests::svg::bidi::case"),
@@ -141,6 +154,7 @@ class TierDecisionTests(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 text = out_file.read_text(encoding="utf-8")
                 self.assertIn("tier=slim\n", text)
+                self.assertIn("shard_mode=hash\n", text)
                 self.assertIn("live_", text)
 
                 buf = io.StringIO()

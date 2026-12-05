@@ -29,21 +29,31 @@ milestone release run the `full` 100% workspace inventory plus Cargo doctests.
 Real-foreground smoke cases have scheduling priority. The normal tier collects all
 Nextest failures in its selected inventory across both accounts; the full tier also
 runs doctests. Any failure still blocks packaging. On an official `main` repair push,
-CI first retests identifiable failed Nextest cases from the immediately preceding
-commit's failed product run, reusing the normal tier's compilation and binary
-inventory. A failed preflight stops early; a passing or empty
-preflight cannot replace the normal tier. Missing logs, non-test failures, PRs and
+the interactive job first retests identifiable failed Nextest cases from the preceding
+commit's failed product run in both original accounts. It reuses that compilation for its
+normal tier. A failed preflight blocks the stable product check, even if the concurrently
+scheduled standard shards pass; a passing or empty preflight cannot replace the normal tier.
+Missing logs, non-test failures, PRs and
 manual dispatches use the normal gates directly. No history token is passed to tests.
 On disposable GitHub-hosted Windows runners only, the Nextest step temporarily
 sets the **in-memory** foreground lock timeout to zero and restores the previous
 value before packaging. This allows isolated test processes to request focus
 without a human clicking through Windows Terminal. Tests must still obtain and
 verify the actual foreground HWND; no assertion, test or product policy is replaced.
-On an elevated GitHub-hosted Windows runner, the native Nextest step builds the
-full workspace inventory once. It runs worker and integration suites under a
-temporary standard local account and their exact complement on the runner's
-original interactive desktop. Both must pass. To run the worker's three-mode
-end-to-end check locally:
+After change classification, two standard-account test VMs, one interactive test VM
+and the separate Release startup VM are eligible together. Each test VM verifies
+locked third-party sources and builds the exact checkout; executable test artifacts
+are not exchanged. The standard jobs run disjoint shards as temporary non-administrator
+`OtterTestUser` accounts. The other job runs the account complement on its original desktop.
+Sharding keeps measured slow cases together where selected, otherwise uses a hash split.
+Both tiers keep the same test build profile; doctests and Release keep their own build
+settings. `win32-serial` still permits one case at a time per VM.
+The stable `build-windows-exe` check requires successful contracts, every selected
+test identity passed once in the expected account, and the independent Release startup.
+If a repair requires another attempt, rerun **all jobs**; evidence from different attempts
+does not satisfy the product gate.
+
+To run the worker's three-mode end-to-end check locally:
 
 ```powershell
 cargo nextest run --locked --offline --manifest-path native/Cargo.toml -p otter-media --lib -E 'test(=bounded_worker_process::session::tests::terminal_boundary_requires_successful_exit_and_no_extra_output)'

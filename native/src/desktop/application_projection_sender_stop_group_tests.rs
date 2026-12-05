@@ -88,7 +88,9 @@ fn run(mode: Mode) {
     let _com = Apartment::new().unwrap();
     let (files, identity, _) = Files::new();
     let identity_before = std::fs::read(files.root().join("device-identity.json")).unwrap();
-    let (listener, client, tls, pem) = fixture_with_pem();
+    // This is the same IPv4-only TLS peer as the send-group fixture.
+    let (listener, client, tls, pem) =
+        crate::device_session_client::tests::fixture_with_host("127.0.0.1");
     let origin = client.origin().to_owned();
     std::fs::write(files.root().join("ca.pem"), pem).unwrap();
     let calls = match mode {

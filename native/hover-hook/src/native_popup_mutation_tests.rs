@@ -42,6 +42,23 @@ fn during_promotion(hwnd: HWND) -> Option<Lease> {
     (hwnd == POPUP.with(Cell::get) && value(hwnd, TEMPORARY) == lease.instance).then_some(lease)
 }
 
+unsafe fn hide_without_activation(hwnd: HWND) {
+    // Hide through the real WINDOWPOS callbacks, without SW_HIDE handing
+    // activation to another window on the shared desktop.
+    assert!(IsWindowVisible(hwnd).as_bool(), "hide begins while visible");
+    SetWindowPos(
+        hwnd,
+        None,
+        0,
+        0,
+        0,
+        0,
+        SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE,
+    )
+    .unwrap();
+    assert!(!IsWindowVisible(hwnd).as_bool(), "hide settled before show");
+}
+
 #[test]
 fn promotion_reentrant_hide_show_cannot_publish_new_instance_before_old_write_returns() {
     let f = Fixture::new();
@@ -62,7 +79,7 @@ fn promotion_reentrant_hide_show_cannot_publish_new_instance_before_old_write_re
             };
             POSITION_HANDLER.with(|handler| handler.set(None));
             ORIGINAL.with(|slot| slot.set(Some(lease)));
-            let _ = ShowWindow(hwnd, SW_HIDE);
+            hide_without_activation(hwnd);
             IDENTITY_RETAINED.with(|slot| slot.set(lease.same_instance() && !lease.valid()));
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             REOPEN_DENIED
@@ -86,13 +103,15 @@ fn promotion_reentrant_hide_show_cannot_publish_new_instance_before_old_write_re
 
     // After mutation settles, independent new input may reopen; never leave permanent locks or reuse old display identity.
     unsafe {
-        let _ = ShowWindow(popup.0, SW_HIDE);
+        hide_without_activation(popup.0);
     }
     f.publish(304);
     assert!(dispatch::dispatch(f.owner.0, 304, f.child.0).unwrap());
     let new = Lease::read(popup.0).unwrap();
     assert_ne!(old.instance, new.instance);
     assert!(!topmost(popup.0), "new temporary promotion ends with input");
+    assert_eq!(value(popup.0, TEMPORARY), 0);
+    assert_eq!(value(popup.0, MANAGED), 0);
 }
 
 #[test]

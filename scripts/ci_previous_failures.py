@@ -3,6 +3,7 @@ import json
 import os
 import re
 import urllib.request
+from ci_verified_product import NATIVE_LANES
 
 
 ROOT = "https://api.github.com/repos/aiaimimi0920/Otter/actions"
@@ -50,9 +51,17 @@ def previous(sha, read=fetch):
                 or run["event"] != "push" or type(run["id"]) is not int):
             continue
         jobs = json.loads(read(f"runs/{run['id']}/jobs?filter=latest"))
-        for job in jobs["jobs"]:
-            if job["name"] == "build-windows-candidate" and job["conclusion"] == "failure" and type(job["id"]) is int:
-                return filter_for(read(f"jobs/{job['id']}/logs").decode("utf-8-sig", errors="replace"))
+        eligible = [
+            job["id"] for job in jobs["jobs"]
+            if job["name"] in ("build-windows-candidate", *NATIVE_LANES)
+            and job["conclusion"] == "failure" and type(job["id"]) is int
+        ]
+        if len(eligible) > len(NATIVE_LANES) + 1 or len(set(eligible)) != len(eligible):
+            raise ValueError("Unexpected failed native job inventory")
+        # Retest the union, including failures from the previous preflight.
+        # Ignore Release-only and other failures.
+        return filter_for("\n".join(read(f"jobs/{ident}/logs").decode("utf-8-sig", errors="replace")
+                                    for ident in eligible))
     return ""
 
 

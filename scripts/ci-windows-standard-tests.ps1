@@ -2,7 +2,12 @@ param(
     [switch]$Child,
     [string]$NextestProfile = 'ci',
     [string]$FilterExpr = '',
-    [string]$PreviousFailures = ''
+    [string]$PreviousFailures = '',
+    [ValidateSet('Both', 'Standard', 'Interactive')][string]$AccountPartition = 'Both',
+    [ValidatePattern('^(?:hash|balance):[12]/2$')][string]$Shard = '',
+    [switch]$RetainTestReports,
+    [string]$PlanDirectory = '',
+    [switch]$PreflightOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -45,16 +50,53 @@ if ($Child) {
     if ($context.filter) {
         $nextestArgs += @('-E', [string]$context.filter)
     }
+    if ($context.shard) {
+        $nextestArgs += @('--partition', [string]$context.shard)
+    }
     & $context.python scripts/ci_hosted_foreground.py @nextestArgs
     exit $LASTEXITCODE
 }
 if (!$admin -or $env:GITHUB_ACTIONS -ne 'true' -or $env:OTTER_CI_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Only disposable GitHub-hosted Windows VMs may provision this fixture'
 }
+if ($PreflightOnly -and (!$PreviousFailures -or $FilterExpr -or $Shard -or $PlanDirectory -or
+    $RetainTestReports -or $AccountPartition -ne 'Both')) {
+    throw 'Preflight must cover the previous failures in both original accounts'
+}
+if ($Shard -and $AccountPartition -ne 'Standard') {
+    throw 'Only the standard-account inventory supports sharding'
+}
+if ($PlanDirectory -and ($Shard -or $AccountPartition -ne 'Interactive' -or !$RetainTestReports)) {
+    throw 'An inventory needs unpartitioned exact-build metadata'
+}
+if ($PreviousFailures -and $AccountPartition -eq 'Standard') {
+    throw 'Preflight must cover both original accounts'
+}
 # Compile once with the pinned toolchain. Run the resulting binaries as a real
 # ordinary user; do not disable UAC, substitute a worker, or omit token tests.
 New-Item -ItemType Directory -Path $tools | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
+function Write-NextestPlan {
+    $inventory = @(
+        'nextest', 'list',
+        '--binaries-metadata', "$tools/binaries.json",
+        '--cargo-metadata', "$tools/cargo.json",
+        '--config-file', 'native/.config/nextest.toml', '--profile', $NextestProfile,
+        '--message-format', 'json'
+    )
+    [IO.Directory]::CreateDirectory($PlanDirectory) | Out-Null
+    foreach ($kind in 'selected','standard','interactive') {
+        $expr = switch ($kind) {
+            selected { $FilterExpr }
+            standard { if ($FilterExpr) { "($FilterExpr) & ($ordinary)" } else { $ordinary } }
+            interactive { if ($FilterExpr) { "($FilterExpr) - ($ordinary)" } else { "not ($ordinary)" } }
+        }
+        $options = if ($expr) { @('-E', $expr) } else { @() }
+        $list = @(cargo @inventory @options)
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        [IO.File]::WriteAllText((Join-Path $PlanDirectory "$kind.json"), ($list -join "`n"), $utf8)
+    }
+}
 $metadata = @(cargo metadata --locked --offline --manifest-path native/Cargo.toml --format-version 1)
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 [IO.File]::WriteAllText("$tools/cargo.json", ($metadata -join "`n"), $utf8)
@@ -77,75 +119,103 @@ $context = @{
 
 function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     $context.emptyPolicy = if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }
-    $context.filter = if ($Selection) { "($Selection) & ($ordinary)" } else { $ordinary }
-    [IO.File]::WriteAllText("$tools/context.json", ($context | ConvertTo-Json), $utf8)
-    Write-Host "Starting standard-account Nextest partition (preflight=$Preflight)."
-    $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-    try {
-        $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        while (-not $process.WaitForExit(60000)) {
-            $progress = 'no recent test counter'
-            foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
-                if ($line -match '^\s*(?:PASS|FAIL|SLOW)\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)') {
-                    $progress = "$($Matches[1])/$($Matches[2])"
+    $timer = [Diagnostics.Stopwatch]::new()
+    $standardExit = 0
+    if ($Preflight -or $AccountPartition -ne 'Interactive') {
+        $context.filter = if ($Selection) { "($Selection) & ($ordinary)" } else { $ordinary }
+        # Split the measured serial hotspots; all other cases stay in the exact complement.
+        # This is downstream of account/tier selection and does not change win32-serial.
+        $hot = 'package(=otter-native) & test(/^desktop::application::authorization::tests::projection_inbox::receive_owner::(display_recovery|visible)::/)'
+        if ($Shard -eq 'balance:1/2') { $context.filter = "($($context.filter)) & ($hot)" }
+        if ($Shard -eq 'balance:2/2') { $context.filter = "($($context.filter)) - ($hot)" }
+        [IO.File]::WriteAllText("$tools/context.json", ($context | ConvertTo-Json), $utf8)
+        Write-Host "Starting standard-account Nextest partition (preflight=$Preflight)."
+        $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+        try {
+            $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
+            $timer.Start()
+            while (-not $process.WaitForExit(60000)) {
+                $progress = 'no recent test counter'
+                foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
+                    if ($line -match '^\s*(?:PASS|FAIL|SLOW)\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)') {
+                        $progress = "$($Matches[1])/$($Matches[2])"
+                    }
                 }
+                Write-Host "Standard-account Nextest: $progress; $([int]$timer.Elapsed.TotalSeconds)s elapsed."
             }
-            Write-Host "Standard-account Nextest: $progress; $([int]$timer.Elapsed.TotalSeconds)s elapsed."
+            $process.WaitForExit()
+            Get-Content -LiteralPath $stdout,$stderr | Out-Host
+            $standardExit = $process.ExitCode
+            Write-Host ('Otter CI phase nextest-standard (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
+        } finally {
+            $process.Dispose()
         }
-        $process.WaitForExit()
-        Get-Content -LiteralPath $stdout,$stderr | Out-Host
-        $standardExit = $process.ExitCode
-        Write-Host ('Otter CI phase nextest-standard (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
-    } finally {
-        $process.Dispose()
+        # A removed binary can invalidate yesterday's exact filter (94).
+        if ($Preflight -and $standardExit -eq 94) {
+            Write-Warning 'Prior filter no longer matches the test graph; running normal gates.'
+            return 0
+        }
+        # 100 means test failure. Collect the other partition but never
+        # continue after provisioning, discovery, foreground or runner failure.
+        if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
+        if ($RetainTestReports -and !$Preflight -and !$standardExit) {
+            Copy-TestReport 'standard'
+        }
     }
-    # Nextest validates binary_id() against today's graph. A removed binary can
-    # invalidate yesterday's exact filter (94); the normal tier remains mandatory.
-    if ($Preflight -and $standardExit -eq 94) {
-        Write-Warning 'Prior filter no longer matches the test graph; running normal gates.'
-        return 0
-    }
-    # 100 means test failure. Collect the other partition but never continue
-    # after provisioning, discovery, foreground or runner failure.
-    if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
+    if ($AccountPartition -eq 'Standard') { return $standardExit }
     $interactive = if ($Selection) { "($Selection) - ($ordinary)" } else { "not ($ordinary)" }
     Write-Host "Standard-account exit=$standardExit. Starting original-desktop Nextest partition (preflight=$Preflight)."
     $timer.Restart()
     python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --status-level pass $context.emptyPolicy --no-fail-fast -E $interactive | Out-Host
     $interactiveExit = $LASTEXITCODE
+    if ($RetainTestReports -and !$Preflight -and !$interactiveExit) {
+        Copy-TestReport 'interactive'
+    }
     Write-Host ('Otter CI phase nextest-interactive (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
     if ($interactiveExit) { return $interactiveExit }
     return $standardExit
 }
 
-Copy-Item -LiteralPath (Get-Command cargo-nextest.exe).Source -Destination "$tools/cargo-nextest.exe"
-$user = 'OtterTestUser'
-$password = ConvertTo-SecureString ("T1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
-$account = New-LocalUser -Name $user -Password $password
+function Copy-TestReport([string]$Partition) {
+    $report = Join-Path $root "native/target/nextest/$NextestProfile/junit.xml"
+    $reports = Join-Path $env:RUNNER_TEMP 'otter-nextest-reports'
+    [IO.Directory]::CreateDirectory($reports) | Out-Null
+    Copy-Item -LiteralPath $report -Destination (Join-Path $reports "$Partition.xml")
+}
+
+$context.shard = if ($Shard -like 'hash:*') { $Shard } else { '' }
+$account = $null
 try {
-    $sid = '*' + $account.SID.Value
-    # No access to the runner's profile, credentials, or release toolchain.
-    # Only these repository-owned test scratch/report directories are writable.
-    foreach ($dir in '.tmp','native/target/nextest','native/target/test-fixtures') {
-        $path = Join-Path $root $dir
-        [IO.Directory]::CreateDirectory($path) | Out-Null
-        icacls $path /grant "${sid}:(OI)(CI)M" | Out-Null
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($PreviousFailures -or $AccountPartition -ne 'Interactive') {
+        Copy-Item -LiteralPath (Get-Command cargo-nextest.exe).Source -Destination "$tools/cargo-nextest.exe"
+        $user = 'OtterTestUser'
+        $password = ConvertTo-SecureString ("T1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+        $account = New-LocalUser -Name $user -Password $password
+        $sid = '*' + $account.SID.Value
+        # No access to the runner's profile, credentials, or release toolchain.
+        # Only these repository-owned test scratch/report directories are writable.
+        foreach ($dir in '.tmp','native/target/nextest','native/target/test-fixtures') {
+            $path = Join-Path $root $dir
+            [IO.Directory]::CreateDirectory($path) | Out-Null
+            icacls $path /grant "${sid}:(OI)(CI)M" | Out-Null
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+        $credentials = [PSCredential]::new("$env:COMPUTERNAME\$user", $password)
+        $stdout = Join-Path $env:RUNNER_TEMP 'standard-tests.out'
+        $stderr = Join-Path $env:RUNNER_TEMP 'standard-tests.err'
     }
-    $credentials = [PSCredential]::new("$env:COMPUTERNAME\$user", $password)
-    $stdout = Join-Path $env:RUNNER_TEMP 'standard-tests.out'
-    $stderr = Join-Path $env:RUNNER_TEMP 'standard-tests.err'
     if ($PreviousFailures) {
         $retest = Invoke-NextestPartitions $PreviousFailures $true
-        if ($retest) { exit $retest }
+        if ($retest -or $PreflightOnly) { exit $retest }
     }
+    if ($PlanDirectory) { Write-NextestPlan }
     exit (Invoke-NextestPartitions $FilterExpr $false)
 } finally {
-    Remove-LocalUser -SID $account.SID
+    if ($account) { Remove-LocalUser -SID $account.SID }
     # Only remove the files this launcher created, never recurse a fixture tree.
     foreach ($name in 'cargo.json','binaries.json','context.json','cargo.exe','cargo-nextest.exe') {
-        Remove-Item -LiteralPath (Join-Path $tools $name) -Force
+        $path = Join-Path $tools $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
     }
     [IO.Directory]::Delete($tools)
 }

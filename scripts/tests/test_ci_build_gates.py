@@ -38,15 +38,16 @@ class BuildGateTests(unittest.TestCase):
 
     def test_stable_check_requires_windows_gates_without_delivering_a_zip(self):
         aggregate = job("build-windows-exe")
-        self.assertIn("needs: [change-scope, build-windows-candidate]", aggregate)
+        self.assertIn("needs: [change-scope, native-tests, windows-release]", aggregate)
         self.assertIn("if: ${{ always() }}", aggregate)
-        self.assertIn('BUILD: ${{ needs.build-windows-candidate.result }}', aggregate)
-        self.assertLess(aggregate.index('test "$BUILD" = success'), aggregate.index("Product tests and Release startup passed"))
-        self.assertEqual(aggregate.count("if:"), 1)
+        self.assertIn('TESTS: ${{ needs.native-tests.result }}', aggregate)
+        self.assertIn('RELEASE: ${{ needs.windows-release.result }}', aggregate)
+        self.assertLess(aggregate.index("Verify every planned test passed once"),
+                        aggregate.index("Product tests and Release startup passed"))
         self.assertIn('test "$SCOPE" = success', aggregate)
         self.assertIn('test "$FULL" = true', aggregate)
         self.assertIn("shell: bash", aggregate)
-        for forbidden in ("*.zip", "otter-portable-windows-x64", "download-artifact"):
+        for forbidden in ("*.zip", "otter-portable-windows-x64"):
             self.assertNotIn(forbidden, WORKFLOW)
         self.assertNotIn("continue-on-error", WORKFLOW)
 
@@ -80,49 +81,62 @@ class BuildGateTests(unittest.TestCase):
         script = aggregate.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
         script = "\n".join(line[10:] for line in script.splitlines())
         cases = []
-        for scope in ("success", "failure", "cancelled", ""):
-            for full in ("true", "false", ""):
-                for build in ("success", "failure", "cancelled", "skipped", ""):
-                    success = scope == "success" and ((full == "true" and build == "success") or
-                                                       (full == "false" and build == "skipped"))
-                    cases.append((scope, full, build, success))
+        for full, expected in (("true", "success"), ("false", "skipped")):
+            baseline = dict(SCOPE="success", FULL=full, TESTS=expected, RELEASE=expected)
+            cases.append((baseline, True))
+            for field, variants in (
+                ("SCOPE", ("failure", "cancelled", "skipped", "")),
+                ("FULL", ("", "unexpected")),
+                *((field, ("success", "failure", "cancelled", "skipped", ""))
+                  for field in ("TESTS", "RELEASE")),
+            ):
+                for bad in variants:
+                    if bad != baseline[field]:
+                        cases.append((dict(baseline, **{field: bad}), False))
         with tempfile.TemporaryDirectory() as directory:
-            for scope, full, build, success in cases:
-                env = dict(os.environ, SCOPE=scope, FULL=full, BUILD=build,
+            for settings, success in cases:
+                env = dict(os.environ, **settings,
                            GITHUB_STEP_SUMMARY=(Path(directory) / "summary").as_posix())
                 result = subprocess.run([aggregate_bash(), "-e", "-c", script], env=env)
-                self.assertEqual(result.returncode == 0, success, (scope, full, build))
+                self.assertEqual(result.returncode == 0, success, settings)
 
     def test_tiered_gates_and_release_cache_preserve_verification(self):
-        candidate = job("build-windows-candidate")
+        release = job("windows-release")
+        lanes = job("native-tests")
         for required in (
             "assert-release-version.ps1",
             "cargo fetch --locked",
             "cargo fmt --all --check",
-            "Run slim native tests with the locked graph",
-            "Run full native tests with the locked graph",
+            "Verify pinned third-party sources before test compilation",
             "cargo test --doc --locked --offline --workspace",
-            "ci-windows-internal-package.ps1 -RuntimeOnly",
-            "Retain verified product startup evidence",
-            "otter-native-candidate/provenance.json",
             "test_native_package_runtime.py",
             "--mode strict",
             "native -> ../../otter-ci-release-target",
         ):
-            self.assertIn(required, candidate)
-        self.assertNotIn("cache-hit", candidate)
-        self.assertNotIn("npm ci", candidate)
+            self.assertIn(required, lanes)
+        for required in ("ci-windows-internal-package.ps1 -RuntimeOnly",
+                         "Retain verified product startup evidence",
+                         "otter-native-candidate/provenance.json"):
+            self.assertIn(required, release)
+        for required in ("shard: '1/2'", "shard: '2/2'", "account: Interactive",
+                         "needs: change-scope", "-RetainTestReports",
+                         "run_attempt", "fail-fast: false"):
+            self.assertIn(required, lanes)
+        self.assertIn("needs: change-scope", release)
+        self.assertNotIn("cache-hit", lanes)
+        self.assertNotIn("npm ci", lanes)
+        self.assertIn("--standard-shards 2", job("build-windows-exe"))
         pipeline = (ROOT / "scripts/ci-windows-internal-package.ps1").read_text(encoding="utf-8")
         for required in ("build-native-candidate.ps1", "package-native-candidate.ps1", "verify-native-package.ps1",
                          "native-package-runtime.py", "--candidate-dir", "--package-dir", "ci_compare_runtime.py",
                          "Split-Path -Parent $env:GITHUB_WORKSPACE"):
             self.assertIn(required, pipeline)
         # Filter expressions must flow via environment variables rather than raw expression interpolation in shell code.
-        self.assertIn("OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}", candidate)
-        run_blocks = [step.split("run: |\n", 1)[1] for step in candidate.split("      - name:") if "run: |\n" in step]
-        self.assertGreaterEqual(len(run_blocks), 5)
-        for block in run_blocks:
-            self.assertNotIn("${{ needs.change-scope.outputs.nextest_filter }}", block)
+        self.assertIn("OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}", lanes)
+        for step in lanes.split("      - name:"):
+            if "        run:" in step:
+                self.assertNotIn("${{ needs.change-scope.outputs.nextest_filter }}",
+                                 step.split("        run:", 1)[1])
         # Public portable workflow enforces 5-release milestone full runs and never overrides release LTO.
         self.assertIn('scripts/ci_test_tier.py --check-tag "$GITHUB_REF_NAME"', job("source", PUBLIC_WORKFLOW))
         self.assertIn("cache-targets: false", job("portable", PUBLIC_WORKFLOW))
@@ -181,21 +195,19 @@ class BuildGateTests(unittest.TestCase):
         self.assertRegex(launcher, r'(?m)^\$ordinary = ".*\| \$captureUiaWorkers\) - test\(foreground_guard\)"$')
 
     def test_preflight_does_not_replace_or_relax_normal_gates(self):
-        candidate = job("build-windows-candidate")
-        slim = candidate.index("Run slim native tests")
-        full = candidate.index("Run full native tests")
-        package = candidate.index("Build and start the native Windows Release payload")
-        self.assertLess(slim, full)
-        self.assertLess(full, package)
-        self.assertEqual(candidate[slim:package].count("-PreviousFailures $env:PRIOR_FAILURES"), 2)
-        self.assertNotIn("cargo nextest run", candidate)
-        self.assertIn("steps.full.outcome == 'failure'", candidate[full:package])
-        self.assertNotIn("--fail-fast", candidate)
+        lanes = job("native-tests")
+        self.assertIn("$options.PreviousFailures = $env:PRIOR_FAILURES", lanes)
+        self.assertIn("matrix.lane == 'interactive' && needs.change-scope.outputs.previous_failures", lanes)
+        self.assertNotIn("cargo nextest run", lanes)
+        self.assertIn("needs.change-scope.outputs.test_tier == 'full'", lanes)
+        self.assertNotIn("--fail-fast", lanes)
         launcher = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
         self.assertEqual(launcher.count("cargo nextest list"), 1)
         self.assertEqual(launcher.count("New-LocalUser"), 1)
         self.assertIn("if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }", launcher)
-        self.assertLess(launcher.index("if ($retest) { exit $retest }"),
+        self.assertIn("if ($PreviousFailures -or $AccountPartition -ne 'Interactive')", launcher)
+        self.assertIn("if ($Preflight -or $AccountPartition -ne 'Interactive')", launcher)
+        self.assertLess(launcher.index("if ($retest -or $PreflightOnly) { exit $retest }"),
                         launcher.index("exit (Invoke-NextestPartitions $FilterExpr $false)"))
 
     def test_nextest_profiles_parallelize_pure_tests_and_serialize_win32_handles(self):
