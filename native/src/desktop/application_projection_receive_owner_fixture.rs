@@ -91,9 +91,7 @@ impl Fixture {
     ) -> Self {
         let (files, identity, _) = Files::new();
         let before = std::fs::read(files.root().join("device-identity.json")).unwrap();
-        // This peer is IPv4-only. Keep repeated real TLS requests on its bound address.
-        let (listener, client, tls, pem) =
-            crate::device_session_client::tests::fixture_with_host("127.0.0.1");
+        let (listener, client, tls, pem) = fixture_with_pem();
         let origin = client.origin().to_owned();
         let offline = path.starts_with("/v1/offline-projections/");
         std::fs::write(files.root().join("ca.pem"), pem).unwrap();
