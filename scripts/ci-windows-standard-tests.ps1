@@ -82,6 +82,7 @@ $context = @{
 
 function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
     $context.emptyPolicy = if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }
+    $timer = [Diagnostics.Stopwatch]::new()
     $standardExit = 0
     if ($AccountPartition -ne 'Interactive') {
         $context.filter = if ($Selection) { "($Selection) & ($ordinary)" } else { $ordinary }
@@ -90,7 +91,7 @@ function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
         $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
         try {
             $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
-            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $timer.Start()
             while (-not $process.WaitForExit(60000)) {
                 $progress = 'no recent test counter'
                 foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
