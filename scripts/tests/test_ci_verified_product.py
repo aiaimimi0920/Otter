@@ -23,7 +23,8 @@ class VerifiedProductTests(unittest.TestCase):
                         status="completed", conclusion="success", repository=repository, head_repository=repository)
         self.jobs = [
             job("build-windows-exe", "Require the selected gates"),
-            job("build-windows-candidate", *GATE.PRODUCT_CHECKS, GATE.FULL_TEST, GATE.FULL_DOC, GATE.STARTUP),
+            job("build-windows-candidate", *GATE.PRODUCT_CHECKS, GATE.FULL_TEST, GATE.FULL_DOC,
+                GATE.STARTUP, GATE.STARTUP_RECEIPT),
         ]
         self.query = f"workflows/{GATE.PRODUCT}/runs?branch=main&event=push&head_sha={SHA}&status=success&per_page=100"
 
@@ -53,7 +54,8 @@ class VerifiedProductTests(unittest.TestCase):
                 step["conclusion"] = "success"
 
     def test_slim_never_fills_a_full_requirement(self):
-        self.jobs[1] = job("build-windows-candidate", *GATE.PRODUCT_CHECKS, GATE.SLIM_TEST, GATE.STARTUP)
+        self.jobs[1] = job("build-windows-candidate", *GATE.PRODUCT_CHECKS, GATE.SLIM_TEST,
+                           GATE.STARTUP, GATE.STARTUP_RECEIPT)
         self.assertEqual(GATE.product_evidence(SHA, False, self.read)["tier"], "slim")
         with self.assertRaises(ValueError):
             GATE.product_evidence(SHA, True, self.read)

@@ -19,6 +19,7 @@ FULL_DOC = "Run full-tier doctests even when native tests failed"
 SLIM_TEST = "Run slim native tests with the locked graph"
 PACKAGE = "Build and verify the native Windows internal package"
 STARTUP = "Build and start the native Windows Release payload"
+STARTUP_RECEIPT = "Retain verified product startup evidence"
 UPLOAD = "Upload portable Otter native package"
 ARG_PATTERN = re.compile(r"[0-9a-f]{40}")
 
@@ -66,7 +67,7 @@ def product_evidence(sha, full_required, read=api):
             evidence["tier"] = "slim"
         else:
             continue
-        if steps_succeeded(jobs, test, STARTUP):
+        if steps_succeeded(jobs, test, STARTUP, STARTUP_RECEIPT):
             return evidence
         # Already-tagged history ran verified package + startup together. Do
         # not require an impossible new dispatch on old workflow revisions.

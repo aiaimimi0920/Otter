@@ -34,7 +34,7 @@ class CompilationWorkflowTests(unittest.TestCase):
         self.assertIn("cargo nextest list --locked --offline --workspace", PRODUCT_TESTS)
         self.assertIn("cargo nextest run --binaries-metadata", PRODUCT_TESTS)
         self.assertIn("cargo test --doc --locked --offline --workspace", PRODUCT)
-        self.assertIn("ci-windows-internal-package.ps1", PRODUCT)
+        self.assertIn("ci-windows-internal-package.ps1 -RuntimeOnly", PRODUCT)
         self.assertIn("package-native-candidate.ps1", PACKAGE_PIPELINE)
         self.assertIn("verify-native-package.ps1", PACKAGE_PIPELINE)
         self.assertIn("native-package-runtime.py", PACKAGE_PIPELINE)

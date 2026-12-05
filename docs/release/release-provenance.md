@@ -1,20 +1,21 @@
 # Otter release provenance
 
-`main` produces **unsigned internal Windows x64 ZIPs** via the [build and verification guide](../development/WINDOWS_NATIVE_BUILD.md).
+Dispatch **Package Otter Windows candidate** on `main` for an **unsigned internal Windows x64 ZIP**.
+See the [build and verification guide](../development/WINDOWS_NATIVE_BUILD.md).
 These GitHub Actions artifacts are development candidates, not GitHub Releases or installers.
 The separate **Build public Otter portable ZIP** workflow builds an unsigned portable release from a tag.
 See the [signing policy](CODE_SIGNING_POLICY.md) for the separate requirements on a future signed installer.
 Do not label an internal ZIP as a signed installer or UIAccess package.
 
-CI builds and uploads the internal package only when change classification selects the full product gates and those
-gates pass. A documentation-only classification runs documentation checks and skips the EXE build; a green check
-on that path is not a newly built package.
+A normal `main` push runs the selected product gates, including Release EXE/DLL startup, but does not
+create or upload an internal ZIP. A candidate dispatch requires a successful product attempt on the exact
+SHA before package creation. Documentation-only checks neither build an EXE nor authorize packaging.
 
 The separate `Compile Windows (no package)` workflow uploads only a compilation receipt,
 not binaries or a package. Its `compilationOnly=true`, `packageVerified=false` and
 `formalReleaseApproved=false` fields distinguish compiled EXE/DLL hashes from candidate
-provenance. Success does not satisfy or bypass the unchanged `build-windows-exe` test,
-package or runtime gates, and does not authorize a formal release.
+provenance. Success does not satisfy or bypass `build-windows-exe` tests or startup,
+the manual candidate's package gates, or formal release requirements.
 
 - `build-native-candidate.ps1` binds the Git revision/dirty state, input hashes, exact Cargo resolution,
   pinned NeuroDesign input, tool versions and the EXE/DLL digests. It rejects changes to the inventoried build inputs,

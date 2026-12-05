@@ -75,15 +75,17 @@ Only a JSON receipt is uploaded: the exact GitHub/checkout commit, lockfile dige
 the nonempty EXE/DLL sizes and SHA-256 digests. No executable, ZIP or Release is uploaded.
 This lane does not run or approve product tests, packaging or runtime acceptance.
 The independent `Build Otter EXE` workflow and stable `build-windows-exe` gate still
-require their existing tests and package/runtime verification before promoting a package.
+require the selected tests, a Release build, and the runtime startup checks.
+They retain the Release provenance and startup receipt, not an EXE or ZIP.
 
 ## Internal ZIP and runtime startup
 
 To request a fresh GitHub candidate explicitly, use **Package Otter Windows candidate**
 on `main` after **Build Otter EXE** passes for that commit. Pass `expected_sha` to
 reject a dispatch that lands on a newer `main`. Download `otter-portable-windows-x64`
-from the candidate run; its archive and startup receipts are separate from the
-product test results. See [release provenance](../release/release-provenance.md) for
+from the candidate run; the workflow verifies the ZIP independently and compares
+startup coverage on the same EXE/DLL before and after archive extraction. Its
+receipts are separate from the product tests. See [release provenance](../release/release-provenance.md) for
 the separate release validation and official tag paths.
 
 Run from the Otter root. Use new paths for candidate, package and runtime-evidence directories.

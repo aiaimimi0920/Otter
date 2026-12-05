@@ -169,7 +169,7 @@ jobs:
           cargo test --doc --locked --offline --workspace --no-fail-fast --manifest-path native/Cargo.toml -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build and verify the native Windows internal package
+      - name: Build and start the native Windows Release payload
         shell: powershell
         env:
           SLIM_OUTCOME: ${{ steps.slim.outcome }}
@@ -178,24 +178,22 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           if ("$env:SLIM_OUTCOME/$env:FULL_OUTCOME" -notin 'success/skipped', 'skipped/success') {
-            throw 'Exactly one successful native test tier is required before packaging.'
+            throw 'Exactly one successful native test tier is required before the Release runtime gate.'
           }
-          & .\scripts\ci-windows-internal-package.ps1 -CompareRuntime
+          & .\scripts\ci-windows-internal-package.ps1 -RuntimeOnly
 
-      - name: Stage verified native internal package
+      - name: Retain verified product startup evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: otter-build-candidate
+          name: otter-windows-product-runtime-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/otter-native-package/*-internal.zip
-            ${{ runner.temp }}/otter-native-package/archive-verification.json
+            ${{ runner.temp }}/otter-native-candidate/provenance.json
             ${{ runner.temp }}/otter-runtime/runtime.json
-            ${{ runner.temp }}/otter-runtime-direct/runtime.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
-  # Keep the stable check even on docs-only changes. Only a successful scope
-  # check may skip product gates; only all product gates can promote an EXE.
+  # Keep the stable check even on docs-only changes. The separate manual ZIP
+  # workflow requires this check and product evidence from the exact main push.
   build-windows-exe:
     needs: [change-scope, build-windows-candidate]
     if: ${{ always() }}
@@ -217,20 +215,4 @@ jobs:
           fi
           test "$FULL" = true
           test "$BUILD" = success
-      - name: Download same-run candidate
-        if: needs.change-scope.outputs.full == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: otter-build-candidate
-          path: candidate
-      - name: Upload portable Otter native package
-        if: needs.change-scope.outputs.full == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: otter-portable-windows-x64
-          path: |
-            candidate/otter-native-package/*-internal.zip
-            candidate/otter-native-package/archive-verification.json
-            candidate/otter-runtime/runtime.json
-            candidate/otter-runtime-direct/runtime.json
-          if-no-files-found: error
+          echo 'Product tests and Release startup passed. Use Package Otter Windows candidate for a verified ZIP.' >> "$GITHUB_STEP_SUMMARY"

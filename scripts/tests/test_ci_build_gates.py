@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/build-otter-exe.yml").read_text(encoding="utf-8")
 PUBLIC_WORKFLOW = (ROOT / ".github/workflows/public-portable.yml").read_text(encoding="utf-8")
+CANDIDATE_WORKFLOW = (ROOT / ".github/workflows/windows-candidate.yml").read_text(encoding="utf-8")
 
 
 def job(name, text=WORKFLOW):
@@ -35,23 +36,33 @@ class BuildGateTests(unittest.TestCase):
                              str(Path("C:/Program Files") / "Git" / "bin" / "bash.exe"))
         self.assertEqual(aggregate_bash("posix"), "bash")
 
-    def test_stable_check_fails_closed_before_promotion(self):
+    def test_stable_check_requires_windows_gates_without_delivering_a_zip(self):
         aggregate = job("build-windows-exe")
         self.assertIn("needs: [change-scope, build-windows-candidate]", aggregate)
         self.assertIn("if: ${{ always() }}", aggregate)
         self.assertIn('BUILD: ${{ needs.build-windows-candidate.result }}', aggregate)
-        self.assertLess(aggregate.index('test "$BUILD" = success'), aggregate.index("Download same-run"))
-        self.assertIn("name: otter-build-candidate", aggregate)
-        self.assertIn("name: otter-portable-windows-x64", aggregate)
-        self.assertEqual(aggregate.count("if:"), 3)
-        self.assertEqual(aggregate.count("if: needs.change-scope.outputs.full == 'true'"), 2)
+        self.assertLess(aggregate.index('test "$BUILD" = success'), aggregate.index("Product tests and Release startup passed"))
+        self.assertEqual(aggregate.count("if:"), 1)
         self.assertIn('test "$SCOPE" = success', aggregate)
         self.assertIn('test "$FULL" = true', aggregate)
         self.assertIn("shell: bash", aggregate)
-        for override in ("run-id:", "repository:", "github-token:"):
-            self.assertNotIn(override, aggregate)
-        self.assertNotIn("otter-portable-windows-x64", job("build-windows-candidate"))
+        for forbidden in ("*.zip", "otter-portable-windows-x64", "download-artifact"):
+            self.assertNotIn(forbidden, WORKFLOW)
         self.assertNotIn("continue-on-error", WORKFLOW)
+
+    def test_manual_candidate_rebuilds_verifies_and_uploads_after_exact_main_evidence(self):
+        self.assertIn("  workflow_dispatch:", CANDIDATE_WORKFLOW)
+        self.assertNotIn("  push:", CANDIDATE_WORKFLOW)
+        source = job("source", CANDIDATE_WORKFLOW)
+        for required in ('test "$GITHUB_REF" = refs/heads/main', 'test "$EXPECTED_SHA" = "$GITHUB_SHA"',
+                         "ci_verified_product.py"):
+            self.assertIn(required, source)
+        candidate = job("candidate", CANDIDATE_WORKFLOW)
+        for required in ("needs: source", "ci-windows-internal-package.ps1 -CompareRuntime",
+                         "*-internal.zip", "archive-verification.json", "otter-runtime/runtime.json",
+                         "otter-runtime-direct/runtime.json", "otter-portable-windows-x64"):
+            self.assertIn(required, candidate)
+        self.assertLess(candidate.index("-CompareRuntime"), candidate.index("actions/upload-artifact"))
 
     def test_docs_lane_is_offline_and_never_promotes_a_package(self):
         docs = job("change-scope")
@@ -91,7 +102,9 @@ class BuildGateTests(unittest.TestCase):
             "Run slim native tests with the locked graph",
             "Run full native tests with the locked graph",
             "cargo test --doc --locked --offline --workspace",
-            "ci-windows-internal-package.ps1",
+            "ci-windows-internal-package.ps1 -RuntimeOnly",
+            "Retain verified product startup evidence",
+            "otter-native-candidate/provenance.json",
             "test_native_package_runtime.py",
             "--mode strict",
             "native -> ../../otter-ci-release-target",
@@ -171,7 +184,7 @@ class BuildGateTests(unittest.TestCase):
         candidate = job("build-windows-candidate")
         slim = candidate.index("Run slim native tests")
         full = candidate.index("Run full native tests")
-        package = candidate.index("Build and verify the native Windows internal package")
+        package = candidate.index("Build and start the native Windows Release payload")
         self.assertLess(slim, full)
         self.assertLess(full, package)
         self.assertEqual(candidate[slim:package].count("-PreviousFailures $env:PRIOR_FAILURES"), 2)

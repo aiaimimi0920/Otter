@@ -67,7 +67,7 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-        run: .\scripts\ci-windows-internal-package.ps1
+        run: .\scripts\ci-windows-internal-package.ps1 -CompareRuntime
       - name: Upload portable Otter native package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -76,4 +76,5 @@ jobs:
             ${{ runner.temp }}/otter-native-package/*-internal.zip
             ${{ runner.temp }}/otter-native-package/archive-verification.json
             ${{ runner.temp }}/otter-runtime/runtime.json
+            ${{ runner.temp }}/otter-runtime-direct/runtime.json
           if-no-files-found: error
