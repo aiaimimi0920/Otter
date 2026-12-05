@@ -33,12 +33,15 @@ package or runtime gates, and does not authorize a formal release.
    Push the reviewed commit to `main`. Require a successful `Build Otter EXE` on that SHA,
    not a documentation-only or compilation-only check (`slim` product gates on ordinary public releases,
    or `full` for unknown/shared inputs, and `full` native + doctest gates on every 5th public
-   `vx.y.z` milestone release). Its `vx.y.z.0` artifact is still internal.
+   `vx.y.z` milestone release). Dispatch **Package Otter Windows candidate** on
+   the identical `main` commit and require verified archive and startup evidence.
+   Its `vx.y.z.0` artifact is still internal.
 2. Create a new lowercase three-part tag at that commit, strictly greater than all existing official
    `vx.y.z` tags. CI counts these tags in numeric version order, not creation-date order.
    Never backfill an older missing version or move, rename or delete a counted tag; this keeps
    a previous release's ordinal and required milestone gates stable. Dispatch `public-portable.yml` **on the tag**.
-   The workflow checks the full product run, enforces the OSV verdict on the exact lock, then builds the
+   The workflow checks successful official product and manual candidate attempts for the exact commit
+   and required test tier, enforces the OSV verdict on the exact lock, then builds the
    EXE and DLL afresh from a clean tag reachable from `origin/main`, without restoring a compiled
    target. Only internal CI uses the cleaned, reusable ThinLTO target. There is no internal ZIP input.
 3. The workflow independently validates the archive, starts its extracted EXE, and attests its SHA-256
@@ -48,6 +51,13 @@ package or runtime gates, and does not authorize a formal release.
    Check `build-provenance.json` for the repository, tag, SHA, run and attempt. Upload only the verified ZIP
    and checksum to a **new draft** at that existing tag; check both uploaded digests before publishing.
    Read back the public release, tag and downloads. Do not overwrite existing tags or assets.
+
+To exercise the public pipeline without issuing a tag, dispatch **Build public Otter portable ZIP**
+on `main` with `validation_only=true`, optionally setting `expected_sha`. This requires full
+same-SHA product evidence, the verified manual candidate, and exact-lock OSV enforcement.
+It rebuilds with the public Release profile and a fresh target, verifies an **internal** ZIP
+and cross-checks the two receipts. It does not run official-tag identity validation or
+generate an attestation, public ZIP, GitHub Release, or deploy anything.
 
 ## Versioning
 

@@ -30,7 +30,8 @@ Real-foreground smoke cases have scheduling priority. The normal tier collects a
 Nextest failures in its selected inventory across both accounts; the full tier also
 runs doctests. Any failure still blocks packaging. On an official `main` repair push,
 CI first retests identifiable failed Nextest cases from the immediately preceding
-commit's failed product run. A failed preflight stops early; a passing or empty
+commit's failed product run, reusing the normal tier's compilation and binary
+inventory. A failed preflight stops early; a passing or empty
 preflight cannot replace the normal tier. Missing logs, non-test failures, PRs and
 manual dispatches use the normal gates directly. No history token is passed to tests.
 On disposable GitHub-hosted Windows runners only, the Nextest step temporarily
@@ -77,6 +78,13 @@ The independent `Build Otter EXE` workflow and stable `build-windows-exe` gate s
 require their existing tests and package/runtime verification before promoting a package.
 
 ## Internal ZIP and runtime startup
+
+To request a fresh GitHub candidate explicitly, use **Package Otter Windows candidate**
+on `main` after **Build Otter EXE** passes for that commit. Pass `expected_sha` to
+reject a dispatch that lands on a newer `main`. Download `otter-portable-windows-x64`
+from the candidate run; its archive and startup receipts are separate from the
+product test results. See [release provenance](../release/release-provenance.md) for
+the separate release validation and official tag paths.
 
 Run from the Otter root. Use new paths for candidate, package and runtime-evidence directories.
 `-TargetDirectory` is a fixed, reusable candidate build cache: do not write to it concurrently

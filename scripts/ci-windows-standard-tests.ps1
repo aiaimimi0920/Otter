@@ -2,7 +2,7 @@ param(
     [switch]$Child,
     [string]$NextestProfile = 'ci',
     [string]$FilterExpr = '',
-    [switch]$Preflight
+    [string]$PreviousFailures = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -58,8 +58,10 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $metadata = @(cargo metadata --locked --offline --manifest-path native/Cargo.toml --format-version 1)
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 [IO.File]::WriteAllText("$tools/cargo.json", ($metadata -join "`n"), $utf8)
+$compileTimer = [Diagnostics.Stopwatch]::StartNew()
 $bins = @(cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --list-type binaries-only --message-format json)
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Write-Host ('Otter CI phase nextest-build: {0:F3}s' -f $compileTimer.Elapsed.TotalSeconds)
 [IO.File]::WriteAllText("$tools/binaries.json", ($bins -join "`n"), $utf8)
 $cargo = rustup which cargo
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -71,10 +73,52 @@ $context = @{
     python = (Get-Command python.exe).Source
     rustBin = (Split-Path -Parent $cargo)
     profile = $NextestProfile
-    emptyPolicy = if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }
-    filter = if ($FilterExpr) { "($FilterExpr) & ($ordinary)" } else { $ordinary }
 }
-[IO.File]::WriteAllText("$tools/context.json", ($context | ConvertTo-Json), $utf8)
+
+function Invoke-NextestPartitions([string]$Selection, [bool]$Preflight) {
+    $context.emptyPolicy = if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }
+    $context.filter = if ($Selection) { "($Selection) & ($ordinary)" } else { $ordinary }
+    [IO.File]::WriteAllText("$tools/context.json", ($context | ConvertTo-Json), $utf8)
+    Write-Host "Starting standard-account Nextest partition (preflight=$Preflight)."
+    $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    try {
+        $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $process.WaitForExit(60000)) {
+            $progress = 'no recent test counter'
+            foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
+                if ($line -match '^\s*(?:PASS|FAIL|SLOW)\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)') {
+                    $progress = "$($Matches[1])/$($Matches[2])"
+                }
+            }
+            Write-Host "Standard-account Nextest: $progress; $([int]$timer.Elapsed.TotalSeconds)s elapsed."
+        }
+        $process.WaitForExit()
+        Get-Content -LiteralPath $stdout,$stderr | Out-Host
+        $standardExit = $process.ExitCode
+        Write-Host ('Otter CI phase nextest-standard (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
+    } finally {
+        $process.Dispose()
+    }
+    # Nextest validates binary_id() against today's graph. A removed binary can
+    # invalidate yesterday's exact filter (94); the normal tier remains mandatory.
+    if ($Preflight -and $standardExit -eq 94) {
+        Write-Warning 'Prior filter no longer matches the test graph; running normal gates.'
+        return 0
+    }
+    # 100 means test failure. Collect the other partition but never continue
+    # after provisioning, discovery, foreground or runner failure.
+    if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
+    $interactive = if ($Selection) { "($Selection) - ($ordinary)" } else { "not ($ordinary)" }
+    Write-Host "Standard-account exit=$standardExit. Starting original-desktop Nextest partition (preflight=$Preflight)."
+    $timer.Restart()
+    python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --status-level pass $context.emptyPolicy --no-fail-fast -E $interactive | Out-Host
+    $interactiveExit = $LASTEXITCODE
+    Write-Host ('Otter CI phase nextest-interactive (preflight={0}): {1:F3}s' -f $Preflight, $timer.Elapsed.TotalSeconds)
+    if ($interactiveExit) { return $interactiveExit }
+    return $standardExit
+}
+
 Copy-Item -LiteralPath (Get-Command cargo-nextest.exe).Source -Destination "$tools/cargo-nextest.exe"
 $user = 'OtterTestUser'
 $password = ConvertTo-SecureString ("T1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
@@ -92,36 +136,11 @@ try {
     $credentials = [PSCredential]::new("$env:COMPUTERNAME\$user", $password)
     $stdout = Join-Path $env:RUNNER_TEMP 'standard-tests.out'
     $stderr = Join-Path $env:RUNNER_TEMP 'standard-tests.err'
-    Write-Host 'Test binaries compiled. Starting standard-account Nextest partition.'
-    $process = Start-Process -FilePath "$PSHOME/powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Child" -Credential $credentials -LoadUserProfile -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-    $null = $process.Handle # Retain the exit code after an asynchronous launch on Windows PowerShell.
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    while (-not $process.WaitForExit(60000)) {
-        $progress = 'no recent test counter'
-        foreach ($line in @(Get-Content -LiteralPath $stderr -Tail 30 -ErrorAction SilentlyContinue)) {
-            if ($line -match '^\s*(?:PASS|FAIL|SLOW)\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)') {
-                $progress = "$($Matches[1])/$($Matches[2])"
-            }
-        }
-        Write-Host "Standard-account Nextest: $progress; $([int]$timer.Elapsed.TotalSeconds)s elapsed."
+    if ($PreviousFailures) {
+        $retest = Invoke-NextestPartitions $PreviousFailures $true
+        if ($retest) { exit $retest }
     }
-    $process.WaitForExit()
-    Get-Content -LiteralPath $stdout,$stderr
-    # Nextest 100 means test failure. Collect the other partition, but never
-    # continue after provisioning, discovery, foreground or runner failure.
-    $standardExit = $process.ExitCode
-    # Nextest validates binary_id() against today's graph. A removed binary can
-    # invalidate yesterday's exact filter (94); the normal tier remains mandatory.
-    if ($Preflight -and $standardExit -eq 94) {
-        Write-Warning 'Prior filter no longer matches the test graph; falling back to normal gates.'
-        exit 0
-    }
-    if ($standardExit -notin 0, 100) { throw "Standard-user runner failed: $standardExit" }
-    $interactive = if ($FilterExpr) { "($FilterExpr) - ($ordinary)" } else { "not ($ordinary)" }
-    Write-Host "Standard-account exit=$standardExit. Starting original-desktop Nextest partition."
-    python scripts/ci_hosted_foreground.py cargo nextest run --binaries-metadata "$tools/binaries.json" --cargo-metadata "$tools/cargo.json" --config-file native/.config/nextest.toml --profile $NextestProfile --status-level pass $context.emptyPolicy --no-fail-fast -E $interactive
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    if ($standardExit) { exit $standardExit }
+    exit (Invoke-NextestPartitions $FilterExpr $false)
 } finally {
     Remove-LocalUser -SID $account.SID
     # Only remove the files this launcher created, never recurse a fixture tree.

@@ -1,4 +1,4 @@
-"""Verify actual startup of the selected native ZIP in an isolated profile."""
+"""Verify startup of a manifest-bound Release EXE and DLL in an isolated profile."""
 
 import argparse
 import hashlib
@@ -6,7 +6,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import zipfile
 import zlib
 
@@ -23,38 +25,69 @@ def fixture_png():
             + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--package-dir", required=True, type=Path)
-    parser.add_argument("--evidence-dir", required=True, type=Path)
-    parser.add_argument("--public-release", action="store_true")
-    args = parser.parse_args()
-    package = args.package_dir.resolve(strict=True)
-    root = args.evidence_dir.resolve()
-    root.mkdir(parents=True, exist_ok=False)
+def hash_file(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def unpack_verified(package, unpacked, public_release):
     verification = json.loads((package / "archive-verification.json").read_text(encoding="utf-8-sig"))
-    suffix = "" if args.public_release else "-internal"
+    suffix = "" if public_release else "-internal"
     archives = list(package.glob(f"Otter-native-*-windows-x64{suffix}.zip"))
     if len(archives) != 1:
         raise ValueError("Expected one verified native package archive")
     archive = archives[0]
-    archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    archive_digest = hash_file(archive)
     if archive_digest != verification["archiveSha256"].lower() or archive.name != verification["archive"]:
         raise ValueError("Archive does not match verification")
-    unpacked = root / "unpacked"
-    unpacked.mkdir()
     with zipfile.ZipFile(archive) as bundle:
         for name in bundle.namelist():
             if not (unpacked / name).resolve().is_relative_to(unpacked):
                 raise ValueError("Archive entry escapes the isolated destination")
         bundle.extractall(unpacked)
-    exe = unpacked / "otter-native.exe"
-    digest = hashlib.sha256(exe.read_bytes()).hexdigest()
+    digest = hash_file(unpacked / "otter-native.exe")
     if digest.lower() != verification["executableSha256"].lower():
         raise ValueError("Extracted executable does not match archive verification")
     if not (unpacked / "otter_live_hover_hook.dll").is_file():
         raise ValueError("Native hover DLL is missing")
+    return digest, archive_digest
+
+
+def stage_candidate(candidate, unpacked, repo):
+    # Keep the no-ZIP lane bound to the same build receipt as packaging.
+    subprocess.run(["node", str(repo / "scripts/native-candidate/provenance.cjs"),
+                    "verify", str(candidate), "internal"], check=True)
+    receipt = json.loads((candidate / "provenance.json").read_text(encoding="utf-8"))
+    digests = {entry["path"]: entry["sha256"] for entry in receipt["files"]}
+    for name in ("otter-native.exe", "otter_live_hover_hook.dll"):
+        relative = f"payload/{name}"
+        dest = unpacked / name
+        shutil.copyfile(candidate / relative, dest)
+        if hash_file(dest) != digests[relative]:
+            raise ValueError(f"Staged {name} does not match the candidate receipt")
+    return digests["payload/otter-native.exe"], None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--package-dir", type=Path)
+    source.add_argument("--candidate-dir", type=Path)
+    parser.add_argument("--evidence-dir", required=True, type=Path)
+    parser.add_argument("--public-release", action="store_true")
+    args = parser.parse_args()
+    if args.public_release and args.candidate_dir:
+        parser.error("--public-release requires a verified package")
     repo = Path(__file__).resolve().parents[2]
+    root = args.evidence_dir.resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    unpacked = root / "unpacked"
+    unpacked.mkdir()
+    if args.candidate_dir:
+        digest, archive_digest = stage_candidate(args.candidate_dir.resolve(strict=True), unpacked, repo)
+    else:
+        digest, archive_digest = unpack_verified(args.package_dir.resolve(strict=True), unpacked, args.public_release)
+    exe = unpacked / "otter-native.exe"
     spec = importlib.util.spec_from_file_location("build_job", repo / "scripts/native-angle/build_job.py")
     job = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(job)
@@ -107,7 +140,7 @@ def main():
         env = {key: value for key, value in os.environ.items()
                if not key.upper().startswith(("OTTER_", "LOOM_"))}
         env.update(TEMP=str(temp), TMP=str(temp), OTTER_NATIVE_PROFILE_DIR=str(profile))
-        # Start only this run's unpacked artifact; the existing Job owner reclaims its process tree on failure or timeout.
+        # Start only this run's staged Release EXE; the Job owner reclaims its process tree on failure or timeout.
         with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
             result = job.run_job([str(exe), *arguments], work, env, out, err, timeout=timeout)
         output = (work / ("stdout.log" if expected == 0 else "stderr.log")).read_text(encoding="utf-8")
@@ -129,6 +162,8 @@ def main():
                 or not row.get("sourceUnchanged", True)):
             raise RuntimeError(f"{label} failed; see {work}")
     receipt = dict(executableSha256=digest, archiveSha256=archive_digest,
+                   hoverDllSha256=hash_file(unpacked / "otter_live_hover_hook.dll"),
+                   inputKind="verified-archive" if args.package_dir else "verified-candidate",
                    unpackedProduct=str(exe), checks=checks, visibleMenuTested=False)
     (root / "runtime.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 

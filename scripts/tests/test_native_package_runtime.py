@@ -16,6 +16,10 @@ SPEC = importlib.util.spec_from_file_location(
     "native_package_runtime", Path(__file__).with_name("native-package-runtime.py"))
 RUNTIME = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RUNTIME)
+COMPARE_SPEC = importlib.util.spec_from_file_location(
+    "ci_compare_runtime", Path(__file__).resolve().parents[1] / "ci_compare_runtime.py")
+COMPARE = importlib.util.module_from_spec(COMPARE_SPEC)
+COMPARE_SPEC.loader.exec_module(COMPARE)
 
 
 class PackageRuntimeTests(unittest.TestCase):
@@ -25,7 +29,7 @@ class PackageRuntimeTests(unittest.TestCase):
             profile = tomllib.load(source)["profile"]["release"]
         self.assertEqual(profile.get("panic", "unwind"), "unwind")
 
-    def run_probe(self, fault=None, aliased_root=False, public=False):
+    def run_probe(self, fault=None, aliased_root=False, public=False, direct=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             if aliased_root:
@@ -35,14 +39,23 @@ class PackageRuntimeTests(unittest.TestCase):
             package = root / "package"
             package.mkdir()
             exe = b"isolated unit-test executable placeholder"
+            dll = b"test DLL placeholder"
             digest = hashlib.sha256(exe).hexdigest()
             bundle = package / ("Otter-native-v1.2.3-windows-x64.zip" if public else "Otter-native-test-windows-x64-internal.zip")
             with zipfile.ZipFile(bundle, "w") as archive:
                 archive.writestr("otter-native.exe", exe)
-                archive.writestr("otter_live_hover_hook.dll", b"test DLL placeholder")
+                archive.writestr("otter_live_hover_hook.dll", dll)
             (package / "archive-verification.json").write_text(
                 json.dumps({"executableSha256": digest, "archive": bundle.name,
                             "archiveSha256": hashlib.sha256(bundle.read_bytes()).hexdigest()}), encoding="utf-8")
+            payload = package / "payload"
+            payload.mkdir()
+            payload_files = {"otter-native.exe": exe, "otter_live_hover_hook.dll": dll}
+            entries = []
+            for name, content in payload_files.items():
+                (payload / name).write_bytes(content)
+                entries.append(dict(path=f"payload/{name}", sha256=hashlib.sha256(content).hexdigest()))
+            (package / "provenance.json").write_text(json.dumps(dict(files=entries)), encoding="utf-8")
             evidence_arg = root / "evidence"
             evidence = evidence_arg.resolve()
             if aliased_root:
@@ -53,6 +66,7 @@ class PackageRuntimeTests(unittest.TestCase):
                 label = work.name
                 calls.append(label)
                 self.assertEqual(Path(command[0]), evidence / "unpacked/otter-native.exe")
+                self.assertEqual((evidence / "unpacked/otter_live_hover_hook.dll").read_bytes(), dll)
                 arguments = {
                     "workspace-check": ["--workspace-check"],
                     "pinned-session-check": ["--session", str(evidence / "pinned-session.json"),
@@ -99,34 +113,58 @@ class PackageRuntimeTests(unittest.TestCase):
 
             spec = SimpleNamespace(loader=SimpleNamespace(exec_module=lambda module: None))
             job = SimpleNamespace(run_job=run_job)
-            argv = ["probe", "--package-dir", str(package), "--evidence-dir", str(evidence_arg)]
+            argv = ["probe", "--candidate-dir" if direct else "--package-dir",
+                    str(package), "--evidence-dir", str(evidence_arg)]
             if public:
                 argv.append("--public-release")
             with patch("sys.argv", argv), redirect_stdout(io.StringIO()), \
                     patch.dict("os.environ", OTTER_RUNTIME_TEST_SENTINEL="1",
                                LOOM_RUNTIME_TEST_SENTINEL="1"), \
                     patch.object(RUNTIME.importlib.util, "spec_from_file_location", return_value=spec), \
-                    patch.object(RUNTIME.importlib.util, "module_from_spec", return_value=job):
+                    patch.object(RUNTIME.importlib.util, "module_from_spec", return_value=job), \
+                    patch.object(RUNTIME.subprocess, "run") as verify:
                 if fault:
                     with self.assertRaises(RuntimeError):
                         RUNTIME.main()
                     self.assertFalse((evidence / "runtime.json").exists())
                     return
                 RUNTIME.main()
+                if direct:
+                    self.assertEqual(verify.call_args.args[0][-3:], ["verify", str(package.resolve()), "internal"])
+                    self.assertEqual(verify.call_args.kwargs, {"check": True})
+                else:
+                    verify.assert_not_called()
             receipt = json.loads((evidence / "runtime.json").read_text(encoding="utf-8"))
             self.assertEqual(receipt["executableSha256"], digest)
+            self.assertEqual(receipt["hoverDllSha256"], hashlib.sha256(dll).hexdigest())
+            self.assertEqual(receipt["inputKind"], "verified-candidate" if direct else "verified-archive")
+            self.assertEqual(receipt["archiveSha256"], None if direct else RUNTIME.hash_file(bundle))
             self.assertFalse(receipt["visibleMenuTested"])
             self.assertEqual(calls, ["workspace-check", "pinned-session-check",
                                     "smoke-disabled", "pin-missing-image", "unknown-option"])
             self.assertTrue(receipt["checks"][0]["workspaceUnwritten"])
             self.assertTrue(receipt["checks"][1]["sourceUnchanged"])
+            return receipt
 
     def test_isolated_release_probes_accept_only_expected_results(self):
         self.run_probe()
         self.run_probe(public=True)
+        self.run_probe(direct=True)
 
     def test_isolated_release_probes_resolve_input_path_aliases(self):
         self.run_probe(aliased_root=True)
+
+    def test_same_payload_comparison_rejects_missing_or_weakened_coverage(self):
+        direct = self.run_probe(direct=True)
+        archive = self.run_probe()
+        COMPARE.compare(direct, archive)
+        for key in ("executableSha256", "hoverDllSha256"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                COMPARE.compare(direct, {**archive, key: "0" * 64})
+        for changed in (archive["checks"][:-1],
+                        [{**archive["checks"][0], "timeoutSeconds": 59}, *archive["checks"][1:]]):
+            with self.assertRaises(ValueError):
+                COMPARE.compare(direct, {**archive, "checks": changed})
 
     def test_failed_checks_never_produce_a_success_receipt(self):
         for fault in ("missing-marker", "workspace-write", "image-write", "session-write",

@@ -1,8 +1,18 @@
 name: Build public Otter portable ZIP
 
-# Select the existing public tag in Run workflow. No PR or branch can publish a ZIP.
+# Select an existing public tag for release evidence, or main for a dry run.
 on:
   workflow_dispatch:
+    inputs:
+      validation_only:
+        description: "Validate the release pipeline on main without a public ZIP or attestation"
+        required: false
+        default: false
+        type: boolean
+      expected_sha:
+        description: "Optional exact source SHA; fail if the selected ref moved"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,31 +33,28 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VALIDATION_ONLY: ${{ inputs.validation_only }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = aiaimimi0920/Otter
+          test -z "$EXPECTED_SHA" || test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          if [ "$VALIDATION_ONLY" = "true" ]; then
+            test "$GITHUB_REF" = refs/heads/main
+            python3 scripts/ci_verified_product.py --full --require-candidate
+            exit 0
+          fi
           test "$GITHUB_REF_TYPE" = tag
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
           decision=$(python3 scripts/ci_test_tier.py --check-tag "$GITHUB_REF_NAME")
           ordinal=$(jq -er '.ordinal' <<< "$decision")
-          milestone=$(jq -er 'if .milestone == true then 1 elif .milestone == false then 0 else error("missing milestone") end' <<< "$decision")
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-otter-exe.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success&per_page=100")
-          ids=$(jq -r --arg sha "$GITHUB_SHA" '.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main") | .id' <<< "$runs")
-          for id in $ids; do
-            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100")
-            if jq -e --argjson milestone "$milestone" '
-              any(.jobs[]; .name == "build-windows-candidate" and .conclusion == "success" and (
-                any(.steps[]; (.name == "Run full native tests with the locked graph" or .name == "Run native tests with the locked graph") and .conclusion == "success")
-                or ($milestone == 0 and any(.steps[]; .name == "Run slim native tests with the locked graph" and .conclusion == "success"))
-              )) and any(.jobs[]; .name == "build-windows-exe" and .conclusion == "success")
-            ' <<< "$jobs"; then
-              echo "Product tests (release #$ordinal, milestone=$milestone) and package gates: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          echo "No qualifying product run for release #$ordinal (milestone=$milestone) on commit $GITHUB_SHA" >&2
-          exit 1
+          milestone=$(jq -er 'if .milestone == true then "true" elif .milestone == false then "false" else error("missing milestone") end' <<< "$decision")
+          echo "Release #$ordinal, milestone=$milestone" >> "$GITHUB_STEP_SUMMARY"
+          flags=(--require-candidate)
+          if [ "$milestone" = "true" ]; then flags+=(--full); fi
+          python3 scripts/ci_verified_product.py "${flags[@]}"
 
   dependency-security:
     needs: source
@@ -65,6 +72,7 @@ jobs:
     runs-on: windows-latest
     outputs:
       artifact: ${{ steps.evidence.outputs.artifact-id }}
+      archive: ${{ steps.build.outputs.archive }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +90,10 @@ jobs:
           workspaces: native
           cache-targets: false
       - name: Build, verify and start the exact public portable ZIP
+        id: build
         shell: powershell
+        env:
+          VALIDATION_ONLY: ${{ inputs.validation_only }}
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not (Get-Command rc.exe,llvm-rc.exe -ErrorAction SilentlyContinue)) {
@@ -94,30 +105,63 @@ jobs:
           $package = Join-Path $env:RUNNER_TEMP 'package'
           $runtime = Join-Path $env:RUNNER_TEMP 'runtime'
           $target = Join-Path $env:RUNNER_TEMP 'public-release-target'
-          & .\scripts\build-native-candidate.ps1 -PublicRelease -OutputDirectory $candidate -TargetDirectory $target
-          & .\scripts\package-native-candidate.ps1 -PublicRelease -CandidateDirectory $candidate -OutputDirectory $package
-          $name = "Otter-native-$env:GITHUB_REF_NAME-windows-x64.zip"
-          $zip = Join-Path $package $name
-          & .\scripts\verify-native-package.ps1 -PublicRelease -ZipPath $zip
-          python scripts/tests/native-package-runtime.py --public-release --package-dir $package --evidence-dir $runtime
+          $validate = $env:VALIDATION_ONLY -ceq 'true'
+          & .\scripts\build-native-candidate.ps1 -PublicRelease:(!$validate) -ReleaseValidation:$validate -OutputDirectory $candidate -TargetDirectory $target
+          & .\scripts\package-native-candidate.ps1 -PublicRelease:(!$validate) -CandidateDirectory $candidate -OutputDirectory $package
+          $archives = @(Get-ChildItem -LiteralPath $package -Filter '*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected exactly one verified archive.' }
+          $name = $archives[0].Name
+          $zip = $archives[0].FullName
+          & .\scripts\verify-native-package.ps1 -PublicRelease:(!$validate) -ZipPath $zip
+          $mode = if ($validate) { @() } else { @('--public-release') }
+          python scripts/tests/native-package-runtime.py @mode --package-dir $package --evidence-dir $runtime
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$zip.sha256", "$hash  $name`n", [Text.UTF8Encoding]::new($false))
-      - name: Retain verified bytes and startup evidence for maintainer publication
+          "archive=$name" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Retain verified bytes and startup evidence
         id: evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: otter-public-${{ github.ref_name }}-${{ github.run_attempt }}
+          name: ${{ inputs.validation_only && format('otter-release-validation-{0}', github.run_attempt) || format('otter-public-{0}-{1}', github.ref_name, github.run_attempt) }}
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.validation_only && 1 || 30 }}
           path: |
             ${{ runner.temp }}/package/*.zip
             ${{ runner.temp }}/package/*.zip.sha256
             ${{ runner.temp }}/package/archive-verification.json
             ${{ runner.temp }}/runtime/runtime.json
 
-  attest:
+  verify-receipts:
     needs: portable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.portable.outputs.artifact }}
+          merge-multiple: true
+          path: evidence
+      - name: Verify the digest against both Windows receipts
+        shell: bash
+        env:
+          ARCHIVE: ${{ needs.portable.outputs.archive }}
+          VALIDATION_ONLY: ${{ inputs.validation_only }}
+        run: |
+          set -euo pipefail
+          cd evidence/package
+          zip="$ARCHIVE"
+          if [ "$VALIDATION_ONLY" = "true" ]; then
+            [[ "$zip" =~ ^Otter-native-v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-windows-x64-internal\.zip$ ]]
+          else
+            test "$zip" = "Otter-native-$GITHUB_REF_NAME-windows-x64.zip"
+          fi
+          hash=$(sha256sum "$zip" | cut -d' ' -f1)
+          test "$(cat "$zip.sha256")" = "$hash  $zip"
+          jq -e --arg hash "$hash" '.archiveSha256 == $hash' archive-verification.json
+          jq -e --arg hash "$hash" '.archiveSha256 == $hash' ../runtime/runtime.json
+  attest:
+    if: github.ref_type == 'tag' && !inputs.validation_only
+    needs: [portable, verify-receipts]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -129,16 +173,6 @@ jobs:
           artifact-ids: ${{ needs.portable.outputs.artifact }}
           merge-multiple: true
           path: evidence
-      - name: Verify the digest against both Windows receipts
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd evidence/package
-          zip="Otter-native-$GITHUB_REF_NAME-windows-x64.zip"
-          hash=$(sha256sum "$zip" | cut -d' ' -f1)
-          test "$(cat "$zip.sha256")" = "$hash  $zip"
-          jq -e --arg hash "$hash" '.archiveSha256 == $hash' archive-verification.json ../runtime/runtime.json
-          test "$(jq -r '.archiveSha256' archive-verification.json)" = "$hash"
       - name: Attest ZIP provenance (not Windows code signing)
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:

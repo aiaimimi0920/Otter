@@ -2,10 +2,12 @@
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [Parameter(Mandatory = $true)][string]$TargetDirectory,
-    [switch]$PublicRelease
+    [switch]$PublicRelease,
+    [switch]$ReleaseValidation
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($PublicRelease -and $ReleaseValidation) { throw 'Release validation cannot create a public candidate.' }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'file-hash.ps1')
 . (Join-Path $PSScriptRoot 'release/PathSafety.ps1')
@@ -50,10 +52,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source commit.' }
     $dirtyLines = @(& $commands['git'] status --porcelain --untracked-files=all)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source dirty state.' }
-    if ($PublicRelease) {
+    if ($PublicRelease -or $ReleaseValidation) {
         if (@(Get-ChildItem Env:CARGO_PROFILE_* -ErrorAction SilentlyContinue).Count -gt 0) {
             throw 'Public portable build forbids CARGO_PROFILE_* environment overrides.'
         }
+    }
+    if ($ReleaseValidation) {
+        if ($dirtyLines.Count -or $env:GITHUB_SHA -cne $commit -or
+            $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
+            $env:GITHUB_REPOSITORY -cne 'aiaimimi0920/Otter' -or $env:GITHUB_REF -cne 'refs/heads/main') {
+            throw 'Release validation requires a clean official main workflow dispatch.'
+        }
+    }
+    if ($PublicRelease) {
         if ($dirtyLines.Count -or $version.internalRevision -ne 0 -or $env:GITHUB_SHA -cne $commit -or
             $env:GITHUB_REPOSITORY -cne 'aiaimimi0920/Otter' -or $env:GITHUB_REF -cne "refs/tags/$($version.buildVersion)" -or
             $env:GITHUB_RUN_ID -cnotmatch '^[1-9]\d*$' -or $env:GITHUB_RUN_ATTEMPT -cnotmatch '^[1-9]\d*$') {
@@ -83,9 +94,11 @@ try {
         channel = $version.channel; profile = 'release'; target = 'x86_64-pc-windows-msvc'; exitCode = 0
         arguments = $arguments; gitCommit = $commit; gitDirty = [bool]($dirtyLines.Count -gt 0)
     }
-    if ($PublicRelease) {
+    if ($PublicRelease -or $ReleaseValidation) {
         $changes = @(& $commands['git'] status --porcelain --untracked-files=all)
         if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw 'Public build changed the checkout.' }
+    }
+    if ($PublicRelease) {
         $build.releaseSource = [ordered]@{ repository = $env:GITHUB_REPOSITORY; tag = $version.buildVersion; runId = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT }
     }
     Write-NativeCandidateJson -Path (Join-Path $output 'build.json') -Value $build

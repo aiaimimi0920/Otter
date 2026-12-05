@@ -13,6 +13,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/compile-windows.yml").read_text(encoding="utf-8")
 PRODUCT = (ROOT / ".github/workflows/build-otter-exe.yml").read_text(encoding="utf-8")
+PRODUCT_TESTS = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
+PACKAGE_PIPELINE = (ROOT / "scripts/ci-windows-internal-package.ps1").read_text(encoding="utf-8")
 SPEC = importlib.util.spec_from_file_location("ci_compilation_receipt",
                                             ROOT / "scripts/ci_compilation_receipt.py")
 COMPILATION = importlib.util.module_from_spec(SPEC)
@@ -28,11 +30,14 @@ class CompilationWorkflowTests(unittest.TestCase):
         for forbidden in ("needs:", "workflow_run:", "workflow_call:", "continue-on-error",
                           "if: always()", "if: ${{ always() }}"):
             self.assertNotIn(forbidden, WORKFLOW)
-        self.assertIn("cargo nextest run --locked --offline --workspace", PRODUCT)
+        self.assertIn("ci-windows-standard-tests.ps1", PRODUCT)
+        self.assertIn("cargo nextest list --locked --offline --workspace", PRODUCT_TESTS)
+        self.assertIn("cargo nextest run --binaries-metadata", PRODUCT_TESTS)
         self.assertIn("cargo test --doc --locked --offline --workspace", PRODUCT)
-        self.assertIn("package-native-candidate.ps1", PRODUCT)
-        self.assertIn("verify-native-package.ps1", PRODUCT)
-        self.assertIn("native-package-runtime.py", PRODUCT)
+        self.assertIn("ci-windows-internal-package.ps1", PRODUCT)
+        self.assertIn("package-native-candidate.ps1", PACKAGE_PIPELINE)
+        self.assertIn("verify-native-package.ps1", PACKAGE_PIPELINE)
+        self.assertIn("native-package-runtime.py", PACKAGE_PIPELINE)
         self.assertNotIn("compile-windows", PRODUCT)
 
     def test_build_command_and_resource_fallback_match_the_real_product(self):

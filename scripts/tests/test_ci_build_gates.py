@@ -91,18 +91,19 @@ class BuildGateTests(unittest.TestCase):
             "Run slim native tests with the locked graph",
             "Run full native tests with the locked graph",
             "cargo test --doc --locked --offline --workspace",
-            "build-native-candidate.ps1",
-            "package-native-candidate.ps1",
-            "verify-native-package.ps1",
-            "native-package-runtime.py",
+            "ci-windows-internal-package.ps1",
             "test_native_package_runtime.py",
             "--mode strict",
             "native -> ../../otter-ci-release-target",
-            "Split-Path -Parent $env:GITHUB_WORKSPACE",
         ):
             self.assertIn(required, candidate)
         self.assertNotIn("cache-hit", candidate)
         self.assertNotIn("npm ci", candidate)
+        pipeline = (ROOT / "scripts/ci-windows-internal-package.ps1").read_text(encoding="utf-8")
+        for required in ("build-native-candidate.ps1", "package-native-candidate.ps1", "verify-native-package.ps1",
+                         "native-package-runtime.py", "--candidate-dir", "--package-dir", "ci_compare_runtime.py",
+                         "Split-Path -Parent $env:GITHUB_WORKSPACE"):
+            self.assertIn(required, pipeline)
         # Filter expressions must flow via environment variables rather than raw expression interpolation in shell code.
         self.assertIn("OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}", candidate)
         run_blocks = [step.split("run: |\n", 1)[1] for step in candidate.split("      - name:") if "run: |\n" in step]
@@ -114,8 +115,7 @@ class BuildGateTests(unittest.TestCase):
         self.assertIn("cache-targets: false", job("portable", PUBLIC_WORKFLOW))
         self.assertNotIn("cache-directories:", PUBLIC_WORKFLOW + WORKFLOW)
         self.assertIn('case "$PRODUCT:$TIER" in false:skip|true:slim|true:full)', job("change-scope"))
-        self.assertIn("Run full native tests with the locked graph", job("source", PUBLIC_WORKFLOW))
-        self.assertIn("Run slim native tests with the locked graph", job("source", PUBLIC_WORKFLOW))
+        self.assertIn("ci_verified_product.py --full --require-candidate", job("source", PUBLIC_WORKFLOW))
         self.assertNotIn("CARGO_PROFILE_", job("portable", PUBLIC_WORKFLOW))
 
     def test_standard_user_launcher_preserves_token_boundary_and_tier_forwarding(self):
@@ -128,13 +128,31 @@ class BuildGateTests(unittest.TestCase):
             "if ($admin -or $env:USERNAME -ne 'OtterTestUser') { throw",
             "$standardExit -notin 0, 100",
             "test(art_prepare)",
-            "if ($standardExit) { exit $standardExit }",
+            "return $standardExit",
             "--no-fail-fast",
-            '"($FilterExpr) & ($ordinary)"',
-            '"($FilterExpr) - ($ordinary)"',
+            '"($Selection) & ($ordinary)"',
+            '"($Selection) - ($ordinary)"',
             '"not ($ordinary)"',
         ):
             self.assertIn(required, launcher)
+
+    def test_release_validation_does_not_use_public_identity_or_attestation(self):
+        source = job("source", PUBLIC_WORKFLOW)
+        self.assertIn('test "$GITHUB_REF" = refs/heads/main', source)
+        self.assertIn('test "$GITHUB_REF_TYPE" = tag', source)
+        self.assertIn("git merge-base --is-ancestor", source)
+        self.assertIn("security-mode: enforce", job("dependency-security", PUBLIC_WORKFLOW))
+        portable = job("portable", PUBLIC_WORKFLOW)
+        self.assertIn("-PublicRelease:(!$validate) -ReleaseValidation:$validate", portable)
+        self.assertIn("otter-release-validation-", portable)
+        receipts = job("verify-receipts", PUBLIC_WORKFLOW)
+        self.assertIn('test "$(cat "$zip.sha256")" = "$hash  $zip"', receipts)
+        self.assertIn("archive-verification.json", receipts)
+        self.assertIn("../runtime/runtime.json", receipts)
+        self.assertNotIn("attestations: write", receipts)
+        self.assertIn("if: github.ref_type == 'tag' && !inputs.validation_only",
+                      job("attest", PUBLIC_WORKFLOW))
+        self.assertNotIn("contents: write", PUBLIC_WORKFLOW)
 
     def test_only_capture_uia_worker_callers_move_to_the_standard_account(self):
         launcher = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
@@ -151,18 +169,21 @@ class BuildGateTests(unittest.TestCase):
 
     def test_preflight_does_not_replace_or_relax_normal_gates(self):
         candidate = job("build-windows-candidate")
-        warmup = candidate.index("Retest previous failed native cases")
         slim = candidate.index("Run slim native tests")
         full = candidate.index("Run full native tests")
         package = candidate.index("Build and verify the native Windows internal package")
-        self.assertLess(warmup, slim)
         self.assertLess(slim, full)
         self.assertLess(full, package)
-        self.assertIn("--no-tests=warn", candidate[warmup:slim])
-        self.assertNotIn("--no-tests=warn", candidate[slim:])
-        self.assertNotIn("PRIOR_FAILURES", candidate[slim:])
+        self.assertEqual(candidate[slim:package].count("-PreviousFailures $env:PRIOR_FAILURES"), 2)
+        self.assertNotIn("cargo nextest run", candidate)
         self.assertIn("steps.full.outcome == 'failure'", candidate[full:package])
         self.assertNotIn("--fail-fast", candidate)
+        launcher = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
+        self.assertEqual(launcher.count("cargo nextest list"), 1)
+        self.assertEqual(launcher.count("New-LocalUser"), 1)
+        self.assertIn("if ($Preflight) { '--no-tests=warn' } else { '--no-tests=fail' }", launcher)
+        self.assertLess(launcher.index("if ($retest) { exit $retest }"),
+                        launcher.index("exit (Invoke-NextestPartitions $FilterExpr $false)"))
 
     def test_nextest_profiles_parallelize_pure_tests_and_serialize_win32_handles(self):
         config = tomllib.loads((ROOT / "native/.config/nextest.toml").read_text(encoding="utf-8"))

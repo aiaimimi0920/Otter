@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-otter-exe-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   change-scope:
     permissions:
@@ -135,22 +139,6 @@ jobs:
           cargo fmt --all --check --manifest-path native/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Retest previous failed native cases before the normal tier
-        if: needs.change-scope.outputs.previous_failures != ''
-        shell: powershell
-        env:
-          OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          PRIOR_FAILURES: ${{ needs.change-scope.outputs.previous_failures }}
-        run: |
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          if (([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -Preflight -FilterExpr $env:PRIOR_FAILURES
-          } else {
-            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=warn --no-fail-fast -E $env:PRIOR_FAILURES
-            if ($LASTEXITCODE -eq 94) { Write-Warning 'Prior filter no longer applies; running normal gates.'; exit 0 }
-          }
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
       - name: Run slim native tests with the locked graph
         id: slim
         if: needs.change-scope.outputs.test_tier == 'slim'
@@ -158,18 +146,11 @@ jobs:
         env:
           OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           OTTER_NEXTEST_FILTER: ${{ needs.change-scope.outputs.nextest_filter }}
+          PRIOR_FAILURES: ${{ needs.change-scope.outputs.previous_failures }}
         run: |
           if (-not $env:OTTER_NEXTEST_FILTER) { throw 'Slim test tier requires a non-empty Nextest filter' }
-          $hostedWindows = $env:GITHUB_ACTIONS -eq 'true' -and $env:OTTER_CI_RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:RUNNER_OS -eq 'Windows'
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          $administrator = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-          if ($hostedWindows -and $administrator) {
-            & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -FilterExpr $env:OTTER_NEXTEST_FILTER
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --no-fail-fast -E $env:OTTER_NEXTEST_FILTER
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -FilterExpr $env:OTTER_NEXTEST_FILTER -PreviousFailures $env:PRIOR_FAILURES
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run full native tests with the locked graph
         id: full
@@ -177,17 +158,10 @@ jobs:
         shell: powershell
         env:
           OTTER_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PRIOR_FAILURES: ${{ needs.change-scope.outputs.previous_failures }}
         run: |
-          $hostedWindows = $env:GITHUB_ACTIONS -eq 'true' -and $env:OTTER_CI_RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:RUNNER_OS -eq 'Windows'
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          $administrator = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-          if ($hostedWindows -and $administrator) {
-            & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            python scripts/ci_hosted_foreground.py cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci --no-tests=fail --no-fail-fast
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          & .\scripts\ci-windows-standard-tests.ps1 -NextestProfile ci -PreviousFailures $env:PRIOR_FAILURES
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run full-tier doctests even when native tests failed
         if: "!cancelled() && (steps.full.outcome == 'success' || steps.full.outcome == 'failure')"
         shell: powershell
@@ -206,16 +180,7 @@ jobs:
           if ("$env:SLIM_OUTCOME/$env:FULL_OUTCOME" -notin 'success/skipped', 'skipped/success') {
             throw 'Exactly one successful native test tier is required before packaging.'
           }
-          $candidate = Join-Path $env:RUNNER_TEMP 'otter-native-candidate'
-          $target = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) 'otter-ci-release-target'
-          $package = Join-Path $env:RUNNER_TEMP 'otter-native-package'
-          & .\scripts\build-native-candidate.ps1 -OutputDirectory $candidate -TargetDirectory $target
-          & .\scripts\package-native-candidate.ps1 -CandidateDirectory $candidate -OutputDirectory $package
-          $zip = @(Get-ChildItem -LiteralPath $package -Filter '*-internal.zip' -File)
-          if ($zip.Count -ne 1) { throw 'Expected exactly one native ZIP' }
-          & .\scripts\verify-native-package.ps1 -ZipPath $zip[0].FullName
-          python scripts/tests/native-package-runtime.py --package-dir $package --evidence-dir (Join-Path $env:RUNNER_TEMP 'otter-runtime')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\scripts\ci-windows-internal-package.ps1 -CompareRuntime
 
       - name: Stage verified native internal package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -224,6 +189,8 @@ jobs:
           path: |
             ${{ runner.temp }}/otter-native-package/*-internal.zip
             ${{ runner.temp }}/otter-native-package/archive-verification.json
+            ${{ runner.temp }}/otter-runtime/runtime.json
+            ${{ runner.temp }}/otter-runtime-direct/runtime.json
           if-no-files-found: error
           retention-days: 1
 
@@ -262,6 +229,8 @@ jobs:
         with:
           name: otter-portable-windows-x64
           path: |
-            candidate/*-internal.zip
-            candidate/archive-verification.json
+            candidate/otter-native-package/*-internal.zip
+            candidate/otter-native-package/archive-verification.json
+            candidate/otter-runtime/runtime.json
+            candidate/otter-runtime-direct/runtime.json
           if-no-files-found: error
