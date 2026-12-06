@@ -23,7 +23,7 @@ zeroize = "=1.9.2"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["raw_value", "float_roundtrip"] }
 url = "=2.5.9"
-ureq = { version = "=3.4.2", default-features = false }
+ureq = { version = "=3.5.2", default-features = false }
 
 [dev-dependencies]
 otter-core = { path = "../otter-core", version = "=0.3.2", features = ["test-support"] }
