@@ -45,7 +45,12 @@ unsafe extern "system" fn lock_button_proc(
 ) -> LRESULT {
     match msg {
         WM_GETDLGCODE => {
-            let code = if GetDlgCtrlID(hwnd) == IDOK.0 {
+            let def_id = GetParent(hwnd)
+                .ok()
+                .map(|p| (SendMessageW(p, DM_GETDEFID, None, None).0 & 0xffff) as i32)
+                .filter(|&id| id != 0)
+                .unwrap_or(IDOK.0);
+            let code = if GetFocus() == hwnd || GetDlgCtrlID(hwnd) == def_id {
                 DLGC_BUTTON | DLGC_DEFPUSHBUTTON
             } else {
                 DLGC_BUTTON

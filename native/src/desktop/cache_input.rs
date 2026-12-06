@@ -1,27 +1,15 @@
 //! In-memory editing of cache preferences; modals hold drafts only, confirmation does not clean disk immediately, and the application coordinator saves.
+#[cfg(test)]
 use super::State;
+#[cfg(test)]
 use crate::cache_policy::Policy;
+#[cfg(test)]
 use windows::{
-    core::{w, Error, Result, HSTRING},
+    core::{w, Error, Result},
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
 };
-#[path = "cache_dialog.rs"]
-mod dialog;
 pub(super) const COMMAND: usize = 0x1063;
-pub(super) unsafe fn edit(hwnd: HWND, state: &State) -> Result<()> {
-    if let Err(error) = edit_with(hwnd, state, |old| dialog::show(hwnd, old)) {
-        MessageBoxW(
-            Some(hwnd),
-            &HSTRING::from(crate::ui_text::format(
-                "action-cache-failed",
-                &[("error", error.to_string().into())],
-            )),
-            w!("Otter"),
-            MB_OK | MB_ICONWARNING,
-        );
-    }
-    Ok(())
-}
+#[cfg(test)]
 unsafe fn edit_with(
     hwnd: HWND,
     state: &State,

@@ -44,7 +44,20 @@ pub(super) unsafe fn run_with(
                 .unwrap_or_else(|| crate::ui_text::text("long-capture-start-failed").into()),
         ));
     }
-    for id in [1, 2, 101, 102, 103, 104, 105, 106, 107, 112] {
+    for id in [
+        1,
+        2,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        112,
+        crate::desktop::modal_shell::TITLE_ID as i32,
+        crate::desktop::modal_shell::CLOSE_ID as i32,
+    ] {
         if let Ok(control) = GetDlgItem(Some(hwnd), id) {
             let _ = ShowWindow(control, SW_HIDE);
         }

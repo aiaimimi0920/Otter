@@ -98,7 +98,7 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
     super::capture_countdown::cancel();
     if let Err(e) = run(owner) {
         if IsWindow(Some(owner)).as_bool() {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(owner),
                 &HSTRING::from(ui_text::format(
                     "capture-failed",

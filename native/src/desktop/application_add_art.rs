@@ -35,7 +35,7 @@ impl Application {
                     return Err(error);
                 }
                 if let Some(hwnd) = self.source_window(&unit) {
-                    MessageBoxW(
+                    crate::desktop::modal_message::show(
                         Some(hwnd),
                         &HSTRING::from(crate::ui_text::format(
                             "app-art-not-added",

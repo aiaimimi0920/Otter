@@ -28,7 +28,9 @@ impl Popup {
                             lpfnWndProc: Some(procedure),
                             hInstance: HINSTANCE(GetModuleHandleW(None)?.0),
                             hCursor: LoadCursorW(None, IDC_IBEAM)?,
-                            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+                            hbrBackground: CreateSolidBrush(crate::desktop::modal_shell::bgr(
+                                crate::desktop::modal_shell::bg_field(),
+                            )),
                             lpszClassName: w!("Otter.Native.Tile.Edit"),
                             ..Default::default()
                         }) == 0

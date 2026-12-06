@@ -150,7 +150,7 @@ pub(super) unsafe fn start_with(hwnd: HWND, state: &State, new_pin: bool) {
     })();
     if let Err(error) = result {
         if IsWindow(Some(hwnd)).as_bool() {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "action-paste-failed",

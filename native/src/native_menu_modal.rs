@@ -82,6 +82,12 @@ pub fn track_auto_width(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Op
     }
 }
 
+/// Snapshot an `HMENU` and run the auto-sized dark right-angle cascade, returning `0` on cancel.
+pub fn track_hmenu(owner: HWND, menu: HMENU, point: POINT) -> Result<usize> {
+    let tree = super::super::snapshot(menu)?;
+    Ok(track_auto_width(owner, tree, point)?.unwrap_or(0))
+}
+
 /// Only for explicit tray-menu gestures: activate the menu root, without restoring hidden business owners.
 pub fn track_tray(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Option<usize>> {
     track_tray_live(owner, tree, point, |_| Ok(()))

@@ -53,16 +53,7 @@ pub(super) unsafe fn handle(
     if GetCursorPos(&mut point).is_err() {
         return;
     }
-    let chosen = TrackPopupMenu(
-        menu.0,
-        TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-        point.x,
-        point.y,
-        None,
-        hwnd,
-        None,
-    )
-    .0;
+    let chosen = crate::native_menu::cascade::track_hmenu(hwnd, menu.0, point).unwrap_or(0) as i32;
     if !owns(hwnd, state) {
         return;
     }

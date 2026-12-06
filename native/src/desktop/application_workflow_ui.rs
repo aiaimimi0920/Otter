@@ -58,7 +58,7 @@ impl Application {
         self.pending_workflow_ui_with(
             |hwnd| crate::desktop::session_asset_dialog::choose_workflow(hwnd),
             |hwnd, message, warning| {
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     Some(hwnd),
                     &HSTRING::from(message),
                     w!("Otter"),

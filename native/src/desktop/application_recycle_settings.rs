@@ -1,9 +1,8 @@
 //! Application-wide recycle preferences; modal drafts leave the source baseline unchanged, confirmation triggers pruning, and persistence still uses settings save.
 use super::*;
 use crate::desktop::preferences_dialog::{self, Draft, Page};
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 use crate::session_library::recycle::policy::Policy;
-#[path = "recycle_dialog.rs"]
-mod dialog;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "application_recycle_settings_smoke.rs"]
 pub(in crate::desktop::application) mod smoke;
@@ -16,6 +15,7 @@ impl Application {
             .edit_preferences_with(|_, hwnd, page, old| preferences_dialog::show(hwnd, page, old));
         self.reference_result(result, visible)
     }
+    #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
     unsafe fn edit_recycle_settings_with(
         &mut self,
         choose: impl FnOnce(&Self, HWND, Policy) -> Option<Policy>,

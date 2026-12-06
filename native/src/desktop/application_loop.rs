@@ -128,7 +128,7 @@ impl Application {
                 |hwnd, state, enabled| desktop::global_capture::set(hwnd, state, enabled),
                 |source, error| {
                     if IsWindow(Some(source)).as_bool() {
-                        MessageBoxW(
+                        crate::desktop::modal_message::show(
                             Some(source),
                             &HSTRING::from(crate::ui_text::format(
                                 "action-hotkey-failed",

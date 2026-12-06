@@ -28,7 +28,7 @@ pub(super) unsafe fn show(hwnd: HWND, state: &State) {
     }
     let Some(radius) = crate::shape_value::step(&value).filter(|value| (8..=999).contains(value))
     else {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &windows::core::HSTRING::from(crate::ui_text::text("action-serial-radius")),
             w!("Otter"),

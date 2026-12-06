@@ -29,7 +29,9 @@ mod scroll;
 mod update;
 #[cfg(test)]
 pub(crate) use modal::COMPACT_REQUEST;
-pub use modal::{track, track_auto_width, track_compact, track_live, track_tray, track_tray_live};
+pub use modal::{
+    track, track_auto_width, track_compact, track_hmenu, track_live, track_tray, track_tray_live,
+};
 
 struct Page {
     delete_pressed: Option<usize>,

@@ -4,13 +4,10 @@ use crate::ui_text::{self, DisplayLanguage};
 use std::{cell::Cell, sync::Arc};
 use windows::{
     core::HSTRING,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::SystemServices::{SS_CENTER, SS_OWNERDRAW},
-        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
-    },
+    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
 };
+#[path = "art_local_confirmation_theme.rs"]
+mod theme;
 const USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
 const TIMER: usize = 0x4f74;
@@ -39,7 +36,7 @@ impl Prompt {
             failed: Cell::new(false),
         });
         let language = ui_text::current_language();
-        let template = template(&state.ticket.images, language);
+        let template = theme::template(&state.ticket.images, language);
         // The Box address is stable; release State only after DestroyWindow returns synchronously. The procedure does not borrow Application/Document.
         let hwnd = unsafe {
             CreateDialogIndirectParamW(
@@ -106,6 +103,9 @@ impl Prompt {
             }
         }
         self.language.set(Some(language));
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
         Ok(())
     }
     pub(super) fn handle(&self) -> Option<HWND> {
@@ -165,7 +165,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     };
     match message {
         WM_INITDIALOG => {
-            if SetDlgItemTextW(hwnd, 101, &HSTRING::from(&state.ticket.text)).is_err()
+            if theme::install(hwnd).is_err()
+                || SetDlgItemTextW(hwnd, 101, &HSTRING::from(&state.ticket.text)).is_err()
                 || SetTimer(Some(hwnd), TIMER, 50, None) == 0
             {
                 state.failed.set(true);
@@ -187,28 +188,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             choose(false);
             1
         }
-        WM_DRAWITEM if lp.0 != 0 => {
-            let item = &*(lp.0 as *const DRAWITEMSTRUCT);
-            if let Some(image) = item
-                .CtlID
-                .checked_sub(201)
-                .and_then(|i| state.ticket.images.get(i as usize))
-            {
-                FillRect(item.hDC, &item.rcItem, GetSysColorBrush(COLOR_WINDOW));
-                if !crate::image_thumbnail::draw::draw(
-                    item.hDC,
-                    item.rcItem,
-                    &image.image,
-                    GetSysColor(COLOR_WINDOW),
-                ) {
-                    state.failed.set(true);
-                    choose(false);
-                }
-                1
-            } else {
-                0
-            }
-        }
         WM_TIMER if wp.0 == TIMER => {
             if !state.ticket.live() {
                 choose(false);
@@ -220,101 +199,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             SetWindowLongPtrW(hwnd, USER, 0);
             1
         }
-        _ => 0,
+        _ => theme::handle_chrome(hwnd, state, message, wp, lp, || choose(false)).unwrap_or(0),
     }
-}
-fn template(
-    images: &[crate::live_relay_http::art_prepare::service::confirmation::Preview],
-    language: DisplayLanguage,
-) -> Vec<u32> {
-    fn text(data: &mut Vec<u16>, value: &str) {
-        data.extend(value.encode_utf16());
-        data.push(0);
-    }
-    fn word(data: &mut Vec<u16>, value: u32) {
-        data.extend([value as u16, (value >> 16) as u16]);
-    }
-    let mut data = Vec::new();
-    word(
-        &mut data,
-        WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
-    );
-    word(&mut data, 0);
-    let buttons_y = if images.is_empty() { 210 } else { 280 };
-    data.extend([3 + 2 * images.len() as u16, 0, 0, 360, buttons_y + 30, 0, 0]);
-    text(
-        &mut data,
-        ui_text::text_for(language, "integration-art-confirm-title"),
-    );
-    data.push(9);
-    text(&mut data, "Microsoft YaHei UI");
-    let mut controls = vec![
-        (
-            101,
-            0x81,
-            WS_BORDER.0
-                | WS_VSCROLL.0
-                | WS_TABSTOP.0
-                | ES_MULTILINE as u32
-                | ES_READONLY as u32
-                | ES_AUTOVSCROLL as u32,
-            10,
-            10,
-            340,
-            190,
-            "",
-        ),
-        (
-            1,
-            0x80,
-            WS_TABSTOP.0,
-            220,
-            buttons_y,
-            65,
-            20,
-            ui_text::text_for(language, "integration-allow-once"),
-        ),
-        (
-            2,
-            0x80,
-            WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
-            290,
-            buttons_y,
-            60,
-            20,
-            ui_text::text_for(language, "integration-reject"),
-        ),
-    ];
-    for (index, image) in images.iter().enumerate() {
-        let x = 10 + index as u16 * 85;
-        controls.push((201 + index as u16, 0x82, SS_OWNERDRAW.0, x, 207, 80, 57, ""));
-        controls.push((
-            301 + index as u16,
-            0x82,
-            SS_CENTER.0,
-            x,
-            265,
-            80,
-            12,
-            image.label.as_str(),
-        ));
-    }
-    for (id, class, style, x, y, width, height, label) in controls {
-        if data.len() % 2 != 0 {
-            data.push(0);
-        }
-        word(&mut data, WS_CHILD.0 | WS_VISIBLE.0 | style);
-        word(&mut data, 0);
-        data.extend([x, y, width, height, id, 0xffff, class]);
-        text(&mut data, label);
-        data.push(0);
-    }
-    if data.len() % 2 != 0 {
-        data.push(0);
-    }
-    data.chunks_exact(2)
-        .map(|value| u32::from(value[0]) | u32::from(value[1]) << 16)
-        .collect()
 }
 
 #[cfg(test)]

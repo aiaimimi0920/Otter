@@ -5,7 +5,7 @@ use windows::Win32::Foundation::HWND;
 
 pub(super) unsafe fn confirm(hwnd: HWND, state: &State, command: usize) -> Result<()> {
     confirm_with(hwnd, state, command, |entry| {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(crate::ui_text::format(
                 "integration-accept-delivery-confirm",

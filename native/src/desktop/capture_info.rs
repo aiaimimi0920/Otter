@@ -38,7 +38,7 @@ pub(in crate::desktop) unsafe fn show(hwnd: HWND, state: &State) {
     let Some(_guard) = super::super::file_dialog::Guard::begin(&state.file_dialog) else {
         return;
     };
-    MessageBoxW(
+    crate::desktop::modal_message::show(
         Some(hwnd),
         &HSTRING::from(text),
         &HSTRING::from(tr("capture-info-title")),

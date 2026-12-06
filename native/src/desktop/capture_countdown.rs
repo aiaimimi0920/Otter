@@ -386,7 +386,7 @@ unsafe fn dispatch_with(
         if IsWindow(Some(hwnd)).as_bool() && !state.modals.blocked() && !state.exit_requested.get()
         {
             if let Some(_guard) = super::file_dialog::Guard::begin(&state.file_dialog) {
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     Some(hwnd),
                     &HSTRING::from(crate::ui_text::format(
                         "capture-failed",

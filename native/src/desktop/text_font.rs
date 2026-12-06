@@ -66,7 +66,7 @@ pub(super) unsafe fn show(hwnd: HWND, state: &State) {
     })();
     if let Err(error) = result {
         if IsWindow(Some(hwnd)).as_bool() {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "action-font-failed",

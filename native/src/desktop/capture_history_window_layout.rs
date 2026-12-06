@@ -27,6 +27,7 @@ pub(super) unsafe fn create(hwnd: HWND, state: &State) -> Result<()> {
                 Some(WPARAM(GetStockObject(DEFAULT_GUI_FONT).0 as usize)),
                 None,
             );
+            let _ = crate::desktop::dialog_controls::button(child);
             state.children.borrow_mut().push(child);
         }
     }

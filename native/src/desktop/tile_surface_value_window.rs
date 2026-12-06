@@ -67,16 +67,7 @@ pub(super) fn choose(hwnd: HWND, field: &Field) -> Result<Option<usize>> {
         if !ClientToScreen(hwnd, &mut point).as_bool() {
             return Err(Error::from_win32());
         }
-        let index = TrackPopupMenu(
-            menu.0,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            None,
-            hwnd,
-            None,
-        )
-        .0 as usize;
+        let index = crate::native_menu::cascade::track_hmenu(hwnd, menu.0, point)?;
         Ok(index.checked_sub(1).filter(|i| *i < options.items().len()))
     }
 }

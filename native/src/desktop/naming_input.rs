@@ -1,27 +1,16 @@
 //! Shared naming-settings editing; no settings borrow during modals, apply complete validated configurations, and preserve old settings on failure.
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 use super::State;
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 use crate::file_naming_settings::Settings;
-#[path = "naming_dialog.rs"]
-mod dialog;
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    core::{Error, Result},
+    Win32::{Foundation::*, UI::WindowsAndMessaging::IsWindow},
 };
 pub(super) const COMMAND: usize = 0x105d;
-pub(super) unsafe fn edit(hwnd: HWND, state: &State) -> Result<()> {
-    if let Err(error) = edit_with(hwnd, state, |value| dialog::show(hwnd, value)) {
-        MessageBoxW(
-            Some(hwnd),
-            &HSTRING::from(crate::ui_text::format(
-                "naming-unchanged",
-                &[("error", error.to_string().into())],
-            )),
-            w!("Otter"),
-            MB_OK | MB_ICONWARNING,
-        );
-    }
-    Ok(())
-}
+
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 unsafe fn edit_with(
     hwnd: HWND,
     state: &State,

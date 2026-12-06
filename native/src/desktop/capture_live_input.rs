@@ -78,7 +78,7 @@ unsafe fn start_with(hwnd: HWND, state: &State, window: bool) {
     })();
     if let Err(error) = result {
         if IsWindow(Some(hwnd)).as_bool() {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "capture-live-failed",

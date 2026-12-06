@@ -319,7 +319,7 @@ impl Application {
                 return Err(error);
             }
             // A load failure must not terminate the application or close existing windows; visible mode reports it once, then clears this task.
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 self.documents.first().map(|doc| doc.window.0),
                 &HSTRING::from(crate::ui_text::format(
                     "app-session-restore-failed",

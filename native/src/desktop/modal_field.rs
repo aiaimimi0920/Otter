@@ -63,7 +63,7 @@ pub(super) unsafe fn background(hwnd: HWND) -> u32 {
     }
 }
 
-pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {
+pub(in crate::desktop) unsafe fn install(hwnd: HWND) -> Result<()> {
     SetWindowSubclass(hwnd, Some(proc), SUBCLASS, 0).ok()?;
     SetPropW(hwnd, FIELD, Some(HANDLE(1usize as _)))?;
     let style = GetWindowLongPtrW(hwnd, GWL_STYLE);

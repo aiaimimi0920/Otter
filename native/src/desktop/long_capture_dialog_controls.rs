@@ -1,5 +1,44 @@
 //! Scrolling-capture control projection/task waits; disabled buttons do not replace admission checks at command execution.
 use super::*;
+pub(super) unsafe fn run(owner: HWND, input: &Input) -> Result<Option<Image>> {
+    if input.recording.enabled() {
+        return overlay::run(owner, input);
+    }
+    let template = layout::template();
+    let result = DialogBoxIndirectParamW(
+        None,
+        template.as_ptr().cast(),
+        Some(owner),
+        Some(procedure),
+        LPARAM(input as *const _ as isize),
+    );
+    input.recording.cancel();
+    input.job.borrow_mut().cancel();
+    if result == -1 {
+        return Err(Error::from_win32());
+    }
+    if let Some(error) = input.error.borrow_mut().take() {
+        return Err(Error::new(E_FAIL, error));
+    }
+    Ok(input.output.borrow_mut().take())
+}
+pub(super) unsafe fn route_theme(
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    input: &Input,
+) -> Option<isize> {
+    if input.modeless.get() || message == WM_INITDIALOG {
+        return None;
+    }
+    let preview_guard = (message == WM_DRAWITEM && wp.0 == 104).then(|| input.preview.borrow());
+    let preview_ref = preview_guard.as_ref().and_then(|g| g.as_ref());
+    let auto_on = (message == WM_DRAWITEM)
+        .then(|| input.automatic.borrow().running())
+        .unwrap_or(false);
+    layout::handle_modal_theme(hwnd, message, wp, lp, preview_ref, auto_on)
+}
 pub(super) unsafe fn abort_error(
     hwnd: HWND,
     input: &Input,
@@ -42,6 +81,17 @@ pub(super) unsafe extern "system" fn procedure(
 }
 pub(super) unsafe fn status(hwnd: HWND, text: &str) {
     let _ = SetDlgItemTextW(hwnd, 103, &HSTRING::from(text));
+    if let Ok(ctl) = GetDlgItem(Some(hwnd), 103) {
+        let mut r = RECT::default();
+        if GetWindowRect(ctl, &mut r).is_ok() {
+            let _ = windows::Win32::Graphics::Gdi::MapWindowPoints(
+                None,
+                Some(hwnd),
+                std::slice::from_raw_parts_mut((&mut r as *mut RECT).cast::<POINT>(), 2),
+            );
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), Some(&r), true);
+        }
+    }
     overlay::refresh(hwnd);
 }
 pub(super) unsafe fn capture_error(

@@ -69,13 +69,8 @@ pub(in crate::desktop) fn px(hwnd: HWND, dip: i32) -> i32 {
     (dip * dpi + 48) / 96
 }
 
-/// Enable crisp right-angle DWM frame, dark window attributes, dark edit/combo subclasses, and locked owner-draw buttons.
-pub(in crate::desktop) unsafe fn install(
-    hwnd: HWND,
-    edits: &[i32],
-    combos: &[i32],
-    buttons: &[i32],
-) -> Result<()> {
+/// Apply right-angle DWM corner preference, immersive dark titlebar, and dark outer border/caption attributes.
+pub(in crate::desktop) unsafe fn apply_dark_frame(hwnd: HWND) {
     let dark: BOOL = true.into();
     let corner = DWMWCP_DONOTROUND.0 as u32;
     let border = bgr(BORDER_OUTER).0;
@@ -105,6 +100,16 @@ pub(in crate::desktop) unsafe fn install(
         (&caption as *const u32).cast(),
         std::mem::size_of::<u32>() as u32,
     );
+}
+
+/// Enable crisp right-angle DWM frame, dark window attributes, dark edit/combo subclasses, and locked owner-draw buttons.
+pub(in crate::desktop) unsafe fn install(
+    hwnd: HWND,
+    edits: &[i32],
+    combos: &[i32],
+    buttons: &[i32],
+) -> Result<()> {
+    apply_dark_frame(hwnd);
     dialog_controls::skin::install(hwnd, combos)?;
     for &id in edits {
         if let Ok(ctl) = GetDlgItem(Some(hwnd), id) {

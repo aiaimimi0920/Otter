@@ -22,7 +22,7 @@ impl Cascade {
         let limit = if gallery {
             5
         } else if self.tray_mode {
-            available
+            available.min(64)
         } else {
             12
         };

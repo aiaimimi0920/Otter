@@ -68,7 +68,7 @@ impl Application {
                     return Err(error);
                 }
                 if let Some(hwnd) = self.source_window(&source) {
-                    MessageBoxW(
+                    crate::desktop::modal_message::show(
                         Some(hwnd),
                         &HSTRING::from(format!("{error}")),
                         w!("Otter"),

@@ -55,7 +55,7 @@ impl Application {
         if let Err(error) =
             self.pending_open_session_with(|app, hwnd, assets| app.choose_session(hwnd, assets))
         {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 self.documents.first().map(|doc| doc.window.0),
                 &HSTRING::from(crate::ui_text::format(
                     "app-workspace-open-failed",
@@ -201,7 +201,7 @@ impl Application {
             None
         };
         let save_first = if self.save_status() != save_state::Status::Unchanged {
-            match MessageBoxW(
+            match crate::desktop::modal_message::show(
                 Some(hwnd),
                 &windows::core::HSTRING::from(crate::ui_text::text(
                     "app-workspace-open-confirmation",

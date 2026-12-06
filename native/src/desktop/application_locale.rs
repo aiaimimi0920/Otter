@@ -273,7 +273,7 @@ impl Application {
         let _guard = flag
             .as_ref()
             .and_then(|flag| crate::desktop::file_dialog::Guard::begin(flag));
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             None,
             &HSTRING::from(format!("{}\n{detail}", crate::ui_text::text(key))),
             w!("Otter"),

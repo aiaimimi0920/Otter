@@ -27,7 +27,10 @@ mod outline;
 pub(in crate::desktop) mod preview;
 #[path = "long_capture_dialog_controls.rs"]
 mod ui;
-use ui::{clear_preview, controls, frame_status, procedure, request_auto, status, waiting};
+use ui::{
+    clear_preview, controls, frame_status, procedure, request_auto, route_theme, run, status,
+    waiting,
+};
 #[path = "long_capture_recording_overlay.rs"]
 mod overlay;
 #[path = "long_capture_recording.rs"]
@@ -135,28 +138,6 @@ pub(super) unsafe fn show(
     let input = Input::new(job, region, axis, capture_owner, None);
     run(owner, &input)
 }
-unsafe fn run(owner: HWND, input: &Input) -> Result<Option<Image>> {
-    if input.recording.enabled() {
-        return overlay::run(owner, input);
-    }
-    let template = layout::template();
-    let result = DialogBoxIndirectParamW(
-        None,
-        template.as_ptr().cast(),
-        Some(owner),
-        Some(procedure),
-        LPARAM(input as *const _ as isize),
-    );
-    input.recording.cancel();
-    input.job.borrow_mut().cancel();
-    if result == -1 {
-        return Err(Error::from_win32());
-    }
-    if let Some(error) = input.error.borrow_mut().take() {
-        return Err(Error::new(E_FAIL, error));
-    }
-    Ok(input.output.borrow_mut().take())
-}
 unsafe fn close(hwnd: HWND, input: &Input) {
     input.recording.cancel();
     input.movement.cancel();
@@ -175,8 +156,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
     let Some(input) = pointer.as_ref() else {
         return 0;
     };
+    if let Some(handled) = route_theme(hwnd, message, wp, lp, input) {
+        return handled;
+    }
     match message {
         WM_INITDIALOG => {
+            if !input.modeless.get() {
+                layout::install_modal(hwnd);
+            }
             if let Err(error) = input.finish.install(hwnd) {
                 ui::abort_error(hwnd, input, "long-capture-route-failed", error);
                 return 1;

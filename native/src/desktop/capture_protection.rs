@@ -55,7 +55,7 @@ pub(super) unsafe fn toggle(hwnd: HWND, state: &State) {
     );
     if let Err(error) = set(hwnd, state, enabled) {
         if IsWindow(Some(hwnd)).as_bool() {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "capture-protection-failed",

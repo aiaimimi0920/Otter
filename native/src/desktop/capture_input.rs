@@ -169,7 +169,7 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
     });
     if let Err(error) = result {
         if IsWindow(Some(hwnd)).as_bool() {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "capture-failed",

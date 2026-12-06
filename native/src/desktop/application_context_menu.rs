@@ -84,7 +84,7 @@ impl Application {
                 .iter()
                 .find(|doc| doc.state.unit_id == pending.origin && doc.is_alive())
             {
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     Some(doc.window.0),
                     &HSTRING::from(crate::ui_text::format(
                         "app-menu-operation-failed",

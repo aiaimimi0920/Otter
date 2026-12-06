@@ -87,6 +87,95 @@ impl<'a> Picker<'a> {
         }
         output[n] = 0;
     }
+    pub unsafe fn custom_draw(&self, list: HWND, cd: &mut NMLVCUSTOMDRAW) -> isize {
+        let stage = cd.nmcd.dwDrawStage;
+        if stage == CDDS_PREPAINT {
+            return CDRF_NOTIFYITEMDRAW as isize;
+        }
+        if stage == CDDS_ITEMPREPAINT {
+            let row = cd.nmcd.dwItemSpec;
+            let state = SendMessageW(
+                list,
+                LVM_GETITEMSTATE,
+                Some(WPARAM(row)),
+                Some(LPARAM(LVIS_SELECTED.0 as isize)),
+            )
+            .0 as u32;
+            let selected = (state & LVIS_SELECTED.0) != 0;
+            let mut rc = RECT {
+                left: LVIR_BOUNDS as i32,
+                ..Default::default()
+            };
+            if SendMessageW(
+                list,
+                LVM_GETITEMRECT,
+                Some(WPARAM(row)),
+                Some(LPARAM(&mut rc as *mut RECT as isize)),
+            )
+            .0 != 0
+                && !cd.nmcd.hdc.is_invalid()
+            {
+                let bg = if selected {
+                    0x28331E
+                } else if row % 2 == 1 {
+                    0x1A202A
+                } else {
+                    modal_shell::bg_field()
+                };
+                modal_shell::aa::fill(cd.nmcd.hdc, rc, bg);
+                if selected {
+                    let bar = modal_shell::px(list, 2).max(2);
+                    modal_shell::aa::fill(
+                        cd.nmcd.hdc,
+                        RECT {
+                            right: (rc.left + bar).min(rc.right),
+                            ..rc
+                        },
+                        modal_shell::accent(),
+                    );
+                }
+                let label = {
+                    let rows = self.rows.borrow();
+                    rows.get(row)
+                        .map(|&i| self.entries[i].label.clone())
+                        .unwrap_or_default()
+                };
+                let font = SendMessageW(list, WM_GETFONT, None, None);
+                let old = SelectObject(
+                    cd.nmcd.hdc,
+                    if font.0 != 0 {
+                        HGDIOBJ(font.0 as *mut _)
+                    } else {
+                        GetStockObject(DEFAULT_GUI_FONT)
+                    },
+                );
+                let _ = SetBkMode(cd.nmcd.hdc, TRANSPARENT);
+                let _ = SetTextColor(
+                    cd.nmcd.hdc,
+                    modal_shell::bgr(if selected {
+                        modal_shell::accent()
+                    } else {
+                        modal_shell::text_main()
+                    }),
+                );
+                let mut units: Vec<u16> = label.encode_utf16().collect();
+                let mut trc = RECT {
+                    left: rc.left + modal_shell::px(list, 8),
+                    right: (rc.right - modal_shell::px(list, 6)).max(rc.left),
+                    ..rc
+                };
+                DrawTextW(
+                    cd.nmcd.hdc,
+                    &mut units,
+                    &mut trc,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+                let _ = SelectObject(cd.nmcd.hdc, old);
+                return CDRF_SKIPDEFAULT as isize;
+            }
+        }
+        CDRF_DODEFAULT as isize
+    }
 }
 pub(super) unsafe fn init() -> Result<()> {
     InitCommonControlsEx(&INITCOMMONCONTROLSEX {

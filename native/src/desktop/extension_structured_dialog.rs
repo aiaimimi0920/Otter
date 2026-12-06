@@ -50,10 +50,18 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
             SetWindowLongPtrW(h, USER, 0);
             return Ok(0);
         }
-        if msg == WM_CLOSE || msg == WM_COMMAND && wp.0 == 2 {
+        if msg == WM_CLOSE
+            || (msg == WM_COMMAND
+                && (wp.0 == 2 || (wp.0 & 0xffff) == crate::desktop::modal_shell::CLOSE_ID as usize))
+        {
             d.discard();
             EndDialog(h, 0)?;
             return Ok(1);
+        }
+        if msg != WM_INITDIALOG {
+            if let Some(handled) = layout::handle_theme(h, d, msg, wp, lp) {
+                return Ok(handled);
+            }
         }
         if !matches!(msg, WM_INITDIALOG | WM_COMMAND | WM_TIMER) {
             return Ok(0);
@@ -73,6 +81,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
             WM_INITDIALOG => {
                 SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
                 protected(h)?;
+                layout::install_theme(h)?;
                 if SetTimer(Some(h), 1, 250, None) == 0 {
                     return Err(Error::from_win32());
                 }

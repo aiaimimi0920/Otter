@@ -74,7 +74,7 @@ impl Application {
             )),
         };
         if let Some(message) = message {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 None,
                 &HSTRING::from(message),
                 w!("Otter"),

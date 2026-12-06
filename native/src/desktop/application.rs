@@ -408,7 +408,7 @@ impl Application {
                     return Err(error);
                 }
                 if let Some(source) = self.source_window(&source) {
-                    MessageBoxW(
+                    crate::desktop::modal_message::show(
                         Some(source),
                         &HSTRING::from(crate::ui_text::format(
                             "action-new-window-failed",
@@ -439,7 +439,7 @@ impl Application {
                     return Err(error);
                 }
                 if let Some(source) = self.source_window(&source) {
-                    MessageBoxW(
+                    crate::desktop::modal_message::show(
                         Some(source),
                         &HSTRING::from(crate::ui_text::format(
                             "action-new-pin-failed",

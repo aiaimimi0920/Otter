@@ -194,7 +194,7 @@ impl Application {
                 return Err(error);
             }
             if let Some(owner) = self.documents.iter().find(|doc| doc.is_alive()) {
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     Some(owner.window.0),
                     &HSTRING::from(crate::ui_text::format(
                         "app-frozen-library-failed",

@@ -138,7 +138,7 @@ pub(super) unsafe fn confirm(hwnd: HWND, state: &State) -> Result<()> {
                 ("attachment", candidate.attachment().into()),
             ],
         );
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(text),
             &windows::core::HSTRING::from(crate::ui_text::text("integration-recover-surface")),

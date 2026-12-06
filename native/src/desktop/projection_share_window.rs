@@ -310,7 +310,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                             right: bounds.right - px(hwnd, 8),
                             bottom: px(hwnd, 136),
                         },
-                        px(hwnd, 10),
+                        0,
                         modal_shell::BG_CARD,
                         modal_shell::BORDER_CARD,
                     );

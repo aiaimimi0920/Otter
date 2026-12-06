@@ -74,6 +74,8 @@ impl Window {
                 restore: source,
             };
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+            crate::desktop::modal_shell::apply_dark_frame(hwnd);
+            let _ = SetWindowTheme(hwnd, w!("DarkMode_Explorer"), None);
             layout::create(hwnd, &window.state)?;
             search::create(hwnd)?;
             window.state.view.borrow_mut().previews.open();
@@ -273,6 +275,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             draw::paint(hwnd, state);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+            use crate::desktop::modal_shell;
+            let dc = HDC(wp.0 as *mut _);
+            let bg = modal_shell::bgr(modal_shell::bg_field());
+            let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::text_main()));
+            let _ = SetBkColor(dc, bg);
+            let _ = SetBkMode(dc, OPAQUE);
+            SetDCBrushColor(dc, bg);
+            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+        }
         WM_COMMAND => {
             let id = wp.0 & 0xffff;
             let code = (wp.0 >> 16) as u32;
