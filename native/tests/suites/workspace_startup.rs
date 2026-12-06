@@ -46,23 +46,28 @@ impl Drop for Fixture {
 }
 #[test]
 fn check_never_discovers_real_profile_or_combines_with_other_inputs() {
-    for args in [
-        vec!["--workspace-check"],
-        vec!["--workspace-check", "--capture"],
-        vec!["--workspace-check", "--session", "missing.json"],
+    for (args, expected) in [
+        (
+            vec!["--workspace-check"],
+            "--workspace-check requires OTTER_NATIVE_PROFILE_DIR",
+        ),
+        (
+            vec!["--workspace-check", "--capture"],
+            "--workspace-check cannot be combined with workspace inputs",
+        ),
+        (
+            vec!["--workspace-check", "--session", "missing.json"],
+            "--workspace-check cannot be combined with workspace inputs",
+        ),
     ] {
         let output = process::run(
-            Command::new(env!("CARGO_BIN_EXE_otter-native")).args(args),
+            Command::new(env!("CARGO_BIN_EXE_otter-native")).args(&args),
             Duration::from_secs(15),
         )
         .unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("requires OTTER_NATIVE_PROFILE_DIR")
-                || stderr.contains("cannot be combined"),
-            "{stderr}"
-        );
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
         assert!(!String::from_utf8_lossy(&output.stdout).contains("native-session-check:"));
     }
 }

@@ -127,5 +127,10 @@ fn javascript_nth_child_engine_synchronous_geometry_uses_original_stack() {
         Some(crate::surface_viewport::Viewport::new([200, 80], 96).unwrap()),
     );
     diagnose(&engine, &output);
-    output.unwrap();
+    let scene = crate::surface_javascript_wire::canvas::scene(&output.unwrap().scene).unwrap();
+    assert_eq!(scene.root().children().len(), 4);
+    assert_eq!(
+        scene.root().children()[3].props()["text"],
+        "[[20,30,20],[20,20,30],[30,20],[30,20,20]]"
+    );
 }

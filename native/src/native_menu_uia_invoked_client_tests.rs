@@ -2,7 +2,7 @@
 use super::*;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc::{sync_channel, SyncSender},
+    mpsc::{sync_channel, RecvTimeoutError, SyncSender},
     Arc,
 };
 use windows::core::{implement, Ref, HRESULT};
@@ -145,10 +145,7 @@ pub(super) fn receive_scoped(hwnd: usize, mode: u8, scope: Scope) -> Result<()> 
             NAME
         );
         let extra = receiver.recv_timeout(Duration::from_millis(150));
-        assert!(
-            extra.is_err(),
-            "duplicate menu invocation notification: {extra:?}"
-        );
+        assert_eq!(extra, Err(RecvTimeoutError::Timeout), "extra Invoked event");
         drop(subscription);
     }
     let deadline = Instant::now() + Duration::from_secs(3);

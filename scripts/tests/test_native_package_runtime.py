@@ -165,6 +165,16 @@ class PackageRuntimeTests(unittest.TestCase):
                         [{**archive["checks"][0], "timeoutSeconds": 59}, *archive["checks"][1:]]):
             with self.assertRaises(ValueError):
                 COMPARE.compare(direct, {**archive, "checks": changed})
+        for key in ("executableSha256", "hoverDllSha256"):
+            with self.subTest(equal_invalid_digest=key), self.assertRaises(ValueError):
+                COMPARE.compare({**direct, key: "not-a-digest"}, {**archive, key: "not-a-digest"})
+        label = "pinned-session-check"
+        corrupt = [{**row, "sourceUnchanged": False} if row["label"] == label else row
+                   for row in direct["checks"]]
+        with self.assertRaisesRegex(ValueError, f"Unverified startup probe: {label}"):
+            COMPARE.compare({**direct, "checks": corrupt}, {**archive, "checks": corrupt})
+        with self.assertRaises(ValueError):
+            COMPARE.compare(archive, direct)
 
     def test_failed_checks_never_produce_a_success_receipt(self):
         for fault in ("missing-marker", "workspace-write", "image-write", "session-write",

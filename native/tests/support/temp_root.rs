@@ -56,21 +56,3 @@ pub(crate) fn fixture_directory(path: &std::path::Path) -> PathBuf {
     assert!(!relative.as_os_str().is_empty() && directory.is_dir());
     base.join(relative)
 }
-
-#[test]
-fn fixture_directory_only_accepts_children_and_preserves_ordinary_profile_paths() {
-    let base = test_temp_root();
-    let child = base.join(format!("otter-scratch-{:?}", unsafe {
-        windows::Win32::System::Com::CoCreateGuid().unwrap()
-    }));
-    fs::create_dir(&child).unwrap();
-    assert_eq!(fixture_directory(&child.canonicalize().unwrap()), child);
-    assert!(std::panic::catch_unwind(|| fixture_directory(&base)).is_err());
-    assert!(std::panic::catch_unwind(|| fixture_directory(base.parent().unwrap())).is_err());
-    fs::remove_dir(child).unwrap();
-}
-
-#[test]
-fn local_c_temp_root_is_an_existing_directory() {
-    assert!(local_c_temp_root().is_dir());
-}

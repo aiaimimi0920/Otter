@@ -112,17 +112,19 @@ class VerifiedProductTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             GATE.product_evidence(SHA, True, self.read)
 
-    def test_manual_candidate_must_verify_and_upload_the_zip_after_the_source_gate(self):
+    def test_manual_candidate_requires_source_proof_zip_verification_and_upload(self):
         self.query = self.query.replace(GATE.PRODUCT, GATE.CANDIDATE).replace("event=push", "event=workflow_dispatch")
         self.run["event"] = "workflow_dispatch"
         self.jobs = [job("source", "Require exact main-push product evidence"),
                      job("candidate", GATE.PACKAGE, GATE.UPLOAD)]
         self.assertEqual(GATE.candidate_evidence(SHA, self.read), dict(runId=19, attempt=3))
         for entry in self.jobs:
-            entry["steps"][-1]["conclusion"] = "skipped"
-            with self.assertRaises(ValueError):
-                GATE.candidate_evidence(SHA, self.read)
-            entry["steps"][-1]["conclusion"] = "success"
+            for step in entry["steps"]:
+                with self.subTest(job=entry["name"], step=step["name"]):
+                    step["conclusion"] = "skipped"
+                    with self.assertRaisesRegex(ValueError, "No qualifying manually verified"):
+                        GATE.candidate_evidence(SHA, self.read)
+                    step["conclusion"] = "success"
 
 
 if __name__ == "__main__":

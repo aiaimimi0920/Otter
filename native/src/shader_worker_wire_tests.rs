@@ -216,13 +216,22 @@ fn shader_response_roundtrip_keeps_rgba_and_typed_bounded_diagnostics() {
         angle::Error::Poisoned,
         angle::Error::ContextBusy,
     ];
-    for error in failures {
+    for (index, error) in failures.into_iter().enumerate() {
         let mut bytes = Vec::new();
-        write_response(&mut bytes, &Err(error)).unwrap();
+        let input = Err(error);
+        write_response(&mut bytes, &input).unwrap();
         assert!(bytes.len() <= 24 + 4096);
-        assert!(read_response(&mut Cursor::new(bytes), [1, 1])
+        assert_eq!(&bytes[4..8], &((index + 1) as u32).to_le_bytes());
+        let actual = read_response(&mut Cursor::new(bytes), [1, 1])
             .unwrap()
-            .is_err());
+            .err()
+            .expect("a failure frame must not decode into pixels");
+        let expected = match input.err().unwrap() {
+            // 4096 bytes of this three-byte script end one byte into a character.
+            angle::Error::Compile(_) => angle::Error::Compile("中文".repeat(682) + "中"),
+            error => error,
+        };
+        assert_eq!(actual, expected);
     }
 }
 #[test]

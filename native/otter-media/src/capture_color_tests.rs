@@ -34,10 +34,20 @@ fn padded_rows_convert_rgba_half_to_opaque_bgra_and_apply_white_level() {
 }
 #[test]
 fn analysis_and_invalid_numeric_metadata_follow_baseline_rules() {
-    let mut data = pixel([0x3c00; 4]);
-    data.extend(pixel([0; 4]));
-    let input = ScRgb::new(&data, 2, 1, 16).unwrap();
+    let mut data = pixel([0xbc00, 0x7c00, 0x7e00, 0x3c00]);
+    data.extend(pixel([0x3c00; 4]));
+    let input = ScRgb::new(&data, 1, 2, 8).unwrap();
     let cancel = AtomicBool::new(false);
+    let check = |input: &ScRgb<'_>, white, gain, expected| {
+        let (fused, detected) = input.to_sdr_probing_hdr(white, gain, &cancel).unwrap();
+        let baseline = input.to_sdr(white, gain, &cancel).unwrap();
+        assert_eq!(
+            &*fused.pixels, &*baseline.pixels,
+            "white={white}, gain={gain}"
+        );
+        assert_eq!(detected, expected, "white={white}, gain={gain}");
+        assert_eq!(input.exceeds_sdr_white(white, gain, &cancel), Ok(expected));
+    };
     // Strictly above white + 5 nits; 80 nits is not above 75 + 5.
     for (white, gain, expected) in [
         (75.0, 1.0, false),
@@ -49,19 +59,18 @@ fn analysis_and_invalid_numeric_metadata_follow_baseline_rules() {
         (635.0, 100.0, false),
         (634.0, 100.0, true),
     ] {
-        assert_eq!(input.exceeds_sdr_white(white, gain, &cancel), Ok(expected));
+        check(&input, white, gain, expected);
     }
     let bright = pixel([0x7bff; 4]);
     let bright = ScRgb::new(&bright, 1, 1, 8).unwrap();
-    assert_eq!(bright.exceeds_sdr_white(9995.0, 1.0, &cancel), Ok(false));
-    assert_eq!(bright.exceeds_sdr_white(9994.0, 1.0, &cancel), Ok(true));
+    check(&bright, 9995.0, 1.0, false);
+    check(&bright, 9994.0, 1.0, true);
     assert_eq!(
         &*input.to_sdr(f32::NAN, 1.0, &cancel).unwrap().pixels,
         &*input.to_sdr(203.0, 1.0, &cancel).unwrap().pixels
     );
-    let invalid = pixel([0xbc00, 0x7c00, 0x7e00, 0x3c00]);
     assert_eq!(
-        &*ScRgb::new(&invalid, 1, 1, 8)
+        &*ScRgb::new(&data[..8], 1, 1, 8)
             .unwrap()
             .to_sdr(80.0, 1.0, &cancel)
             .unwrap()
@@ -125,6 +134,7 @@ fn small_sdr_frames_skip_lut_and_large_lut_matches_every_half_pattern() {
         .collect();
     let input = ScRgb::new(&data, 256, 256, 256 * 8).unwrap();
     let output = input.to_sdr(203.0, 1.75, &cancel).unwrap();
+    assert_eq!(output.pixels.len(), 256 * 256 * 4);
     for (source, actual) in data.chunks_exact(8).zip(output.pixels.chunks_exact(4)) {
         let [r, g, b] = rgb(source, 1.75);
         assert_eq!(

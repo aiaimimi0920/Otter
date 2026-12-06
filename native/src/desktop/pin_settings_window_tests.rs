@@ -139,17 +139,17 @@ fn settings_width_and_opacity_apply_real_geometry_and_undo_with_annotations_in_o
                 .unwrap();
             assert!(c.editor.commit());
         }
-        for _ in 0..2 {
+        for opacity in [0.5, 1.0] {
             crate::desktop::context_menu::execute(
                 f.owner.0,
                 &f.state,
                 crate::desktop::context_menu::UNDO,
             )
             .unwrap();
+            assert!(f.state.canvas.borrow().editor.elements().is_empty());
+            assert_eq!(f.state.canvas.borrow().normal_opacity, opacity);
+            assert_eq!(history::frame(f.owner.0).unwrap(), after);
         }
-        assert!(f.state.canvas.borrow().editor.elements().is_empty());
-        assert_eq!(f.state.canvas.borrow().normal_opacity, 1.0);
-        assert_eq!(history::frame(f.owner.0).unwrap(), after);
         crate::desktop::context_menu::execute(
             f.owner.0,
             &f.state,
@@ -157,17 +157,19 @@ fn settings_width_and_opacity_apply_real_geometry_and_undo_with_annotations_in_o
         )
         .unwrap();
         assert_eq!(history::frame(f.owner.0).unwrap(), before);
-        for _ in 0..3 {
+        assert_eq!(f.state.canvas.borrow().normal_opacity, 1.0);
+        for (opacity, annotations) in [(1.0, 0), (0.5, 0), (0.5, 1)] {
             crate::desktop::context_menu::execute(
                 f.owner.0,
                 &f.state,
                 crate::desktop::context_menu::REDO,
             )
             .unwrap();
+            assert_eq!(history::frame(f.owner.0).unwrap(), after);
+            assert_eq!(f.state.canvas.borrow().normal_opacity, opacity);
+            assert_eq!(f.state.canvas.borrow().editor.elements().len(), annotations);
         }
-        assert_eq!(history::frame(f.owner.0).unwrap(), after);
         assert_eq!(f.state.canvas.borrow().window_opacity, 0.5);
-        assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
         assert!(f.state.error.borrow().is_none());
     }
 }

@@ -1,14 +1,5 @@
 //! Strict four-step peer for the original loopback TLS fixture; provide only this round's actual operations, without fabricating client completion or revocation.
 use super::*;
-pub(super) fn serve(
-    listener: std::net::TcpListener,
-    tls: Arc<rustls::ServerConfig>,
-    origin: String,
-    mode: u8,
-    ready: mpsc::SyncSender<()>,
-) -> std::net::TcpListener {
-    serve_routed(listener, tls, origin, mode, ready, false)
-}
 pub(super) fn serve_routed(
     listener: std::net::TcpListener,
     tls: Arc<rustls::ServerConfig>,
@@ -16,6 +7,7 @@ pub(super) fn serve_routed(
     mode: u8,
     ready: mpsc::SyncSender<()>,
     offline: bool,
+    before_receipt: impl Fn(),
 ) -> std::net::TcpListener {
     let started = Instant::now();
     for index in 0..if mode <= 1 { 4 } else { 3 } {
@@ -97,6 +89,7 @@ pub(super) fn serve_routed(
                     body,
                     serde_json::json!({"projectionId":format!("projection:{}", "1".repeat(32)),"status":"rejected"})
                 );
+                before_receipt();
                 reply(
                     &mut stream,
                     200,

@@ -33,18 +33,19 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
         };
         let last = crate::capture_last_region::Last::new(rect, monitors).unwrap();
         for accept in [true, false] {
+            let mut horizontal_shift = 0;
             let result = select_region(screen, vec![], Some(last.clone()), false, |hwnd| {
                 let s = state(hwnd);
                 s.hud.install(hwnd).unwrap();
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(b'R' as usize)), None);
                 assert!(s.adjusting.get() && !s.done.get());
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RIGHT.0 as usize)), None);
-                let dx = if GetKeyState(VK_SHIFT.0 as i32) < 0 {
+                horizontal_shift = if GetKeyState(VK_SHIFT.0 as i32) < 0 {
                     10
                 } else {
                     1
                 };
-                assert_eq!(s.model.get().rect.unwrap().left, 10 + dx);
+                assert_eq!(s.model.get().rect.unwrap().left, 10 + horizontal_shift);
                 SendMessageW(
                     hwnd,
                     WM_KEYDOWN,
@@ -57,7 +58,15 @@ fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
             .unwrap();
             assert_eq!(result.is_some(), accept);
             if let Some(r) = result {
-                assert_eq!((r.top, r.bottom, r.right - r.left), (rect[1], rect[3], 30));
+                assert_eq!(
+                    [r.left, r.top, r.right, r.bottom],
+                    [
+                        rect[0] + horizontal_shift,
+                        rect[1],
+                        rect[2] + horizontal_shift,
+                        rect[3]
+                    ]
+                );
             }
         }
     }

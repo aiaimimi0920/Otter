@@ -5,10 +5,9 @@ use std::process::Command;
 const PATH_ENV: &str = "OTTER_NATIVE_LIVE_CHECKPOINT_CRASH_ROOT";
 const MODE_ENV: &str = "OTTER_NATIVE_LIVE_CHECKPOINT_CRASH_MODE";
 #[test]
+#[ignore = "child entry; exercised by abrupt_exit_restores_only_successfully_committed_live_snapshot_not_capture_permissions"]
 fn interruption_probe() {
-    let Some(root) = std::env::var_os(PATH_ENV) else {
-        return;
-    };
+    let root = std::env::var_os(PATH_ENV).expect("parent must supply the Live checkpoint fixture");
     let root = PathBuf::from(root);
     let expected = fixture_root();
     assert_eq!(root.parent(), Some(expected.as_path()));
@@ -47,7 +46,7 @@ fn abrupt_exit_restores_only_successfully_committed_live_snapshot_not_capture_pe
             app.shutdown_live().unwrap();
             drop(app);
             let mut command = Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "desktop::application::live::freeze::tests::checkpoint::crash::interruption_probe", "--nocapture"])
+            command.args(["--exact", "desktop::application::live::freeze::tests::checkpoint::crash::interruption_probe", "--ignored", "--nocapture"])
                 .env(PATH_ENV, &directory.0).env(MODE_ENV, mode);
             let output = test_process::run(&mut command, Duration::from_secs(15)).unwrap();
             assert_eq!(

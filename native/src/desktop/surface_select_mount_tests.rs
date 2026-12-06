@@ -143,19 +143,26 @@ fn surface_select_closeup_deduplicates_keys_and_unchanged_source() {
     window.show().unwrap();
     unsafe {
         SendMessageW(hwnd, CB_SHOWDROPDOWN, Some(WPARAM(1)), None);
+        assert_ne!(SendMessageW(hwnd, CB_GETDROPPEDSTATE, None, None).0, 0);
     }
     key(hwnd, true);
     unsafe {
         SendMessageW(hwnd, CB_SHOWDROPDOWN, Some(WPARAM(0)), None);
+        assert_eq!(SendMessageW(hwnd, CB_GETDROPPEDSTATE, None, None).0, 0);
     }
     let events = window.prepare_edit(&binding, 1).unwrap();
     assert_eq!(events.len(), 1);
+    let value: serde_json::Value = serde_json::from_slice(events[0].bytes()).unwrap();
+    assert_eq!(value["event"], "change");
+    assert_eq!(value["payload"], serde_json::json!({"value": "b"}));
     window.settle_edits(&events).unwrap();
     assert!(!window.has_pending_edit());
     window.replace(scene("b", "choose")).unwrap();
     unsafe {
         SendMessageW(hwnd, CB_SHOWDROPDOWN, Some(WPARAM(1)), None);
+        assert_ne!(SendMessageW(hwnd, CB_GETDROPPEDSTATE, None, None).0, 0);
         SendMessageW(hwnd, CB_SHOWDROPDOWN, Some(WPARAM(0)), None);
+        assert_eq!(SendMessageW(hwnd, CB_GETDROPPEDSTATE, None, None).0, 0);
     }
     assert!(!window.has_pending_edit());
     assert!(window.take_error().is_none());

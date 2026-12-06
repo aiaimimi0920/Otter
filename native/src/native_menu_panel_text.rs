@@ -111,12 +111,15 @@ mod tests {
         assert_eq!(frame.text[0].full.as_ptr(), buffer);
         assert_eq!(frame.shortcut_width, Some(73));
         assert!(frame.rows[0].focused && frame.rows[0].checked);
-        frame.replace(vec![row("改名\tAlt+F12"), row("\t")]);
+        frame.replace(vec![row("改名\tAlt+F12")]);
         assert_eq!(frame.shortcut_width, None);
         assert_eq!(
             String::from_utf16(frame.text[0].shortcut()).unwrap(),
             "Alt+F12"
         );
+        frame.shortcut_width = Some(51);
+        frame.replace(vec![row("改名\tAlt+F12"), row("\t")]);
+        assert_eq!(frame.shortcut_width, None);
         let (label, shortcut) = frame.text[1].parts();
         assert!(label.is_empty() && shortcut.is_empty());
     }

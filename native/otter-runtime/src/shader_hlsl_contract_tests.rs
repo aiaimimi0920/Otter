@@ -151,3 +151,18 @@ fn unsupported_software_cancel_deadline_and_unisolated_execution_are_explicit() 
     assert!(!process::parse(&["--smoke-test".into()]).unwrap());
     assert!(process::parse(&[process::FLAG.into(), "--settings".into()]).is_err());
 }
+
+#[test]
+fn shader_buffer_reservation_rejects_exhaustion_and_releases_capacity() {
+    let budget = crate::byte_budget::Budget::new(4);
+    let lease = budget.reserve(4).unwrap();
+    assert!(matches!(
+        contract::allocate_with(4, |n| budget.reserve(n)),
+        Err(Error::Budget)
+    ));
+    drop(lease);
+    let buffer = contract::allocate_with(4, |n| budget.reserve(n)).unwrap();
+    assert_eq!(budget.used(), 4);
+    drop(buffer);
+    assert_eq!(budget.used(), 0);
+}

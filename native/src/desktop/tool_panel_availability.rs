@@ -287,9 +287,22 @@ mod tests {
                 .allows(command));
             }
         }
+        let state = State::new(
+            Some(super::super::image::Image {
+                width: 1,
+                height: 1,
+                pixels: vec![255; 4].into(),
+            }),
+            true,
+        )
+        .unwrap();
+        state.canvas.borrow_mut().select_tool(Tool::Mosaic);
+        assert!(Availability::capture(&state).unwrap().allows(commands[2]));
+        state.canvas.borrow_mut().tool_profiles.solid_redact = true;
+        assert!(!Availability::capture(&state).unwrap().allows(commands[2]));
     }
     #[test]
-    fn empty_document_exposes_only_navigation_and_open() {
+    fn empty_document_allows_navigation_open_and_capture_but_not_editing() {
         let state = Availability::default();
         for entry in super::super::tool_commands::TOOLS {
             assert_eq!(
@@ -300,7 +313,7 @@ mod tests {
         assert!(state.allows(menu::OPEN));
         assert!(state.allows(super::super::capture_input::COMMAND));
         assert!(state.allows(super::super::capture_input::FULL_SCREEN));
-        assert!(state.allows(super::super::capture_input::DEFAULT));
+        assert!(state.allows(super::super::capture_input::NEW_PIN));
         assert!(state.allows(super::super::capture_input::NEW_FULL_PIN));
         assert!(!state.allows(menu::EXPORT));
         assert!(!state.allows(menu::COLOR));

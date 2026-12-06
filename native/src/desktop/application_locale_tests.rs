@@ -150,7 +150,8 @@ fn revision_conflict_and_disk_conflict_do_not_publish_language() {
             app.take_display_language_result().unwrap().outcome,
             Outcome::Conflict
         );
-        fs::write(&fixture.0, br#"{"schemaVersion":2,"external":true}"#).unwrap();
+        let external = br#"{"schemaVersion":2,"external":true}"#;
+        fs::write(&fixture.0, external).unwrap();
         app.request_display_language(request("conflict", DisplayLanguage::English, 0))
             .unwrap();
         finish(&mut app);
@@ -163,9 +164,7 @@ fn revision_conflict_and_disk_conflict_do_not_publish_language() {
             crate::ui_text::current_language(),
             DisplayLanguage::SimplifiedChinese
         );
-        assert!(String::from_utf8(fs::read(&fixture.0).unwrap())
-            .unwrap()
-            .contains("external"));
+        assert_eq!(fs::read(&fixture.0).unwrap(), external);
     }
 }
 

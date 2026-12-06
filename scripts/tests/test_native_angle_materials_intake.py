@@ -59,8 +59,10 @@ class IntakeTests(unittest.TestCase):
             self.review()
 
     def test_cache_dll_cannot_differ_from_copied_payload(self):
-        (self.stage / "src/out/otter/libEGL.dll").write_bytes(b"changed cached DLL")
-        with self.assertRaises(ValueError):
+        path = self.stage / "src/out/otter/libEGL.dll"
+        original = path.read_bytes()
+        path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+        with self.assertRaisesRegex(ValueError, r"Build input identity changed: libEGL\.dll"):
             self.review()
 
     def test_notice_bom_is_not_silently_removed(self):
@@ -97,9 +99,15 @@ class IntakeTests(unittest.TestCase):
             verify(self.output, file_hash(self.output / "materials.json"))
 
     def test_total_budget_applies_before_each_write(self):
-        with no_tools(), patch("angle_materials.MAX_TOTAL", 4), self.assertRaisesRegex(ValueError, "write budget"):
+        first = (self.stage / "stage.json").read_bytes()
+        second = (self.stage / "files.json").stat().st_size
+        budget = max(len(first), second)
+        with no_tools(), patch("angle_materials.MAX_TOTAL", budget), self.assertRaisesRegex(ValueError, "write budget"):
             angle_materials.create(self.stage, self.stage_sha, self.build, self.build_sha, self.output)
-        self.assertEqual({path.name for path in self.output.iterdir()}, {"FAILED.txt"})
+        self.assertEqual((self.output / "evidence/stage/stage.json").read_bytes(), first)
+        self.assertFalse((self.output / "evidence/stage/files.json").exists())
+        self.assertFalse((self.output / "materials.json").exists())
+        self.assertTrue((self.output / "FAILED.txt").is_file())
 
 
 if __name__ == "__main__":

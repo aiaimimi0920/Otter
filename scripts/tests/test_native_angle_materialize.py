@@ -126,6 +126,8 @@ class MaterializeTests(unittest.TestCase):
         pins["gn"] = hashlib.sha256(paths["gn"].read_bytes()).hexdigest()
         with patch("stage_archives.ARTIFACTS", pins), self.assertRaises(ValueError):
             tools(paths, self.writer)
+        self.assertEqual(self.writer.files, {})
+        self.assertFalse((self.output / "tools/gn.exe").exists())
         self.assertFalse((self.root / "escape").exists())
 
     def test_tar_symlinks_never_materialize(self):

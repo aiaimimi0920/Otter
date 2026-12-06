@@ -18,16 +18,16 @@ fn edge(workspace: &mut Workspace, name: &str, from: &str, to: &str) {
 fn upstream_excludes_downstream_and_unrelated_but_retains_cycles_and_branches() {
     let mut workspace = Workspace::default();
     workspace
-        .add_units(["target", "relay", "source", "other", "downstream"].map(id))
+        .add_units(["target", "relay", "source", "branch", "other", "downstream"].map(id))
         .unwrap();
     edge(&mut workspace, "a", "relay", "target");
     edge(&mut workspace, "b", "source", "relay");
-    edge(&mut workspace, "c", "source", "target");
+    edge(&mut workspace, "c", "branch", "target");
     edge(&mut workspace, "cycle", "target", "relay");
     edge(&mut workspace, "down", "target", "downstream");
     assert_eq!(
         workspace.upstream_units(&id("target")).unwrap(),
-        vec![&id("target"), &id("relay"), &id("source")]
+        vec![&id("target"), &id("relay"), &id("branch"), &id("source")]
     );
     assert_eq!(
         workspace.upstream_units(&id("other")).unwrap(),

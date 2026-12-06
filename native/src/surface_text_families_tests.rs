@@ -31,6 +31,7 @@ fn font_family_parser_has_bounded_names_quotes_and_generic_identity() {
     let boundary = boundary.join(",");
     assert_eq!(boundary.len(), 256);
     assert!(parse(&boundary).is_ok());
+    assert!(parse(&(boundary + " ")).is_err());
 }
 
 #[test]

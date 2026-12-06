@@ -61,9 +61,9 @@ fn current_snapshot_is_frozen_and_only_closing_window_and_its_links_are_removed(
 #[test]
 fn prune_is_age_then_tail_count_unknown_dates_and_cutoff_are_retained() {
     let original = source(vec![
-        entry("expired", "1970-01-01T23:59:59.999Z"),
         entry("boundary", "1970-01-02T00:00:00Z"),
         entry("unknown", "legacy"),
+        entry("expired", "1970-01-01T23:59:59.999Z"),
     ]);
     let policy = policy::Policy {
         recycle_bin_max_entries: 0,

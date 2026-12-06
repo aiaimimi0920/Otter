@@ -25,13 +25,28 @@ fn directory() -> PathBuf {
 }
 #[test]
 fn recovery_file_reader_rejects_device_paths_relative_paths_and_alternate_streams() {
-    for path in [
-        r"relative.json",
-        r"\\.\pipe\otter-recovery-fixture",
-        r"C:\file.json:stream",
+    for (path, message) in [
+        (
+            r"relative.json",
+            "Native profile directory must be absolute",
+        ),
+        (
+            r"\\.\pipe\otter-recovery-fixture",
+            "Native profile requires an ordinary filesystem path",
+        ),
     ] {
-        assert!(crate::surface_recovery_store::load(std::path::Path::new(path)).is_err());
+        let error = crate::surface_recovery_store::load(std::path::Path::new(path)).unwrap_err();
+        assert_eq!(error.to_string(), message, "{path}");
     }
+    let ordinary = crate::surface_recovery_store::save(&directory(), &[record()]).unwrap();
+    assert_eq!(
+        crate::surface_recovery_store::load(&ordinary).unwrap(),
+        vec![record()]
+    );
+    let mut alternate = ordinary.into_os_string();
+    alternate.push(":stream");
+    let error = crate::surface_recovery_store::load(std::path::Path::new(&alternate)).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 }
 #[test]
 fn roundtrip_is_metadata_only_and_preserves_unknown() {

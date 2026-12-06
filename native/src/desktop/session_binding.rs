@@ -340,10 +340,16 @@ mod tests {
         }
         let mut wrong = parts();
         wrong.regions.swap(0, 1);
-        assert!(wrong.prepare_states(&cancel).is_err());
+        assert_eq!(
+            wrong.prepare_states(&cancel).err().unwrap().message(),
+            "Invalid restored state identity"
+        );
         let mut wrong = parts();
         wrong.results.swap(0, 1);
-        assert!(wrong.prepare_states(&cancel).is_err());
+        assert_eq!(
+            wrong.prepare_states(&cancel).err().unwrap().message(),
+            "Missing restored Art result"
+        );
     }
 
     #[test]
@@ -367,16 +373,37 @@ mod tests {
         );
         let mut incomplete = parts();
         incomplete.regions.clear();
-        assert!(incomplete.prepare_states(&AtomicBool::new(false)).is_err());
+        assert_eq!(
+            incomplete
+                .prepare_states(&AtomicBool::new(false))
+                .err()
+                .unwrap()
+                .message(),
+            "Session state count mismatch"
+        );
         let mut incomplete = parts();
         incomplete.results.clear();
-        assert!(incomplete.prepare_states(&AtomicBool::new(false)).is_err());
+        assert_eq!(
+            incomplete
+                .prepare_states(&AtomicBool::new(false))
+                .err()
+                .unwrap()
+                .message(),
+            "Missing restored Art result"
+        );
         let mut extra = parts();
         extra
             .results
             .push(super::super::loom_result_state::Results::new(
                 crate::workspace_id::UnitId::parse("unexpected").unwrap(),
             ));
-        assert!(extra.prepare_states(&AtomicBool::new(false)).is_err());
+        assert_eq!(
+            extra
+                .prepare_states(&AtomicBool::new(false))
+                .err()
+                .unwrap()
+                .message(),
+            "Unmatched restored Art or projection state"
+        );
     }
 }

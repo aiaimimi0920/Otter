@@ -8,16 +8,40 @@ fn early_or_late_record_worker_wake_targets_the_next_slot_not_another_interval()
     let dir = Directory::new();
     let stop = AtomicBool::new(false);
     for (fps, cases) in [
-        (30, [(0, 34), (33, 1), (34, 33), (85, 15)]),
-        (60, [(0, 17), (16, 1), (17, 17), (85, 15)]),
+        (
+            30,
+            [
+                (0, 34, 1),
+                (33, 1, 1),
+                (34, 33, 2),
+                (85, 15, 3),
+                (185, 15, 4),
+            ],
+        ),
+        (
+            60,
+            [
+                (0, 17, 1),
+                (16, 1, 1),
+                (17, 17, 2),
+                (85, 15, 3),
+                (185, 15, 4),
+            ],
+        ),
     ] {
         let mut s = Session::start(&dir.0, [1, 1], fps, 1000, 65536, 0, &stop).unwrap();
-        for (now, wait) in cases {
+        let mut observed = Vec::new();
+        for (now, wait, admitted) in cases {
             s = s
-                .tick(now, || Ok(vec![now as u8, 0, 0, 255].into()))
+                .tick(now, || {
+                    observed.push(now);
+                    color(now as u8)
+                })
                 .unwrap();
             assert_eq!(s.next_wake_ms(), wait, "fps={fps} at {now}");
+            assert_eq!(s.admitted_frames(), admitted, "fps={fps} at {now}");
         }
+        assert_eq!(observed, [0, cases[2].0, 85, 185], "fps={fps}");
     }
 }
 pub(super) struct Directory(pub PathBuf, Vec<fs::File>);
@@ -197,4 +221,34 @@ fn direct_mp4_enforces_quota_cancellation_pause_and_odd_dimensions_with_zero_lef
     assert_eq!(dir.count(), 1);
     drop(preview);
     assert_eq!(dir.count(), 0);
+}
+
+#[test]
+fn direct_mp4_discards_active_stage_on_cancel_or_nonopaque_frame() {
+    for case in ["cancel", "nonopaque"] {
+        let dir = Directory::new();
+        let stop = AtomicBool::new(false);
+        let frame = || [40, 60, 80, 255].repeat(64 * 64).into();
+        let session = Session::direct_mp4(&dir.0, [64, 64], 1 << 20, 0, &stop)
+            .unwrap()
+            .tick(0, || Ok(frame()))
+            .unwrap()
+            .tick(17, || Ok(frame()))
+            .unwrap();
+        assert_eq!(session.admitted_frames(), 2, "{case}");
+        assert_eq!(dir.count(), 1, "{case}: expected an active stage");
+        let (error, expected) = if case == "cancel" {
+            stop.store(true, Ordering::Release);
+            (session.finish(33).err(), "recording cancelled")
+        } else {
+            (
+                session
+                    .tick(34, || Ok([80, 60, 40, 0].repeat(64 * 64).into()))
+                    .err(),
+                "expected flattened opaque recording surface",
+            )
+        };
+        assert_eq!(error.unwrap().to_string(), expected, "{case}");
+        assert_eq!(dir.count(), 0, "{case}: stage must be reclaimed");
+    }
 }

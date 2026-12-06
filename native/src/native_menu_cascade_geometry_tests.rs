@@ -110,6 +110,10 @@ fn relocation_invalidates_buffered_pointer_input_but_preserves_keyboard() {
         SendMessageW(root, WM_LBUTTONUP, None, Some(LPARAM(5 | (5 << 16))));
         SendMessageW(root, WM_KEYDOWN, Some(WPARAM(0x28)), None);
     }
+    assert_eq!(
+        menu.pages[0].panel.buffered_input(),
+        [Event::Down(5, 5), Event::Up(5, 5), Event::Key(0x28)]
+    );
     let expected = relocate(&menu, 0);
     menu.poll().unwrap();
     assert_eq!(menu.pages[0].bounds, expected);

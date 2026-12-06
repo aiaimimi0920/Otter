@@ -91,19 +91,34 @@ impl Product {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> PathBuf {
-        let root = crate::test_temp_root().join("otter-pinned-product-tests");
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join(format!("{:?}.bin", unsafe {
-            windows::Win32::System::Com::CoCreateGuid().unwrap()
-        }));
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        std::fs::write(&path, b"pinned product fixture").unwrap();
-        path
+    use std::io::Write;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let path = crate::test_temp_root()
+                .join(format!("otter-pinned-product-{:?}.bin", unsafe {
+                    windows::Win32::System::Com::CoCreateGuid().unwrap()
+                }));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            let fixture = Self(path);
+            let result = file.write_all(b"pinned product fixture");
+            drop(file);
+            result.unwrap();
+            fixture
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let result = std::fs::remove_file(&self.0);
+            if !std::thread::panicking() {
+                result.expect("remove owned product fixture");
+            }
+        }
     }
     #[test]
     fn explicit_product_requires_valid_pair_before_opening_any_path() {
@@ -124,27 +139,29 @@ mod tests {
         }
     }
     #[test]
-    fn explicit_product_matches_digest_and_remains_locked_until_spawn_owner_releases() {
-        let path = fixture();
+    fn explicit_product_matches_digest_and_denies_writes_until_owner_releases() {
+        let fixture = Fixture::new();
+        let path = &fixture.0;
         let expected = format!("{:X}", Sha256::digest(b"pinned product fixture"));
         let product = Product::from_options(
-            &path,
+            path,
             Some(path.clone().into_os_string()),
             Some(expected.into()),
         )
         .unwrap();
         assert_eq!(product.path(), path);
-        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).open(path).is_err());
         drop(product);
-        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok());
+        assert!(std::fs::OpenOptions::new().write(true).open(path).is_ok());
     }
     #[test]
     fn explicit_product_rejects_mismatch_without_changing_file() {
-        let path = fixture();
-        let actual = std::fs::read(&path).unwrap();
+        let fixture = Fixture::new();
+        let path = &fixture.0;
+        let actual = std::fs::read(path).unwrap();
         assert_eq!(
             Product::from_options(
-                &path,
+                path,
                 Some(path.clone().into_os_string()),
                 Some("0".repeat(64).into())
             )

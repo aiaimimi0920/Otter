@@ -229,19 +229,17 @@ mod tests {
     use std::sync::mpsc;
 
     #[test]
-    fn cold_and_reused_scanner_keep_physical_coordinates_then_restore_worker_dpi() {
+    fn scanner_holds_per_monitor_dpi_and_restores_thread_context_on_drop() {
         unsafe {
             let initial = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
             assert!(!initial.0.is_null());
             let _restore = Physical(initial);
             let scanner = Scanner::new().unwrap();
-            for _ in 0..2 {
-                assert!(AreDpiAwarenessContextsEqual(
-                    GetThreadDpiAwarenessContext(),
-                    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-                )
-                .as_bool());
-            }
+            assert!(AreDpiAwarenessContextsEqual(
+                GetThreadDpiAwarenessContext(),
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+            )
+            .as_bool());
             drop(scanner);
             assert!(AreDpiAwarenessContextsEqual(
                 GetThreadDpiAwarenessContext(),

@@ -376,7 +376,13 @@ fn edited_candidate_cannot_mix_new_editor_with_old_saved_snapshot() {
             height: 5.0,
         })
         .unwrap();
-    assert!(candidate
+    let error = candidate
         .prepare_workflow_snapshot(&catalog, &AtomicBool::new(false))
-        .is_err());
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), E_ABORT);
+    assert_eq!(
+        error.message(),
+        "Workflow candidate changed after restoration"
+    );
 }

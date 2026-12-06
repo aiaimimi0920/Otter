@@ -9,15 +9,14 @@ impl Drop for Observe {
     }
 }
 #[test]
-fn ruler_popup_real_paint_hover_keyboard_and_checked_glyphs_are_buffered() {
+fn ruler_visibility_popup_buffers_real_paint_and_accepts_keyboard_selection() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let f = Fixture::with_visibility(true);
-        for (id, count) in [
-            (edit_properties::RULER_KIND, 2),
-            (edit_properties::RULER_VISIBILITY, 3),
-        ] {
-            let rows = edit_properties::rulers::entries(id, 1).unwrap();
+        {
+            let id = edit_properties::RULER_VISIBILITY;
+            let count = 3;
+            let rows = edit_properties::rulers::visibility_entries(1).unwrap();
             assert_eq!(rows.len(), count);
             assert!(rows.iter().all(|r| r.thumbnail.is_some() && r.radio));
             assert_eq!(rows.iter().filter(|r| r.checked).count(), 1);
@@ -101,10 +100,14 @@ fn ruler_popup_real_paint_hover_keyboard_and_checked_glyphs_are_buffered() {
 fn ruler_single_toolbar_click_updates_only_current_pin_and_queues_settings() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
+        let other = Fixture::with_visibility(true);
         let f = Fixture::with_visibility(true);
+        assert_ne!(f.owner.0, other.owner.0);
+        let other_options = other.state.canvas.borrow().ruler.list.options();
         f.state.canvas.borrow_mut().ruler.enabled = true;
         refresh(&f.state);
         for expected in [true, false] {
+            assert!(!f.state.ruler_update_requested.get());
             SendMessageW(
                 property(&f, edit_properties::RULER_SINGLE),
                 BM_CLICK,
@@ -114,8 +117,13 @@ fn ruler_single_toolbar_click_updates_only_current_pin_and_queues_settings() {
             dispatch_property(&f);
             assert_eq!(f.state.canvas.borrow().ruler.list.single, expected);
             assert_eq!(f.state.ruler_options.get().single, expected);
-            assert!(f.state.ruler_update_requested.get());
+            assert!(f.state.ruler_update_requested.replace(false));
             assert!(!f.state.naming_update_requested.get());
+            assert_eq!(
+                other.state.canvas.borrow().ruler.list.options(),
+                other_options
+            );
+            assert!(!other.state.ruler_update_requested.get());
         }
     });
 }

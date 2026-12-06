@@ -220,7 +220,13 @@ fn surface_edit_mount_cancel_restores_change_phase_and_programmatic_sync_is_sile
     window.replace(form("remote", false)).unwrap();
     assert!(!window.has_pending_edit());
     type_text(edit, "local");
-    let _input = window.prepare_edit(&binding(), 2).unwrap();
+    let input = window.prepare_edit(&binding(), 2).unwrap();
+    assert_eq!(input.len(), 1);
+    let input_wire: serde_json::Value = serde_json::from_slice(input[0].bytes()).unwrap();
+    assert_eq!(input_wire["event"], "input");
+    assert_eq!(input_wire["payload"]["value"], "local");
+    // Queue the change while the typed draft still exists, before an input
+    // receipt without a replacement restores the authoritative text.
     unsafe {
         SendMessageW(
             window.hwnd,
@@ -229,14 +235,28 @@ fn surface_edit_mount_cancel_restores_change_phase_and_programmatic_sync_is_sile
             Some(LPARAM(edit.0 as isize)),
         );
     }
+    window.settle_edits(&input).unwrap();
     let events = window.prepare_edit(&binding(), 2).unwrap();
     assert_eq!(events.len(), 1);
+    let original: serde_json::Value = serde_json::from_slice(events[0].bytes()).unwrap();
+    assert_eq!(original["event"], "change");
+    assert_eq!(original["payload"]["value"], "local");
     window.cancel_edits(&events);
     let retry = window.prepare_edit(&binding(), 2).unwrap();
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(retry[0].bytes()).unwrap()["event"],
-        "change"
-    );
+    assert_eq!(retry.len(), 1);
+    let retried: serde_json::Value = serde_json::from_slice(retry[0].bytes()).unwrap();
+    for field in [
+        "event",
+        "class",
+        "nodeId",
+        "action",
+        "payload",
+        "baseRevision",
+    ] {
+        assert_eq!(retried[field], original[field], "{field}");
+    }
+    window.settle_edits(&retry).unwrap();
+    assert!(!window.has_pending_edit());
     assert!(window.take_error().is_none());
 }
 #[test]

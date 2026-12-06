@@ -31,6 +31,7 @@ fn narrow_erase_does_not_pay_for_empty_tile_columns() {
         || false,
     )
     .unwrap();
+    assert_eq!(output.len(), source.len());
     assert!(output.iter().all(|byte| *byte == 0));
 }
 

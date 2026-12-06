@@ -86,7 +86,11 @@ fn unknown_disk_bytes_and_abandoned_staging_count_against_capacity() {
     let file = File::create(&unknown).unwrap();
     file.set_len(MAX_BYTES).unwrap();
     drop(file);
-    assert!(store.put(&[2; 32], b"new;", &|| false).is_err());
+    assert_eq!(
+        store.put(&[2; 32], b"new;", &|| false).unwrap_err().kind(),
+        io::ErrorKind::OutOfMemory
+    );
+    assert!(store.load(&[2; 32]).unwrap().is_none());
     assert_eq!(std::fs::metadata(unknown).unwrap().len(), MAX_BYTES);
     assert_eq!(store.load(&[1; 32]).unwrap().unwrap().source, b"keep;");
 }
@@ -97,7 +101,12 @@ fn cache_capacity_lock_and_path_failures_never_evict_existing_content() {
     for i in 0..MAX_ENTRIES {
         store.put(&[i as u8; 32], b"0", &|| false).unwrap();
     }
-    assert!(store.put(&[100; 32], b"1", &|| false).is_err());
+    assert_eq!(
+        store.put(&[100; 32], b"1", &|| false).unwrap_err().kind(),
+        io::ErrorKind::OutOfMemory
+    );
+    assert!(store.load(&[100; 32]).unwrap().is_none());
+    assert_eq!(store.load(&[1; 32]).unwrap().unwrap().source, b"0");
     store.put(&[0; 32], b"replacement;", &|| false).unwrap();
     assert_eq!(
         store.load(&[0; 32]).unwrap().unwrap().source,
@@ -120,6 +129,18 @@ fn cache_cancelled_staging_preserves_old_source_and_cleans_owned_temp() {
     let store = Store::new(&root);
     store.put(&[1; 32], b"old;", &|| false).unwrap();
     let directory = root.join("art-source-cache");
+    let sentinel = directory.join("unrelated");
+    std::fs::write(&sentinel, b"keep").unwrap();
+    let names = || {
+        let mut entries: Vec<_> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        entries.sort_unstable();
+        entries
+    };
+    let original = names();
+    assert_eq!(original.len(), 3);
     let observed = std::cell::Cell::new(false);
     let stopped = || {
         let staged = std::fs::read_dir(&directory)
@@ -139,12 +160,8 @@ fn cache_cancelled_staging_preserves_old_source_and_cleans_owned_temp() {
     assert_eq!(failure.kind(), io::ErrorKind::Interrupted);
     assert!(observed.get());
     assert_eq!(store.load(&[1; 32]).unwrap().unwrap().source, b"old;");
-    assert_eq!(
-        std::fs::read_dir(root.join("art-source-cache"))
-            .unwrap()
-            .count(),
-        2
-    );
+    assert_eq!(names(), original);
+    assert_eq!(std::fs::read(sentinel).unwrap(), b"keep");
 }
 #[test]
 fn cache_persists_into_an_independent_process() {

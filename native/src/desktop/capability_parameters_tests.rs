@@ -141,6 +141,9 @@ fn parameter_parser_requires_a_bounded_json_object() {
     for text in ["null", "[]", "true", "bad"] {
         assert!(parse(text).is_none());
     }
-    assert!(parse(&" ".repeat(MAX_TEXT + 1)).is_none());
-    assert!(parse(r#"{"value":null}"#).is_some());
+    let mut at_limit = r#"{"value":null}"#.to_owned();
+    at_limit.extend(std::iter::repeat_n(' ', MAX_TEXT - at_limit.len()));
+    assert_eq!(parse(&at_limit).unwrap().get("value"), Some(&Value::Null));
+    at_limit.push(' ');
+    assert!(parse(&at_limit).is_none());
 }

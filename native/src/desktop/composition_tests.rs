@@ -33,7 +33,7 @@ pub(super) fn retire(composition: &mut Composition) {
 }
 
 #[test]
-fn external_resize_cannot_bypass_surface_admission() {
+fn surface_size_validation_enforces_extent_and_pixel_budget() {
     assert!(validate_size(D2D_SIZE_U {
         width: 4096,
         height: 4096
@@ -89,7 +89,7 @@ fn transparent_backbuffer_pixels_and_resize_are_valid() {
     verify_backbuffer(false);
 }
 #[test]
-fn software_fallback_after_primary_chain_failure_draws_alpha_and_resizes() {
+fn d3d11_warp_fallback_after_primary_chain_failure_draws_alpha_and_resizes() {
     verify_backbuffer(true);
 }
 fn verify_backbuffer(force_chain_failure: bool) {

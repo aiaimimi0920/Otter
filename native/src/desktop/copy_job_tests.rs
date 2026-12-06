@@ -205,6 +205,7 @@ fn completed_copy_cannot_publish_after_cancel_or_document_replacement() {
 fn active_gesture_rejects_result_and_drop_joins_worker() {
     let mut canvas = canvas();
     let job = prepare(&canvas, None).unwrap().unwrap();
+    assert!(eligible(&canvas, None, &job));
     canvas
         .editor
         .begin(Tool::Brush, Point { x: 1.0, y: 1.0 })

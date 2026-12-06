@@ -1,6 +1,12 @@
 //! Scalar-protocol tests use owned windows/source-thread hooks; no global keyboard/mouse input or user applications.
 use super::*;
-use windows::{core::w, Win32::System::LibraryLoader::GetModuleHandleW};
+use windows::{
+    core::w,
+    Win32::{
+        System::LibraryLoader::GetModuleHandleW,
+        UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE},
+    },
+};
 
 #[path = "native_completion_tests.rs"]
 mod completion;
@@ -153,8 +159,20 @@ impl Fixture {
 
 #[test]
 fn packet_allowlist_excludes_commands_pointers_and_reserved_bits() {
-    for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP] {
-        assert!(valid_packet(msg, 0x7f, u32::MAX as isize));
+    for msg in [
+        WM_LBUTTONDOWN,
+        WM_LBUTTONDBLCLK,
+        WM_LBUTTONUP,
+        WM_RBUTTONUP,
+        WM_MOUSEMOVE,
+        WM_MOUSEHOVER,
+    ] {
+        assert!(valid_packet(msg, 0x7f, u32::MAX as isize), "{msg:#x}");
+        assert!(!valid_packet(msg, 0x80, 0), "{msg:#x}");
+        assert!(!valid_packet(msg, 0, -1), "{msg:#x}");
+        if let Ok(too_wide) = isize::try_from(u64::from(u32::MAX) + 1) {
+            assert!(!valid_packet(msg, 0, too_wide), "{msg:#x}");
+        }
     }
     for msg in [
         WM_COMMAND,
@@ -162,13 +180,12 @@ fn packet_allowlist_excludes_commands_pointers_and_reserved_bits() {
         WM_CONTEXTMENU,
         WM_KEYDOWN,
         WM_RBUTTONDOWN,
+        WM_TIMER,
+        WM_MOUSELEAVE,
+        WM_MOUSEWHEEL,
+        WM_SETCURSOR,
     ] {
-        assert!(!valid_packet(msg, 0, 0));
-    }
-    assert!(!valid_packet(WM_RBUTTONUP, 0x80, 0));
-    assert!(!valid_packet(WM_RBUTTONUP, 0, -1));
-    if usize::BITS > 32 {
-        assert!(!valid_packet(WM_RBUTTONUP, 0, (u32::MAX as isize) + 1));
+        assert!(!valid_packet(msg, 0, 0), "{msg:#x}");
     }
 }
 
@@ -444,6 +461,10 @@ fn registered_entry_with_duplicate_hooks_executes_one_button() {
 #[test]
 fn source_topmost_menu_restores_on_hide_and_after_epoch_revocation() {
     use crate::native_dispatch as dispatch;
+    thread_local! {
+        static STYLE_OBSERVED: std::cell::Cell<Option<(bool, Option<bool>)>> =
+            const { std::cell::Cell::new(None) };
+    }
     let f = Fixture::new();
     let popup = Window::new(None);
     let _hooks = Hooks::new();
@@ -457,25 +478,28 @@ fn source_topmost_menu_restores_on_hide_and_after_epoch_revocation() {
             let promoted = GetWindowLongPtrW(popup, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
             let _ = ShowWindow(popup, SW_HIDE);
             let restored = GetWindowLongPtrW(popup, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0;
-            BUTTONS.with(|count| count.set(usize::from(promoted && restored)));
+            STYLE_OBSERVED.set(Some((promoted, Some(restored))));
         }))
     });
     assert!(dispatch::dispatch(f.owner.0, 303, f.child.0).unwrap());
     assert_eq!(BUTTONS.with(std::cell::Cell::get), 1);
+    assert_eq!(STYLE_OBSERVED.take(), Some((true, Some(true))));
     f.publish(304);
+    BUTTONS.with(|count| count.set(0));
     BUTTON_HANDLER.with(|handler| {
         handler.set(Some(|| unsafe {
             let request = dispatch::collecting().unwrap();
             let popup = POPUP.with(std::cell::Cell::get);
             let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
             let promoted = GetWindowLongPtrW(popup, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
-            BUTTONS.with(|count| count.set(usize::from(promoted)));
+            STYLE_OBSERVED.set(Some((promoted, None)));
             put(request.owner, EPOCH, 0);
         }))
     });
     assert!(dispatch::dispatch(f.owner.0, 304, f.child.0).unwrap());
     BUTTON_HANDLER.with(|handler| handler.set(None));
     assert_eq!(BUTTONS.with(std::cell::Cell::get), 1);
+    assert_eq!(STYLE_OBSERVED.take(), Some((true, None)));
     unsafe {
         assert_eq!(
             GetWindowLongPtrW(popup.0, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0,

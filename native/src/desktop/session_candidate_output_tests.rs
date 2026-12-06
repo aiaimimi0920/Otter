@@ -33,9 +33,8 @@ fn saved_json_outputs_roundtrip_through_real_session_candidate() {
 }
 
 #[test]
-fn projected_sticker_preparation_does_not_skip_outputs_for_an_art_node() {
-    let bytes = br#"{"stickers":[{"id":"art","type":"art","x":0,"y":0,"w":1,"h":1,
-        "outputs":{"bad":"data:image/png;base64,invalid"}}],"links":[]}"#;
+fn projected_sticker_preparation_rejects_art_before_append() {
+    let bytes = br#"{"stickers":[{"id":"art","type":"art","x":0,"y":0,"w":1,"h":1}],"links":[]}"#;
     let error = PreparedRestore::projected_sticker(
         bytes.to_vec().into(),
         UnitId::parse("art").unwrap(),
@@ -48,11 +47,9 @@ fn projected_sticker_preparation_does_not_skip_outputs_for_an_art_node() {
         |_| -> Result<()> { panic!("invalid projection must not reach append") },
     )
     .err()
-    .expect("projection cannot install an Art node without its output state");
+    .expect("an Art node is not a projected Sticker");
     assert_eq!(error.code(), E_INVALIDARG);
-    assert!(error
-        .to_string()
-        .contains("Projection requires one sticker"));
+    assert_eq!(error.message(), "Projection requires one sticker");
 }
 
 #[test]

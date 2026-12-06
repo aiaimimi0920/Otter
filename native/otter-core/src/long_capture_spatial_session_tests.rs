@@ -144,7 +144,7 @@ fn rejected_budget_and_cancelled_candidates_do_not_change_reference_or_output() 
     assert_eq!(budget.used(), 0);
 }
 #[test]
-fn preview_is_bounded_and_cancelled_requests_do_not_allocate_output() {
+fn preview_is_bounded_and_precancelled_requests_return_cancelled() {
     let frame = Frame::new(512, 8, vec![123; 512 * 8 * 4].into()).unwrap();
     let session = SpatialSession::new(
         Axis::Horizontal,
@@ -158,7 +158,7 @@ fn preview_is_bounded_and_cancelled_requests_do_not_allocate_output() {
     .unwrap();
     let preview = session.preview(&AtomicBool::new(false)).unwrap();
     assert_eq!((preview.width, preview.height), (384, 6));
-    assert!(preview.pixels.len() <= 384 * 384 * 4);
+    assert_eq!(preview.pixels.len(), 384 * 6 * 4);
     assert!(preview
         .pixels
         .chunks_exact(4)

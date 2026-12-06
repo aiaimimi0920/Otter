@@ -23,17 +23,15 @@ fn final_audit_replaces_reservation_but_never_regresses() {
     state.apply([pending.as_slice()]).unwrap();
     assert!(state.iter().next().unwrap().reservation());
     state
-        .apply([
-            final_value.as_slice(),
-            pending.as_slice(),
-            final_value.as_slice(),
-        ])
+        .apply([final_value.as_slice(), pending.as_slice()])
         .unwrap();
     assert_eq!(state.iter().count(), 1);
     assert_eq!(
         state.iter().next().unwrap().action_request_id.as_deref(),
         Some("action:1")
     );
+    state.apply([final_value.as_slice()]).unwrap();
+    assert_eq!(state.iter().count(), 1);
     let restored = Audits::from_snapshot(&encoded(
         &json!({"triggerAudits":[audit("key:1"),reservation("key:1")]}),
     ))

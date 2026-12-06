@@ -34,21 +34,26 @@ if ([IO.File]::ReadAllText($streamLog) -cne ($prefix + "child saw log before exi
 $count++
 
 $blocked = $false
+$unexpectedStart = Join-Path $OutputDirectory 'existing-log-child-ran'
 try {
-    Invoke-NativeCandidateTool -Executable $node -Arguments @('-e', "process.exit(99)") -LogPath $successLog
+    Invoke-NativeCandidateTool -Executable $node -Arguments @(
+        '-e', "require('fs').writeFileSync(process.argv[1], 'started'); process.exit(99)",
+        '--', $unexpectedStart
+    ) -LogPath $successLog
 } catch {
     if ($_.Exception.InnerException -isnot [IO.IOException]) { throw }
     $blocked = $true
 }
-if (-not $blocked -or [IO.File]::ReadAllText($successLog) -cne "normal stderr`n") {
-    throw 'Existing log was not preserved'
+if (-not $blocked -or (Test-Path -LiteralPath $unexpectedStart) -or
+    [IO.File]::ReadAllText($successLog) -cne "normal stderr`n") {
+    throw 'Existing log was not preserved or the child was started'
 }
 $count++
 foreach ($case in @(
     @{ Name = 'nonzero'; Code = '7'; Executable = $node; Arguments = @('-e', "process.stderr.write('failed stderr'); process.exit(7)") },
     @{ Name = 'missing'; Code = ''; Executable = (Join-Path $OutputDirectory 'does-not-exist.exe'); Arguments = @() }
 )) {
-    $LASTEXITCODE = 0
+    $global:LASTEXITCODE = 29
     $rejected = $false
     $log = Join-Path $OutputDirectory ($case.Name + '.log')
     try {

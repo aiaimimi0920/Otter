@@ -176,14 +176,22 @@ fn quick_capture_rejects_empty_drags_and_lost_capture_then_accepts_a_fresh_drag(
                 let at = |x: isize, y: isize| Some(LPARAM(x | (y << 16)));
                 SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(10, 10));
                 SendMessageW(hwnd, WM_MOUSEMOVE, None, at(30, 30));
+                let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
+                assert!(state.model.get().is_dragging());
+                assert!(state.model.get().rect.is_some());
                 if interruption == WM_CAPTURECHANGED {
                     ReleaseCapture().unwrap();
                 } else if interruption != 0 {
                     SendMessageW(hwnd, interruption, None, None);
                 }
-                // Zero-width dragging must not fall back to the whole hovered window or submit the pre-interruption rectangle.
-                SendMessageW(hwnd, WM_LBUTTONUP, None, at(10, 40));
-                let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
+                if interruption == 0 {
+                    // Zero width must not fall back to the whole hovered window.
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, at(10, 40));
+                } else {
+                    assert!(!state.model.get().is_dragging());
+                    // A nonempty release must be ignored because the old gesture was retired.
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, at(30, 40));
+                }
                 assert!(!state.done.get() && !state.accepted.get());
                 assert!(state.model.get().rect.is_none());
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);
@@ -247,6 +255,8 @@ fn live_interrupted_drag_never_submits_old_selection_and_can_restart() {
                     SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(60, 40));
                     SendMessageW(hwnd, WM_LBUTTONUP, None, at(90, 70));
                     assert!(state.accepted.get() && state.done.get());
+                } else {
+                    assert!(state.done.get(), "termination message {interruption:#x}");
                 }
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
             },
@@ -286,6 +296,11 @@ fn long_capture_keeps_adjustment_and_confirmation_in_its_own_mode() {
             let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
             assert!(!state.done.get());
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 30));
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);
+            assert!(
+                !state.done.get(),
+                "Enter must not accept an active adjustment"
+            );
             SendMessageW(hwnd, WM_LBUTTONUP, None, at(40, 40));
             assert!(!state.done.get());
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);

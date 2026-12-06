@@ -80,11 +80,10 @@ fn run(mode: u8) {
         );
         app.process_authorization_with_projection(Config::from_env);
         let second = app.bind_window_state(State::new(None, false).unwrap());
-        app.authorization.borrow_mut().targets.directory = Some(
-            Directory::parse(&serde_json::to_vec(&body()).unwrap(), &origin)
-                .unwrap()
-                .into(),
+        let old_directory = std::sync::Arc::new(
+            Directory::parse(&serde_json::to_vec(&body()).unwrap(), &origin).unwrap(),
         );
+        app.authorization.borrow_mut().targets.directory = Some(old_directory.clone());
         if mode == 6 {
             app.authorization.borrow_mut().targets.automatic = true;
         } else {
@@ -97,10 +96,15 @@ fn run(mode: u8) {
         }
         app.process_authorization_with_projection(|o| config(o, files.root()));
         assert!(second.authorization.borrow().targets.busy);
-        assert_eq!(
-            second.authorization.borrow().targets.directory.is_some(),
-            mode == 6
-        );
+        if mode == 6 {
+            let view = second.authorization.borrow();
+            assert!(std::sync::Arc::ptr_eq(
+                view.targets.directory.as_ref().unwrap(),
+                &old_directory,
+            ));
+        } else {
+            assert!(second.authorization.borrow().targets.directory.is_none());
+        }
         assert!(!app.projection_receive.busy());
         assert!(!app.authorization.borrow().projection.busy);
         if mode == 4 {
@@ -126,10 +130,9 @@ fn run(mode: u8) {
             assert!(!app.authorization.borrow().targets.busy);
             if mode == 0 || mode == 6 {
                 let view = second.authorization.borrow();
-                assert_eq!(
-                    view.targets.directory.as_ref().unwrap().targets()[0].id(),
-                    "receiver-one"
-                );
+                let published = view.targets.directory.as_ref().unwrap();
+                assert!(!std::sync::Arc::ptr_eq(published, &old_directory));
+                assert_eq!(published.targets()[0].id(), "receiver-one");
                 assert_eq!(
                     view.targets.status,
                     crate::ui_text::format(

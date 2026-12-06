@@ -60,6 +60,7 @@ fn uia_structure_notifications_reentrant_replace_delays_and_close_suppresses() {
     });
     assert_eq!(count, 1);
     window.replace(scene("closed")).unwrap();
+    assert!(window.state.structure_notifications.posted.get());
     window.close().unwrap();
     flush_with(&window.state, |_| panic!("closed"));
 }

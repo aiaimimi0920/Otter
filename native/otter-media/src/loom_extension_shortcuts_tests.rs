@@ -16,7 +16,12 @@ fn parse(v: Value) -> Snapshot {
 }
 #[test]
 fn ordered_alternatives_aliases_reserved_and_duplicate_chords_match_the_native_contract() {
-    let s = parse(fixture());
+    let mut v = fixture();
+    v["contributions"]["shortcuts"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let s = parse(v);
     let b = s.shortcuts().unwrap();
     assert_eq!(b.len(), 2);
     assert_eq!(
@@ -34,6 +39,11 @@ fn ordered_alternatives_aliases_reserved_and_duplicate_chords_match_the_native_c
         }
     );
     assert!(b.iter().all(|b| b.global && b.id == "ocr-run"));
+    let mut v = fixture();
+    v["contributions"]["shortcuts"][1]["order"] = (-1).into();
+    let b = parse(v).shortcuts().unwrap();
+    assert_eq!((&b[0].id[..], b[0].chord.key), ("z-duplicate", b'4' as u32));
+    assert_eq!((&b[1].id[..], b[1].chord.key), ("ocr-run", b'4' as u32));
     assert_eq!(
         chord("Control+WIN+f12"),
         Some(Chord {
@@ -85,7 +95,9 @@ fn owner_scope_trust_command_and_both_when_predicates_are_rechecked() {
         has_image: true,
         attachment_types: &[],
     };
-    let s = parse(fixture());
+    let mut v = fixture();
+    v["contributions"]["commands"][0]["when"] = "unit.kind == 'sticker'".into();
+    let s = parse(v);
     assert!(s.shortcut_available("ocr-run", &ctx));
     assert!(!s.shortcut_available(
         "ocr-run",
@@ -94,6 +106,7 @@ fn owner_scope_trust_command_and_both_when_predicates_are_rechecked() {
             ..ctx
         }
     ));
+    assert!(!s.shortcut_available("ocr-run", &Context { kind: None, ..ctx }));
     let mut v = fixture();
     v["contributions"]["shortcuts"][0]["commandId"] = "missing".into();
     assert!(!parse(v)
@@ -109,7 +122,12 @@ fn owner_scope_trust_command_and_both_when_predicates_are_rechecked() {
 }
 #[test]
 fn oversized_alternative_payload_is_rejected_instead_of_allocating_an_unbounded_key_list() {
-    let mut v = fixture();
-    v["contributions"]["shortcuts"][0]["payload"]["keys"] = "Ctrl+4/".repeat(1000).into();
-    assert!(matches!(parse(v).shortcuts(), Err(Error::Budget)));
+    for (case, keys) in [
+        ("too many alternatives", ["Ctrl+4"; 17].join("/")),
+        ("single oversized alternative", "x".repeat(2049)),
+    ] {
+        let mut v = fixture();
+        v["contributions"]["shortcuts"][0]["payload"]["keys"] = keys.into();
+        assert!(matches!(parse(v).shortcuts(), Err(Error::Budget)), "{case}");
+    }
 }

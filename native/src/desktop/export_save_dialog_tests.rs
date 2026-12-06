@@ -220,15 +220,14 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 );
                 assert_eq!(read_field(dialog, beautify::SHADOW_LABEL), shadow_before);
 
-                // Wait for initial PNG size to settle so label 201 shows ready state.
-                let pending_text = crate::ui_text::text("export-size-pending");
+                let ready = crate::ui_text::text("export-preview-ready");
                 for _ in 0..300 {
-                    let status = read_field(dialog, layout::STATUS_LABEL_ID);
-                    if !status.is_empty() && status != pending_text {
+                    if read_field(dialog, layout::STATUS_LABEL_ID) == ready {
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
+                assert_eq!(read_field(dialog, layout::STATUS_LABEL_ID), ready);
 
                 for cmd in [103usize, 104, 102] {
                     let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(cmd)), None);
@@ -239,12 +238,12 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                     });
                     assert!(
                         ok_enabled,
-                        "IDOK must stay enabled without flicker across format switch"
+                        "IDOK must be enabled after switching to command {cmd}"
                     );
                     let status = read_field(dialog, layout::STATUS_LABEL_ID);
-                    assert_ne!(
-                        status, pending_text,
-                        "size label must not flash back to pending during format switch"
+                    assert_eq!(
+                        status, ready,
+                        "preview label immediately after switching to command {cmd}"
                     );
                 }
 

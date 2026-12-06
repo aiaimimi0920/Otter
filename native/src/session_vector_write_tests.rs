@@ -27,6 +27,7 @@ fn shapes_and_paths_round_trip_style_geometry_and_stable_id() {
         let editor = drawing(tool);
         let bytes = encode(&editor, None, |_| Err(Error::Unsupported)).unwrap();
         let restored = restore(bytes);
+        assert_eq!(restored.editor.elements().len(), 1, "{tool:?}");
         let a = &editor.elements()[0];
         let b = &restored.editor.elements()[0];
         assert_eq!(a.annotation_id(), b.annotation_id());
@@ -66,20 +67,12 @@ fn unknown_fields_follow_identity_not_shifted_array_index() {
 fn line_rotation_is_baked_into_points_not_an_ignored_main_field() {
     let mut editor = drawing(Tool::Line);
     editor.rotate(0, 90.0).unwrap();
-    let source = &editor.elements()[0];
-    let expected: Vec<_> = source
-        .points
-        .iter()
-        .map(|point| {
-            crate::rotation::rotate(
-                *point,
-                crate::rotation::center(&source.points),
-                source.rotation,
-            )
-        })
-        .collect();
     let restored = restore(encode(&editor, None, |_| Err(Error::Unsupported)).unwrap());
-    assert_eq!(restored.editor.elements()[0].points, expected);
+    let points = &restored.editor.elements()[0].points;
+    assert_eq!(points.len(), 2);
+    for (point, (x, y)) in points.iter().zip([(50.0, 20.0), (10.0, 60.0)]) {
+        assert!((point.x - x).abs() < 0.0001 && (point.y - y).abs() < 0.0001);
+    }
     assert_eq!(restored.editor.elements()[0].rotation, 0.0);
 }
 #[test]
@@ -102,6 +95,7 @@ fn text_and_serial_use_inverse_anchor_mapping_and_preserve_counter() {
     })
     .unwrap();
     assert_eq!(restored.serial_counter, editor.serial_count());
+    assert_eq!(restored.editor.elements().len(), 2);
     for (a, b) in editor.elements().iter().zip(restored.editor.elements()) {
         assert_eq!(a.points, b.points);
         assert_eq!(a.annotation_id(), b.annotation_id());
@@ -242,6 +236,7 @@ fn effects_round_trip_path_bounds_strength_and_resource_reference() {
         },
     )
     .unwrap();
+    assert_eq!(restored.editor.elements().len(), 2);
     for (a, b) in editor.elements().iter().zip(restored.editor.elements()) {
         assert_eq!(a.points, b.points);
         assert_eq!(a.rotation, b.rotation);

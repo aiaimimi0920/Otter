@@ -169,35 +169,61 @@ fn dragged_or_released_outside_eye_does_not_toggle_disclosure_or_start_linking()
 }
 #[test]
 fn queued_visibility_rejects_changed_owner_catalog_collapse_and_global_gates() {
+    #[derive(Debug)]
+    enum Gate {
+        Locked,
+        Hidden,
+        ChangedCatalog,
+        Capture,
+        ReplacedMarker,
+        Collapsed,
+        Exit,
+    }
     unsafe {
-        for invalid in 0..7 {
+        for gate in [
+            Gate::Locked,
+            Gate::Hidden,
+            Gate::ChangedCatalog,
+            Gate::Capture,
+            Gate::ReplacedMarker,
+            Gate::Collapsed,
+            Gate::Exit,
+        ] {
             let mut app = visible();
             expand(&app, Side::Output);
             visibility::request(&app.chrome.ui, target(Side::Output));
+            assert!(
+                app.chrome.ui.port_settings.borrow().is_some(),
+                "{gate:?}: toggle must be queued before invalidating it"
+            );
             let unit = app.documents[0].state.unit_id.clone();
             let hwnd = app.documents[0].window.0;
             let marker = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-            match invalid {
-                0 => app.documents[0].state.group_locked.set(true),
-                1 => {
+            match gate {
+                Gate::Locked => app.documents[0].state.group_locked.set(true),
+                Gate::Hidden => {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 }
-                2 => {
+                Gate::ChangedCatalog => {
                     app.workspace
                         .set_port_visibility(&unit, Visibility::read(r#"{"image":false}"#).unwrap())
                         .unwrap();
                 }
-                3 => app.capture_active.set(true),
-                4 => {
+                Gate::Capture => app.capture_active.set(true),
+                Gate::ReplacedMarker => {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, marker + 1);
                 }
-                5 => app.chrome.ui.disclosed.borrow_mut().clear(),
-                6 => app.exit_requested.set(true),
-                _ => unreachable!(),
+                Gate::Collapsed => app.chrome.ui.disclosed.borrow_mut().clear(),
+                Gate::Exit => app.exit_requested.set(true),
             }
+            let before = app.workspace.port_visibility(&unit);
             app.process_port_settings();
-            assert_eq!(app.workspace.port_visibility(&unit).get("output"), None);
-            assert!(app.chrome.ui.port_settings.borrow().is_none());
+            assert_eq!(
+                app.workspace.port_visibility(&unit),
+                before,
+                "{gate:?}: rejected toggle must leave visibility unchanged"
+            );
+            assert!(app.chrome.ui.port_settings.borrow().is_none(), "{gate:?}");
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, marker);
             app.capture_active.set(false);
             app.exit_requested.set(false);

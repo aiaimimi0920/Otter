@@ -141,13 +141,18 @@ mod tests {
                 height: 1,
                 pixels: vec![255; 4].into(),
             };
-            assert!(super::super::open_job::start_destination(
+            let error = super::super::open_job::start_destination(
                 HWND::default(),
                 &state,
                 super::super::open_job::Input::Image(image),
-                false
+                false,
             )
-            .is_err());
+            .unwrap_err();
+            assert_eq!(error.code(), windows::Win32::Foundation::E_ACCESSDENIED);
+            assert_eq!(
+                error.message(),
+                "Locked or minified window cannot replace its image"
+            );
             assert!(state.open_job.borrow().is_none());
         }
     }

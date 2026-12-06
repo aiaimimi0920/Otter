@@ -42,12 +42,14 @@ fn configured_stitch_cancel_export_and_collision_preserve_both_sources() {
         }
         let id = app.documents[1].state.unit_id.clone();
         let owner = app.documents[1].window.0;
-        let original = app.documents[1]
-            .state
-            .canvas
-            .borrow()
-            .editor
-            .document_stamp();
+        let originals = [1, 2].map(|i| {
+            let doc = &app.documents[i];
+            (
+                doc.state.unit_id.clone(),
+                doc.window.0,
+                doc.state.canvas.borrow().editor.document_stamp(),
+            )
+        });
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../.tmp")
             .join(format!(
@@ -69,10 +71,18 @@ fn configured_stitch_cancel_export_and_collision_preserve_both_sources() {
             assert!(snap.execute(&mut app, &id, stitch::BASE + 3).unwrap());
             KillTimer(Some(owner), timer).unwrap();
             assert!(INPUT.take().is_none());
-            let state = &app.documents[1].state;
-            assert!(state.new_pin.take().is_none() && state.open_job.take().is_none());
             assert_eq!(app.documents.len(), 4);
-            assert!(original.matches(&state.canvas.borrow().editor));
+            for (i, (id, hwnd, stamp)) in [1, 2].into_iter().zip(&originals) {
+                let doc = &app.documents[i];
+                assert_eq!(&doc.state.unit_id, id, "source {i}");
+                assert_eq!(&doc.window.0, hwnd, "source {i}");
+                assert!(
+                    stamp.matches(&doc.state.canvas.borrow().editor),
+                    "source {i}"
+                );
+                assert!(doc.state.new_pin.take().is_none() && doc.state.open_job.take().is_none());
+            }
+            let state = &app.documents[1].state;
             let job = state.export.borrow_mut().take();
             if command == 2 {
                 assert!(job.is_none() && !path.exists());

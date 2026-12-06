@@ -115,8 +115,8 @@ fn substituted_controller_or_input_ack_is_rejected() {
         let cancel = Cancel::new();
         let control = Control::new(&client, &session, &cancel);
         if input {
-            assert!(control
-                .forward_window_input(
+            assert!(matches!(
+                control.forward_window_input(
                     &identity(),
                     binding(),
                     RequesterCursor {
@@ -127,12 +127,14 @@ fn substituted_controller_or_input_ack_is_rejected() {
                         code: 65,
                         down: true
                     }
-                )
-                .is_err());
+                ),
+                Err(LiveError::Cursor)
+            ));
         } else {
-            assert!(control
-                .change_viewer_controller(&identity(), binding(), 2, true)
-                .is_err());
+            assert!(matches!(
+                control.change_viewer_controller(&identity(), binding(), 2, true),
+                Err(LiveError::Input)
+            ));
         }
         peer.join().unwrap();
     }

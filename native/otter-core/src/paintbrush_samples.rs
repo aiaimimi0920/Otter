@@ -210,9 +210,14 @@ mod tests {
                 radius: 8.0
             }]
         );
-        let points: Vec<_> = (0..65_536).map(|x| p(x as f32, (x % 2) as f32)).collect();
-        let count = Samples::new(&points, 16.0, None).unwrap().count();
-        assert!(count <= 1 + 8 * (points.len() - 1));
+        let points: Vec<_> = (0..65_537).map(|x| p(x as f32, (x % 2) as f32)).collect();
+        let max = &points[..65_536];
+        let (count, last) = Samples::new(max, 16.0, None)
+            .unwrap()
+            .fold((0, None), |(count, _), disk| (count + 1, Some(disk.point)));
+        assert_eq!(last, max.last().copied());
+        assert!(count <= 1 + 8 * (max.len() - 1));
+        assert!(Samples::new(&points, 16.0, None).is_none());
         assert!(Samples::new(&[], 16.0, None).is_none());
         assert!(Samples::new(&[p(f32::NAN, 0.0)], 16.0, None).is_none());
     }
@@ -220,11 +225,16 @@ mod tests {
     fn compensated_bands_reconstruct_requested_center_opacity() {
         for opacity in [0.0, 0.25, 0.5, 1.0] {
             let mut combined = 0.0;
-            for (radius, alpha) in bands(opacity) {
-                assert!((0.88..=1.0).contains(&radius));
+            for ((radius, alpha), (expected_radius, fraction)) in bands(opacity).into_iter().zip([
+                (1.0, 0.15625),
+                (0.96, 0.5),
+                (0.92, 0.84375),
+                (0.88, 1.0),
+            ]) {
+                assert!((radius - expected_radius).abs() < 0.00001);
                 combined = alpha + combined * (1.0 - alpha);
+                assert!((combined - opacity * fraction).abs() < 0.00001);
             }
-            assert!((combined - opacity).abs() < 0.00001);
         }
     }
 }

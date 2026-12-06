@@ -9,9 +9,9 @@ use windows::{
     },
 };
 
+const BODY_COMPLETED: i32 = 73;
+
 pub(super) fn run(body: impl FnOnce()) {
-    // Rust's --exact returns success even for zero matches. Fail on rename
-    // rather than accidentally starting a child that exercises nothing.
     let thread = std::thread::current();
     let test = thread.name().unwrap();
     assert!(
@@ -36,7 +36,9 @@ pub(super) fn run(body: impl FnOnce()) {
         if let Some(pid) = name.strip_prefix(prefix) {
             assert!(pid.parse::<u32>().is_ok());
             body();
-            return;
+            // Return a receipt only after the body (including its locals'
+            // cleanup) succeeds. libtest itself exits 0 even for zero matches.
+            std::process::exit(BODY_COMPLETED);
         }
         let label = format!("{prefix}{}", std::process::id());
         let desktop = CreateDesktopW(
@@ -53,7 +55,11 @@ pub(super) fn run(body: impl FnOnce()) {
         .unwrap();
         let result = child(label, test);
         CloseDesktop(desktop).expect("close private desktop after child exits");
-        assert_eq!(result.unwrap(), 0, "private export process failed");
+        assert_eq!(
+            result.unwrap(),
+            BODY_COMPLETED as u32,
+            "private export process did not complete {test}"
+        );
     }
 }
 

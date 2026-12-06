@@ -256,10 +256,11 @@ fn ack_update_is_atomic_and_preserves_remote_failure_without_claiming_success() 
 fn ack_budget_and_field_types_are_checked_before_acceptance() {
     use crate::surface_action_ack::{Ack, Error, MAX_ACK_BYTES};
     let event = event();
-    assert!(matches!(
-        Ack::parse(&vec![b' '; MAX_ACK_BYTES + 1], &event),
-        Err(Error::Limit)
-    ));
+    let mut wire = serde_json::to_vec(&ack(&event, "accepted")).unwrap();
+    wire.resize(MAX_ACK_BYTES, b' ');
+    assert!(Ack::parse(&wire, &event).unwrap().accepted());
+    wire.push(b' ');
+    assert!(matches!(Ack::parse(&wire, &event), Err(Error::Limit)));
     assert!(matches!(Ack::parse(&[], &event), Err(Error::Limit)));
     let mut wrong = ack(&event, "accepted");
     wrong["accepted"] = "true".into();

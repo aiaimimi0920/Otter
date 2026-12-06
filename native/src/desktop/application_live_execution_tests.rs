@@ -124,8 +124,15 @@ fn live_execution_closed_owner_rejects_prepared_input_before_network() {
             let (hwnd, unit) = live(&mut app, true);
             connect(&mut app, &unit);
             start(&mut app);
+            assert_eq!(app.input_jobs.len(), 1);
+            assert!(app.documents[0]
+                .state
+                .pending_preparation
+                .borrow()
+                .is_some());
             if after_prepare {
                 prepare(&mut app);
+                assert!(app.documents[0].state.pending_execution.borrow().is_some());
             }
             DestroyWindow(hwnd).unwrap();
             if !after_prepare {

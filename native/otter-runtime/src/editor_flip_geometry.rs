@@ -288,9 +288,11 @@ mod tests {
             let mut editor = Editor::default();
             editor.begin(tool, Point { x: 20.0, y: 15.0 }).unwrap();
             editor.extend(Point { x: 30.0, y: 25.0 }).unwrap();
-            editor.commit();
+            assert!(editor.commit(), "{tool:?}");
             let source = &editor.elements()[0];
             let flipped = source.flipped_in_frame(frame(), Axis::Vertical).unwrap();
+            assert!(!source.points.is_empty(), "{tool:?}");
+            assert_eq!(flipped.points.len(), source.points.len(), "{tool:?}");
             for (before, after) in source.points.iter().zip(&flipped.points) {
                 assert_eq!(after.x, before.x);
                 assert_eq!(after.y, 70.0 - before.y);
@@ -344,12 +346,16 @@ mod tests {
                 x: f64::INFINITY,
                 ..frame()
             };
-            assert!(source.flipped_in_frame(bad, Axis::Horizontal).is_err());
+            assert!(source
+                .flipped_with_text_metrics(bad, Axis::Horizontal, metrics)
+                .is_err());
             let too_far = Rect {
                 x: 1_000_000.0,
                 ..frame()
             };
-            assert!(source.flipped_in_frame(too_far, Axis::Horizontal).is_err());
+            assert!(source
+                .flipped_with_text_metrics(too_far, Axis::Horizontal, metrics)
+                .is_err());
         }
     }
     #[test]

@@ -58,11 +58,18 @@ fn malformed_entries_are_filtered_without_reserving_their_ids() {
             values.push(value);
         }
     }
-    values.push(declaration("main"));
+    values.push(json!({"id":"main","label":"valid main","fullSize":{"width":321,"height":123}}));
     let manifest = json!({"views":values});
     let views = Views::from_manifest(Some(&manifest));
-    assert_eq!(views.entries().len(), 1);
-    assert_eq!(views.entries()[0].id, "main");
+    assert_eq!(
+        views.entries(),
+        &[View {
+            id: "main",
+            label: "valid main",
+            width: 321,
+            height: 123
+        }]
+    );
 }
 
 #[test]

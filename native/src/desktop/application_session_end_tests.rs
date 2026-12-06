@@ -98,16 +98,18 @@ fn current_checkpoint_allows_query_freezes_document_and_cancel_resumes_editing()
     }
 }
 #[test]
-fn inflight_checkpoint_and_new_intents_cannot_borrow_durable_permission() {
+fn uncommitted_checkpoint_and_new_intents_cannot_borrow_durable_permission() {
     unsafe {
         run(|instance| {
             let directory = Directory::new();
             let mut app = new_app(instance);
             app.install_workspace_checkpoint(Some(Profile::open(&directory.0).unwrap()), true)
                 .unwrap();
+            assert!(!directory.path().exists());
             assert_eq!(query(&app, 0), 0);
             cancel(&app);
             settle(&mut app);
+            assert!(directory.path().is_file());
             for flag in [
                 &app.documents[0].state.file_dialog,
                 &app.documents[0].state.new_window,

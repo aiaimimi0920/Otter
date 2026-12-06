@@ -150,9 +150,28 @@ fn pin_lock_message_entry_keeps_window_and_bounds_until_unlocked() {
         assert!(doc.state.pin_locked.get());
         assert_ne!(paint_corner(), unlocked);
         assert_eq!(png().as_ref(), original.as_ref());
-        for msg in [WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_MOUSEWHEEL] {
+        for msg in [WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP] {
             SendMessageW(h, msg, Some(WPARAM(8)), Some(LPARAM(10 | 10 << 16)));
         }
+        let wheel = || {
+            use windows::Win32::System::SystemServices::MK_CONTROL;
+            let mut original_keys = [0; 256];
+            GetKeyboardState(&mut original_keys).unwrap();
+            let mut control = [0; 256];
+            control[VK_CONTROL.0 as usize] = 0x80;
+            SetKeyboardState(&control).unwrap();
+            SendMessageW(
+                h,
+                WM_MOUSEWHEEL,
+                Some(WPARAM((120 << 16) | MK_CONTROL.0 as usize)),
+                Some(LPARAM(
+                    (before.left as u16 as isize) | ((before.top as u16 as isize) << 16),
+                )),
+            );
+            SetKeyboardState(&original_keys).unwrap();
+        };
+        wheel();
+        assert_eq!(before, rect());
         SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
         assert!(IsWindow(Some(h)).as_bool());
         assert_eq!(before, rect());
@@ -163,6 +182,8 @@ fn pin_lock_message_entry_keeps_window_and_bounds_until_unlocked() {
         assert!(!doc.state.pin_locked.get());
         assert_eq!(paint_corner(), unlocked);
         assert!(dispatch(h, &doc.state, WM_LBUTTONDOWN, WPARAM(0), LPARAM(0)).is_none());
+        wheel();
+        assert!((rect().right - rect().left) > before.right - before.left);
     })
 }
 #[test]

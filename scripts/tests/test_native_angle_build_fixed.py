@@ -9,6 +9,14 @@ from native_angle_build_fixture import build_fixture, save
 import build_fixed
 from toolchain_paths import file_hash
 
+EXPECTED_GN_SCRIPTS = (
+    "//build/toolchain/get_concurrent_links.py",
+    "//build/compute_build_timestamp.py",
+    "//build/toolchain/win/setup_toolchain.py",
+    "//build/win/use_ansi_codes.py",
+    "//build/toolchain/get_cpu_count.py",
+)
+
 
 class FixedBuildTests(unittest.TestCase):
     def setUp(self):
@@ -17,12 +25,14 @@ class FixedBuildTests(unittest.TestCase):
         self.calls = []
         self.mutate = None
         self.warning = False
+        self.extra_gn_scripts = []
 
     def fake_run(self, runner, name, arguments, cwd, timeout):
-        self.calls.append(name)
+        self.calls.append((name, arguments, cwd, timeout))
         result = {"gn": "generated", "plan": "clang-cl.exe /MT /WX\nlld-link.exe\n", "compile": "built", "no-work": "ninja: no work to do."}[name]
         if name == "gn":
-            save(runner.output / "gn-trace.json", {"traceEvents": [{"cat": "script_exec", "name": value} for value in build_fixed.SCRIPTS]})
+            scripts = [*EXPECTED_GN_SCRIPTS, *self.extra_gn_scripts]
+            save(runner.output / "gn-trace.json", {"traceEvents": [{"cat": "script_exec", "name": value} for value in scripts]})
         if name == "compile":
             for dll in ("libEGL.dll", "libGLESv2.dll"):
                 (self.stage / "src/out/otter" / dll).write_bytes(b"synthetic PE replacement; never execute")
@@ -48,7 +58,16 @@ class FixedBuildTests(unittest.TestCase):
 
     def test_complete_mocked_flow_binds_stage_payload_and_boundaries(self):
         receipt = self.execute()
-        self.assertEqual(self.calls, ["gn", "plan", "compile", "no-work"])
+        gn, ninja = (str(self.stage / "tools" / name) for name in ("gn.exe", "ninja.exe"))
+        src, build = self.stage / "src", self.stage / "src/out/otter"
+        targets = ["libEGL", "libGLESv2"]
+        self.assertEqual(self.calls, [
+            ("gn", [gn, "gen", "out/otter", "--fail-on-unused-args",
+                    f"--tracelog={self.output / 'gn-trace.json'}"], src, 180),
+            ("plan", [ninja, "-t", "commands", *targets], build, 60),
+            ("compile", [ninja, "-j2", *targets], build, 1800),
+            ("no-work", [ninja, "-n", *targets], build, 60),
+        ])
         self.assertEqual(receipt["stageSha256"], self.expected)
         self.assertEqual(receipt["compileCommands"], 1)
         for key in ("runtimeVerified", "sdkInstalled", "runtimeActivated", "releaseApproved", "completeSourceClosure", "completeToolchainClosure"):
@@ -56,6 +75,13 @@ class FixedBuildTests(unittest.TestCase):
         for row in receipt["files"]:
             self.assertEqual(file_hash(self.output / "payload" / row["path"]), row["sha256"])
         self.assertFalse((self.output / "FAILED.txt").exists())
+
+    def test_unexpected_gn_script_refuses_to_start_ninja(self):
+        self.extra_gn_scripts = ["//build/unexpected_fixture.py"]
+        with self.assertRaisesRegex(ValueError, "Unexpected executed GN scripts"):
+            self.execute()
+        self.assertEqual([call[0] for call in self.calls], ["gn"])
+        self.assertFalse((self.output / "build.json").exists())
 
     def test_wrong_stage_identity_never_creates_output_or_executes(self):
         self.expected = "0" * 64
@@ -104,11 +130,17 @@ class FixedBuildTests(unittest.TestCase):
         self.assertTrue((self.output / "gn.stderr.log").is_file())
 
     def test_static_crt_wx_and_no_discovery_are_required(self):
-        for plan in ("clang-cl.exe /MD /WX\nlld-link.exe", "clang-cl.exe /MT\nlld-link.exe",
-                     "clang-cl.exe /MT /WX\nvcvarsall\nlld-link.exe", "clang-cl.exe /MT /WX"):
-            with self.subTest(plan=plan), self.assertRaises(ValueError):
+        required = "Static CRT and warnings-as-errors compile plan required"
+        unexpected = "Unexpected toolchain in build plan"
+        for plan, error in (
+            ("clang-cl.exe /WX\nlld-link.exe", required),
+            ("clang-cl.exe /MT\nlld-link.exe", required),
+            ("clang-cl.exe /MT /WX /MD\nlld-link.exe", unexpected),
+            ("clang-cl.exe /MT /WX\nvcvarsall\nlld-link.exe", unexpected),
+            ("clang-cl.exe /MT /WX", unexpected),
+        ):
+            with self.subTest(plan=plan), self.assertRaisesRegex(ValueError, error):
                 build_fixed.check_plan(plan)
-
 
     def test_warning_flag_must_be_an_exact_enabled_argument(self):
         for args in ('/MT /WX-', '/MT /WXfoo', '/MT /WX /WX-', '/MT /WX "-WX-"', '/MT "folder /WX file.cc"'):

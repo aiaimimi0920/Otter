@@ -5,8 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::System::Threading::GetProcessId;
 const SESSION_ENTRY: &str =
     " --exact shader_hlsl::session::tests::hlsl_session_worker_entry --ignored --nocapture";
-const COLD_ENTRY: &str =
-    " --exact shader_hlsl::process::tests::hlsl_worker_entry --ignored --nocapture";
 const SHADER: &str = "float4 otter_main(float2 uv){return u_input.Sample(otter_sampler,uv);}";
 
 #[test]
@@ -147,7 +145,12 @@ fn hlsl_hot_and_cold_waiters_reclaim_newly_parked_active_worker() {
                         false
                     };
                     if cold {
-                        process::render_with_entry(request, Backend::Warp, &stopped, COLD_ENTRY)
+                        process::render_with_entry(
+                            request,
+                            Backend::Warp,
+                            &stopped,
+                            process::TEST_COLD_ENTRY,
+                        )
                     } else {
                         render_with_entry(
                             "waiting",

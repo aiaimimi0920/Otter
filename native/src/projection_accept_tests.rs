@@ -83,7 +83,7 @@ fn acceptance_keeps_exact_envelope_and_deterministic_id_but_allows_current_resum
     assert_eq!(
         body,
         json!({"envelope":envelope,"expectedRevision":4,
-        "expectedDigest":"b".repeat(64),"receiverUnitId":entry.receiver_unit_id(),"confirmed":true})
+        "expectedDigest":"b".repeat(64),"receiverUnitId":format!("delivery-{}", "1".repeat(32)),"confirmed":true})
     );
     let mut reply = response(ORIGIN);
     reply["envelope"] = envelope;
@@ -146,47 +146,48 @@ fn mismatched_reply_identity_and_revision_never_yield_received_pixels() {
 }
 #[test]
 fn malformed_base64_size_digest_and_duplicate_fields_are_rejected_before_decode() {
-    for value in [
-        json!(""),
-        json!("not-base64"),
-        json!("data:image/png;base64,abc"),
-        json!(STANDARD.encode(b"not png")),
-    ] {
-        let mut reply = response(ORIGIN);
-        reply["snapshot"]["imageBase64"] = value;
-        assert!(Received::parse(
-            &serde_json::to_vec(&reply).unwrap(),
+    let parse = |reply: &Value| {
+        Received::parse(
+            &serde_json::to_vec(reply).unwrap(),
             &invitation(ORIGIN),
             ORIGIN,
-            "device-1"
+            "device-1",
         )
-        .is_err());
-    }
-    for (width, height) in [(0, 1), (8193, 1), (8192, 8192), (2, 2)] {
+    };
+    for value in ["", "not-base64", "data:image/png;base64,abc"] {
         let mut reply = response(ORIGIN);
-        reply["snapshot"]["width"] = width.into();
-        reply["snapshot"]["height"] = height.into();
-        assert!(Received::parse(
-            &serde_json::to_vec(&reply).unwrap(),
-            &invitation(ORIGIN),
-            ORIGIN,
-            "device-1"
-        )
-        .is_err());
+        reply["snapshot"]["imageBase64"] = value.into();
+        assert!(matches!(parse(&reply), Err(Error::Snapshot)), "{value:?}");
     }
     let mut reply = response(ORIGIN);
+    let non_png = b"not png";
+    reply["snapshot"]["imageBase64"] = STANDARD.encode(non_png).into();
+    reply["digest"] = format!("{:x}", Sha256::digest(non_png)).into();
+    assert!(matches!(parse(&reply), Err(Error::Snapshot)));
+    for (width, height) in [(0, 1), (8193, 1), (8192, 8192)] {
+        let mut reply = response(ORIGIN);
+        reply["width"] = width.into();
+        reply["height"] = height.into();
+        reply["snapshot"]["width"] = width.into();
+        reply["snapshot"]["height"] = height.into();
+        assert!(
+            matches!(parse(&reply), Err(Error::Snapshot)),
+            "{width}x{height}"
+        );
+    }
+    let mut reply = response(ORIGIN);
+    reply["snapshot"]["height"] = 2.into();
+    assert!(matches!(parse(&reply), Err(Error::Snapshot)));
+    let mut reply = response(ORIGIN);
     reply["digest"] = "a".repeat(64).into();
-    assert!(Received::parse(
-        &serde_json::to_vec(&reply).unwrap(),
-        &invitation(ORIGIN),
-        ORIGIN,
-        "device-1"
-    )
-    .is_err());
+    assert!(matches!(parse(&reply), Err(Error::Snapshot)));
     let text = serde_json::to_string(&response(ORIGIN))
         .unwrap()
         .replace("\"revision\":5", "\"revision\":5,\"revision\":6");
-    assert!(Received::parse(text.as_bytes(), &invitation(ORIGIN), ORIGIN, "device-1").is_err());
+    assert!(matches!(
+        Received::parse(text.as_bytes(), &invitation(ORIGIN), ORIGIN, "device-1"),
+        Err(Error::Json)
+    ));
     assert!(matches!(
         Received::parse(
             &vec![b' '; MAX_RESPONSE + 1],

@@ -254,6 +254,7 @@ mod tests {
             height: 2.0,
         };
         let output = compose_in_frame(&layers, Some(frame), || false).unwrap();
+        assert_eq!(output.len(), layers.base.len());
         for (index, pixel) in output.chunks_exact(4).enumerate() {
             assert_eq!(
                 pixel,

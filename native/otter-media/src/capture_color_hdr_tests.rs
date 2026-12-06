@@ -99,30 +99,44 @@ fn output_budget_and_cancellation_release_exact_lease_and_allow_retry() {
 fn repeated_hdr_pixels_across_rows_preserve_uncached_bytes_and_metadata() {
     let a = [0x3c00, 0x3800, 0x3400, 0];
     let b = [0x4a40, 0, 0x7e00, 0];
-    let data = encode(&[a, a, a, b, b, a]);
-    let input = ScRgb::new(&data, 2, 3, 16).unwrap();
-    let output = input
-        .to_hdr(0.0, 1000.0, 1.5, &AtomicBool::new(false))
-        .unwrap();
-    let mut peak = 0.0f32;
-    let mut sum = 0.0f64;
-    for (source, actual) in data.chunks_exact(8).zip(output.rgb16_be.chunks_exact(6)) {
-        let rgb = rgb(source, 1.5);
-        let light = luminance(rgb);
-        peak = peak.max(light);
-        sum += f64::from(light);
-        let expected: Vec<_> = bt2020(rgb)
-            .into_iter()
-            .flat_map(|v| pq(v * 80.0).to_be_bytes())
+    // `collision` hashes to the same memo slot as `a`, but has a different RGB value.
+    let collision = [0x3d7f, 0, 0, 0];
+    let pattern = [a, a, a, b, b, a, collision, a, [0xbc00, 0x7c00, 1, 0]];
+    for (width, height) in [(2, 3), (64, 64), (128, 256)] {
+        let count = (width * height) as usize;
+        let data: Vec<_> = (0..count)
+            .flat_map(|index| {
+                pattern[index % pattern.len()]
+                    .into_iter()
+                    .flat_map(u16::to_le_bytes)
+            })
             .collect();
-        assert_eq!(actual, expected);
+        let input = ScRgb::new(&data, width, height, width as usize * 8).unwrap();
+        let output = input
+            .to_hdr(0.0, 1000.0, 1.5, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(output.rgb16_be.len(), count * 6);
+        let mut peak = 0.0f32;
+        let mut sum = 0.0f64;
+        for (index, (source, actual)) in data
+            .chunks_exact(8)
+            .zip(output.rgb16_be.chunks_exact(6))
+            .enumerate()
+        {
+            let rgb = rgb(source, 1.5);
+            let light = luminance(rgb);
+            peak = peak.max(light);
+            sum += f64::from(light);
+            let [r, g, b] = bt2020(rgb).map(|v| pq(v * 80.0).to_be_bytes());
+            assert_eq!(actual, [r, g, b].concat(), "{width}x{height} pixel {index}");
+        }
+        assert_eq!(
+            output.analysis.maximum_nits,
+            (peak * 80.0).clamp(0.0, 10_000.0)
+        );
+        assert_eq!(
+            output.analysis.average_nits,
+            ((sum / count as f64) as f32 * 80.0).clamp(0.0, 10_000.0)
+        );
     }
-    assert_eq!(
-        output.analysis.maximum_nits,
-        (peak * 80.0).clamp(0.0, 10_000.0)
-    );
-    assert_eq!(
-        output.analysis.average_nits,
-        ((sum / 6.0) as f32 * 80.0).clamp(0.0, 10_000.0)
-    );
 }

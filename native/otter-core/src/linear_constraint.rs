@@ -61,14 +61,18 @@ mod tests {
     #[test]
     fn angle_preserves_length_and_step_follows_angle() {
         let start = Point { x: 10.0, y: 20.0 };
-        let current = Point { x: 40.0, y: 40.0 };
+        let current = Point { x: 34.0, y: 34.0 };
         assert_eq!(endpoint(start, current, false, false), current);
         let locked = endpoint(start, current, true, false);
         assert!(((locked.x - start.x) - (locked.y - start.y)).abs() < 0.001);
-        assert!(((locked.x - start.x).hypot(locked.y - start.y) - 1300_f32.sqrt()).abs() < 0.001);
+        assert!(((locked.x - start.x).hypot(locked.y - start.y) - 772_f32.sqrt()).abs() < 0.001);
+        assert_eq!(
+            endpoint(start, current, false, true),
+            Point { x: 30.0, y: 30.0 }
+        );
         assert_eq!(
             endpoint(start, current, true, true),
-            Point { x: 40.0, y: 50.0 }
+            Point { x: 30.0, y: 40.0 }
         );
     }
     #[test]

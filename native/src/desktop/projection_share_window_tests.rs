@@ -316,6 +316,7 @@ fn account_share_retries_explicitly_and_idle_refresh_does_not_self_invalidate() 
             f.popup.refresh();
         }
         assert!(!GetUpdateRect(f.hwnd(), None, false).as_bool());
+        assert!(f.view.borrow().request.is_none());
         f.command(108);
         assert!(matches!(f.view.borrow_mut().request.take(),
             Some(Request::AccountProjection(request))
@@ -332,7 +333,8 @@ fn account_link_submit_queues_only_v2_and_rejects_other_protocols() {
         f.command(1);
         assert!(matches!(f.view.borrow_mut().request.take(),
             Some(Request::AccountProjection(request))
-                if matches!(*request, crate::desktop::device_authorization_ui::account::Request::Import { .. })));
+                if matches!(*request, crate::desktop::device_authorization_ui::account::Request::Import { ref envelope, .. }
+                    if envelope == binding.envelope())));
         f.popup.model.account_import.set(false);
         let old = serde_json::to_string(binding.envelope())
             .unwrap()

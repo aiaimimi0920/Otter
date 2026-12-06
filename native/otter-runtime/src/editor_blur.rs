@@ -94,8 +94,13 @@ mod tests {
             .unwrap()
             .pixels()
             .same_storage(&pixels));
-        editor.begin_blur(Point::default(), image).unwrap();
+        let draft_pixels: crate::pixels::Pixels = vec![0; 8 * 8 * 4].into();
+        let draft_lease = draft_pixels.downgrade();
+        let draft = crate::blur_image::BlurImage::new(8, 8, draft_pixels, 8).unwrap();
+        assert!(editor.begin_blur(Point::default(), draft).unwrap());
+        assert!(draft_lease.upgrade().is_some());
         assert!(editor.cancel());
+        assert!(draft_lease.upgrade().is_none());
         assert_eq!(editor.elements().len(), 1);
     }
 }

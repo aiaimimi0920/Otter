@@ -200,7 +200,7 @@ fn cross_node_word_drag_keeps_utf16_ranges_owned_by_each_node() {
     assert_eq!(p.selected_text().unwrap().as_deref(), Some("Bravo"));
 }
 #[test]
-fn cross_node_word_drag_matches_browser_core_ranges_after_initial_space() {
+fn cross_node_word_drag_trims_initial_space_after_movement() {
     let children: Vec<_> = ["Alpha small end", "Bravo middle end", "Charlie final end"]
         .iter()
         .enumerate()

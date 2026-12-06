@@ -115,7 +115,11 @@ fn register_retire_shutdown_and_ack_round_trip_without_trailing_consumption() {
         };
         let mut bytes = Vec::new();
         write_ack(&mut bytes, &ack).unwrap();
-        assert_eq!(read_ack(&mut &bytes[..], [7; 16], 3).unwrap(), ack);
+        let frame_len = bytes.len();
+        bytes.extend_from_slice(b"trailing");
+        let mut cursor = Cursor::new(&bytes);
+        assert_eq!(read_ack(&mut cursor, [7; 16], 3).unwrap(), ack);
+        assert_eq!(cursor.position() as usize, frame_len);
         assert!(read_ack(&mut &bytes[..], [8; 16], 3).is_err());
         assert!(read_ack(&mut &bytes[..], [7; 16], 2).is_err());
     }
@@ -133,15 +137,23 @@ fn clean_eof_is_distinct_from_every_truncated_frame() {
     )
     .unwrap();
     for end in 1..bytes.len() {
-        assert!(read_request(&mut &bytes[..end]).is_err(), "prefix {end}");
+        assert_eq!(
+            read_request(&mut &bytes[..end]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof,
+            "prefix {end}"
+        );
     }
-    assert!(read_ack(&mut &[][..], [7; 16], 1).is_err());
+    let missing = read_ack(&mut &[][..], [7; 16], 1).unwrap_err();
+    assert_eq!(missing.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(missing.to_string(), "Missing Live recovery acknowledgement");
 }
 #[test]
 fn oversize_zero_unknown_fields_and_invalid_json_are_rejected() {
     for length in [0, MAX_FRAME_BYTES as u32 + 1, u32::MAX] {
         let header = length.to_le_bytes();
-        assert!(read_request(&mut &header[..]).is_err());
+        let error = read_request(&mut &header[..]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "length {length}");
+        assert_eq!(error.to_string(), "Live recovery frame size exceeded");
     }
     let mut value = serde_json::to_value(request(Command::Shutdown)).unwrap();
     value["unexpected"] = serde_json::json!(true);

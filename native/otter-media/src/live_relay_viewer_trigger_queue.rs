@@ -118,8 +118,9 @@ mod tests {
         assert!(queue.available());
         assert!(queue.submit(command));
         queue.take().unwrap();
-        queue.complete(Phase::Unknown);
         queue.pause(true);
+        assert_eq!(queue.phase(), Phase::Pending);
+        assert!(queue.complete(Phase::Unknown));
         queue.pause(false);
         assert_eq!(queue.phase(), Phase::Unknown);
         queue.stop();

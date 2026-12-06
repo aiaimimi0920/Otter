@@ -64,11 +64,18 @@ fn duplicate_refresh_does_not_clear_an_active_request_or_candidates() {
         view.request = Some(Request::Projection(ui::Request::Refresh));
         drop(view);
         app.process_authorization_with_projection(|_| panic!("duplicate read configuration"));
-        assert!(app.authorization.borrow().projection.busy);
-        assert!(Arc::ptr_eq(
-            &app.authorization.borrow().projection.entries[0],
-            &selected
-        ));
+        {
+            let view = app.authorization.borrow();
+            assert!(view.request.is_none());
+            assert!(view.projection.busy);
+            assert_eq!(
+                view.projection.status,
+                crate::ui_text::text("app-projection-inbox-task-unavailable")
+            );
+            assert!(
+                matches!(&view.projection.entries[..], [current] if Arc::ptr_eq(current, &selected))
+            );
+        }
         app.shutdown();
     }
 }

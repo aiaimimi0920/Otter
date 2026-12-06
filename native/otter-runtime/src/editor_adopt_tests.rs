@@ -23,14 +23,16 @@ fn adoption_preserves_old_history_and_source_snapshot_through_undo_redo() {
     let mut source = image(20);
     mark(&mut source, 1.0);
     source.set_spotlight_percent(78).unwrap();
-    source
+    assert!(source
         .crop_to(crate::crop_geometry::Rect {
             x: 0.0,
             y: 0.0,
             width: 1.0,
             height: 1.0,
         })
-        .unwrap();
+        .unwrap());
+    let crop = source.crop_view();
+    let source_stamp = source.document_stamp();
     let incoming = source.layers().unwrap().clone();
     let stamp = target.document_stamp();
     assert!(target.adopt_snapshot(target.revision(), &source).unwrap());
@@ -38,7 +40,7 @@ fn adoption_preserves_old_history_and_source_snapshot_through_undo_redo() {
     assert!(target.layers().unwrap().same_storage(&incoming));
     assert_eq!(target.elements()[0].points[0].x, 1.0);
     assert_eq!(target.spotlight_percent(), 78);
-    assert!(target.crop_view().is_some());
+    assert_eq!(target.crop_view(), crop);
     mark(&mut target, 0.5);
     assert!(target.undo());
     assert!(target.undo());
@@ -53,9 +55,16 @@ fn adoption_preserves_old_history_and_source_snapshot_through_undo_redo() {
     }
     assert!(target.layers().unwrap().same_storage(&incoming));
     assert_eq!(target.spotlight_percent(), 78);
-    assert_eq!(target.elements().len(), 2);
+    assert_eq!(target.crop_view(), crop);
+    let xs: Vec<_> = target
+        .elements()
+        .iter()
+        .map(|element| element.points[0].x)
+        .collect();
+    assert_eq!(xs, [1.0, 0.5]);
     assert_eq!(source.elements().len(), 1);
-    assert!(source.crop_view().is_some());
+    assert_eq!(source.crop_view(), crop);
+    assert!(source_stamp.matches(&source));
 }
 
 #[test]

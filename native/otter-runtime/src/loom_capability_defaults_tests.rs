@@ -85,4 +85,25 @@ fn schema_work_is_bounded_instead_of_silently_changing_type_on_exhaustion() {
         "execution":{"inputSchema":{"properties":{"v":schema}}}});
     let cap = Capability::new(&raw).unwrap();
     assert_eq!(cap.initial_parameters().unwrap_err(), Error::Capacity);
+
+    // Keep the depth at one so only the separate node budget can reject this schema.
+    let mut options = vec![json!({"type":"null"}); 4094];
+    options.push(json!({"type":"number"}));
+    let mut raw = json!({"id":"art","parameters":[{"id":"v","default":"10"}],
+        "execution":{"inputSchema":{"properties":{"v":{"anyOf":options}}}}});
+    assert_eq!(
+        Capability::new(&raw).unwrap().initial_parameters().unwrap(),
+        [("v", Some(Cow::Owned(json!(10.0))))]
+    );
+    raw["execution"]["inputSchema"]["properties"]["v"]["anyOf"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!({"type":"null"}));
+    assert_eq!(
+        Capability::new(&raw)
+            .unwrap()
+            .initial_parameters()
+            .unwrap_err(),
+        Error::Capacity
+    );
 }

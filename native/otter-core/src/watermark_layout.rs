@@ -149,12 +149,19 @@ mod tests {
             (Anchor::BottomRight, [72., 62.]),
             (Anchor::BottomCenter, [50., 62.]),
         ] {
+            let mut drawn = Vec::new();
             assert_eq!(
-                visit([100, 80], [40., 20.], Layout::Badge(a), |v| assert_eq!(
-                    v.center,
-                    p
-                )),
-                Ok(1)
+                visit([100, 80], [40., 20.], Layout::Badge(a), |v| drawn.push(v)),
+                Ok(1),
+                "{a:?}"
+            );
+            assert_eq!(
+                drawn,
+                [Placement {
+                    center: p,
+                    angle: 0
+                }],
+                "{a:?}"
             );
         }
         for (size, glyph, angle, step, error) in [

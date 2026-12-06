@@ -315,9 +315,16 @@ mod tests {
         assert_eq!(history.ids.len(), BATCH);
         menu.key(0x28).unwrap();
         menu.key(0x0d).unwrap();
-        while !menu.gallery_at_end(root) {
+        for _ in 0..BATCH {
+            if menu.gallery_at_end(root) {
+                break;
+            }
             menu.key(0x28).unwrap();
         }
+        assert!(
+            menu.gallery_at_end(root),
+            "navigation never reached the first batch's end"
+        );
         history.present(&mut menu, false).unwrap();
         assert_eq!(history.ids.len(), 25);
         let view = menu.gallery_view(root).unwrap();

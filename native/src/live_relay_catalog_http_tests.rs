@@ -83,17 +83,26 @@ fn selected_source_or_epoch_replacement_fails_before_remote_join() {
             listener
         });
         let cancel = Cancel::new();
-        assert!(Control::new(&client, &session, &cancel)
+        let result = Control::new(&client, &session, &cancel)
             .prepare_selected_viewer(
                 Join {
                     session: "live:test/part",
                     surface: "surface-1",
                     attachment: "attachment-1",
-                    expected: None
+                    expected: None,
                 },
-                selected.identity()
+                selected.identity(),
             )
-            .is_err());
+            .err();
+        assert!(
+            matches!(
+                result,
+                Some(LiveError::Protocol(
+                    crate::live_relay_viewer_identity::Error::Identity
+                ))
+            ),
+            "changed field: {changed}"
+        );
         let listener = peer.join().unwrap();
         assert!(
             matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)

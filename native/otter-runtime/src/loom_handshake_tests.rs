@@ -8,6 +8,7 @@ pub fn fixture() -> Value {
         "runtimes":[],"nodes":[],"transports":[],"capabilities":[],
         "input":{"pointer":false,"hover":false,"touch":false,"keyboard":false}}}})
 }
+#[cfg(test)]
 fn parse(value: &Value) -> Result<Option<Handshake>, Error> {
     response(&serde_json::to_vec(value).unwrap())
 }
@@ -15,7 +16,11 @@ fn parse(value: &Value) -> Result<Option<Handshake>, Error> {
 fn request_and_catalog_preserve_protocol_and_definition_fields() {
     let wire: Value = serde_json::from_str(&request("otter-native", "0.2.33").unwrap()).unwrap();
     assert_eq!(wire["method"], "loom.hook.handshake");
-    assert_eq!(wire["params"]["protocolVersion"], PROTOCOL);
+    assert_eq!(wire["params"]["protocolVersion"], "loom.hook.v1");
+    assert_eq!(wire["params"]["clientId"], "otter-native");
+    assert_eq!(wire["params"]["clientVersion"], "0.2.33");
+    assert_eq!(wire["params"]["platform"], "windows");
+    assert_eq!(wire["params"]["deviceId"], "device:local");
     assert!(wire["params"].get("supportedProtocolVersions").is_none());
     assert_eq!(
         wire["params"]["transports"],
@@ -51,11 +56,12 @@ fn catalog_identity_uses_normalized_ids_and_missing_label_falls_back() {
 }
 #[test]
 fn invalid_or_oversized_catalog_is_not_accepted() {
-    assert!(matches!(
-        response(&vec![b' '; MAX_BYTES + 1]),
-        Err(Error::TooLarge)
-    ));
-    assert!(response(b"{bad").is_err());
+    let mut boundary = serde_json::to_vec(&fixture()).unwrap();
+    boundary.resize(MAX_BYTES, b' ');
+    assert!(response(&boundary).unwrap().is_some());
+    boundary.push(b' ');
+    assert!(matches!(response(&boundary), Err(Error::TooLarge)));
+    assert!(matches!(response(b"{bad"), Err(Error::Encoding)));
     assert!(
         parse(&serde_json::json!({"method":"loom.hook.capabilities.updated"}))
             .unwrap()
@@ -68,11 +74,15 @@ fn invalid_or_oversized_catalog_is_not_accepted() {
     let mut unsupported = fixture();
     unsupported["protocolVersion"] = "loom.hook.v0".into();
     assert!(matches!(parse(&unsupported), Err(Error::Protocol)));
-    for field in ["protocolVersion", "sessionId", "transport"] {
-        let mut value = fixture();
-        value[field] = Value::String(String::new());
-        assert!(parse(&value).is_err());
-    }
+    let mut value = fixture();
+    value["protocolVersion"] = "".into();
+    assert!(matches!(parse(&value), Err(Error::Protocol)));
+    let mut value = fixture();
+    value["sessionId"] = "".into();
+    assert!(matches!(parse(&value), Err(Error::Identity)));
+    let mut value = fixture();
+    value["transport"] = "".into();
+    assert!(matches!(parse(&value), Err(Error::Encoding)));
     let mut value = fixture();
     let art = value["capabilities"]["artDefinitions"][0].clone();
     value["capabilities"]["artDefinitions"]

@@ -191,14 +191,17 @@ fn actual_https_two_post_exchange_validates_proof_and_issues_session() {
 fn actual_http_redirect_and_pending_are_returned_without_followup_requests() {
     for status in [302, 403] {
         let (listener, client, config) = fixture();
+        let location = format!("{}/must-not-follow", client.origin);
         let peer = std::thread::spawn(move || {
             let mut stream =
                 StreamOwned::new(ServerConnection::new(config).unwrap(), accept(&listener));
-            request(&mut stream);
+            let (head, _) = request(&mut stream);
+            assert!(head.starts_with("POST /v1/device-sessions/challenges HTTP/1.1\r\n"));
             let body = br#"{"error":{"code":"device_not_authorized"}}"#;
-            write!(stream, "HTTP/1.1 {status} Fixture\r\nLocation: https://other.invalid/\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+            write!(stream, "HTTP/1.1 {status} Fixture\r\nLocation: {location}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
             stream.write_all(body).unwrap();
             stream.flush().unwrap();
+            listener
         });
         let mut identity = Identity::generate().unwrap();
         identity.bind("device-1").unwrap();
@@ -213,7 +216,13 @@ fn actual_http_redirect_and_pending_are_returned_without_followup_requests() {
                 device_session_attempt::Error::Http(status)
             }))
         );
-        peer.join().unwrap();
+        let listener = peer.join().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "unexpected connection after HTTP {status}"
+        );
     }
 }
 
@@ -413,57 +422,49 @@ fn actual_certificate_hostname_and_header_limits_are_enforced() {
 #[test]
 fn image_body_budget_never_expands_ordinary_or_unauthenticated_request_paths() {
     let (_listener, client, _config) = fixture();
-    let body = vec![b' '; 1024 * 1024 + 1];
-    for (method, path, device) in [
+    let credentials = Some(("fixture", "0123456789abcdefghijklmnopqrstuv"));
+    let mut body = vec![b' '; 1024 * 1024 - 1];
+    body.extend_from_slice(b"{}");
+    // Expire the transport deadline: Deadline means request preflight accepted the input
+    // without connecting; Request still means the input was rejected before transport.
+    let check = |method, path, body: &[u8], device, expected| {
+        let actual = client
+            .exchange(
+                Request {
+                    method,
+                    path,
+                    body,
+                    device,
+                    limit: 1024,
+                },
+                &AtomicBool::new(false),
+                &mut |_| panic!("preflight must never connect"),
+                Instant::now(),
+            )
+            .err();
+        assert_eq!(actual, Some(expected), "{method} {path}");
+    };
+    for (path, queried_path) in [
         (
-            "POST",
-            "/v1/art/local/service/submit",
-            Some(("fixture", "nonce")),
-        ),
-        (
-            "POST",
-            "/v1/art/local/service/submit-images?admin=true",
-            Some(("fixture", "nonce")),
-        ),
-        ("POST", "/v1/art/local/service/submit-images", None),
-        (
-            "GET",
             "/v1/art/local/service/submit-images",
-            Some(("fixture", "nonce")),
+            "/v1/art/local/service/submit-images?admin=true",
         ),
         (
-            "POST",
-            "/v1/art/local/service/submit-image-output?admin=true",
-            Some(("fixture", "nonce")),
-        ),
-        ("POST", "/v1/art/local/service/submit-image-output", None),
-        (
-            "GET",
             "/v1/art/local/service/submit-image-output",
-            Some(("fixture", "nonce")),
-        ),
-        (
-            "POST",
-            "/v1/art/local/service/poll-image-output",
-            Some(("fixture", "nonce")),
+            "/v1/art/local/service/submit-image-output?admin=true",
         ),
     ] {
-        assert_eq!(
-            client
-                .exchange(
-                    Request {
-                        method,
-                        path,
-                        body: &body,
-                        device,
-                        limit: 1024
-                    },
-                    &AtomicBool::new(false),
-                    &mut |_| {},
-                    Instant::now() + Duration::from_millis(100)
-                )
-                .err(),
-            Some(Error::Request)
-        );
+        check("POST", path, &body, credentials, Error::Deadline);
+        check("POST", path, &body, None, Error::Request);
+        check("POST", queried_path, &body, credentials, Error::Request);
+        check("GET", path, b"{}", credentials, Error::Request);
+        check("GET", path, b"", credentials, Error::Deadline);
+    }
+    for path in [
+        "/v1/art/local/service/submit",
+        "/v1/art/local/service/poll-image-output",
+    ] {
+        check("POST", path, &body, credentials, Error::Request);
+        check("POST", path, &body[1..], credentials, Error::Deadline);
     }
 }

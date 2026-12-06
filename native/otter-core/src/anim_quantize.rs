@@ -312,6 +312,10 @@ mod tests {
             index([5, 4], None, &next, || false),
             Err(Error::Layout)
         ));
+        assert!(matches!(
+            index([5, 4], Some(&next), &next, || false),
+            Err(Error::Layout)
+        ));
     }
     #[test]
     fn odd_extent_and_palette_overflow_are_bounded() {
@@ -329,6 +333,7 @@ mod tests {
             .collect();
         let d = index([32, 16], None, &data, || false).unwrap().unwrap();
         assert_eq!(d.palette.len(), 253);
+        assert_eq!(d.indices.len(), 512);
         assert!(d
             .indices
             .iter()
@@ -340,6 +345,7 @@ mod tests {
             .flat_map(|i| [96 + (i % 32) as u8, 100 + (i / 32) as u8, 117, 255])
             .collect();
         let d = index([32, 16], None, &data, || false).unwrap().unwrap();
+        assert_eq!(d.indices.len(), 512);
         for (&i, p) in d.indices.iter().zip(data.chunks_exact(4)) {
             let [r, g, b] = d.palette[usize::from(i)];
             assert!(i != 0 && r == 117 && g.abs_diff(p[1]) <= 3 && b.abs_diff(p[0]) <= 7);
@@ -375,7 +381,16 @@ mod tests {
         next[(4 * 16 + 2) * 4 + 1] = 88;
         next[(4 * 16 + 7) * 4 + 2] = 77;
         next[(6 * 16 + 9) * 4] = 66;
-        let expected = changes([16, 8], Some(&base), &next, || false, |_| {}).unwrap();
+        let expected = Some(Rect {
+            x: 2,
+            y: 1,
+            width: 11,
+            height: 6,
+        });
+        assert_eq!(
+            changes([16, 8], Some(&base), &next, || false, |_| {}).unwrap(),
+            expected
+        );
         assert_eq!(
             changed_bounds_opaque([16, 8], Some(&base), &next, || false).unwrap(),
             expected

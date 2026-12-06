@@ -268,17 +268,25 @@ fn rejects_foreign_snapshot_reentrancy_and_excess_peers() {
     let window = Window::new();
     let other = Window::new();
     let mut registry = Registry::default();
-    let leases: Vec<_> = (0..LIMIT)
+    let mut leases: Vec<_> = (0..LIMIT)
         .map(|_| registry.acquire(window.target()).unwrap())
         .collect();
-    assert!(registry.acquire(window.target()).is_err());
+    assert_eq!(
+        registry.acquire(window.target()).err().unwrap().code(),
+        E_OUTOFMEMORY
+    );
     assert!(leases[0]
         .arm(Snapshot::read(&other.target()).unwrap(), || Ok(()))
         .is_err());
     assert!(!leases[0].has_recovery());
+    drop(leases.pop().unwrap());
+    drop(registry.acquire(window.target()).unwrap());
     leases[0].0.busy.set(true);
     assert!(leases[0].restore().is_err());
-    assert!(registry.acquire(window.target()).is_err());
+    assert_eq!(
+        registry.acquire(window.target()).err().unwrap().code(),
+        E_ABORT
+    );
     leases[0].0.busy.set(false);
     drop(leases);
     registry.retry_pending().unwrap();

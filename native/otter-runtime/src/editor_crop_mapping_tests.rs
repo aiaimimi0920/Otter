@@ -2,11 +2,15 @@
 use super::*;
 
 fn editor() -> Editor {
+    editor_with_pattern(|x, _| if (1..=4).contains(&x) { 64 } else { 192 })
+}
+
+fn editor_with_pattern(value: impl Fn(u8, u8) -> u8) -> Editor {
     let layers = crate::erase_layers::Layers {
         size: (8, 8),
         base: (0..64)
             .flat_map(|i| {
-                let value = if (1..=4).contains(&(i % 8)) { 64 } else { 192 };
+                let value = value(i % 8, i / 8);
                 [value, value, value, 255]
             })
             .collect::<Vec<_>>()
@@ -55,20 +59,53 @@ fn legacy_mapping_keeps_full_texture_and_nested_crop_only_changes_clip() {
     };
     assert_eq!(editor.raster_base_projection(), Some(frame));
     let source = editor.layers().unwrap().base.clone();
-    editor
-        .crop_to(Rect {
-            x: 2.0,
-            y: 2.0,
-            width: 4.0,
-            height: 4.0,
-        })
-        .unwrap();
+    assert_eq!(
+        editor.crop_view().unwrap().legacy_pixel_region(),
+        Some(frame.source)
+    );
+    let clip = Rect {
+        x: 2.0,
+        y: 2.0,
+        width: 4.0,
+        height: 4.0,
+    };
+    assert!(editor.crop_to(clip).unwrap());
+    assert_eq!(editor.visible_frame(), Some(clip));
     assert_eq!(editor.raster_base_projection(), Some(frame));
     assert!(editor.layers().unwrap().base.same_storage(&source));
+    let nested = Rect {
+        x: 2.5,
+        y: 2.0,
+        width: 1.0,
+        height: 4.0,
+    };
+    assert_eq!(
+        editor.crop_view().unwrap().legacy_pixel_region(),
+        Some(nested)
+    );
+    assert!(editor.undo());
+    assert_eq!(
+        editor.crop_view().unwrap().legacy_pixel_region(),
+        Some(frame.source)
+    );
+    assert!(editor.redo());
+    assert_eq!(
+        editor
+            .export_snapshot()
+            .crop_view()
+            .unwrap()
+            .legacy_pixel_region(),
+        Some(nested)
+    );
     assert!(editor.reset_crop());
     assert_eq!(editor.raster_base_projection(), None);
     assert!(editor.undo());
     assert_eq!(editor.raster_base_projection(), Some(frame));
+    assert_eq!(editor.visible_frame(), Some(clip));
+    assert_eq!(
+        editor.crop_view().unwrap().legacy_pixel_region(),
+        Some(nested)
+    );
 }
 
 #[test]
@@ -140,7 +177,7 @@ fn edited_backing_texture_save_uses_its_own_pixels_not_retired_natural_coordinat
 
 #[test]
 fn legacy_effect_source_samples_region_without_changing_original_or_ignoring_cancel() {
-    let editor = editor();
+    let editor = editor_with_pattern(|x, y| 16 + 16 * x + 4 * y);
     let layers = editor.layers().unwrap();
     let output = crate::raster_source::compose_in_frames(
         layers,
@@ -149,8 +186,13 @@ fn legacy_effect_source_samples_region_without_changing_original_or_ignoring_can
         || false,
     )
     .unwrap();
-    assert_eq!(&output[..], &[64, 64, 64, 255].repeat(64));
-    assert_eq!(&layers.base[..4], &[192, 192, 192, 255]);
+    // A 2-pixel source expanded to 8 uses quarter-pixel steps from x=1.625;
+    // source rows map directly. Each step changes intensity by four.
+    let expected: Vec<_> = (0..8)
+        .flat_map(|y| (0..8).flat_map(move |x| [42 + 4 * (x + y); 3].into_iter().chain([255])))
+        .collect();
+    assert_eq!(&output[..], &expected);
+    assert_eq!(&layers.base[..8], &[16, 16, 16, 255, 32, 32, 32, 255]);
     assert!(matches!(
         crate::raster_source::compose_in_frames(
             layers,
@@ -188,17 +230,42 @@ fn legacy_reset_recomputes_blur_without_annotations_and_undo_restores_it_atomica
         crate::blur_image::BlurImage::with_strength(8, 8, [64, 64, 64, 255].repeat(64).into(), 2.0)
             .unwrap();
     editor.begin_blur(Point { x: 4.0, y: 4.0 }, image).unwrap();
-    editor.commit();
+    assert!(editor.commit());
     let before = editor.elements()[0].blur.clone().unwrap();
     let plan = editor.prepare_crop_refresh(None).unwrap().unwrap();
     assert!(plan.requires_effect_compute());
     let plan = plan.compute(|| false).unwrap();
     assert!(editor.commit_raster_refresh(plan).unwrap());
     assert!(editor.crop_view().is_none());
+    let reset = editor.elements()[0].blur.as_ref().unwrap().clone();
+    // Bypass crop composition: after reset the blur kernel receives the full base.
+    let expected = crate::blur::region_precise(
+        &editor.layers().unwrap().base,
+        (8, 8),
+        crate::blur::Region {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        },
+        2.0,
+        || false,
+    )
+    .unwrap();
+    assert_ne!(&expected[..], &before.pixels()[..]);
+    assert_eq!(&reset.pixels()[..], &expected[..]);
     assert!(editor.undo());
     assert!(editor.raster_base_projection().is_some());
     assert_eq!(
         editor.elements()[0].blur.as_ref().unwrap().pixels(),
         before.pixels()
     );
+    assert!(editor.redo());
+    assert!(editor.crop_view().is_none());
+    assert!(editor.elements()[0]
+        .blur
+        .as_ref()
+        .unwrap()
+        .pixels()
+        .same_storage(reset.pixels()));
 }

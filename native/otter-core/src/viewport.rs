@@ -81,7 +81,17 @@ mod tests {
             y: 400.0,
         };
         let before = viewport.image_point(anchor);
+        assert_eq!(
+            before,
+            Point {
+                x: -250.0,
+                y: 380.0
+            }
+        );
         assert!(viewport.zoom_at(anchor, 3.0));
+        assert!((viewport.scale - 1.331).abs() < 0.0001);
+        assert!((viewport.origin.x - 102.75).abs() < 0.001);
+        assert!((viewport.origin.y + 105.78).abs() < 0.001);
         let after = viewport.image_point(anchor);
         assert!((before.x - after.x).abs() < 0.001);
         assert!((before.y - after.y).abs() < 0.001);
@@ -90,17 +100,33 @@ mod tests {
     #[test]
     fn invalid_zoom_does_not_poison_geometry() {
         let mut viewport = Viewport::default();
-        let before = viewport;
-        assert!(!viewport.zoom_at(Point::default(), f32::NAN));
-        assert_eq!(before, viewport);
-        for _ in 0..100 {
-            viewport.zoom_at(Point::default(), 32.0);
+        for (anchor, steps) in [
+            (Point::default(), f32::NAN),
+            (
+                Point {
+                    x: f32::INFINITY,
+                    y: 0.0,
+                },
+                1.0,
+            ),
+            (
+                Point {
+                    x: 0.0,
+                    y: f32::NAN,
+                },
+                1.0,
+            ),
+        ] {
+            assert!(!viewport.zoom_at(anchor, steps));
+            assert_eq!(viewport, Viewport::default());
         }
-        assert_eq!(viewport.scale, 64.0);
-        for _ in 0..100 {
-            viewport.zoom_at(Point::default(), -32.0);
+        for (start, steps, bound) in [(63.0, 1.0, 64.0), (0.021, -1.0, 0.02)] {
+            viewport.scale = start;
+            assert!(viewport.zoom_at(viewport.origin, steps));
+            assert_eq!(viewport.scale, bound);
+            assert!(!viewport.zoom_at(viewport.origin, steps));
+            assert_eq!(viewport.origin, Viewport::default().origin);
         }
-        assert_eq!(viewport.scale, 0.02);
     }
 
     #[test]

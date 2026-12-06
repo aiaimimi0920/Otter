@@ -28,6 +28,14 @@ impl Window {
     fn snapshot(&self) -> Snapshot {
         Snapshot::read(&Target::bind(self.0).unwrap()).unwrap()
     }
+    fn make_transparent(&self, original_style: isize) {
+        let style = original_style | WS_EX_TRANSPARENT.0 as isize;
+        assert_ne!(style, original_style);
+        unsafe {
+            SetWindowLongPtrW(self.0, GWL_EXSTYLE, style);
+            assert_eq!(GetWindowLongPtrW(self.0, GWL_EXSTYLE), style);
+        }
+    }
 }
 impl Drop for Window {
     fn drop(&mut self) {
@@ -51,13 +59,7 @@ fn actual_process_identity_round_trip_and_restore_preserve_hidden_window() {
     assert_eq!(bound_snapshot.recovery_record().unwrap(), record);
     let original_style = snapshot.extended_style;
     drop(snapshot);
-    unsafe {
-        SetWindowLongPtrW(
-            window.0,
-            GWL_EXSTYLE,
-            original_style | WS_EX_TRANSPARENT.0 as isize,
-        );
-    }
+    window.make_transparent(original_style);
     bound.restore().unwrap();
     assert_eq!(window.snapshot().recovery_record().unwrap(), record);
     assert!(!unsafe { IsWindowVisible(window.0) }.as_bool());
@@ -123,13 +125,7 @@ fn recovery_service_holds_real_binding_before_ack_and_restores_original_state() 
         )
         .unwrap();
     assert_eq!(ack.status, Status::Accepted);
-    unsafe {
-        SetWindowLongPtrW(
-            window.0,
-            GWL_EXSTYLE,
-            snapshot.extended_style | WS_EX_TRANSPARENT.0 as isize,
-        );
-    }
+    window.make_transparent(snapshot.extended_style);
     service
         .recover(|_, binding| binding.restore().map_err(std::io::Error::other))
         .unwrap();

@@ -1,5 +1,6 @@
 #![cfg(windows)]
 //! Ordinary product presentation through real CLI/physical output, with SHA bound only to an explicit path; sample only four unobscured test points owned by the self-started PID.
+use crate::native_product as product;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -14,8 +15,6 @@ use windows::Win32::{
 };
 #[path = "../support/process.rs"]
 mod process;
-#[path = "../support/product.rs"]
-mod product;
 #[path = "../support/tile_product_window.rs"]
 mod window;
 struct Dpi(DPI_AWARENESS_CONTEXT);

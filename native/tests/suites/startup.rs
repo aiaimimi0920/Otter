@@ -36,26 +36,43 @@ fn assert_paste_placement(stdout: &str) {
 
 #[test]
 fn capture_rejects_conflicting_sources_before_reading_desktop() {
-    for extra in ["--smoke-test", "unused-image.png"] {
-        let output = run_bounded(
-            Command::new(env!("CARGO_BIN_EXE_otter-native")).args(["--capture", extra]),
-        );
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("--capture cannot be combined"));
-        assert!(!String::from_utf8_lossy(&output.stdout).contains("native-smoke:"));
+    for capture in ["--capture", "--capture-region"] {
+        for extra in ["--smoke-test", "unused-image.png"] {
+            let output = run_bounded(
+                Command::new(env!("CARGO_BIN_EXE_otter-native")).args([capture, extra]),
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{capture} {extra}");
+            assert!(
+                stderr.contains("--capture cannot be combined with image-path or --smoke-test"),
+                "{capture} {extra}: {stderr}"
+            );
+            assert!(
+                !String::from_utf8_lossy(&output.stdout).contains("native-smoke:"),
+                "{capture} {extra}: unexpectedly ran the smoke path"
+            );
+        }
     }
 }
 
 #[test]
 #[cfg(any(debug_assertions, feature = "smoke-test"))]
-fn hidden_window_renders_and_destroys() {
-    let output = run_bounded(Command::new(env!("CARGO_BIN_EXE_otter-native")).arg("--smoke-test"));
+fn hidden_window_applies_explicit_settings_renders_and_destroys() {
+    use super::settings_startup::{Fixture, CONFIG};
+    let settings = Fixture::new(CONFIG);
+    let output =
+        run_bounded(&mut settings.command(&["--settings", "命名设置.json", "--smoke-test"]));
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout
+        .lines()
+        .any(|line| line
+            == "native-settings-startup: explicit=true applied=true source-readonly=true"));
+    settings.unchanged_and_unlocked(CONFIG);
     assert_default_shader_is_configured_without_execution(&stdout);
     assert!(stdout.contains("destroyed=true"));
     assert!(
@@ -86,9 +103,7 @@ fn hidden_window_renders_and_destroys() {
     assert!(stdout.contains("native-open-session-ui-smoke: menu=true coalesced=true modal=true cancel=true stale=true failed-preserved=true restored=true dialogs=false"));
     assert!(stdout.contains("native-save-open-smoke: deferred=true stale-preserved=true committed=true restored=true dialogs=false"));
     assert!(stdout.contains("native-session-context-smoke: cancel-preserved=true stale-rejected=true explicit-installed=true dialogs=false"));
-    assert!(stdout.contains(
-        "native-naming-input-smoke: cancel=true invalid-preserved=true shared=true dialogs=false"
-    ));
+    assert!(stdout.lines().any(|line| line == "native-naming-input-smoke: cancel=true invalid-preserved=true shared=true dialogs=false cache=true page-routing=true stale=true modal-blocked=true"));
     assert!(stdout
         .contains("native-save-menu-smoke: locked-save=true coalesced=true save-as-priority=true"));
     assert!(stdout.contains("native-save-replace-smoke: worker=true baseline-updated=true late-stale-preserved=true handles-released=true"));

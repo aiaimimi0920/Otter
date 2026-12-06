@@ -60,6 +60,7 @@ pub(super) unsafe fn exercise(
         serde_json::json!({"kind":"key","data":{"code":"vk:65","state":"pressed","modifiers":0}})
     );
     if mode != 7 {
+        let mut inspector = None;
         assert_eq!(inputs[1]["kind"], "mouse_button");
         assert_eq!(inputs[1]["data"]["button"], "left");
         assert_eq!(inputs[1]["data"]["state"], "pressed");
@@ -89,7 +90,9 @@ pub(super) unsafe fn exercise(
                     )),
                     Some(LPARAM(0)),
                 );
-                assert!(app.remote_sessions.test_viewer_observation(key).is_some());
+                let (window, edit) = app.remote_sessions.test_viewer_observation(key).unwrap();
+                assert!(IsWindow(Some(window)).as_bool() && IsWindow(Some(edit)).as_bool());
+                inspector = Some((window, edit));
             }
             _ => unreachable!(),
         }
@@ -115,11 +118,20 @@ pub(super) unsafe fn exercise(
             );
         }
         if mode != 5 {
-            assert!(app.remote_sessions.test_viewer_input(key).is_some());
+            assert_eq!(app.remote_sessions.test_viewer_input(key).unwrap().0, hwnd);
+            assert!(IsWindow(Some(hwnd)).as_bool());
+            assert_eq!(
+                app.remote_sessions.test_frame(key).unwrap().unwrap().1,
+                [17, 83, 211, 255]
+            );
             peer.viewer_closing.store(true, Ordering::Release);
             assert!(app.remote_sessions.stop_viewer(key));
         }
         spin(app, root, |app| app.remote_sessions.viewers().is_empty());
+        if let Some((window, edit)) = inspector {
+            assert!(!IsWindow(Some(window)).as_bool());
+            assert!(!IsWindow(Some(edit)).as_bool());
+        }
     }
     assert_eq!(app.documents.len(), 1);
     assert!(before.matches(&app.documents[0].state.canvas.borrow().editor));

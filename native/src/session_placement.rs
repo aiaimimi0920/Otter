@@ -122,16 +122,20 @@ mod tests {
             }),
             Err(Error::Geometry)
         );
+        let edge = Rect { w: 8192.0, ..rect };
+        assert_eq!(space.physical(edge).unwrap().width, 8192);
         assert_eq!(
             space.physical(Rect { w: 8193.0, ..rect }),
             Err(Error::Capacity)
         );
+        let area = Rect {
+            w: 4096.0,
+            h: 4096.0,
+            ..rect
+        };
+        assert_eq!(space.physical(area).unwrap().height, 4096);
         assert_eq!(
-            space.physical(Rect {
-                w: 8192.0,
-                h: 8192.0,
-                ..rect
-            }),
+            space.physical(Rect { h: 4097.0, ..area }),
             Err(Error::Capacity)
         );
     }

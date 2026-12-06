@@ -376,10 +376,11 @@ fn refreshed_control_change_or_old_generation_cannot_retarget_and_held_cancel_ne
         Some(&f.state),
     )
     .unwrap();
-    c.kind = Kind::Cancel {
+    let pending = || Kind::Cancel {
         request: "request".into(),
         event: "event".into(),
     };
+    c.kind = pending();
     f.shared.lock().frozen = true;
     assert!(crate::tile_surface_action_dispatch::validate(
         &mut c, &state, None, &f.job, &f.shared
@@ -389,6 +390,10 @@ fn refreshed_control_change_or_old_generation_cannot_retarget_and_held_cancel_ne
         event: "event".into(),
     };
     assert!(!crate::tile_surface_action_dispatch::validate(
+        &mut c, &state, None, &f.job, &f.shared
+    ));
+    c.kind = pending();
+    assert!(crate::tile_surface_action_dispatch::validate(
         &mut c, &state, None, &f.job, &f.shared
     ));
     c.anchor.generation = 2;

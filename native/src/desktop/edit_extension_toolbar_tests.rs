@@ -96,11 +96,13 @@ fn direct_contribution_button_routes_exact_command_once_and_does_not_change_tool
             extension_commands::requested_command(&f.state).as_deref(),
             Some("custom.run")
         );
+        let signal = extension_commands::requested_cancel_signal(&f.state).unwrap();
         DispatchMessageW(&message);
-        assert_eq!(
-            extension_commands::requested_command(&f.state).as_deref(),
-            Some("custom.run")
-        );
+        assert!(std::sync::Arc::ptr_eq(
+            &signal,
+            &extension_commands::requested_cancel_signal(&f.state).unwrap()
+        ));
+        assert!(!signal.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(f.state.canvas.borrow().tool, tool);
         assert_eq!(
             GetDlgItem(Some(f.panel.0), catalog::SHAPE as i32).unwrap(),
@@ -109,7 +111,7 @@ fn direct_contribution_button_routes_exact_command_once_and_does_not_change_tool
     }
 }
 #[test]
-fn group_body_and_triangle_offer_same_snapshot_and_keep_all_fixed_labels_enabled() {
+fn group_body_and_triangle_offer_same_snapshot_without_disabling_fixed_controls() {
     unsafe {
         for triangle in [false, true] {
             let f = Fixture::new();
@@ -188,11 +190,16 @@ fn revoked_during_group_menu_or_disabled_command_never_enqueues_work() {
         let f = Fixture::new();
         setup(&f, crate::loom_extension_snapshot::toolbar_fixture());
         let message = click(&f, ext::FIRST + 1);
-        ext::execute_with(f.owner.0, &f.state, message.wParam.0, |_, _, _| {
+        let mut opened = false;
+        ext::execute_with(f.owner.0, &f.state, message.wParam.0, |_, _, options| {
+            opened = true;
+            assert_eq!(options.len(), 2);
+            assert!(options[0].enabled);
             f.state.extensions.borrow_mut().snapshot = None;
             Ok(Some(0))
         })
         .unwrap();
+        assert!(opened);
         assert!(!extension_commands::busy(&f.state));
         let mut data = crate::loom_extension_snapshot::toolbar_fixture();
         data["plugins"][0]["effectivePermissions"] = json!([]);
@@ -201,11 +208,15 @@ fn revoked_during_group_menu_or_disabled_command_never_enqueues_work() {
             !IsWindowEnabled(GetDlgItem(Some(f.panel.0), ext::FIRST as i32).unwrap()).as_bool()
         );
         let message = click(&f, ext::FIRST + 1);
+        let mut opened = false;
         ext::execute_with(f.owner.0, &f.state, message.wParam.0, |_, _, options| {
+            opened = true;
+            assert_eq!(options.len(), 2);
             assert!(options.iter().all(|i| !i.enabled));
             Ok(Some(0))
         })
         .unwrap();
+        assert!(opened);
         assert!(!extension_commands::busy(&f.state));
     }
 }

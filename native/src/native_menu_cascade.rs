@@ -59,7 +59,6 @@ pub struct Cascade {
     width: i32,
     closed: bool,
     command: Option<usize>,
-    checklist: bool,
     pending_surrogate: Option<u16>,
     navigation: navigation::State,
 }
@@ -110,7 +109,6 @@ impl Cascade {
             },
             closed: false,
             command: None,
-            checklist: false,
             pending_surrogate: None,
             navigation: Default::default(),
         };
@@ -350,68 +348,6 @@ impl Cascade {
     pub fn take_command(&mut self) -> Option<usize> {
         self.command.take()
     }
-    #[cfg(test)]
-    pub(crate) fn open_checklist(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
-        let mut menu = Self::open(owner, tree, point)?;
-        menu.checklist = true;
-        Ok(menu)
-    }
-    #[cfg(test)]
-    pub(crate) fn replace_checklist(&mut self, tree: Vec<Item>) -> Result<()> {
-        super::model::validate(&tree, None)?;
-        if !self.checklist || self.closed {
-            return Err(Error::new(E_ABORT, "Checklist closed"));
-        }
-        let page = &mut self.pages[0];
-        let same_rows = self.tree.len() == tree.len()
-            && self
-                .tree
-                .iter()
-                .zip(&tree)
-                .all(|(old, new)| old.label == new.label);
-        if !same_rows {
-            page.focus = None;
-            page.pressed = None;
-            page.panel.discard_pointer_events();
-        }
-        self.tree = tree;
-        let mut monitor = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            if !GetMonitorInfoW(
-                MonitorFromRect(&page.bounds, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-            .as_bool()
-            {
-                return Err(Error::from_win32());
-            }
-            let work = monitor.rcWork;
-            page.visible = self
-                .tree
-                .len()
-                .clamp(1, 12)
-                .min(((work.bottom - work.top) / page.layout.row).max(1) as usize);
-            let height = page.visible as i32 * page.layout.row;
-            page.bounds.top = page.bounds.top.min(work.bottom - height).max(work.top);
-            page.bounds.bottom = page.bounds.top + height;
-            SetWindowPos(
-                page.panel.handle()?,
-                None,
-                page.bounds.left,
-                page.bounds.top,
-                page.bounds.right - page.bounds.left,
-                height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            )?;
-        }
-        page.first = page.first.min(self.tree.len().saturating_sub(page.visible));
-        self.refresh_frame(0, !same_rows)?;
-        self.sync_accessibility();
-        Ok(())
-    }
     pub fn cancel(&mut self) {
         self.preview = None;
         self.pending_delete = None;
@@ -452,11 +388,7 @@ impl Cascade {
                 self.cancel();
                 return Err(error);
             }
-            if self.closed
-                || (self.checklist && self.command.is_some())
-                || self.navigation.pending.is_some()
-                || self.pending_delete.is_some()
-            {
+            if self.closed || self.navigation.pending.is_some() || self.pending_delete.is_some() {
                 return Ok(());
             }
         }

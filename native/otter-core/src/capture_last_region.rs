@@ -97,6 +97,10 @@ mod tests {
         let rect = [-80, 20, 80, 80];
         let last = Last::new(rect, vec![left, right]).unwrap();
         assert_eq!(last.restore(&[left, right]), Some(rect));
+        assert_eq!(
+            last.restore(&[[-60, 0, 10, 100], [10, 0, 70, 100]]),
+            Some([-60, 20, 70, 80])
+        );
         assert_eq!(last.restore(&[left]), Some([-80, 20, 0, 80]));
         assert_eq!(last.restore(&[[200, 10, 300, 150]]), None);
         assert!(!covered(rect, &[left, [0, 60, 100, 160]]));

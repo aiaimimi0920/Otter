@@ -100,7 +100,10 @@ fn fast_pin_moves_submit_the_toolbar_with_the_complete_frame_not_after_the_host(
             )
             .unwrap();
             let samples = probe.samples().borrow();
-            assert!(!samples.is_empty());
+            assert!(
+                samples.iter().any(|(host, _)| *host == target),
+                "no HWND position callback for {target:?}: {samples:?}"
+            );
             assert!(
                 samples
                     .iter()

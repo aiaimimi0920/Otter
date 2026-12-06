@@ -110,8 +110,10 @@ fn io_errors_do_not_return_partial_data() {
             Err(io::Error::other("synthetic read failure"))
         }
     }
-    assert!(matches!(
-        encode(Failed, "image/png", &AtomicBool::new(false), 100),
-        Err(Error::Io(_))
-    ));
+    let input = Cursor::new([1, 2, 3]).chain(Failed);
+    let error = encode(input, "image/png", &AtomicBool::new(false), 100).unwrap_err();
+    let Error::Io(error) = error else {
+        panic!("expected the read error, got {error:?}");
+    };
+    assert_eq!(error.to_string(), "synthetic read failure");
 }

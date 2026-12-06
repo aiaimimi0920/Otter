@@ -180,6 +180,27 @@ fn full_count_and_oversized_disk_documents_preserve_existing_data() {
         store.pending(&AtomicBool::new(false)).unwrap().len(),
         MAX_ENTRIES
     );
+    let cancel = AtomicBool::new(false);
+    assert_eq!(Document::decode(&bytes, &cancel).unwrap().len(), 64);
+    let (extra_directory, extra_store) = setup();
+    prepare(&extra_store, &extra_directory, &selection(MAX_ENTRIES)).unwrap();
+    let extra: Value =
+        serde_json::from_slice(&std::fs::read(extra_directory.path()).unwrap()).unwrap();
+    let mut full: Value = serde_json::from_slice(&bytes).unwrap();
+    full["entries"][63]["snapshot"]["imageBase64"] = json!("not-base64");
+    assert_eq!(
+        Document::decode(&serde_json::to_vec(&full).unwrap(), &cancel).err(),
+        Some(Error::Snapshot)
+    );
+    full["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(extra["entries"][0].clone());
+    // The 65th record must fail wire admission before any PNG decoding.
+    assert_eq!(
+        Document::decode(&serde_json::to_vec(&full).unwrap(), &cancel).err(),
+        Some(Error::Format)
+    );
     let large = Directory::new();
     let file = std::fs::File::create(large.path()).unwrap();
     file.set_len((MAX_BYTES + 1) as u64).unwrap();
@@ -194,16 +215,10 @@ fn full_count_and_oversized_disk_documents_preserve_existing_data() {
     );
 }
 #[test]
-fn bounded_wire_rejects_entry_65_and_large_metadata_before_png_materialization() {
+fn bounded_wire_rejects_large_envelope_and_selection_metadata() {
     let (directory, store) = setup();
     prepare(&store, &directory, &selection(1)).unwrap();
     let good: Value = serde_json::from_slice(&std::fs::read(directory.path()).unwrap()).unwrap();
-    let mut many = good.clone();
-    many["entries"] = Value::Array(vec![good["entries"][0].clone(); MAX_ENTRIES + 1]);
-    assert_eq!(
-        Document::decode(&serde_json::to_vec(&many).unwrap(), &AtomicBool::new(false)).err(),
-        Some(Error::Format)
-    );
     let mut large = good.clone();
     large["entries"][0]["envelope"]["nonce"] = json!("a".repeat(8193));
     assert_eq!(

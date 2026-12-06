@@ -120,6 +120,8 @@ fn surface_scroll_keyboard_hwnd_child_edit_retains_arrow_home_and_text() {
         SendMessageW(child, WM_KEYDOWN, Some(WPARAM(VK_HOME.0 as usize)), None);
         let selection = SendMessageW(child, EM_GETSEL, None, None);
         assert_eq!(selection.0, 0);
+        SendMessageW(child, WM_KEYDOWN, Some(WPARAM(VK_RIGHT.0 as usize)), None);
+        assert_eq!(SendMessageW(child, EM_GETSEL, None, None).0, 0x0001_0001);
         // Even scroll keys delivered to the parent cannot scroll if actual focus is elsewhere.
         key(&window, WM_KEYDOWN, VK_NEXT, false);
         assert_eq!(y(&window), 0.);

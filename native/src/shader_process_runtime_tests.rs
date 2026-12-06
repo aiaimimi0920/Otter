@@ -1,4 +1,4 @@
-//! Explicit real-platform gate: the same parent-side publication gate launches both test children and the actual product's private entry.
+//! Legacy ANGLE compatibility probes with a real test child; the product EXE rejects this retired entry.
 use super::*;
 use crate::{
     bounded_worker_process as process,
@@ -17,52 +17,27 @@ fn bundle() -> TrustedBundle {
     )
     .unwrap()
 }
-fn product_exe() -> PathBuf {
-    let current = std::env::current_exe().unwrap();
-    let profile = current.parent().unwrap().parent().unwrap();
-    let path = profile.join("otter-native.exe");
-    assert!(
-        path.is_file(),
-        "Build the same target/profile otter-native product EXE first"
-    );
-    path
+fn spawn(endpoint: OwnedHandle, deadline: Instant) -> io::Result<process::Child> {
+    process::start(
+        endpoint,
+        deadline,
+        &|| false,
+        process::Policy {
+            suffix: " --exact shader_worker::tests::shader_worker_entry --ignored --nocapture",
+            maximum: CHILD_LIMIT,
+            pool: &CAPACITY,
+            environment: process::Environment::SystemRoot,
+        },
+    )
 }
-fn spawn(endpoint: OwnedHandle, deadline: Instant, product: bool) -> io::Result<process::Child> {
-    if product {
-        process::start_at(
-            endpoint,
-            deadline,
-            &|| false,
-            process::Policy {
-                suffix: " --native-shader-worker",
-                maximum: CHILD_LIMIT,
-                pool: &CAPACITY,
-                environment: process::Environment::SystemRoot,
-            },
-            &product_exe(),
-        )
-    } else {
-        process::start(
-            endpoint,
-            deadline,
-            &|| false,
-            process::Policy {
-                suffix: " --exact shader_worker::tests::shader_worker_entry --ignored --nocapture",
-                maximum: CHILD_LIMIT,
-                pool: &CAPACITY,
-                environment: process::Environment::SystemRoot,
-            },
-        )
-    }
-}
-fn execute(value: Invocation<'_>, product: bool) -> (Result<Frame, Failure>, usize) {
+fn execute(value: Invocation<'_>) -> (Result<Frame, Failure>, usize) {
     let mut probe = None;
     let result = client::run(
         value,
         Instant::now() + TIMEOUT,
         &|| false,
         |endpoint, deadline| {
-            let child = spawn(endpoint, deadline, product)?;
+            let child = spawn(endpoint, deadline)?;
             probe = Some(child.probe()?);
             Ok(child)
         },
@@ -91,71 +66,65 @@ fn assert_parent_has_no_angle() {
     }
 }
 #[test]
-#[ignore = "requires explicit verified ANGLE/browser fixtures and freshly built same-profile product EXE"]
-fn actual_shader_children_and_product_exe_match_browser_contract_and_reap() {
+#[ignore = "requires explicit verified legacy ANGLE/browser fixtures"]
+fn legacy_angle_child_matches_browser_contract_and_reaps() {
     let bundle = bundle();
     let cases = angle::contract_tests::cases();
     assert_parent_has_no_angle();
-    for product in [false, true] {
-        for backend in [Backend::D3d11, Backend::Warp] {
-            for case in &cases {
-                let textures = case
-                    .textures
-                    .iter()
-                    .map(|item| Texture {
-                        name: &item.name,
-                        width: item.width,
-                        height: item.height,
-                        rgba: &item.rgba,
-                    })
-                    .collect::<Vec<_>>();
-                let uniforms = case
-                    .uniforms
-                    .iter()
-                    .map(|(name, value)| Uniform {
-                        name,
-                        value: *value,
-                    })
-                    .collect::<Vec<_>>();
-                let (result, peak) = execute(
-                    Invocation {
-                        bundle: &bundle,
-                        backend,
-                        width: case.width,
-                        height: case.height,
-                        request: Request {
-                            vertex: &case.vertex,
-                            fragment: &case.fragment,
-                            textures: &textures,
-                            uniforms: &uniforms,
-                        },
-                    },
-                    product,
+    for backend in [Backend::D3d11, Backend::Warp] {
+        for case in &cases {
+            let textures = case
+                .textures
+                .iter()
+                .map(|item| Texture {
+                    name: &item.name,
+                    width: item.width,
+                    height: item.height,
+                    rgba: &item.rgba,
+                })
+                .collect::<Vec<_>>();
+            let uniforms = case
+                .uniforms
+                .iter()
+                .map(|(name, value)| Uniform {
+                    name,
+                    value: *value,
+                })
+                .collect::<Vec<_>>();
+            let (result, peak) = execute(Invocation {
+                bundle: &bundle,
+                backend,
+                width: case.width,
+                height: case.height,
+                request: Request {
+                    vertex: &case.vertex,
+                    fragment: &case.fragment,
+                    textures: &textures,
+                    uniforms: &uniforms,
+                },
+            });
+            let frame = result.unwrap();
+            assert_eq!(frame.rgba.len(), case.expected_raw_rgba.len());
+            let mut maximum = 0;
+            for (index, (actual, expected)) in
+                frame.rgba.iter().zip(&case.expected_raw_rgba).enumerate()
+            {
+                let delta = actual.abs_diff(*expected);
+                let tolerance = u8::from(case.name == "loom-inverted-lut-tone" && index % 4 != 3);
+                assert!(
+                    delta <= tolerance,
+                    "backend={backend:?} case={} byte={index}",
+                    case.name
                 );
-                let frame = result.unwrap();
-                assert_eq!(frame.rgba.len(), case.expected_raw_rgba.len());
-                let mut maximum = 0;
-                for (index, (actual, expected)) in
-                    frame.rgba.iter().zip(&case.expected_raw_rgba).enumerate()
-                {
-                    let delta = actual.abs_diff(*expected);
-                    let tolerance =
-                        u8::from(case.name == "loom-inverted-lut-tone" && index % 4 != 3);
-                    assert!(
-                        delta <= tolerance,
-                        "product={product} backend={backend:?} case={} byte={index}",
-                        case.name
-                    );
-                    maximum = maximum.max(delta);
-                }
-                eprintln!("native-shader-child-contract: product={product} backend={backend:?} case={} max-byte-delta={maximum} peak-job-bytes={peak} reaped=true parent-angle=false", case.name);
+                maximum = maximum.max(delta);
             }
+            eprintln!("native-shader-child-contract: backend={backend:?} case={} max-byte-delta={maximum} peak-job-bytes={peak} reaped=true parent-angle=false", case.name);
         }
     }
 }
 #[test]
-#[ignore = "requires explicit verified ANGLE fixture and freshly built same-profile product EXE; actual 4K allocation"]
-fn actual_shader_product_4k_identity_alpha_orientation_and_peak() {
+#[ignore = "requires explicit verified legacy ANGLE fixture; actual 4K allocation"]
+fn legacy_angle_child_4k_identity_alpha_orientation_and_peak() {
     let bundle = bundle();
     let (width, height) = (3840u32, 2160u32);
     let mut pixels = vec![0; width as usize * height as usize * 4];
@@ -181,21 +150,18 @@ fn actual_shader_product_4k_identity_alpha_orientation_and_peak() {
     }];
     for backend in [Backend::D3d11, Backend::Warp] {
         let start = Instant::now();
-        let (result, peak) = execute(
-            Invocation {
-                bundle: &bundle,
-                backend,
-                width,
-                height,
-                request: Request {
-                    vertex: angle::tests::VERTEX,
-                    fragment: angle::tests::FRAGMENT,
-                    textures: &textures,
-                    uniforms: &uniforms,
-                },
+        let (result, peak) = execute(Invocation {
+            bundle: &bundle,
+            backend,
+            width,
+            height,
+            request: Request {
+                vertex: angle::tests::VERTEX,
+                fragment: angle::tests::FRAGMENT,
+                textures: &textures,
+                uniforms: &uniforms,
             },
-            true,
-        );
+        });
         eprintln!(
             "native-shader-child-4k-probe: backend={backend:?} peak-job-bytes={peak} success={}",
             result.is_ok()
@@ -216,8 +182,8 @@ fn actual_shader_product_4k_identity_alpha_orientation_and_peak() {
     }
 }
 #[test]
-#[ignore = "requires explicit verified ANGLE fixture and freshly built same-profile product EXE"]
-fn actual_shader_child_compile_and_fingerprint_failures_are_typed_and_reaped() {
+#[ignore = "requires explicit verified legacy ANGLE fixture"]
+fn legacy_angle_child_compile_and_fingerprint_failures_are_typed_and_reaped() {
     let bundle = bundle();
     let mut wrong_identity = bundle.identity;
     wrong_identity.egl.sha256[0] ^= 1;
@@ -229,37 +195,32 @@ fn actual_shader_child_compile_and_fingerprint_failures_are_typed_and_reaped() {
         height: 1,
         rgba: &pixels,
     }];
-    for product in [false, true] {
-        let request = || Request {
-            vertex: angle::tests::VERTEX,
-            fragment: "#version 300 es\nnot a shader",
-            textures: &textures,
-            uniforms: &[],
-        };
-        for (candidate, compile) in [(&bundle, true), (&wrong, false)] {
-            let (result, peak) = execute(
-                Invocation {
-                    bundle: candidate,
-                    backend: Backend::Warp,
-                    width: 1,
-                    height: 1,
-                    request: request(),
-                },
-                product,
-            );
-            if compile {
-                assert!(matches!(
-                    result,
-                    Err(Failure::Backend(angle::Error::Compile(_)))
-                ));
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(Failure::Backend(angle::Error::Library))
-                ));
-            }
-            eprintln!("native-shader-child-failure: product={product} compile={compile} peak-job-bytes={peak} typed=true reaped=true");
+    let request = || Request {
+        vertex: angle::tests::VERTEX,
+        fragment: "#version 300 es\nnot a shader",
+        textures: &textures,
+        uniforms: &[],
+    };
+    for (candidate, compile) in [(&bundle, true), (&wrong, false)] {
+        let (result, peak) = execute(Invocation {
+            bundle: candidate,
+            backend: Backend::Warp,
+            width: 1,
+            height: 1,
+            request: request(),
+        });
+        if compile {
+            assert!(matches!(
+                result,
+                Err(Failure::Backend(angle::Error::Compile(_)))
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(Failure::Backend(angle::Error::Library))
+            ));
         }
+        eprintln!("native-shader-child-failure: compile={compile} peak-job-bytes={peak} typed=true reaped=true");
     }
 }
 

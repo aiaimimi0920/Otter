@@ -106,6 +106,23 @@ fn loom_watermark_profile_retains_invisible_and_rejects_stale_or_cancelled() {
         Err(Failure::Rejected)
     ));
     assert_eq!(std::fs::read(&path).unwrap(), raw);
+    let authorization_checks = std::cell::Cell::new(0);
+    let staged_file = || {
+        std::fs::read_dir(&root).unwrap().any(|item| {
+            let name = item.unwrap().file_name();
+            let name = name.to_str().unwrap();
+            name.starts_with(".otter-watermark-") && name.ends_with(".tmp")
+        })
+    };
+    let revoked = write(&root, &key_b, &b.revision, desired.clone(), || {
+        let previous = authorization_checks.replace(authorization_checks.get() + 1);
+        assert_eq!(staged_file(), previous == 1);
+        previous == 0
+    });
+    assert!(matches!(revoked, Err(Failure::Rejected)));
+    assert_eq!(authorization_checks.get(), 2);
+    assert!(!staged_file());
+    assert_eq!(std::fs::read(&path).unwrap(), raw);
     let next = write(&root, &key_b, &b.revision, desired.clone(), || true).unwrap();
     assert_ne!(next.revision, b.revision);
     assert_eq!(
@@ -114,7 +131,14 @@ fn loom_watermark_profile_retains_invisible_and_rejects_stale_or_cancelled() {
             .mark,
         desired
     );
-    let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let published = std::fs::read(&path).unwrap();
+    assert!(matches!(
+        write(&root, &key_b, &b.revision, b.mark, || true),
+        Err(Failure::Conflict)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), published);
+    assert!(!staged_file());
+    let after: serde_json::Value = serde_json::from_slice(&published).unwrap();
     let before: serde_json::Value = serde_json::from_slice(raw).unwrap();
     assert_eq!(
         after["template"]["invisible"],

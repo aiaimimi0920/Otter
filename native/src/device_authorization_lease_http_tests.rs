@@ -20,7 +20,7 @@ fn cache_revocation_cancels_inflight_control_even_after_control_was_borrowed() {
     });
     let worker = std::thread::spawn(move || {
         let control = lease.control(&client).unwrap();
-        control.snapshot("live:test/part").is_err()
+        control.snapshot("live:test/part").err()
     });
     ready_rx
         .recv_timeout(std::time::Duration::from_secs(5))
@@ -31,6 +31,6 @@ fn cache_revocation_cancels_inflight_control_even_after_control_was_borrowed() {
     let elapsed = start.elapsed();
     let _ = finish_tx.send(());
     peer.join().unwrap();
-    assert!(failed);
+    assert!(matches!(failed, Some(LiveError::Http(Error::Stopped))));
     assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
 }

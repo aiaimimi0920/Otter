@@ -53,9 +53,18 @@ fn gallery_scroll_stays_row_aligned_and_old_nodes_and_pressed_cells_are_retired(
     );
     menu.focus(1, Some(63)).unwrap();
     assert!(menu.pages[1].first <= 63 && 63 < menu.pages[1].first + menu.pages[1].visible);
-    menu.replace_gallery(0, vec![item(200)]).unwrap();
+    menu.set_first(1, 0).unwrap();
+    let (x, y) = center(&menu, 0);
+    menu.event(1, Event::Down(x, y)).unwrap();
+    assert_eq!(menu.pages[1].pressed, Some(0));
+    menu.replace_gallery(0, (200..264).map(item).collect())
+        .unwrap();
+    assert_eq!(center(&menu, 0), (x, y));
     menu.event(1, Event::Up(x, y)).unwrap();
     assert!(menu.take_command().is_none());
+    menu.event(1, Event::Down(x, y)).unwrap();
+    menu.event(1, Event::Up(x, y)).unwrap();
+    assert_eq!(menu.take_command(), Some(200));
 }
 #[test]
 fn hovering_a_card_does_not_cover_other_images_with_its_actions() {

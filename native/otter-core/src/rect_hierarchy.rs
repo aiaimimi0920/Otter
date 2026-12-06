@@ -105,8 +105,15 @@ mod tests {
         for reply in [&[][..], &[ROOT], &[PANEL], &[[-95, -25, -10, 5]]] {
             assert!(!Hierarchy::new(ROOT, POINT, reply).unwrap().refines(PANEL));
         }
-        let child = Hierarchy::new(ROOT, POINT, &[BUTTON, PANEL]).unwrap();
+        let mut child = Hierarchy::new(ROOT, POINT, &[BUTTON, PANEL]).unwrap();
         assert!(child.refines(PANEL));
+        assert_eq!(child.wheel(120), PANEL);
+        assert!(child.retain_at([0, 0]));
+        assert_eq!(
+            child.wheel(-120),
+            PANEL,
+            "retired button must not be reselected"
+        );
         assert!(!current.retain_at([50, 0]));
     }
 

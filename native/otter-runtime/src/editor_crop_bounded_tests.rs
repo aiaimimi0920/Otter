@@ -8,7 +8,16 @@ fn editor(vertical: bool) -> Editor {
     };
     Editor::with_layers(crate::erase_layers::Layers {
         size,
-        base: [20, 40, 60, 255].repeat(8192).into(),
+        base: (0..8192)
+            .flat_map(|index| {
+                if (1233..=1235).contains(&index) {
+                    [80, 100, 120, 255]
+                } else {
+                    [20, 40, 60, 255]
+                }
+            })
+            .collect::<Vec<_>>()
+            .into(),
         annotations: None,
         annotation_size: None,
     })
@@ -32,15 +41,34 @@ fn narrow_region_install_compose_save_reset_and_undo_never_expand_full_texture_p
         let mut editor = editor(vertical);
         let source = editor.layers().unwrap().clone();
         let mapping = editor.raster_base_projection().unwrap();
-        assert_eq!(mapping.source.width, 1.0);
-        assert_eq!(mapping.source.height, 1.0);
+        let region = if vertical {
+            Rect {
+                x: 0.0,
+                y: 1234.0,
+                width: 1.0,
+                height: 1.0,
+            }
+        } else {
+            Rect {
+                x: 1234.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            }
+        };
+        assert_eq!(editor.revision(), 0);
+        assert_eq!(
+            editor.crop_view().unwrap().legacy_pixel_region(),
+            Some(region)
+        );
+        assert_eq!(mapping.source, region);
         assert_eq!(
             (mapping.target.width, mapping.target.height),
             (source.size.0 as f64, source.size.1 as f64)
         );
         assert_eq!(
             editor.raster_crop_view().unwrap().legacy_pixel_region(),
-            Some(mapping.source)
+            Some(region)
         );
         let output = crate::raster_source::compose_in_frames(
             &source,
@@ -49,7 +77,7 @@ fn narrow_region_install_compose_save_reset_and_undo_never_expand_full_texture_p
             || false,
         )
         .unwrap();
-        assert_eq!(&output[..], &[20, 40, 60, 255].repeat(8192));
+        assert_eq!(&output[..], &[80, 100, 120, 255].repeat(8192));
         assert!(matches!(
             crate::raster_source::compose_in_frames(
                 &source,
@@ -60,9 +88,18 @@ fn narrow_region_install_compose_save_reset_and_undo_never_expand_full_texture_p
             Err(crate::blur::BlurError::Cancelled)
         ));
         assert!(editor.reset_crop());
+        assert!(editor.crop_view().is_none());
         assert!(editor.raster_base_projection().is_none());
+        assert!(editor.layers().unwrap().same_storage(&source));
         assert!(editor.undo());
         assert_eq!(editor.raster_base_projection(), Some(mapping));
+        assert_eq!(
+            editor.crop_view().unwrap().legacy_pixel_region(),
+            Some(region)
+        );
+        assert!(editor.redo());
+        assert!(editor.crop_view().is_none());
+        assert!(!editor.reset_crop());
         assert!(editor.layers().unwrap().same_storage(&source));
     }
 }
@@ -85,6 +122,7 @@ fn entirely_outside_legacy_region_stays_empty_not_full_and_keeps_source() {
         || false,
     )
     .unwrap();
+    assert_eq!(output.len(), 8192 * 4);
     assert!(output.iter().all(|v| *v == 0));
     assert_eq!(&layers.base[..4], &[20, 40, 60, 255]);
     let polls = std::cell::Cell::new(0);

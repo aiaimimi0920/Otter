@@ -165,13 +165,15 @@ fn same_named_directory_and_invitation_replacements_retire_open_menu_commands() 
         })
         .unwrap();
         assert!(f.state.authorization.borrow().request.is_none());
+        let current = f.state.authorization.borrow().projection.entries[0].clone();
         menus::choose_with(f.owner.0, &f.state, Section::Receive, |_| {
             Ok(Some(auth::projection::REJECT_BASE))
         })
         .unwrap();
         assert!(matches!(
             f.state.authorization.borrow_mut().request.take(),
-            Some(Request::Projection(auth::projection::Request::Reject(_)))
+            Some(Request::Projection(auth::projection::Request::Reject(selected)))
+                if std::sync::Arc::ptr_eq(&selected, &current)
         ));
     }
 }
@@ -230,13 +232,13 @@ fn settings_cannot_execute_disabled_or_other_section_commands_and_policy_uses_or
             assert!(f.state.authorization.borrow().request.is_none());
         }
         menus::choose_with(f.owner.0, &f.state, Section::Receive, |_| {
-            Ok(Some(auth::policy::REJECT))
+            Ok(Some(auth::policy::AUTO))
         })
         .unwrap();
         assert!(matches!(
             f.state.authorization.borrow_mut().request.take(),
             Some(Request::ReceivePolicy(
-                crate::projection_receive_policy::Policy::Reject
+                crate::projection_receive_policy::Policy::Auto
             ))
         ));
         assert!(!f.state.file_dialog.get());

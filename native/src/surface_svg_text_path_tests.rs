@@ -30,6 +30,7 @@ fn surface_svg_text_paths_anchor_reversed_offsets_without_reordering_glyphs() {
 fn surface_svg_text_paths_ignore_dx_on_textpath_itself() {
     let source = "<defs><path id='p' d='M10 40H220'/></defs><text font-family='Consolas' font-size='20'><textPath href='#p'>FH</textPath></text>";
     let expected = decode(&svg("width='240' height='80'", source)).unwrap();
+    assert!(expected.pixels.chunks_exact(4).any(|pixel| pixel[3] != 0));
     for dx in ["0 -100", "0 40", "40 0", "-100 100"] {
         let content = source.replace("href='#p'", &format!("href='#p' dx='{dx}'"));
         let actual = decode(&svg("width='240' height='80'", &content)).unwrap();

@@ -35,19 +35,28 @@ fn deletion_and_history_keep_identity_attached_to_the_object() {
 }
 
 #[test]
-fn duplicate_gets_new_identity_but_preview_edits_and_redo_preserve_it() {
+fn duplicate_gets_new_identity_and_committed_translation_preserves_it_through_redo() {
     let mut editor = restored();
     let index = editor.duplicate(0).unwrap().unwrap();
     let copy = editor.elements()[index].annotation_id().to_owned();
     assert_ne!(copy, "old-a");
     assert_ne!(copy, "old-b");
     assert_eq!(copy.len(), 36);
-    editor.translate(index, Point { x: 3.0, y: 2.0 }).unwrap();
+    let before = editor.elements()[index].points[0];
+    let moved = Point {
+        x: before.x + 3.0,
+        y: before.y + 2.0,
+    };
+    assert!(editor.translate(index, Point { x: 3.0, y: 2.0 }).unwrap());
+    assert_eq!(editor.elements()[index].points[0], moved);
     assert_eq!(editor.elements()[index].annotation_id(), copy);
     assert!(editor.undo());
     assert!(editor.undo());
     assert_eq!(ids(&editor), ["old-a", "old-b"]);
     assert!(editor.redo());
+    assert_eq!(editor.elements()[index].points[0], before);
+    assert!(editor.redo());
+    assert_eq!(editor.elements()[index].points[0], moved);
     assert_eq!(editor.elements()[index].annotation_id(), copy);
     assert_eq!(ids(&editor.export_snapshot()), ids(&editor));
 }
@@ -102,4 +111,12 @@ fn session_import_installs_z_sorted_ids_in_the_actual_editor() {
     let restored = crate::session_vectors::restore(Some(&raw)).unwrap();
     assert_eq!(ids(&restored.editor), ["lower", "upper"]);
     assert_eq!(ids(&restored.editor), restored.ids);
+    assert_eq!(
+        restored.editor.elements()[0].points[0],
+        Point { x: 3.0, y: 4.0 }
+    );
+    assert_eq!(
+        restored.editor.elements()[1].points[0],
+        Point { x: 1.0, y: 2.0 }
+    );
 }

@@ -128,7 +128,7 @@ fn new_panel_inherits_capture_exclusion_before_show() {
     }
 }
 #[test]
-fn host_first_destruction_removes_capture_registration_before_handle_reuse() {
+fn destroying_host_first_removes_panel_capture_registration() {
     unsafe {
         let f = Fixture::new();
         let panel = f.panel.handle();
@@ -141,15 +141,24 @@ fn host_first_destruction_removes_capture_registration_before_handle_reuse() {
     }
 }
 #[test]
-fn wrong_panel_marker_never_returns_a_capture_target_or_destroys_successor() {
+fn wrong_panel_marker_rejects_capture_and_skips_window_destruction() {
     unsafe {
         let f = Fixture::new();
         let hwnd = f.panel.handle();
-        let marker = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        assert!(f.state.parameters_ui.window().is_invalid());
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, marker);
-        assert_eq!(f.state.parameters_ui.window(), hwnd);
+        // The native procedure borrows Ui via its marker. Keep it alive until explicit fixture cleanup.
+        let ui = Rc::clone(&f.panel.ui);
+        let marker = Rc::as_ptr(&ui) as isize;
+        assert_eq!(f.state.parameters_ui.capture_window(), hwnd);
+        assert_eq!(SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0), marker);
+        let rejects_capture = f.state.parameters_ui.capture_window().is_invalid();
+        drop(f.panel);
+        let survived = IsWindow(Some(hwnd)).as_bool();
+        if survived {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, marker);
+            DestroyWindow(hwnd).unwrap();
+        }
+        assert!(rejects_capture);
+        assert!(survived);
     }
 }
 

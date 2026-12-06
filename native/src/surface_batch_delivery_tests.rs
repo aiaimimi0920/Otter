@@ -183,7 +183,23 @@ fn partial_batch_or_invalid_revision_or_revoked_delivery_never_replaces_scene() 
         let receipt = window
             .accept_batch(outcome, 0)
             .unwrap_or_else(|_| panic!("owner rejected"));
-        assert!(receipt.presentation.is_err());
+        match mode {
+            0 | 1 => assert!(matches!(
+                receipt.presentation,
+                Err(PresentationError::Evidence)
+            )),
+            2 => assert!(matches!(
+                receipt.presentation,
+                Err(PresentationError::Revision)
+            )),
+            _ => {
+                assert!(matches!(
+                    receipt.presentation,
+                    Err(PresentationError::Authorization(Error::Revoked))
+                ));
+                assert!(!window.is_alive());
+            }
+        }
         assert_eq!(window.snapshot_revision(), 1);
         assert_eq!(receipt.events.len(), 2);
         assert_eq!(receipt.observation.unwrap().unwrap().items.len(), 2);
@@ -208,5 +224,20 @@ fn reordered_batch_result_returns_entire_outcome_and_keeps_pending_owner() {
         .snapshot
         .is_some());
     outcome.input.events.swap(0, 1);
-    assert!(window.accept_batch(*outcome, 0).is_ok());
+    let receipt = window
+        .accept_batch(*outcome, 0)
+        .unwrap_or_else(|_| panic!("restored order rejected"));
+    assert!(matches!(receipt.presentation, Ok(Some(3))));
+    assert_eq!(window.snapshot_revision(), 3);
+    let acks = receipt.submission.unwrap().acknowledgements;
+    assert_eq!(acks.len(), 2);
+    assert_eq!(receipt.events.len(), 2);
+    assert!(acks
+        .iter()
+        .zip(&receipt.events)
+        .all(|(ack, event)| ack.matches_event(event)));
+    let observed = receipt.observation.unwrap().unwrap();
+    assert_eq!(observed.items.len(), 2);
+    assert!(matches!(observed.items[0].result, Ok(2)));
+    assert!(matches!(observed.items[1].result, Ok(3)));
 }

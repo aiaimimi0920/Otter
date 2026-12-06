@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/compile-windows.yml").read_text(encoding="utf-8")
 PRODUCT = (ROOT / ".github/workflows/build-otter-exe.yml").read_text(encoding="utf-8")
+CANDIDATE = (ROOT / ".github/workflows/windows-candidate.yml").read_text(encoding="utf-8")
 PRODUCT_TESTS = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
 PACKAGE_PIPELINE = (ROOT / "scripts/ci-windows-internal-package.ps1").read_text(encoding="utf-8")
 SPEC = importlib.util.spec_from_file_location("ci_compilation_receipt",
@@ -34,11 +35,18 @@ class CompilationWorkflowTests(unittest.TestCase):
         self.assertIn("cargo nextest list --locked --offline --workspace", PRODUCT_TESTS)
         self.assertIn("cargo nextest run --binaries-metadata", PRODUCT_TESTS)
         self.assertIn("cargo test --doc --locked --offline --workspace", PRODUCT)
-        self.assertIn("ci-windows-internal-package.ps1 -RuntimeOnly", PRODUCT)
-        self.assertIn("package-native-candidate.ps1", PACKAGE_PIPELINE)
-        self.assertIn("verify-native-package.ps1", PACKAGE_PIPELINE)
-        self.assertIn("native-package-runtime.py", PACKAGE_PIPELINE)
         self.assertNotIn("compile-windows", PRODUCT)
+
+    def test_main_runtime_probe_exits_before_the_manual_candidate_zip_branch(self):
+        self.assertIn("ci-windows-internal-package.ps1 -RuntimeOnly", PRODUCT)
+        self.assertIn("ci-windows-internal-package.ps1 -CompareRuntime", CANDIDATE)
+        runtime, archive = PACKAGE_PIPELINE.split("if ($RuntimeOnly) { exit 0 }", 1)
+        self.assertIn("native-package-runtime.py --candidate-dir", runtime)
+        for command in ("package-native-candidate.ps1", "verify-native-package.ps1",
+                        "native-package-runtime.py --package-dir", "ci_compare_runtime.py"):
+            with self.subTest(command=command):
+                self.assertNotIn(command, runtime)
+                self.assertIn(command, archive)
 
     def test_build_command_and_resource_fallback_match_the_real_product(self):
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))

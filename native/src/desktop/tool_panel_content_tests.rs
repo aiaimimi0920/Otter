@@ -60,8 +60,8 @@ fn hidden_pin_preserves_panel_owner_without_allocating_unused_buttons() {
         );
         assert!(!IsWindowVisible(fixture.panel.0).as_bool());
         assert!(
-            entries().all(|(id, _)| GetDlgItem(Some(fixture.panel.0), id as i32).is_err()),
-            "hidden pin allocated unused native BUTTON controls"
+            GetWindow(fixture.panel.0, GW_CHILD).is_err(),
+            "hidden pin allocated child controls before the strip was shown"
         );
         let panel = fixture.panel.0;
         drop(fixture);
@@ -195,7 +195,7 @@ fn failed_partial_pin_materialization_rolls_back_and_retries_without_duplicate_i
                 },
             )
         });
-        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().code(), E_OUTOFMEMORY);
         assert_eq!(created.len(), 3);
         assert!(created
             .into_iter()
@@ -203,7 +203,16 @@ fn failed_partial_pin_materialization_rolls_back_and_retries_without_duplicate_i
         assert!(!content::ready(fixture.panel.0));
         assert!(entries().all(|(id, _)| GetDlgItem(Some(fixture.panel.0), id as i32).is_err()));
         prepare(fixture.panel.0, &fixture.state).unwrap();
-        assert_eq!(handles(fixture.panel.0).len(), entries().count());
+        let mut actual_ids = Vec::new();
+        let mut child = GetWindow(fixture.panel.0, GW_CHILD).ok();
+        while let Some(hwnd) = child {
+            actual_ids.push(GetDlgCtrlID(hwnd));
+            child = GetWindow(hwnd, GW_HWNDNEXT).ok();
+        }
+        let mut expected_ids: Vec<_> = entries().map(|(id, _)| id as i32).collect();
+        actual_ids.sort_unstable();
+        expected_ids.sort_unstable();
+        assert_eq!(actual_ids, expected_ids);
     }
 }
 
@@ -227,6 +236,7 @@ fn showwindow_position_message_prepares_controls_and_reentrant_show_stays_hidden
         })
         .unwrap();
         assert!(content::ready(fixture.panel.0));
+        drop(fixture);
         let fixture = Fixture::legacy(true);
         let mut position = WINDOWPOS {
             hwnd: fixture.panel.0,

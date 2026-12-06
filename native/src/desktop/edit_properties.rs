@@ -62,8 +62,6 @@ pub(in crate::desktop) const REVIEW_MARK: u16 = 30;
 #[allow(dead_code)]
 pub(in crate::desktop) const CALLOUT: u16 = 31;
 pub(in crate::desktop) const RULER_LINE: u16 = 33;
-#[allow(dead_code)]
-pub(in crate::desktop) const RULER_KIND: u16 = 33;
 pub(in crate::desktop) const RULER_VISIBILITY: u16 = 34;
 pub(in crate::desktop) const RULER_SINGLE: u16 = 35;
 pub(in crate::desktop) const RULER_ANGLE: u16 = 36;

@@ -37,30 +37,6 @@ fn failed_handshake_is_reaped_and_child_exit_prevents_new_requests() {
 }
 
 #[test]
-#[ignore = "private helper launched only by recovery Client fixtures"]
-fn child_entry() {
-    let mode = std::env::var("OTTER_RECOVERY_CLIENT_FIXTURE").unwrap();
-    if mode == "exit" {
-        return;
-    }
-    assert!(matches!(mode.as_str(), "serve" | "shutdown-hang"));
-    if let Ok(raw) = std::env::var("OTTER_RECOVERY_INHERIT_EVENT") {
-        let raw = raw.parse::<usize>().unwrap();
-        // Affect only the event specially created by the parent test; do not enumerate other handles.
-        let _ = unsafe { SetEvent(HANDLE(raw as *mut _)) };
-    }
-    let parent = std::env::var("OTTER_RECOVERY_CLIENT_PARENT")
-        .unwrap()
-        .parse()
-        .unwrap();
-    crate::live_recovery_runtime::run_inherited(parent).unwrap();
-    if mode == "shutdown-hang" {
-        // Simulate an empty-registry Shutdown ACK already sent while process destruction remains unfinished; the parent test owns reclamation.
-        std::thread::sleep(Duration::from_secs(60));
-    }
-}
-
-#[test]
 fn recovery_child_must_not_inherit_unrelated_event() {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows::Win32::Security::SECURITY_ATTRIBUTES;
@@ -78,15 +54,11 @@ fn recovery_child_must_not_inherit_unrelated_event() {
         (event.as_raw_handle() as usize).to_string(),
     );
     let mut client = Client::start_command(command).unwrap();
-    let inherited =
-        unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), 0) } == WAIT_OBJECT_0;
+    let wait = unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), 0) };
     assert_eq!(
         client.request(Operation::Shutdown).unwrap(),
         Status::Accepted
     );
     client.join_shutdown().unwrap();
-    assert!(
-        !inherited,
-        "Recovery child inherited an unrelated parent event"
-    );
+    assert_eq!(wait, WAIT_TIMEOUT, "Unrelated event must stay unsignalled");
 }

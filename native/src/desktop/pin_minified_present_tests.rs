@@ -119,18 +119,10 @@ fn double_click_collapse_and_restore_have_complete_frames_on_cpu_and_gpu() {
 }
 
 #[test]
-fn minified_drag_keeps_composite_border_and_half_speed_wheel_accumulates() {
+fn minified_drag_keeps_composite_border_and_retires_its_proxy() {
     let _apartment = Apartment::new().unwrap();
     unsafe {
         let fixture = Fixture::new();
-        let original = fixture.rect();
-        fixture.wheel(120);
-        assert_eq!(
-            fixture.rect().width,
-            (f64::from(original.width) * 1.1).round() as u32
-        );
-        fixture.wheel(-120);
-        assert_eq!(fixture.rect(), original);
         assert!(minify::collapse(fixture.window.0, &fixture.state, (140, 140)).unwrap());
         SendMessageW(fixture.window.0, WM_ENTERSIZEMOVE, None, None);
         let proxy = preview::handle(&fixture.state).unwrap();

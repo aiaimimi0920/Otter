@@ -88,7 +88,7 @@ fn cancellation_interrupts_read_without_waiting_for_long_deadline() {
         entered.load(Ordering::Acquire) > 0,
         "test must reach WouldBlock event wait"
     );
-    assert!(!matches!(result, Ok(count) if count > 0));
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
     interrupt.cancel().unwrap();
 }
 
@@ -108,7 +108,7 @@ fn cancellation_before_worker_read_is_not_lost() {
     interrupt.cancel().unwrap();
     start.send(()).unwrap();
     let result = worker.join().unwrap();
-    assert!(!matches!(result, Ok(count) if count > 0));
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
 }
 
 #[test]
@@ -121,7 +121,10 @@ fn cancellation_after_completed_read_prevents_next_read() {
     assert_eq!(byte, *b"x");
     interrupt.cancel().unwrap();
     let started = Instant::now();
-    assert!(!matches!(stream.read(&mut byte), Ok(count) if count > 0));
+    assert_eq!(
+        stream.read(&mut byte).unwrap_err().kind(),
+        io::ErrorKind::ConnectionAborted
+    );
     assert!(started.elapsed() < Duration::from_secs(1));
 }
 

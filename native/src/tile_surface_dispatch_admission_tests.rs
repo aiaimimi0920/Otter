@@ -177,6 +177,10 @@ fn service_ack_revoked_during_prepare_defers_once_and_fresh_ack_releases_origina
     let f = Fixture::new("art");
     let command = f.commands().pop().unwrap();
     let until = command.until;
+    let Kind::Event(event) = &command.kind else {
+        panic!("fixture must queue an event")
+    };
+    let id = event["eventId"].as_str().unwrap().to_owned();
     assert!(f.shared.lock().actions.offer(vec![command], Instant::now()));
     let shared = f.shared.clone();
     HOOK.with(|h| *h.borrow_mut() = Some(Box::new(move |_| shared.lock().input_applied = None)));
@@ -188,8 +192,9 @@ fn service_ack_revoked_during_prepare_defers_once_and_fresh_ack_releases_origina
         &f.job,
         false,
     );
-    assert!(
-        listener.accept().is_err(),
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
         "write fence must recheck the service ACK"
     );
     assert_eq!(
@@ -197,22 +202,25 @@ fn service_ack_revoked_during_prepare_defers_once_and_fresh_ack_releases_origina
         until
     );
     acknowledge(&f);
+    let peer_listener = listener.try_clone().unwrap();
+    peer_listener.set_nonblocking(true).unwrap();
     let peer = std::thread::spawn(move || {
-        let mut stream =
-            StreamOwned::new(ServerConnection::new(config).unwrap(), accept(&listener));
+        let mut stream = StreamOwned::new(
+            ServerConnection::new(config).unwrap(),
+            accept(&peer_listener),
+        );
         let (head, body) = request(&mut stream);
         assert!(head.starts_with("POST /v1/walls/surfaces/event HTTP/1.1"));
-        let id = body["event"]["eventId"].as_str().unwrap();
+        assert_eq!(body["event"]["eventId"], id);
         reply(
             &mut stream,
             202,
             &serde_json::to_vec(&crate::tile_surface_actions::tests::ack_value(
-                id,
+                &id,
                 "succeeded",
             ))
             .unwrap(),
         );
-        assert!(listener.accept().is_err());
     });
     views.dispatch_state(
         f.state.clone(),
@@ -223,6 +231,11 @@ fn service_ack_revoked_during_prepare_defers_once_and_fresh_ack_releases_origina
     );
     assert!(f.shared.lock().actions.pending.is_empty());
     peer.join().unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "one event only; no replay"
+    );
 }
 #[test]
 fn layout_ack_does_not_replace_actual_paint_or_require_reack_for_every_art_redraw() {

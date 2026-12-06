@@ -208,7 +208,7 @@ fn synthetic_region_pixels_revoke_and_reconnect_over_candidate() {
     }
 }
 #[test]
-fn legacy_refusal_or_missing_grant_ack_never_sends_media_or_retries() {
+fn legacy_endpoint_or_negative_grant_closes_without_queuing_another_request() {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -246,7 +246,7 @@ fn legacy_refusal_or_missing_grant_ack_never_sends_media_or_retries() {
                 ws.send(Message::Text(id.into())).unwrap();
                 assert_eq!(ws.read().unwrap(), Message::Text(format!("grant:{id}")));
                 ws.send(Message::Text("ungranted".into())).unwrap();
-                assert!(ws.read().is_err(), "no frame after negative ACK");
+                assert_peer_closed(ws.read());
             }
             listener
         });
@@ -309,12 +309,9 @@ fn retired_rule_cannot_be_rebound_after_failed_grant_or_revoke() {
                 ws1.send(Message::Text("revoked".into())).unwrap();
             } else {
                 ws1.send(Message::Text("ungranted".into())).unwrap();
-                assert!(ws1.read().is_err(), "no frame after negative ACK");
+                assert_peer_closed(ws1.read());
             }
-            assert!(
-                ws2.read().is_err(),
-                "retired rule must never grant a pre-existing offer"
-            );
+            assert_peer_closed(ws2.read());
         });
         let f = Fixture {
             port,
@@ -338,5 +335,16 @@ fn retired_rule_cannot_be_rebound_after_failed_grant_or_revoke() {
         }
         assert!(o2.confirm(&r.board, "v", id2).is_none());
         peer.join().unwrap();
+    }
+}
+
+fn assert_peer_closed(result: Result<Message, tungstenite::Error>) {
+    match result {
+        Err(tungstenite::Error::Protocol(
+            tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+        )) => {}
+        Err(tungstenite::Error::Io(error))
+            if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        other => panic!("Expected the retired peer to close, got {other:?}"),
     }
 }

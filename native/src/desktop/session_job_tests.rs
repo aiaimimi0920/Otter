@@ -93,20 +93,32 @@ fn unsupported_annotation_fails_job_instead_of_publishing_partial_restore() {
 }
 #[test]
 fn cancellation_after_completion_still_discards_unpublished_candidate() {
-    let (tx, rx) = mpsc::channel();
-    let mut job = Job::start(
-        bytes(),
-        None,
-        Arc::new(move || {
-            tx.send(()).unwrap();
-        }),
-    )
-    .unwrap();
-    rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    job.cancel();
-    job.test_wait_finished();
-    assert!(job.poll().unwrap().is_err());
-    assert!(job.poll().is_none());
+    for cancelled in [false, true] {
+        let (tx, rx) = mpsc::channel();
+        let mut job = Job::start(
+            bytes(),
+            None,
+            Arc::new(move || {
+                tx.send(()).unwrap();
+            }),
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        job.test_wait_finished();
+        if cancelled {
+            job.cancel();
+        }
+        let result = job.poll().unwrap();
+        if cancelled {
+            assert_eq!(
+                result.err().as_deref(),
+                Some("Session preparation cancelled")
+            );
+        } else {
+            assert_eq!(result.unwrap().restore.vector.candidate.revision, 7);
+        }
+        assert!(job.poll().is_none());
+    }
 }
 #[test]
 fn invalid_session_completes_with_error_and_drop_reaps_worker() {

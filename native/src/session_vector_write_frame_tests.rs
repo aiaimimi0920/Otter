@@ -50,6 +50,7 @@ fn cropped_round_trip_undoes_only_the_import_offset() {
         .editor
         .with_restored_offset(Point { x: 1.25, y: 0.5 })
         .unwrap();
+    assert_eq!(restored.elements().len(), editor.elements().len());
     for (a, b) in editor.elements().iter().zip(restored.elements()) {
         assert_eq!(a.points, b.points);
         assert_eq!(a.annotation_id(), b.annotation_id());

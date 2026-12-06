@@ -69,19 +69,39 @@ fn package_merge_enforces_combined_graph_image_and_json_budget_and_reserved_name
 }
 #[test]
 fn package_assets_reject_wrong_digest_utf8_json_and_png_dimensions_before_mount() {
-    for (mime, bytes, dim) in [
-        ("text/plain", vec![255], [0, 0]),
-        ("application/json", b"not json".to_vec(), [0, 0]),
-        ("image/png", vec![0; 33], [1, 1]),
+    for (mime, bytes) in [
+        ("text/plain", vec![255]),
+        ("application/json", b"not json".to_vec()),
     ] {
         let r = Resource {
             id: "bad".into(),
             mime_type: mime.into(),
             size: bytes.len() as u64,
             digest: format!("{:x}", Sha256::digest(&bytes)),
-            dimensions: dim,
+            dimensions: [0, 0],
         };
         assert!(Asset::accept(r, bytes).is_err());
+    }
+    let bytes = crate::surface_javascript_wire::images::tests::resource()
+        .png
+        .to_vec();
+    let png = Resource {
+        id: "pixel".into(),
+        mime_type: "image/png".into(),
+        size: bytes.len() as u64,
+        digest: format!("{:x}", Sha256::digest(&bytes)),
+        dimensions: [2, 2],
+    };
+    assert!(Asset::accept(png.clone(), bytes.clone()).is_ok());
+    for dimensions in [[1, 2], [2, 1]] {
+        let mismatched = Resource {
+            dimensions,
+            ..png.clone()
+        };
+        assert!(
+            Asset::accept(mismatched, bytes.clone()).is_err(),
+            "{dimensions:?}"
+        );
     }
     let mut r = Resource {
         id: "bad".into(),

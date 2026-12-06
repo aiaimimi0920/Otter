@@ -78,6 +78,16 @@ pub(in crate::desktop) unsafe fn timer(owner: HWND, state: &State) {
     drop(s);
     refresh(state);
 }
+#[cfg(test)]
+pub(in crate::desktop) fn set_feedback_deadline(state: &State, until: Instant) {
+    state
+        .pin_settings
+        .borrow_mut()
+        .text_feedback
+        .as_mut()
+        .unwrap()
+        .until = until;
+}
 pub(super) unsafe fn copy(owner: HWND, state: &State, id: u16) -> Result<()> {
     copy_with(owner, state, id, |text, current| {
         super::super::clipboard::copy_full_text_checked(owner, text, current)

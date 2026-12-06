@@ -52,6 +52,7 @@ fn raw_pipeline_publishes_then_old_generation_is_permanently_retired() {
         .unwrap()
         .unwrap();
     assert_eq!(output.metadata().capture_timestamp_ms, 4);
+    assert_eq!(output.pixels().len(), 64 * 64 * 4);
     assert!(output.pixels().iter().all(|b| *b == 255));
     session.suspend().unwrap();
     assert!(matches!(
@@ -93,6 +94,7 @@ fn actual_h264_pipeline_publishes_and_suspend_releases_decoder_before_next_frame
         })
         .unwrap()
         .unwrap();
+    assert_eq!(output.pixels().len(), 64 * 64 * 4);
     assert!(output
         .pixels()
         .chunks_exact(4)

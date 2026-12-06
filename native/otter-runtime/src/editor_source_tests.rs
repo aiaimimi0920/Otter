@@ -40,6 +40,8 @@ fn projection_sync_source_rebases_current_and_redo_raster_preserving_vectors_cro
     let base: crate::pixels::Pixels = vec![32; 128].into();
     assert!(editor.replace_source(base.clone()));
     assert_eq!(editor.elements().len(), 1);
+    assert_eq!(editor.elements()[0].points[0], Point { x: 1.0, y: 1.0 });
+    assert!(editor.layers().unwrap().base.same_storage(&base));
     assert!(editor
         .layers()
         .unwrap()
@@ -72,6 +74,7 @@ fn projection_sync_source_refuses_destructive_history_without_dropping_content_o
     assert!(editor.undo());
     assert!(!editor.source_replaceable()); // redo still contains destructive layers.
     assert!(editor.redo());
+    assert!(editor.layers().unwrap().same_storage(&erased));
 }
 #[test]
 fn projection_sync_source_rejects_blur_stored_by_annotation_replacement() {

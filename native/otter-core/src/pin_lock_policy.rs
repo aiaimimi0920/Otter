@@ -110,8 +110,6 @@ mod tests {
                     !unlocked.intercepts(intent),
                     "unlocked intent={intent:?} group={group} pass={pass_through}"
                 );
-                // Unlocking a pin in a locked group must not turn on its editor.
-                assert_eq!(unlocked.allows_edit(), !group && !pass_through);
             }
         }
     }

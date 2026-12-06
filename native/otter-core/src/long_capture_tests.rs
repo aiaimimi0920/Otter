@@ -21,6 +21,13 @@ fn nonuniform_rows_and_columns_use_correct_source_offsets_and_keep_bgra() {
         };
         let frames = [make(10), make(12), make(8)];
         let result = stitch(axis, &frames, &AtomicBool::new(false)).unwrap();
+        let extent = match axis {
+            Axis::Vertical => (4, 8),
+            Axis::Horizontal => (8, 4),
+        };
+        assert_eq!((result.width, result.height), extent);
+        assert_eq!(result.origin, 8);
+        assert_eq!(result.pixels.len(), 4 * 8 * 4);
         for y in 0..result.height {
             for x in 0..result.width {
                 let offset = ((y * result.width + x) * 4) as usize;
@@ -30,7 +37,7 @@ fn nonuniform_rows_and_columns_use_correct_source_offsets_and_keep_bgra() {
                 };
                 assert_eq!(
                     &result.pixels[offset..offset + 4],
-                    &[(result.origin + along as i64) as u8, cross as u8, 17, 255]
+                    &[8 + along as u8, cross as u8, 17, 255]
                 );
             }
         }

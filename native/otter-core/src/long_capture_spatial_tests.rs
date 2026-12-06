@@ -7,7 +7,10 @@ fn frame(x: i64, y: i64, width: u32, height: u32, value: u8) -> SpatialFrame {
             width,
             height,
             (0..width * height)
-                .flat_map(|_| [value, value / 2, 255 - value, 0])
+                .flat_map(|_| match value {
+                    0 => [0, 0, 0, 0],
+                    _ => [value, value / 2, 255 - value, 0],
+                })
                 .collect::<Vec<_>>()
                 .into(),
         )
@@ -44,7 +47,11 @@ fn four_way_expansion_preserves_earlier_pixels_and_marks_black_pixels_covered() 
             };
             assert_eq!(
                 &result.pixels[(y * 8 + x) * 4..(y * 8 + x + 1) * 4],
-                &[value, value / 2, 255 - value, 255]
+                &if value == 0 {
+                    [0, 0, 0, 255]
+                } else {
+                    [value, value / 2, 255 - value, 255]
+                }
             );
         }
     }
@@ -72,6 +79,12 @@ fn holes_are_cropped_and_equal_area_prefers_top_then_left() {
         .pixels
         .chunks_exact(4)
         .all(|p| p == [22, 11, 233, 255]));
+    let result =
+        stitch_spatial(&[frame(3, -2, 2, 2, 22), frame(-4, -2, 2, 2, 11)], &cancel).unwrap();
+    assert_eq!(
+        (result.x, result.y, result.width, result.height),
+        (-4, -2, 2, 2)
+    );
 }
 #[test]
 fn invalid_geometry_budget_and_cancellation_release_all_temporary_leases() {

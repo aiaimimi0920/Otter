@@ -107,6 +107,13 @@ fn stop_patch_preserves_unknown_fields_and_requires_exact_pending_before_removal
     assert!(binding::stop::prepare(&source, &binding, false, &AtomicBool::new(true)).is_err());
     let pending =
         binding::stop::prepare(&source, &binding, false, &AtomicBool::new(false)).unwrap();
+    let mut pending_wire: Value = serde_json::from_slice(&pending).unwrap();
+    let stop = &mut pending_wire["stickers"][0]["projectionSenders"][0]["link"];
+    assert_eq!(
+        stop.as_object_mut().unwrap().remove("stopPending"),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(pending_wire, value, "pending stop may change only its flag");
     let index = binding::checkpoint::Index::capture(&pending).unwrap();
     let expected = index.for_intent(&intent).unwrap();
     assert!(expected.stopped());

@@ -155,10 +155,16 @@ fn source_popup_owner_change_or_hide_revokes_the_handoff() {
         window.resolve_popup_focus_at(Some(&target), popup.0);
         assert!(window.state.input.borrow().enabled);
         unsafe {
+            assert!(IsWindowVisible(popup.0).as_bool());
+            assert_eq!(GetWindow(popup.0, GW_OWNER).unwrap(), root.0);
             if hide {
                 let _ = ShowWindow(popup.0, SW_HIDE);
+                assert!(!IsWindowVisible(popup.0).as_bool());
+                assert_eq!(GetWindow(popup.0, GW_OWNER).unwrap(), root.0);
             } else {
                 SetWindowLongPtrW(popup.0, GWLP_HWNDPARENT, other.0 .0 as isize);
+                assert_eq!(GetWindow(popup.0, GW_OWNER).unwrap(), other.0);
+                assert!(IsWindowVisible(popup.0).as_bool());
             }
         }
         window.resolve_popup_focus_at(Some(&target), popup.0);

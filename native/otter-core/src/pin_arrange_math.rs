@@ -209,6 +209,11 @@ mod tests {
         );
         let spaced = plan_with_gap(Layout::CompactX, &input, 1, work, 96, 24).unwrap();
         assert_eq!(spaced[1].x - spaced[0].x, 40 + 24);
+        // Each pin fits, but the grid needs two 30px rows plus the 12px gap.
+        let exact_grid_height = PinRect { height: 72, ..work };
+        assert!(plan(Layout::Grid, &input, 0, exact_grid_height, 96).is_some());
+        let too_short = PinRect { height: 71, ..work };
+        assert!(plan(Layout::Grid, &input, 0, too_short, 96).is_none());
         assert!(plan(Layout::Grid, &input, 0, r(-1800, 55), 96).is_none());
         assert!(plan(
             Layout::DistributeX,

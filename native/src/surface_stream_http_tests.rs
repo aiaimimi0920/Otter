@@ -85,9 +85,13 @@ fn surface_stream_uses_device_auth_and_preserves_cursor_and_reset() {
 fn surface_stream_unauthorized_response_does_not_fallback_or_retry() {
     let (listener, client, config) = fixture();
     let session = session(&client.origin, u64::MAX);
+    let peer_listener = listener.try_clone().unwrap();
+    peer_listener.set_nonblocking(true).unwrap();
     let peer = std::thread::spawn(move || {
-        let mut stream =
-            StreamOwned::new(ServerConnection::new(config).unwrap(), accept(&listener));
+        let mut stream = StreamOwned::new(
+            ServerConnection::new(config).unwrap(),
+            accept(&peer_listener),
+        );
         let (head, _) = request(&mut stream);
         assert!(head.starts_with("GET /v1/surfaces/stream?after=9&timeoutMs=0 "));
         reply(&mut stream, 401, b"{}");
@@ -98,4 +102,8 @@ fn surface_stream_unauthorized_response_does_not_fallback_or_retry() {
         Err(StreamError::Transport(LiveError::AuthorizationRequired))
     ));
     peer.join().unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }

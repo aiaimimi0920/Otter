@@ -173,19 +173,38 @@ fn javascript_authenticated_source_projects_to_hwnd_rebinds_updates_and_reaps() 
 }
 #[test]
 fn javascript_resource_corruption_invalid_utf8_redirect_and_401_fail_closed() {
-    for (status, bytes) in [
-        (200, b"evil".as_slice()),
-        (200, b"\xff\xfe\xff\xfe".as_slice()),
-        (302, b"".as_slice()),
-        (401, b"".as_slice()),
+    for (case, status, bytes, digest_source, reason) in [
+        (
+            "digest",
+            200,
+            b"evil".as_slice(),
+            b"data".as_slice(),
+            ResourceError::Digest,
+        ),
+        (
+            "UTF-8",
+            200,
+            b"\xff\xfe\xff\xfe".as_slice(),
+            b"\xff\xfe\xff\xfe".as_slice(),
+            ResourceError::Input,
+        ),
+        (
+            "redirect status",
+            302,
+            b"".as_slice(),
+            b"data".as_slice(),
+            ResourceError::Http(LiveError::Status(302)),
+        ),
+        (
+            "unauthorized",
+            401,
+            b"".as_slice(),
+            b"data".as_slice(),
+            ResourceError::Http(LiveError::AuthorizationRequired),
+        ),
     ] {
         let (listener, client, config) = fixture();
-        let expected = if bytes.first() == Some(&255) {
-            bytes
-        } else {
-            b"data"
-        };
-        let mount = script(&client.origin, expected);
+        let mount = script(&client.origin, digest_source);
         let mut grant = Grant::new(session(&client.origin, u64::MAX));
         let peer = std::thread::spawn(move || {
             let mut stream =
@@ -200,7 +219,10 @@ fn javascript_resource_corruption_invalid_utf8_redirect_and_401_fail_closed() {
         )
         .unwrap();
         wait(&job);
-        assert!(job.try_join().unwrap().is_err(), "{status}");
+        let Err(error) = job.try_join().unwrap() else {
+            panic!("{case}: accepted resource")
+        };
+        assert_eq!(error, JsError::Source(reason), "{case}");
         peer.join().unwrap();
     }
 }

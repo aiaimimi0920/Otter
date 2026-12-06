@@ -108,6 +108,14 @@ mod tests {
         assert!(executable(&Command::new("other.exe")).is_err());
         assert!(arguments(Command::new("exe").arg("bad\0value")).is_err());
         assert!(arguments(Command::new("exe").arg("x".repeat(32767))).is_err());
+        // Each token fits on its own; only the quoted command line exceeds the limit.
+        let mut multiple = Command::new("exe");
+        multiple.args(["x".repeat(16_380), "y".repeat(16_380)]);
+        assert!(multiple.get_args().all(|arg| wide(arg).is_ok()));
+        assert_eq!(
+            arguments(&multiple).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
         assert!(
             executable(Command::new(std::env::current_exe().unwrap()).current_dir(".")).is_err()
         );

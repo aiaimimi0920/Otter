@@ -44,20 +44,29 @@ fn surface_number_edit_full_queue_rejects_whole_step_before_visible_mutation() {
     arrow(edit, true);
     assert_eq!(text(edit), "0.30");
     assert!(window.take_error().is_some());
-    let mut seen = 0;
-    while window.has_pending_edit() {
+    for index in 0..31 {
         let (events, wire) = event(&window);
         assert_eq!(wire["event"], "input");
+        assert_eq!(
+            wire["payload"]["value"],
+            format!("0.{index}").parse::<f64>().unwrap()
+        );
         window.settle_edits(&events).unwrap();
-        seen += 1;
     }
-    assert_eq!(seen, 31);
+    assert!(!window.has_pending_edit());
+    // The replies did not replace the authoritative value; settling the
+    // last draft restores the original "1" before the next step.
+    assert_eq!(text(edit), "1");
     arrow(edit, true);
-    let (_, input) = event(&window);
-    let (_, change) = event(&window);
-    assert_eq!(input["event"], "input");
-    assert_eq!(change["event"], "change");
-    assert_eq!(input["payload"], change["payload"]);
+    assert_eq!(text(edit), "1.5");
+    for phase in ["input", "change"] {
+        let (events, wire) = event(&window);
+        assert_eq!(wire["event"], phase);
+        assert_eq!(wire["payload"]["value"], 1.5);
+        window.settle_edits(&events).unwrap();
+    }
+    assert!(!window.has_pending_edit());
+    assert_eq!(text(edit), "1");
     assert!(window.take_error().is_none());
 }
 fn form(value: serde_json::Value, step: f64) -> Scene {

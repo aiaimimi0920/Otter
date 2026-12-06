@@ -108,7 +108,7 @@ fn surface_scroll_nested_boundary_chains_without_leaking_inner_extent() {
     assert!(!wheel(&mut p, 1, 1000.));
 }
 #[test]
-fn surface_scroll_fractional_distance_is_retained_and_reflow_clamps() {
+fn surface_scroll_fractional_distance_accumulates_and_reverses() {
     let mut p = Presentation::new(scene(300), style(), context(), [100.; 2]).unwrap();
     for _ in 0..120 {
         assert!(wheel(&mut p, 1, 0.125));

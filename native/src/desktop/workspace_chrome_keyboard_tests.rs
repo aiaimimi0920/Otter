@@ -112,20 +112,27 @@ fn enter_space_disclose_once_and_escape_keyup_never_deletes_the_origin() {
         app.shutdown();
     }
 }
+unsafe fn queue_first_output_to_second_input(app: &Application) {
+    assert!(key(app, VK_F6, &[VK_SHIFT], false));
+    assert_eq!(app.chrome.ui.keyboard.focused(), Some(at(0, Side::Output)));
+    assert!(key(app, VK_RETURN, &[VK_CONTROL], false));
+    assert_eq!(app.chrome.ui.keyboard.source(), Some(at(0, Side::Output)));
+    assert!(!app.chrome.idle());
+    assert!(key(app, VK_TAB, &[], false));
+    assert_eq!(app.chrome.ui.keyboard.focused(), Some(at(1, Side::Input)));
+    assert!(key(app, VK_RETURN, &[VK_CONTROL], false));
+    let pending = app.chrome.ui.pending.borrow();
+    let link = &pending.as_ref().expect("Chrome must queue a link").link;
+    assert_eq!(link.from_unit, app.documents[0].state.unit_id);
+    assert_eq!(link.to_unit, app.documents[1].state.unit_id);
+    assert!(app.chrome.ui.keyboard.source().is_none());
+}
+
 #[test]
 fn ctrl_enter_queues_one_link_through_original_transaction_and_ignores_repeat() {
     unsafe {
         let mut app = app();
-        key(&app, VK_F6, &[VK_SHIFT], false);
-        assert_eq!(app.chrome.ui.keyboard.focused(), Some(at(0, Side::Output)));
-        key(&app, VK_RETURN, &[VK_CONTROL], false);
-        assert_eq!(app.chrome.ui.keyboard.source(), Some(at(0, Side::Output)));
-        assert!(!app.chrome.idle());
-        key(&app, VK_TAB, &[], false);
-        assert_eq!(app.chrome.ui.keyboard.focused(), Some(at(1, Side::Input)));
-        key(&app, VK_RETURN, &[VK_CONTROL], false);
-        assert!(app.chrome.ui.pending.borrow().is_some());
-        assert!(app.chrome.ui.keyboard.source().is_none());
+        queue_first_output_to_second_input(&app);
         assert!(key(&app, VK_RETURN, &[VK_CONTROL], true));
         app.pending_link_changes();
         assert_eq!(app.workspace.links().len(), 1);
@@ -137,6 +144,29 @@ fn ctrl_enter_queues_one_link_through_original_transaction_and_ignores_repeat() 
         assert!(app.chrome.ui.keyboard.focused().is_none());
         assert!(app.chrome.idle());
         app.shutdown();
+    }
+}
+
+#[test]
+fn chrome_link_queue_rechecks_endpoint_locks_and_group_visibility_at_commit() {
+    unsafe {
+        for case in ["locked source", "locked target", "group-hidden target"] {
+            let mut app = app();
+            queue_first_output_to_second_input(&app);
+            let topology = app.workspace.topology_stamp();
+            // Do not refresh Chrome before consumption: these flags can change
+            // after the scene admitted a gesture but before the Application commits it.
+            match case {
+                "locked source" => app.documents[0].state.group_locked.set(true),
+                "locked target" => app.documents[1].state.group_locked.set(true),
+                _ => app.documents[1].state.group_hidden.set(true),
+            }
+            app.pending_link_changes();
+            assert!(app.chrome.ui.pending.borrow().is_none(), "{case}");
+            assert!(app.workspace.links().is_empty(), "{case}");
+            assert!(topology.matches(&app.workspace), "{case}");
+            app.shutdown();
+        }
     }
 }
 #[test]

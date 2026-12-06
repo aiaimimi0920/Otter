@@ -38,11 +38,15 @@ mod tests {
     use super::*;
     #[test]
     fn independent_alpha_is_finite_bounded_and_defaults_to_legacy_opaque() {
-        assert_eq!(PaintAlpha::default(), PaintAlpha::new(1.0, 1.0).unwrap());
+        let default = PaintAlpha::default();
+        assert_eq!((default.stroke(), default.fill()), (1.0, 1.0));
         for invalid in [-1.0, 1.01, f32::INFINITY, f32::NAN] {
             assert!(PaintAlpha::new(invalid, 0.5).is_none());
             assert!(PaintAlpha::new(0.5, invalid).is_none());
         }
-        assert_eq!(PaintAlpha::new(0.0, 0.25).unwrap().fill(), 0.25);
+        for (stroke, fill) in [(0.0, 0.25), (0.5, 1.0)] {
+            let alpha = PaintAlpha::new(stroke, fill).unwrap();
+            assert_eq!((alpha.stroke(), alpha.fill()), (stroke, fill));
+        }
     }
 }

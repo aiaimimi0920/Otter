@@ -30,10 +30,9 @@ impl Drop for Directory {
     }
 }
 #[test]
+#[ignore = "child entry invoked by lease_is_exclusive_across_processes_and_released_after_abrupt_exit"]
 fn lease_probe() {
-    let Some(root) = std::env::var_os("OTTER_NATIVE_WORKSPACE_LEASE_TEST") else {
-        return;
-    };
+    let root = std::env::var_os("OTTER_NATIVE_WORKSPACE_LEASE_TEST").expect("lease fixture root");
     let root = PathBuf::from(root);
     let base = root_dir();
     assert!(root.starts_with(&base) && root.parent() == Some(base.as_path()));
@@ -42,9 +41,9 @@ fn lease_probe() {
         let _profile = result.unwrap();
         std::process::exit(81); // Skip Drop to verify actual OS handle reclamation.
     }
-    assert!(
-        result.is_err(),
-        "second process must not share a workspace lease"
+    assert_eq!(
+        result.err().expect("exclusive lease").raw_os_error(),
+        Some(windows::Win32::Foundation::ERROR_SHARING_VIOLATION.0 as i32)
     );
 }
 #[test]
@@ -56,6 +55,7 @@ fn lease_is_exclusive_across_processes_and_released_after_abrupt_exit() {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
+            "--ignored",
             "--exact",
             "desktop::workspace_profile::tests::lease_probe",
             "--nocapture",
@@ -111,5 +111,6 @@ fn file_roots_and_parent_components_are_rejected_and_unique_recovery_is_found() 
     std::fs::write(&recovery, b"keep").unwrap();
     let profile = Profile::open(&directory.0).unwrap();
     assert!(profile.restore);
+    assert!(!profile.path.exists());
     assert_eq!(std::fs::read(recovery).unwrap(), b"keep");
 }

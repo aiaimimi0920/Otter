@@ -184,6 +184,10 @@ fn owned_list_rows_refine_the_quick_selector_and_crop_current_row() {
                 (area.bottom - area.top) as u32
             )
         );
+        assert_eq!(
+            crop.pixels.len(),
+            crop.width as usize * crop.height as usize * 4
+        );
         for (i, p) in crop.pixels.chunks_exact(4).enumerate() {
             let x = area.left + i as i32 % crop.width as i32;
             let y = area.top + i as i32 / crop.width as i32;

@@ -47,8 +47,12 @@ fn workflow_ack_requires_protocol_request_and_workflow_identity() {
         );
     }
     assert_eq!(exchange::response(b"not-json", request), Ok(false));
+    let mut at_limit = serde_json::to_vec(&valid).unwrap();
+    at_limit.resize(1024 * 1024, b' ');
+    assert_eq!(exchange::response(&at_limit, request), Ok(true));
+    at_limit.push(b' ');
     assert_eq!(
-        exchange::response(&vec![b' '; 1024 * 1024 + 1], request),
+        exchange::response(&at_limit, request),
         Err(exchange::Error::InvalidResponse)
     );
 }
@@ -149,7 +153,7 @@ fn workflow_exchange_validates_remote_identity_and_does_not_advance_batch() {
                 thread::sleep(Duration::from_millis(400));
                 return;
             }
-            socket.send(Message::Text(json!({"protocolVersion":"loom.hook.v1","requestId":"unrelated","status":"succeeded","data":{"workflowId":"hook-live"}}).to_string())).unwrap();
+            socket.send(Message::Text(json!({"protocolVersion":"loom.hook.v1","requestId":"unrelated","status":if mode == "success" {"failed"} else {"succeeded"},"data":{"workflowId":"hook-live"}}).to_string())).unwrap();
             socket.send(Message::Text(json!({"protocolVersion":"loom.hook.v1","requestId":request["params"]["requestId"],"status":if mode == "rejected" {"failed"} else {"succeeded"},"data":{"workflowId":if mode == "wrong-workflow" {"other"} else {"hook-live"}}}).to_string())).unwrap();
         });
         let saved = br#"{"documentRevision":1,"stickers":[],"links":[]}"#;

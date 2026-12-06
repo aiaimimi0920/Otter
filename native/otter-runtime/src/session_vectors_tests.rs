@@ -166,7 +166,7 @@ fn brush_mosaic_restores_its_mask_width_and_rounded_grid_strength() {
     assert!(restore(Some(&rectangle)).is_err());
 }
 #[test]
-fn blur_restore_requires_matching_prepared_resource_and_shares_it_between_paths() {
+fn blur_restore_preserves_two_paths_using_the_supplied_prepared_resource() {
     let effect = |id: &str| {
         serde_json::json!({"id":id,"type":"blur","zIndex":0,
         "points":[{"x":2,"y":2},{"x":6,"y":6}],"brushWidth":12,"strength":4.4,
@@ -197,6 +197,8 @@ fn blur_restore_requires_matching_prepared_resource_and_shares_it_between_paths(
         },
     )
     .unwrap();
+    assert_eq!(restored.ids, ["one", "two"]);
+    assert_eq!(restored.editor.elements().len(), 2);
     for stroke in restored.editor.elements() {
         assert_eq!(stroke.tool, Tool::Blur);
         assert_eq!(stroke.width, 12.0);

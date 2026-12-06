@@ -244,7 +244,12 @@ fn closed_origin_and_oversized_file_are_rejected() {
             if !oversized {
                 SendMessageW(app.documents[0].window.0, WM_CLOSE, None, None);
             }
-            assert!(finish(&mut app).is_err());
+            let expected = if oversized {
+                "Session file exceeds budget"
+            } else {
+                "Naming import requester closed"
+            };
+            assert_eq!(finish(&mut app).unwrap_err().message(), expected);
             assert_eq!(*app.naming.borrow(), Settings::default());
             assert!(app.naming_import_job.is_none());
             assert_eq!(fs::read(&fixture.0).unwrap(), bytes);
@@ -256,19 +261,30 @@ fn closed_origin_and_oversized_file_are_rejected() {
 fn invalid_file_and_late_result_do_not_replace_current_settings() {
     unsafe {
         let _environment = environment();
-        for bytes in [
-            br#"{"schemaVersion":3}"#.as_slice(),
-            br#"{"fileNaming":{"stickerSavePattern":"imported"}}"#,
+        for (bytes, edit, expected) in [
+            (
+                br#"{"schemaVersion":3}"#.as_slice(),
+                None,
+                "Unsupported app settings schemaVersion",
+            ),
+            (
+                br#"{"fileNaming":{"stickerSavePattern":"imported"}}"#.as_slice(),
+                Some("newer"),
+                "Naming settings changed during import",
+            ),
         ] {
             let fixture = Fixture::new(bytes);
             let mut app = app();
             queue(&app);
             app.pending_naming_import_with(|_, _| Ok(Some(fixture.0.clone())))
                 .unwrap();
-            app.naming.borrow_mut().sticker_save_pattern = "newer".into();
-            assert!(finish(&mut app).is_err());
+            if let Some(edit) = edit {
+                app.naming.borrow_mut().sticker_save_pattern = edit.into();
+            }
+            let before = app.naming.borrow().clone();
+            assert_eq!(finish(&mut app).unwrap_err().message(), expected);
             assert!(app.naming_import_job.is_none());
-            assert_eq!(app.naming.borrow().sticker_save_pattern, "newer");
+            assert_eq!(*app.naming.borrow(), before);
             assert_eq!(fs::read(&fixture.0).unwrap(), bytes);
         }
     }

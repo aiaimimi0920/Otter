@@ -41,7 +41,16 @@ fn surface_edit_order_full_queue_reports_failure_without_stale_form_values() {
             Ok(())
         })
         .unwrap();
-    assert_eq!(next(&window).1["payload"]["value"], "0");
+    for n in 0..16 {
+        let expected = n.to_string();
+        for phase in ["input", "change"] {
+            let (events, wire) = next(&window);
+            assert_eq!(wire["event"], phase);
+            assert_eq!(wire["payload"]["value"], expected);
+            window.settle_edits(&events).unwrap();
+        }
+    }
+    assert!(!window.has_pending_edit());
 }
 fn commit(window: &SurfaceWindow, edit: HWND) {
     unsafe {

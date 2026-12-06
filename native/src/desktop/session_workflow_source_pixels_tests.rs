@@ -46,37 +46,37 @@ fn bake(extra: Value, upstream: bool) -> crate::desktop::image::Image {
 #[test]
 fn workflow_bake_uses_preview_upstream_manual_and_raster_override_pixels() {
     let _com = crate::desktop::Apartment::new().unwrap();
-    for (extra, upstream, channel) in [
-        (json!({}), false, 1usize),
-        (json!({}), true, 2),
+    for (case, extra, upstream, colors) in [
+        ("preview", json!({}), false, [0, 200, 0]),
+        ("upstream", json!({}), true, [0, 0, 200]),
         (
+            "upstream disabled",
             json!({"stickerEditPropagation":{"acceptUpstream":false}}),
             true,
-            1,
+            [0, 200, 0],
         ),
         (
-            json!({"params":{"image_path":inline([0,0,200,255])}}),
+            "manual",
+            json!({"params":{"image_path":inline([200,200,0,255])}}),
             false,
-            2,
+            [200, 200, 0],
         ),
         (
+            "raster override",
             json!({"rasterizedAnnotationLayerSrc":inline([0,0,0,0])}),
             true,
-            0,
+            [200, 0, 0],
         ),
     ] {
         let image = bake(extra, upstream);
-        assert!(
-            image.pixels[channel] > 80,
-            "unexpected pixel {:?}",
-            &image.pixels[..4]
-        );
-        for other in 0..3 {
-            if other != channel {
-                assert_eq!(image.pixels[other], 0);
+        assert_eq!((image.width, image.height), (2, 1), "{case}");
+        assert_eq!(image.pixels.len(), 8, "{case}");
+        for pixel in image.pixels.chunks_exact(4) {
+            for (&actual, expected) in pixel.iter().zip(colors) {
+                assert!(actual.abs_diff(expected / 2) <= 1, "{case}: {pixel:?}");
             }
+            assert!((127..=128).contains(&pixel[3]), "{case}: {pixel:?}");
         }
-        assert!((127..=128).contains(&image.pixels[3]));
     }
 }
 
@@ -90,9 +90,15 @@ fn workflow_bake_rejects_unadmitted_formal_output_file() {
     ],"links":[{"id":"edge","fromUnitId":"a","toUnitId":"b","fromPortId":"output","toPortId":"image"}]})).unwrap();
     let candidate =
         VectorCandidate::prepare(prepare(saved, None, &cancel).unwrap(), &cancel).unwrap();
-    assert!(candidate
+    let error = candidate
         .prepare_workflow_snapshot(&[json!({"id":"test"})], &cancel)
-        .is_err());
+        .err()
+        .expect("workflow accepted a file without an admitted root");
+    assert_eq!(error.code(), E_INVALIDARG);
+    assert_eq!(
+        error.message(),
+        "Workflow content preparation failed: Content"
+    );
 }
 
 #[test]

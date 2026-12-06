@@ -198,6 +198,10 @@ mod tests {
             .rotate_many_mode(&[0, 1], Point::default(), 90.0, true)
             .unwrap());
         assert_eq!(editor.revision(), revision + 1);
+        assert_eq!(editor.elements[0].rotation, 90.0);
+        assert_eq!(editor.elements[1].rotation, 0.0);
+        near(editor.elements[1].points[0], Point { x: 34.0, y: 10.0 });
+        near(editor.elements[1].points[1], Point { x: 30.0, y: 14.0 });
         for (stroke, center) in editor.elements.iter().zip(centers) {
             near(
                 crate::group_bounds::bounds(stroke).unwrap().center(),

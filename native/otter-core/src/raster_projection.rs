@@ -208,6 +208,7 @@ mod tests {
             .unwrap()
             .same_storage(&source));
         let output = project(&source, (2, 2), (4, 2), Rect { x: 1.0, ..full }, || false).unwrap();
+        assert_eq!(output.len(), 4 * 2 * 4);
         for row in output.chunks_exact(16) {
             assert_eq!(&row[..4], &[0; 4]);
             assert_eq!(&row[4..12], &[20, 40, 60, 128, 20, 40, 60, 128]);
@@ -257,6 +258,7 @@ mod tests {
             height: 2.0,
         };
         let output = project(&source, (1, 1), (3, 4), bounds, || false).unwrap();
+        assert_eq!(output.len(), 3 * 4 * 4);
         for (index, pixel) in output.chunks_exact(4).enumerate() {
             assert_eq!(
                 pixel,
@@ -269,7 +271,7 @@ mod tests {
         }
         let outside = Rect { x: 3.0, ..bounds };
         let output = project(&source, (1, 1), (3, 4), outside, || false).unwrap();
-        assert!(output.iter().all(|value| *value == 0));
+        assert_eq!(&output[..], &[0; 3 * 4 * 4]);
     }
 
     #[test]

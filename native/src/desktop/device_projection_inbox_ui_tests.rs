@@ -5,6 +5,28 @@ use std::sync::Arc;
 const ORIGIN: &str = "https://loom.example";
 #[path = "device_projection_recovery_ui_tests.rs"]
 mod recovery;
+
+struct Menu(HMENU);
+impl Menu {
+    unsafe fn new(state: &State) -> Self {
+        let menu = Self(CreatePopupMenu().unwrap());
+        append_menu(menu.0, state).unwrap();
+        menu
+    }
+
+    unsafe fn enabled(&self, command: usize) -> Option<bool> {
+        let flags = GetMenuState(self.0, command as u32, MF_BYCOMMAND);
+        (flags != u32::MAX).then_some(flags & MF_GRAYED.0 == 0)
+    }
+}
+impl Drop for Menu {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyMenu(self.0);
+        }
+    }
+}
+
 fn entry(accepted: bool) -> Arc<crate::projection_delivery::Invitation> {
     let mut value = crate::projection_delivery::tests::invitation(ORIGIN, accepted);
     value["sourceName"] = serde_json::json!("A&B".repeat(100));
@@ -25,34 +47,42 @@ fn real_projection_menu_and_queue_keep_shared_state_identity_and_bounded_labels(
         let window = window();
         let state = State::new(None, false).unwrap();
         let pending = entry(false);
+        let accepted = entry(true);
         let mut view = state.authorization.borrow_mut();
         view.origin = Some(ORIGIN.into());
-        view.projection.entries = vec![pending.clone(), entry(true)];
+        view.projection.entries = vec![pending.clone(), accepted.clone()];
         drop(view);
-        let menu = CreatePopupMenu().unwrap();
-        append_menu(menu, &state).unwrap();
-        for command in [inbox::REFRESH, inbox::REJECT_BASE, inbox::ACCEPT_BASE] {
-            assert_eq!(
-                GetMenuState(menu, command as u32, MF_BYCOMMAND) & MF_GRAYED.0,
-                0
-            );
+        let menu = Menu::new(&state);
+        for command in [
+            inbox::REFRESH,
+            inbox::REJECT_BASE,
+            inbox::ACCEPT_BASE,
+            inbox::REATTACH_BASE + 1,
+        ] {
+            assert_eq!(menu.enabled(command), Some(true), "command {command:#x}");
             assert!(crate::desktop::application::handles(command));
             assert!(crate::desktop::group_lock::allows(command));
         }
-        assert_ne!(
-            GetMenuState(menu, (inbox::REJECT_BASE + 1) as u32, MF_BYCOMMAND) & MF_GRAYED.0,
-            0
-        );
+        assert_eq!(menu.enabled(inbox::REJECT_BASE + 1), None);
+        assert_eq!(menu.enabled(inbox::ACCEPT_BASE + 1), None);
+        assert!(matches!(
+            inbox::request(&state.authorization.borrow(), inbox::REATTACH_BASE + 1),
+            Ok(inbox::Request::Reattach(selected)) if Arc::ptr_eq(&selected, &accepted)
+        ));
+        assert!(matches!(
+            inbox::request(&state.authorization.borrow(), inbox::ACCEPT_BASE),
+            Ok(inbox::Request::Accept(selected)) if Arc::ptr_eq(&selected, &pending)
+        ));
         let mut label = [0u16; 512];
         let length = GetMenuStringW(
-            menu,
+            menu.0,
             inbox::REJECT_BASE as u32,
             Some(&mut label),
             MF_BYCOMMAND,
         );
         let label = String::from_utf16(&label[..length as usize]).unwrap();
         assert!(label.contains("&&") && label.contains('…') && label.len() < 256);
-        DestroyMenu(menu).unwrap();
+        drop(menu);
         execute(window.0, &state, inbox::REFRESH).unwrap();
         assert!(matches!(
             state.authorization.borrow_mut().request.take(),
@@ -67,38 +97,66 @@ fn real_projection_menu_and_queue_keep_shared_state_identity_and_bounded_labels(
 fn projection_menu_and_requests_reject_busy_closed_cross_origin_and_accepted_candidates() {
     unsafe {
         let state = State::new(None, false).unwrap();
-        for mode in 0..8 {
+        for case in [
+            "closed",
+            "authorization busy",
+            "inbox busy",
+            "queued request",
+            "cross origin",
+            "accepted",
+            "no origin",
+            "account busy",
+            "targets busy",
+            "paused",
+        ] {
             let mut view = state.authorization.borrow_mut();
             *view = View::default();
-            view.origin = Some(
-                if mode == 4 {
-                    "https://other.example"
-                } else {
-                    ORIGIN
-                }
-                .into(),
+            let accepted = case == "accepted";
+            view.origin = Some(ORIGIN.into());
+            view.projection.entries = vec![entry(accepted)];
+            match case {
+                "closed" => view.closed = true,
+                "authorization busy" => view.busy = true,
+                "inbox busy" => view.projection.busy = true,
+                "queued request" => view.request = Some(Request::Cancel),
+                "cross origin" => view.origin = Some("https://other.example".into()),
+                "accepted" => {}
+                "no origin" => view.origin = None,
+                "account busy" => view.account.busy = true,
+                "targets busy" => view.targets.busy = true,
+                "paused" => view.consent.install_paused(true),
+                _ => unreachable!(),
+            }
+            let can_refresh = accepted || case == "cross origin";
+            assert_eq!(
+                inbox::request(&view, inbox::REFRESH).is_ok(),
+                can_refresh,
+                "{case}"
             );
-            view.projection.entries = vec![entry(mode == 5)];
-            view.closed = mode == 0;
-            view.busy = mode == 1;
-            view.projection.busy = mode == 2;
-            view.account.busy = mode == 7;
-            if mode == 3 {
-                view.request = Some(Request::Cancel);
+            let expected_error = if can_refresh {
+                "Projection selection expired"
+            } else {
+                "Projection inbox unavailable"
+            };
+            for command in [inbox::REJECT_BASE, inbox::ACCEPT_BASE] {
+                let error = inbox::request(&view, command).err().expect(case);
+                assert_eq!(error.message(), expected_error, "{case}: {command:#x}");
             }
-            if mode == 6 {
-                view.origin = None;
-            }
-            assert!(inbox::request(&view, inbox::REJECT_BASE).is_err());
-            assert!(inbox::request(&view, inbox::ACCEPT_BASE).is_err());
             drop(view);
-            let menu = CreatePopupMenu().unwrap();
-            append_menu(menu, &state).unwrap();
-            assert_ne!(
-                GetMenuState(menu, inbox::REJECT_BASE as u32, MF_BYCOMMAND) & MF_GRAYED.0,
-                0
+            let menu = Menu::new(&state);
+            assert_eq!(menu.enabled(inbox::REFRESH), Some(can_refresh), "{case}");
+            for command in [inbox::REJECT_BASE, inbox::ACCEPT_BASE] {
+                assert_eq!(
+                    menu.enabled(command),
+                    (!accepted).then_some(false),
+                    "{case}: {command:#x}"
+                );
+            }
+            assert_eq!(
+                menu.enabled(inbox::REATTACH_BASE),
+                accepted.then_some(true),
+                "{case}"
             );
-            DestroyMenu(menu).unwrap();
         }
     }
 }

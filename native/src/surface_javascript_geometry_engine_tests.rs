@@ -114,7 +114,7 @@ fn javascript_geometry_engine_conversion_reentrancy_style_sheet_throw_and_reject
 }
 
 #[test]
-fn javascript_geometry_engine_reports_native_callback_failures_without_worker_protocol_loss() {
+fn javascript_geometry_engine_mounts_native_single_and_batched_geometry() {
     for source in [
         include_str!("../tests/fixtures/javascript-geometry.js"),
         include_str!("../tests/fixtures/javascript-batch-geometry.js"),

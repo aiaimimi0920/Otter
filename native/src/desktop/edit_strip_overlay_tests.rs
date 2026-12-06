@@ -34,7 +34,13 @@ unsafe fn click(f: &Fixture, id: u16) {
 #[test]
 fn cached_buttons_enqueue_authorized_work_instead_of_mutating_attachments_in_the_button_callback() {
     unsafe {
-        for id in [catalog::OCR, catalog::TRANSLATE] {
+        for (id, command) in [
+            (catalog::OCR, "neuro.official/ocr.toggle-overlay"),
+            (
+                catalog::TRANSLATE,
+                "neuro.official/text-translation.toggle-overlay",
+            ),
+        ] {
             let f = Fixture::new();
             setup(&f);
             let stamp = f.state.extension_document.borrow().store.stamp();
@@ -44,6 +50,10 @@ fn cached_buttons_enqueue_authorized_work_instead_of_mutating_attachments_in_the
                 .select_tool(crate::editor::Tool::Brush);
             click(&f, id);
             assert!(crate::desktop::extension_commands::busy(&f.state));
+            assert_eq!(
+                crate::desktop::extension_commands::requested_command(&f.state).as_deref(),
+                Some(command)
+            );
             assert!(stamp.matches(&f.state.extension_document.borrow().store));
             assert_eq!(f.state.canvas.borrow().tool, crate::editor::Tool::Select);
             assert!(f.state.canvas.borrow().selection_enabled);
@@ -59,6 +69,8 @@ fn stale_busy_actions_are_rejected_and_source_change_invalidates_translation_not
         let stamp = f.state.extension_document.borrow().store.stamp();
         f.state.file_dialog.set(true);
         execute(f.owner.0, &f.state, catalog::OCR as usize, false);
+        assert!(!crate::desktop::extension_commands::busy(&f.state));
+        assert!(crate::desktop::extension_commands::requested_command(&f.state).is_none());
         assert!(stamp.matches(&f.state.extension_document.borrow().store));
         f.state.file_dialog.set(false);
         f.state.canvas.borrow_mut().normal_opacity = 0.5;

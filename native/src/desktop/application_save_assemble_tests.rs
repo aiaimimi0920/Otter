@@ -84,6 +84,11 @@ fn per_pin_position_lock_survives_workspace_encode_decode_and_unlock_removes_old
         let candidate = snapshot.assemble(&AtomicBool::new(false), plain).unwrap();
         let decoded = crate::session_document::decode(&candidate.bytes).unwrap();
         assert_eq!(decoded.windows[0].pin_locked, locked);
+        let wire: Value = serde_json::from_slice(&candidate.bytes).unwrap();
+        assert_eq!(
+            wire["stickers"][0].get("pinLocked"),
+            locked.then_some(&Value::Bool(true))
+        );
     }
 }
 #[test]
@@ -186,11 +191,21 @@ fn capture_metadata_is_saved_and_replaced_source_clears_old_metadata() {
 }
 #[test]
 fn capture_metadata_snapshot_rejects_invalid_range_depth_before_save_candidate() {
-    let mut captured = doc("s");
-    captured.capture_meta = Some(serde_json::json!({"dynamicRange":"hdr", "bitDepth":8}));
-    assert!(data(vec![captured])
-        .assemble(&AtomicBool::new(false), plain)
-        .is_err());
+    let captured = |depth| {
+        let mut captured = doc("s");
+        captured.capture_meta = Some(serde_json::json!({
+            "dynamicRange":"hdr", "bitDepth":depth, "colorSpace":"bt2020-pq"
+        }));
+        data(vec![captured])
+    };
+    let cancel = AtomicBool::new(false);
+    captured(16).assemble(&cancel, plain).unwrap();
+    assert!(matches!(
+        captured(8).assemble(&cancel, |_, _| panic!(
+            "invalid metadata reached content encoding"
+        )),
+        Err(Error::Window)
+    ));
 }
 #[test]
 fn current_snapshot_not_original_topology_drives_add_remove_and_groups() {

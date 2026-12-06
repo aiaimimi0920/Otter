@@ -47,7 +47,7 @@ fn sender_tracked_preparation_error_and_panic_keep_original_request_after_join()
     }
 }
 #[test]
-fn sender_tracked_preparation_late_revocation_keeps_original_and_does_not_connect() {
+fn sender_tracked_preparation_late_stop_keeps_original_and_does_not_connect() {
     let (listener, client, _, pem) = crate::device_session_client::tests::fixture_with_pem();
     let (directory, _store, request) = prepared(&client);
     let original = request.clone();

@@ -127,7 +127,8 @@ fn held_worker_releases_shared_lock_and_drains_without_network_or_lease_revocati
     std::thread::sleep(Duration::from_millis(40));
     assert!(shared.lock().frozen && !shared.lock().stopped);
     drop(worker);
-    assert!(!lease.is_revoked() && listener.accept().is_err());
+    assert!(!lease.is_revoked());
+    assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
 }
 #[test]
 fn retiring_only_clears_its_own_preparation_and_never_new_generation() {

@@ -1,33 +1,41 @@
 use super::*;
 #[test]
-fn loom_optional_maps_accept_null_or_missing_without_losing_tree_data() {
-    for explicit_null in [false, true] {
+fn loom_optional_maps_normalize_null_and_missing_but_preserve_object_values() {
+    for case in ["missing", "null", "object"] {
         let mut root = serde_json::json!({"id":"root","type":"column",
             "events":{"click":"activate"},"children":[{"id":"title","type":"text",
             "props":{"text":"股票盯盘"},"layout":null,"style":null,"accessibility":null}]});
-        if explicit_null {
-            for key in ["props", "layout", "style", "accessibility"] {
-                root[key] = Value::Null;
+        let fields = [
+            ("props", serde_json::json!({"text":"kept"})),
+            ("layout", serde_json::json!({"width":120})),
+            ("style", serde_json::json!({"color":"#fff"})),
+            ("accessibility", serde_json::json!({"label":"Title"})),
+        ];
+        for (key, values) in &fields {
+            match case {
+                "null" => root[*key] = Value::Null,
+                "object" => root[*key] = values.clone(),
+                _ => {}
             }
         }
         let scene = Scene::parse(&serde_json::to_vec(&root).unwrap()).unwrap();
-        assert_eq!(scene.node_count(), 2);
+        assert_eq!(scene.node_count(), 2, "{case}");
         let root = scene.root();
-        assert!(root.props().is_empty());
-        assert!(root.layout().is_empty());
-        assert!(root.style().is_empty());
-        assert!(root.accessibility().is_empty());
+        for ((key, values), actual) in fields.into_iter().zip([
+            root.props(),
+            root.layout(),
+            root.style(),
+            root.accessibility(),
+        ]) {
+            if case == "object" {
+                assert_eq!(actual, values.as_object().unwrap(), "{key}");
+            } else {
+                assert!(actual.is_empty(), "{case}: {key}");
+            }
+        }
         assert_eq!(root.events()["click"], "activate");
         assert_eq!(root.children()[0].props()["text"], "股票盯盘");
     }
-}
-#[test]
-fn loom_optional_maps_preserve_object_values() {
-    let scene = Scene::parse(br##"{"id":"title","type":"text","props":{"text":"kept"},"layout":{"width":120},"style":{"color":"#fff"},"accessibility":{"label":"Title"}}"##).unwrap();
-    assert_eq!(scene.root().props()["text"], "kept");
-    assert_eq!(scene.root().layout()["width"], 120);
-    assert_eq!(scene.root().style()["color"], "#fff");
-    assert_eq!(scene.root().accessibility()["label"], "Title");
 }
 #[test]
 fn loom_optional_maps_reject_non_object_non_null_values() {

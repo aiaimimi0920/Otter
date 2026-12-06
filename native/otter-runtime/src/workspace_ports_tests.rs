@@ -18,10 +18,9 @@ fn visibility_roundtrip_chinese_reset_and_clone_are_independent() {
     ));
     assert_eq!(empty.get("中文🙂"), None);
     assert_eq!(hidden.get("中文🙂"), Some(false));
-    assert_eq!(
-        Visibility::read(&serde_json::to_string(&shown).unwrap()).unwrap(),
-        shown
-    );
+    let wire = serde_json::to_string(&shown).unwrap();
+    assert_eq!(wire, r#"{"中文🙂":true}"#);
+    assert_eq!(Visibility::read(&wire).unwrap(), shown);
     assert!(shown.edited("中文🙂", None).unwrap().is_empty());
 }
 #[test]
@@ -39,7 +38,10 @@ fn malformed_duplicate_nonboolean_null_and_invalid_names_are_rejected() {
         assert!(Visibility::read(raw).is_err(), "{raw}");
     }
     for name in ["".into(), "x".repeat(257), "a\0b".into()] {
-        assert!(Visibility::default().edited(&name, Some(true)).is_err());
+        assert_eq!(
+            Visibility::default().edited(&name, Some(true)),
+            Err(Error::InvalidPort)
+        );
     }
 }
 #[test]
@@ -53,13 +55,31 @@ fn count_and_byte_budgets_reject_without_changing_the_candidate() {
     let value = Visibility::read(&raw).unwrap();
     assert_eq!(value.edited("extra", Some(true)), Err(Error::Capacity));
     assert_eq!(value.get("extra"), None);
-    assert!(Visibility::read(&format!("{}{{}}", " ".repeat(MAX_BYTES))).is_err());
-    let large: BTreeMap<_, _> = (0..200)
-        .map(|i| (format!("{i}{}", "x".repeat(200)), true))
+
+    let padded = format!(r#"{{"kept":true}}{}"#, " ".repeat(MAX_BYTES - 13));
+    assert_eq!(padded.len(), MAX_BYTES);
+    assert_eq!(Visibility::read(&padded).unwrap().get("kept"), Some(true));
+    assert_eq!(Visibility::read(&(padded + " ")), Err(Error::Capacity));
+
+    let mut dense: BTreeMap<_, _> = (0..124)
+        .map(|i| (format!("{i:03}{}", "x".repeat(253)), true))
         .collect();
-    let raw = serde_json::to_string(&large).unwrap();
-    assert!(Visibility::read(&raw).is_err());
-    assert!(serde_json::from_str::<Visibility>(&raw).is_err());
+    let raw = serde_json::to_string(&dense).unwrap();
+    let last = "z".repeat(MAX_BYTES - raw.len() - 8);
+    dense.insert(last.clone(), true);
+    let raw = serde_json::to_string(&dense).unwrap();
+    assert_eq!(raw.len(), MAX_BYTES);
+    let value = serde_json::from_str::<Visibility>(&raw).unwrap();
+    assert_eq!(value.get(&last), Some(true));
+    assert_eq!(value.edited(&last, Some(false)), Err(Error::Capacity));
+    assert_eq!(value.get(&last), Some(true));
+    dense.insert(last, false);
+    let raw = serde_json::to_string(&dense).unwrap();
+    assert_eq!(raw.len(), MAX_BYTES + 1);
+    assert!(serde_json::from_str::<Visibility>(&raw)
+        .unwrap_err()
+        .to_string()
+        .starts_with("port visibility byte limit exceeded"));
 }
 #[test]
 fn appearance_changes_do_not_retire_execution_identity_or_topology_or_links() {

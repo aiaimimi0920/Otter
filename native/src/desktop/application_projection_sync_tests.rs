@@ -181,10 +181,6 @@ fn projection_sync_late_edit_discards_completed_frame_and_holds_original_permit_
         let rx = sync_peer(&mut fixture, vec![1]);
         completed(&mut fixture, &rx);
         let mut retry = fixture.ticket().retry();
-        assert_eq!(
-            retry.activate(),
-            Err(crate::projection_delivery::journal::Error::Busy)
-        );
         let doc = fixture
             .app
             .documents
@@ -202,6 +198,10 @@ fn projection_sync_late_edit_discards_completed_frame_and_holds_original_permit_
                 .unwrap();
             assert!(canvas.editor.commit());
         }
+        assert_eq!(
+            retry.activate(),
+            Err(crate::projection_delivery::journal::Error::Busy)
+        );
         poll(&mut fixture);
         joined(&mut fixture);
         assert!(source(&fixture).same_storage(&old));

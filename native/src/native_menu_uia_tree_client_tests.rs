@@ -55,6 +55,7 @@ fn windows_uia_walks_across_popup_hwnd_and_returns_to_same_logical_parent() {
     query(hwnd, walk_and_invoke, || menu.poll().unwrap());
     menu.poll().unwrap();
     assert_eq!(menu.take_command(), Some(42));
+    assert!(menu.take_command().is_none());
     assert!(menu.closed());
 }
 
@@ -91,7 +92,10 @@ fn focus_child_then_parent(hwnd: usize) -> Result<()> {
             expand.CurrentExpandCollapseState()?,
             ExpandCollapseState_Collapsed
         );
-        assert!(child.CurrentName().is_err());
+        assert_eq!(
+            child.CurrentName().unwrap_err().code().0,
+            UIA_E_ELEMENTNOTAVAILABLE as i32
+        );
     }
     Ok(())
 }

@@ -249,6 +249,11 @@ impl Panel {
         }
         Ok(())
     }
+    #[cfg(test)]
+    pub(crate) fn buffered_input(&self) -> Vec<Event> {
+        self.data.events.borrow().iter().copied().collect()
+    }
+
     pub fn next_event(&self) -> Option<Event> {
         if self.data.failed.get() || self.data.destroyed.get() {
             return Some(Event::Cancel);

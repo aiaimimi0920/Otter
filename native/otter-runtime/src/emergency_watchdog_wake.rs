@@ -183,11 +183,13 @@ pub(super) fn run_event_driven(
 mod tests {
     use super::*;
     #[test]
-    fn raw_input_sink_creates_and_drops_cleanly_without_polling() {
+    fn raw_input_sink_drop_destroys_its_window() {
         unsafe {
             let sink = Sink::new().unwrap();
-            assert!(!sink.hwnd.is_invalid());
+            let hwnd = sink.hwnd;
+            assert!(IsWindow(Some(hwnd)).as_bool());
             drop(sink);
+            assert!(!IsWindow(Some(hwnd)).as_bool());
         }
     }
 }

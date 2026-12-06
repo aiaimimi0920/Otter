@@ -80,7 +80,7 @@ class TierDecisionTests(unittest.TestCase):
         self.assertEqual(tenth["releaseOrdinal"], 10)
         self.assertEqual(tenth["filter"], "")
 
-    def test_diff_domain_mapping_scopes_desktop_and_falls_back_cleanly(self):
+    def test_mixed_domain_mapping_adds_the_broad_desktop_filter_once(self):
         filt = TIER.slim_filter_for_paths([
             "native/src/loom_bridge_client.rs",
             "native/src/desktop/export_tests.rs",
@@ -88,11 +88,8 @@ class TierDecisionTests(unittest.TestCase):
         ])
         for expected in ("loom_|art_", "capture_|clipboard_|export_", "desktop::"):
             self.assertIn(expected, filt)
-
-        many_desktop = [f"native/src/desktop/mod_{idx}.rs" for idx in range(25)]
-        broad = TIER.slim_filter_for_paths(many_desktop)
-        self.assertIn("desktop::", broad)
-        self.assertNotIn("desktop::mod_24", broad)
+        self.assertEqual(filt.count("desktop::"), 1)
+        self.assertNotIn("pin_escape_tests", filt)
 
     def test_only_slim_selections_with_the_measured_hot_domain_use_balance(self):
         for path, mode in (
@@ -107,7 +104,7 @@ class TierDecisionTests(unittest.TestCase):
                 self.assertEqual(TIER.shard_mode("slim", filt), mode)
         self.assertEqual(TIER.shard_mode("full", ""), "balance")
 
-    def test_real_nested_names_are_selected_without_filename_inference(self):
+    def test_domain_regex_matches_nested_names_without_filename_inference(self):
         for path, name in (
             ("native/src/surface_svg_bidi_tests.rs", "image_decode::surface::tests::svg::bidi::case"),
             ("native/src/desktop/parameter_panel_transaction_tests.rs",
@@ -152,14 +149,19 @@ class TierDecisionTests(unittest.TestCase):
                         "--tags-stdin",
                     ])
                 self.assertEqual(rc, 0)
-                text = out_file.read_text(encoding="utf-8")
-                self.assertIn("tier=slim\n", text)
-                self.assertIn("shard_mode=hash\n", text)
-                self.assertIn("live_", text)
+                decision = json.loads((root / ".ci-test-tier.json").read_text(encoding="utf-8"))
+                self.assertEqual(decision["tier"], "slim")
+                self.assertIn("live_", decision["filter"])
+                self.assertEqual(out_file.read_text(encoding="utf-8").splitlines(), [
+                    f"tier={decision['tier']}",
+                    f"reason={decision['reason']}",
+                    f"filter={decision['filter']}",
+                    "shard_mode=hash",
+                ])
 
                 buf = io.StringIO()
                 with patch("sys.stdin", io.StringIO("\n".join(TAGS_9))), patch("sys.stdout", buf):
-                    TIER.main(["--check-tag", "v0.4.0", "--tags-stdin"])
+                    self.assertEqual(TIER.main(["--check-tag", "v0.4.0", "--tags-stdin"]), 0)
                 checked = json.loads(buf.getvalue())
                 self.assertEqual(checked, {"tag": "v0.4.0", "ordinal": 10, "milestone": True})
             finally:

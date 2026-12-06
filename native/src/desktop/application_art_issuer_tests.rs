@@ -71,6 +71,11 @@ unsafe fn import(app: &mut Application, fixture: &Fixture, accept: bool) -> Resu
     }
     Ok(confirmations)
 }
+
+fn assert_refused(error: Error) {
+    assert_eq!(error.code(), E_ABORT);
+    assert_eq!(error.message(), "Art issuer trust change was not confirmed");
+}
 #[test]
 fn startup_installs_exact_trust_and_application_drop_revokes_it() {
     unsafe {
@@ -93,7 +98,7 @@ fn naming_import_cannot_silently_add_trust_and_decline_preserves_source() {
         let fixture = Fixture::new(&bytes(trust()));
         let mut app = app();
         let before = app.naming_document.clone();
-        assert!(import(&mut app, &fixture, false).is_err());
+        assert_refused(import(&mut app, &fixture, false).unwrap_err());
         assert!(Arc::ptr_eq(&before, &app.naming_document));
         assert!(app.naming_source.is_none());
         let (_owner, lease) = lease();
@@ -113,7 +118,7 @@ fn confirmed_import_then_removal_revoke_original_lease_without_extra_confirmatio
         assert_eq!(import(&mut app, &fixture, false).unwrap(), 0);
         assert!(!lease.is_revoked());
         let removed = Fixture::new(&bytes(Trust::default()));
-        assert!(import(&mut app, &removed, false).is_err());
+        assert_refused(import(&mut app, &removed, false).unwrap_err());
         assert!(!lease.is_revoked());
         assert_eq!(import(&mut app, &removed, true).unwrap(), 1);
         assert!(lease.is_revoked());
@@ -129,10 +134,14 @@ fn malformed_startup_or_import_never_replaces_existing_trust() {
         let (_owner, lease) = lease();
         let _authorization = app.art_issuers.authorize(ORIGIN, lease.clone()).unwrap();
         let before = app.naming_document.clone();
-        let bad=Fixture::new(br#"{"artIssuerTrust":{"issuers":[{"origin":"https://loom.example","keyId":"x","publicKey":"broken"}]}}"#);
-        assert!(startup(&mut app, &bad).is_err());
+        let bad = Fixture::new(br#"{"schemaVersion":2,"artIssuerTrust":{"issuers":[{"origin":"https://loom.example","keyId":"issuer:1","publicKey":"broken"}]}}"#);
+        let error = startup(&mut app, &bad).unwrap_err();
+        assert_eq!(error.code(), E_INVALIDARG);
+        assert_eq!(error.message(), "Invalid Art issuer key");
         assert!(Arc::ptr_eq(&before, &app.naming_document));
-        assert!(import(&mut app, &bad, true).is_err());
+        let error = import(&mut app, &bad, true).unwrap_err();
+        assert_eq!(error.code(), E_INVALIDARG);
+        assert_eq!(error.message(), "Invalid Art issuer key");
         assert!(Arc::ptr_eq(&before, &app.naming_document));
         assert!(!lease.is_revoked());
     }

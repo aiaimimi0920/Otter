@@ -25,37 +25,45 @@ fn flip(editor: &mut Editor, axis: Axis) {
 #[test]
 fn both_axes_pixels_pressed_and_history_move_in_one_step() {
     let mut editor = document();
-    let initial = editor.layers().unwrap().base.clone();
-    let mut states = vec![(editor.mirror_state(), initial.clone())];
-    for axis in [
+    let states = [
+        (false, false, [1, 2, 3, 4]),
+        (true, false, [2, 1, 4, 3]),
+        (true, true, [4, 3, 2, 1]),
+        (false, true, [3, 4, 1, 2]),
+        (false, false, [1, 2, 3, 4]),
+    ];
+    let assert_state = |editor: &Editor, (x, y, pixels): (bool, bool, [u8; 4])| {
+        assert_eq!(editor.mirror_state(), MirrorState { x, y });
+        let expected: Vec<_> = pixels.into_iter().flat_map(|n| [n, n, n, 255]).collect();
+        assert_eq!(&editor.layers().unwrap().base[..], expected.as_slice());
+    };
+    assert_state(&editor, states[0]);
+    for (axis, expected) in [
         Axis::Horizontal,
         Axis::Vertical,
         Axis::Horizontal,
         Axis::Vertical,
-    ] {
-        let expected = editor.mirror_state().toggled(axis);
+    ]
+    .into_iter()
+    .zip(states[1..].iter().copied())
+    {
         flip(&mut editor, axis);
-        assert_eq!(editor.mirror_state(), expected);
-        states.push((expected, editor.layers().unwrap().base.clone()));
+        assert_state(&editor, expected);
     }
-    assert_eq!(editor.mirror_state(), MirrorState::default());
-    assert_eq!(editor.layers().unwrap().base, initial);
-    for (mirror, base) in states[..4].iter().rev() {
+    for &expected in states[..4].iter().rev() {
         assert!(editor.undo());
-        assert_eq!(editor.mirror_state(), *mirror);
-        assert_eq!(editor.layers().unwrap().base, *base);
+        assert_state(&editor, expected);
     }
     assert!(!editor.undo());
-    for (mirror, base) in &states[1..] {
+    for &expected in &states[1..] {
         assert!(editor.redo());
-        assert_eq!(editor.mirror_state(), *mirror);
-        assert_eq!(editor.layers().unwrap().base, *base);
+        assert_state(&editor, expected);
     }
     assert!(!editor.redo());
     assert!(editor.undo());
     flip(&mut editor, Axis::Horizontal);
     assert!(!editor.redo());
-    assert_eq!(editor.mirror_state(), MirrorState { x: true, y: true });
+    assert_state(&editor, states[2]);
 }
 #[test]
 fn cancelled_stale_and_other_document_plans_cannot_change_pressed_state() {

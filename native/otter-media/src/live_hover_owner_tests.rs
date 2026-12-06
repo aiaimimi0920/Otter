@@ -74,7 +74,17 @@ fn control_epoch_survives_leave_but_changes_after_pause_and_clears_on_drop() {
     owner.control(true).unwrap();
     let first = native_protocol::value(window.0, native_protocol::EPOCH);
     assert_ne!(first, 0);
+    owner.active(true).unwrap();
+    assert_eq!(
+        unsafe { GetPropW(window.0, ACTIVE) },
+        owner.identity().token()
+    );
     owner.active(false).unwrap();
+    assert!(unsafe { GetPropW(window.0, ACTIVE) }.is_invalid());
+    assert_eq!(
+        native_protocol::value(window.0, native_protocol::EPOCH),
+        first
+    );
     owner.control(true).unwrap();
     assert_eq!(
         native_protocol::value(window.0, native_protocol::EPOCH),
@@ -100,8 +110,8 @@ fn control_snapshot_is_not_reissued_after_pause_or_identity_replacement() {
     owner.control(true).unwrap();
     let first = id.capture_control().unwrap();
     assert!(first.valid());
+    owner.active(true).unwrap();
     owner.active(false).unwrap();
-    owner.control(true).unwrap();
     assert!(first.valid(), "Leave must not revoke popup control");
     owner.control(false).unwrap();
     assert!(!first.valid());

@@ -65,17 +65,26 @@ fn journal_cancel_and_external_file_change_never_mutate_accepted_intent_or_repla
     let cancel = AtomicBool::new(false);
     let intent = intent();
     let mut store = Store::open(&root, &cancel).unwrap();
-    assert!(store.begin(intent.clone(), &AtomicBool::new(true)).is_err());
+    assert!(matches!(
+        store.begin(intent.clone(), &AtomicBool::new(true)),
+        Err(Error::Budget)
+    ));
     assert!(store.entries().is_empty() && !root.join("projection-account.json").exists());
     store.begin(intent.clone(), &cancel).unwrap();
     let original = std::fs::read(root.join("projection-account.json")).unwrap();
-    assert!(store.retire(&intent, &AtomicBool::new(true)).is_err());
+    assert!(matches!(
+        store.retire(&intent, &AtomicBool::new(true)),
+        Err(Error::Budget)
+    ));
     assert_eq!(
         std::fs::read(root.join("projection-account.json")).unwrap(),
         original
     );
     std::fs::write(root.join("projection-account.json"), b"external sentinel").unwrap();
-    assert!(store.retire(&intent, &cancel).is_err());
+    assert!(matches!(
+        store.retire(&intent, &cancel),
+        Err(Error::Response)
+    ));
     assert!(store.entries() == [intent]);
     assert_eq!(
         std::fs::read(root.join("projection-account.json")).unwrap(),

@@ -129,7 +129,10 @@ class GitScopeTests(unittest.TestCase):
         self.git('checkout', '-q', '--detach', self.base)
         self.write('README.md', '# Base branch update\n')
         base_tip = self.commit()
-        self.assertFalse(self.classify(head, base_tip, 'pull_request')['docs_only'])
+        result = self.classify(head, base_tip, 'pull_request')
+        self.assertFalse(result['docs_only'])
+        self.assertEqual(result['base'], self.base)
+        self.assertEqual(result['paths'], ['src/code.ts'])
 
     def test_deleted_docs_with_incoming_links_fail_documentation_check(self):
         self.write('docs/guide.md', '# Guide\n')
@@ -261,19 +264,21 @@ class DocumentationTests(unittest.TestCase):
     def test_only_known_sibling_contract_pairs_are_external(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            (root / 'docs').mkdir()
-            for source, targets in docs.SIBLING_CONTRACT_LINKS.items():
-                path = root / source
-                path.parent.mkdir(parents=True, exist_ok=True)
-                for target in targets:
-                    path.write_text(f'# Contract\n[external]({target})\n')
-                    self.assertEqual(docs.check_document(root, source), [])
-                    (root / 'README.md').write_text(path.read_text())
-                    self.assertTrue(docs.check_document(root, 'README.md'))
-                for target in ['../../Loom/protocol/unknown.md', '../../Other/docs/TILE_WALL.md',
-                               '../../Loom/docs/../private.md', '../../../outside.md']:
-                    path.write_text(f'# Contract\n[bad]({target})\n')
-                    self.assertTrue(docs.check_document(root, source))
+            for source, target, accepted in [
+                ('TILE_WALL_CLIENT.md', '../../../Loom/docs/TILE_WALL.md', True),
+                ('TILE_TERMINAL.md', '../../../Loom/protocol/WALL_PRESENTATION_API.md', True),
+                ('TILE_WALL_CLIENT.md', '../../../Loom/protocol/WALL_PRESENTATION_API.md', False),
+                ('TILE_WALL_CLIENT.md', '../../../Loom/protocol/unknown.md', False),
+                ('TILE_WALL_CLIENT.md', '../../../Other/docs/TILE_WALL.md', False),
+                ('TILE_WALL_CLIENT.md', '../../../Loom/docs/../private.md', False),
+                ('TILE_WALL_CLIENT.md', '../../../outside.md', False),
+            ]:
+                with self.subTest(source=source, target=target):
+                    path = root / 'docs' / 'features' / source
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(f'# Contract\n[external]({target})\n', encoding='utf-8')
+                    self.assertEqual(not docs.check_document(root, f'docs/features/{source}'),
+                                     accepted)
 
     def test_conflicts_empty_and_escape_links_fail(self):
         with tempfile.TemporaryDirectory() as directory:

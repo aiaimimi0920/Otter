@@ -307,12 +307,17 @@ unsafe fn verify_workflow_retirement(after_send: bool) {
             assert_eq!(request["method"], "loom.hook.workflow.sync");
             phase_tx.send(()).unwrap();
             // Do not answer. Closure proves the client released its transport.
-            assert!(matches!(
-                socket.read(),
+            match socket.read() {
                 Err(tungstenite::Error::Protocol(
-                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake
-                )) | Err(tungstenite::Error::Io(_))
-            ));
+                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+                )) => {}
+                Err(tungstenite::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+                    ) => {}
+                other => panic!("Retired workflow did not close the transport: {other:?}"),
+            }
         } else {
             // Confirm TLS started while leaving its response gated until publication returns.
             tcp.set_nonblocking(false).unwrap();

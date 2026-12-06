@@ -16,15 +16,18 @@ impl Fixture {
         Self(path)
     }
     fn acl(&self, grant: &str) {
+        // Use Windows PowerShell's .NET Framework APIs directly so this fixture
+        // does not depend on importing Microsoft.PowerShell.Security.
         let status = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", r#"
 $ErrorActionPreference='Stop'
 $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl=Get-Acl -LiteralPath $env:OTTER_CANDIDATE_TEST_PATH
+$directory=[IO.DirectoryInfo]::new($env:OTTER_CANDIDATE_TEST_PATH)
+$acl=$directory.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
 $acl.SetAccessRuleProtection($true,$false)
 foreach($rule in @($acl.Access)){ [void]$acl.RemoveAccessRuleSpecific($rule) }
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
 if($env:OTTER_CANDIDATE_TEST_GRANT){ $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'),$env:OTTER_CANDIDATE_TEST_GRANT,'ContainerInherit,ObjectInherit','None','Allow')) }
-Set-Acl -LiteralPath $env:OTTER_CANDIDATE_TEST_PATH -AclObject $acl
+$directory.SetAccessControl($acl)
 "#]).env("OTTER_CANDIDATE_TEST_PATH", &self.0).env("OTTER_CANDIDATE_TEST_GRANT", grant).status().unwrap();
         assert!(status.success());
     }

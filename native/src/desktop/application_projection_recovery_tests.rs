@@ -157,11 +157,12 @@ fn run_recovery(mode: u8) {
             .pixels
             .clone();
         let local_unit = app.documents[1].state.unit_id.clone();
-        if mode == 6 {
+        let externally_written = (mode == 6).then(|| {
             let mut changed = bytes.clone();
             changed.push(b' ');
-            std::fs::write(files.root().join("projection-receive.json"), changed).unwrap();
-        }
+            std::fs::write(files.root().join("projection-receive.json"), &changed).unwrap();
+            changed
+        });
         choose(&app);
         app.process_authorization_with_projection(|o| config(o, files.root()));
         assert!(app.remote_sessions.projection_pending());
@@ -197,12 +198,14 @@ fn run_recovery(mode: u8) {
                     &entry,
                     &app.authorization.borrow().projection.recovery.entries[0]
                 ));
-                assert_ne!(
+            }
+            if mode == 0 {
+                assert_eq!(
                     app.authorization.borrow().projection.status,
                     crate::ui_text::text("app-projection-unlink-confirmed")
                 );
-            } else if mode <= 1 {
-                assert_eq!(
+            } else {
+                assert_ne!(
                     app.authorization.borrow().projection.status,
                     crate::ui_text::text("app-projection-unlink-confirmed")
                 );
@@ -249,6 +252,12 @@ fn run_recovery(mode: u8) {
         drop(entry);
         let pending = Store::open(files.root()).unwrap().pending().unwrap();
         assert_eq!(pending.len(), usize::from(mode >= 4));
+        if let Some(expected) = externally_written {
+            assert_eq!(
+                std::fs::read(files.root().join("projection-receive.json")).unwrap(),
+                expected
+            );
+        }
     }
     let listener = server.join().unwrap();
     assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));

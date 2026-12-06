@@ -182,6 +182,7 @@ mod tests {
             &AtomicBool::new(false),
         )
         .unwrap();
+        assert_eq!((rewritten.expected_revision, rewritten.revision), (4, 5));
         original["documentRevision"] = json!(5);
         original["documentSchemaVersion"] = json!(1);
         original["stickers"][0]["src"] = json!("new.png");

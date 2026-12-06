@@ -139,7 +139,7 @@ fn cross_axis_and_cancelled_frames_preserve_axis_direction_and_pixels() {
     assert_eq!(detect.snapshot().frame_count, 3);
 }
 #[test]
-fn initial_preview_and_final_share_pixels_without_fabricating_axis_or_direction() {
+fn initial_preview_and_final_match_the_first_frame_without_fabricating_axis_or_direction() {
     let first = frame(0, 0, None);
     let mut detect = Detect::new(first.clone());
     let cancel = AtomicBool::new(false);
@@ -158,7 +158,10 @@ fn initial_preview_and_final_share_pixels_without_fabricating_axis_or_direction(
     let spatial = detect.to_spatial(&cancel).unwrap();
     assert_eq!(spatial.detected_axis(), None);
     assert_eq!(spatial.position(), (0, 0));
-    assert!(detect.preview(&cancel).is_ok());
+    let preview = detect.preview(&cancel).unwrap();
+    assert_eq!((preview.width, preview.height), first.dimensions());
+    assert_eq!(preview.origin, 0);
+    assert_eq!(&*preview.pixels, first.bytes());
     assert!(matches!(
         detect.compose(&AtomicBool::new(true)),
         Err(Error::Cancelled)

@@ -2,11 +2,26 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+fn expected_burst(initial: PinRect) -> PinRect {
+    let factor = 1.1_f64.powf(2.5);
+    let anchored = |origin, pointer| {
+        // The anchor uses continuous scale, not the ratio of rounded window sizes.
+        (f64::from(origin) * factor + f64::from(pointer) * (1.0 - factor)).round() as i32
+    };
+    PinRect {
+        x: anchored(initial.x, 180),
+        y: anchored(initial.y, 160),
+        width: (f64::from(initial.width) * factor).round() as u32,
+        height: (f64::from(initial.height) * factor).round() as u32,
+    }
+}
+
 #[test]
 fn geometry_ack_between_wheel_packets_does_not_force_old_frames() {
     let _apartment = Apartment::new().unwrap();
     unsafe {
         let fixture = Fixture::new();
+        let expected = expected_burst(fixture.rect());
         let wp = WPARAM((30usize << 16) | MK_CONTROL.0 as usize);
         let lp = LPARAM(180 | (160 << 16));
         for _ in 0..10 {
@@ -29,6 +44,11 @@ fn geometry_ack_between_wheel_packets_does_not_force_old_frames() {
         )
         .as_bool());
         DispatchMessageW(&message);
+        assert_eq!(
+            fixture.rect(),
+            expected,
+            "no wheel delta may be lost across ACKs"
+        );
         assert!(
             !PeekMessageW(
                 &mut message,
@@ -163,9 +183,7 @@ fn queued_wheel_burst_commits_latest_geometry_without_replaying_old_frames() {
         {
             remaining += 1;
         }
-        let expected = crate::pin_geometry::WheelZoom::default()
-            .next(initial, (180, 160), 2.5)
-            .unwrap();
+        let expected = expected_burst(initial);
         eprintln!(
             "wheel-burst first_dispatch_ms={} remaining={} actual={:?} expected={:?}",
             elapsed.as_millis(),
@@ -249,12 +267,17 @@ fn rapid_retarget_keeps_full_delta_and_external_move_or_lock_cancels() {
         assert_eq!(fixture.rect(), expected);
         input(&fixture, 120);
         let locked = fixture.rect();
+        assert!(animation::wheel_spinning(&fixture.state));
+        let proxy = preview::handle(&fixture.state).unwrap();
         fixture.state.group_locked.set(true);
         animation::settle(fixture.window.0, &fixture.state);
         assert_eq!(fixture.rect(), locked);
+        assert!(!IsWindow(Some(proxy)).as_bool());
         fixture.state.group_locked.set(false);
         input(&fixture, 120);
         let moved = fixture.rect();
+        assert!(animation::wheel_spinning(&fixture.state));
+        let proxy = preview::handle(&fixture.state).unwrap();
         SetWindowPos(
             fixture.window.0,
             None,
@@ -268,6 +291,7 @@ fn rapid_retarget_keeps_full_delta_and_external_move_or_lock_cancels() {
         animation::settle(fixture.window.0, &fixture.state);
         assert_eq!((fixture.rect().x, fixture.rect().y), (400, 300));
         assert_eq!(fixture.rect().width, moved.width);
+        assert!(!IsWindow(Some(proxy)).as_bool());
     }
 }
 

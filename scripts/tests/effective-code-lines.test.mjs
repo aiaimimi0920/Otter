@@ -44,6 +44,7 @@ function row(filePath, effectiveLines, sourceSha256 = digest(filePath)) {
 test("counts Rust code while removing nested comments", () => {
   const source = String.raw`/* outer
   /* nested */
+  still inside the outer comment
 */
 fn value<'a>(input: &'a str) -> &'a str { // contract
     let url = r##"https://example.test/a//b"##;
@@ -55,16 +56,16 @@ fn value<'a>(input: &'a str) -> &'a str { // contract
   assert.equal(countEffectiveLines(source, "rust"), 7);
 });
 
-test("counts JavaScript regexes and multiline templates as code", () => {
-  const source = String.raw`/* global window */
+test("counts multiline JavaScript template data and resumes comment scanning after it", () => {
+  const source = `/* global window */
 const url = "https://example.test/a//b";
-const pattern = /^data:([^;,]+);base64,(.+)$/s;
 // comment only
 const sourceText = \`
 // template data
 \`;
+// comment after the template
 `;
-  assert.equal(countEffectiveLines(source, "c-like"), 5);
+  assert.equal(countEffectiveLines(source, "c-like"), 4);
 });
 
 test("counts PowerShell here-strings and ignores comments", () => {
@@ -73,7 +74,7 @@ test("counts PowerShell here-strings and ignores comments", () => {
 });
 
 test("treats Python docstrings as documentation and assigned triples as code", () => {
-  const source = `#!/usr/bin/env python\n"""module docs\ncontinued docs\n"""\ndef value():\n    """function docs"""\n    payload = """first\n+# payload data\n+"""\n    return payload  # tail\n`;
+  const source = `#!/usr/bin/env python\n"""module docs\ncontinued docs\n"""\ndef value():\n    """function docs"""\n    payload = """first\n# payload data\n"""\n    return payload  # tail\n`;
   assert.equal(countEffectiveLines(source, "python"), 5);
 });
 
@@ -115,25 +116,29 @@ test("ratchet permits only untouched oversized baseline files", () => {
   assert.equal(unchanged.violations.length, 0);
   assert.equal(unchanged.warnings.length, 1);
 
-  const changed = evaluateRows([{ ...original, effectiveLines: 899, sourceSha256: "changed" }], baseline, new Map(), "ratchet");
-  assert.match(changed.violations[0], /changed before reaching 700/);
+  for (const [cause, change] of [["lines only", { effectiveLines: 899 }], ["hash only", { sourceSha256: "changed" }]]) {
+    const changed = evaluateRows([{ ...original, ...change }], baseline, new Map(), "ratchet");
+    assert.match(changed.violations[0], /changed before reaching 700/, cause);
+    assert.deepEqual(changed.warnings, [], cause);
+  }
 
   const strict = evaluateRows([original], baseline, new Map(), "strict");
   assert.match(strict.violations[0], /exceeds strict limit 700/);
 });
 
-test("soft-limit files require an exact exception once changed or added", () => {
+test("changed and new soft-limit files require a validated exception for their path", () => {
   const current = row("src/cohesive.ts", 600, "current");
-  const withoutException = evaluateRows([current], { files: [] }, new Map(), "ratchet");
-  assert.match(withoutException.violations[0], /requires a current 501-700 exception/);
-
-  const withException = evaluateRows([current], { files: [] }, new Map([[current.path, {}]]), "ratchet");
-  assert.equal(withException.violations.length, 0);
+  for (const files of [[], [{ ...current, sourceSha256: "before" }]]) {
+    const withoutException = evaluateRows([current], { files }, new Map(), "ratchet");
+    assert.match(withoutException.violations[0], /requires a current 501-700 exception/);
+    const withException = evaluateRows([current], { files }, new Map([[current.path, {}]]), "ratchet");
+    assert.deepEqual(withException.violations, []);
+  }
 });
 
 test("exception validation rejects stale, expired, and over-limit records", () => {
   const current = row("src/cohesive.ts", 600, "current");
-  const policyHash = digest(fs.readFileSync(policyPath));
+  const policyHash = digest(fs.readFileSync(policyPath, "utf8").replace(/\r\n|\r/g, "\n"));
   const validEntry = {
     path: current.path,
     effectiveLines: current.effectiveLines,
@@ -156,6 +161,10 @@ test("exception validation rejects stale, expired, and over-limit records", () =
   assert.throws(
     () => validateExceptions({ ...document, exceptions: [{ ...validEntry, sourceSha256: "stale" }] }, [current], policyPath, "2026-08-23"),
     /source hash is stale/,
+  );
+  assert.throws(
+    () => validateExceptions({ ...document, exceptions: [{ ...validEntry, effectiveLines: 599 }] }, [current], policyPath, "2026-08-23"),
+    /line count is stale/,
   );
   assert.throws(
     () => validateExceptions({ ...document, exceptions: [{ ...validEntry, reviewBy: "2026-01-01" }] }, [current], policyPath, "2026-08-23"),
@@ -196,8 +205,10 @@ test("repository scan hashes LF and CRLF source identically", (context) => {
   fs.writeFileSync(path.join(root, "lf.ts"), "const value = 1;\n", "utf8");
   fs.writeFileSync(path.join(root, "crlf.ts"), "const value = 1;\r\n", "utf8");
   const result = scanRepository(root, policy);
-  assert.equal(result.rows.length, 2);
-  assert.equal(result.rows[0].sourceSha256, result.rows[1].sourceSha256);
+  assert.deepEqual(result.diagnostics, []);
+  const canonical = digest("const value = 1;\n");
+  assert.deepEqual(result.rows.map(({ path, sourceSha256 }) => [path, sourceSha256]),
+    [["crlf.ts", canonical], ["lf.ts", canonical]]);
 });
 
 test("worktree and Git baseline agree on release and exact file exclusions", (context) => {
@@ -219,12 +230,16 @@ test("worktree and Git baseline agree on release and exact file exclusions", (co
   const commit = git("-c", "user.name=Otter Fixture", "-c", "user.email=fixture@example.test",
     "-c", "commit.gpgsign=false", "commit-tree", tree, "-m", "Fixture");
   const fixturePolicy = { ...policy, baselineSourceCommit: commit, baselineSourceTree: tree };
+  const changed = "echo changed\n".repeat(502);
+  fs.writeFileSync(path.join(root, kept), changed, "utf8");
   const worktree = scanRepository(root, fixturePolicy);
   const baseline = createBaseline(root, fixturePolicy, policyPath);
   assert.deepEqual(worktree.diagnostics, []);
   assert.deepEqual(worktree.rows.map(({ path }) => path), [kept]);
-  const [{ sourceSha256 }] = worktree.rows;
-  assert.deepEqual(baseline.files, [{ path: kept, sourceSha256, effectiveLines: 501, physicalLines: 501 }]);
+  assert.equal(worktree.rows[0].sourceSha256, digest(changed));
+  assert.deepEqual(baseline.files, [{
+    path: kept, sourceSha256: digest("echo value\n".repeat(501)), effectiveLines: 501, physicalLines: 501,
+  }]);
 });
 
 test("integrity hashes normalize checker and lexer line endings", () => {

@@ -43,18 +43,30 @@ mod tests {
     }
     #[test]
     fn batch_decodes_all_in_order_and_requires_bounded_nonempty_input() {
-        let paths = vec![image_path(), image_path()];
+        let other = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../third_party/resvg-0.48.1/examples/ferris.png");
+        let paths = vec![image_path(), other];
         let documents = load_inputs(Input::Files(paths), true, &AtomicBool::new(false))
             .unwrap()
             .unwrap();
-        assert_eq!(documents.len(), 2);
-        assert!(documents.iter().all(|document| document.image.width == 32));
+        assert_eq!(
+            documents
+                .iter()
+                .map(|document| (document.image.width, document.image.height))
+                .collect::<Vec<_>>(),
+            [(32, 32), (1200, 800)]
+        );
         for paths in [Vec::new(), vec![image_path(); MAX_BATCH + 1]] {
-            assert!(load_inputs(Input::Files(paths), true, &AtomicBool::new(false)).is_err());
+            assert_eq!(
+                load_inputs(Input::Files(paths), true, &AtomicBool::new(false))
+                    .err()
+                    .as_deref(),
+                Some("Image import batch exceeds limit")
+            );
         }
     }
     #[test]
-    fn batch_cancellation_and_late_decode_failure_publish_no_partial_result() {
+    fn precancelled_or_bad_second_file_returns_no_partial_batch() {
         let paths = vec![image_path(), image_path()];
         assert!(
             load_inputs(Input::Files(paths), true, &AtomicBool::new(true))

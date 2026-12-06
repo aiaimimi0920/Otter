@@ -48,10 +48,18 @@ fn secret_aliases_and_duplicate_declarations_never_expose_defaults() {
         {"id":"a","default":"also private"}
     ]});
     let capability = Capability::new(&raw).unwrap();
-    for param in capability.parameters() {
-        assert!(param.secret);
-        assert!(param.default.is_none());
-    }
+    assert_eq!(
+        capability
+            .parameters()
+            .map(|param| (param.id, param.secret, param.default))
+            .collect::<Vec<_>>(),
+        [
+            ("a", true, None),
+            ("b", true, None),
+            ("c", true, None),
+            ("a", true, None)
+        ]
+    );
 }
 
 #[test]

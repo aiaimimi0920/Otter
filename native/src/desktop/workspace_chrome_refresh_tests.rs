@@ -283,7 +283,7 @@ fn bound_chrome_resize_never_paints_the_previous_viewport_in_the_new_client() {
     check_zoom_chrome(Some(desktop::render_commands::SOFTWARE));
 }
 #[test]
-fn gpu_zoom_masks_native_geometry_until_complete_preview_and_restores_chrome() {
+fn default_renderer_zoom_preserves_current_viewport_and_border_surface() {
     check_zoom_chrome(None);
 }
 fn check_zoom_chrome(command: Option<usize>) {

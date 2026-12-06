@@ -1,5 +1,119 @@
 //! Real HWND verification of menu requests, modal transactions, pruning, and settings save/autosave; fixtures inject dialog selections.
 use super::*;
+
+// Inject the dialog result, not a second implementation of the transaction.
+pub(in crate::desktop::application) unsafe fn verify_shared_preferences(
+    app: &mut Application,
+) -> Result<()> {
+    use crate::desktop::{cache_input, context_menu, group_lock, naming_input};
+    let naming = naming_input::COMMAND;
+    let cache = cache_input::COMMAND;
+    assert!(group_lock::allows(naming) && group_lock::allows(cache));
+
+    let hwnd = app.documents[0].window.0;
+    let open =
+        |app: &Application, command| context_menu::execute(hwnd, &app.documents[0].state, command);
+    let snapshot = |app: &Application| Draft {
+        naming: app.naming.borrow().clone(),
+        cache: app.cache_policy.get(),
+        recycle: app.recycle_policy,
+    };
+    let before = snapshot(app);
+    let source = app.naming_document.clone();
+    let unchanged = |app: &Application| {
+        assert!(snapshot(app) == before);
+        assert!(std::sync::Arc::ptr_eq(&source, &app.naming_document));
+        assert!(!app.modals.blocked());
+        assert!(app.frozen_library.borrow().configure_recycle.is_none());
+    };
+
+    for (command, expected) in [(naming, Page::Naming), (cache, Page::Cache)] {
+        open(app, command)?;
+        app.edit_preferences_with(|app, owner, page, draft| {
+            assert_eq!(owner, hwnd);
+            assert!(page == expected && draft == before && app.modals.blocked());
+            // A second document must not queue another dialog while this one owns the modal.
+            let other = &app.documents[1];
+            context_menu::execute(other.window.0, &other.state, cache).unwrap();
+            None
+        })?;
+        unchanged(app);
+    }
+
+    let mut valid = before.clone();
+    valid.naming.sticker_save_pattern = "共享_{shortId}_{width}x{height}".into();
+    valid.naming.drag_export_pattern = "拖出_{title}".into();
+    valid.naming.clipboard_file_pattern = "剪贴板_{kind}".into();
+    valid.naming.title_max_length = 12;
+    valid.cache.temp_cache_max_bytes = 64 * 1024 * 1024;
+    valid.cache.temp_cache_retention_days = 4;
+    let mut bad_naming = valid.clone();
+    bad_naming.naming.sticker_save_pattern = "{bad}".into();
+    let mut bad_cache = valid.clone();
+    bad_cache.cache.temp_cache_max_bytes = 1;
+    for (label, draft) in [("naming", bad_naming), ("cache", bad_cache)] {
+        open(app, naming)?;
+        let error = app
+            .edit_preferences_with(|_, _, _, _| Some(draft))
+            .expect_err(label);
+        assert_eq!(error.code(), E_INVALIDARG, "{label}");
+        unchanged(app);
+    }
+
+    // Test both stale-value guards independently with an edit made by another document.
+    for (command, expected) in [(naming, Page::Naming), (cache, Page::Cache)] {
+        let mut concurrent = before.clone();
+        if expected == Page::Naming {
+            concurrent.naming.title_max_length = if before.naming.title_max_length == 17 {
+                18
+            } else {
+                17
+            };
+        } else {
+            concurrent.cache.temp_cache_retention_days =
+                if before.cache.temp_cache_retention_days == 0 {
+                    1
+                } else {
+                    0
+                };
+        }
+        open(app, command)?;
+        let error = app
+            .edit_preferences_with(|app, _, page, _| {
+                assert!(page == expected);
+                let other = &app.documents[1].state;
+                if page == Page::Naming {
+                    *other.naming.borrow_mut() = concurrent.naming.clone();
+                } else {
+                    other.cache_policy.set(concurrent.cache);
+                }
+                Some(valid.clone())
+            })
+            .expect_err("stale preferences draft");
+        assert_eq!(error.code(), E_ABORT);
+        assert!(snapshot(app) == concurrent);
+        *app.naming.borrow_mut() = before.naming.clone();
+        app.cache_policy.set(before.cache);
+        unchanged(app);
+    }
+
+    open(app, cache)?;
+    app.edit_preferences_with(|_, _, page, _| {
+        assert!(page == Page::Cache);
+        Some(valid.clone())
+    })?;
+    assert!(snapshot(app) == valid);
+    for doc in &app.documents[..2] {
+        assert!(*doc.state.naming.borrow() == valid.naming);
+        assert_eq!(doc.state.cache_policy.get(), valid.cache);
+    }
+    *app.naming.borrow_mut() = before.naming.clone();
+    app.cache_policy.set(before.cache);
+    unchanged(app);
+    println!("native-naming-input-smoke: cancel=true invalid-preserved=true shared=true dialogs=false cache=true page-routing=true stale=true modal-blocked=true");
+    Ok(())
+}
+
 fn policy(count: usize) -> Policy {
     Policy {
         recycle_bin_max_entries: count,

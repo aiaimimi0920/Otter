@@ -74,6 +74,7 @@ mod tests {
         let (bytes, count) = header(3, 2).unwrap();
         assert_eq!(count, 24);
         assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 124);
+        assert_eq!(&bytes[4..8], &3i32.to_le_bytes());
         assert_eq!(i32::from_le_bytes(bytes[8..12].try_into().unwrap()), -2);
         assert_eq!(&bytes[12..16], &[1, 0, 32, 0]);
         assert_eq!(

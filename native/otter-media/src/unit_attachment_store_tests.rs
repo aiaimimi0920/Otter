@@ -12,6 +12,7 @@ pub fn store(items: Vec<Value>) -> Store {
     .unwrap();
     Store::restore(Some(&raw))
 }
+#[cfg(test)]
 fn snapshot() -> Snapshot {
     let mut value = crate::loom_extension_snapshot::tests::fixture();
     value["contributions"]["dataTypes"] = json!([{"id":"neuro.official/ocr.result.v1","pluginId":"neuro.official/ocr","scopeId":"scope:ocr"}]);
@@ -82,9 +83,10 @@ fn cas_validates_owner_declarations_source_and_revision_and_remove_does_not_resu
     );
     value["priorRevision"] = 1.into();
     value["revision"] = 2.into();
-    value["typeId"] = "undeclared".into();
+    let mut undeclared = value.clone();
+    undeclared["typeId"] = "undeclared".into();
     assert_eq!(
-        s.upsert(&catalog, "scope:ocr", 3, 3, value),
+        s.upsert(&catalog, "scope:ocr", 3, 3, undeclared),
         Err(Error::Owner)
     );
     assert_eq!(
@@ -97,6 +99,12 @@ fn cas_validates_owner_declarations_source_and_revision_and_remove_does_not_resu
     );
     s.remove(&catalog, "scope:ocr", 3, 3, "neuro.official/ocr.result", 1)
         .unwrap();
+    let removed = s.stamp();
+    assert_eq!(
+        s.upsert(&catalog, "scope:ocr", 3, 3, value),
+        Err(Error::Conflict)
+    );
+    assert!(removed.matches(&s));
     let mut fields = json!({"extensionState":{"old":true}})
         .as_object()
         .unwrap()
@@ -117,6 +125,12 @@ fn digest_and_unknown_fields_roundtrip_but_tampered_payload_is_unavailable() {
         fields["extensionState"]["attachments"][0]["future"]["keep"],
         true
     );
+    assert_eq!(
+        fields["extensionState"]["attachments"][0]["payloadDigest"],
+        a["payloadDigest"]
+    );
+    let raw = RawValue::from_string(fields["extensionState"].to_string()).unwrap();
+    assert!(Store::restore(Some(&raw)).available());
     a["payload"]["fullText"] = "changed".into();
     assert!(!store(vec![a]).available());
 }

@@ -131,6 +131,13 @@ mod tests {
             ([7, 3], &[0, 2, 4], &[-1, 0, -1], [0, 1], [3, 1]),
             ([3, 3], &[0, 1, 2], &[0, 1, 2], [0, 0], [3, 3]),
             ([1, 7], &[-1, 0, -1], &[0], [1, 0], [1, 1]),
+            (
+                [4, 4],
+                &[-1, -1, 0, 1, 2, 3, -1, -1],
+                &[0, 1, 2, 3],
+                [2, 0],
+                [4, 4],
+            ),
         ];
         for &(src, xs, ys, offset, extent) in cases {
             let frame = raster(src[0], src[1]);
@@ -165,7 +172,32 @@ mod tests {
         }
     }
     #[test]
-    fn invalid_rasters_never_return_pixels_or_geometry() {
+    fn proportional_source_rasters_fit_the_same_physical_canvas() {
+        const LEFT: [u8; 4] = [11, 22, 33, 255];
+        const RIGHT: [u8; 4] = [55, 66, 77, 255];
+        let expected = [LEFT, LEFT, LEFT, LEFT, RIGHT, RIGHT, RIGHT, RIGHT]
+            .concat()
+            .repeat(4);
+        // Model the same logical content at different scales without invoking WGC or a monitor.
+        for dpi in [96, 120, 144, 192] {
+            let width = 8 * dpi / 96;
+            let height = 4 * dpi / 96;
+            let frame = SdrFrame {
+                width,
+                height,
+                pixels: (0..width * height)
+                    .flat_map(|i| if i % width < width / 2 { LEFT } else { RIGHT })
+                    .collect::<Vec<_>>()
+                    .into(),
+            };
+            let fitted = fit(frame, [8, 4], &AtomicBool::new(false)).unwrap();
+            assert_eq!(fitted.mapping().content(), ([0, 0], [8, 4]), "{dpi} DPI");
+            assert_eq!(&fitted.into_pixels()[..], expected, "{dpi} DPI");
+        }
+    }
+
+    #[test]
+    fn invalid_or_cancelled_rasters_never_return_pixels_or_geometry() {
         for (w, h, size) in [
             (0, 1, [1, 1]),
             (u32::MAX, 2, [1, 1]),
@@ -177,5 +209,6 @@ mod tests {
             (f.width, f.height) = (w, h);
             assert!(fit(f, size, &AtomicBool::new(false)).is_err());
         }
+        assert!(fit(raster(4, 4), [8, 4], &AtomicBool::new(true)).is_err());
     }
 }

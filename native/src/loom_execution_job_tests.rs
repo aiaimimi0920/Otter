@@ -25,6 +25,8 @@ fn inputs() -> loom_input_job::PreparedBatch {
 }
 #[test]
 fn worker_coalesces_updates_and_hands_off_matching_final_result() {
+    use crate::desktop::{loom_execution_session::Update, loom_output_batch::Output};
+
     let _serial = SERIAL.lock().unwrap();
     let (listener, identity, config) = fixture();
     let (send, receive) = std::sync::mpsc::channel();
@@ -83,17 +85,31 @@ fn worker_coalesces_updates_and_hands_off_matching_final_result() {
     };
     assert_eq!(completion.unit, id("unit"));
     assert_eq!(completion.request.id, id("request"));
-    assert!(completion.result.is_ok());
+    assert_eq!(completion.request.generation, 1);
+    let result = completion
+        .result
+        .as_ref()
+        .unwrap_or_else(|_| panic!("expected final output"));
+    assert_eq!(result.revision, 1);
+    let output = result.delivery.result().unwrap().primary();
+    assert_eq!(output.name, "output");
+    assert!(matches!(&output.value, Output::Value(value) if *value == json!(42)));
     assert!(completion.remote_cancel.is_none());
     assert_eq!(completion.cleanup_retries, 0);
     assert!(!completion.cleanup_pending());
     assert!(!job.is_busy());
     let (progress, preview) = job.take_updates();
     assert_eq!(progress, Some(99.0));
-    assert!(matches!(
-        preview,
-        Some(crate::desktop::loom_execution_session::Update::Preview { revision: 1, .. })
-    ));
+    let Some(Update::Preview {
+        revision: 1,
+        delivery,
+    }) = preview
+    else {
+        panic!("expected revision 1 preview");
+    };
+    let output = delivery.result().unwrap().primary();
+    assert_eq!(output.name, "preview");
+    assert!(matches!(&output.value, Output::Value(value) if *value == json!("last preview")));
     assert!(job.take_updates().0.is_none());
     assert!(job.take_updates().1.is_none());
     assert!(job.poll().is_none());

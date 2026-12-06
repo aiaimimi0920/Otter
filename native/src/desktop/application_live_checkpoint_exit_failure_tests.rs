@@ -176,7 +176,9 @@ fn external_conflict_stops_once_preserves_external_file_and_explicit_discard_can
                 warnings += 1;
             });
         }
+        // The owner stops writing, but the already-approved exit needs no warning.
         assert_eq!(warnings, 0);
+        assert!(app.checkpoint_writes_stopped());
         assert!(app.checkpoint_exit_waiting() && !app.checkpoint_pending());
         assert_eq!(directory.bytes(), external);
         assert!(app.documents[0].is_alive());

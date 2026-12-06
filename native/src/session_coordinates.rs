@@ -172,24 +172,22 @@ mod tests {
             serde_json::json!({"version":9,"origin":[0,0],"scale":1}),
         );
         let previous = root.clone();
-        assert!(install(
-            &mut root,
-            Space {
-                origin: (0, 0),
-                scale: 1.0
-            }
-        )
-        .is_err());
+        let valid = Space {
+            origin: (-20, 30),
+            scale: 1.0,
+        };
+        assert_eq!(
+            install(&mut root, valid),
+            Err("Unsupported existing coordinate metadata")
+        );
         assert_eq!(root, previous);
+        root[KEY]["version"] = 1.into();
+        let previous = root.clone();
         for scale in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
-            assert!(install(
-                &mut root,
-                Space {
-                    origin: (0, 0),
-                    scale
-                }
-            )
-            .is_err());
+            assert_eq!(
+                install(&mut root, Space { scale, ..valid }),
+                Err("Invalid native coordinate scale")
+            );
             assert_eq!(root, previous);
         }
     }

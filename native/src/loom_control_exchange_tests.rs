@@ -52,7 +52,7 @@ fn cancel_and_release_receive_matching_acknowledgements_after_ping() {
             );
             socket.send(tungstenite::Message::Ping(vec![9])).unwrap();
             assert_eq!(socket.read().unwrap(), tungstenite::Message::Pong(vec![9]));
-            socket.send(tungstenite::Message::Text(serde_json::json!({"protocolVersion":"loom.hook.v1","requestId":"unrelated","status":"succeeded"}).to_string())).unwrap();
+            socket.send(tungstenite::Message::Text(serde_json::json!({"protocolVersion":"loom.hook.v1","requestId":"unrelated","status":"failed"}).to_string())).unwrap();
             socket.send(tungstenite::Message::Text(serde_json::json!({"protocolVersion":"loom.hook.v1","requestId":expected_id.as_str(),"status":"succeeded"}).to_string())).unwrap();
         });
         let socket = connect(&identity, Duration::from_secs(3)).unwrap();

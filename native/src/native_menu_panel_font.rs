@@ -122,7 +122,7 @@ mod tests {
     use super::*;
     #[test]
     fn actual_fonts_follow_dpi_weight_and_release_owned_handles() {
-        for dpi in [96, 144, 192, 288] {
+        for (dpi, height) in [(96, -13), (144, -20), (192, -26), (288, -39)] {
             let fonts = Fonts::new(dpi).unwrap();
             let handles = [fonts.object(false), fonts.object(true)];
             for (index, handle) in handles.iter().enumerate() {
@@ -136,7 +136,7 @@ mod tests {
                         )
                     } > 0
                 );
-                assert_eq!(descriptor.lfHeight, -scaled(13, dpi));
+                assert_eq!(descriptor.lfHeight, height, "{dpi} DPI");
                 assert_eq!(descriptor.lfWeight, if index == 0 { 400 } else { 700 });
             }
             drop(fonts);

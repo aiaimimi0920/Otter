@@ -98,7 +98,20 @@ fn snapshot_requires_exact_open_identity_and_bounded_json() {
         *v.pointer_mut(pointer).unwrap() = bad;
         assert!(decode(&v).is_err());
     }
-    assert!(Snapshot::parse(&vec![b' '; MAX_JSON + 1], "live:test").is_err());
+    let mut largest = serde_json::to_vec(&snapshot()).unwrap();
+    largest.resize(MAX_JSON, b' ');
+    assert_eq!(
+        Snapshot::parse(&largest, "live:test")
+            .unwrap()
+            .identity()
+            .epoch(),
+        2
+    );
+    largest.push(b' ');
+    assert!(matches!(
+        Snapshot::parse(&largest, "live:test"),
+        Err(Error::Limit)
+    ));
     let text = serde_json::to_string(&snapshot()).unwrap().replacen(
         "\"epoch\":2",
         "\"epoch\":2,\"epoch\":2",

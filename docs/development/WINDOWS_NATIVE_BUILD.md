@@ -25,7 +25,7 @@ test tier (all foundational workspace crates, `integration` startup contracts an
 domains). Missing diffs, unknown paths, shared crates, build and CI inputs use `full`; desktop files
 select the desktop namespace rather than guessing Rust module names from filenames.
 Local `npm run verify:local`, manual dispatches and every 5th public `vx.y.z`
-milestone release run the `full` 100% workspace inventory plus Cargo doctests.
+milestone release run all non-ignored tests in the `full` workspace inventory plus Cargo doctests.
 Real-foreground smoke cases have scheduling priority. The normal tier collects all
 Nextest failures in its selected inventory across both accounts; the full tier also
 runs doctests. Any failure still blocks packaging. On an official `main` repair push,
@@ -61,6 +61,23 @@ To run the worker's three-mode end-to-end check locally:
 cargo nextest run --locked --offline --manifest-path native/Cargo.toml -p otter-media --lib -E 'test(=bounded_worker_process::session::tests::terminal_boundary_requires_successful_exit_and_no_extra_output)'
 ```
 This local result does not claim GitHub-hosted worker execution.
+
+The pixel-budget stress cases remain ignored by default: they reserve nearly
+all of a process-global budget and cannot share a `cargo test` process. To run
+them without enabling unrelated hardware probes or private child entries, use
+Nextest's per-test process isolation and this exact filter:
+
+```powershell
+$budget = @(
+    'test(=erase::tests::broad_erase_with_partial_edge_tiles_still_fits_the_dense_budget)'
+    'test(=erase::tests::narrow_erase_does_not_pay_for_empty_tile_columns)'
+    'test(=erase::tests::thin_diagonal_erase_still_fits_when_a_dense_mask_cannot)'
+    'test(=erase::tests::tiny_erase_preserves_small_remaining_budget)'
+    'test(=editor::raster::tests::multiple_raster_undo_redo_never_needs_another_frame)'
+    'test(=erase_job::tests::two_layer_budget_failure_keeps_document_and_redo_then_releases_all_leases)'
+) -join ' | '
+cargo nextest run --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile default --run-ignored only --no-tests=fail -E "$budget"
+```
 
 Native hit/focus fixtures use a private desktop without switching the user's input
 desktop. They retain real HWND, focus, message and cleanup assertions, but do not

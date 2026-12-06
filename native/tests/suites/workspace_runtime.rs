@@ -1,5 +1,6 @@
 #![cfg(windows)]
 //! Real ordinary startup, movement, checkpoint, forced termination, restart and residency after deleting all pins; touch only off-screen windows of self-started PIDs.
+use crate::native_product as product;
 use base64::Engine;
 use std::{
     fs::OpenOptions,
@@ -21,8 +22,6 @@ fn root_dir() -> PathBuf {
 mod exit;
 #[path = "../workspace_runtime/pin_settings.rs"]
 mod pin_settings;
-#[path = "../support/product.rs"]
-mod product;
 #[path = "../workspace_runtime/session_end.rs"]
 mod session_end;
 #[path = "../workspace_runtime/startup.rs"]

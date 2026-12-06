@@ -93,7 +93,9 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         peer.io(Some(deadline), None).write_all(&[9]).unwrap();
         assert!(quiet(&pipe).is_err());
-        pipe.io(Some(deadline), None).read_exact(&mut [0]).unwrap();
+        let mut byte = [0];
+        pipe.io(Some(deadline), None).read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [9]);
         quiet(&pipe).unwrap();
         assert!(!idle_end(&io::Error::other("unexpected I/O failure")));
         assert!(idle_end(&io::ErrorKind::TimedOut.into()));
@@ -121,7 +123,14 @@ mod tests {
     #[test]
     fn terminal_boundary_requires_successful_exit_and_no_extra_output() {
         let pool = crate::byte_budget::Budget::new(128 * 1024 * 1024);
-        for mode in [0, 1, 2] {
+        for (mode, expected) in [
+            (0, None),
+            (1, Some((io::ErrorKind::Other, "Worker child failed"))),
+            (
+                2,
+                Some((io::ErrorKind::InvalidData, "Worker session boundary failed")),
+            ),
+        ] {
             let deadline = Instant::now() + Duration::from_secs(10);
             let (mut pipe, endpoint) = Pipe::pair().unwrap();
             let child = super::super::start(endpoint.into_handle(), deadline, &|| false,
@@ -137,10 +146,14 @@ mod tests {
             channel.read_exact(&mut frame).unwrap();
             assert_eq!(frame, [7]);
             drop(channel);
-            assert_eq!(
-                finish(&mut pipe, &child, deadline, &|| false).is_ok(),
-                mode == 0
-            );
+            let finished = finish(&mut pipe, &child, deadline, &|| false);
+            if let Some((kind, message)) = expected {
+                let error = finished.unwrap_err();
+                assert_eq!(error.kind(), kind);
+                assert_eq!(error.to_string(), message);
+            } else {
+                finished.unwrap();
+            }
             assert!(idle(&pipe, &child).is_err());
             drop(child);
             assert_eq!(pool.used(), 0);

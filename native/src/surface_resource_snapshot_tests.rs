@@ -60,7 +60,15 @@ fn resource_snapshot_checks_header_and_envelope_limit() {
         7
     )
     .is_err());
-    value["extra"] = "x".repeat(crate::surface_scene::MAX_BYTES).into();
+    value["attachmentId"] = binding.attachment().into();
+    value["scene"]["props"]["text"] = "".into();
+    let overhead = serde_json::value::to_raw_value(&value).unwrap().get().len();
+    let capacity = crate::surface_scene::MAX_BYTES - overhead;
+    value["scene"]["props"]["text"] = "x".repeat(capacity).into();
+    let at_limit = serde_json::value::to_raw_value(&value).unwrap();
+    assert_eq!(at_limit.get().len(), crate::surface_scene::MAX_BYTES);
+    ResourceSnapshot::new(&at_limit, &binding, 7).unwrap();
+    value["scene"]["props"]["text"] = "x".repeat(capacity + 1).into();
     assert!(matches!(
         ResourceSnapshot::new(
             &serde_json::value::to_raw_value(&value).unwrap(),

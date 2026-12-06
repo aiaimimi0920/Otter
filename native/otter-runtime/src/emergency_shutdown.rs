@@ -1,18 +1,12 @@
 //! Set the existing watchdog deadline only after the user confirms saving/exiting; do not kill the child responsible for restoring source windows.
 use super::Owner;
-#[cfg(test)]
-use super::BUDGET;
 use crate::live_recovery_pipe::Pipe;
-#[cfg(test)]
-use std::io::Read;
 use std::{
     cell::RefCell,
     io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     time::{Duration, Instant},
 };
-#[cfg(test)]
-use windows::Win32::System::Pipes::PeekNamedPipe;
 use windows::{
     core::HRESULT,
     Win32::{
@@ -69,39 +63,6 @@ impl Deadline {
             return Err(io::Error::other("Invalid shutdown watchdog command"));
         }
         self.at.get_or_insert(now + GRACE);
-        Ok(())
-    }
-    #[cfg(test)]
-    pub(super) fn poll(&mut self, pipe: &mut Pipe) -> bool {
-        if !self.channel_failed {
-            if let Err(error) = self.read_command(pipe) {
-                // Pipe failure must not revoke the confirmed deadline or stop the original emergency-hotkey watchdog.
-                self.channel_failed = true;
-                eprintln!("native-shutdown-watchdog: command channel failed: {error}");
-            }
-        }
-        self.expired(Instant::now())
-    }
-    #[cfg(test)]
-    fn read_command(&mut self, pipe: &mut Pipe) -> io::Result<()> {
-        let mut available = 0;
-        unsafe {
-            PeekNamedPipe(
-                HANDLE(pipe.handle().as_raw_handle()),
-                None,
-                0,
-                None,
-                Some(&mut available),
-                None,
-            )
-        }
-        .map_err(io::Error::other)?;
-        if available > 0 {
-            let mut command = [0];
-            pipe.io(Some(Instant::now() + BUDGET), None)
-                .read_exact(&mut command)?;
-            self.accept(command[0], Instant::now())?;
-        }
         Ok(())
     }
     fn expired(&self, now: Instant) -> bool {
@@ -219,8 +180,9 @@ impl Drop for Listener<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::BUDGET;
     use super::*;
-    use std::io::Write;
+    use std::io::{Read, Write};
     use windows::Win32::Foundation::WAIT_TIMEOUT;
     #[test]
     fn pending_listener_drop_cancels_before_pipe_can_be_reused() {
@@ -248,7 +210,16 @@ mod tests {
         let now = Instant::now();
         listener.poll_signaled(now);
         assert!(listener.wait_handle().is_none());
-        assert!(listener.remaining(now).is_some());
+        assert_eq!(listener.remaining(now), Some(GRACE));
+        drop(peer);
+        let after_disconnect = now + Duration::from_secs(1);
+        listener.poll_signaled(after_disconnect);
+        assert!(listener.wait_handle().is_none());
+        assert_eq!(
+            listener.remaining(after_disconnect),
+            Some(GRACE - Duration::from_secs(1))
+        );
+        assert!(!listener.expired(after_disconnect));
         assert!(listener.expired(now + GRACE));
         drop(listener);
 
@@ -257,19 +228,11 @@ mod tests {
         let handle2 = listener2.wait_handle().unwrap();
         drop(peer2);
         assert_eq!(unsafe { WaitForSingleObject(handle2, 1000) }, WAIT_OBJECT_0);
-        listener2.poll_signaled(Instant::now());
+        let disconnected = Instant::now();
+        listener2.poll_signaled(disconnected);
         assert!(listener2.wait_handle().is_none());
-    }
-    #[test]
-    fn broken_channel_preserves_armed_deadline_and_stops_repeated_reads() {
-        let (mut pipe, peer) = Pipe::pair().unwrap();
-        let now = Instant::now();
-        let mut deadline = Deadline::default();
-        deadline.accept(COMMAND, now).unwrap();
-        drop(peer);
-        assert!(!deadline.poll(&mut pipe));
-        assert!(deadline.channel_failed);
-        assert!(deadline.expired(now + GRACE));
+        assert_eq!(listener2.remaining(disconnected), None);
+        assert!(!listener2.expired(disconnected + GRACE * 2));
     }
     #[test]
     fn only_explicit_commit_arms_and_repeated_commands_do_not_extend_exit() {

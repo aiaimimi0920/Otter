@@ -177,6 +177,9 @@ mod tests {
                             Ok(())
                         },
                     );
+                    assert_eq!(lines.len(), 2);
+                    assert!(lines[0].contains(" phase=begin "));
+                    assert!(lines[1].contains(" phase=end "));
                     let ids: Vec<_> = lines
                         .iter()
                         .map(|line| {

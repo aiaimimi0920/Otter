@@ -24,6 +24,11 @@ fn surface_webp_bad_wire_and_failed_child_never_publish_and_always_reap() {
             Ok(child)
         });
         assert_eq!(result.is_ok(), mode == 0, "fault mode {mode}");
+        if mode == 2 {
+            let error = result.as_ref().err().expect("wrong dimensions rejected");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), "Invalid image worker response");
+        }
         if let Ok(image) = result {
             assert_eq!(&*image.pixels, &[0, 0, 255, 255, 0, 128, 0, 128]);
         }
@@ -65,7 +70,12 @@ fn fault_reply() -> io::Result<i32> {
     response.extend_from_slice(&[0, 0, 255, 255, 0, 128, 0, 128]);
     match mode {
         1 => response[0] = b'X',
-        2 => response[4..8].copy_from_slice(&3u32.to_le_bytes()),
+        2 => {
+            // Valid framing with all 12 bytes; only the preflight dimensions disagree.
+            response[4..8].copy_from_slice(&3u32.to_le_bytes());
+            response[12..16].copy_from_slice(&12u32.to_le_bytes());
+            response.extend_from_slice(&[0; 4]);
+        }
         3 => response[12..16].copy_from_slice(&12u32.to_le_bytes()),
         4 => response.truncate(7),
         5 => response.truncate(20),

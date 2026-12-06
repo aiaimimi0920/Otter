@@ -308,11 +308,15 @@ mod tests {
             .unwrap();
         let revision = editor.revision();
         let before = editor.elements[0].points.clone();
-        assert!(editor
-            .resize_many_around(&[0, 2], Point::default(), 2.0, |_| Err(
-                EditError::InvalidPoint
-            ))
-            .is_err());
+        let mut measure_calls = 0;
+        assert!(matches!(
+            editor.resize_many_around(&[0, 2], Point::default(), 2.0, |_| {
+                measure_calls += 1;
+                Err(EditError::InvalidPoint)
+            }),
+            Err(EditError::InvalidPoint)
+        ));
+        assert_eq!(measure_calls, 1);
         assert_eq!(editor.revision(), revision);
         assert_eq!(editor.elements[0].points, before);
         assert!(editor

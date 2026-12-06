@@ -30,28 +30,25 @@ mod tests {
     use super::*;
     #[test]
     fn ruler_settings_default_and_roundtrip_preserve_unrelated_fields_and_reject_invalid() {
-        for bytes in [
-            b"{}".as_slice(),
-            br#"{"schemaVersion":2,"other":{"keep":7}}"#,
-        ] {
-            let mut d = Document::decode(bytes).unwrap();
-            assert_eq!(d.ruler_options().unwrap(), RulerOptions::default());
-            for kind in [Kind::Line, Kind::Angle] {
-                for visibility in [
-                    Visibility::Always,
-                    Visibility::Measuring,
-                    Visibility::Export,
-                ] {
-                    let options = RulerOptions {
-                        kind,
-                        visibility,
-                        single: true,
-                    };
-                    d.set_ruler_options(options).unwrap();
-                    let reopened = Document::decode(&d.encode().unwrap()).unwrap();
-                    assert_eq!(reopened.ruler_options().unwrap(), options);
-                    assert_eq!(d.root.get("other"), reopened.root.get("other"));
-                }
+        let mut d = Document::decode(br#"{"schemaVersion":2,"other":{"keep":7}}"#).unwrap();
+        for default in [Document::decode(b"{}").unwrap(), d.clone()] {
+            assert_eq!(default.ruler_options().unwrap(), RulerOptions::default());
+        }
+        for kind in [Kind::Line, Kind::Angle] {
+            for visibility in [
+                Visibility::Always,
+                Visibility::Measuring,
+                Visibility::Export,
+            ] {
+                let options = RulerOptions {
+                    kind,
+                    visibility,
+                    single: true,
+                };
+                d.set_ruler_options(options).unwrap();
+                let reopened = Document::decode(&d.encode().unwrap()).unwrap();
+                assert_eq!(reopened.ruler_options().unwrap(), options);
+                assert_eq!(reopened.root["other"], serde_json::json!({"keep":7}));
             }
         }
         for bytes in [

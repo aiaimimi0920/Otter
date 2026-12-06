@@ -100,6 +100,7 @@ mod tests {
     fn noncontiguous_batch_has_one_revision_and_restores_all_allocations_in_order() {
         let mut editor = editor();
         let pointers: Vec<_> = editor.elements.iter().map(|s| s.points.as_ptr()).collect();
+        let survivors = [pointers[1], pointers[3], pointers[4]];
         let revision = editor.revision();
         let points = editor.retained_points;
         assert!(editor.remove_many(&[0, 2, 5]).unwrap());
@@ -124,7 +125,14 @@ mod tests {
                 pointers
             );
             assert!(editor.redo());
-            assert_eq!(editor.elements.len(), 3);
+            assert_eq!(
+                editor
+                    .elements
+                    .iter()
+                    .map(|s| s.points.as_ptr())
+                    .collect::<Vec<_>>(),
+                survivors
+            );
             assert_eq!(editor.retained_points, points);
         }
     }
@@ -173,13 +181,31 @@ mod tests {
     fn group_move_is_one_revision_with_exact_undo_and_stable_allocations() {
         let mut editor = editor();
         let pointers: Vec<_> = editor.elements.iter().map(|s| s.points.as_ptr()).collect();
+        let check_points = |editor: &Editor, translated| {
+            for (index, element) in editor.elements.iter().enumerate() {
+                let (dx, dy) = if translated && [0, 2, 5].contains(&index) {
+                    (0.1, -2.5)
+                } else {
+                    (0., 0.)
+                };
+                let x = index as f32 + dx;
+                assert_eq!(
+                    &*element.points,
+                    &[Point { x, y: dy }, Point { x, y: 4. + dy }],
+                    "element {index}, translated: {translated}"
+                );
+            }
+        };
         let revision = editor.revision();
         assert!(editor
             .translate_many(&[0, 2, 5], Point { x: 0.1, y: -2.5 })
             .unwrap());
         assert_eq!(editor.revision(), revision + 1);
         assert_eq!(editor.retained_points, 18);
-        assert_eq!(editor.elements[1].points.as_ptr(), pointers[1]);
+        for index in [1, 3, 4] {
+            assert_eq!(editor.elements[index].points.as_ptr(), pointers[index]);
+        }
+        check_points(&editor, true);
         let moved: Vec<_> = editor.elements.iter().map(|s| s.points.as_ptr()).collect();
         for _ in 0..3 {
             assert!(editor.undo());
@@ -191,7 +217,7 @@ mod tests {
                     .collect::<Vec<_>>(),
                 pointers
             );
-            assert_eq!(editor.elements[0].points[0], Point { x: 0.0, y: 0.0 });
+            check_points(&editor, false);
             assert!(editor.redo());
             assert_eq!(
                 editor
@@ -201,6 +227,8 @@ mod tests {
                     .collect::<Vec<_>>(),
                 moved
             );
+            check_points(&editor, true);
+            assert_eq!(editor.retained_points, 18);
         }
     }
     #[test]

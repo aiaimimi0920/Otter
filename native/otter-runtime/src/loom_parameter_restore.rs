@@ -74,10 +74,16 @@ mod tests {
     fn retained_values_cannot_bypass_shared_budget() {
         let definition = serde_json::json!({"id":"a","parameters":[{"id":"value"}]});
         let capability = Capability::new(&definition).unwrap();
-        let values = serde_json::json!({"legacy":"x".repeat(MAX_BYTES)})
-            .as_object()
-            .unwrap()
-            .clone();
+        let mut values = serde_json::Map::new();
+        for key in ["legacy", "value"] {
+            let value = Value::String("x".repeat(MAX_BYTES / 2));
+            let separate = [(key.to_owned(), value.clone())].into_iter().collect();
+            assert!(
+                Parameters::from_persisted(&capability, separate).is_ok(),
+                "{key} must fit by itself"
+            );
+            values.insert(key.to_owned(), value);
+        }
         assert!(matches!(
             Parameters::from_persisted(&capability, values),
             Err(Error::Capacity)

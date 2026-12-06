@@ -41,6 +41,9 @@ mod settings_startup;
 mod shader_startup;
 #[path = "suites/startup.rs"]
 mod startup;
+#[cfg(windows)]
+#[path = "suites/temp_root_contract.rs"]
+mod temp_root_contract;
 #[path = "suites/tile_product_runtime.rs"]
 mod tile_product_runtime;
 #[path = "suites/workspace_runtime.rs"]

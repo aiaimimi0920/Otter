@@ -83,7 +83,13 @@ fn invalid_crc_truncation_trailing_bytes_and_sdr_do_not_leave_files() {
         assert!(restore_in(reference, &directory.0, &cancel).is_err());
         assert_eq!(directory.count(), 0);
     }
+    let encoded = crate::loom_base64::encode_png_data_url(&valid, &cancel).unwrap();
     cancel.store(true, Ordering::Release);
-    assert!(restore_in("invalid", &directory.0, &cancel).is_err());
+    assert_eq!(
+        restore_in(encoded.as_str(), &directory.0, &cancel)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Interrupted
+    );
     assert_eq!(directory.count(), 0);
 }

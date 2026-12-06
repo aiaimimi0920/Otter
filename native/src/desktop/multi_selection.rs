@@ -218,16 +218,22 @@ mod tests {
         assert!(canvas.restyle_target());
         assert_eq!(canvas.editor.revision(), revision + 1);
         assert_eq!(canvas.selected_indices(), vec![0, 2]);
-        assert_eq!(canvas.editor.elements()[0].style(), style);
-        assert_eq!(canvas.editor.elements()[1].style(), old);
-        assert_eq!(canvas.editor.elements()[2].style(), style);
+        let styles = |canvas: &Canvas| {
+            canvas
+                .editor
+                .elements()
+                .iter()
+                .map(|s| s.style())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(styles(&canvas), [style, old, style]);
         assert!(!canvas.restyle_target());
         assert_eq!(canvas.editor.revision(), revision + 1);
         assert!(canvas.editor.undo());
-        assert!(canvas.editor.elements().iter().all(|s| s.style() == old));
+        assert_eq!(styles(&canvas), [old; 3]);
         assert!(!canvas.restyle_target()); // Old-revision selections do not affect documents after undo.
         assert!(canvas.editor.redo());
-        assert_eq!(canvas.editor.elements()[2].style(), style);
+        assert_eq!(styles(&canvas), [style, old, style]);
     }
 
     #[test]

@@ -150,4 +150,5 @@ fn cancelled_or_failed_capture_never_revalidates_or_publishes() {
         target.run(&cancel, lookup, || Err::<(), _>(Error::NoMonitor)),
         Err(Error::NoMonitor)
     ));
+    assert_eq!(calls.get(), 2, "capture error must skip the final lookup");
 }

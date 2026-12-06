@@ -251,6 +251,14 @@ fn uia_root_drop_and_external_destroy_revoke_retained_provider() {
         let provider = window.state.uia.borrow().as_ref().unwrap().provider();
         if external {
             unsafe { DestroyWindow(window.hwnd).unwrap() };
+            assert_eq!(
+                unsafe { provider.HostRawElementProvider() }
+                    .unwrap_err()
+                    .code()
+                    .0,
+                UIA_E_ELEMENTNOTAVAILABLE as i32,
+                "external HWND destruction must revoke before the Rust owner drops"
+            );
         }
         drop(window);
         assert_eq!(

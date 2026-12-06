@@ -271,9 +271,10 @@ fn stalled_tls_peer_obeys_total_handshake_deadline() {
         .unwrap();
     let start = Instant::now();
     let result = Connection::connect(request, &[address]);
+    let elapsed = start.elapsed();
     let _ = release.send(());
     peer.join().unwrap();
     assert!(matches!(result, Err(Error::Tls)));
-    assert!(start.elapsed() >= Duration::from_secs(2));
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(elapsed >= Duration::from_secs(2));
+    assert!(elapsed < Duration::from_secs(5));
 }

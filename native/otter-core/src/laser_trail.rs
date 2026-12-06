@@ -85,6 +85,7 @@ mod tests {
         assert_eq!(p.opacity(1800), 0.);
         t.lift();
         t.motion(8, 9, 12);
+        assert_eq!(t.points().count(), 1, "motion after lift must be ignored");
         t.begin(8, 9, 20);
         assert!(!t.points().last().unwrap().joined);
         for i in 0..4100 {

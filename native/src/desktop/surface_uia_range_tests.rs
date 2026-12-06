@@ -167,10 +167,15 @@ fn uia_range_full_queue_does_not_mutate() {
         }
         assert!(range.SetValue(67.0).is_err());
         assert_eq!(range.Value().unwrap(), 66.0);
-        for _ in 0..32 {
-            let events = window.prepare_edit(&binding(), 1).unwrap();
-            assert_eq!(events.len(), 1);
-            window.settle_edits(&events).unwrap();
+        for value in 51..=66 {
+            for expected in ["input", "change"] {
+                let events = window.prepare_edit(&binding(), 1).unwrap();
+                assert_eq!(events.len(), 1);
+                let wire: serde_json::Value = serde_json::from_slice(events[0].bytes()).unwrap();
+                assert_eq!(wire["event"], expected, "value={value}");
+                assert_eq!(wire["payload"]["value"], f64::from(value));
+                window.settle_edits(&events).unwrap();
+            }
         }
         assert!(!window.has_pending_edit());
     }

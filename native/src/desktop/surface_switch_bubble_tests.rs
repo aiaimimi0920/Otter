@@ -25,6 +25,8 @@ fn ancestors(window: &SurfaceWindow, pending: &DeferredClick) {
     assert_eq!(wires.len(), 2);
     assert_eq!(wires[0]["nodeId"], "inner");
     assert_eq!(wires[1]["nodeId"], "outer");
+    assert_eq!(wires[0]["action"], "inner-action");
+    assert_eq!(wires[1]["action"], "outer-action");
     assert!(wires
         .iter()
         .all(|wire| wire["event"] == "click" && wire["class"] == "discrete"));

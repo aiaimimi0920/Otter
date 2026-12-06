@@ -57,18 +57,17 @@ pub fn render(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+pub(super) const TEST_COLD_ENTRY: &str =
+    " --exact runtime_worker_entries::hlsl_worker_entry --ignored --nocapture";
+
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn render_in_test_harness(
     request: &Request<'_>,
     backend: Backend,
     stopped: &impl Fn() -> bool,
 ) -> std::result::Result<Frame, Failure> {
-    render_with_entry(
-        request,
-        backend,
-        stopped,
-        " --exact runtime_worker_entries::hlsl_worker_entry --ignored --nocapture",
-    )
+    render_with_entry(request, backend, stopped, TEST_COLD_ENTRY)
 }
 
 pub(super) fn render_with_entry(
@@ -152,10 +151,17 @@ pub(super) fn render_observed(
         Instant::now() + TIMEOUT,
         &|| false,
         |endpoint, deadline| {
-            let child = bounded::start(endpoint, deadline, &|| false, bounded::Policy {
-            suffix: " --exact shader_hlsl::process::tests::hlsl_worker_entry --ignored --nocapture",
-            maximum: CHILD_LIMIT, pool: &CAPACITY, environment: bounded::Environment::SystemRoot,
-        })?;
+            let child = bounded::start(
+                endpoint,
+                deadline,
+                &|| false,
+                bounded::Policy {
+                    suffix: TEST_COLD_ENTRY,
+                    maximum: CHILD_LIMIT,
+                    pool: &CAPACITY,
+                    environment: bounded::Environment::SystemRoot,
+                },
+            )?;
             probe = Some(child.probe()?);
             Ok(child)
         },

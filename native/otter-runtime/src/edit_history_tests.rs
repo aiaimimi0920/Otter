@@ -66,6 +66,7 @@ fn deleting_many_elements_evicts_old_owned_points_but_keeps_fifty_undo_steps() {
     for _ in 0..50 {
         assert!(editor.redo());
     }
+    assert!(editor.elements().is_empty());
     assert_eq!(editor.retained_points, 50);
 }
 

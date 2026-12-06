@@ -65,12 +65,26 @@ fn negotiation_gates_codec_before_any_body_allocation() {
     ] {
         assert_eq!(Profile::negotiated(Some(protocol)), Ok(profile));
         for codec in [Codec::RawBgra, Codec::Jpeg, Codec::H264] {
-            let result = PendingFrame::begin(&header(codec), profile, &budget);
             let expected = codec == Codec::RawBgra
                 || profile == Profile::H264
                 || (codec == Codec::Jpeg && profile == Profile::Jpeg);
-            assert_eq!(result.is_ok(), expected);
-            drop(result);
+            let header = header(codec);
+            if expected {
+                let pending = PendingFrame::begin(&header, profile, &budget).unwrap();
+                assert_eq!(pending.remaining(), 16);
+                assert_eq!(budget.used(), 16);
+            }
+            let lease = budget.reserve(16).unwrap();
+            assert_eq!(
+                PendingFrame::begin(&header, profile, &budget).err(),
+                Some(if expected {
+                    Error::Budget
+                } else {
+                    Error::Profile
+                }),
+                "{protocol}, {codec:?}"
+            );
+            drop(lease);
             assert_eq!(budget.used(), 0);
         }
     }

@@ -145,6 +145,7 @@ mod tests {
         };
         let f = o.compose(&inputs, || false).unwrap();
         assert_eq!((f.width, f.height), (5, 2));
+        assert_eq!(f.pixels.len(), 40);
         for row in f.pixels.chunks_exact(20) {
             assert_eq!(&row[..8], &[0, 0, 128, 128].repeat(2));
             assert_eq!(&row[8..12], &[0; 4]);
@@ -154,7 +155,13 @@ mod tests {
         o.fit = false;
         let f = o.compose(&inputs, || false).unwrap();
         assert_eq!((f.width, f.height), (4, 2));
-        assert_eq!(&f.pixels[16..24], &[0; 8]);
+        let a = [0, 0, 128, 128];
+        let b = [9, 7, 1, 255];
+        let blank = [0; 4];
+        assert_eq!(
+            &f.pixels[..],
+            &[a, blank, b, b, blank, blank, b, b].concat()
+        );
         assert_eq!(&inputs[0].pixels[..], &[0, 0, 128, 128]);
     }
     #[test]

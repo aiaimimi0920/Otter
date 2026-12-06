@@ -121,7 +121,13 @@ fn javascript_hover_queue_cancel_reuses_waiting_sequence_at_max_and_keeps_single
     assert!(q.cancel_hovers(5));
     assert!(q.cancel_hovers(6));
     assert_eq!(q.waiting.len(), 1);
-    assert_eq!(q.front().unwrap().sequence, u64::MAX);
+    let leave = q.front().unwrap();
+    assert_eq!(leave.sequence, u64::MAX);
+    let Edge::Hover(hover) = &leave.edge else {
+        panic!("expected the terminal Hover intent");
+    };
+    assert!(hover.input.target.is_none());
+    assert_eq!(hover.viewport_epoch, 6);
     q.prepared(Some("leave"));
     q.complete_local("leave", None);
     assert!(!q.has_hovers());

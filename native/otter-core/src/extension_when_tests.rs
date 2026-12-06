@@ -99,9 +99,7 @@ fn default_unicode_whitespace_and_utf16_limits_match_main() {
 fn expression_tokens_nodes_and_recursion_remain_bounded() {
     for source in [
         format!("{}true{}", "(".repeat(20), ")".repeat(20)),
-        format!("{}true", "!".repeat(256)),
         ["true"; 65].join(" || "),
-        ["true"; 129].join(" || "),
     ] {
         assert!(
             matches!(Predicate::compile(Some(&source)), Err(Error::Budget)),
@@ -109,6 +107,10 @@ fn expression_tokens_nodes_and_recursion_remain_bounded() {
         );
     }
     assert!(Predicate::compile(Some(&["true"; 64].join(" || "))).is_ok());
+    // Test the lexer directly: these inputs also exceed parser depth.
+    let at_limit = format!("{}true", "!".repeat(255));
+    assert_eq!(lexer::tokenize(&at_limit).unwrap().len(), 257); // includes End
+    assert_eq!(lexer::tokenize(&format!("!{at_limit}")), Err(Error::Budget));
 }
 #[test]
 fn quoted_operator_values_follow_the_original_parser_contract() {

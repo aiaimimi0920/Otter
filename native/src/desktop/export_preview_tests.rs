@@ -28,6 +28,20 @@ fn settle_thumbnail(preview: &mut Preview) {
     preview.result.as_ref().unwrap().as_ref().unwrap();
 }
 
+fn region_changed(
+    marked: &Image,
+    clean: &Image,
+    xs: std::ops::Range<usize>,
+    ys: std::ops::Range<usize>,
+) -> bool {
+    assert_eq!((marked.width, marked.height), (clean.width, clean.height));
+    ys.into_iter().any(|y| {
+        let row = y * marked.width as usize;
+        let span = (row + xs.start) * 4..(row + xs.end) * 4;
+        marked.pixels[span.clone()] != clean.pixels[span]
+    })
+}
+
 #[test]
 fn nested_preview_and_committed_png_use_the_same_dynamic_watermark_instant() {
     let _apt = crate::desktop::Apartment::new().unwrap();
@@ -182,6 +196,10 @@ fn badge_preview_matches_encoded_contrast_on_light_dark_and_busy_backgrounds() {
             bright > 35 && dark > 35,
             "background {mode}: {bright}/{dark}"
         );
+        assert!(
+            region_changed(&out, &preview.source.image, 110..178, 55..84),
+            "the badge must change the actual background in mode {mode}"
+        );
     }
 }
 
@@ -207,6 +225,10 @@ fn scaled_large_image_badge_preview_matches_downscaled_export_contrast() {
             pixels: pixels.into(),
         };
         let mut preview = Preview::new(src);
+        let clean_thumbnail = (mode == 2).then(|| {
+            settle_thumbnail(&mut preview);
+            preview.thumbnail.as_ref().unwrap().clone()
+        });
         let mut mark = super::super::Mark::default();
         mark.enabled = true;
         preview.mark(&mark, &|| None);
@@ -235,6 +257,15 @@ fn scaled_large_image_badge_preview_matches_downscaled_export_contrast() {
         let (eb, ed) = measure(&out, 750..960, 375..480);
         assert!(pb > 20 && pd > 20, "preview mode {mode}: {pb}/{pd}");
         assert!(eb > 120 && ed > 120, "export mode {mode}: {eb}/{ed}");
+        if let Some(clean) = clean_thumbnail {
+            assert!(region_changed(rendered, &clean, 300..384, 150..192));
+            assert!(region_changed(
+                &out,
+                &preview.source.image,
+                750..960,
+                375..480
+            ));
+        }
     }
 }
 

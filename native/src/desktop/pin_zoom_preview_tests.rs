@@ -1,6 +1,5 @@
 //! A real popup fixture: the proxy owns the visible frame and the host region remains empty; handoff changes neither GPU selection nor the document.
 use super::*;
-use std::time::Duration;
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, NULLREGION};
 
 #[test]
@@ -91,6 +90,7 @@ fn deferred_final_paint_keeps_complete_preview_until_retry() {
         fixture.state.render_active.set(true);
         SendMessageW(fixture.window.0, WM_CANCELMODE, None, None);
         assert_eq!(preview::handle(&fixture.state), Some(proxy));
+        assert!(IsWindowVisible(proxy).as_bool());
         assert!(empty_region(fixture.window.0));
         assert!(fixture.state.error.borrow().is_some());
         fixture.state.render_active.set(false);
@@ -152,7 +152,7 @@ fn stale_source_cancels_preview_and_affinity_is_preserved() {
     }
 }
 #[test]
-fn intermediate_frames_hide_host_pixels_without_changing_gpu_backend() {
+fn successive_wheel_frames_hide_host_pixels_without_changing_gpu_backend() {
     let _apartment = Apartment::new().unwrap();
     unsafe {
         for renderer in [
@@ -168,24 +168,16 @@ fn intermediate_frames_hide_host_pixels_without_changing_gpu_backend() {
             let proxy = preview::handle(&fixture.state).unwrap();
             assert!(IsWindowVisible(proxy).as_bool());
             assert!(empty_region(fixture.window.0));
-            std::thread::sleep(Duration::from_millis(25));
-            let mut msg = MSG::default();
-            if PeekMessageW(
-                &mut msg,
-                Some(fixture.window.0),
-                WM_TIMER,
-                WM_TIMER,
-                PM_REMOVE,
-            )
-            .as_bool()
-            {
-                DispatchMessageW(&msg);
-            }
+            let first = fixture.rect();
+            input(proxy, 120);
+            assert!(fixture.rect().width > first.width);
+            assert_eq!(preview::handle(&fixture.state), Some(proxy));
+            assert!(IsWindowVisible(proxy).as_bool());
             assert!(empty_region(fixture.window.0));
             assert_eq!(
                 fixture.state.canvas.borrow().paints,
                 paints,
-                "host must not resize GPU buffers per tick"
+                "host must not repaint while the preview presents successive frames"
             );
             let mut rect = RECT::default();
             GetWindowRect(proxy, &mut rect).unwrap();
@@ -194,7 +186,6 @@ fn intermediate_frames_hide_host_pixels_without_changing_gpu_backend() {
                 crate::desktop::pin_border_style::width(GetDpiForWindow(fixture.window.0)) as i32;
             assert_eq!(rect.left, current.x - padding);
             assert_eq!(rect.right, current.x + current.width as i32 + padding);
-            input(proxy, 120);
             animation::settle(fixture.window.0, &fixture.state);
             assert!(!IsWindow(Some(proxy)).as_bool());
             assert!(!empty_region(fixture.window.0));

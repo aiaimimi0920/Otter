@@ -291,6 +291,8 @@ fn write_failure_and_deferred_fence_preserve_recycle_bin_recovery_and_reconcile_
             settle(&mut app);
 
             // Deferred fence: hold configure_recycle during checkpoint commit, then clear and verify reconciliation.
+            let bytes = std::fs::read(directory.path()).unwrap();
+            let revision = crate::session_document::decode(&bytes).unwrap().revision;
             recycle_active(&mut app);
             let fenced_old = drop_probe(&app.restored_session.as_ref().unwrap().original);
             let unit = app.documents[0].state.unit_id.clone();
@@ -298,12 +300,17 @@ fn write_failure_and_deferred_fence_preserve_recycle_bin_recovery_and_reconcile_
             app.start_checkpoint().unwrap();
             ready(&app);
             app.poll_checkpoint().unwrap();
+            assert!(app.save_job.is_none());
+            let published = std::fs::read(directory.path()).unwrap();
+            let checkpoint = crate::session_document::decode(&published).unwrap();
+            assert_eq!(checkpoint.revision, revision + 1);
             assert!(
                 !fenced_old(),
                 "active frozen-library fence must keep pre-checkpoint Source alive"
             );
             app.frozen_library.borrow_mut().configure_recycle = None;
             settle(&mut app);
+            assert_eq!(std::fs::read(directory.path()).unwrap(), published);
             assert!(
                 fenced_old(),
                 "clearing transient fence must reconcile to canonical checkpoint Source"

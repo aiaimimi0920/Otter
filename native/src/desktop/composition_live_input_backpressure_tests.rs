@@ -369,7 +369,37 @@ fn resume_waits_for_stopping_worker_before_sending_new_input() {
         .as_ref()
         .unwrap()
         .input_resume_pending());
+    assert!(fixture.session.input.as_ref().unwrap().stopping());
+    {
+        let trace = fixture.trace.lock().unwrap();
+        assert_eq!(
+            trace.sent,
+            [Event::Key {
+                code: 65,
+                down: true
+            }]
+        );
+        assert!(trace.released.is_empty());
+    }
     fixture.release.send(()).unwrap();
+    poll_until(&mut fixture.session, |session| session.input.is_none());
+    let trace = fixture.trace.lock().unwrap();
+    assert_eq!(
+        trace.sent,
+        [Event::Key {
+            code: 65,
+            down: true
+        }]
+    );
+    assert_eq!(
+        trace.released,
+        [Event::Key {
+            code: 65,
+            down: false
+        }]
+    );
+    let cleanup = fixture.session.input_cleanup().unwrap();
+    assert_eq!((cleanup.released, cleanup.failed), (1, 0));
 }
 
 #[test]

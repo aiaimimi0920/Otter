@@ -266,11 +266,24 @@ mod tests {
     fn cancellation_drops_pending_and_does_not_publish_completed_old_work() {
         let mut job = Job::default();
         job.request(request(1)).unwrap();
-        job.request(request(2)).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !job.running.as_ref().unwrap().handle.is_finished() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let pending = request(2);
+        let source = pending.source.base.downgrade();
+        job.request(pending).unwrap();
+        assert!(source.upgrade().is_some());
         job.cancel();
+        assert!(source.upgrade().is_none());
         assert!(drain(&mut job).is_empty());
         job.request(request(3)).unwrap();
-        assert_eq!(drain(&mut job).len(), 1);
+        let mut results = drain(&mut job);
+        assert_eq!(results.len(), 1);
+        let completed = results.pop().unwrap();
+        assert_eq!(completed.request.revision, 3);
+        completed.result.unwrap();
     }
     #[test]
     fn drop_joins_worker_and_releases_all_source_references() {

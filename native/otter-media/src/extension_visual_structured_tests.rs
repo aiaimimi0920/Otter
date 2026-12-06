@@ -86,13 +86,10 @@ fn only_visible_official_declared_current_attachment_reaches_local_reader() {
             bad["attachmentId"] = "neuro.official/other.formula-1".into();
         }
         let store = f::store(vec![bad]);
-        assert!(
-            !store
-                .items()
-                .iter()
-                .any(|item| read(&catalog, item, 1, [32, 16]).is_some()),
-            "{key}"
-        );
+        let [item] = store.items() else {
+            panic!("{key}: expected one valid stored attachment");
+        };
+        assert!(read(&catalog, item, 1, [32, 16]).is_none(), "{key}");
     }
 }
 #[test]

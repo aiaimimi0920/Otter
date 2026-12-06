@@ -172,7 +172,8 @@ fn merged_wheel_burst_updates_preview_then_finishes_through_the_original_worker(
     unsafe {
         let (input, calls) = setup(vec![Ok(frame(0, 4)), Ok(frame(0, 8))], None);
         let window = hidden(&input);
-        for _ in 0..10_000 {
+        // The scheduler's own stress test covers overload; this checks worker handoff.
+        for _ in 0..3 {
             input.recording.schedule.borrow_mut().notify(Instant::now());
         }
         drive(window.0, &input);
@@ -466,12 +467,13 @@ fn accepted_viewfinder_move_keeps_recording_and_refreshes_preview() {
         hint(window.0, &input);
         pump(window.0, &input);
         assert_eq!(input.job.borrow().snapshot().frame_count, 3);
+        assert_eq!(input.preview.borrow().as_ref().unwrap().width, 32);
         command(window.0, 110);
         pump(window.0, &input);
         assert!(input.job.borrow().snapshot().spatial_position.is_some());
         assert_eq!(input.movement.region().left, 1);
         assert!(input.recording.running());
-        assert!(input.preview.borrow().is_some());
+        assert_eq!(input.preview.borrow().as_ref().unwrap().width, 33);
         command(window.0, 1);
         pump(window.0, &input);
         assert!(input.output.borrow().is_some());

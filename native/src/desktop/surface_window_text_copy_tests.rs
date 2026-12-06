@@ -6,6 +6,10 @@ fn fixture() -> SurfaceWindow {
     unsafe {
         keyboard::focus_node(window.hwnd, &window.state, "text");
     }
+    select(&window);
+    window
+}
+fn select(window: &SurfaceWindow) {
     window
         .state
         .run(|host| {
@@ -14,7 +18,6 @@ fn fixture() -> SurfaceWindow {
             Ok(())
         })
         .unwrap();
-    window
 }
 #[test]
 fn text_selection_copy_uses_current_text_and_rechecks_before_publication() {
@@ -68,7 +71,16 @@ fn text_selection_copy_empty_and_foreign_focus_do_not_publish_and_failures_surfa
         )));
     }
     let other = fixture();
+    select(&window);
+    window
+        .state
+        .run(|host| {
+            assert_eq!(host.selected_text()?.as_deref(), Some("Copy selection"));
+            Ok(())
+        })
+        .unwrap();
     unsafe {
+        assert_eq!(GetFocus(), other.hwnd);
         assert!(!copy_with(window.hwnd, &window.state, |_, _| panic!(
             "foreign focus copy"
         )));

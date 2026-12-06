@@ -76,6 +76,7 @@ fn track_pages_and_keyboard_ends_drag_without_stale_click() {
     let bar = menu.bar(0).unwrap();
     menu.event(0, Event::Down(bar.track.left, bar.thumb.top))
         .unwrap();
+    assert_eq!(menu.dragging(), Some(0));
     menu.key(0x28).unwrap();
     assert!(menu.dragging().is_none());
     menu.event(0, Event::Up(5, 5)).unwrap();
@@ -87,8 +88,10 @@ fn geometry_is_bounded_for_tiny_viewports_and_extreme_drag() {
         for height in [1, 10, 300] {
             let bar = Bar::new(width, height, 28, 40, 12, 0).unwrap();
             assert!(bar.thumb.top >= 0 && bar.thumb.bottom <= height && bar.track.left >= 0);
-            assert!(bar.drag(i32::MIN, 0, i32::MAX) <= 28);
-            assert!(bar.drag(i32::MAX, 28, i32::MIN) <= 28);
+            // With no thumb travel, preserve the starting row rather than jump.
+            let (forward, backward) = if height <= 14 { (6, 22) } else { (28, 0) };
+            assert_eq!(bar.drag(i32::MIN, 6, i32::MAX), forward);
+            assert_eq!(bar.drag(i32::MAX, 22, i32::MIN), backward);
         }
     }
     assert!(Bar::new(320, 300, 28, 2, 12, 0).is_none());

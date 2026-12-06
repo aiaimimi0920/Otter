@@ -102,8 +102,19 @@ fn live_workspace_last_static_recycle_preserves_live_units_and_unrelated_links()
         assert!(!app.workspace.contains(&old));
         assert!(identity.matches(&app.workspace));
         assert!(app.workspace.contains(&first) && app.workspace.contains(&second));
-        assert_eq!(app.workspace.links().len(), 1);
+        assert_eq!(
+            app.workspace.links(),
+            &[Link {
+                id: id("live-link"),
+                from_unit: first,
+                from_port: "output".into(),
+                to_unit: second,
+                to_port: "image".into(),
+            }]
+        );
         assert_eq!(app.workspace.units().len(), 3);
+        assert_eq!(app.documents.len(), 1);
+        assert!(app.documents[0].is_alive());
         assert!(app.live_sessions.iter().all(Session::is_alive));
         app.shutdown_live().unwrap();
         assert_eq!(app.workspace.units().len(), 1);
@@ -142,10 +153,14 @@ fn live_workspace_full_graph_rejects_and_reclaims_new_session_atomically() {
                 (0..crate::workspace::MAX_UNITS - 1).map(|index| id(&format!("full-{index}"))),
             )
             .unwrap();
+        assert_eq!(app.workspace.units().len(), crate::workspace::MAX_UNITS);
         let topology = app.workspace.topology_stamp();
         let (hwnd, session) = live_session(true);
         let unit = session.unit_id().clone();
-        assert!(app.admit_live(session, false).is_err());
+        assert!(IsWindow(Some(hwnd)).as_bool());
+        let error = app.admit_live(session, false).unwrap_err();
+        assert_eq!(error.code(), E_FAIL);
+        assert_eq!(error.message(), "Cannot register Live unit: Capacity");
         assert!(topology.matches(&app.workspace));
         assert!(!app.workspace.contains(&unit));
         assert!(app.live_sessions.is_empty());

@@ -85,7 +85,7 @@ fn run_routed(mode: u8, offline: bool) {
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let server_origin = origin.clone();
     let server = std::thread::spawn(move || {
-        peer::serve_routed(listener, tls, server_origin, mode, ready_tx, offline)
+        peer::serve_routed(listener, tls, server_origin, mode, ready_tx, offline, || {})
     });
     unsafe {
         let mut app = application();

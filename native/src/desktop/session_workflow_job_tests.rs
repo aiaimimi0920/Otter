@@ -79,11 +79,13 @@ fn worker_prepares_actual_image_snapshot_metadata_and_source_identity() {
 }
 #[test]
 fn worker_rejects_revision_mismatch_and_unadmitted_file_access() {
-    assert!(run(Input {
+    let wrong_revision = run(Input {
         revision: 6,
         ..input()
     })
-    .is_err());
+    .err()
+    .expect("workflow accepted a mismatched revision");
+    assert_eq!(wrong_revision, "Workflow saved revision mismatch");
     let mut document = json!({"documentRevision":5,"stickers":[{
         "id":"file","x":0,"y":0,"w":1,"h":1,"filePath":"C:\\not-admitted.png"}],"links":[]});
     // filePath is retained original-file metadata only and must not trigger automatic reads.
@@ -93,11 +95,16 @@ fn worker_rejects_revision_mismatch_and_unadmitted_file_access() {
     })
     .is_ok());
     document["stickers"][0]["src"] = json!("C:\\not-admitted.png");
-    assert!(run(Input {
+    let refused_resource = run(Input {
         saved: serde_json::to_vec(&document).unwrap(),
         ..input()
     })
-    .is_err());
+    .err()
+    .expect("workflow accepted a file without an admitted root");
+    assert!(
+        refused_resource.starts_with("Session file resources require an admitted root"),
+        "{refused_resource}"
+    );
 }
 #[test]
 fn shared_source_keeps_original_buffer_and_budget_until_ready_is_dropped() {
@@ -147,7 +154,10 @@ fn completed_result_is_discarded_after_cancel_and_notification_is_once() {
     rx.recv_timeout(Duration::from_secs(30)).unwrap();
     job.cancel();
     job.test_wait_finished();
-    assert!(job.poll().unwrap().is_err());
+    assert_eq!(
+        job.poll().unwrap().err().as_deref(),
+        Some("Workflow preparation cancelled")
+    );
     assert!(job.poll().is_none());
     assert_eq!(count.load(Ordering::Acquire), 1);
 }
@@ -175,5 +185,8 @@ fn drop_cancels_and_joins_worker_and_panic_becomes_failure() {
     .unwrap();
     rx.recv_timeout(Duration::from_secs(30)).unwrap();
     job.test_wait_finished();
-    assert!(job.poll().unwrap().is_err());
+    assert_eq!(
+        job.poll().unwrap().err().as_deref(),
+        Some("Workflow preparation worker panicked")
+    );
 }

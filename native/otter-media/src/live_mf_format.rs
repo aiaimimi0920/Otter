@@ -116,7 +116,8 @@ mod tests {
     fn wire_size_is_bounded_before_media_configuration() {
         for size in [
             (0, 2),
-            (3, 2),
+            (49, 64),
+            (64, 49),
             (32, 32),
             (46, 64),
             (64, 46),

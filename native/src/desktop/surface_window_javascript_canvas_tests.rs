@@ -53,6 +53,9 @@ fn javascript_canvas_real_hwnd_pixels_nonuniform_fit_geometry_frames_resize_and_
         window.javascript_canvas_pixel_for_test(2, 2),
         [255, 0, 0, 255]
     );
+    let count = window.javascript_resize_report_for_test()["count"]
+        .as_u64()
+        .unwrap();
     unsafe {
         SetWindowPos(
             window.hwnd,
@@ -65,14 +68,18 @@ fn javascript_canvas_real_hwnd_pixels_nonuniform_fit_geometry_frames_resize_and_
         )
         .unwrap();
     }
-    session.set_viewport(window.viewport().unwrap()).unwrap();
+    let viewport = window.viewport().unwrap();
+    let resized_width = viewport.logical()[0] * 0.5;
+    assert!(resized_width > width);
+    session.set_viewport(viewport).unwrap();
     install(&window, session.animation_frame(&|| false).unwrap());
-    assert!(
-        window.javascript_resize_report_for_test()["count"]
-            .as_u64()
-            .unwrap()
-            >= 2
+    assert_eq!(
+        geometry(&window, &id),
+        Some(([0., 0.], [resized_width, 40.]))
     );
+    let report = window.javascript_resize_report_for_test();
+    assert_eq!(report["count"], count + 1);
+    assert!((report["bounds"].as_f64().unwrap() - f64::from(resized_width)).abs() < 0.01);
     install(&window, session.animation_frame(&|| false).unwrap());
     assert_eq!(
         window.javascript_canvas_pixel_for_test(2, 2),

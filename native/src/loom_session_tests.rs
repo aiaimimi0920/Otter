@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     desktop::loom_execution_session::{Failure, Session, Update},
+    desktop::loom_output_batch::Output,
     graph_requests::Request,
     workspace_id::UnitId,
 };
@@ -57,7 +58,9 @@ fn session_delivers_progress_latest_preview_and_final_values_over_tls() {
                 match update {
                     Update::Progress(value) => progress.push(value),
                     Update::Preview { revision, delivery } => {
-                        assert!(delivery.result().is_ok());
+                        let output = delivery.result().unwrap().primary();
+                        assert_eq!(output.name, "preview");
+                        assert!(matches!(&output.value, Output::Value(value) if *value == json!(revision)));
                         assert_eq!(delivery.pending_release_count(), 0);
                         previews.push(revision);
                     }
@@ -70,14 +73,17 @@ fn session_delivers_progress_latest_preview_and_final_values_over_tls() {
     assert_eq!(previews, [2, 3]);
     assert_eq!(result.revision, 1);
     assert_eq!(result.candidates, Some(json!({"items":[]})));
-    assert!(result.delivery.result().is_ok());
+    let output = result.delivery.result().unwrap().primary();
+    assert_eq!(output.name, "output");
+    assert!(matches!(&output.value, Output::Value(value) if *value == json!("final")));
     assert_eq!(result.delivery.request(), &request);
     assert!(interrupted.is_some());
     worker.join().unwrap();
 }
 #[test]
 fn cancelled_session_never_connects_or_invokes_callbacks() {
-    let (_, identity, _) = fixture();
+    let (listener, identity, _) = fixture();
+    listener.set_nonblocking(true).unwrap();
     let unit = UnitId::parse("unit").unwrap();
     let request = Request {
         id: UnitId::parse("request").unwrap(),
@@ -99,6 +105,10 @@ fn cancelled_session_never_connects_or_invokes_callbacks() {
         ),
         Err(Failure::Cancelled)
     ));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }
 
 #[test]

@@ -57,6 +57,15 @@ pub(super) fn requested_command(state: &State) -> Option<String> {
         .as_ref()
         .map(|i| i.command.clone())
 }
+#[cfg(test)]
+pub(super) fn requested_cancel_signal(state: &State) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+    state
+        .extension_commands
+        .borrow()
+        .requested
+        .as_ref()
+        .map(|i| i.cancel.clone())
+}
 struct Pending {
     intent: Intent,
     job: Job,

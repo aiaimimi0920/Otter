@@ -73,10 +73,18 @@ mod tests {
     }
     #[test]
     fn canvas_service_host_validates_png_dimensions_codec_count_and_unique_identity() {
-        assert!(prepare(vec![frame()]).is_ok());
-        assert!(prepare(vec![]).is_err());
-        assert!(prepare(vec![frame(); 5]).is_err());
-        assert!(prepare(vec![frame(), frame()]).is_err());
+        let unique_frames = |count| {
+            (0..count)
+                .map(|i| CanvasFrame {
+                    id: format!("canvas:frame-{i}"),
+                    ..frame()
+                })
+                .collect()
+        };
+        assert_eq!(prepare(unique_frames(4)).unwrap().images.len(), 4);
+        assert!(matches!(prepare(vec![]), Err(Error::Input)));
+        assert!(matches!(prepare(unique_frames(5)), Err(Error::Input)));
+        assert!(matches!(prepare(vec![frame(), frame()]), Err(Error::Input)));
         let mut f = frame();
         f.width = 2;
         assert!(prepare(vec![f]).is_err());

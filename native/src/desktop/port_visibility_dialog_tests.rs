@@ -105,12 +105,11 @@ fn actual_controls_edit_shared_name_both_directions_reset_and_accept() {
     }
 }
 #[test]
-fn cancel_close_and_invalid_selection_never_publish_a_draft() {
+fn cancel_and_close_discard_drafts_while_invalid_selection_preserves_last_valid_edit() {
     unsafe {
         for close in [false, true] {
             assert!(run(move |hwnd| {
                 choose(hwnd, 0, 2);
-                choose(hwnd, usize::MAX, usize::MAX);
                 if close {
                     SendMessageW(hwnd, WM_CLOSE, None, None);
                 } else {
@@ -119,10 +118,17 @@ fn cancel_close_and_invalid_selection_never_publish_a_draft() {
             })
             .is_none());
         }
+        let accepted = run(|hwnd| {
+            choose(hwnd, 0, 2);
+            choose(hwnd, usize::MAX, usize::MAX);
+            command(hwnd, IDOK.0);
+        })
+        .unwrap();
+        assert_eq!(accepted.get("same"), Some(false));
     }
 }
 #[test]
-fn capture_affinity_dpi_keeps_draft_and_destruction_releases_font_and_user_pointer() {
+fn capture_affinity_dpi_keeps_draft_and_destruction_releases_window_and_font() {
     unsafe {
         let handles = Rc::new(RefCell::new(None));
         let capture = handles.clone();

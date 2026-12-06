@@ -200,14 +200,16 @@ mod tests {
         assert!(editor.commit_raster_refresh(plan).unwrap());
         assert_eq!(editor.elements().len(), 1);
         assert_eq!(editor.crop_view(), crop);
-        for _ in 0..3 {
-            assert!(editor.undo());
-            assert!(editor.layers().unwrap().same_storage(&source));
-            assert_eq!(editor.layers().unwrap().annotation_dimensions(), (2, 1));
-            assert_eq!(editor.elements()[0].points.as_ptr(), point_allocation);
-            assert!(editor.redo());
-            assert_eq!(editor.layers().unwrap().annotation_dimensions(), (8, 8));
-        }
+        let raster = editor.layers().unwrap().clone();
+        assert!(editor.undo());
+        assert!(editor.layers().unwrap().same_storage(&source));
+        assert_eq!(editor.layers().unwrap().annotation_dimensions(), (2, 1));
+        assert_eq!(editor.elements()[0].points.as_ptr(), point_allocation);
+        assert!(editor.redo());
+        assert!(editor.layers().unwrap().same_storage(&raster));
+        assert_eq!(editor.layers().unwrap().annotation_dimensions(), (8, 8));
+        assert_eq!(editor.elements().len(), 1);
+        assert_eq!(editor.crop_view(), crop);
     }
     #[test]
     fn independent_texture_rasterization_without_crop_uses_full_frame() {
@@ -224,12 +226,10 @@ mod tests {
         editor.commit();
         let rendered = render(&source, &editor, &[0]).unwrap();
         assert_eq!(rendered.annotation_dimensions(), (16, 8));
-        assert!(rendered
-            .annotations
-            .as_ref()
-            .unwrap()
-            .chunks_exact(4)
-            .all(|p| p == [0, 128, 0, 128]));
+        assert_eq!(
+            rendered.annotations.as_deref().unwrap(),
+            [0, 128, 0, 128].repeat(16 * 8)
+        );
         assert!(editor
             .commit_rasterized(editor.revision(), &source, rendered, &[0])
             .unwrap());

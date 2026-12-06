@@ -82,10 +82,9 @@ fn committed_recovery_warning_keeps_new_baseline_without_claiming_rollback() {
     );
 }
 #[test]
+#[ignore = "child entry for sender lock and abrupt-exit checks"]
 fn process_probe() {
-    let Some(root) = std::env::var_os("OTTER_NATIVE_SENDER_INTENT_TEST") else {
-        return;
-    };
+    let root = std::env::var_os("OTTER_NATIVE_SENDER_INTENT_TEST").expect("sender child fixture");
     let directory = Directory(PathBuf::from(root));
     assert_eq!(directory.0.parent(), Some(root_dir().as_path()));
     if std::env::var_os("OTTER_NATIVE_SENDER_EXIT_TEST").is_some() {
@@ -105,17 +104,15 @@ fn actual_process_exclusivity_and_abrupt_exit_preserve_the_signed_intent() {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
+            "--ignored",
             "--exact",
             "projection_delivery::sender::tests::lifetime::process_probe",
             "--nocapture",
         ])
         .env("OTTER_NATIVE_SENDER_INTENT_TEST", &directory.0);
-    assert!(
-        crate::test_process::run(&mut command, Duration::from_secs(15))
-            .unwrap()
-            .status
-            .success()
-    );
+    let locked = crate::test_process::run(&mut command, Duration::from_secs(15)).unwrap();
+    assert!(locked.status.success());
+    assert!(String::from_utf8_lossy(&locked.stdout).contains("1 passed"));
     drop(store);
     command.env("OTTER_NATIVE_SENDER_EXIT_TEST", "1");
     assert_eq!(

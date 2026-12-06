@@ -66,6 +66,12 @@ pub(super) struct Contents {
     frozen: Option<frozen::LibraryMenu>,
 }
 impl Contents {
+    #[cfg(test)]
+    pub(super) fn tray_tree(self) -> Vec<crate::native_menu::Item> {
+        assert!(self.history.is_none() && self.frozen.is_none());
+        self.tree
+    }
+
     pub(super) fn update(
         &mut self,
         menu: &mut crate::native_menu::cascade::Cascade,
@@ -261,7 +267,7 @@ mod tests {
         });
         assert!(result.is_err());
         assert!(!busy.get());
-        assert_eq!(while_open(&busy, || Ok(0)).unwrap(), 0);
+        assert_eq!(while_open(&busy, || Ok(7)).unwrap(), 7);
     }
 }
 #[cfg(test)]

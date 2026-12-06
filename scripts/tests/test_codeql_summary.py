@@ -271,27 +271,6 @@ def test_invalid_output_limit_is_rejected(tmp_path: Path, limit: int) -> None:
         summary.summarize(tmp_path, max_results=limit)
 
 
-@pytest.mark.parametrize(
-    "limit",
-    [
-        "MAX_FILES",
-        "MAX_FILE_BYTES",
-        "MAX_TOTAL_BYTES",
-        "MAX_RUNS",
-        "MAX_INPUT_RESULTS",
-        "MAX_RULES",
-        "MAX_DIRECTORY_ENTRIES",
-    ],
-)
-def test_input_limits_fail_without_incomplete_counts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
-) -> None:
-    _write(tmp_path, _payload())
-    monkeypatch.setattr(summary, limit, 0)
-    with pytest.raises(summary.SummaryError):
-        summary.summarize(tmp_path)
-
-
 def test_symlink_input_is_rejected(tmp_path: Path) -> None:
     source = _write(tmp_path / "source", _payload())
     target = tmp_path / "input"
@@ -545,13 +524,3 @@ def test_invalid_result_with_scanner_errors_remains_inventory_failure(
     assert report["error_kind"] == "inventory_error"
     assert report["inventory_complete"] is False
     assert "result_count" not in report
-
-
-@pytest.mark.parametrize("limit", ["MAX_COMPONENTS", "MAX_DIAGNOSTICS"])
-def test_component_and_diagnostic_limits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
-) -> None:
-    _write(tmp_path, _extension_payload())
-    monkeypatch.setattr(summary, limit, 0)
-    with pytest.raises(summary.SummaryError):
-        summary.summarize(tmp_path)

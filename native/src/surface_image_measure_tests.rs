@@ -365,6 +365,12 @@ fn inline_image_placeholder_refresh_preserves_cross_node_selection_without_alt()
         )
         .unwrap();
     assert!(frame.text_selection_keyboard_ready("first", true));
+    assert!(frame.selected_text().unwrap().is_none());
+    assert!(!frame
+        .text()
+        .items()
+        .iter()
+        .any(|item| item.node_id() == "image"));
     frame
         .refresh_images(
             scene().with_image_availability(|_| false),
@@ -375,4 +381,12 @@ fn inline_image_placeholder_refresh_preserves_cross_node_selection_without_alt()
         )
         .unwrap();
     assert!(frame.text_selection_keyboard_ready("first", true));
+    assert!(frame.selected_text().unwrap().is_none());
+    assert!(!frame
+        .text()
+        .items()
+        .iter()
+        .find(|item| item.node_id() == "image")
+        .unwrap()
+        .selectable());
 }

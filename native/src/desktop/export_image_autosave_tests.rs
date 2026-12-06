@@ -91,7 +91,15 @@ fn archive_frozen_crops_only_the_selected_pixels_and_reaps_admitted_writes() {
     }
     assert!(!frozen_enabled());
     let scope = Selector::enter(&state.image_archive);
-    let image = sample();
+    let image = Image {
+        width: 3,
+        height: 2,
+        pixels: [12, 47, 82, 117, 152, 187]
+            .into_iter()
+            .flat_map(|b| [b, 34, 56, 255])
+            .collect::<Vec<_>>()
+            .into(),
+    };
     let rect = RECT {
         left: 1,
         top: 0,
@@ -108,7 +116,7 @@ fn archive_frozen_crops_only_the_selected_pixels_and_reaps_admitted_writes() {
     assert_eq!(files.len(), 1);
     let pixel = super::super::export::decode_png(fs::read(&files[0]).unwrap());
     assert_eq!((pixel.width, pixel.height), (1, 1));
-    assert_eq!(&*pixel.pixels, &[12, 34, 56, 255]);
+    assert_eq!(&*pixel.pixels, &[47, 34, 56, 255]);
 }
 
 #[test]

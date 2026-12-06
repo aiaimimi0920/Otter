@@ -143,18 +143,24 @@ fn default_drag_name_reaches_the_published_file_not_a_cache_uuid() {
         state.unit_id = crate::workspace_id::UnitId::parse("drag-unit-1234").unwrap();
         start(fixture.hwnd, &state, Ok(fixture.root.clone())).unwrap();
         wait(&state);
+        let mut published = None;
         finish::poll_using(fixture.hwnd, &state, true, |path, _| {
             let name = path.file_stem().unwrap().to_str().unwrap();
             let fields: Vec<_> = name.split('_').collect();
-            assert_eq!(&fields[..2], &["image", "1234"]);
             assert_eq!(fields.len(), 4);
+            assert_eq!(&fields[..2], &["image", "1234"]);
             assert_eq!((fields[2].len(), fields[3].len()), (8, 8));
             assert!(fields[2..]
                 .iter()
                 .all(|field| field.bytes().all(|byte| byte.is_ascii_digit())));
             assert_eq!(path.extension().unwrap(), "png");
+            published = Some(path);
             Ok(())
         });
+        assert_eq!(
+            fixture.files(),
+            [published.expect("drag transport was not called")]
+        );
     }
 }
 
@@ -244,13 +250,18 @@ fn transport_failure_releases_modal_and_file_guard_but_retains_published_cache()
         let state = state();
         start(fixture.hwnd, &state, Ok(fixture.root.clone())).unwrap();
         wait(&state);
-        finish::poll_using(fixture.hwnd, &state, true, |_, _| {
+        let mut failed = None;
+        finish::poll_using(fixture.hwnd, &state, true, |path, _| {
+            assert!(state.file_dialog.get());
+            failed = Some(path);
             Err("injected transport failure".into())
         });
         assert!(!state.file_dialog.get());
         assert!(state.drag.active.borrow().is_none());
         let files = fixture.files();
-        assert_eq!(files.len(), 1);
-        fs::remove_file(&files[0]).unwrap(); // Native file-protection handles have been released; delete only this test's own linshi file.
+        let failed = failed.expect("drag transport was not called");
+        assert_eq!(files, [failed.clone()]);
+        // The transport's read-only guard disallows write sharing but permits deletion.
+        fs::OpenOptions::new().write(true).open(failed).unwrap();
     }
 }

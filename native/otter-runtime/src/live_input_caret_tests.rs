@@ -122,7 +122,14 @@ fn physical_caret_uses_its_own_dpi_context_then_maps_to_capture_crop() {
         let position = sample_with(&target, Some(crop), || Some(info(child.0, child.0)))
             .unwrap()
             .unwrap();
-        assert_eq!(position, relative(frame, Some(crop), expected).unwrap());
+        assert_eq!(position.size, [100, 80]);
+        assert_eq!(
+            position.point,
+            [
+                f64::from(expected.x - frame.left - 10) / 100.0,
+                f64::from(expected.y - frame.top - 10) / 80.0,
+            ]
+        );
         assert!(
             unsafe { AreDpiAwarenessContextsEqual(before, GetThreadDpiAwarenessContext()) }
                 .as_bool()
@@ -137,6 +144,9 @@ fn changed_caret_or_frame_during_read_is_not_published() {
     let child = Window::new(Some(root.0));
     let target = Target::bind(root.0).unwrap();
     let snapshot = info(child.0, child.0);
+    assert!(sample_with(&target, None, || Some(snapshot))
+        .unwrap()
+        .is_some());
     let mut calls = 0;
     assert_eq!(
         sample_with(&target, None, || {
@@ -150,6 +160,7 @@ fn changed_caret_or_frame_during_read_is_not_published() {
         .unwrap(),
         None
     );
+    assert_eq!(calls, 2, "caret rectangle must change between reads");
     calls = 0;
     assert_eq!(
         sample_with(&target, None, || {
@@ -173,6 +184,7 @@ fn changed_caret_or_frame_during_read_is_not_published() {
         .unwrap(),
         None
     );
+    assert_eq!(calls, 2, "child must move between reads");
     calls = 0;
     assert_eq!(
         sample_with(&target, None, || {
@@ -196,6 +208,7 @@ fn changed_caret_or_frame_during_read_is_not_published() {
         .unwrap(),
         None
     );
+    assert_eq!(calls, 2, "frame must move between reads");
     drop(root);
     assert!(sample_with(&target, None, || Some(snapshot)).is_err());
 }

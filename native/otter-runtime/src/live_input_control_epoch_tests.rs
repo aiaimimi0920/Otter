@@ -4,7 +4,7 @@ use crate::live_input::Backend as _;
 use crate::live_input_worker::{Command, Reason, Worker};
 use crate::live_window_target::recovery::popup_layer::fixture::{pump, Fixture};
 use std::{
-    cell::Cell,
+    cell::RefCell,
     time::{Duration, Instant},
 };
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
@@ -74,17 +74,11 @@ fn replacement_controller_identity_is_not_a_recoverable_cycle_change() {
     assert!(backend.hover_binding.is_none());
 }
 
-thread_local! { static EDGES: Cell<(u8, u8)> = const { Cell::new((0, 0)) }; }
+thread_local! { static EDGES: RefCell<Vec<(u32, usize)>> = const { RefCell::new(Vec::new()) }; }
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    EDGES.with(|slot| {
-        let (down, up) = slot.get();
-        if message == WM_KEYDOWN {
-            slot.set((down + 1, up));
-        }
-        if message == WM_KEYUP {
-            slot.set((down, up + 1));
-        }
-    });
+    if matches!(message, WM_KEYDOWN | WM_KEYUP) {
+        EDGES.with(|slot| slot.borrow_mut().push((message, wp.0)));
+    }
     DefWindowProcW(hwnd, message, wp, lp)
 }
 fn dispatch(
@@ -113,7 +107,7 @@ fn revoked_worker_still_releases_its_original_held_key() {
             procedure as *const () as isize,
         );
     }
-    EDGES.with(|slot| slot.set((0, 0)));
+    EDGES.with(|slot| slot.borrow_mut().clear());
     let control = fixture.owner.identity().capture_control().unwrap();
     let root = Target::bind(fixture.root.0).unwrap();
     let mut worker = Worker::start(move || {
@@ -167,5 +161,5 @@ fn revoked_worker_still_releases_its_original_held_key() {
             skipped: 0
         })
     );
-    EDGES.with(|slot| assert_eq!(slot.get(), (1, 1)));
+    EDGES.with(|slot| assert_eq!(*slot.borrow(), [(WM_KEYDOWN, 65), (WM_KEYUP, 65)]));
 }

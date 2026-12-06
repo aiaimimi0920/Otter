@@ -224,7 +224,7 @@ pub(in crate::desktop) unsafe fn run(
         ));
     }
     exit::verify(&mut app)?;
-    super::super::naming_input::verify(&app.documents[0], &app.documents[1])?;
+    super::frozen_menu::settings::smoke::verify_shared_preferences(&mut app)?;
     let modal_flag = app.documents[0].state.file_dialog.clone();
     let modal = super::super::file_dialog::Guard::begin(&modal_flag).unwrap();
     let windows: Vec<_> = app

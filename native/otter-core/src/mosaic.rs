@@ -109,6 +109,7 @@ mod tests {
     fn cropped_grid_keeps_absolute_identity_and_has_no_transparent_seams() {
         let whole = generate(24, 20, 3.0, Point::default()).unwrap();
         let crop = generate(11, 9, 3.0, Point { x: 5.0, y: 7.0 }).unwrap();
+        assert_eq!(crop.len(), 11 * 9 * 4);
         for row in 0..9 {
             assert_eq!(
                 &crop[row * 44..(row + 1) * 44],
@@ -117,6 +118,13 @@ mod tests {
         }
         for origin in [Point { x: -5.25, y: -3.5 }, Point { x: 1.25, y: 2.75 }] {
             let pixels = generate(17, 15, 2.0, origin).unwrap();
+            assert_eq!(
+                pixels.len(),
+                17 * 15 * 4,
+                "origin: ({}, {})",
+                origin.x,
+                origin.y
+            );
             assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
         }
     }
@@ -133,7 +141,7 @@ mod tests {
         }
     }
     #[test]
-    fn invalid_inputs_are_rejected_before_allocation() {
+    fn invalid_dimensions_and_coordinates_are_rejected_and_small_cells_are_clamped() {
         for (w, h, cell, origin) in [
             (0, 2, 12.0, Point::default()),
             (u32::MAX, 2, 12.0, Point::default()),

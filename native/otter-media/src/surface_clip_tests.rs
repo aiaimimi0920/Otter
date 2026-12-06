@@ -42,12 +42,20 @@ fn ancestor_clips_normalize_other_axis_and_keep_root_boundary() {
 }
 #[test]
 fn scroll_clips_both_axes_without_changing_geometry() {
-    let scene=Scene::parse(br#"{"id":"root","type":"scroll","layout":{"padding":10},"children":[{"id":"text","type":"text","layout":{"position":"relative","left":100,"width":20}}]}"#).unwrap();
+    let scene = Scene::parse(br#"{"id":"root","type":"stack","children":[{"id":"scroll","type":"scroll","layout":{"width":60,"height":50,"padding":10},"children":[{"id":"right","type":"text","layout":{"position":"relative","left":60,"width":20,"height":10,"flexShrink":0}},{"id":"below","type":"text","layout":{"position":"relative","top":50,"width":20,"height":10,"flexShrink":0}}]}]}"#).unwrap();
     let tree = Tree::build(&scene, [100., 100.], context(), &mut MeasureBoxes).unwrap();
     let clips = ancestors(&tree);
-    let child = &tree.nodes()[1];
-    assert!(clips[1]
-        .intersect(Rect::from_box(child.origin, child.size))
-        .empty());
-    assert_eq!(child.origin[0], 110.);
+    for (index, id, origin) in [(2, "right", [70., 10.]), (3, "below", [10., 70.])] {
+        let child = &tree.nodes()[index];
+        assert_eq!(child.node.id(), id);
+        assert_eq!(child.origin, origin, "{id}");
+        assert_eq!(child.size, [20., 10.], "{id}");
+        assert!(
+            clips[index]
+                .intersect(Rect::from_box(origin, child.size))
+                .empty(),
+            "{id}"
+        );
+        assert_eq!(clips[index], Rect::from_box([0., 0.], [60., 50.]), "{id}");
+    }
 }

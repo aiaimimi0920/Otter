@@ -60,6 +60,7 @@ fn thumbnail_is_240_rounding_aspect_preserving_never_upscales_and_keeps_original
     assert_eq!(image::size(1, 1), Some((1, 1)));
     assert_eq!(image::size(1920, 1080), Some((240, 135)));
     assert_eq!(image::size(1080, 1920), Some((135, 240)));
+    assert_eq!(image::size(480, 241), Some((240, 121)));
     assert_eq!(image::size(0, 1), None);
     let entry = image::capture("capture".into(), &image(480, 240), 1).unwrap();
     let preview = entry.preview.as_ref().unwrap();
@@ -98,13 +99,15 @@ fn legacy_json_restores_both_lists_sanitizes_bad_entries_and_preserves_extension
     let _com = Com::new();
     let entry = image::capture("legacy".into(), &image(2, 1), 5).unwrap();
     let bytes = serde_json::to_vec(&serde_json::json!({"colors": [
-        {"hex":" ABCDEF ","rgb":{"r":171,"g":205,"b":239},"at":1},
+        {"hex":" ABCDEF ","rgb":{"r":0,"g":1,"b":2},"at":1},
         {"hex":"invalid","rgb":{"r":1,"g":2,"b":3},"at":2}],
         "screenshots":[entry, {"id":"remote","thumbnail":"https://example/image","width":1,"height":1,"at":0}],
         "future":{"keep":true}})).unwrap();
     let data = Data::decode(&bytes).unwrap();
     assert_eq!(data.colors.len(), 1);
     assert_eq!(data.colors[0].hex, "#abcdef");
+    let rgb = &data.colors[0].rgb;
+    assert_eq!((rgb.r, rgb.g, rgb.b), (171, 205, 239));
     assert_eq!(data.screenshots.len(), 1);
     assert_eq!(
         image::decode_preview(&data.screenshots[0].thumbnail)
@@ -184,10 +187,22 @@ fn late_startup_load_merges_new_commits_without_reversing_recency() {
     let mut recent = Data::default();
     recent.color(Color(4, 5, 6), 2);
     recent.color(Color(1, 2, 3), 3);
+    let shot = |id: &str, at| image::capture(id.into(), &image(1, 1), at).unwrap();
+    disk.screenshot(shot("disk-only", 1));
+    disk.screenshot(shot("updated", 2));
+    recent.screenshot(shot("updated", 3));
+    recent.screenshot(shot("new", 4));
     disk.merge_recent(recent);
     assert_eq!(
         disk.colors.iter().map(|e| e.at).collect::<Vec<_>>(),
         vec![3, 2]
+    );
+    assert_eq!(
+        disk.screenshots
+            .iter()
+            .map(|e| (e.id.as_str(), e.at))
+            .collect::<Vec<_>>(),
+        [("new", 4), ("updated", 3), ("disk-only", 1)]
     );
 }
 #[test]
@@ -257,6 +272,16 @@ fn temporary_preview_failure_followed_by_new_color_save_preserves_existing_scree
     store.save(&unavailable).unwrap();
     drop(store);
     let (_, restored) = store::Store::open(root).unwrap();
+    assert_eq!(restored.colors.len(), 1);
+    assert_eq!(
+        (restored.colors[0].hex.as_str(), restored.colors[0].at),
+        ("#070809", 2)
+    );
+    assert_eq!(restored.screenshots.len(), 1);
     assert_eq!(restored.screenshots[0].id, "keep");
+    assert_eq!(
+        restored.screenshots[0].thumbnail,
+        original.screenshots[0].thumbnail
+    );
     assert!(image::decode_preview(&restored.screenshots[0].thumbnail).is_ok());
 }

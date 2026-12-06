@@ -70,12 +70,15 @@ fn rejects_missing_invalid_or_cancelled_identity_and_preserves_unrelated_raw_val
 }
 #[test]
 fn clear_only_selected_library_preserves_revision_windows_and_unknown_fields() {
-    let original = serde_json::to_vec(&serde_json::json!({"documentRevision":7,"stickers":[],"links":[],
+    let original = serde_json::json!({"documentRevision":7,
+        "stickers":[{"id":"pin","x":0,"y":0,"w":32,"h":32},{"id":"other","x":32,"y":0,"w":32,"h":32}],
+        "links":[{"id":"edge","fromUnitId":"pin","fromPortId":"out","toUnitId":"other","toPortId":"in"}],
         "recycleBin":[{"entryId":"r","sourceStickerId":"pin","createdAt":"legacy","snapshot":{"id":"pin","x":0,"y":0,"w":32,"h":32}}],
         "referenceLibrary":[{"entryId":"f","sourceStickerId":"pin","createdAt":"legacy","snapshot":{"id":"pin","x":0,"y":0,"w":32,"h":32}}],
-        "unknown":{"nested":[1,2,3]}})).unwrap();
+        "unknown":{"nested":[1,2,3]}});
+    let input = serde_json::to_vec(&original).unwrap();
     for kind in [Kind::RecycleBin, Kind::ReferenceLibrary] {
-        let candidate = super::clear(&original, kind, &AtomicBool::new(false))
+        let candidate = super::clear(&input, kind, &AtomicBool::new(false))
             .unwrap()
             .unwrap();
         assert_eq!((candidate.expected_revision, candidate.revision), (7, 7));
@@ -84,22 +87,24 @@ fn clear_only_selected_library_preserves_revision_windows_and_unknown_fields() {
             .unwrap()
             .is_none());
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        let other = match kind {
-            Kind::RecycleBin => Kind::ReferenceLibrary,
-            Kind::ReferenceLibrary => Kind::RecycleBin,
+        let other_field = match kind {
+            Kind::RecycleBin => "referenceLibrary",
+            Kind::ReferenceLibrary => "recycleBin",
         };
         assert!(super::super::decode(&bytes, kind)
             .unwrap()
             .entries()
             .is_empty());
-        assert_eq!(
-            super::super::decode(&bytes, other).unwrap().entries().len(),
-            1
-        );
-        assert_eq!(value["documentRevision"], 7);
-        assert_eq!(value["unknown"], serde_json::json!({"nested":[1,2,3]}));
-        assert_eq!(value["stickers"], serde_json::json!([]));
-        assert!(super::clear(&original, kind, &AtomicBool::new(true)).is_err());
+        for field in [
+            other_field,
+            "documentRevision",
+            "unknown",
+            "stickers",
+            "links",
+        ] {
+            assert_eq!(value[field], original[field], "{field}");
+        }
+        assert!(super::clear(&input, kind, &AtomicBool::new(true)).is_err());
     }
 }
 #[test]

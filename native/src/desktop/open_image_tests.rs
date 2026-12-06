@@ -4,7 +4,7 @@ use super::*;
 mod capture;
 
 #[test]
-fn prepare_decodes_image_and_pin_region_before_replacement() {
+fn prepare_opens_and_decodes_a_real_png_file() {
     let _apartment = super::super::Apartment::new().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let prepared =
@@ -14,25 +14,10 @@ fn prepare_decodes_image_and_pin_region_before_replacement() {
 }
 
 #[test]
-fn invalid_image_fails_without_replacing_existing_canvas() {
+fn prepare_rejects_non_image_file() {
     let _apartment = super::super::Apartment::new().unwrap();
-    let original = Image {
-        width: 1,
-        height: 1,
-        pixels: vec![255; 4].into(),
-    };
-    let mut canvas = super::super::canvas::Canvas::new(Some(original.clone())).unwrap();
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    if let Ok(prepared) = PreparedDocument::open(&path, false) {
-        canvas.replace_image(prepared.image).unwrap();
-        panic!("non-image unexpectedly decoded");
-    }
-    assert!(canvas
-        .image
-        .as_ref()
-        .unwrap()
-        .pixels
-        .same_storage(&original.pixels));
+    assert!(PreparedDocument::open(&path, false).is_err());
 }
 
 #[test]

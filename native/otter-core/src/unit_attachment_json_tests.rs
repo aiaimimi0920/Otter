@@ -37,15 +37,17 @@ fn canonical_ecmascript_number_boundaries_and_utf16_keys() {
     );
 }
 #[test]
-fn json_budget_rejects_depth_nodes_and_bytes() {
+fn json_budget_enforces_depth_and_serialized_byte_boundaries() {
     let mut value = json!(0);
     for _ in 0..32 {
         value = json!([value]);
     }
     assert!(bounded(&value, 1024).is_ok());
     assert!(bounded(&json!([value]), 1024).is_err());
-    assert!(bounded(&json!("x".repeat(64)), 64).is_err());
-    assert!(bounded(&json!([0, 0, 0, 0]), 4).is_err());
+    assert!(bounded(&json!("x".repeat(62)), 64).is_ok());
+    assert!(bounded(&json!("x".repeat(63)), 64).is_err());
+    // A tree with n JSON values needs at least 2n - 1 encoded bytes.
+    // The early node-count guard cannot reject a value that fits the byte cap.
 }
 #[test]
 fn finite_number_corpus_retains_roundtrip_and_exports_optional_node_oracle() {

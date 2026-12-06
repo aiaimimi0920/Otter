@@ -134,6 +134,7 @@ fn local_blur_tiles_match_full_drawing_with_fractional_masks_and_rotated_source_
                 if pass == 1 {
                     assert_eq!(cache.blur_uploads, uploads);
                 }
+                assert_eq!(actual.len(), expected.len(), "scale={scale} angle={angle}");
                 for (index, (a, b)) in actual.iter().zip(&expected).enumerate() {
                     assert!(
                         a.abs_diff(*b) <= 1,

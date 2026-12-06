@@ -99,12 +99,16 @@ fn surface_slider_mount_queue_full_reverts_next_key_without_half_pair() {
         assert_eq!((*state(hwnd)).value, 66.);
     }
     assert!(window.take_error().is_some());
-    for n in 0..32 {
-        let value = wire(&window, &binding);
-        assert_eq!(
-            value["class"],
-            if n % 2 == 0 { "continuous" } else { "commit" }
-        );
+    for expected in 51..=66 {
+        for (event, class) in [("input", "continuous"), ("change", "commit")] {
+            let value = wire(&window, &binding);
+            assert_eq!(value["event"], event);
+            assert_eq!(value["class"], class);
+            assert_eq!(
+                value["payload"],
+                serde_json::json!({"value": f64::from(expected)})
+            );
+        }
     }
     assert!(!window.has_pending_edit());
 }
@@ -157,7 +161,7 @@ fn surface_slider_mount_tab_routes_to_edit_and_back_without_change() {
     assert!(window.take_error().is_none());
 }
 #[test]
-fn surface_slider_mount_tab_finishes_drag_in_shared_queue_before_focus_moves() {
+fn surface_slider_mount_tab_finishes_drag_in_shared_queue_before_button_release() {
     let _com = crate::desktop::Apartment::new().unwrap();
     let scene=Scene::parse(br#"{"id":"root","type":"column","children":[{"id":"s","type":"slider","props":{"value":50},"events":{"input":"move","change":"commit"}},{"id":"text","type":"input"}]}"#).unwrap();
     let window = SurfaceWindow::new(scene, 240, 200).unwrap();
@@ -173,8 +177,6 @@ fn surface_slider_mount_tab_finishes_drag_in_shared_queue_before_focus_moves() {
             FindWindowExW(Some(window.dialog_owner().unwrap()), None, w!("EDIT"), None).unwrap();
         assert_eq!(GetFocus(), edit);
         assert_eq!(GetCapture(), hwnd);
-        mouse(hwnd, WM_LBUTTONUP, 0);
-        assert_ne!(GetCapture(), hwnd);
     }
     let input = wire(&window, &binding);
     let change = wire(&window, &binding);
@@ -182,6 +184,10 @@ fn surface_slider_mount_tab_finishes_drag_in_shared_queue_before_focus_moves() {
     assert_eq!(change["event"], "change");
     assert_eq!(input["payload"], serde_json::json!({"value":0.0}));
     assert_eq!(input["payload"], change["payload"]);
+    unsafe {
+        mouse(hwnd, WM_LBUTTONUP, 0);
+        assert_ne!(GetCapture(), hwnd);
+    }
     assert!(!window.has_pending_edit());
     assert!(window.take_error().is_none());
 }

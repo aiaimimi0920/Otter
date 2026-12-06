@@ -270,6 +270,14 @@ fn surface_svg_child_bounds_xml_nodes_and_rejects_external_xlink() {
         .is_err());
     }
     assert!(decode(&svg("width='2' height='1'", &"<g/>".repeat(100_001))).is_err());
+    let viewport = "xmlns:xlink='http://www.w3.org/1999/xlink' width='2' height='1'";
+    let local = "<defs><rect id='ok' width='1' height='1' fill='red'/></defs>";
+    assert_eq!(
+        &*decode(&svg(viewport, &format!("{local}<use href='#ok'/>")))
+            .unwrap()
+            .pixels,
+        &[0, 0, 255, 255, 0, 0, 0, 0]
+    );
     for href in [
         "file:///C:/sentinel.svg",
         "\\\\server\\share\\x.svg",
@@ -277,10 +285,10 @@ fn surface_svg_child_bounds_xml_nodes_and_rejects_external_xlink() {
         "data:image/svg+xml,abc",
     ] {
         let source = svg(
-            "xmlns:xlink='http://www.w3.org/1999/xlink' width='2' height='1'",
-            &format!("<use href='#ok' xlink:href='{href}'/>"),
+            viewport,
+            &format!("{local}<use href='#ok' xlink:href='{href}'/>"),
         );
-        assert!(decode(&source).is_err());
+        assert!(decode(&source).is_err(), "{href}");
     }
     assert!(Image::from_surface(&[0x1f, 0x8b, 8], "image/svg+xml", None, || false).is_err());
 }

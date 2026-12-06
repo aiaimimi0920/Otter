@@ -48,9 +48,15 @@ mod tests {
 
     #[test]
     fn canonical_codes_are_strict_and_round_trip() {
-        for language in DisplayLanguage::ALL {
-            assert_eq!(DisplayLanguage::parse(language.code()), Some(language));
-            assert!(!language.name().is_empty());
+        use DisplayLanguage::{English, SimplifiedChinese};
+        assert_eq!(DisplayLanguage::ALL, [English, SimplifiedChinese]);
+        assert_eq!(DisplayLanguage::default(), English);
+        for (language, code, name) in [
+            (English, "en", "English"),
+            (SimplifiedChinese, "zh-Hans", "简体中文"),
+        ] {
+            assert_eq!((language.code(), language.name()), (code, name));
+            assert_eq!(DisplayLanguage::parse(code), Some(language));
         }
         for invalid in ["", "EN", "en-US", "zh", "zh-CN", "zh-Hant", " en"] {
             assert_eq!(DisplayLanguage::parse(invalid), None);

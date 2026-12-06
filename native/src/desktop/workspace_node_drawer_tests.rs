@@ -360,6 +360,8 @@ fn collapse_retires_queued_clicks_and_closing_drawer_does_not_close_global_chrom
         click(&open, DRAWER_TOGGLE);
         app.sync_workspace_chrome(true);
         let old = open.data.context.get();
+        click(&open, 5);
+        assert_eq!(open.data.pending.get(), Some((old, 5)));
         assert!(translate(
             &app.chrome.ui,
             &MSG {
@@ -369,12 +371,14 @@ fn collapse_retires_queued_clicks_and_closing_drawer_does_not_close_global_chrom
                 ..Default::default()
             }
         ));
+        assert!(open.data.pending.get().is_none());
         SendMessageW(
             open.window.0,
             NOTIFY,
             Some(WPARAM(5 | ((old as usize) << 32))),
             Some(LPARAM(open.drawer.handle().0 as isize)),
         );
+        assert!(open.data.pending.get().is_none());
         app.sync_workspace_chrome(true);
         assert!(app.documents[0].state.node_settings.get().notify_downstream);
         click(&open, DRAWER_TOGGLE);

@@ -118,23 +118,35 @@ fn javascript_parent_does_not_trust_emitted_binding_or_action() {
     value.action = "refresh".into();
     value.class = "local".into();
     assert!(event::encode(&value, &authority, &binding(), revision).is_err());
-    value.class = "commit".into();
+    value.class = "discrete".into();
+    value.payload = json!("中".repeat(1000));
+    assert!(event::encode(&value, &authority, &binding(), revision).is_ok());
     value.payload = json!("中".repeat(30000));
     assert!(event::encode(&value, &authority, &binding(), revision).is_err());
 }
 #[test]
-fn javascript_wire_limits_precede_allocation_and_reject_trailing_or_unknown_fields() {
+fn javascript_wire_rejects_oversized_headers_and_trailing_or_unknown_fields() {
     let mut bytes = b"OJS1".to_vec();
     bytes.extend_from_slice(&((wire::MAX_FRAME + 1) as u32).to_le_bytes());
-    assert!(wire::read::<wire::Response>(&mut bytes.as_slice()).is_err());
+    bytes.extend_from_slice(b"body sentinel");
+    let mut cursor = std::io::Cursor::new(bytes);
+    assert!(wire::read::<wire::Response>(&mut cursor).is_err());
+    assert_eq!(cursor.position(), 8, "oversized body must not be read");
     assert!(wire::encode(&"x".repeat(wire::MAX_FRAME)).is_err());
-    let mut bytes = Vec::new();
-    wire::write(
-        &mut bytes,
-        &json!({"sequence":1,"output":null,"unexpected":true}),
-    )
-    .unwrap();
-    assert!(wire::read::<wire::Response>(&mut bytes.as_slice()).is_err());
+    for (body, expected) in [
+        (r#"{"sequence":1,"output":null}"#, true),
+        (r#"{"sequence":1,"output":null} {}"#, false),
+        (r#"{"sequence":1,"output":null,"unexpected":true}"#, false),
+    ] {
+        let mut bytes = b"OJS1".to_vec();
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(body.as_bytes());
+        let result = wire::read::<wire::Response>(&mut bytes.as_slice());
+        assert_eq!(result.is_ok(), expected, "{body}");
+        if let Ok(response) = result {
+            assert_eq!(response.sequence, 1);
+        }
+    }
     assert!(super::snapshot(&json!({"revision":0,"scene":{}})).is_err());
     assert!(super::resources(&json!({"bad/path":"data:"})).is_err());
 }

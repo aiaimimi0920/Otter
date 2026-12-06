@@ -24,12 +24,11 @@ fn envelope() -> Value {
 }
 
 fn parse(value: &Value) -> Result<Snapshot, &'static str> {
-    Snapshot::parse(
-        &serde_json::to_vec(value).unwrap(),
-        "loom-a",
-        "device-a",
-        Some("generation-a"),
-    )
+    parse_bytes(&serde_json::to_vec(value).unwrap())
+}
+
+fn parse_bytes(bytes: &[u8]) -> Result<Snapshot, &'static str> {
+    Snapshot::parse(bytes, "loom-a", "device-a", Some("generation-a"))
 }
 
 #[test]
@@ -52,7 +51,11 @@ fn locale_wire_binds_actual_device_loom_generation_and_language() {
     ] {
         let mut wire = envelope();
         *wire.pointer_mut(path).unwrap() = value;
-        assert!(parse(&wire).is_err(), "{path}");
+        assert_eq!(
+            parse(&wire).err(),
+            Some("locale_response_identity"),
+            "{path}"
+        );
     }
 }
 
@@ -68,16 +71,21 @@ fn locale_request_deadline_uses_monotonic_request_start_not_remote_clock() {
 }
 
 #[test]
-fn locale_response_is_bounded_and_never_uses_an_unknown_language() {
-    assert!(Snapshot::parse(&vec![b' '; MAX_JSON + 1], "", "", None).is_err());
+fn locale_response_byte_budget_and_request_shape_are_enforced() {
+    let mut wire = serde_json::to_vec(&envelope()).unwrap();
+    wire.resize(MAX_JSON, b' ');
+    assert!(parse_bytes(&wire).is_ok());
+    wire.push(b' ');
+    assert_eq!(parse_bytes(&wire).err(), Some("locale_response_limit"));
     let mut value = envelope();
     value["locale"]["request"] = Value::Null;
     assert!(parse(&value).is_ok());
     let mut request = envelope()["locale"]["request"].clone();
     request["path"] = json!("app-settings.json");
     value["locale"]["request"] = request;
-    assert!(
-        parse(&value).is_err(),
+    assert_eq!(
+        parse(&value).err(),
+        Some("locale_response_invalid"),
         "settings paths must not cross this boundary"
     );
 }

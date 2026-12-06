@@ -407,6 +407,8 @@ mod tests {
         ]);
         assert!(push(&mut events, wheel(30)));
         assert!(push(&mut events, wheel(30)));
+        assert_eq!(events.len(), CAPACITY);
+        assert_eq!(events.back(), Some(&wheel(60)));
         let before = events.clone();
         assert!(!push(
             &mut events,

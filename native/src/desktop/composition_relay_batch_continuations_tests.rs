@@ -145,8 +145,15 @@ fn continuation_start_failure_returns_prefix_and_unattempted_tail() {
                 sessions.event_outcomes.push(completed());
             }
         }
+        let input = input();
+        let ids: Vec<_> = input
+            .receipt
+            .events
+            .iter()
+            .map(|event| event.id().to_owned())
+            .collect();
         let error = sessions
-            .start_surface_batch_continuation(surface_config(), revoked(), input())
+            .start_surface_batch_continuation(surface_config(), revoked(), input)
             .err()
             .unwrap();
         assert_eq!(
@@ -157,7 +164,30 @@ fn continuation_start_failure_returns_prefix_and_unattempted_tail() {
                 io::ErrorKind::WouldBlock
             }
         );
-        assert_eq!(error.input.receipt.continuation_boundary(), Some(1));
+        let receipt = error.input.receipt;
+        assert_eq!(receipt.continuation_boundary(), Some(1));
+        assert_eq!(
+            receipt
+                .events
+                .iter()
+                .map(|event| event.id())
+                .collect::<Vec<_>>(),
+            ids
+        );
+        assert!(receipt.events[0].attempted());
+        assert!(!receipt.events[1].attempted());
+        let observed = receipt.observation.unwrap().unwrap();
+        assert_eq!(
+            observed.items.len(),
+            1,
+            "no observation for unattempted tail"
+        );
+        assert!(observed.items[0]
+            .decision
+            .as_ref()
+            .unwrap()
+            .decision
+            .confirmed());
         assert_eq!(sessions.wait_handles().count(), 0);
     }
 }

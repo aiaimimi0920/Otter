@@ -27,10 +27,12 @@ $exact = $json.PadRight(40KB)
 [IO.File]::WriteAllText($inputPath, $exact, $encoding)
 & $importer -ConnectionFile $inputPath -ProfileDirectory $profile
 $record = Join-Path $profile 'loom-remote.json'
-$autoconnect = Get-Content -LiteralPath (Join-Path $profile 'loom-autoconnect-paused.json') -Raw | ConvertFrom-Json
+$pauseRecord = Join-Path $profile 'loom-autoconnect-paused.json'
+$autoconnect = Get-Content -LiteralPath $pauseRecord -Raw | ConvertFrom-Json
 if ((Get-Item -LiteralPath $record).Length -ne 40KB -or [IO.File]::ReadAllText($record, $encoding) -cne $exact -or
     $autoconnect.paused -ne $false -or $autoconnect.origin -cne $fixture.origin) { throw 'Import evidence differs' }
 $before = (Get-FileHash -LiteralPath $record).Hash
+$beforePause = (Get-FileHash -LiteralPath $pauseRecord).Hash
 foreach ($case in @(
     @{ bytes = $encoding.GetBytes($exact + ' '); error = 'Connection file is too large' },
     @{ bytes = [byte[]]@(0xff, 0xff); error = 'GetString' },
@@ -43,7 +45,10 @@ foreach ($case in @(
     } catch {
         if (-not $_.ToString().Contains($case.error)) { throw }
     }
-    if ((Get-FileHash -LiteralPath $record).Hash -ne $before -or @(Get-ChildItem -LiteralPath $profile -Force).Count -ne 2) {
+    $files = @(Get-ChildItem -LiteralPath $profile -Force | Sort-Object Name | ForEach-Object { $_.Name })
+    if (($files -join ',') -cne 'loom-autoconnect-paused.json,loom-remote.json' -or
+        (Get-FileHash -LiteralPath $record).Hash -ne $before -or
+        (Get-FileHash -LiteralPath $pauseRecord).Hash -ne $beforePause) {
         throw 'Rejected input changed the profile'
     }
 }

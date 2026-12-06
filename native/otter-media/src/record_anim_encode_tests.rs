@@ -65,7 +65,7 @@ fn wic_decodes_full_grayscale_ramp_without_tint_and_preserves_delta_holes() {
 }
 #[cfg(windows)]
 #[test]
-fn wic_decodes_dictionary_resets_local_palette_dirty_pixels_and_idle_time() {
+fn wic_decodes_high_entropy_pixels_local_palette_dirty_pixels_and_idle_time() {
     let stop = AtomicBool::new(false);
     let mut seed = 89u32;
     let input: Vec<_> = (0..256 * 128)
@@ -143,10 +143,12 @@ fn quota_cancel_and_flush_error_never_finalize_a_partial_recording() {
         }
     }
     stop.store(false, Ordering::Release);
-    assert!(Gif::start(Broken, [1, 1], 4096, &stop)
+    let err = Gif::start(Broken, [1, 1], 4096, &stop)
         .unwrap()
         .frame(pix, 2)
         .unwrap()
         .finish()
-        .is_err());
+        .err()
+        .expect("flush failure must not return a completed stream");
+    assert_eq!(err.to_string(), "synthetic flush failure");
 }

@@ -62,6 +62,10 @@ fn hit(page: &Page) -> HWND {
 
 #[test]
 fn tray_pages_cover_topmost_blocker_without_promoting_hidden_owner() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(check_tray_occlusion);
+}
+
+fn check_tray_occlusion() {
     let foreground = unsafe { GetForegroundWindow() };
     let owner = Owner::new();
     let cover = blocker();

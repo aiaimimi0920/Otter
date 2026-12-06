@@ -14,6 +14,8 @@ fn synthetic_bgra(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn psnr(a: &[u8], b: &[u8]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    assert!(!a.is_empty() && a.len() % 4 == 0);
     let mut mse = 0.0f64;
     let mut count = 0usize;
     for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
@@ -73,6 +75,7 @@ fn dct_dwt_and_lsb_roundtrip_blind_detect_and_keep_high_psnr() {
         assert_eq!(hit.algorithm, alg, "{name}");
         assert_eq!(hit.payload, payload, "{name}");
         assert!(hit.confidence > 0.85, "{name}: {}", hit.confidence);
+        assert!(buf.chunks_exact(4).all(|pixel| pixel[3] == 255), "{name}");
         // Wrong key must not decode protected payload.
         assert!(
             detect_bgra(&buf, w, h, "wrong-key").is_none(),
@@ -99,7 +102,7 @@ fn dct_and_dwt_survive_quantization_perturbation_and_lossy_policy_upgrades_lsb()
             "k1",
         )
         .unwrap();
-        // Simulate lossy codec rounding / ±3 quantization jitter across channels.
+        // Simulate bounded ±2 channel jitter, not a real lossy codec.
         for (i, px) in buf.chunks_exact_mut(4).enumerate() {
             let jitter = ((i % 5) as i16) - 2;
             for c in 0..3 {
@@ -107,7 +110,10 @@ fn dct_and_dwt_survive_quantization_perturbation_and_lossy_policy_upgrades_lsb()
             }
         }
         let hit = detect_bgra(&buf, w, h, "k1").expect("survives lossy jitter");
-        assert_eq!(hit.payload, "Otter|lossy-ok");
+        assert_eq!(
+            (hit.algorithm, hit.payload.as_str()),
+            (alg, "Otter|lossy-ok")
+        );
     }
     let cfg = Config {
         enabled: true,
@@ -116,7 +122,10 @@ fn dct_and_dwt_survive_quantization_perturbation_and_lossy_policy_upgrades_lsb()
     };
     assert_eq!(cfg.effective_algorithm(false), Algorithm::Lsb);
     assert_eq!(cfg.effective_algorithm(true), Algorithm::Dct);
-    let map = residual_map_bgra(&base[..64], &base[..64], 32);
-    assert_eq!(map.len(), 64);
-    assert_eq!(map[3], 255);
+    let original = [0, 0, 0, 255, 0, 0, 0, 255];
+    let changed = [0, 0, 0, 255, 0, 8, 0, 255];
+    assert_eq!(
+        residual_map_bgra(&original, &changed, 32),
+        [13, 18, 11, 255, 69, 255, 228, 255]
+    );
 }

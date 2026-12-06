@@ -83,29 +83,48 @@ fn freezes_current_snapshot_preserves_unknown_raw_and_does_not_advance_disk_revi
 }
 #[test]
 fn same_source_replaces_and_remove_by_source_keeps_other_entries() {
-    let first = set(ORIGINAL, "entry-1");
+    let cancel = AtomicBool::new(false);
+    let other = UnitId::parse("other").unwrap();
+    let mixed = prepare(
+        ORIGINAL,
+        addition(
+            br#"{"id":"other","x":1,"y":2,"w":32,"h":40,"extension":{"keep": true}}"#,
+            "other-entry",
+            "legacy",
+        ),
+        &other,
+        &cancel,
+    )
+    .unwrap();
+    let initial = super::super::decode(&mixed, Kind::ReferenceLibrary).unwrap();
+    let other_json = initial.find("other-entry").unwrap().original_json();
+    let first = set(&mixed, "entry-1");
     let second = set(&first, "entry-2");
     let library = super::super::decode(&second, Kind::ReferenceLibrary).unwrap();
-    assert_eq!(library.entries().len(), 1);
-    assert_eq!(library.entries()[0].entry_id, "entry-2");
+    assert_eq!(library.entries().len(), 2);
+    assert!(library.find("entry-1").is_none());
+    assert_eq!(
+        library.find("entry-2").unwrap().source_sticker_id,
+        "sticker"
+    );
+    assert_eq!(
+        library.find("other-entry").unwrap().original_json(),
+        other_json
+    );
     assert!(super::super::decode(&first, Kind::ReferenceLibrary)
         .unwrap()
         .find("entry-1")
         .is_some());
-    let other = UnitId::parse("other").unwrap();
-    let unchanged = prepare(&second, None, &other, &AtomicBool::new(false)).unwrap();
+    let missing = UnitId::parse("missing").unwrap();
+    let unchanged = prepare(&second, None, &missing, &cancel).unwrap();
+    assert_eq!(unchanged.as_ref(), second.as_ref());
+    let removed = prepare(&second, None, &unit(), &cancel).unwrap();
+    let remaining = super::super::decode(&removed, Kind::ReferenceLibrary).unwrap();
+    assert_eq!(remaining.entries().len(), 1);
     assert_eq!(
-        super::super::decode(&unchanged, Kind::ReferenceLibrary)
-            .unwrap()
-            .entries()[0]
-            .original_json(),
-        library.entries()[0].original_json()
+        remaining.find("other-entry").unwrap().original_json(),
+        other_json
     );
-    let removed = prepare(&second, None, &unit(), &AtomicBool::new(false)).unwrap();
-    assert!(super::super::decode(&removed, Kind::ReferenceLibrary)
-        .unwrap()
-        .entries()
-        .is_empty());
     assert_eq!(session_document::decode(&removed).unwrap().revision, 7);
 }
 #[test]

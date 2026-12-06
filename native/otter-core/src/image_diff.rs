@@ -137,11 +137,19 @@ mod tests {
         let a = Frame::new([2, 1], &base).unwrap();
         let change = [0, 0, 0, 255, 17, 0, 0, 255];
         let b = Frame::new([2, 1], &change).unwrap();
-        for (other, t, count) in [(a, 0, 0), (b, 17, 0), (b, 16, 1)] {
+        for (other, t, count, last) in [
+            (a, 0, 0, [0, 0, 0, 128]),
+            (b, 17, 0, [0, 0, 0, 128]),
+            (b, 16, 1, [255, 255, 0, 255]),
+        ] {
             let h = compare(a, other, Alignment::TopLeft, t, || false).unwrap();
+            assert_eq!(h.size, [2, 1]);
             assert_eq!((h.changed, h.covered), (count, 2));
-            assert_eq!(&h.pixels[..4], &[0, 0, 0, 128]);
-            assert_eq!(h.pixels[7], if count == 1 { 255 } else { 128 });
+            assert_eq!(
+                &h.pixels[..],
+                &[[0, 0, 0, 128], last].concat(),
+                "threshold {t}"
+            );
         }
         assert!(matches!(
             compare(a, b, Alignment::Center, 33, || false),

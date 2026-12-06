@@ -93,12 +93,21 @@ mod tests {
             let cancel = AtomicBool::new(false);
             let full = stitch(axis, &frames, &cancel, crate::pixels::reserve).unwrap();
             let preview = render(axis, &frames, (0, 0), &cancel).unwrap();
-            assert_eq!(preview.width.max(preview.height), 384);
-            assert!(preview.pixels.len() <= 384 * 384 * 4);
+            let (expected_full, expected_preview) = match axis {
+                Axis::Vertical => ((12, 1200), (3, 384)),
+                Axis::Horizontal => ((1200, 12), (384, 3)),
+            };
+            assert_eq!((full.width, full.height), expected_full);
+            assert_eq!((preview.width, preview.height), expected_preview);
+            assert_eq!(preview.origin, -200);
+            assert_eq!(preview.pixels.len(), 384 * 3 * 4);
+            let center = |index, from, to| {
+                ((f64::from(index) + 0.5) / f64::from(from) * f64::from(to)).floor() as u32
+            };
             for y in 0..preview.height {
                 for x in 0..preview.width {
-                    let src = (sample(y, preview.height, full.height) * full.width
-                        + sample(x, preview.width, full.width))
+                    let src = (center(y, preview.height, full.height) * full.width
+                        + center(x, preview.width, full.width))
                         as usize
                         * 4;
                     let dst = (y * preview.width + x) as usize * 4;

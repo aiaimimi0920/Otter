@@ -21,7 +21,7 @@ fn canvas() -> Canvas {
 }
 
 #[test]
-fn quiet_mode_cannot_pick_existing_annotations_with_plain_control_alt_or_shift_input() {
+fn quiet_mode_cannot_pick_existing_annotations_with_plain_control_or_alt_pointer_input() {
     let mut c = canvas();
     c.pinned = true;
     c.selected = None;
@@ -154,8 +154,13 @@ fn quick_rotation_is_one_gesture_and_blank_or_non_pin_never_rotates_the_selectio
     assert!(c.pointer_up(point(30.0, 40.0)));
     assert_eq!(c.editor.revision(), revision + 1);
     assert_eq!(c.selected_index(), Some(0));
+    assert!((c.editor.elements()[0].rotation - 90.0).abs() < 0.001);
     assert!(c.editor.undo());
     assert_eq!(c.editor.elements()[0].rotation, 0.0);
+    assert!(c.editor.redo());
+    assert!((c.editor.elements()[0].rotation - 90.0).abs() < 0.001);
+    assert!(c.editor.undo());
+    let revision = c.editor.revision();
     c.selected = Some((0, c.editor.revision()));
     assert!(c.pointer_down_modified_at(point(95.0, 95.0), 2.0, true, false));
     assert!(c.rotation_drag.is_none());
@@ -163,6 +168,7 @@ fn quick_rotation_is_one_gesture_and_blank_or_non_pin_never_rotates_the_selectio
     c.pinned = false;
     assert!(c.pointer_down_modified_at(point(40.0, 30.0), 3.0, true, false));
     assert!(c.rotation_drag.is_none());
+    assert_eq!(c.editor.revision(), revision);
 }
 
 #[test]

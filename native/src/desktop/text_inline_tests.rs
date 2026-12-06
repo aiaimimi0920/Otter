@@ -115,13 +115,13 @@ fn click_opens_empty_anchored_nonmodal_input_and_enter_commits_one_undo_step() {
         ClientToScreen(f.hwnd, &mut point).ok().unwrap();
         assert_eq!((before.left, before.top), (point.x, point.y));
         // Multiline EDIT WM_SETTEXT sends no EN_CHANGE; use actual edit messages to verify input expansion.
+        let content = "直接输入中文，连续文本会自动扩展输入框，不需要额外弹窗";
+        let input = HSTRING::from(content);
         SendMessageW(
             edit,
             EM_REPLACESEL,
             Some(WPARAM(1)),
-            Some(LPARAM(
-                w!("直接输入中文，连续文本会自动扩展输入框，不需要额外弹窗").as_ptr() as isize,
-            )),
+            Some(LPARAM(input.as_ptr() as isize)),
         );
         let mut after = RECT::default();
         GetWindowRect(popup, &mut after).unwrap();
@@ -134,31 +134,34 @@ fn click_opens_empty_anchored_nonmodal_input_and_enter_commits_one_undo_step() {
         assert!(f.state.inline_text.borrow().is_none());
         assert!(!IsWindow(Some(popup)).as_bool());
         let mut canvas = f.state.canvas.borrow_mut();
-        assert_eq!(canvas.editor.elements().len(), 1);
-        assert!(canvas.editor.elements()[0]
-            .text
-            .as_ref()
-            .unwrap()
-            .content()
-            .starts_with("直接输入中文"));
+        let check = |canvas: &desktop::canvas::Canvas| {
+            let [stroke] = canvas.editor.elements() else {
+                panic!("expected one annotation")
+            };
+            assert_eq!(stroke.text.as_ref().unwrap().content(), content);
+        };
+        check(&canvas);
         assert!(canvas.editor.undo());
         assert!(canvas.editor.elements().is_empty());
         assert!(canvas.editor.redo());
-        assert_eq!(canvas.editor.elements().len(), 1);
+        check(&canvas);
     }
 }
 #[test]
 fn escape_and_empty_draft_leave_document_untouched() {
     unsafe {
         let f = Fixture::new();
+        let revision = f.state.canvas.borrow().editor.revision();
         let (_, edit) = f.start();
         SetWindowTextW(edit, w!("取消的草稿")).unwrap();
         SendMessageW(edit, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
         assert!(f.state.inline_text.borrow().is_none());
+        assert_eq!(f.state.canvas.borrow().editor.revision(), revision);
         let (_, edit) = f.start();
         enter(edit);
         assert!(f.state.inline_text.borrow().is_none());
         assert!(f.state.canvas.borrow().editor.elements().is_empty());
+        assert_eq!(f.state.canvas.borrow().editor.revision(), revision);
         assert!(!f.state.canvas.borrow_mut().editor.undo());
     }
 }
@@ -268,7 +271,7 @@ fn outside_pointer_commits_before_tool_change_without_consuming_the_click() {
     }
 }
 #[test]
-fn focus_exit_commits_but_stale_document_or_destroyed_owner_never_receives_draft() {
+fn focus_exit_and_pin_close_commit_but_tool_change_discards_draft() {
     unsafe {
         let f = Fixture::new();
         let (popup, edit) = f.start();
@@ -277,7 +280,16 @@ fn focus_exit_commits_but_stale_document_or_destroyed_owner_never_receives_draft
         drain(&f);
         assert!(f.state.inline_text.borrow().is_none());
         assert!(!IsWindow(Some(popup)).as_bool());
-        assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
+        let revision = f.state.canvas.borrow().editor.revision();
+        let check = || {
+            let canvas = f.state.canvas.borrow();
+            let [stroke] = canvas.editor.elements() else {
+                panic!("expected one annotation")
+            };
+            assert_eq!(stroke.text.as_ref().unwrap().content(), "失焦提交");
+            assert_eq!(canvas.editor.revision(), revision);
+        };
+        check();
         let (_, edit) = f.start();
         SetWindowTextW(edit, w!("过期草稿")).unwrap();
         f.state
@@ -285,21 +297,31 @@ fn focus_exit_commits_but_stale_document_or_destroyed_owner_never_receives_draft
             .borrow_mut()
             .select_tool(crate::editor::Tool::Rectangle);
         enter(edit);
-        assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
+        assert!(f.state.inline_text.borrow().is_none());
+        check();
         f.state
             .canvas
             .borrow_mut()
             .select_tool(crate::editor::Tool::Text);
         let (popup, edit) = f.start();
-        SetWindowTextW(edit, w!("关窗取消")).unwrap();
-        DestroyWindow(f.hwnd).unwrap();
+        SetWindowTextW(edit, w!("关窗提交")).unwrap();
+        SendMessageW(f.hwnd, WM_CLOSE, None, None);
         assert!(f.state.inline_text.borrow().is_none());
+        assert!(!IsWindow(Some(f.hwnd)).as_bool());
         assert!(!IsWindow(Some(popup)).as_bool());
         assert!(!IsWindow(Some(edit)).as_bool());
+        {
+            let canvas = f.state.canvas.borrow();
+            let [stroke] = canvas.editor.elements() else {
+                panic!("expected one edited annotation")
+            };
+            assert_eq!(stroke.text.as_ref().unwrap().content(), "关窗提交");
+            assert_eq!(canvas.editor.revision(), revision + 1);
+        }
     }
 }
 #[test]
-fn f2_preserves_unchanged_multiline_content_and_rotation_then_edits_in_place() {
+fn edit_selected_preserves_unchanged_multiline_content_and_rotation_then_edits_in_place() {
     unsafe {
         let f = Fixture::new();
         let (_, edit) = f.start();
@@ -312,9 +334,11 @@ fn f2_preserves_unchanged_multiline_content_and_rotation_then_edits_in_place() {
             canvas.selected = Some((0, canvas.editor.revision()));
         }
         let before = f.state.canvas.borrow().editor.elements()[0].clone();
+        let revision = f.state.canvas.borrow().editor.revision();
         super::super::edit_selected(f.hwnd, &f.state);
         let (_, edit) = f.handles();
         enter(edit);
+        assert_eq!(f.state.canvas.borrow().editor.revision(), revision);
         assert_eq!(
             f.state.canvas.borrow().editor.elements()[0].text,
             before.text
@@ -328,6 +352,11 @@ fn f2_preserves_unchanged_multiline_content_and_rotation_then_edits_in_place() {
         SetWindowTextW(edit, w!("新的多行\r\n内容")).unwrap();
         enter(edit);
         let mut canvas = f.state.canvas.borrow_mut();
+        let [stroke] = canvas.editor.elements() else {
+            panic!("expected one annotation")
+        };
+        // Editing an existing annotation preserves the native CRLF form.
+        assert_eq!(stroke.text.as_ref().unwrap().content(), "新的多行\r\n内容");
         assert_eq!(canvas.editor.elements()[0].rotation, 35.0);
         assert_eq!(canvas.editor.elements()[0].style(), before.style());
         assert!(canvas.editor.undo());

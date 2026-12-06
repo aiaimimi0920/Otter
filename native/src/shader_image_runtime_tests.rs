@@ -1,4 +1,4 @@
-//! Real product child -> Canvas alpha bridge -> PNG; the oracle comes from an independently decoded real-browser matrix.
+//! Legacy ANGLE test child -> Canvas alpha bridge -> PNG; the oracle comes from an independently decoded real-browser matrix.
 use super::*;
 use crate::desktop::shader_image::{self, tests as oracle};
 use std::{io::Read, sync::atomic::AtomicBool};
@@ -73,8 +73,8 @@ fn assert_bridge(frame: Frame, expected: &[u8]) -> usize {
 }
 
 #[test]
-#[ignore = "requires verified ANGLE, actual browser alpha/GLSL fixtures and freshly built same-profile product EXE"]
-fn actual_product_shader_png_and_display_match_complete_browser_alpha_matrix() {
+#[ignore = "requires verified legacy ANGLE and browser alpha/GLSL fixtures"]
+fn legacy_angle_png_and_display_match_complete_browser_alpha_matrix() {
     let bundle = bundle();
     let matrix = browser_matrix();
     let source = oracle::matrix();
@@ -89,29 +89,26 @@ fn actual_product_shader_png_and_display_match_complete_browser_alpha_matrix() {
         value: 1.0,
     }];
     for backend in [Backend::D3d11, Backend::Warp] {
-        let (result, peak) = execute(
-            Invocation {
-                bundle: &bundle,
-                backend,
-                width: source.width,
-                height: source.height,
-                request: Request {
-                    vertex: angle::tests::VERTEX,
-                    fragment: angle::tests::FRAGMENT,
-                    textures: &textures,
-                    uniforms: &uniforms,
-                },
+        let (result, peak) = execute(Invocation {
+            bundle: &bundle,
+            backend,
+            width: source.width,
+            height: source.height,
+            request: Request {
+                vertex: angle::tests::VERTEX,
+                fragment: angle::tests::FRAGMENT,
+                textures: &textures,
+                uniforms: &uniforms,
             },
-            true,
-        );
+        });
         let size = assert_bridge(result.unwrap(), &matrix);
         eprintln!("native-shader-image-matrix: backend={backend:?} pixels=65536 exact-png=true exact-display=true png-bytes={size} peak-job-bytes={peak}");
     }
 }
 
 #[test]
-#[ignore = "requires verified ANGLE/browser fixtures and freshly built same-profile product EXE"]
-fn actual_product_loom_shader_png_and_display_match_browser_raw_plus_alpha_oracle() {
+#[ignore = "requires verified legacy ANGLE/browser fixtures"]
+fn legacy_angle_loom_png_and_display_match_browser_raw_plus_alpha_oracle() {
     let bundle = bundle();
     let matrix = browser_matrix();
     for backend in [Backend::D3d11, Backend::Warp] {
@@ -134,21 +131,18 @@ fn actual_product_loom_shader_png_and_display_match_browser_raw_plus_alpha_oracl
                     value: *value,
                 })
                 .collect::<Vec<_>>();
-            let (result, peak) = execute(
-                Invocation {
-                    bundle: &bundle,
-                    backend,
-                    width: case.width,
-                    height: case.height,
-                    request: Request {
-                        vertex: &case.vertex,
-                        fragment: &case.fragment,
-                        textures: &textures,
-                        uniforms: &uniforms,
-                    },
+            let (result, peak) = execute(Invocation {
+                bundle: &bundle,
+                backend,
+                width: case.width,
+                height: case.height,
+                request: Request {
+                    vertex: &case.vertex,
+                    fragment: &case.fragment,
+                    textures: &textures,
+                    uniforms: &uniforms,
                 },
-                true,
-            );
+            });
             // The three old legacy_png_rgba groups contain post-PNG-to-Canvas2D values, not straight-alpha oracles for the encoded PNG.
             let size = assert_bridge(result.unwrap(), &expected(&case.expected_raw_rgba, &matrix));
             eprintln!("native-shader-image-loom: backend={backend:?} case={} exact-png=true exact-display=true png-bytes={size} peak-job-bytes={peak}", case.name);
@@ -157,8 +151,8 @@ fn actual_product_loom_shader_png_and_display_match_browser_raw_plus_alpha_oracl
 }
 
 #[test]
-#[ignore = "requires verified ANGLE/browser fixtures and freshly built same-profile product EXE; actual 4K allocation"]
-fn actual_product_4k_shader_png_and_display_preserve_alpha_and_orientation() {
+#[ignore = "requires verified legacy ANGLE/browser fixtures; actual 4K allocation"]
+fn legacy_angle_4k_png_and_display_preserve_alpha_and_orientation() {
     let bundle = bundle();
     let matrix = browser_matrix();
     let (width, height) = (3840, 2160);
@@ -187,21 +181,18 @@ fn actual_product_4k_shader_png_and_display_preserve_alpha_and_orientation() {
     }];
     for backend in [Backend::D3d11, Backend::Warp] {
         let started = Instant::now();
-        let (result, peak) = execute(
-            Invocation {
-                bundle: &bundle,
-                backend,
-                width,
-                height,
-                request: Request {
-                    vertex: angle::tests::VERTEX,
-                    fragment: angle::tests::FRAGMENT,
-                    textures: &textures,
-                    uniforms: &uniforms,
-                },
+        let (result, peak) = execute(Invocation {
+            bundle: &bundle,
+            backend,
+            width,
+            height,
+            request: Request {
+                vertex: angle::tests::VERTEX,
+                fragment: angle::tests::FRAGMENT,
+                textures: &textures,
+                uniforms: &uniforms,
             },
-            true,
-        );
+        });
         let size = assert_bridge(result.unwrap(), &expected);
         eprintln!("native-shader-image-4k: backend={backend:?} bytes={} exact-png=true exact-display=true png-bytes={size} peak-job-bytes={peak} elapsed-ms={}", pixels.len(), started.elapsed().as_millis());
     }

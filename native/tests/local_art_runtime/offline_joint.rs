@@ -1,12 +1,11 @@
 //! Actual menu/edit/receive/reopen/stop flows in two ordinary EXEs, explicitly launched by the real dual-Loom parent fixture.
 use super::*;
+use crate::native_product as pinned;
 use serde_json::Value;
 #[path = "offline_joint_fixture.rs"]
 mod files;
 #[path = "offline_joint_oracle.rs"]
 mod oracle;
-#[path = "../support/product.rs"]
-mod pinned;
 
 fn source(document: &Value) -> &Value {
     document["stickers"]

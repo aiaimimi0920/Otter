@@ -330,7 +330,7 @@ fn draw_annotations_rebuilds_d2d_cache_across_independent_factories_without_wron
 }
 
 #[test]
-fn overlay_window_timer_ticks_safely_during_strip_and_property_messages() {
+fn overlay_window_remains_open_after_alternating_tool_and_timer_messages() {
     let _apt = Apartment::new().unwrap();
     unsafe {
         let bounds = RECT {

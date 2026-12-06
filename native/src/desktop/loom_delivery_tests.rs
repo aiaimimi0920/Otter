@@ -176,6 +176,13 @@ fn derived_batch_requires_consumed_original_and_no_pending_remote_lease() {
     delivery.install_derived(make_batch()).unwrap();
     assert_eq!(delivery.unit(), &id("unit"));
     assert_eq!(delivery.request(), &request());
-    assert!(delivery.take_released().is_ok());
-    assert!(delivery.take_released().is_err());
+    let derived = delivery.take_released().unwrap();
+    let loom_output_batch::Output::Value(value) = &derived.primary().value else {
+        panic!("derived value expected");
+    };
+    assert_eq!(value, &json!(42));
+    assert!(matches!(
+        delivery.take_released(),
+        Err(TakeError::Decode(loom_output_batch::Error::Consumed))
+    ));
 }

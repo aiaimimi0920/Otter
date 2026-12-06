@@ -206,6 +206,8 @@ fn owned_buttons_display_both_lists_queue_stable_actions_and_close_without_quitt
         assert_eq!(caption_probe.messages.get(), 1);
         assert_eq!(caption(color), "#040506");
         drop((caption_probe, shot_probe, delete_probe));
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        assert!(IsWindowVisible(hwnd).as_bool());
         SendMessageW(hwnd, WM_CLOSE, None, None);
         assert!(!IsWindowVisible(hwnd).as_bool());
         assert!(window.handle().is_some());
@@ -215,7 +217,7 @@ fn owned_buttons_display_both_lists_queue_stable_actions_and_close_without_quitt
     }
 }
 #[test]
-fn scroll_is_bounded_and_destroyed_owner_cannot_receive_late_actions() {
+fn scroll_is_bounded_and_panel_destroys_cleanly() {
     unsafe {
         let source = crate::desktop::Window(
             CreateWindowExW(

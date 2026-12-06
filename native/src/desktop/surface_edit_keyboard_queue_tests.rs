@@ -46,10 +46,15 @@ fn javascript_native_enter_queue_capacity_expiry_policy_scope_and_cancel_remain_
     queue.cancel("key");
     assert_eq!(queue.front().unwrap().sequence, original);
     queue.prepared(Some("key"));
+    let current = queue.prepared_intent("key").unwrap().clone();
+    assert!(queue.default_current(&current));
+    let expired = Intent {
+        expires: Instant::now(),
+        ..current.clone()
+    };
+    assert!(!queue.default_current(&expired));
     queue.clear_waiting();
-    assert!(!queue.default_current(queue.prepared_intent("key").unwrap()));
-    queue.prepared.get_mut("key").unwrap().expires = Instant::now();
-    assert!(!queue.default_current(queue.prepared_intent("key").unwrap()));
+    assert!(!queue.default_current(&current));
     queue.complete_local("key", None);
     assert!(queue.front().is_none());
     queue.sequence = u64::MAX;

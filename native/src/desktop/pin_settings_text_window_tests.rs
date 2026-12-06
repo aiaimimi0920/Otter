@@ -235,12 +235,14 @@ fn compact_copy_feedback_keeps_complete_accessible_names_and_fits_native_font() 
 #[test]
 fn empty_or_stale_translation_disables_only_its_button_and_queued_old_copy_is_rejected() {
     unsafe {
-        let f = Fixture::new();
-        let window = open(&f);
-        for id in [cached::OCR, cached::TRANSLATION] {
-            assert!(!IsWindowEnabled(field(window, id)).as_bool());
+        {
+            let f = Fixture::new();
+            let window = open(&f);
+            for id in [cached::OCR, cached::TRANSLATION] {
+                assert!(!IsWindowEnabled(field(window, id)).as_bool());
+            }
+            assert!(IsWindowEnabled(field(window, settings::OPACITY)).as_bool());
         }
-        assert!(IsWindowEnabled(field(window, settings::OPACITY)).as_bool());
         let f = populated();
         let window = open(&f);
         let called = Cell::new(false);
@@ -285,9 +287,11 @@ fn failed_copy_has_local_feedback_timer_resets_it_and_toolbar_close_cleans_it_up
         assert_ne!(failed, before);
         SendMessageW(f.owner.0, WM_TIMER, Some(WPARAM(cached::TIMER)), None);
         assert_eq!(painted(field(window, cached::OCR)), failed);
-        std::thread::sleep(std::time::Duration::from_millis(1650));
+        // Advance only the feedback deadline; exercise the same HWND message and paint path.
+        cached::set_feedback_deadline(&f.state, std::time::Instant::now());
         SendMessageW(f.owner.0, WM_TIMER, Some(WPARAM(cached::TIMER)), None);
         assert_eq!(painted(field(window, cached::OCR)), before);
+        assert!(KillTimer(Some(f.owner.0), cached::TIMER).is_err());
         invoke(&f, window, cached::OCR, |_, current| {
             assert!(current());
             Ok(())

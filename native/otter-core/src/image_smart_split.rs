@@ -168,8 +168,22 @@ mod tests {
             Page::Pixels(1).plan(300, 2500, &data),
             Err(Failure::TooManyParts)
         ));
-        assert!(Page::Pixels(0).plan(300, 2500, &data).is_err());
-        assert!(Page::Wide.plan(300, 2500, &data[..4]).is_err());
-        assert!(Page::Wide.plan(1, 2400, &vec![0; 9600]).is_err());
+        for (name, mode, w, h, pixels) in [
+            ("zero page length", Page::Pixels(0), 300, 2500, &data[..]),
+            ("short buffer", Page::Wide, 300, 2500, &data[..4]),
+            (
+                "at minimum axis length",
+                Page::Wide,
+                1,
+                2400,
+                &[0; 9600][..],
+            ),
+        ] {
+            assert_eq!(
+                mode.plan(w, h, pixels).err(),
+                Some(Failure::Dimensions),
+                "{name}"
+            );
+        }
     }
 }

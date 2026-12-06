@@ -215,6 +215,7 @@ mod tests {
             .map(|n| (n * 73 + 19) as u8)
             .collect();
         let output = convert(&source, stride, layout).unwrap();
+        assert_eq!(output.len(), 6 * 4 * 4);
         for (index, actual) in output.chunks_exact(4).enumerate() {
             let (x, y) = (index % 6, index / 6);
             let luma = i32::from(source[y * stride + x]) - 16;

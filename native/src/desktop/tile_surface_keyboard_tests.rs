@@ -194,12 +194,17 @@ fn native_select_arrows_and_slider_page_home_end_use_existing_notifications_and_
     );
     navigate(w.hwnd, &w.state, false);
     let h = child(&w);
-    for (key_code, value) in [(39, 4.), (33, 6.), (35, 10.), (36, 0.)] {
+    for (step, (key_code, value)) in [(39, 4.), (33, 6.), (35, 10.), (36, 0.)]
+        .into_iter()
+        .enumerate()
+    {
         unsafe {
             key(h, WM_KEYDOWN, key_code, false);
         }
         let e = events(&f);
+        assert_eq!(e.len(), 2 * (step + 1), "virtual key {key_code}");
         assert_eq!(e[e.len() - 2]["event"], "input");
+        assert_eq!(e[e.len() - 2]["payload"]["value"], value);
         assert_eq!(e.last().unwrap()["event"], "change");
         assert_eq!(e.last().unwrap()["payload"]["value"], value);
     }

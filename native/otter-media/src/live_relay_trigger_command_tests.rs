@@ -33,7 +33,11 @@ fn full_contract_roundtrips_without_losing_types_and_rejects_invalid_fields() {
     let mut extra = value();
     extra["credentials"] = json!("not-allowed");
     assert!(Command::parse(&extra.to_string()).is_err());
-    assert!(Command::parse(&" ".repeat(MAX_TEXT + 1)).is_err());
+    let mut largest = value().to_string();
+    largest.push_str(&" ".repeat(MAX_TEXT - largest.len()));
+    assert_eq!(Command::parse(&largest), Ok(command));
+    largest.push(' ');
+    assert_eq!(Command::parse(&largest), Err(Error::Limit));
     let mut huge = value();
     huge["condition"]["operand"] = json!(vec![0; 513]);
     assert!(Command::parse(&huge.to_string()).is_err());

@@ -233,6 +233,10 @@ fn collaboration_completed_metadata_is_discarded_after_local_edit_and_original_p
             .translate(0, Point { x: 1.0, y: 0.0 })
             .unwrap();
         let revision = state(&fixture).canvas.borrow().editor.revision();
+        assert_eq!(
+            retry.activate(),
+            Err(crate::projection_delivery::journal::Error::Busy)
+        );
         poll(&mut fixture);
         joined(&mut fixture);
         assert_eq!(snapshot(&fixture).document().revision(), 1);

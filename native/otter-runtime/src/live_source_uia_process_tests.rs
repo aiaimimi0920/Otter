@@ -14,8 +14,18 @@ fn source_uia_private_mode_and_frame_limits_are_strict() {
         assert!(parse(&args).is_err());
     }
     for n in [0u32, MAX_WIRE as u32 + 1, u32::MAX] {
-        assert!(read_frame(&mut &n.to_le_bytes()[..]).is_err());
+        let error = read_frame(&mut &n.to_le_bytes()[..]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "length {n}");
     }
+    let mut frame = (MAX_WIRE as u32).to_le_bytes().to_vec();
+    frame.resize(4 + MAX_WIRE, 0x5a);
+    assert_eq!(&read_frame(&mut frame.as_slice()).unwrap()[..], &frame[4..]);
+    assert_eq!(
+        read_frame(&mut &frame[..frame.len() - 1])
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::UnexpectedEof
+    );
 }
 #[test]
 fn source_uia_owned_edit_reads_changes_excludes_password_and_reclaims_child() {

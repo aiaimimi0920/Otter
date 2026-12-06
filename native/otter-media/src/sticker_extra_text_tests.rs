@@ -14,6 +14,7 @@ pub fn attachments(full: &str, translated: &str) -> Vec<Value> {
         "sourceAttachment":{"attachmentId":a["attachmentId"],"revision":1,"digest":digest}},"resourceRefs":[]});
     vec![a, b]
 }
+#[cfg(test)]
 fn legacy(ocr: Value, translation: Value) -> Legacy {
     let raw = |v: Value| RawValue::from_string(v.to_string()).unwrap();
     Legacy::restore(Some(&raw(ocr)), Some(&raw(translation)))
@@ -23,6 +24,7 @@ fn hidden_full_text_is_exact_and_independent_of_renderer_catalog_or_online_state
     let full = format!("  中文😀\n{}\nend  ", "text".repeat(20_000));
     let s = f::store(attachments(&full, "  translation\n全文  "));
     let stamp = s.stamp();
+    assert_eq!(s.items().len(), 2);
     assert_eq!(
         text(Kind::Ocr, &s, None, &Legacy::default()),
         Some(full.as_str())
@@ -40,6 +42,10 @@ fn stale_translation_never_falls_back_to_old_text_but_ocr_cache_remains_availabl
         json!({"fullText":"old"}),
         json!({"fullText":"old translated","sourceRevision":4}),
     );
+    assert_eq!(
+        text(Kind::Translation, &Store::default(), Some(4), &fallback),
+        Some("old translated")
+    );
     for case in 0..7 {
         let mut values = attachments("source", "translated");
         let p = &mut values[1]["payload"];
@@ -55,6 +61,12 @@ fn stale_translation_never_falls_back_to_old_text_but_ocr_cache_remains_availabl
             }
         }
         let s = f::store(values);
+        assert!(
+            s.items()
+                .iter()
+                .any(|item| { item.attachment.id() == "neuro.official/text-translation.result" }),
+            "translation must be stored: case {case}"
+        );
         assert_eq!(
             text(Kind::Translation, &s, Some(4), &fallback),
             None,
@@ -75,9 +87,23 @@ fn exact_plugin_type_schema_and_first_attachment_match_main_without_copying_fore
     ] {
         let mut values = attachments("foreign text", "translated");
         values[0][field] = replacement.into();
+        if field == "pluginId" {
+            values[0]["attachmentId"] = "foreign.ocr-result".into();
+        }
         let s = f::store(values);
-        assert_eq!(text(Kind::Ocr, &s, Some(4), &Legacy::default()), None);
+        assert_eq!(s.items().len(), 2, "{field}: fixture did not restore");
+        assert_eq!(
+            text(Kind::Ocr, &s, Some(4), &Legacy::default()),
+            None,
+            "{field}"
+        );
     }
+    let [first, _] = attachments("first", "translated").try_into().unwrap();
+    let [mut second, _] = attachments("second", "translated").try_into().unwrap();
+    second["attachmentId"] = "neuro.official/ocr.another-result".into();
+    let s = f::store(vec![first, second]);
+    assert_eq!(s.items().len(), 2);
+    assert_eq!(text(Kind::Ocr, &s, None, &Legacy::default()), Some("first"));
     let fallback = legacy(json!({"fullText":"old"}), Value::Null);
     for full in [Value::Null, json!(2), json!(" \n\t")] {
         let mut values = attachments("new", "translated");
@@ -112,10 +138,13 @@ fn legacy_results_keep_whitespace_and_require_exact_translation_source_revision(
         json!({"fullText":7}),
         json!({"fullText":" \n"}),
     ] {
-        let l = legacy(invalid.clone(), invalid);
-        assert_eq!(text(Kind::Ocr, &Store::default(), Some(0), &l), None);
+        let l = legacy(invalid, Value::Null);
+        assert_eq!(text(Kind::Ocr, &Store::default(), None, &l), None);
+    }
+    for invalid in [Value::Null, json!(7), json!(" \n")] {
+        let l = legacy(Value::Null, json!({"fullText":invalid,"sourceRevision":4}));
         assert_eq!(
-            text(Kind::Translation, &Store::default(), Some(0), &l),
+            text(Kind::Translation, &Store::default(), Some(4), &l),
             None
         );
     }

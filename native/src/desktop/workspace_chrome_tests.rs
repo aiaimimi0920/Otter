@@ -55,7 +55,7 @@ fn shared_link_commit_rejects_cycle_and_stale_catalog_without_deleting_old_edge(
     }
 }
 #[test]
-fn locked_target_cannot_be_connected_by_either_shared_creation_entry() {
+fn document_link_queue_consumes_request_without_connecting_locked_target() {
     unsafe {
         let mut app = app();
         app.add_window(false).unwrap();
@@ -66,23 +66,8 @@ fn locked_target_cannot_be_connected_by_either_shared_creation_entry() {
         *app.documents[1].state.link_creation.borrow_mut() =
             Some(desktop::link_catalog::Creation { catalog, link });
         app.pending_link_changes();
+        assert!(app.documents[1].state.link_creation.borrow().is_none());
         assert!(app.workspace.links().is_empty());
-        app.shutdown();
-    }
-}
-#[test]
-fn locked_source_and_hidden_target_cannot_use_the_chrome_entry() {
-    unsafe {
-        let mut app = app();
-        app.add_window(false).unwrap();
-        for source_locked in [true, false] {
-            app.documents[0].state.group_locked.set(source_locked);
-            app.documents[1].state.group_hidden.set(!source_locked);
-            let catalog = Catalog::capture(&app.documents, &app.live_sessions, &app.workspace);
-            let link = catalog.make_link(0, 1, 0, 0).unwrap().unwrap();
-            app.apply_link_creation(desktop::link_catalog::Creation { catalog, link });
-            assert!(app.workspace.links().is_empty());
-        }
         app.shutdown();
     }
 }

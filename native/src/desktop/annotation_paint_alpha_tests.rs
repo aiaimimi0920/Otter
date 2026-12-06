@@ -50,7 +50,7 @@ fn fill_outline_and_group_opacity_combine_in_order_including_overlap() {
     }
 }
 #[test]
-fn polygon_triangle_and_serial_use_independent_fill_and_outline_paints() {
+fn polygon_and_triangle_preserve_fill_alpha_and_serial_composes_fill_with_outline() {
     let _com = Apartment::new().unwrap();
     for kind in ["polygon", "triangle"] {
         check(&render(&restored(kind)), 32, 32, [64, 0, 0, 64]);

@@ -76,7 +76,12 @@ mod tests {
             CreatePipe(&mut read, &mut write, None, 0).unwrap();
             let read = OwnedHandle::from_raw_handle(read.0);
             let _write = OwnedHandle::from_raw_handle(write.0);
-            assert!(Pipe::adopt(read).is_err());
+            let error = Pipe::adopt(read).err().expect("synchronous pipe");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                error.to_string(),
+                "Recovery endpoint must support overlapped I/O"
+            );
         }
     }
 }

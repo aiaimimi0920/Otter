@@ -39,7 +39,15 @@ fn missing_null_unknown_duplicate_and_trailing_fields_are_not_accepted() {
     }
     assert!(json::parse(br##"{"style":{"color":"#fff","color":"#000"}}"##, MAX_BYTES).is_err());
     assert!(json::parse(b"{} {}", MAX_BYTES).is_err());
-    assert!(json::parse("[".repeat(130).as_bytes(), MAX_BYTES).is_err());
+    for depth in [120, 130] {
+        let value = format!("{}null{}", "[".repeat(depth), "]".repeat(depth));
+        let result = json::parse(value.as_bytes(), MAX_BYTES);
+        if depth == 120 {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(result, Err(Error::Json));
+        }
+    }
     assert_eq!(
         json::parse(&vec![b' '; MAX_BYTES + 1], MAX_BYTES),
         Err(Error::Limit)
@@ -56,15 +64,23 @@ fn missing_null_unknown_duplicate_and_trailing_fields_are_not_accepted() {
 }
 
 #[test]
-fn unique_scanner_rejects_excessive_container_shapes_before_typed_allocation() {
+fn unique_scanner_accepts_container_limits_and_rejects_one_more_entry() {
     let map: serde_json::Map<String, Value> =
-        (0..257).map(|n| (format!("k{n}"), Value::Null)).collect();
-    assert!(json::parse(&serde_json::to_vec(&map).unwrap(), MAX_BYTES).is_err());
-    assert!(json::parse(
-        &serde_json::to_vec(&vec![Value::Null; 2049]).unwrap(),
-        MAX_BYTES
-    )
-    .is_err());
+        (0..256).map(|n| (format!("k{n}"), Value::Null)).collect();
+    for original in [Value::Object(map), Value::Array(vec![Value::Null; 2048])] {
+        let bytes = serde_json::to_vec(&original).unwrap();
+        assert_eq!(json::parse(&bytes, MAX_BYTES).unwrap(), original);
+        let mut overflow = original.clone();
+        match &mut overflow {
+            Value::Object(map) => {
+                map.insert("overflow".into(), Value::Null);
+            }
+            Value::Array(array) => array.push(Value::Null),
+            _ => unreachable!(),
+        }
+        let bytes = serde_json::to_vec(&overflow).unwrap();
+        assert_eq!(json::parse(&bytes, MAX_BYTES), Err(Error::Json));
+    }
     assert!(json::parse(br#"{"a":{"b":1},"c":[true,null,"text",1.5]}"#, MAX_BYTES).is_ok());
 }
 #[test]

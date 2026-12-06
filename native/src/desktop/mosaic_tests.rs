@@ -64,7 +64,7 @@ fn mosaic_cell_is_per_stroke_and_restyle_has_exact_undo() {
 }
 
 #[test]
-fn huge_path_is_clipped_before_allocation_and_tiles_have_no_seams() {
+fn huge_path_renders_visible_coverage_without_tile_seams() {
     let _apartment = Apartment::new().unwrap();
     let image = image();
     let output = tests::decode_png(encode(&image, &long_path()).unwrap());

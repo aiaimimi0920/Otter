@@ -4,11 +4,38 @@ use wire::{LocalInput, PointerInput, PointerPhase};
 #[test]
 fn javascript_pointer_up_hiding_self_or_ancestor_including_stylesheet_microtask_suppresses_click() {
     let _serial = fixture::SERIAL.lock().unwrap();
-    for body in ["c.style.display='none'", "root.style.display='none'", "Promise.resolve().then(()=>{const sheet=new CSSStyleSheet();sheet.replaceSync('canvas { display:none }');document.adoptedStyleSheets=[sheet]})"] {
-        let source = format!("NeuroSurface.define({{mount({{root}}){{const c=document.createElement('canvas');c.width=c.height=4;root.append(c);c.addEventListener('pointerup',()=>{{{body}}});c.addEventListener('click',()=>{{throw Error('hidden click')}});}}}});");
-        let (mut session, frame) = Session::mount(fixture::binding(), source, fixture::snapshot(3, 42), fixture::resources(), &|| false).unwrap();
-        session.local_input(input(frame.scene.root().children()[0].id(), PointerPhase::Pointerup, true), &|| false).unwrap();
-        session.dispose(&|| false).unwrap(); assert_eq!(CAPACITY.used(), 0);
+    for (case, body) in [
+        ("visible", ""),
+        ("self", "c.style.display='none'"),
+        ("ancestor", "root.style.display='none'"),
+        ("microtask", "Promise.resolve().then(()=>{const sheet=new CSSStyleSheet();sheet.replaceSync('canvas { display:none }');document.adoptedStyleSheets=[sheet]})"),
+    ] {
+        let source = format!(r#"NeuroSurface.define({{mount({{root}}){{
+            const p=document.createElement('p'),c=document.createElement('canvas');
+            p.textContent='untouched';c.width=c.height=4;root.append(p,c);
+            c.addEventListener('pointerup',()=>{{{body}}});
+            c.addEventListener('click',()=>p.textContent='clicked');
+        }}}});"#);
+        let (mut session, frame) = Session::mount(
+            fixture::binding(), source, fixture::snapshot(3, 42), fixture::resources(), &|| false,
+        ).unwrap();
+        let target = &frame.scene.root().children()[1];
+        assert!(target.visible(), "{case}: initial target");
+        let next = session
+            .local_input(input(target.id(), PointerPhase::Pointerup, true), &|| false)
+            .unwrap();
+        let root = next.scene.root();
+        assert_eq!(root.visible(), case != "ancestor", "{case}");
+        if root.visible() {
+            assert_eq!(root.children()[1].visible(), case == "visible", "{case}");
+        }
+        assert_eq!(
+            fixture::text(&next.scene),
+            if case == "visible" { "clicked" } else { "untouched" },
+            "{case}"
+        );
+        session.dispose(&|| false).unwrap();
+        assert_eq!(CAPACITY.used(), 0, "{case}");
     }
 }
 pub(crate) const SOURCE: &str = include_str!("../tests/fixtures/javascript-native-pointer.js");

@@ -23,6 +23,24 @@ fn spec_maps_button_combinations_default_slots_and_escape_targets() {
     assert_eq!(ok.cancel_id, IDOK.0);
     assert_eq!(ok.tone, Tone::Info);
 
+    for (default, expected) in [(MB_DEFBUTTON2, IDCANCEL.0), (MB_DEFBUTTON3, IDOK.0)] {
+        let spec = build_spec(
+            None,
+            "continue?".into(),
+            "Otter".into(),
+            MB_OKCANCEL | default,
+        );
+        assert_eq!(
+            spec.buttons
+                .iter()
+                .map(|button| button.id)
+                .collect::<Vec<_>>(),
+            [IDOK.0, IDCANCEL.0]
+        );
+        assert_eq!(spec.default_id, expected);
+        assert_eq!(spec.cancel_id, IDCANCEL.0);
+    }
+
     let yes_no = build_spec(
         None,
         "replace?".into(),
@@ -55,7 +73,7 @@ fn spec_maps_button_combinations_default_slots_and_escape_targets() {
 }
 
 #[test]
-fn modeless_hwnd_preserves_long_scrollable_body_default_focus_and_dark_surface() {
+fn modeless_hwnd_preserves_long_scrollable_body_default_id_and_dark_surface() {
     unsafe {
         let long_body = "Untrusted payload line: {\"key\": 42}\n".repeat(260);
         let spec = build_spec(

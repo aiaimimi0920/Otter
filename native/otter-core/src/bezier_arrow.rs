@@ -113,8 +113,22 @@ mod tests {
     fn cusps_are_not_collapsed_to_chord_and_sampling_is_bounded() {
         let points = [p(0.0, 0.0), p(1000.0, 0.0), p(-1000.0, 0.0), p(10.0, 0.0)];
         let arrow = build(&points, 4.0).unwrap();
-        assert!(arrow.shaft.len() > 4);
+        // The cubic is already past x=280 at t=1/4, well outside the 0..10 chord.
+        // Exclude the synthetic head base appended after arc-length trimming.
+        assert!(arrow.shaft[..arrow.shaft.len() - 1]
+            .iter()
+            .any(|point| point.x > 280.0));
         assert!(arrow.shaft.len() <= 514);
+        let mut chain = vec![p(0.0, 0.0)];
+        for segment in 0..64 {
+            let start = (segment * 10) as f32;
+            chain.extend([
+                p(start + 100_000.0, 0.0),
+                p(start - 100_000.0, 0.0),
+                p(start + 10.0, 0.0),
+            ]);
+        }
+        assert!(build(&chain, 4.0).unwrap().shaft.len() <= 4098);
         assert!(build(&[p(1.0, 1.0); 4], 4.0).is_none());
         assert!(build(&points, f32::NAN).is_none());
     }

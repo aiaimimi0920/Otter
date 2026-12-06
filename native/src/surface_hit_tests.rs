@@ -42,10 +42,23 @@ fn click_batch_rejects_combined_payload_budget_without_returning_partial_actions
     )
     .unwrap();
     let view = prepare(&json);
-    assert_eq!(view.click_route([1., 1.]).count(), 2);
-    assert!(view
-        .click_events([1., 1.], &binding(), 57, Default::default())
-        .is_err());
+    let binding = binding();
+    let lengths: Vec<_> = view
+        .click_route([1., 1.])
+        .map(|action| {
+            action
+                .encode_with_values(&binding, 57, Default::default(), &Default::default())
+                .unwrap()
+                .bytes()
+                .len()
+        })
+        .collect();
+    assert_eq!(lengths.len(), 2);
+    assert!(lengths.iter().sum::<usize>() > crate::surface_click_event::MAX_EVENT_BYTES);
+    assert!(matches!(
+        view.click_events([1., 1.], &binding, 57, Default::default()),
+        Err(crate::surface_click_event::Error::Encoding)
+    ));
 }
 #[test]
 fn topmost_hit_respects_own_rounding_and_hidden_nodes() {

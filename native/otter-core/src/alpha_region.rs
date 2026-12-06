@@ -189,10 +189,17 @@ mod tests {
     #[test]
     fn cancellable_scan_matches_existing_mask_and_stops_between_rows() {
         let pixels = vec![255; 32 * 32 * 4];
-        let expected = super::build(32, 32, &pixels).unwrap();
         let actual = super::build_layers_cancellable(32, 32, &pixels, None, || false).unwrap();
-        assert_eq!(actual.rectangles, expected.rectangles);
-        assert_eq!(actual.conservative, expected.conservative);
+        assert_eq!(
+            actual.rectangles,
+            [Rect {
+                left: 0,
+                top: 0,
+                right: 32,
+                bottom: 32,
+            }]
+        );
+        assert!(!actual.conservative);
         let checks = std::cell::Cell::new(0);
         assert!(super::build_layers_cancellable(32, 32, &pixels, None, || {
             checks.set(checks.get() + 1);
@@ -285,10 +292,17 @@ mod tests {
         }
         let region = build(1024, 1024, &pixels).unwrap();
         assert!(region.conservative);
-        assert!(region.rectangles.len() <= 1024);
-        assert!(!region
-            .rectangles
-            .iter()
-            .any(|rect| rect.top <= 0 && rect.bottom > 0));
+        // Every dotted row covers its full horizontal span plus one sampling pixel.
+        // Consecutive spans leave one empty row between them, even in coarse mode.
+        let expected: Vec<_> = (2..1024)
+            .step_by(4)
+            .map(|y| Rect {
+                left: 1,
+                top: y - 1,
+                right: 1024,
+                bottom: y + 2,
+            })
+            .collect();
+        assert_eq!(region.rectangles, expected);
     }
 }

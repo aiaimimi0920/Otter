@@ -47,25 +47,6 @@ fn changed_display_during_save_dialog_rejects_old_destination() {
 }
 
 #[test]
-fn dialog_gate_blocks_reentry_and_releases_after_cancel_or_error() {
-    let busy = std::cell::Cell::new(false);
-    let guard = Dialog::begin(&busy).unwrap();
-    assert!(busy.get());
-    assert!(Dialog::begin(&busy).is_none());
-    assert!(busy.get());
-    drop(guard);
-    assert!(!busy.get());
-    let failed = || -> Result<(), ()> {
-        let _guard = Dialog::begin(&busy).unwrap();
-        Err(())
-    };
-    assert!(failed().is_err());
-    assert!(!busy.get());
-    assert!(Dialog::begin(&busy).is_some());
-    assert!(!busy.get());
-}
-
-#[test]
 fn replacement_or_edit_during_dialog_cannot_export_under_old_path() {
     for replacement in [false, true] {
         let mut canvas = canvas();

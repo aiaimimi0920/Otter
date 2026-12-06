@@ -103,7 +103,7 @@ mod tests {
         );
     }
     #[test]
-    fn negative_monitor_origin_and_disconnected_screen_are_clamped() {
+    fn negative_work_area_clamps_rectangles_outside_both_axes() {
         let work = rect(-1920, -300, 1920, 1040);
         assert_eq!(
             place(rect(-1900, 650, 100, 80), work, 500, 200, 12),

@@ -236,9 +236,12 @@ fn rgb555_and_external_rgb565_masks_are_normalized() {
 }
 #[test]
 fn malformed_headers_masks_profiles_and_truncation_are_rejected_before_output() {
-    let valid = dib(40, 1, 1, 24, 0, &[0; 4]);
+    let valid = dib(40, 1, 1, 24, 0, &[10, 20, 30, 0]);
+    let image = decode(&valid).unwrap();
+    assert_eq!((image.width, image.height), (1, 1));
+    assert_eq!(&*image.pixels, &[10, 20, 30, 255]);
     for size in 0..valid.len() {
-        assert!(decode(&valid[..size]).is_err());
+        assert!(decode(&valid[..size]).is_err(), "truncation at {size}");
     }
     for (offset, value) in [
         (0, 0),
@@ -250,13 +253,15 @@ fn malformed_headers_masks_profiles_and_truncation_are_rejected_before_output() 
     ] {
         let mut bad = valid.clone();
         set(&mut bad, offset, value);
-        assert!(decode(&bad).is_err());
+        assert!(decode(&bad).is_err(), "header {offset}: {value:#x}");
     }
-    let mut bad = dib(124, 1, 1, 32, 3, &[0; 4]);
+    let mut original = dib(124, 1, 1, 32, 3, &[20, 40, 80, 128]);
     for (offset, mask) in [(40, 0xff0000), (44, 0xff00), (48, 0xff), (52, 0xff000000)] {
-        set(&mut bad, offset, mask);
+        set(&mut original, offset, mask);
     }
-    let original = bad.clone();
+    let image = decode(&original).unwrap();
+    assert_eq!((image.width, image.height), (1, 1));
+    assert_eq!(&*image.pixels, &[10, 20, 40, 128]);
     for (offset, value) in [
         (40, 0xff00),
         (40, 0x550000),
@@ -268,6 +273,6 @@ fn malformed_headers_masks_profiles_and_truncation_are_rejected_before_output() 
     ] {
         let mut bad = original.clone();
         set(&mut bad, offset, value);
-        assert!(decode(&bad).is_err());
+        assert!(decode(&bad).is_err(), "mask/profile {offset}: {value:#x}");
     }
 }

@@ -52,7 +52,7 @@ fn frame(budget: &Arc<Budget>, epoch: u64, frame_id: u64) -> Frame {
     pending.finish().unwrap()
 }
 #[test]
-fn stale_duplicate_and_warmup_do_not_advance_cursor_or_retain_budget() {
+fn warmup_mode_ignores_stale_frames_but_accepts_a_new_epoch() {
     let budget = Budget::new(64);
     let frames = ViewerFrames::new(2).unwrap();
     assert_eq!(
@@ -78,7 +78,7 @@ fn stale_duplicate_and_warmup_do_not_advance_cursor_or_retain_budget() {
         }
     );
     assert_eq!(
-        frames.commit(frame(&budget, 3, 1), false),
+        frames.commit(frame(&budget, 3, 1), true),
         Ok(Commit::Accepted)
     );
     assert_eq!(

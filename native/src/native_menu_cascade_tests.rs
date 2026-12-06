@@ -84,8 +84,10 @@ fn keyboard_skips_disabled_separator_and_reveals_offscreen_rows() {
     for _ in 0..20 {
         menu.key(0x28).unwrap();
     }
-    assert!(menu.pages[0].first > 0);
-    assert_eq!(menu.pages[0].focus, Some(22));
+    let page = &menu.pages[0];
+    assert!(page.first > 0);
+    assert_eq!(page.focus, Some(22));
+    assert!((page.first..page.first + page.visible).contains(&22));
     menu.key(0x0d).unwrap();
     assert_eq!(menu.take_command(), Some(22));
 }
@@ -147,17 +149,21 @@ fn accessibility_requests_use_existing_cascade_and_revoke_after_close() {
 
 #[test]
 fn accessibility_commit_tracks_same_depth_refresh_and_child_only_collapse() {
-    use crate::native_menu::accessibility::Action;
+    use crate::native_menu::accessibility::{Action, Rejected};
     let owner = Owner::new();
     let mut parent = item(1);
     parent.children = Some(vec![item(42)]);
     let mut menu = Cascade::open(owner.0, vec![parent, item(2)], POINT { x: 30, y: 30 }).unwrap();
     assert_eq!(menu.accessibility_pages.get(), Some(1));
     let root = menu.pages[0].panel.accessibility_nodes();
+    root[0].enqueue(Action::Focus).unwrap();
+    menu.poll().unwrap();
+    assert_eq!(menu.pages[0].focus, Some(0));
     root[0].enqueue(Action::Expand).unwrap();
     menu.poll().unwrap();
     let child = root[0].child().unwrap();
-    child.node(0).unwrap().enqueue(Action::Focus).unwrap();
+    let child_row = child.node(0).unwrap();
+    child_row.enqueue(Action::Focus).unwrap();
     menu.poll().unwrap();
     assert!(child.focused().unwrap().1.read().unwrap().focused);
     assert!(!root[0].read().unwrap().focused);
@@ -165,10 +171,16 @@ fn accessibility_commit_tracks_same_depth_refresh_and_child_only_collapse() {
     menu.poll().unwrap();
     root[0].enqueue(Action::Collapse).unwrap();
     menu.poll().unwrap();
+    assert_eq!(menu.pages.len(), 1);
     assert_eq!(menu.accessibility_pages.get(), Some(1));
     assert!(root[0].child().is_none());
     assert!(root[0].read().unwrap().focused);
     assert!(!root[0].read().unwrap().expanded);
+    assert!(menu.take_command().is_none());
+    assert_eq!(
+        child_row.enqueue(Action::Invoke),
+        Err(Rejected::Unavailable)
+    );
     root[1].enqueue(Action::Focus).unwrap();
     root[1].enqueue(Action::Invoke).unwrap();
     menu.poll().unwrap();
@@ -197,30 +209,4 @@ fn accessibility_visible_slot_cannot_target_a_different_row_after_scroll() {
         .unwrap();
     menu.poll().unwrap();
     assert_eq!(menu.take_command(), Some(first));
-}
-
-#[test]
-fn accessibility_collapse_revokes_child_without_executing_parent() {
-    use crate::native_menu::accessibility::{Action, Rejected};
-    let owner = Owner::new();
-    let mut parent = item(1);
-    parent.children = Some(vec![item(42)]);
-    let mut menu = Cascade::open(owner.0, vec![parent], POINT { x: 30, y: 30 }).unwrap();
-    menu.pages[0].panel.accessibility_nodes()[0]
-        .enqueue(Action::Focus)
-        .unwrap();
-    menu.poll().unwrap();
-    assert_eq!(menu.pages[0].focus, Some(0));
-    menu.pages[0].panel.accessibility_nodes()[0]
-        .enqueue(Action::Expand)
-        .unwrap();
-    menu.poll().unwrap();
-    let child = menu.pages[1].panel.accessibility_nodes().remove(0);
-    menu.pages[0].panel.accessibility_nodes()[0]
-        .enqueue(Action::Collapse)
-        .unwrap();
-    menu.poll().unwrap();
-    assert_eq!(menu.pages.len(), 1);
-    assert!(menu.take_command().is_none());
-    assert_eq!(child.enqueue(Action::Invoke), Err(Rejected::Unavailable));
 }

@@ -102,6 +102,10 @@ fn real_panel_paints_routes_messages_and_destroys_before_data() {
 }
 #[test]
 fn panel_is_a_system_pointer_target_outside_its_owner_without_activation() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(check_system_pointer_target);
+}
+
+fn check_system_pointer_target() {
     let owner = Owner::new();
     let panel = panel(owner.0);
     let point = POINT { x: 220, y: 40 };
@@ -191,12 +195,26 @@ fn destruction_supersedes_pending_input_and_motion_is_coalesced() {
 #[test]
 fn real_gdi_measurement_expands_long_labels_and_shortcut_columns() {
     let owner = Owner::new();
-    let short = Panel::preferred_width(owner.0, &rows()).unwrap();
-    let mut long = rows();
-    long[0].label = format!("{}\tCtrl+Shift+Alt+F12", "长菜单标签".repeat(20));
-    assert!(Panel::preferred_width(owner.0, &long).unwrap() > short);
-    long[0].label = "x".repeat(128 * 1024 + 1);
-    assert!(Panel::preferred_width(owner.0, &long).is_err());
+    let mut measured = rows();
+    let short = Panel::preferred_width(owner.0, &measured).unwrap();
+    for (case, label) in [
+        (
+            "label only",
+            format!("{}\tCtrl+Shift+C", "长菜单标签".repeat(20)),
+        ),
+        (
+            "shortcut only",
+            "原生菜单测试(&T)\tCtrl+Shift+Alt+F12".into(),
+        ),
+    ] {
+        measured[0].label = label;
+        assert!(
+            Panel::preferred_width(owner.0, &measured).unwrap() > short,
+            "{case}"
+        );
+    }
+    measured[0].label = "x".repeat(128 * 1024 + 1);
+    assert!(Panel::preferred_width(owner.0, &measured).is_err());
 }
 
 #[test]

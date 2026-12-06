@@ -361,7 +361,6 @@ fn validated_inline_data_keeps_exact_wire_and_honors_json_budget() {
 #[test]
 fn batch_resident_budget_is_checked_even_for_small_descriptors() {
     fixture(|unit, prepared| {
-        prepared.images.push(("mask", "mask-ref"));
         let inputs = [
             (
                 "image",
@@ -382,6 +381,18 @@ fn batch_resident_budget_is_checked_even_for_small_descriptors() {
                 },
             ),
         ];
+        let at_budget = execute(
+            unit,
+            "art",
+            &request(),
+            prepared,
+            &inputs[..1],
+            OutputTransport::Websocket,
+        )
+        .unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&at_budget).unwrap();
+        assert_eq!(wire["params"]["inputs"]["image"]["size"], 268_435_456);
+        prepared.images.push(("mask", "mask-ref"));
         assert_eq!(
             execute(
                 unit,

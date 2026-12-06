@@ -86,12 +86,16 @@ mod tests {
     #[test]
     fn all_four_edges_retain_clearance_and_size_on_mixed_dpi_negative_monitors() {
         let s = [-1920, -1080, 0, 0];
-        for dpi in [96, 144, 192] {
+        for (dpi, size, clearance) in [
+            (96, [168, 204], 36),
+            (144, [252, 306], 54),
+            (192, [336, 408], 72),
+        ] {
             for [x, y] in [[-1919, -1079], [-1, -1], [-1919, -1], [-1, -1079]] {
                 let [l, t, r, b] = place(s, [x, y], Some(s), dpi);
                 assert!(l >= s[0] && r <= s[2] && t >= s[1] && b <= s[3]);
-                assert_eq!([r - l, b - t], [scale(168, dpi), scale(204, dpi)]);
-                assert!((l - x).max(x - r).max(t - y).max(y - b) >= scale(36, dpi));
+                assert_eq!([r - l, b - t], size, "dpi={dpi}");
+                assert!((l - x).max(x - r).max(t - y).max(y - b) >= clearance);
             }
         }
     }

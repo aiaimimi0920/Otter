@@ -133,7 +133,7 @@ fn boxed_draft_wrap_pixels_cluster_click_crlf_undo_and_committed_export_agree() 
 }
 
 #[test]
-fn boxed_draft_mixed_newlines_and_rejected_commit_keep_the_same_edit_and_undo_buffer() {
+fn boxed_draft_normalizes_newlines_and_rejected_commit_keeps_edit_without_history_entry() {
     desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         // Production starts COM before constructing the first pin. Release its
         // thread-owned windows before detaching this test's private desktop.

@@ -128,12 +128,21 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_linked_ancestor_is_rejected_without_following_it(self):
         alias = self.root / "linked"
-        # Inject lstat metadata to cover the same rejection branch on Windows without symbolic-link creation permission.
-        info = self.root.lstat()
-        linked = type("Info", (), {"st_mode": info.st_mode, "st_file_attributes": 0x400})()
-        with patch.object(Path, "lstat", return_value=linked):
+        leaf = alias / "child"
+        leaf.mkdir(parents=True)
+        self.assertEqual(checked_path(str(leaf)), leaf)
+        lstat = Path.lstat
+        linked = type("Info", (), {"st_mode": alias.lstat().st_mode, "st_file_attributes": 0x400})()
+
+        def inspect(path):
+            if path == leaf:
+                self.fail("checked a descendant of the reparse point")
+            return linked if path == alias else lstat(path)
+
+        # Simulate only the intermediate reparse point, without needing symlink privileges.
+        with patch.object(Path, "lstat", inspect):
             with self.assertRaisesRegex(ValueError, "Linked"):
-                checked_path(str(alias))
+                checked_path(str(leaf))
 
     def test_duplicate_oversize_and_bom_json_are_rejected(self):
         path = self.root / "bad.json"

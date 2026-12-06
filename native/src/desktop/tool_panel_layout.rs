@@ -38,7 +38,13 @@ mod tests {
                 .collect();
             for (index, rect) in rects.iter().enumerate() {
                 assert!(
-                    rect.left >= 0 && rect.top >= 0 && rect.right <= width && rect.bottom <= height
+                    rect.left >= 0
+                        && rect.top >= 0
+                        && rect.right > rect.left
+                        && rect.bottom > rect.top
+                        && rect.right <= width
+                        && rect.bottom <= height,
+                    "DPI {dpi}, control {index}: {rect:?}"
                 );
                 for other in &rects[..index] {
                     assert!(

@@ -49,7 +49,8 @@ mod tests {
         ] {
             assert_eq!(ratio(text), None, "{text}");
         }
-        assert_eq!(ratio(&format!("{}1:1", " ".repeat(32))), None);
+        assert_eq!(ratio(&format!("{}1：1", "\u{3000}".repeat(29))), Some(1.0));
+        assert_eq!(ratio(&format!("{}1：1", "\u{3000}".repeat(30))), None);
     }
     #[test]
     fn step_rejects_invalid_without_rounding() {

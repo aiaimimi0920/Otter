@@ -198,6 +198,7 @@ fn actual_worker_decodes_h264_and_reaps_codec_after_idle_close() {
         })
         .unwrap()
         .unwrap();
+    assert_eq!(pixels.pixels().len(), 64 * 64 * 4);
     assert!(pixels
         .pixels()
         .chunks_exact(4)

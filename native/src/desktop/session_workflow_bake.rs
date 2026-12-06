@@ -220,6 +220,7 @@ mod tests {
         let png = candidate.bake_source_png(&unit, &cancel).unwrap();
         let decoded = crate::desktop::export::decode_png(png.to_vec());
         assert_eq!((decoded.width, decoded.height), (64, 3));
+        assert_eq!(decoded.pixels.len(), 64 * 3 * 4);
         for (index, pixel) in decoded.pixels.chunks_exact(4).enumerate() {
             assert_eq!(pixel, [90, 100, 110, 255], "pixel {index}");
         }
@@ -265,6 +266,8 @@ mod tests {
                 height: 5.0,
             })
             .unwrap();
-        assert!(candidate.bake_source_png(&unit, &cancel).is_err());
+        let error = candidate.bake_source_png(&unit, &cancel).unwrap_err();
+        assert_eq!(error.code(), E_ABORT);
+        assert_eq!(error.message(), "Bake candidate changed after restoration");
     }
 }

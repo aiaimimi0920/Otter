@@ -39,6 +39,7 @@ fn peak_budget_and_recreate_failure_do_not_commit_size_or_leak_candidate() {
         ),
         Err(Error::Budget)
     ));
+    assert_eq!(current, size(2, 2));
     assert_eq!(budget.used(), 32);
     assert!(matches!(
         recreate(

@@ -51,11 +51,16 @@ fn inline_image_placeholder_paints_alt_icon_and_clips_without_pixels() {
     assert!((0..32).any(|y| (20..64).any(|x| pixel(&named, x, y)[3] > 0)));
     assert!((32..64).all(|y| (0..64).all(|x| pixel(&named, x, y)[3] == 0)));
     let narrow = render("very long alternative", 8, 1., 0);
+    assert!((0..16).any(|y| (1..8).any(|x| pixel(&narrow, x, y)[3] > 0)));
     assert!((0..64).all(|y| (8..64).all(|x| pixel(&narrow, x, y)[3] == 0)));
     let rounded = render("缺图", 64, 1., 12);
+    assert!(pixel(&named, 0, 0)[3] > 0);
     assert_eq!(pixel(&rounded, 0, 0)[3], 0);
+    assert!((0..32).any(|y| (20..52).any(|x| pixel(&rounded, x, y)[3] > 0)));
     let faded = render("缺图", 64, 0.5, 0);
-    assert!(faded.chunks_exact(4).all(|p| p[3] <= 128));
+    for (base, faded) in named.chunks_exact(4).zip(faded.chunks_exact(4)) {
+        assert!(faded[3].abs_diff(base[3] / 2) <= 1);
+    }
     if let Some(path) = std::env::var_os("OTTER_IMAGE_PLACEHOLDER_PNG") {
         // The runner places the explicit test-artifact path in linshi; export only this test's synthetic pixels.
         let mut rgba = named;

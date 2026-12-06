@@ -170,19 +170,26 @@ mod tests {
     }
     #[test]
     fn metadata_controls_preview_and_workflow_still_requires_formal_execution() {
-        for capabilities in [
-            json!({"preview":"shader"}),
-            json!({"shader":true}),
-            json!({"surface":{"variants":[{"runtime":"declarative"}]}}),
-            json!({"surface":{"variants":[{"runtime":"javascript"}]}}),
-            json!({"surface":{"fallbackScene":""}}),
+        for (capabilities, rejection) in [
+            (json!({"preview":"shader"}), Skip::ShaderOnly),
+            (json!({"shader":true}), Skip::ShaderOnly),
+            (
+                json!({"surface":{"variants":[{"runtime":"declarative"}]}}),
+                Skip::SurfaceOnly,
+            ),
+            (
+                json!({"surface":{"variants":[{"runtime":"javascript"}]}}),
+                Skip::SurfaceOnly,
+            ),
+            (json!({"surface":{"fallbackScene":""}}), Skip::SurfaceOnly),
         ] {
             let mut raw = json!({"id":"test","metadata":{"capabilities":capabilities}});
             let cap = Capability::new(&raw).unwrap();
-            assert!(cap
-                .execution_config(None)
-                .gate(Trigger::Manual, cap.runtime())
-                .is_err());
+            assert_eq!(
+                cap.execution_config(None)
+                    .gate(Trigger::Manual, cap.runtime()),
+                Err(rejection)
+            );
             raw["execution"] = json!({"type":"workflow"});
             let cap = Capability::new(&raw).unwrap();
             assert_eq!(

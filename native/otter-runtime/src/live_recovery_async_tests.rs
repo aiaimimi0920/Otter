@@ -51,12 +51,18 @@ fn real_child_async_owner_has_no_idle_worker_and_no_request_queue() {
 #[test]
 fn startup_failure_delivers_once_and_does_not_accept_commands() {
     let mut owner = Owner::start_with(|| Err(io::Error::other("fixture start failure"))).unwrap();
-    assert!(wait(&mut owner).is_err());
+    assert_eq!(
+        wait(&mut owner).unwrap_err().to_string(),
+        "fixture start failure"
+    );
     assert!(!owner.busy());
     assert!(owner.poll().is_none());
     assert!(owner.completion_handle().is_none());
     assert!(owner.child_handle().is_none());
-    assert!(owner.request(Operation::Shutdown).is_err());
+    assert_eq!(
+        owner.request(Operation::Shutdown).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
 }
 
 #[test]
@@ -76,7 +82,9 @@ fn shutdown_ack_has_bounded_exit_wait_and_preserves_child_for_cleanup() {
         WAIT_OBJECT_0
     );
     assert!(retained);
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    let error = result.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(error.to_string(), "Recovery child shutdown timed out");
 }
 #[test]
 fn local_request_error_returns_client_without_discarding_owner() {
@@ -104,32 +112,35 @@ fn request_panic_preserves_original_child_but_poisoned_channel_cannot_be_reused(
         Owner::start_with(|| Client::start_command(super::super::tests::fixture("serve"))).unwrap();
     wait(&mut owner).unwrap();
     let original = owner.child_handle().unwrap().as_raw_handle();
+    let (ack, received) = std::sync::mpsc::channel();
     owner
-        .request_with(|client| {
-            assert_eq!(
-                client.request(Operation::Retire { id: 1 })?,
-                Status::Rejected
-            );
+        .request_with(move |client| {
+            let status = client.request(Operation::Retire { id: 1 })?;
+            let _ = ack.send(status);
             panic!("fixture panic after actual acknowledgement");
         })
         .unwrap();
-    assert!(wait(&mut owner)
-        .unwrap_err()
-        .to_string()
-        .contains("panicked"));
-    assert!(!owner.busy());
-    assert_eq!(owner.child_handle().unwrap().as_raw_handle(), original);
-    assert!(!owner.healthy().unwrap());
-    owner.request(Operation::Shutdown).unwrap();
-    assert!(wait(&mut owner).is_err());
-    assert_eq!(
-        unsafe { WaitForSingleObject(HANDLE(original), 0) },
-        WAIT_TIMEOUT
-    );
+    let result = wait(&mut owner);
+    let idle = !owner.busy();
+    let retained = owner.child_handle().unwrap().as_raw_handle() == original;
+    let health = owner.healthy();
+    let reuse = owner
+        .request(Operation::Shutdown)
+        .map(|()| wait(&mut owner));
+    let alive = unsafe { WaitForSingleObject(HANDLE(original), 0) };
     // This fixture has no registered records and may explicitly finish cleanup; production Journal checks all recovery intents.
     owner.stop_after_restore().unwrap();
     assert_eq!(
         unsafe { WaitForSingleObject(HANDLE(original), 10000) },
         WAIT_OBJECT_0
     );
+    assert_eq!(received.try_recv().unwrap(), Status::Rejected);
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Recovery request worker panicked"
+    );
+    assert!(idle && retained);
+    assert!(!health.unwrap());
+    assert!(reuse.unwrap().is_err());
+    assert_eq!(alive, WAIT_TIMEOUT);
 }

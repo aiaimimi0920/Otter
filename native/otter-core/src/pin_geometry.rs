@@ -103,27 +103,32 @@ mod tests {
             width: 800,
             height: 400,
         };
-        let after = zoom(before, (-600, 0), 3.0).unwrap();
-        assert!(((f64::from(-600 - after.x) / f64::from(after.width)) - 0.5).abs() < 0.002);
-        assert!(((f64::from(-after.y) / f64::from(after.height)) - 0.5).abs() < 0.002);
+        assert_eq!(
+            zoom(before, (-800, 100), 3.0),
+            Some(PinRect {
+                x: -1066,
+                y: -299,
+                width: 1064,
+                height: 532,
+            })
+        );
     }
     #[test]
-    fn repeated_zoom_cannot_exceed_swapchain_pixel_budget() {
-        let mut rect = PinRect {
+    fn zoom_reaches_independent_swapchain_limits_and_stays_at_each_limit() {
+        let rect = |width, height| PinRect {
             x: 0,
             y: 0,
-            width: 400,
-            height: 200,
+            width,
+            height,
         };
-        for _ in 0..200 {
-            rect = zoom(rect, (0, 0), 32.0).unwrap();
+        for (start, steps, limit) in [
+            (rect(2048, 2048), 32.0, rect(4096, 4096)),
+            (rect(4096, 1), 32.0, rect(8192, 2)),
+            (rect(4, 2), -32.0, rect(2, 1)),
+        ] {
+            assert_eq!(zoom(start, (0, 0), steps), Some(limit));
+            assert_eq!(zoom(limit, (0, 0), steps), Some(limit));
         }
-        assert!(u64::from(rect.width) * u64::from(rect.height) <= 16_777_216);
-        assert!(rect.width <= 8192 && rect.height <= 8192);
-        for _ in 0..200 {
-            rect = zoom(rect, (0, 0), -32.0).unwrap();
-        }
-        assert!(rect.width >= 1 && rect.height >= 1);
-        assert!(zoom(rect, (0, 0), f32::NAN).is_none());
+        assert!(zoom(rect(4, 2), (0, 0), f32::NAN).is_none());
     }
 }

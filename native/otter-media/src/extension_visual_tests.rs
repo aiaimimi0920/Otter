@@ -120,39 +120,82 @@ fn replacement_suppresses_ocr_only_if_its_visual_fits() {
     }
 }
 #[test]
-fn stale_revision_digest_text_or_attachment_revision_prevents_translation() {
+fn translation_cache_and_projection_require_each_current_source_field() {
     let c = catalog();
     let s = attachments();
-    assert!(!cached(&c, &s, 5, true));
-    for key in ["sourceRevision", "originalText", "sourceAttachment"] {
-        let mut values: Vec<_> = s
-            .items()
-            .iter()
-            .map(|a| serde_json::to_value(a).unwrap())
-            .collect();
-        values[1]["payload"][key] = Value::Null;
-        values[1]["overlayVisible"] = true.into();
-        let s = f::store(values);
-        assert!(!cached(&c, &s, 4, true));
-        assert!(project(Some(&c), &s, 4)
-            .iter()
-            .all(|v| v.plugin != TRANSLATE));
+    let mut values: Vec<_> = s
+        .items()
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<_, _>>()
+        .unwrap();
+    values[1]["overlayVisible"] = true.into();
+    let baseline = f::store(values.clone());
+    assert!(cached(&c, &baseline, 4, true));
+    let projected = project(Some(&c), &baseline, 4);
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].plugin, TRANSLATE);
+    assert_eq!(projected[0].scene["id"], "translation-root");
+
+    let assert_stale = |case, store: &Store, revision| {
+        assert_eq!(store.items().len(), 2, "{case}: invalid fixture");
+        assert!(store.items()[1].is_visible(), "{case}: hidden fixture");
+        assert!(!cached(&c, store, revision, true), "{case}: cached");
+        let visual = project(Some(&c), store, revision);
+        assert_eq!(visual.len(), 1, "{case}");
+        assert_eq!(visual[0].plugin, OCR, "{case}");
+        assert!(!visual[0].placeholder, "{case}");
+    };
+    assert_stale("new image revision", &baseline, 5);
+    let mut wrong_digest = values[1]["payload"]["sourceAttachment"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = if wrong_digest.starts_with('0') {
+        "1"
+    } else {
+        "0"
+    };
+    wrong_digest.replace_range(..1, first);
+    for (path, value) in [
+        ("/sourceRevision", Value::Null),
+        ("/sourceRevision", json!(3)),
+        ("/originalText", Value::Null),
+        ("/originalText", json!("另一段原文")),
+        ("/sourceAttachment", Value::Null),
+        (
+            "/sourceAttachment/attachmentId",
+            json!("neuro.official/ocr.other"),
+        ),
+        ("/sourceAttachment/revision", json!(2)),
+        ("/sourceAttachment/digest", json!(wrong_digest)),
+    ] {
+        let mut case = values.clone();
+        *case[1]["payload"].pointer_mut(path).unwrap() = value;
+        assert_stale(path, &f::store(case), 4);
     }
 }
 #[test]
-fn revoked_or_missing_declaration_never_projects_cached_visuals_or_executes_fallback() {
-    let s = attachments();
-    for trust in ["revoked", "untrusted"] {
+fn unavailable_declarations_only_project_inert_placeholders_and_cannot_toggle_cache() {
+    for trust in [Some("revoked"), Some("untrusted"), None] {
         let mut v = catalog_value();
-        v["plugins"][0]["trustStatus"] = trust.into();
-        v["plugins"][1]["trustStatus"] = trust.into();
+        if let Some(trust) = trust {
+            v["plugins"][0]["trustStatus"] = trust.into();
+            v["plugins"][1]["trustStatus"] = trust.into();
+        } else {
+            v["contributions"]["dataTypes"] = json!([]);
+        }
+        let mut s = attachments();
+        let before = s.stamp();
         let c = Snapshot::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
         let projected = project(Some(&c), &s, 4);
-        assert_eq!(projected.len(), 1);
+        assert_eq!(projected.len(), 1, "{trust:?}");
         assert!(projected[0].placeholder);
         assert!(!projected[0].local_copy);
         assert!(projected[0].command.is_none());
         assert!(!cached(&c, &s, 4, false));
+        assert!(!toggle(&c, &mut s, 4, false).unwrap());
+        assert!(before.matches(&s));
     }
     assert!(!toggle(&catalog(), &mut Store::default(), 4, false).unwrap());
 }
@@ -170,6 +213,13 @@ fn scene_whitelist_depth_duplicate_ids_events_paths_and_bytes_are_bounded() {
     value["type"] = "column".into();
     value["children"][0]["id"] = "root".into();
     assert!(scene::sanitize(&value, command, true, None).is_none());
+    let mut chain = json!({"id":"leaf","type":"text"});
+    for index in 0..32 {
+        chain = json!({"id":format!("layer-{index}"),"type":"column","children":[chain]});
+    }
+    assert!(scene::sanitize(&chain, None, false, None).is_some());
+    let too_deep = json!({"id":"too-deep","type":"column","children":[chain]});
+    assert!(scene::sanitize(&too_deep, None, false, None).is_none());
     assert!(scene::sanitize(
         &json!({"id":"large","type":"text","props":{"text":"x".repeat(16384)}}),
         None,

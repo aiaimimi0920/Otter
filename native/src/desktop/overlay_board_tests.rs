@@ -10,7 +10,7 @@ use super::*;
 use crate::{
     desktop::{
         edit_properties::{self as props, ARROW, EFFECT_RECT, GLOW, RADIUS, RATIO, SIDES},
-        overlay_board_dock::{DockEdge, EdgeSnapState, COLLAPSE_DELAY_MS},
+        overlay_board_dock::{DockEdge, EdgeSnapState},
         overlay_board_strip::{strip_items, STRIP_EXEC_MSG},
         overlay_board_text::build_text_annotation,
         overlay_board_window::OverlayWindowSession,
@@ -35,8 +35,8 @@ use windows::Win32::{
     },
     System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
     UI::WindowsAndMessaging::{
-        GetWindowDisplayAffinity, SendMessageW, WDA_EXCLUDEFROMCAPTURE, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_MOUSEMOVE,
+        GetWindowDisplayAffinity, GetWindowLongPtrW, SendMessageW, GWL_EXSTYLE,
+        WDA_EXCLUDEFROMCAPTURE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WS_EX_TRANSPARENT,
     },
 };
 
@@ -88,19 +88,47 @@ fn edge_snap_snaps_four_edges_and_auto_collapses_after_420ms() {
         right: 1920,
         bottom: 1080,
     };
-    let mut snap = EdgeSnapState::default();
-    let pt = snap.snap_in_bounds(mon, 1600, 300, 312, 38, 16);
-    assert_eq!(pt.x, 1920 - 312);
-    assert_eq!(snap.edge, Some(DockEdge::Right));
-
-    snap.mark_leave(1_000);
-    assert!(!snap.tick_collapse(1_419));
-    assert!(snap.tick_collapse(1_000 + COLLAPSE_DELAY_MS));
-    assert!(snap.collapsed);
-
-    let cr = snap.collapsed_rect(mon, 312, 38, 1.0);
-    assert_eq!(cr.right, 1920);
-    assert!(cr.right - cr.left <= 12);
+    for (edge, (x, y), expected, tab) in [
+        (DockEdge::Top, (300, 12), (300, 0), [410, 0, 502, 10]),
+        (
+            DockEdge::Bottom,
+            (300, 1030),
+            (300, 1042),
+            [410, 1070, 502, 1080],
+        ),
+        (DockEdge::Left, (12, 300), (0, 300), [0, 273, 10, 365]),
+        (
+            DockEdge::Right,
+            (1600, 300),
+            (1608, 300),
+            [1910, 273, 1920, 365],
+        ),
+    ] {
+        let mut snap = EdgeSnapState::default();
+        let pt = snap.snap_in_bounds(mon, x, y, 312, 38, 16);
+        assert_eq!((pt.x, pt.y), expected, "{edge:?}");
+        assert_eq!(snap.edge, Some(edge));
+        snap.mark_leave(1_000);
+        assert!(!snap.tick_collapse(1_419), "{edge:?}");
+        assert!(snap.tick_collapse(1_420), "{edge:?}");
+        assert!(snap.collapsed);
+        assert!(
+            !snap.tick_collapse(1_421),
+            "{edge:?}: collapse must not repeat"
+        );
+        let rect = snap.collapsed_rect(mon, 312, 38, 1.0);
+        assert_eq!(
+            [rect.left, rect.top, rect.right, rect.bottom],
+            tab,
+            "{edge:?}"
+        );
+    }
+    let mut undocked = EdgeSnapState::default();
+    let pt = undocked.snap_in_bounds(mon, 300, 300, 312, 38, 16);
+    assert_eq!((pt.x, pt.y), (300, 300));
+    assert_eq!(undocked.edge, None);
+    undocked.mark_leave(1_000);
+    assert!(!undocked.tick_collapse(1_420));
 }
 
 #[test]
@@ -194,7 +222,7 @@ fn overlay_board_executes_pin_commands_eraser_undo_and_passthrough() {
 }
 
 #[test]
-fn all_pin_whiteboard_tools_render_cleanly_without_spotlight_or_hover_flicker() {
+fn pin_whiteboard_tools_render_offscreen_and_spotlight_requires_a_drag() {
     let _apt = Apartment::new().unwrap();
     unsafe {
         let wic: IWICImagingFactory =
@@ -421,7 +449,7 @@ fn all_pin_whiteboard_tools_render_cleanly_without_spotlight_or_hover_flicker() 
 }
 
 #[test]
-fn overlay_window_session_enforces_capture_exclusion_and_switches_pin_strip_tools() {
+fn protected_overlay_window_toggles_pass_through_and_closes_on_escape() {
     let _apt = Apartment::new().unwrap();
     unsafe {
         let bounds = RECT {
@@ -437,21 +465,32 @@ fn overlay_window_session_enforces_capture_exclusion_and_switches_pin_strip_tool
         GetWindowDisplayAffinity(ch, &mut aff).unwrap();
         assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
 
-        for cmd_id in [
-            catalog::SHAPE,
-            catalog::LINE,
-            catalog::BRUSH,
-            catalog::EFFECT,
-            0x57u16,
-            0x56u16,
-            catalog::MODE,
-        ] {
+        let execute = |cmd_id: u16| {
             SendMessageW(
                 ch,
                 STRIP_EXEC_MSG,
-                Some(WPARAM(cmd_id as usize)),
+                Some(WPARAM(cmd_id.into())),
                 Some(LPARAM(0)),
             );
+        };
+        let transparent = || GetWindowLongPtrW(ch, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0;
+        assert!(!transparent());
+        execute(0x56);
+        assert!(transparent());
+        execute(catalog::LINE);
+        assert!(
+            !transparent(),
+            "selecting a drawing tool must accept input again"
+        );
+
+        for cmd_id in [
+            catalog::SHAPE,
+            catalog::BRUSH,
+            catalog::EFFECT,
+            0x57u16,
+            catalog::MODE,
+        ] {
+            execute(cmd_id);
         }
         assert!(!session.is_closed());
         assert!(session.dispatch_global_key(27, false));

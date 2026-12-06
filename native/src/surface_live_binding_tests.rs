@@ -110,8 +110,11 @@ fn response_and_revision_are_bounded_and_invalid_origins_are_rejected() {
         parse(&input).unwrap().next_lifecycle_revision(),
         Err(Error::Revision)
     );
+    let bytes = serde_json::to_vec(&mounted()).unwrap();
+    let mount = |origin| Binding::from_mount(&bytes, origin, "device:new", "node:1");
     assert_eq!(
-        Binding::from_mount(b"{}", "http://loom.example", "device:new", "node:1"),
-        Err(Error::Input)
+        mount("https://loom.example").unwrap().attachment(),
+        "attachment:current"
     );
+    assert_eq!(mount("http://loom.example"), Err(Error::Input));
 }

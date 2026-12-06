@@ -60,7 +60,15 @@ fn multiple_freeze_and_recycle_intents_survive_automatic_save_and_need_no_extern
                     crate::session_library::Kind::RecycleBin,
                 )
                 .unwrap();
-                assert_eq!(library.entries().len(), 2);
+                let mut actual: Vec<_> = library
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.source_sticker_id.as_ref())
+                    .collect();
+                actual.sort_unstable();
+                let mut expected = [first.as_str(), second.as_str()];
+                expected.sort_unstable();
+                assert_eq!(actual, expected);
             }
             app.shutdown_live().unwrap();
             settle_auto(&mut app);

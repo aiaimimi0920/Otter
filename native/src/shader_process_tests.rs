@@ -175,14 +175,15 @@ fn shader_capacity_waits_without_expanding_image_pool_and_checks_cancellation() 
         &|| false,
     )
     .unwrap();
+    let waited = now.elapsed();
     release.join().unwrap();
-    assert!(now.elapsed() >= Duration::from_millis(60));
+    assert!(waited >= Duration::from_millis(60));
     drop(lease);
     let _occupied = CAPACITY.reserve(CHILD_LIMIT).unwrap();
     for cancel in [false, true] {
         let now = Instant::now();
         let stopped = || cancel && now.elapsed() >= Duration::from_millis(40);
-        assert!(process::capacity(
+        let error = process::capacity(
             &CAPACITY,
             CHILD_LIMIT,
             now + if cancel {
@@ -190,9 +191,12 @@ fn shader_capacity_waits_without_expanding_image_pool_and_checks_cancellation() 
             } else {
                 Duration::from_millis(100)
             },
-            &stopped
+            &stopped,
         )
-        .is_err());
+        .err()
+        .expect("busy capacity must not be granted");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert_eq!(stopped(), cancel);
         assert!(now.elapsed() < Duration::from_secs(3));
     }
     assert!(invoke(0., |value| client::run(

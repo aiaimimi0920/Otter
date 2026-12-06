@@ -166,29 +166,34 @@ fn fine_wheel_position_only_changes_keep_the_fractional_geometry() {
         let pointer = (135, 147);
         let mut reference = crate::pin_geometry::WheelZoom::default();
         let mut position_only = 0;
-        for delta in [1i16; 240].into_iter().chain([-1; 240]) {
+        for (index, delta) in [1i16; 240].into_iter().chain([-1; 240]).enumerate() {
             let before = fixture.rect();
             let expected = reference
                 .next(before, pointer, delta as f32 / 120.0)
                 .unwrap();
-            if before != expected
+            let moved_only = before != expected
                 && before.width == expected.width
-                && before.height == expected.height
-            {
-                position_only += 1;
-            }
-            fixture.wheel_at(delta, pointer);
+                && before.height == expected.height;
+            fixture.send_wheel_at(delta, pointer);
             assert_eq!(
                 fixture.rect(),
                 expected,
                 "position-only commits must not reset fractional zoom"
             );
+            // Exercise an idle transition after a position-only commit and at
+            // the reversal, not after every subpixel wheel packet.
+            if (moved_only && position_only == 0) || index == 239 {
+                animation::settle(fixture.window.0, &fixture.state);
+                assert_eq!(fixture.rect(), expected);
+            }
+            position_only += u32::from(moved_only);
             assert!(fixture.state.error.borrow().is_none());
         }
         assert!(
             position_only > 0,
             "fixture must exercise move-only rounding steps"
         );
+        animation::settle(fixture.window.0, &fixture.state);
         assert_eq!(fixture.rect(), original);
     }
 }

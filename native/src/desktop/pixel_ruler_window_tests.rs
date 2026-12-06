@@ -430,8 +430,8 @@ fn secondary_property_button_forwards_alt_r_while_edit_keeps_input() {
         let on = alt_r(button);
         assert!(desktop::tool_panel::translate(&f.state, &on));
         assert!(f.state.canvas.borrow().ruler.enabled);
-        // Enabling rulers replaces the text properties with the two ruler
-        // dropdowns. Send the second shortcut to the actual new child HWND.
+        // Enabling rulers replaces the text properties with the ruler toolbar.
+        // Send the second shortcut to the actual new child HWND.
         let prop = neuro_mini_ui::property_window(f.panel.0).unwrap();
         let button = FindWindowExW(Some(prop), None, windows::core::w!("BUTTON"), None).unwrap();
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(button));

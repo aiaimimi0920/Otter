@@ -83,10 +83,14 @@ mod tests {
         assert_eq!(request_for(Codec::Svg, &request).unwrap(), 1);
         assert!(request_for(Codec::WebP, &request).is_err());
         request[..4].copy_from_slice(REQUEST);
+        assert_eq!(request_for(Codec::WebP, &request).unwrap(), 1);
         assert!(request_for(Codec::Svg, &request).is_err());
-        let header = *b"OSP2\x01\0\0\0\x01\0\0\0\x04\0\0\0";
+        let mut header = *b"OSP2\x01\0\0\0\x01\0\0\0\x04\0\0\0";
         assert_eq!(response_for(Codec::Svg, &header).unwrap(), (1, 1, 4));
         assert!(response_for(Codec::WebP, &header).is_err());
+        header[..4].copy_from_slice(RESPONSE);
+        assert_eq!(response_for(Codec::WebP, &header).unwrap(), (1, 1, 4));
+        assert!(response_for(Codec::Svg, &header).is_err());
     }
     #[test]
     fn image_worker_request_checks_type_and_length_without_allocation() {

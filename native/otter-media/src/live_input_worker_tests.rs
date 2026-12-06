@@ -129,22 +129,25 @@ fn full_queue_revokes_and_never_executes_queued_edges() {
     })
     .unwrap();
     ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    for _ in 0..CAPACITY {
+    let key = |sequence, down| Command::Input {
+        sequence,
+        event: Event::Key { code: 65, down },
+    };
+    worker.submit(Command::Enable).unwrap();
+    worker.submit(key(1, true)).unwrap();
+    worker.submit(key(2, false)).unwrap();
+    for _ in 3..CAPACITY {
         worker.submit(Command::Enable).unwrap();
     }
-    let rejected = worker.submit(Command::Input {
-        sequence: 1,
-        event: Event::Key {
-            code: 65,
-            down: true,
-        },
-    });
+    let rejected = worker.submit(key(3, true));
     // Release fixtures first so failed assertions never wait in Drop on unreleased test gates.
     go_tx.send(()).unwrap();
     assert_eq!(rejected, Err(SubmitError::Full));
     assert!(worker.stopping());
     assert_eq!(finish(&mut worker).reason, Reason::Stopped);
-    assert!(trace.lock().unwrap().sent.is_empty());
+    let trace = trace.lock().unwrap();
+    assert!(trace.sent.is_empty());
+    assert_eq!(trace.released, 0);
 }
 #[test]
 fn dispatch_error_preserves_cleanup_report_and_terminates() {

@@ -86,12 +86,19 @@ fn direct_file_backed_preview_is_omitted_and_edit_triggers_are_explicit() {
         json!({"beautify":{"enabled":true}}),
         json!({"contentEraseStrokes":[{}]}),
     ] {
-        let bytes = saved(json!({"type":"sticker","imageEditState":edit}));
-        assert!(matches!(
-            prepare(&bytes, 2, &[], &AtomicBool::new(false), |_, _, _| Err(
-                Error::Content
-            )),
-            Err(Error::Content)
-        ));
+        let bytes = saved(json!({"type":"sticker","src":"base","imageEditState":edit}));
+        let mut calls = 0;
+        let snapshot = prepare(&bytes, 2, &[], &AtomicBool::new(false), |_, _, size| {
+            calls += 1;
+            assert_eq!(size, (10.0, 20.0), "{edit}");
+            Ok("data:image/png;base64,baked".into())
+        })
+        .unwrap();
+        assert_eq!(calls, 1, "{edit}");
+        assert_eq!(
+            snapshot.value()["nodes"][0]["data"]["src"],
+            "data:image/png;base64,baked",
+            "{edit}"
+        );
     }
 }

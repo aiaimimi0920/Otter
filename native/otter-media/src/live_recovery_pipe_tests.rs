@@ -30,7 +30,15 @@ fn timeout_cancels_pending_read_before_buffer_reuse_and_pipe_remains_usable() {
 fn closed_peer_fails_without_detached_reader_or_unbounded_wait() {
     let (mut parent, child) = Pipe::pair().unwrap();
     drop(child);
-    assert!(parent.io(deadline(), None).read(&mut [0u8; 1]).is_err());
+    let error = parent.io(deadline(), None).read(&mut [0u8; 1]).unwrap_err();
+    let win32 = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<windows::core::Error>());
+    assert_eq!(
+        win32.map(|error| error.code()),
+        Some(windows::Win32::Foundation::ERROR_BROKEN_PIPE.to_hresult()),
+        "{error:?}"
+    );
 }
 #[test]
 fn unread_peer_causes_bounded_write_timeout_and_safe_buffer_release() {

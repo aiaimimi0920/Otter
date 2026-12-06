@@ -1,15 +1,24 @@
 use super::*;
+use std::os::windows::io::AsRawHandle;
 use std::time::{Duration, Instant};
+use windows::Win32::{
+    Foundation::{HANDLE, WAIT_OBJECT_0},
+    System::Threading::WaitForSingleObject,
+};
+
+fn wait_for_completion(runtime: &Runtime) {
+    let handle = runtime.wait_handle().unwrap();
+    assert_eq!(
+        unsafe { WaitForSingleObject(HANDLE(handle.as_raw_handle()), 3000) },
+        WAIT_OBJECT_0
+    );
+}
 
 fn finish(runtime: &mut Runtime) -> Result<Output, Error> {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Some(result) = runtime.try_join() {
-            return result;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_completion(runtime);
+    runtime
+        .try_join()
+        .expect("completed worker must be reapable")
 }
 #[test]
 fn completed_unreaped_tasks_hold_capacity_until_join() {
@@ -24,13 +33,8 @@ fn completed_unreaped_tasks_hold_capacity_until_join() {
             .unwrap()
         })
         .collect();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while runtimes
-        .iter()
-        .any(|r| !r.thread.as_ref().unwrap().is_finished())
-    {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
+    for runtime in &runtimes {
+        wait_for_completion(runtime);
     }
     assert!(
         matches!(Runtime::spawn(|_| Err(Error::Stopped)), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
@@ -61,8 +65,10 @@ fn cancelled_completed_result_is_not_published_and_panic_is_reaped() {
         })
     })
     .unwrap();
+    wait_for_completion(&runtime);
     runtime.request_stop();
-    assert!(matches!(finish(&mut runtime), Err(Error::Stopped)));
+    assert!(matches!(runtime.try_join(), Some(Err(Error::Stopped))));
+    assert!(runtime.wait_handle().is_none());
     let mut panicked = Runtime::spawn(|_| panic!("fixture panic")).unwrap();
     assert!(matches!(finish(&mut panicked), Err(Error::Panicked)));
     assert!(panicked.wait_handle().is_none());

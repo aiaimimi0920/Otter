@@ -103,7 +103,14 @@ test('final staging check refuses a differently sealed but valid candidate', () 
 for (const name of ['payload/otter-native.exe', 'payload/otter_live_hover_hook.dll', 'build.log', 'metadata.json']) {
   test(`tampering is rejected: ${name}`, () => {
     const root = fixture();
-    fs.appendFileSync(path.join(root, name), 'modified');
+    const file = path.join(root, name);
+    const original = fs.readFileSync(file);
+    const changed = Buffer.from(original);
+    // metadata.json must remain valid JSON so parsing cannot mask digest rejection.
+    if (name === 'metadata.json') changed[2] = 0x20;
+    else changed[0] ^= 1;
+    assert.notDeepEqual(changed, original);
+    fs.writeFileSync(file, changed);
     assert.throws(() => verify(root), /mismatch/);
   });
 }
@@ -146,12 +153,22 @@ test('failed candidate and fabricated acceptance claims are rejected', () => {
   assert.throws(() => create(root), /Failed native candidate/);
 });
 test('build command cannot drop offline/locked or target another product', () => {
-  for (const change of [b => b.arguments.splice(4, 1), b => b.arguments.push('--features=other'),
-    b => b.channel = 'public', b => b.exitCode = 1, b => b.profile = 'debug', b => b.gitDirty = 'false']) {
+  for (const [label, change] of [
+    ['offline omitted', b => b.arguments.splice(4, 1)],
+    ['locked omitted', b => b.arguments.splice(3, 1)],
+    ['different package', b => b.arguments[7] = 'other-package'],
+    ['different binary', b => b.arguments[12] = 'other-binary'],
+    ['different target', b => b.arguments[14] = b.target = 'aarch64-pc-windows-msvc'],
+    ['additional feature', b => b.arguments.push('--features=other')],
+    ['public channel', b => b.channel = 'public'],
+    ['failed build', b => b.exitCode = 1],
+    ['debug profile', b => b.profile = 'debug'],
+    ['invalid dirty state', b => b.gitDirty = 'false'],
+  ]) {
     const root = fixture();
     const build = read(root, 'build.json');
     change(build);
     write(root, 'build.json', build);
-    assert.throws(() => create(root), /build invocation/);
+    assert.throws(() => create(root), /build invocation/, label);
   }
 });

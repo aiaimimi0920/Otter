@@ -105,7 +105,11 @@ impl Fixture {
         self.wheel_at(delta, (140, 140));
     }
     unsafe fn wheel_at(&self, delta: i16, pointer: (i32, i32)) {
-        // settle pumps real messages between packets. Supply this synthetic packet's
+        self.send_wheel_at(delta, pointer);
+        animation::settle(self.window.0, &self.state);
+    }
+    unsafe fn send_wheel_at(&self, delta: i16, pointer: (i32, i32)) {
+        // settle can pump real messages between packets. Supply this synthetic packet's
         // modifiers on the owning thread, not just once when the fixture is created.
         let mut control = [0; 256];
         control[VK_CONTROL.0 as usize] = 0x80;
@@ -120,7 +124,6 @@ impl Fixture {
                 (pointer.0 as u16 as isize) | ((pointer.1 as u16 as isize) << 16),
             )),
         );
-        animation::settle(self.window.0, &self.state);
     }
 }
 
@@ -166,7 +169,7 @@ fn ctrl_wheel_presents_each_current_size_without_an_idle_message_pump() {
             .unwrap()
             .pixels
             .clone();
-        // Do not pump WM_PAINT between wheel events; cover both directions, consecutive full notches, and high-resolution small steps.
+        // Observe each geometry commit and its proxy before dispatching the settle timer.
         let original = fixture.rect();
         let mut steps = 0.0f64;
         for delta in [
@@ -181,16 +184,20 @@ fn ctrl_wheel_presents_each_current_size_without_an_idle_message_pump() {
                 height: (f64::from(original.height) * factor).round() as u32,
             };
             let paints = fixture.state.canvas.borrow().confirmed_paints;
-            fixture.wheel(delta);
-            assert_eq!(fixture.rect(), expected);
+            fixture.send_wheel_at(delta, (140, 140));
+            assert_eq!(fixture.rect(), expected, "before timer: delta={delta}");
+            let proxy = preview::handle(&fixture.state).expect("wheel must publish a proxy");
+            assert!(IsWindowVisible(proxy).as_bool());
+            animation::settle(fixture.window.0, &fixture.state);
+            assert_eq!(fixture.rect(), expected, "after timer: delta={delta}");
             assert!(fixture.state.error.borrow().is_none());
             assert!(
                 fixture.state.canvas.borrow().confirmed_paints > paints,
-                "each changed wheel size must be presented before the next input"
+                "settling the proxy must confirm the corresponding host paint"
             );
             assert!(
                 !GetUpdateRect(fixture.window.0, None, false).as_bool(),
-                "wheel paint must not wait for the idle queue"
+                "settling must leave no pending host repaint"
             );
             assert!(stamp.matches(&fixture.state.canvas.borrow().editor));
             assert!(
@@ -217,12 +224,15 @@ fn opposite_wheel_steps_restore_the_exact_rectangle_without_cumulative_drift() {
         .unwrap();
         let original = fixture.rect();
         for cycle in 0..40 {
-            fixture.wheel(120);
+            fixture.send_wheel_at(120, (140, 140));
+            if cycle == 0 {
+                animation::settle(fixture.window.0, &fixture.state);
+            }
             assert!(
                 fixture.rect().width > original.width,
                 "zoom in: cycle {cycle}"
             );
-            fixture.wheel(-120);
+            fixture.send_wheel_at(-120, (140, 140));
             assert_eq!(
                 fixture.rect(),
                 original,
@@ -230,6 +240,8 @@ fn opposite_wheel_steps_restore_the_exact_rectangle_without_cumulative_drift() {
                 fixture.state.error.borrow()
             );
         }
+        animation::settle(fixture.window.0, &fixture.state);
+        assert_eq!(fixture.rect(), original);
     }
 }
 

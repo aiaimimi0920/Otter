@@ -418,6 +418,7 @@ mod tests {
     #[test]
     fn every_supported_creation_tool_starts_with_baseline_defaults() {
         let mut profiles = ToolProfiles::default();
+        let navigation_style = StrokeStyle::new(9.0, Color(1, 2, 3)).unwrap();
         for tool in [
             Tool::Brush,
             Tool::Highlighter,
@@ -431,7 +432,7 @@ mod tests {
             Tool::Triangle,
             Tool::Polygon,
         ] {
-            let style = profiles.switch(Tool::Pan, tool, StrokeStyle::default());
+            let style = profiles.switch(Tool::Pan, tool, navigation_style);
             assert_eq!(style, StrokeStyle::default(), "{tool:?}");
         }
     }
@@ -460,6 +461,8 @@ mod tests {
         assert_eq!(restored.width(), 8.0);
         assert_eq!(restored.corner_radius(), 30.0);
         assert_eq!(restored.dash(), DashPattern::DashDot);
+        assert_eq!(restored.color(), Color(4, 5, 6));
+        assert_eq!(restored.fill(), Some(Color(7, 8, 9)));
     }
     #[test]
     fn selection_and_pan_do_not_overwrite_creation_profiles() {

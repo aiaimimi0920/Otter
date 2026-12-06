@@ -63,13 +63,21 @@ fn either_admission_failure_releases_all_leases_without_modifying_document() {
     let (image, editor) = fixture();
     let stamp = editor.document_stamp();
     let source = editor.layers().unwrap().clone();
-    for limit in [15, 87] {
+    for (limit, requested, diagnostic) in [
+        (15, &[16][..], "Export bitmap budget exhausted"),
+        (87, &[16, 72][..], "Export upload budget exhausted"),
+    ] {
         let budget = Budget::new(limit);
-        let result = compose_with_budget(&image, &editor, &wic, |bytes| budget.reserve(bytes));
-        match result {
-            Err(error) => assert_eq!(error.code(), windows::Win32::Foundation::E_OUTOFMEMORY),
-            Ok(_) => panic!("composition exceeded budget"),
-        }
+        let requests = std::cell::RefCell::new(Vec::new());
+        let Err(error) = compose_with_budget(&image, &editor, &wic, |bytes| {
+            requests.borrow_mut().push(bytes);
+            budget.reserve(bytes)
+        }) else {
+            panic!("composition exceeded budget {limit}");
+        };
+        assert_eq!(error.code(), windows::Win32::Foundation::E_OUTOFMEMORY);
+        assert_eq!(error.message(), diagnostic);
+        assert_eq!(requests.into_inner(), requested);
         assert_eq!(budget.used(), 0);
         assert!(stamp.matches(&editor));
         assert!(editor.layers().unwrap().same_storage(&source));

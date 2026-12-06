@@ -95,13 +95,16 @@ fn keyboard_pointer_and_automation_navigation_keep_root_and_capture() {
 #[test]
 fn navigation_mapping_is_bounded_unique_and_cannot_be_rebound() {
     let owner = Owner::new();
-    let mut menu = Cascade::open(owner.0, vec![row(42)], POINT { x: 0, y: 0 }).unwrap();
+    let mut menu = Cascade::open(owner.0, vec![row(8)], POINT { x: 0, y: 0 }).unwrap();
     for ids in [vec![0], vec![1, 1], (1..=9).collect()] {
         assert!(menu.navigation_commands(&ids).is_err());
     }
-    menu.navigation_commands(&[1, 2]).unwrap();
-    menu.navigation_commands(&[1, 2]).unwrap();
+    let full = [1, 2, 3, 4, 5, 6, 7, 8];
+    menu.navigation_commands(&full).unwrap();
+    menu.navigation_commands(&full).unwrap();
     assert!(menu.navigation_commands(&[3]).is_err());
+    menu.activate(0, 0).unwrap();
+    assert_eq!(menu.navigation.pending, Some(8));
     menu.cancel();
     assert!(menu.take_navigation().is_none());
 }

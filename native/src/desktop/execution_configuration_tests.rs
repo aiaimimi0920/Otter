@@ -32,6 +32,9 @@ fn changed_configuration_ends_only_its_registered_request() {
     let request = requests
         .begin(state.unit_id.clone(), UnitId::parse("old").unwrap())
         .unwrap();
+    let other_request = requests
+        .begin(other.unit_id.clone(), UnitId::parse("other").unwrap())
+        .unwrap();
     state.execution_results.borrow_mut().begin(request.clone());
     *state.execution_configuration.borrow_mut() = Some(Binding {
         request: request.clone(),
@@ -50,6 +53,7 @@ fn changed_configuration_ends_only_its_registered_request() {
     assert!(!matches(&state, &request, &workspace));
     retire_changed(&state, &mut requests, &workspace);
     assert!(requests.active(&state.unit_id).is_none());
+    assert!(requests.is_latest(&other.unit_id, &other_request));
     assert!(state.execution_configuration.borrow().is_none());
     assert!(state.execution_results.borrow().active().is_none());
 }

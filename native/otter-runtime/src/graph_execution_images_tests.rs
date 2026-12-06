@@ -63,7 +63,10 @@ fn connection_wins_over_manual_and_auxiliary_is_capability_declared() {
     nodes[1].inputs = &ports;
     nodes[1].capability_inputs = None;
     let graph = Graph::new(&nodes, &links).unwrap();
-    assert_eq!(graph.execution_images(&ids[1], &manual).unwrap().len(), 2);
+    assert_eq!(
+        graph.execution_images(&ids[1], &manual).unwrap(),
+        [("image", "local"), ("mask", "manual-mask")]
+    );
     assert!(graph
         .auxiliary_execution_images(&ids[1], &manual)
         .unwrap()

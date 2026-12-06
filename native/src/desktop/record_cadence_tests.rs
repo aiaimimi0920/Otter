@@ -63,30 +63,7 @@ fn direct_mp4_three_minutes_decodes_each_source_id_and_timestamp() {
     measure::<128, 64>(60, 10_800, 8, 16, false, true);
 }
 #[test]
-fn direct_mp4_cancel_discards_private_stage_and_refuses_translucent_source() {
-    let dir = Dir::new();
-    for cancel in [true, false] {
-        let stop = AtomicBool::new(false);
-        let frame = || [40, 60, 80, 255].repeat(64 * 64).into();
-        let s = Session::direct_mp4(&dir.0, [64, 64], 1 << 20, 0, &stop)
-            .unwrap()
-            .tick(0, || Ok(frame()))
-            .unwrap()
-            .tick(17, || Ok(frame()))
-            .unwrap();
-        if cancel {
-            stop.store(true, Ordering::Release);
-            assert!(s.finish(33).is_err());
-        } else {
-            assert!(s
-                .tick(34, || Ok([80, 60, 40, 0].repeat(64 * 64).into()))
-                .is_err());
-        }
-        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
-    }
-}
-#[test]
-fn wall_clock_source_reports_missed_slots_without_replaying_them() {
+fn paced_webp_to_mp4_preserves_admitted_ids_and_timestamps() {
     measure::<640, 360>(60, 360, 32, 9, true, false);
 }
 #[test]

@@ -44,7 +44,9 @@ mod tests {
             restored.get("off"),
             Some(Some(&Value::String(crate::graph_params::DISABLED.into())))
         );
-        assert!(restored.get("secret").is_none());
+        assert!(restored
+            .entries()
+            .all(|(id, _)| !matches!(id, "secret" | "__exec_mode")));
     }
     #[test]
     fn unknown_public_values_and_nonobject_shapes_are_not_silently_discarded() {

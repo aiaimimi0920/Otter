@@ -31,11 +31,27 @@ struct Fixture {
     state: Box<State>,
 }
 #[test]
-fn baseline_svg_assets_are_fully_supported_not_approximated_paths() {
+fn tool_catalog_keeps_command_groups_and_valid_icons() {
     assert_eq!(catalog::choices(catalog::SHAPE), &[0x52, 0x45, 0x54, 0x50]);
     assert_eq!(catalog::choices(catalog::LINE), &[0x4c, 0x4b]);
     assert_eq!(catalog::choices(catalog::BRUSH), &[0x42, 0x4a]);
-    for command in [
+    let commands: std::collections::BTreeSet<_> = [
+        catalog::MODE,
+        catalog::SHAPE,
+        catalog::LINE,
+        catalog::BRUSH,
+        catalog::LABEL,
+        catalog::EFFECT,
+    ]
+    .into_iter()
+    .flat_map(catalog::choices)
+    .copied()
+    .chain([0x53, 0x57, 0x56])
+    .collect();
+    for entry in crate::desktop::tool_commands::TOOLS {
+        assert!(commands.contains(&entry.id), "{}", entry.label());
+    }
+    let icons: std::collections::BTreeSet<_> = [
         0,
         0x53,
         0x52,
@@ -58,8 +74,18 @@ fn baseline_svg_assets_are_fully_supported_not_approximated_paths() {
         0x1023,
         catalog::OCR as usize,
         catalog::TRANSLATE as usize,
-    ] {
-        catalog::icon(command).validate().unwrap();
+    ]
+    .into_iter()
+    .chain(
+        crate::desktop::tool_commands::TOOLS
+            .iter()
+            .map(|entry| entry.id),
+    )
+    .collect();
+    for command in icons {
+        catalog::icon(command)
+            .validate()
+            .unwrap_or_else(|error| panic!("invalid icon for command {command:#x}: {error:?}"));
     }
 }
 impl Fixture {
@@ -224,26 +250,6 @@ fn undo_redo_reflect_actual_history_and_busy_stale_click_does_not_mutate() {
         assert!(IsWindowEnabled(redo).as_bool());
         execute(f.owner.0, &f.state, 0x1008, false);
         assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
-    }
-}
-#[test]
-fn all_existing_tools_remain_in_groups_and_all_icons_are_valid() {
-    let commands: Vec<_> = [
-        catalog::MODE,
-        catalog::SHAPE,
-        catalog::LINE,
-        catalog::BRUSH,
-        catalog::LABEL,
-        catalog::EFFECT,
-    ]
-    .into_iter()
-    .flat_map(catalog::choices)
-    .copied()
-    .chain([0x53, 0x57, 0x56])
-    .collect();
-    for entry in crate::desktop::tool_commands::TOOLS {
-        assert!(commands.contains(&entry.id), "{}", entry.label());
-        catalog::icon(entry.id).validate().unwrap();
     }
 }
 #[test]

@@ -26,8 +26,9 @@ fn deliver(f: &Fixture) {
     let crate::loom_art_wire::Input::InlinePng { base64, .. } = input.descriptor() else {
         panic!("png")
     };
-    let metadata = json!({"items":[{"index":0,"title":"红色","thumbnail":format!("data:image/png;base64,{base64}")},
-        {"index":2,"title":"第二个候选"}],"selectedIndex":0});
+    let thumbnail = format!("data:image/png;base64,{base64}");
+    let metadata = json!({"items":[{"index":0,"title":"红色","thumbnail":thumbnail},
+        {"index":2,"title":"第二个候选","thumbnail":thumbnail}],"selectedIndex":0});
     let batch = desktop::loom_output_batch::decode(
         &json!({"output":{"kind":"value","value":42}}),
         Some(&metadata),
@@ -50,6 +51,10 @@ fn actual_candidate_button_sets_typed_index_and_requests_one_manual_execution_wi
     unsafe {
         let f = fixture();
         deliver(&f);
+        let controls::Kind::Candidate(choice) = f.binding("candidate:2").kind else {
+            panic!("candidate")
+        };
+        assert!(choice.card(&f.state).preview.is_some());
         let output = f.state.execution_results.borrow().output_stamp();
         f.click("candidate:2");
         assert!(!f.panel.exit_idle());
@@ -275,7 +280,7 @@ fn selected_same_index_can_explicitly_run_once_and_retired_panel_cannot_queue() 
     }
 }
 #[test]
-fn candidate_owner_draw_uses_prepared_pixels_and_releases_its_gdi_objects() {
+fn candidate_owner_draw_uses_prepared_pixels() {
     unsafe {
         let f = fixture();
         deliver(&f);
@@ -306,12 +311,15 @@ fn candidate_owner_draw_uses_prepared_pixels_and_releases_its_gdi_objects() {
             },
             ..Default::default()
         };
-        assert!(controls::candidates::draw(&f.panel.ui, &item));
-        assert!(GdiFlush().as_bool());
-        let pixels = std::slice::from_raw_parts(bits as *const u8, 202 * 80 * 4);
-        assert!(pixels.chunks_exact(4).any(|p| p[..3] == [0, 0, 255]));
+        let drawn = controls::candidates::draw(&f.panel.ui, &item);
+        let flushed = GdiFlush().as_bool();
+        let has_preview = std::slice::from_raw_parts(bits as *const u8, 202 * 80 * 4)
+            .chunks_exact(4)
+            .any(|p| p[..3] == [0, 0, 255]);
         SelectObject(dc, old);
-        assert!(DeleteObject(HGDIOBJ(bitmap.0)).as_bool());
-        assert!(DeleteDC(dc).as_bool());
+        let bitmap_deleted = DeleteObject(HGDIOBJ(bitmap.0)).as_bool();
+        let dc_deleted = DeleteDC(dc).as_bool();
+        assert!(drawn && flushed && has_preview);
+        assert!(bitmap_deleted && dc_deleted);
     }
 }

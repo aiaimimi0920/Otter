@@ -39,7 +39,10 @@ fn live_hover_timeout_is_still_a_cleanup_failure() {
         )
         .unwrap();
     }
-    assert!(message::release_to_with_timeout(&target, Message::leave(), 20).is_err());
+    assert_eq!(
+        message::release_to_with_timeout(&target, Message::leave(), 20),
+        Err(message::Error::DeliveryFailed)
+    );
     assert!(unsafe { IsWindow(Some(target.hwnd())) }.as_bool());
     fixture.finish();
 }

@@ -19,6 +19,7 @@ pub fn fixture() -> Value {
     ]);
     data
 }
+#[cfg(test)]
 fn context(image: bool) -> Context<'static> {
     Context {
         kind: Some(crate::extension_when::UnitKind::Sticker),
@@ -26,6 +27,7 @@ fn context(image: bool) -> Context<'static> {
         attachment_types: &[],
     }
 }
+#[cfg(test)]
 fn parse(data: Value) -> Snapshot {
     Snapshot::parse(&serde_json::to_vec(&data).unwrap()).unwrap()
 }
@@ -36,12 +38,16 @@ fn same_scope_menus_keep_disabled_commands_visible_and_unwrap_both_payloads() {
     assert_eq!(items.len(), 3);
     assert_eq!(items[0].title, "执行");
     assert_eq!(items[1].group.as_deref(), Some("group"));
+    assert_eq!(items[1].group_title.as_deref(), Some("工具组"));
+    assert_eq!(items[2].group.as_deref(), Some("group"));
     assert_eq!(items[2].disabled_title.as_deref(), Some("当前不可用"));
     assert!(items.iter().all(|i| i.available));
-    assert!(snapshot
-        .toolbar(&context(false))
-        .iter()
-        .all(|i| !i.available));
+    let disabled = snapshot.toolbar(&context(false));
+    let expected = items.into_iter().map(|mut item| {
+        item.available = false;
+        item
+    });
+    assert!(disabled.into_iter().eq(expected));
 }
 #[test]
 fn menu_when_placement_owner_and_command_ownership_are_independent_gates() {
@@ -69,10 +75,8 @@ fn menu_when_placement_owner_and_command_ownership_are_independent_gates() {
             _ => {
                 let mut other = data["plugins"][0].clone();
                 other["id"] = json!("other");
-                other["scopeId"] = json!("other-scope");
                 data["plugins"].as_array_mut().unwrap().push(other);
                 data["contributions"]["commands"][0]["pluginId"] = json!("other");
-                data["contributions"]["commands"][0]["scopeId"] = json!("other-scope");
             }
         }
         assert!(
@@ -84,11 +88,19 @@ fn menu_when_placement_owner_and_command_ownership_are_independent_gates() {
 #[test]
 fn invalid_group_metadata_does_not_create_a_group_or_authorize_a_command() {
     let mut data = fixture();
-    data["contributions"]["menus"][0]["payload"] =
+    data["contributions"]["menus"][2]["payload"] =
         json!({"groupId":"x".repeat(129),"groupTitle":42});
+    let items = parse(data).toolbar(&context(true));
+    assert_eq!(items.len(), 3);
+    assert!(items[2].group.is_none() && items[2].group_title.is_none());
+    assert!(items.iter().all(|i| i.available));
+
+    let mut data = fixture();
     data["plugins"][0]["effectivePermissions"] = json!([]);
     let items = parse(data).toolbar(&context(true));
-    assert!(items[0].group.is_none() && items.iter().all(|i| !i.available));
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[2].group.as_deref(), Some("group"));
+    assert!(items.iter().all(|i| !i.available));
 }
 #[test]
 fn duplicate_command_ids_follow_the_baseline_last_definition_without_using_earlier_permissions() {

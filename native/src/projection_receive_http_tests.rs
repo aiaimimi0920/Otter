@@ -26,7 +26,7 @@ fn accept_operation(origin: &str) -> Operation {
 }
 fn start_reply(
     response: impl FnOnce(&str) -> serde_json::Value + Send + 'static,
-) -> (Client, std::thread::JoinHandle<()>) {
+) -> (Client, std::thread::JoinHandle<std::net::TcpListener>) {
     let (listener, client, tls) = fixture();
     let origin = client.origin().to_owned();
     let peer = std::thread::spawn(move || {
@@ -54,6 +54,7 @@ fn start_reply(
             200,
             &serde_json::to_vec(&response(&origin)).unwrap(),
         );
+        listener
     });
     (client, peer)
 }
@@ -68,7 +69,8 @@ fn authenticated_accept_returns_compressed_pixels_but_does_not_report_displayed(
     // HTTP results have not yet undergone COM decoding; Debug never exposes images/signatures/nonces.
     let debug = format!("{received:?}");
     assert!(!debug.contains("imageBase64") && !debug.contains(&"s".repeat(86)));
-    peer.join().unwrap();
+    let listener = peer.join().unwrap();
+    assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
 }
 #[test]
 fn shared_loom_busy_before_accept_retries_the_exact_logged_request() {

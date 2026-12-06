@@ -133,6 +133,8 @@ unsafe fn completed(mode: u8) {
     );
     joined(&mut fixture);
     let mut retry = fixture.ticket().retry();
+    changed(&mut fixture, mode);
+    assert!(fixture.app.projection_receive.busy());
     assert_eq!(
         retry.activate(),
         Err(crate::projection_delivery::journal::Error::Busy)
@@ -142,8 +144,6 @@ unsafe fn completed(mode: u8) {
         .collect::<Vec<_>>();
     assert!(crate::live_relay_control_runtime::Slot::acquire().is_err());
     drop(slots);
-    changed(&mut fixture, mode);
-    assert!(fixture.app.projection_receive.busy()); // stop/revocation must not release the original task slot or activity permission early.
     settle(&mut fixture);
     assert_eq!(fixture.journal(), journal);
     assert_ne!(

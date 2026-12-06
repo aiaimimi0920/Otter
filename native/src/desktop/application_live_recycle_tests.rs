@@ -94,10 +94,13 @@ fn live_recycle_close_and_menu_preserve_frame_until_commit_and_restore_from_libr
             let image = canvas.minified_source.as_ref().unwrap().image();
             assert_eq!([image.width, image.height], [2, 2]);
             assert_eq!(&*image.pixels, &[0, 0, 255, 255].repeat(4));
-            assert!(canvas
-                .image
-                .as_ref()
-                .unwrap()
+            let display = canvas.image.as_ref().unwrap();
+            assert!(display.width > 0 && display.height > 0);
+            assert_eq!(
+                display.pixels.len(),
+                display.width as usize * display.height as usize * 4
+            );
+            assert!(display
                 .pixels
                 .chunks_exact(4)
                 .all(|pixel| pixel == [0, 0, 255, 255]));

@@ -1,4 +1,4 @@
-//! Private, seekable COM memory streams only. No audio endpoint, WGC session,
+//! Private, seekable COM memory streams or a disposable local file. No audio endpoint, WGC session,
 //! clipboard, global input, user file or display is consulted by the fixture.
 use super::*;
 use windows::Storage::Streams::InMemoryRandomAccessStream;
@@ -137,7 +137,12 @@ fn rejects_nonempty_target_partial_alpha_cancel_and_invalid_cadence() {
         let stream = private_stream();
         let stop = AtomicBool::new(false);
         for (size, fps) in [([0, 64], 30), ([64, 64], 24), ([8192, 8192], 60)] {
-            assert!(Mp4::start(&stream, size, fps, &stop).is_err());
+            assert_eq!(
+                Mp4::start(&stream, size, fps, &stop).err().unwrap().code(),
+                E_INVALIDARG,
+                "{size:?} at {fps} fps"
+            );
+            assert_eq!(stream.GetLength().unwrap(), 0);
         }
         let marker = [1u8, 2, 3];
         assert_eq!(stream.Write(&marker).unwrap(), 3);
@@ -145,7 +150,12 @@ fn rejects_nonempty_target_partial_alpha_cancel_and_invalid_cadence() {
         assert_eq!(bytes(&stream, 3), marker);
         let private = private_stream();
         let writer = Mp4::start(&private, [63, 63], 30, &stop).unwrap();
-        assert!(writer.frame(&[0; 63 * 63 * 4], &stop).is_err());
+        let mut partial_alpha = [255; 63 * 63 * 4];
+        partial_alpha[3] = 127;
+        assert_eq!(
+            writer.frame(&partial_alpha, &stop).err().unwrap().code(),
+            E_INVALIDARG
+        );
         let private = private_stream();
         let writer = Mp4::start(&private, [64, 64], 30, &stop)
             .unwrap()
@@ -153,6 +163,14 @@ fn rejects_nonempty_target_partial_alpha_cancel_and_invalid_cadence() {
             .unwrap();
         stop.store(true, Ordering::Release);
         assert_eq!(writer.finish(&stop).unwrap_err().code(), E_ABORT);
-        assert!(Mp4::start(&private, [64, 64], 30, &stop).is_err());
+        let empty = private_stream();
+        assert_eq!(
+            Mp4::start(&empty, [64, 64], 30, &stop)
+                .err()
+                .unwrap()
+                .code(),
+            E_ABORT
+        );
+        assert_eq!(empty.GetLength().unwrap(), 0);
     }
 }

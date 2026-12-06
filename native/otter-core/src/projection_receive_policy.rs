@@ -115,7 +115,18 @@ mod tests {
         for bytes in [b"[]".as_slice(), b"{", br#"{"version":2,"policy":"auto"}"#] {
             assert!(Document::decode(bytes).is_err());
         }
-        assert!(Document::decode(&vec![b' '; MAX_BYTES + 1]).is_err());
+        let (prefix, suffix) = (r#"{"version":1,"policy":"auto","future":""#, r#""}"#);
+        let padding = "x".repeat(MAX_BYTES - prefix.len() - suffix.len());
+        let at_limit = format!("{prefix}{padding}{suffix}");
+        assert_eq!(
+            Document::decode(at_limit.as_bytes()).unwrap().policy(),
+            Policy::Auto
+        );
+        let oversized = format!("{prefix}{padding}x{suffix}");
+        assert_eq!(
+            Document::decode(oversized.as_bytes()).unwrap_err(),
+            "Receive policy exceeds 1 KiB"
+        );
     }
     #[test]
     fn receive_policy_roundtrip_preserves_extensions_and_all_three_values() {

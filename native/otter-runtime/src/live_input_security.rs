@@ -120,6 +120,9 @@ mod tests {
         source.sid.clear();
         controller.sid.clear();
         assert_eq!(allows(&controller, &source), Err(Denied::PermissionDenied));
+        controller.sid = vec![1].into();
+        source.sid = controller.sid.clone();
+        assert_eq!(allows(&controller, &source), Ok(()));
         source.session = 2;
         assert_eq!(allows(&controller, &source), Err(Denied::DifferentSession));
     }

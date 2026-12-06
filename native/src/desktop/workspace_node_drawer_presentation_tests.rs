@@ -183,6 +183,9 @@ fn selection_switch_still_retires_a_drawer_opened_without_total_tab() {
         click(&open, DRAWER_TOGGLE);
         app.sync_workspace_chrome(true);
         let host = open.data.host;
+        let retired_hwnd = open.window.0;
+        assert!(open.data.open.get());
+        assert!(IsWindowVisible(retired_hwnd).as_bool());
         app.add_window(false).unwrap();
         let other = &app.documents[1];
         let _ = ShowWindow(other.window.0, SW_SHOWNOACTIVATE);
@@ -202,6 +205,7 @@ fn selection_switch_still_retires_a_drawer_opened_without_total_tab() {
             .iter()
             .any(|o| o.data.host == host));
         drop(open);
+        assert!(!IsWindow(Some(retired_hwnd)).as_bool());
         app.shutdown();
     }
 }

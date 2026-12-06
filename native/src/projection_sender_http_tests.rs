@@ -214,6 +214,7 @@ fn sender_existing_read_resumes_without_create_even_when_current_revision_is_new
         panic!("missing resumed sender")
     };
     assert_eq!(ready.response().revision(), 3);
+    assert_eq!(ready.response().digest(), "b".repeat(64));
     no_request(&peer.join().unwrap());
 }
 #[test]
@@ -235,7 +236,8 @@ fn sender_only_explicit_404_not_found_allows_create_not_proxy_errors_or_other_st
         let bytes = bytes.to_vec();
         let peer = std::thread::spawn(move || {
             let mut stream = receive(&listener, tls);
-            http_request(&mut stream);
+            let (head, _) = http_request(&mut stream);
+            assert!(head.starts_with("POST /v1/projections/read "));
             reply(&mut stream, status, &bytes);
             listener
         });

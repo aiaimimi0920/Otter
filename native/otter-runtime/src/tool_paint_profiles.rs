@@ -109,14 +109,16 @@ mod tests {
         );
     }
     #[test]
-    fn line_and_brush_variants_share_only_their_familys_colors_not_width_or_opacity() {
+    fn line_and_brush_variants_share_paint_but_keep_owned_tool_properties() {
         let mut p = ToolProfiles::default();
         let line = StrokeStyle::default()
             .with_color(Color(2, 3, 4))
             .with_width(7.0)
-            .unwrap();
+            .unwrap()
+            .with_paint_alpha(PaintAlpha::new(0.2, 0.6).unwrap());
         let curve = p.switch(Tool::Line, Tool::Bezier, line);
         assert_eq!(curve.color(), line.color());
+        assert_eq!(curve.paint_alpha(), line.paint_alpha());
         assert_eq!(curve.width(), 3.0);
         let brush = p
             .switch(Tool::Bezier, Tool::Brush, curve)
@@ -127,9 +129,9 @@ mod tests {
         assert_eq!(paintbrush.color(), brush.color());
         assert_eq!(paintbrush.width(), 16.0);
         assert_eq!(paintbrush.opacity(), 1.0);
-        assert_eq!(
-            p.switch(Tool::Paintbrush, Tool::Line, paintbrush).color(),
-            line.color()
-        );
+        let restored = p.switch(Tool::Paintbrush, Tool::Line, paintbrush);
+        assert_eq!(restored.color(), line.color());
+        assert_eq!(restored.paint_alpha(), line.paint_alpha());
+        assert_eq!(restored.width(), 7.0);
     }
 }

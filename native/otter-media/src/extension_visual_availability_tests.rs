@@ -3,6 +3,7 @@ use super::*;
 use crate::unit_attachment_store::tests as f;
 use serde_json::json;
 
+#[cfg(test)]
 fn without_ocr_renderer() -> Value {
     let mut c = tests::catalog_value();
     c["contributions"]["renderers"]
@@ -11,6 +12,7 @@ fn without_ocr_renderer() -> Value {
         .remove(0);
     c
 }
+#[cfg(test)]
 fn snapshot(value: &Value) -> Snapshot {
     Snapshot::parse(&serde_json::to_vec(value).unwrap()).unwrap()
 }
@@ -22,6 +24,17 @@ pub fn text_store() -> Store {
         "style":{"whiteSpace":"pre"},"events":{"click":"neuro.official/ocr.copy-block"}});
     a["payloadDigest"] = crate::unit_attachment_json::digest(&a["payload"]).into();
     f::store(vec![a])
+}
+#[cfg(test)]
+pub(super) fn assert_only_placeholder(visual: &[Visual], type_id: &str) {
+    let [item] = visual else {
+        panic!("expected one {type_id} placeholder, got {}", visual.len());
+    };
+    assert!(item.placeholder && !item.local_copy && item.command.is_none());
+    assert_eq!(
+        item.unavailable,
+        Some(availability::Unavailable::Attachments(vec![type_id.into()]))
+    );
 }
 #[test]
 fn active_official_ocr_keeps_its_attachment_scene_without_a_matching_renderer() {
@@ -37,7 +50,7 @@ fn active_official_ocr_keeps_its_attachment_scene_without_a_matching_renderer() 
     assert!(toggle(&c, &mut store, 4, false).unwrap());
     let hidden = project(Some(&c), &store, 4);
     // Mainline hidden renderer-less attachments remain in unavailable-data inventories, never misreported as active OCR.
-    assert!(hidden.iter().all(|v| v.placeholder));
+    assert_only_placeholder(&hidden, OCR_RESULT);
     assert!(toggle(&c, &mut store, 4, false).unwrap());
     assert_eq!(
         project(Some(&c), &store, 4)[0].scene["props"]["visible"],
@@ -55,9 +68,7 @@ fn declared_renderer_wins_and_fallback_does_not_accept_foreign_types_or_revoked_
         let mut c = without_ocr_renderer();
         c["plugins"][0]["trustStatus"] = trust.into();
         let visual = project(Some(&snapshot(&c)), &store, 4);
-        assert!(visual
-            .iter()
-            .all(|v| v.placeholder && !v.local_copy && v.command.is_none()));
+        assert_only_placeholder(&visual, OCR_RESULT);
         assert!(!serde_json::to_string(&visual[0].scene)
             .unwrap()
             .contains("第二行"));
@@ -67,9 +78,25 @@ fn declared_renderer_wins_and_fallback_does_not_accept_foreign_types_or_revoked_
         .as_array_mut()
         .unwrap()
         .remove(0);
-    assert!(project(Some(&snapshot(&c)), &store, 4)
-        .iter()
-        .all(|v| v.placeholder));
+    assert_only_placeholder(&project(Some(&snapshot(&c)), &store, 4), OCR_RESULT);
+
+    let mut c = without_ocr_renderer();
+    let other_type = "neuro.official/ocr.other";
+    c["contributions"]["dataTypes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":other_type,"pluginId":OCR,"scopeId":"scope:ocr"}));
+    let c = snapshot(&c);
+    assert_eq!(
+        project(Some(&c), &store, 4)[0].descriptor,
+        "neuro.official/ocr.result-overlay"
+    );
+    let mut item = serde_json::to_value(&store.items()[0]).unwrap();
+    item["typeId"] = other_type.into();
+    let foreign = f::store(vec![item]);
+    assert_eq!(foreign.items().len(), 1);
+    assert!(foreign.items()[0].is_visible());
+    assert_only_placeholder(&project(Some(&c), &foreign, 4), other_type);
 }
 #[test]
 fn valid_descriptor_with_missing_or_rejected_scene_displays_short_unavailable_text() {

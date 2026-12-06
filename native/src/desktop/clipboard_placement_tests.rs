@@ -191,8 +191,24 @@ fn negative_monitors_and_integer_edges_remain_valid() {
     source.frame.x = i32::MAX - source.frame.width as i32;
     source.frame.y = i32::MIN;
     let session = Session::new(source);
-    assert!(valid(session.request((i32::MAX, i32::MIN)).frame(None)));
-    assert!(valid(session.request((i32::MIN, i32::MAX)).frame(None)));
+    assert_eq!(
+        session.request((i32::MAX, i32::MIN)).frame(None),
+        PinRect {
+            x: i32::MAX - 400,
+            y: i32::MIN + 20,
+            width: 400,
+            height: 200
+        }
+    );
+    assert_eq!(
+        session.request((i32::MIN, i32::MAX)).frame(None),
+        PinRect {
+            x: i32::MIN,
+            y: i32::MAX - 200,
+            width: 400,
+            height: 200
+        }
+    );
     assert!(rectangle(RECT {
         left: i32::MIN,
         top: 0,

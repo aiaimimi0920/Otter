@@ -38,7 +38,10 @@ test('exit zero with analysis-only vulnerabilities is legal only under normal st
 test('only explicit release events and valid tags can publish; PR/main and maintenance cannot', () => {
   const base = { sha: 'a'.repeat(40), tag: 'V1.2.3' };
   for (const input of [{ eventName: 'pull_request' }, { eventName: 'push', ref: 'refs/heads/main' }, { eventName: 'workflow_dispatch', scanOnly: true, tag: 'unrelated' }]) assert.deepEqual(classifyReleaseScan({ ...base, ...input }), { publish: 'false', mode: 'advisory', ref: base.sha });
-  for (const input of [{ eventName: 'push', ref: 'refs/tags/V1.2.3' }, { eventName: 'workflow_dispatch', scanOnly: false }]) assert.equal(classifyReleaseScan({ ...base, ...input }).mode, 'enforce');
+  assert.deepEqual(classifyReleaseScan({ ...base, eventName: 'push', ref: 'refs/tags/V2.3.4' }),
+    { publish: 'true', mode: 'enforce', ref: 'V2.3.4' });
+  assert.deepEqual(classifyReleaseScan({ ...base, eventName: 'workflow_dispatch', scanOnly: false }),
+    { publish: 'true', mode: 'enforce', ref: 'V1.2.3' });
   for (const scanOnly of [undefined, null, '', 'false', 0]) assert.throws(() => classifyReleaseScan({ ...base, eventName: 'workflow_dispatch', scanOnly }));
   for (const tag of ['', 'main', 'V1.2.3.4', 'V1.2.3\ninjected=true']) assert.throws(() => classifyReleaseScan({ ...base, eventName: 'workflow_dispatch', scanOnly: false, tag }));
   for (const eventName of ['workflow_run', 'schedule', 'repository_dispatch']) assert.throws(() => classifyReleaseScan({ ...base, eventName }));

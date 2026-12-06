@@ -24,7 +24,8 @@ fn javascript_pointer_model_synthetic_fields_brand_cancel_path_and_cleanup() {
       reject(()=>new PointerEvent('x',{button:1.5}));reject(()=>new PointerEvent('x',{buttons:32}));reject(()=>new PointerEvent('x',{pointerId:-1}));
       const marker={};let error;try{new PointerEvent('x',{get clientX(){throw marker}})}catch(e){error=e}if(error!==marker)throw Error('conversion');
       const thrown=new PointerEvent('throw',{bubbles:true});c.addEventListener('throw',()=>{throw marker});
-      try{c.dispatchEvent(thrown)}catch(e){if(e!==marker)throw e}
+      let caught;try{c.dispatchEvent(thrown)}catch(e){caught=e}
+      if(caught!==marker)throw Error('listener exception');
       if(thrown.currentTarget!==null||thrown.eventPhase!==0||thrown.composedPath().length)throw Error('finally');
     }});"#,
     );

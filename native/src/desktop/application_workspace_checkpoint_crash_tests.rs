@@ -8,10 +8,9 @@ fn root_dir() -> PathBuf {
     crate::test_temp_root().join("otter-workspace-checkpoint-tests")
 }
 #[test]
+#[ignore = "child entry; exercised by abrupt_process_exit_restores_only_last_committed_snapshot_and_releases_lease"]
 fn interruption_probe() {
-    let Some(root) = std::env::var_os(PATH_ENV) else {
-        return;
-    };
+    let root = std::env::var_os(PATH_ENV).expect("parent must supply the checkpoint fixture");
     let root = PathBuf::from(root);
     let expected = root_dir();
     assert_eq!(root.parent(), Some(expected.as_path()));
@@ -50,7 +49,7 @@ fn abrupt_process_exit_restores_only_last_committed_snapshot_and_releases_lease(
                 let before = std::fs::read(directory.path()).unwrap();
                 drop(app);
                 let mut command = Command::new(std::env::current_exe().unwrap());
-                command.args(["--exact", "desktop::application::workspace_checkpoint::tests::crash::interruption_probe", "--nocapture"])
+                command.args(["--exact", "desktop::application::workspace_checkpoint::tests::crash::interruption_probe", "--ignored", "--nocapture"])
                 .env(PATH_ENV, &directory.0).env(MODE_ENV, mode);
                 let output = process::run(&mut command, Duration::from_secs(15)).unwrap();
                 assert_eq!(

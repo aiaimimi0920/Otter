@@ -63,9 +63,12 @@ mod tests {
     #[test]
     fn directional_boundaries_do_not_query() {
         for (before, increment) in [(-1.0, true), (-1.0, false), (0.0, false), (100.0, true)] {
-            observe(before, increment, Instant::now(), || {
-                panic!("boundary query")
-            })
+            observe(
+                before,
+                increment,
+                Instant::now() + Duration::from_secs(1),
+                || panic!("boundary query"),
+            )
             .unwrap();
         }
     }

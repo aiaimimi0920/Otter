@@ -2,7 +2,9 @@ use super::*;
 fn result(revision: u64) -> serde_json::Value {
     serde_json::json!({"method":"loom.surface.result","params":{"commit":{
         "protocolVersion":"loom.surface.v1","instanceId":"instance:test","requestId":"request:test",
-        "generation":7,"resultRevision":revision,"outputs":{"text":{"kind":"value","value":"done"}},"statePatch":{"ready":true}
+        "generation":7,"resultRevision":revision,
+        "outputs":{"text":{"kind":"value","value":format!("done-{revision}")}},
+        "statePatch":{"ready":true}
     }}})
 }
 #[test]
@@ -23,7 +25,7 @@ fn commit_survives_separate_refresh_and_only_highest_revision_is_delivered_once(
     let commit = state.take_snapshot().unwrap().commit.unwrap();
     assert_eq!(commit.revision(), 9);
     let raw: serde_json::Value = serde_json::from_str(commit.json().get()).unwrap();
-    assert_eq!(raw["outputs"]["text"]["value"], "done");
+    assert_eq!(raw["outputs"]["text"]["value"], "done-9");
     assert_eq!(raw["statePatch"]["ready"], true);
     assert!(state.take_snapshot().is_none());
 }

@@ -39,15 +39,25 @@ fn mixed_outputs_encode_images_and_keep_values_in_the_same_session() {
 
 #[test]
 fn duplicate_image_port_and_cancel_do_not_return_partial_candidate() {
-    for cancelled in [false, true] {
+    let _com = crate::desktop::Apartment::new().unwrap();
+    let fixture = |scalar_port: &str| {
         let mut document = doc("node:test");
         document.outputs =
-            Some(serde_json::from_value(serde_json::json!({"output":"conflict"})).unwrap());
+            Some(serde_json::from_value(serde_json::json!({(scalar_port):"fixture"})).unwrap());
         document.output_images = vec![("output".into(), image().into())];
-        assert!(data(vec![document])
-            .encode(&AtomicBool::new(cancelled))
-            .is_err());
-    }
+        data(vec![document])
+    };
+    let saved = fixture("text").encode(&AtomicBool::new(false)).unwrap();
+    let saved: Value = serde_json::from_slice(&saved.bytes).unwrap();
+    assert_eq!(saved["stickers"][0]["outputs"]["text"], "fixture");
+    assert!(matches!(
+        fixture("output").encode(&AtomicBool::new(false)),
+        Err(Error::Window)
+    ));
+    assert!(matches!(
+        fixture("text").encode(&AtomicBool::new(true)),
+        Err(Error::Cancelled)
+    ));
 }
 
 #[test]

@@ -103,7 +103,14 @@ fn native_geometry_distinguishes_hollow_fill_and_topmost_order() {
                 None,
                 "{tool:?}"
             );
-            editor.set_style(editor.style().with_fill(Some(Color(255, 0, 0))));
+            let filled = editor.style().with_fill(Some(Color(255, 0, 0)));
+            editor.restyle(0, filled.clone());
+            assert_eq!(
+                pick(&factory, &editor, p(50.0, 50.0), 1.0).unwrap(),
+                Some(0),
+                "{tool:?}"
+            );
+            editor.set_style(filled);
             add(&mut editor, tool, p(10.0, 10.0), p(90.0, 90.0));
             assert_eq!(
                 pick(&factory, &editor, p(50.0, 50.0), 1.0).unwrap(),
@@ -213,6 +220,7 @@ fn drag_previews_without_document_mutation_and_release_commits_once() {
     canvas.pointer_up(p(120.0, 120.0));
     assert_eq!(canvas.editor.elements()[0].points[0], p(20.0, 20.0));
     assert!(canvas.editor.redo(), "cancelled preview preserves redo");
+    assert_eq!(canvas.editor.elements()[0].points[0], p(40.0, 30.0));
 }
 
 #[test]

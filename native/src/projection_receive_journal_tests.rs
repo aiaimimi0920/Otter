@@ -274,11 +274,11 @@ fn committed_recovery_warning_keeps_the_new_baseline_and_does_not_claim_rollback
     assert_eq!(state.entries[0].unit, format!("delivery-{:032x}", 1));
 }
 #[test]
+#[ignore = "child entry for the receive journal lease test"]
 fn lease_process_probe() {
-    let Some(root) = std::env::var_os("OTTER_NATIVE_RECEIVE_JOURNAL_LEASE_TEST") else {
-        return;
-    };
-    let root = PathBuf::from(root);
+    let root = PathBuf::from(
+        std::env::var_os("OTTER_NATIVE_RECEIVE_JOURNAL_LEASE_TEST").expect("lease fixture root"),
+    );
     assert_eq!(root.parent(), Some(root_dir().as_path()));
     if std::env::var_os("OTTER_NATIVE_RECEIVE_JOURNAL_EXIT_TEST").is_some() {
         let store = Store::open(&root).unwrap();
@@ -286,6 +286,7 @@ fn lease_process_probe() {
         std::process::exit(81); // Intentionally bypass all Drop; real OS handle reclamation occurs, but persistent intent still needs recovery.
     }
     assert_eq!(Store::open(&root).err(), Some(Error::Lock));
+    std::process::exit(82);
 }
 #[test]
 fn process_exclusivity_and_abrupt_exit_preserve_the_durable_intent() {
@@ -295,16 +296,19 @@ fn process_exclusivity_and_abrupt_exit_preserve_the_durable_intent() {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
+            "--ignored",
             "--exact",
             "projection_delivery::journal::tests::lease_process_probe",
             "--nocapture",
         ])
-        .env("OTTER_NATIVE_RECEIVE_JOURNAL_LEASE_TEST", &directory.0);
-    assert!(
+        .env("OTTER_NATIVE_RECEIVE_JOURNAL_LEASE_TEST", &directory.0)
+        .env_remove("OTTER_NATIVE_RECEIVE_JOURNAL_EXIT_TEST");
+    assert_eq!(
         crate::test_process::run(&mut command, Duration::from_secs(15))
             .unwrap()
             .status
-            .success()
+            .code(),
+        Some(82)
     );
     drop(store);
     command.env("OTTER_NATIVE_RECEIVE_JOURNAL_EXIT_TEST", "1");
@@ -315,8 +319,14 @@ fn process_exclusivity_and_abrupt_exit_preserve_the_durable_intent() {
             .code(),
         Some(81)
     );
-    assert_eq!(
-        Store::open(&directory.0).unwrap().pending().unwrap().len(),
-        1
-    );
+    let pending = Store::open(&directory.0).unwrap().pending().unwrap();
+    let [ticket] = pending.as_slice() else {
+        panic!("expected one recovered intent, got {}", pending.len());
+    };
+    let expected = invitation(1);
+    assert_eq!(ticket.unit(), "delivery-00000000000000000000000000000001");
+    assert_eq!(ticket.device(), "device-1");
+    assert_eq!(ticket.envelope(), expected.envelope());
+    assert_eq!(ticket.invitation().digest(), expected.digest());
+    assert_eq!(ticket.invitation().revision(), expected.revision());
 }

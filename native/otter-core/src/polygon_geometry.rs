@@ -90,23 +90,39 @@ mod tests {
         let a = Point::default();
         let b = Point { x: 100.0, y: 80.0 };
         let triangle = vertices(a, b, true, 3);
-        assert_eq!(triangle[1], b);
+        assert_eq!(
+            triangle,
+            [Point { x: 50.0, y: 0.0 }, b, Point { x: 0.0, y: 80.0 }]
+        );
         assert_eq!(triangle, vertices(b, a, true, 3));
         assert_ne!(triangle, vertices(a, b, false, 3));
         assert_eq!(vertices(a, b, false, 255).len(), 64);
     }
     #[test]
     fn rounded_corners_are_bounded_by_half_adjacent_edges() {
-        let points = vertices(Point::default(), Point { x: 100.0, y: 80.0 }, true, 3);
-        for corner in corners(&points, 10000.0) {
-            assert!(corner.entry.x.is_finite() && corner.exit.y.is_finite());
-            assert!(
-                (corner.entry.x - corner.point.x).hypot(corner.entry.y - corner.point.y) <= 50.001
-            );
+        let point = |(x, y)| Point { x, y };
+        let points = [(0.0, 0.0), (100.0, 0.0), (100.0, 40.0), (0.0, 40.0)].map(point);
+        let rounded = corners(&points, 10000.0);
+        assert_eq!(rounded.len(), points.len());
+        for (index, (entry, exit)) in [
+            ((0.0, 20.0), (20.0, 0.0)),
+            ((80.0, 0.0), (100.0, 20.0)),
+            ((100.0, 20.0), (80.0, 40.0)),
+            ((20.0, 40.0), (0.0, 20.0)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(rounded[index].point, points[index]);
+            assert_eq!(rounded[index].entry, point(entry));
+            assert_eq!(rounded[index].exit, point(exit));
         }
-        for corner in corners(&points, 0.0) {
-            assert_eq!(corner.entry, corner.point);
-            assert_eq!(corner.exit, corner.point);
+        let sharp = corners(&points, 0.0);
+        assert_eq!(sharp.len(), points.len());
+        for (corner, expected) in sharp.iter().zip(points) {
+            assert_eq!(corner.point, expected);
+            assert_eq!(corner.entry, expected);
+            assert_eq!(corner.exit, expected);
         }
     }
 }

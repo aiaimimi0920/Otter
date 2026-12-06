@@ -1,19 +1,6 @@
 //! Display provenance of synchronous motion/hover remains constrained by exact transactions and the first message pump.
 use super::*;
 use crate::{native_dispatch as dispatch, native_popup::Lease};
-use windows::Win32::UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE};
-
-#[test]
-fn only_move_and_hover_extend_the_scalar_allowlist() {
-    for message in [WM_MOUSEMOVE, WM_MOUSEHOVER] {
-        assert!(valid_packet(message, 0x7f, u32::MAX as isize));
-        assert!(!valid_packet(message, 0x80, 0));
-        assert!(!valid_packet(message, 0, -1));
-    }
-    for message in [WM_TIMER, WM_MOUSELEAVE, WM_MOUSEWHEEL, WM_SETCURSOR] {
-        assert!(!valid_packet(message, 0, 0));
-    }
-}
 
 #[test]
 fn synchronous_hover_popup_gets_an_exact_lease_but_post_pump_show_does_not() {
@@ -22,6 +9,7 @@ fn synchronous_hover_popup_gets_an_exact_lease_but_post_pump_show_does_not() {
             let f = Fixture::new();
             let popup = Window::new(None);
             let _hooks = Hooks::new();
+            assert!(!unsafe { IsWindowVisible(popup.0) }.as_bool());
             POPUP.with(|slot| slot.set(popup.0));
             BUTTON_HANDLER.with(|handler| {
                 handler.set(Some(if pump {
@@ -39,6 +27,10 @@ fn synchronous_hover_popup_gets_an_exact_lease_but_post_pump_show_does_not() {
             assert!(dispatch::dispatch(f.owner.0, 303, f.child.0).unwrap());
             BUTTON_HANDLER.with(|handler| handler.set(None));
             assert_eq!(value(f.owner.0, FINISHED), 303);
+            assert!(
+                unsafe { IsWindowVisible(popup.0) }.as_bool(),
+                "popup must be shown: message={message:#x} pump={pump}"
+            );
             let lease = Lease::read(popup.0);
             assert_eq!(lease.is_some(), !pump);
             if let Some(lease) = lease {
@@ -46,6 +38,7 @@ fn synchronous_hover_popup_gets_an_exact_lease_but_post_pump_show_does_not() {
                     (lease.owner, lease.root, lease.request),
                     (f.owner.0, f.root.0, 303)
                 );
+                assert!(lease.valid());
                 // One-time claim remains valid; repeated calls cannot replay window procedures.
                 assert!(!dispatch::dispatch(f.owner.0, 303, f.child.0).unwrap());
                 put(f.owner.0, EPOCH, 0);

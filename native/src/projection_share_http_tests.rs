@@ -65,7 +65,7 @@ fn public_sender_uses_original_signed_create_without_target_and_accepts_unconsum
     no_request(&peer.join().unwrap());
 }
 #[test]
-fn public_import_inspects_then_durably_accepts_fresh_revision_and_retains_receipt_kind_after_restart(
+fn public_import_inspects_then_durably_accepts_fresh_revision_and_retains_receipt_kind_after_reopen(
 ) {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let (listener, client, tls) = fixture();

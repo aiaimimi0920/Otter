@@ -152,18 +152,19 @@ mod tests {
         add(&mut editor);
         editor.rotate(0, 45.0).unwrap();
         let before = editor.elements()[0].clone();
-        let changed = TextAnnotation::new("A", "Segoe UI", 24.0, true).unwrap();
+        let changed = TextAnnotation::new("A", "Consolas", 24.0, true).unwrap();
         assert!(editor
-            .replace_text(0, Point { x: 500.0, y: 200.0 }, changed)
+            .replace_text(0, Point { x: 500.0, y: 200.0 }, changed.clone())
             .unwrap());
         assert_eq!(editor.elements()[0].points, before.points);
         assert_eq!(editor.elements()[0].style(), before.style());
         assert_eq!(editor.elements()[0].rotation, 45.0);
         assert_eq!(editor.serial_count, 1);
-        editor.undo();
-        assert_eq!(label(&editor, 0), "1");
-        editor.redo();
-        assert_eq!(label(&editor, 0), "A");
+        assert_eq!(editor.elements()[0].text.as_ref(), Some(&changed));
+        assert!(editor.undo());
+        assert_eq!(editor.elements()[0].text, before.text);
+        assert!(editor.redo());
+        assert_eq!(editor.elements()[0].text.as_ref(), Some(&changed));
         let next = add(&mut editor);
         assert_eq!(label(&editor, next), "2");
     }

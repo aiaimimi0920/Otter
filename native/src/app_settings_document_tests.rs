@@ -161,7 +161,6 @@ fn unsupported_or_malformed_configuration_is_not_defaulted() {
         assert!(Document::decode(input.as_bytes()).is_err(), "{input}");
     }
     assert!(Document::decode(&[0xff]).is_err());
-    assert!(Document::decode(&vec![b' '; MAX_BYTES + 1]).is_err());
 }
 
 #[test]
@@ -183,6 +182,11 @@ fn output_limit_is_checked_after_edit_without_truncation() {
     assert_eq!(input.len(), MAX_BYTES);
     let mut doc = Document::decode(input.as_bytes()).unwrap();
     assert_eq!(doc.encode().unwrap().len(), MAX_BYTES);
+    let oversized = input + " ";
+    assert_eq!(
+        Document::decode(oversized.as_bytes()).unwrap_err(),
+        "App settings exceed 1 MiB"
+    );
     doc.set_naming(Settings::default()).unwrap();
-    assert!(doc.encode().is_err());
+    assert_eq!(doc.encode().unwrap_err(), "App settings exceed 1 MiB");
 }

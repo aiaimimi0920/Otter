@@ -172,13 +172,16 @@ fn cancellation_and_expired_deadline_do_not_read_history() {
 #[test]
 fn read_permit_is_exclusive_and_released_without_reading_system_history() {
     let permit = ReadPermit::acquire().unwrap();
-    assert!(read(&AtomicBool::new(false)).is_err());
+    let error = read(&AtomicBool::new(false)).err().unwrap();
+    assert_eq!(error.code(), E_ABORT);
+    assert_eq!(error.message(), "Clipboard history read already active");
     drop(permit);
     let _again = ReadPermit::acquire().unwrap();
 }
 
 #[test]
-fn bitmap_dimensions_and_pixel_bytes_are_rejected_before_pixel_allocation() {
+fn wic_bitmap_reports_dimension_and_decode_budget_violations_separately() {
+    use std::io::Write;
     let _apartment = Apartment::new().unwrap();
     for (width, height, message) in [
         (8193, 1, "Image dimensions exceed input policy"),
@@ -190,9 +193,14 @@ fn bitmap_dimensions_and_pixel_bytes_are_rejected_before_pixel_allocation() {
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             let mut writer = encoder.write_header().unwrap();
-            writer
-                .write_image_data(&vec![0; width as usize * height as usize * 4])
-                .unwrap();
+            {
+                let mut stream = writer.stream_writer_with_size(4096).unwrap();
+                let row = vec![0; width as usize * 4];
+                for _ in 0..height {
+                    stream.write_all(&row).unwrap();
+                }
+                stream.finish().unwrap();
+            }
             writer.finish().unwrap();
         }
         assert!(bytes.len() < MAX_IMAGE_BYTES);

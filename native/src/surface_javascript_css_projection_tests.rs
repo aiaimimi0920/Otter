@@ -292,12 +292,9 @@ fn javascript_css_projection_class_boundaries_match_ascii_word_oracle() {
             serde_json::to_string(&fields).unwrap()
         );
         let value = collect(BOOTSTRAP, &source).unwrap();
-        for (child, field) in value["scene"]["children"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(&fields)
-        {
+        let children = value["scene"]["children"].as_array().unwrap();
+        assert_eq!(children.len(), fields.len(), "{token}");
+        for (child, field) in children.iter().zip(&fields) {
             let matched = field
                 .split(['\t', '\n', '\x0c', '\r', ' '])
                 .any(|word| word == token);

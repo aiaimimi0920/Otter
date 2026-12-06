@@ -101,7 +101,8 @@ mod tests {
     #[test]
     fn exact_400ms_resets_but_one_ns_inside_continues_and_completed_sequence_resets() {
         let at = Instant::now();
-        for delta in [WINDOW, WINDOW + Duration::from_nanos(1)] {
+        let boundary = Duration::from_millis(400);
+        for delta in [boundary, boundary + Duration::from_nanos(1)] {
             let mut t = Tracker::default();
             for index in 0..4 {
                 assert!(!t.state(true, true, at + delta * index));
@@ -109,7 +110,7 @@ mod tests {
             }
         }
         let mut t = Tracker::default();
-        let delta = WINDOW - Duration::from_nanos(1);
+        let delta = boundary - Duration::from_nanos(1);
         for index in 0..4 {
             assert_eq!(t.state(true, true, at + delta * index), index == 2);
             t.state(false, false, at + delta * index);

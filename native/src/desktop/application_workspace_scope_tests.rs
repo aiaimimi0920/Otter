@@ -250,7 +250,7 @@ fn stale_cancelled_and_conflicted_checkpoint_never_grant_or_refresh_scope() {
     }
 }
 #[test]
-fn candidate_scope_proof_cannot_be_reused_for_different_bytes() {
+fn candidate_scope_proof_cannot_be_reused_for_equal_bytes_in_different_storage() {
     unsafe {
         run(|instance| {
             let directory = Directory::new();
@@ -266,9 +266,17 @@ fn candidate_scope_proof_cannot_be_reused_for_different_bytes() {
                 .unwrap()
                 .is_for(&source.clone().into()));
             prepared.candidate.bytes = source.to_vec().into();
-            assert!(prepared
+            assert_eq!(&*prepared.candidate.bytes, &*source);
+            assert!(!prepared.candidate.bytes.same_storage(&source));
+            let error = prepared
                 .commit_ready(&mut app, &AtomicBool::new(false))
-                .is_err());
+                .err()
+                .unwrap();
+            assert_eq!(error.code(), windows::Win32::Foundation::E_ABORT);
+            assert_eq!(
+                error.message(),
+                "Save candidate or workspace changed before commit"
+            );
             assert!(!directory.0.join("manual.json").exists());
             assert!(app.projection_sender_scope().is_none());
         });

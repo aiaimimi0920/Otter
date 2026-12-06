@@ -9,9 +9,9 @@ use std::{
 };
 #[path = "../support/process.rs"]
 mod process;
-struct Fixture(PathBuf);
+pub(super) struct Fixture(PathBuf);
 impl Fixture {
-    fn new(settings: &[u8]) -> Self {
+    pub(super) fn new(settings: &[u8]) -> Self {
         let root = crate::test_temp_root();
         fs::create_dir_all(&root).unwrap();
         let id = unsafe { windows::Win32::System::Com::CoCreateGuid().unwrap() };
@@ -31,12 +31,15 @@ impl Fixture {
             .write_all(bytes)
             .unwrap();
     }
-    fn run(&self, args: &[&str]) -> Output {
+    pub(super) fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
         command.current_dir(&self.0).args(args);
-        process::run(&mut command, Duration::from_secs(30)).unwrap()
+        command
     }
-    fn unchanged_and_unlocked(&self, expected: &[u8]) {
+    fn run(&self, args: &[&str]) -> Output {
+        process::run(&mut self.command(args), Duration::from_secs(30)).unwrap()
+    }
+    pub(super) fn unchanged_and_unlocked(&self, expected: &[u8]) {
         let source = self.0.join("命名设置.json");
         assert_eq!(fs::read(&source).unwrap(), expected);
         let moved = self.0.join("moved.json");
@@ -68,7 +71,7 @@ impl Drop for Fixture {
         }
     }
 }
-const CONFIG: &[u8] = br#"{"schemaVersion":2,"fileNaming":{"stickerSavePattern":"custom_{shortId}_{width}"},"cache":{"tempCacheMaxBytes":33554432,"tempCacheRetentionDays":0},"unknown":{"keep":true}}"#;
+pub(super) const CONFIG: &[u8] = br#"{"schemaVersion":2,"fileNaming":{"stickerSavePattern":"custom_{shortId}_{width}"},"cache":{"tempCacheMaxBytes":33554432,"tempCacheRetentionDays":0},"unknown":{"keep":true}}"#;
 fn success(output: &Output) -> String {
     assert!(
         output.status.success(),
@@ -76,18 +79,6 @@ fn success(output: &Output) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-#[test]
-#[cfg(any(debug_assertions, feature = "smoke-test"))]
-fn settings_load_before_hidden_host_and_do_not_modify_source() {
-    let fixture = Fixture::new(CONFIG);
-    let text = success(&fixture.run(&["--settings", "命名设置.json", "--smoke-test"]));
-    assert!(
-        text.contains("native-settings-startup: explicit=true applied=true source-readonly=true")
-    );
-    assert!(text.contains("native-smoke:"));
-    fixture.unchanged_and_unlocked(CONFIG);
 }
 
 #[test]
@@ -120,28 +111,47 @@ fn settings_survive_real_workspace_restore_with_relative_unicode_path() {
 
 #[test]
 fn invalid_settings_fail_before_window_or_capture_side_effects() {
-    for bytes in [
-        br#"{"schemaVersion":3}"#.to_vec(),
-        br#"{"fileNaming":{"stickerSavePattern":"{bad}"}}"#.to_vec(),
-        br#"{"cache":{"tempCacheRetentionDays":3651}}"#.to_vec(),
-        br#"{"cache":{"recycleBinMaxEntries":501}}"#.to_vec(),
-        vec![b' '; 1024 * 1024 + 1],
+    // Exercise each startup route and each rejection boundary once. Value
+    // permutations belong to the document and policy tests, not the EXE.
+    let oversized = vec![b' '; 1024 * 1024 + 1];
+    for (mode, bytes, expected) in [
+        (
+            if cfg!(any(debug_assertions, feature = "smoke-test")) {
+                "--smoke-test"
+            } else {
+                "--capture"
+            },
+            br#"{"schemaVersion":3}"#.as_slice(),
+            "Invalid settings:",
+        ),
+        (
+            "--capture",
+            br#"{"cache":{"tempCacheRetentionDays":3651}}"#.as_slice(),
+            "Invalid cache settings:",
+        ),
+        (
+            "--capture-region",
+            br#"{"cache":{"recycleBinMaxEntries":501}}"#.as_slice(),
+            "Invalid recycle settings:",
+        ),
+        (
+            "--capture",
+            oversized.as_slice(),
+            "Cannot read settings: Session file exceeds budget",
+        ),
     ] {
-        let fixture = Fixture::new(&bytes);
-        for mode in ["--smoke-test", "--capture", "--capture-region"] {
-            let output = fixture.run(&["--settings", "命名设置.json", mode]);
-            assert!(!output.status.success());
-            assert!(output.stdout.is_empty());
-            let expected =
-                if mode == "--smoke-test" && !cfg!(any(debug_assertions, feature = "smoke-test")) {
-                    "--smoke-test is disabled in release builds"
-                } else {
-                    "settings"
-                };
-            assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
-            fixture.unchanged_and_unlocked(&bytes);
-        }
+        let fixture = Fixture::new(bytes);
+        let output = fixture.run(&["--settings", "命名设置.json", mode]);
+        assert_rejected(&output, mode, expected);
+        fixture.unchanged_and_unlocked(bytes);
     }
+}
+
+fn assert_rejected(output: &Output, case: &str, expected: &str) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
+    assert!(output.stdout.is_empty(), "{case}: {:?}", output.stdout);
+    assert!(stderr.contains(expected), "{case}: {stderr}");
 }
 
 #[test]
@@ -154,22 +164,26 @@ fn missing_file_and_duplicate_cli_options_are_not_silently_ignored() {
         "workspace.json",
         "--session-check",
     ]);
-    assert!(!missing.status.success());
-    assert!(missing.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("settings"));
-    for args in [
-        vec![
-            "--settings",
-            "命名设置.json",
-            "--settings",
-            "命名设置.json",
-            "--smoke-test",
-        ],
-        vec!["--settings", "--smoke-test"],
+    assert_rejected(&missing, "missing file", "Cannot read settings:");
+    for (case, args, expected) in [
+        (
+            "duplicate",
+            vec![
+                "--settings",
+                "命名设置.json",
+                "--settings",
+                "命名设置.json",
+                "--smoke-test",
+            ],
+            "Duplicate startup path option",
+        ),
+        (
+            "option instead of path",
+            vec!["--settings", "--smoke-test"],
+            "Startup option requires a path, not another option",
+        ),
     ] {
-        let output = fixture.run(&args);
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
+        assert_rejected(&fixture.run(&args), case, expected);
     }
     fixture.unchanged_and_unlocked(CONFIG);
 }

@@ -1,5 +1,6 @@
 """Materials orchestration, independent archive verification, and failure retention; synthetic DLLs are not actual build/runtime evidence."""
 
+import re
 import unittest
 from unittest.mock import patch
 
@@ -68,11 +69,14 @@ class MaterialsTests(unittest.TestCase):
         self.assertFalse((self.output / "evidence").exists())
 
     def test_failed_or_aborted_build_cannot_be_collected(self):
-        for name in ("FAILED.txt", "ABORTED.json"):
-            (self.build / name).write_text("failure evidence\n", encoding="utf-8")
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Failed or aborted"):
-                self.create()
-            self.assertFalse(self.output.exists())
+        fixtures = [(self.root, self.stage, self.stage_sha, self.build, self.build_sha), materials_fixture()]
+        for name, (root, stage, stage_sha, build, build_sha) in zip(("FAILED.txt", "ABORTED.json"), fixtures, strict=True):
+            output = root / "materials"
+            (build / name).write_text("failure evidence\n", encoding="utf-8")
+            with self.subTest(name=name), no_tools():
+                with self.assertRaisesRegex(ValueError, "Failed or aborted"):
+                    angle_materials.create(stage, stage_sha, build, build_sha, output)
+                self.assertFalse(output.exists())
 
     def test_false_approvals_are_rejected_even_with_new_external_digest(self):
         self.create()
@@ -108,10 +112,15 @@ class MaterialsTests(unittest.TestCase):
     def test_payload_or_log_mutation_is_rejected(self):
         result = self.create()
         for name in ("payload/libEGL.dll", "evidence/build/compile.stdout.log"):
-            with (self.output / name).open("ab") as stream:
-                stream.write(b"changed")
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                verify(self.output, result["materialsSha256"])
+            path = self.output / name
+            original = path.read_bytes()
+            with self.subTest(name=name):
+                try:
+                    path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+                    with self.assertRaisesRegex(ValueError, re.escape(f"Build input identity changed: {name}")):
+                        verify(self.output, result["materialsSha256"])
+                finally:
+                    path.write_bytes(original)
 
     def test_traversal_alias_boolean_size_and_duplicate_path_are_rejected(self):
         self.create()

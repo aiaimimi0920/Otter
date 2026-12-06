@@ -45,15 +45,25 @@ mod tests {
     #[test]
     fn callback_is_bounded_to_latest_owner_and_panics_do_not_escape_revocation() {
         let watch = Watch::default();
-        watch.notify(Arc::new(|| panic!("replaced notification must not run")));
+        let replaced = Arc::new(AtomicUsize::new(0));
+        let replaced_calls = replaced.clone();
+        watch.notify(Arc::new(move || {
+            replaced_calls.fetch_add(1, Ordering::AcqRel);
+        }));
         let count = Arc::new(AtomicUsize::new(0));
         let received = count.clone();
         watch.notify(Arc::new(move || {
             received.fetch_add(1, Ordering::AcqRel);
         }));
         watch.revoke();
+        assert_eq!(replaced.load(Ordering::Acquire), 0);
         assert_eq!(count.load(Ordering::Acquire), 1);
-        watch.notify(Arc::new(|| panic!("injected late notification failure")));
+        let late_calls = count.clone();
+        watch.notify(Arc::new(move || {
+            late_calls.fetch_add(1, Ordering::AcqRel);
+            panic!("injected late notification failure");
+        }));
+        assert_eq!(count.load(Ordering::Acquire), 2);
     }
 }
 #[derive(Default)]

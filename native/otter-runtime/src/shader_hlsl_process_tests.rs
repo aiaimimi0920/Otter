@@ -3,11 +3,6 @@ use super::*;
 use crate::shader_hlsl::contract_tests::with_request;
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
-#[ignore = "private HLSL child entry; invoked by bounded parent"]
-fn hlsl_worker_entry() {
-    std::process::exit(if run_inherited().is_ok() { 0 } else { 1 });
-}
-#[test]
 #[ignore = "private fixed fault child; never a product entry"]
 fn hlsl_fault_entry() {
     bounded::require_limits(CHILD_LIMIT).unwrap();

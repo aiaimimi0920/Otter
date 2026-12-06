@@ -60,6 +60,14 @@ fn legacy_cached_full_text_survives_real_restore_save_and_becomes_stale_after_co
     let state = &restored.states[0];
     extension_document::observe(state);
     {
+        let owner = state.extension_document.borrow();
+        assert_eq!(owner.revision(), Some(4));
+        assert_eq!(
+            text(Kind::Translation, &owner.store, Some(4), &owner.legacy_text),
+            Some(" 译文 ")
+        );
+    }
+    {
         let mut c = state.canvas.borrow_mut();
         c.editor
             .begin(

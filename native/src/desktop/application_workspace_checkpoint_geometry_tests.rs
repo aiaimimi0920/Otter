@@ -310,8 +310,9 @@ fn sent_only_window_move_queues_settlement_and_persists_without_test_tick() {
             assert_eq!(std::fs::read(directory.path()).unwrap(), before);
             assert!(app.save_job.is_none());
             let mut message = MSG::default();
+            let id = crate::desktop::window_geometry_wake::MESSAGE;
             assert!(
-                PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool(),
+                PeekMessageW(&mut message, Some(hwnd), id, id, PM_REMOVE).as_bool(),
                 "sent-only geometry change did not queue application settlement"
             );
             dispatch_and_settle(&mut app, &message);
@@ -360,8 +361,8 @@ fn real_window_coalesces_moves_rearms_and_preserves_default_size_dispatch() {
                 .unwrap();
             }
             let mut message = MSG::default();
-            assert!(PeekMessageW(&mut message, Some(hwnd), WM_APP, 0xBFFF, PM_REMOVE).as_bool());
-            let id = message.message;
+            let id = crate::desktop::window_geometry_wake::MESSAGE;
+            assert!(PeekMessageW(&mut message, Some(hwnd), id, id, PM_REMOVE).as_bool());
             let first = message;
             assert!(!PeekMessageW(&mut message, Some(hwnd), id, id, PM_REMOVE).as_bool());
             DispatchMessageW(&first);

@@ -82,9 +82,9 @@ fn developer_renderer_and_overlay_keep_declared_actions_without_authorizing_exec
     // Declaration existence is a display prerequisite, not execution credentials; absent declarations prevent either from impersonating valid descriptors.
     data["contributions"]["commands"] = json!([]);
     let projected = project(Some(&parse(&data)), &store, 4);
-    assert!(projected
-        .iter()
-        .all(|v| !["ocr-renderer", "developer-overlay"].contains(&v.descriptor.as_str())));
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].descriptor, "neuro.official/ocr.result-overlay");
+    assert_ne!(projected[0].command.as_deref(), Some(command));
 }
 #[test]
 fn developer_cache_toggle_and_official_fallback_preserve_payload_while_effect_writes_remain_denied()
@@ -103,10 +103,12 @@ fn developer_cache_toggle_and_official_fallback_preserve_payload_while_effect_wr
     );
     assert!(cached(&catalog, &store, 4, false));
     assert!(toggle(&catalog, &mut store, 4, false).unwrap());
-    assert!(project(Some(&catalog), &store, 4)
-        .iter()
-        .all(|v| v.placeholder));
+    availability_tests::assert_only_placeholder(&project(Some(&catalog), &store, 4), OCR_RESULT);
     assert!(toggle(&catalog, &mut store, 4, false).unwrap());
+    assert_eq!(
+        project(Some(&catalog), &store, 4)[0].descriptor,
+        "neuro.official/ocr.result-overlay"
+    );
     assert_eq!(
         serde_json::to_value(&store.items()[0].attachment).unwrap(),
         original

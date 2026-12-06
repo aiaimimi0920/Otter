@@ -140,40 +140,24 @@ fn ordinary_root_and_tray_submenu_keep_top_edge_alignment() {
 }
 
 #[test]
-fn compact_policy_and_checklist_keep_geometry_selection_and_window() {
+fn compact_policy_keeps_anchor_and_closes_after_one_selection() {
     let owner = Owner::new();
     let point = POINT { x: 30, y: 60 };
-    let rows = || {
-        let mut rows = tree();
-        rows.truncate(1);
-        rows[0].label = "接收".into();
-        rows
-    };
-    let compact = Cascade::open_sized(owner.0, rows(), point, false, 120).unwrap();
-    let rect = bounds(&compact, 0);
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(owner.0) }.clamp(48, 768);
-    assert!(rect.right - rect.left <= (140 * dpi / 96) as i32);
-    drop(compact);
-    let mut menu = Cascade::open_checklist(owner.0, rows(), point).unwrap();
+    let mut rows = tree();
+    rows.truncate(1);
+    rows[0].label = "接收".into();
+    rows[0].checked = true;
+    let command = rows[0].command;
+    let mut menu = Cascade::test_open_compact(owner.0, rows, point).unwrap();
     let hwnd = menu.pages[0].panel.handle().unwrap();
     let rect = bounds(&menu, 0);
     assert_eq!((rect.left, rect.top), (point.x, point.y));
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(owner.0) }.clamp(48, 768);
+    assert!(rect.right - rect.left <= (140 * dpi / 96) as i32);
     menu.key(0x28).unwrap();
     menu.key(0x0d).unwrap();
-    assert_eq!(menu.take_command(), Some(rows()[0].command));
-    assert!(!menu.closed());
-    let mut checked = rows();
-    checked[0].checked = true;
-    menu.replace_checklist(checked).unwrap();
-    assert_eq!(menu.pages[0].panel.handle().unwrap(), hwnd);
-    assert!(menu.tree[0].checked);
-    let mut refreshed = rows();
-    refreshed[0].checked = true;
-    refreshed.push(rows().remove(0));
-    refreshed[1].command += 1;
-    refreshed[1].label = "第二台".into();
-    menu.replace_checklist(refreshed).unwrap();
-    assert_eq!(menu.pages[0].panel.handle().unwrap(), hwnd);
-    assert!(menu.tree[0].checked);
-    assert_eq!(bounds(&menu, 0).top, point.y);
+    assert_eq!(menu.take_command(), Some(command));
+    assert_eq!(menu.take_command(), None);
+    assert!(menu.closed());
+    assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
 }

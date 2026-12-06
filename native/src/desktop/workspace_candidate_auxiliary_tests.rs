@@ -172,6 +172,19 @@ fn collapsed_tab_and_configuration_change_retire_queued_candidate_clicks_without
             let grid = grid(&app);
             let aux = GetParent(grid).unwrap();
             SendMessageW(GetDlgItem(Some(grid), 2).unwrap(), BM_CLICK, None, None);
+            let mut queued = MSG::default();
+            assert!(
+                PeekMessageW(
+                    &mut queued,
+                    Some(aux),
+                    WM_APP + 96,
+                    WM_APP + 96,
+                    PM_NOREMOVE
+                )
+                .as_bool(),
+                "candidate notification must be queued before invalidation"
+            );
+            assert_eq!(queued.wParam.0, 1);
             if change_config {
                 app.documents[0]
                     .state

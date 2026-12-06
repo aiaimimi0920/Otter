@@ -1,5 +1,5 @@
 use super::*;
-use crate::surface_live_binding::Binding;
+use crate::surface_live_binding::{Binding, Error as BindingError};
 #[path = "surface_attach_http_tests.rs"]
 mod attach;
 #[path = "surface_attach_runtime_tests.rs"]
@@ -73,8 +73,12 @@ fn remount_rejects_foreign_origin_before_io_and_snapshot_identity_substitution()
     let control = Control::new(&client, &session, &cancel);
     assert!(matches!(
         control.remount_surface(&binding("https://foreign.example")),
-        Err(LiveError::SurfaceBinding(_))
+        Err(LiveError::SurfaceBinding(BindingError::Identity))
     ));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     let peer = std::thread::spawn(move || {
         let mut stream =
             StreamOwned::new(ServerConnection::new(config).unwrap(), accept(&listener));
@@ -86,7 +90,7 @@ fn remount_rejects_foreign_origin_before_io_and_snapshot_identity_substitution()
     });
     assert!(matches!(
         control.remount_surface(&binding(&client.origin)),
-        Err(LiveError::SurfaceBinding(_))
+        Err(LiveError::SurfaceBinding(BindingError::Identity))
     ));
     peer.join().unwrap();
 }

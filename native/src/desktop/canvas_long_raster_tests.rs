@@ -72,6 +72,7 @@ fn draw_long_image(backend: Backend) {
             ));
             let readback = surface.readback_for_test();
             assert_eq!(readback.size, [w, h]);
+            assert_eq!(readback.bytes.len(), (w * h * 4) as usize, "{backend:?}");
             for (index, pixel) in readback.bytes.chunks_exact(4).enumerate() {
                 let axis = if vertical {
                     index / w as usize

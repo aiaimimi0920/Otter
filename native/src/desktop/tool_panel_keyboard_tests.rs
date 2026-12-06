@@ -295,6 +295,10 @@ fn property_edit_escape_discards_its_draft_without_deleting_the_pin() {
         let mut before = [0; 32];
         let n = GetWindowTextW(edit, &mut before);
         SetWindowTextW(edit, w!("88")).unwrap();
+        let mut draft = [0; 32];
+        assert_eq!(GetWindowTextW(edit, &mut draft), 2);
+        assert_eq!(&draft[..2], &[b'8' as u16; 2]);
+        assert_ne!(before, draft);
         assert!(super::super::translate(
             &f.state,
             &f.message(edit, VK_ESCAPE.0 as usize, false)

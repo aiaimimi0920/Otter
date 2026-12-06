@@ -66,26 +66,38 @@ pub(crate) fn valid(p: &[Point]) -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn all_drag_directions_and_flat_cancel_cost_exactly_one_or_zero_undo() {
-        for (x, y) in [
-            (1., 1.),
-            (-1., 1.),
-            (1., -1.),
-            (-1., -1.),
-            (0., 3.),
-            (3., 0.),
+    fn effect_rectangle_retains_ordered_corners_and_only_nonflat_drag_enters_history() {
+        for ((x, y), corners) in [
+            ((2., 3.), Some([(0., 0.), (2., 0.), (2., 3.), (0., 3.)])),
+            ((-2., 3.), Some([(0., 0.), (-2., 0.), (-2., 3.), (0., 3.)])),
+            ((2., -3.), Some([(0., 0.), (2., 0.), (2., -3.), (0., -3.)])),
+            (
+                (-2., -3.),
+                Some([(0., 0.), (-2., 0.), (-2., -3.), (0., -3.)]),
+            ),
+            ((0., 3.), None),
+            ((3., 0.), None),
         ] {
             let mut e = Editor::default();
             e.begin(Tool::Mosaic, Point::default()).unwrap();
             e.mark_effect_rect().unwrap();
             e.extend(Point { x, y }).unwrap();
-            assert_eq!(e.commit(), x * y != 0.);
-            if x * y != 0. {
-                assert!(valid(&e.elements()[0].points));
-                assert!(e.undo());
-                assert!(e.redo());
+            assert_eq!(e.commit(), corners.is_some(), "drag to ({x}, {y})");
+            if let Some(corners) = corners {
+                let expected = corners.map(|(x, y)| Point { x, y });
+                assert_eq!(e.elements().len(), 1);
+                assert_eq!(e.elements()[0].points.as_slice(), expected);
                 assert!(e.elements()[0].effect_rect);
+                assert!(e.undo());
+                assert!(e.elements().is_empty());
+                assert!(!e.undo());
+                assert!(e.redo());
+                assert_eq!(e.elements().len(), 1);
+                assert_eq!(e.elements()[0].points.as_slice(), expected);
+                assert!(e.elements()[0].effect_rect);
+                assert!(!e.redo());
             } else {
+                assert!(e.elements().is_empty());
                 assert!(!e.undo());
             }
         }

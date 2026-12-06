@@ -50,6 +50,7 @@ fn navigation_and_divide_preserve_extended_scan_identity_on_both_edges() {
         // The navigation VK itself determines extended identity; Chinese layouts may provide only the basic numpad scan code.
         for down in [true, false] {
             let packet = Message::key(key.0, down).unwrap();
+            assert_eq!(packet.id, if down { WM_KEYDOWN } else { WM_KEYUP });
             let bits = packet.lp.0 as u32;
             assert_eq!(packet.wp.0, usize::from(key.0));
             assert_eq!(bits & 0x01000000, 0x01000000);

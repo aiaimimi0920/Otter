@@ -275,20 +275,52 @@ fn rasterizing_blurs_excludes_removed_effects_and_balances_point_budget() {
     for indices in [vec![0], vec![1], vec![0, 2], vec![0, 1, 2]] {
         let mut editor = document();
         let retained = editor.retained_points;
+        let all: Vec<_> = editor
+            .elements()
+            .iter()
+            .map(|stroke| stroke.annotation_id().to_owned())
+            .collect();
+        let mut extra = 0;
+        let kept: Vec<_> = editor
+            .elements()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, stroke)| {
+                if indices.contains(&index) {
+                    return None;
+                }
+                extra += stroke.points.len();
+                Some(all[index].as_str())
+            })
+            .collect();
+        let visible_ids = |editor: &Editor, expected: &[&str]| {
+            assert!(
+                editor
+                    .elements()
+                    .iter()
+                    .map(Stroke::annotation_id)
+                    .eq(expected.iter().copied()),
+                "removed indices: {indices:?}"
+            );
+        };
         let layers = candidate(&editor);
         let plan = editor.prepare_rasterize_edit(&indices).unwrap().unwrap();
-        assert_eq!(plan.replacements.len(), 3 - indices.len());
-        let extra = plan.extra;
+        assert_eq!(plan.replacements.len(), kept.len());
+        assert_eq!(plan.extra, extra);
         let plan = plan
             .with_candidate(layers)
             .unwrap()
             .compute(|| false)
             .unwrap();
         assert!(editor.commit_raster_refresh(plan).unwrap());
-        assert_eq!(editor.elements().len(), 3 - indices.len());
+        visible_ids(&editor, &kept);
         assert_eq!(editor.retained_points, retained + extra);
         assert!(editor.undo());
-        assert_eq!(editor.elements().len(), 3);
+        let original: Vec<_> = all.iter().map(String::as_str).collect();
+        visible_ids(&editor, &original);
+        assert!(editor.redo());
+        visible_ids(&editor, &kept);
+        assert!(editor.undo());
         editor.begin(Tool::Brush, Point::default()).unwrap();
         assert!(editor.commit());
         assert_eq!(editor.retained_points, retained + 1);
@@ -332,8 +364,12 @@ fn cancellation_unprepared_foreign_and_stale_candidates_never_change_document() 
         .unwrap()
         .compute(|| false)
         .unwrap();
-    let mut other = document();
+    let mut other = editor.export_snapshot();
+    assert!(plan.matches_source(other.layers().unwrap(), other.revision()));
+    let other_stamp = other.document_stamp();
     assert!(!other.commit_raster_refresh(plan).unwrap());
+    assert!(other_stamp.matches(&other));
+    assert!(other.layers().unwrap().same_storage(&original));
     let plan = editor
         .prepare_raster_refresh(candidate(&editor))
         .unwrap()

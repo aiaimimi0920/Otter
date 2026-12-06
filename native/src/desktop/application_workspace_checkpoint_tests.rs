@@ -239,6 +239,11 @@ fn busy_defers_stale_retries_latest_and_external_conflict_stops_once() {
             app.poll_checkpoint().unwrap();
             assert!(!directory.path().exists());
             settle(&mut app);
+            let bytes = std::fs::read(directory.path()).unwrap();
+            let latest = crate::session_document::decode(&bytes).unwrap();
+            assert_eq!(latest.revision, 1);
+            let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(saved["stickers"][0]["opacityNormal"], 0.5);
             let original = app.restored_session.as_ref().unwrap().original.clone();
             std::fs::write(directory.path(), b"external sentinel").unwrap();
             app.documents[0].state.canvas.borrow_mut().normal_opacity = 0.6;

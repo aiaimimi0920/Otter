@@ -46,10 +46,11 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(editor.draft().unwrap().points.len(), 3000);
-        editor.commit_smoothed(50.0);
+        assert!(editor.commit_smoothed(50.0));
         assert_eq!(editor.elements()[0].points.len(), 3000);
-        editor.undo();
-        editor.redo();
+        assert!(editor.undo());
+        assert!(editor.elements().is_empty());
+        assert!(editor.redo());
         assert_eq!(editor.elements()[0].points.len(), 3000);
     }
     #[test]

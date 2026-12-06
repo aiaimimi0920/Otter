@@ -28,13 +28,24 @@ fn release_preserves_execution_identity_and_rejects_unbounded_or_duplicate_handl
         vec!["Loom_Buffer_"],
         vec!["Loom_Buffer_a", "Loom_Buffer_a"],
         vec!["Loom_Buffer_\n"],
-        vec!["Loom_Buffer_a"; 129],
     ] {
         assert_eq!(
             release_message(&id("unit"), &request, &id("release:fixture"), &handles),
             Err(Error::InvalidHandles)
         );
     }
+    let names: Vec<_> = (0..129).map(|i| format!("Loom_Buffer_{i}")).collect();
+    let handles: Vec<_> = names.iter().map(String::as_str).collect();
+    let release =
+        |handles: &[&str]| release_message(&id("unit"), &request, &id("release:fixture"), handles);
+    let wire: Value = serde_json::from_str(&release(&handles[..128]).unwrap()).unwrap();
+    assert_eq!(wire["params"]["handles"], json!(handles[..128]));
+    assert_eq!(release(&handles), Err(Error::InvalidHandles));
+
+    let longest = format!("Loom_Buffer_{}", "x".repeat(244));
+    assert!(release(&[longest.as_str()]).is_ok());
+    let too_long = longest + "x";
+    assert_eq!(release(&[too_long.as_str()]), Err(Error::InvalidHandles));
 }
 #[test]
 fn receipt_filters_identity_and_distinguishes_missing_request_from_failure() {

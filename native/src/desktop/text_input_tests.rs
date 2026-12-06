@@ -1,4 +1,4 @@
-//! Text-modal transaction regressions using only synthetic images and real Canvas, without user input dialogs.
+//! Inline text commit and selection transactions on a real Canvas with synthetic images.
 use super::super::image::Image;
 use super::*;
 use crate::rotation;
@@ -177,12 +177,20 @@ fn unchanged_content_ignores_remeasurement_and_native_crlf() {
 }
 
 #[test]
-fn modal_result_cannot_edit_replacement_with_identical_revision_and_pixels() {
+fn pending_text_cannot_edit_replacement_with_identical_revision_and_pixels() {
     let mut canvas = canvas();
     let pending = Pending::selected(&canvas).unwrap();
-    canvas.editor = canvas.editor.export_snapshot();
     let revision = canvas.editor.revision();
     let original = canvas.editor.elements()[0].text.clone();
+    canvas.editor = canvas.editor.export_snapshot();
+    assert_eq!(canvas.editor.revision(), revision);
+    assert!(canvas
+        .image
+        .as_ref()
+        .unwrap()
+        .pixels
+        .same_storage(&pending.pixels));
+    assert!(!pending.stamp.matches(&canvas.editor));
     assert!(!pending
         .commit(&mut canvas, text("迟到文字"), Point { x: 20.0, y: 20.0 })
         .unwrap());
@@ -193,8 +201,12 @@ fn modal_result_cannot_edit_replacement_with_identical_revision_and_pixels() {
 fn pointer_edit_hits_rotated_text_but_not_occluded_text_or_blank_image() {
     let mut canvas = canvas();
     canvas.viewport.origin = Point::default();
-    let center = rotation::center(&canvas.editor.elements()[0].points);
-    let pending = Pending::at_point(&mut canvas, center).unwrap().unwrap();
+    // Inside the rotated box, but beyond the unrotated box and its hit tolerance.
+    let point = Point { x: 54.0, y: 63.0 };
+    assert!(canvas.editor.rotate(0, -45.0).unwrap());
+    assert!(Pending::at_point(&mut canvas, point).unwrap().is_none());
+    assert!(canvas.editor.rotate(0, 45.0).unwrap());
+    let pending = Pending::at_point(&mut canvas, point).unwrap().unwrap();
     assert_eq!(pending.index, Some(0));
     assert_eq!(pending.text().unwrap().content(), "旧文字\n第二行");
     assert!(Pending::at_point(&mut canvas, Point { x: 180.0, y: 180.0 })
@@ -211,7 +223,7 @@ fn pointer_edit_hits_rotated_text_but_not_occluded_text_or_blank_image() {
         .unwrap();
     canvas.editor.extend(Point { x: 150.0, y: 150.0 }).unwrap();
     canvas.editor.commit();
-    assert!(Pending::at_point(&mut canvas, center).unwrap().is_none());
+    assert!(Pending::at_point(&mut canvas, point).unwrap().is_none());
     assert_eq!(canvas.editor.elements().len(), 2);
 }
 
@@ -233,7 +245,11 @@ fn selected_serial_can_edit_label_without_replacing_circle_with_text_bounds() {
         .unwrap());
     assert_eq!(canvas.editor.elements()[0].points, points);
     assert_eq!(canvas.editor.elements()[0].tool, Tool::Serial);
-    canvas.editor.undo();
+    assert_eq!(
+        canvas.editor.elements()[0].text.as_ref().unwrap().content(),
+        "A"
+    );
+    assert!(canvas.editor.undo());
     assert_eq!(
         canvas.editor.elements()[0].text.as_ref().unwrap().content(),
         "1"
@@ -242,6 +258,11 @@ fn selected_serial_can_edit_label_without_replacing_circle_with_text_bounds() {
     assert!(Pending::at_point(&mut canvas, Point { x: 60.0, y: 60.0 })
         .unwrap()
         .is_none());
+    assert!(canvas.editor.redo());
+    assert_eq!(
+        canvas.editor.elements()[0].text.as_ref().unwrap().content(),
+        "A"
+    );
 }
 
 #[test]
@@ -264,7 +285,7 @@ fn selected_font_change_is_undoable_and_default_font_does_not_mutate_document() 
 }
 
 #[test]
-fn stale_document_image_or_tool_rejects_modal_result() {
+fn stale_document_image_or_tool_rejects_pending_text() {
     for case in 0..3 {
         let mut canvas = canvas();
         let pending = Pending::selected(&canvas).unwrap();

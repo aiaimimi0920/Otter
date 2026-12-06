@@ -101,6 +101,26 @@ fn expect(receiver: &Receiver<Event>, expected: Event) {
         }
     }
 }
+
+fn expect_scroll(receiver: &Receiver<Event>, percent: f64) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let (mut structure_seen, mut percent_seen) = (false, false);
+    while !structure_seen || !percent_seen {
+        match receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|error| panic!("menu scroll to {percent}%: {error}"))
+        {
+            Event::Structure => structure_seen = true,
+            Event::Property(id, value)
+                if id == UIA_ScrollVerticalScrollPercentPropertyId.0 && value == percent =>
+            {
+                percent_seen = true;
+            }
+            _ => {}
+        }
+    }
+}
+
 fn subscribe_and_operate(hwnd: usize) -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
@@ -151,6 +171,13 @@ fn subscribe_and_operate(hwnd: usize) -> Result<()> {
                     UIA_ScrollVerticalScrollPercentPropertyId,
                 ],
             )?;
+        // Observe scrolling before any focus or expansion can enqueue a structure change.
+        let scroll: IUIAutomationScrollPattern =
+            subscription.root.GetCurrentPatternAs(UIA_ScrollPatternId)?;
+        for percent in [100.0, 0.0] {
+            scroll.SetScrollPercent(UIA_ScrollPatternNoScroll, percent)?;
+            expect_scroll(&receiver, percent);
+        }
         let walker = subscription.client.RawViewWalker()?;
         let a = walker.GetFirstChildElement(&subscription.root)?;
         let b = walker.GetNextSiblingElement(&a)?;
@@ -176,23 +203,6 @@ fn subscribe_and_operate(hwnd: usize) -> Result<()> {
                 ExpandCollapseState_Collapsed.0 as f64,
             ),
         );
-        let scroll: IUIAutomationScrollPattern =
-            subscription.root.GetCurrentPatternAs(UIA_ScrollPatternId)?;
-        scroll.SetScrollPercent(UIA_ScrollPatternNoScroll, 100.0)?;
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let (mut structure_seen, mut percent_seen) = (false, false);
-        while !structure_seen || !percent_seen {
-            match receiver
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("menu scroll notifications timed out")
-            {
-                Event::Structure => structure_seen = true,
-                Event::Property(id, 100.0) if id == UIA_ScrollVerticalScrollPercentPropertyId.0 => {
-                    percent_seen = true
-                }
-                _ => {}
-            }
-        }
         drop(subscription);
     }
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -218,7 +228,14 @@ fn system_uia_events_report_committed_focus_expansion_and_scroll_then_release_ha
     items[0].children = Some(vec![item(42)]);
     let mut menu = Cascade::open(owner.0, items, POINT { x: 30, y: 30 }).unwrap();
     let hwnd = menu.pages[0].panel.handle().unwrap().0 as usize;
-    query(hwnd, subscribe_and_operate, || menu.poll().unwrap());
-    assert_eq!(menu.pages[0].first, 40 - menu.pages[0].visible);
+    let bottom = 40 - menu.pages[0].visible;
+    assert!(bottom > 0);
+    let mut reached_bottom = false;
+    query(hwnd, subscribe_and_operate, || {
+        menu.poll().unwrap();
+        reached_bottom |= menu.pages[0].first == bottom;
+    });
+    assert!(reached_bottom);
+    assert_eq!(menu.pages[0].first, 0);
     assert!(menu.take_command().is_none());
 }

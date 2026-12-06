@@ -139,10 +139,28 @@ fn captured_outside_drag_clamps_on_both_sides_and_commits_once() {
     let w = window(&f);
     unsafe {
         send(&w, WM_LBUTTONDOWN, [0, 0]);
+        assert_eq!(GetCapture(), w.hwnd);
         send(&w, WM_MOUSEMOVE, [-100, 0]);
+        assert!(matches!(&*w.state.pressed.borrow(), Gesture::Slider(d) if d.value == -10.));
+        assert!(f
+            .shared
+            .lock()
+            .actions
+            .pending
+            .iter()
+            .all(|command| !matches!(&command.kind, Kind::Event(e) if e["event"] == "change")));
         send(&w, WM_LBUTTONUP, [100, 0]);
     }
+    assert_ne!(unsafe { GetCapture() }, w.hwnd);
     let s = f.shared.lock();
+    assert_eq!(
+        s.actions
+            .pending
+            .iter()
+            .filter(|command| matches!(&command.kind, Kind::Event(e) if e["event"] == "change"))
+            .count(),
+        1
+    );
     assert!(
         matches!(&s.actions.pending.back().unwrap().kind,Kind::Event(e) if e["event"]=="change" && e["payload"]==serde_json::json!({"value":10.0}))
     );

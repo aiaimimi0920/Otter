@@ -19,8 +19,8 @@ fn normal_window_preserves_fractional_geometry_and_unowned_fields() {
             frame,
             expanded: None,
             minified: false,
-            normal_opacity: 0.4,
-            mini_opacity: 0.8,
+            normal_opacity: 0.5,
+            mini_opacity: 0.75,
         },
         space(),
     )
@@ -33,6 +33,7 @@ fn normal_window_preserves_fractional_geometry_and_unowned_fields() {
     let window: crate::session_window::Window<'_> = serde_json::from_str(&text).unwrap();
     assert!(window.valid());
     assert!(!window.is_minified());
+    assert_eq!((window.opacity(false), window.opacity(true)), (0.5, 0.75));
     assert_eq!(space().physical(window.rect()).unwrap(), frame);
 }
 #[test]

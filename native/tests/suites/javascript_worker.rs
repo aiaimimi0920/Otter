@@ -15,23 +15,30 @@ fn javascript_private_product_entry_requires_job_before_reading_input_or_profile
 }
 #[test]
 fn javascript_private_product_mode_rejects_mixed_flags_without_creating_profile() {
-    let path = std::env::temp_dir().join(format!("otter-js-unused-profile-{}", std::process::id()));
+    let id = unsafe { windows::Win32::System::Com::CoCreateGuid().unwrap() };
+    let path = crate::test_temp_root().join(format!("otter-js-unused-profile-{id:?}"));
     assert!(!path.exists());
     for flag in [
         "--settings",
         "--smoke-test",
-        "--native-shader-worker",
         "--native-svg-worker",
         "--native-javascript-worker",
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
-        command.args(["--native-javascript-worker", flag]);
+        command
+            .args(["--native-javascript-worker", flag])
+            .env("OTTER_NATIVE_PROFILE_DIR", &path);
         if flag == "--settings" {
-            command.arg(&path);
+            command.arg(path.join("settings.json"));
         }
         let output = process::run(&mut command, Duration::from_secs(5)).unwrap();
         assert!(!output.status.success(), "{flag}");
-        assert!(!String::from_utf8_lossy(&output.stdout).contains("native-smoke:"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Invalid JavaScript Surface operation"),
+            "{flag}: {stderr}"
+        );
+        assert!(output.stdout.is_empty(), "{flag}");
         assert!(!path.exists());
     }
 }

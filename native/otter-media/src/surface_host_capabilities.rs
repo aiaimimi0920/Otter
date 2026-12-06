@@ -115,8 +115,11 @@ mod tests {
             Input::default()
         )
         .is_err());
+        let mut nodes: Vec<_> = (0..64).map(|index| format!("node-{index}")).collect();
+        assert!(Report::new(vec![], nodes.clone(), vec![], vec![], Input::default()).is_ok());
+        nodes.push("node-64".into());
         for nodes in [
-            vec!["text".into(); 65],
+            nodes,
             vec!["bad value".into()],
             vec!["x".repeat(161)],
             vec!["text".into(); 2],

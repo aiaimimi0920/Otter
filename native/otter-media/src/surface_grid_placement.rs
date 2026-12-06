@@ -235,17 +235,14 @@ mod tests {
     use super::*;
     #[test]
     fn grid_failed_placement_probes_charge_row_work_before_cell_limit() {
-        let mut work = MAX_CELLS * 16 - 1;
-        assert_eq!(
-            fits(
-                &[],
-                Area {
-                    start: [0, 0],
-                    span: [1, 2]
-                },
-                &mut work
-            ),
-            Err(Error::Limit)
-        );
+        let mut work = MAX_CELLS * 16 - 2;
+        let area = Area {
+            start: [0, 0],
+            span: [1, 2],
+        };
+        // The second row is occupied: an unsuccessful probe still charges both rows.
+        assert_eq!(fits(&[0, 1], area, &mut work), Ok(false));
+        assert_eq!(work, MAX_CELLS * 16);
+        assert_eq!(fits(&[], area, &mut work), Err(Error::Limit));
     }
 }

@@ -136,7 +136,7 @@ pub(super) unsafe fn execute(
         }
         visibility_index(c.ruler.list.visibility)
     };
-    let entries = entries(RULER_VISIBILITY, current)?;
+    let entries = visibility_entries(current)?;
     let selected = {
         let Some(_guard) = super::super::file_dialog::Guard::begin(&state.file_dialog) else {
             return Ok(());
@@ -184,22 +184,17 @@ fn persist(state: &State) -> Result<()> {
     unsafe { PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0)) }
 }
 
-pub(in crate::desktop) fn entries(
-    id: u16,
+pub(in crate::desktop) fn visibility_entries(
     current: usize,
 ) -> Result<Vec<crate::native_menu::Item>> {
-    let (keys, offset) = if id == RULER_KIND {
-        (TYPES.as_slice(), 0)
-    } else {
-        (VIEWS.as_slice(), 2)
-    };
-    keys.iter()
+    VIEWS
+        .iter()
         .enumerate()
         .map(|(i, key)| {
             Ok(crate::native_menu::Item {
                 delete: None,
                 preview: None,
-                thumbnail: Some(icons::thumbnail(offset + i)?),
+                thumbnail: Some(icons::thumbnail(2 + i)?),
                 command: i + 1,
                 label: format!(
                     "{}{}",
@@ -224,6 +219,7 @@ mod tests {
     fn ruler_menu_labels_and_checked_icons_match_both_language_contracts() {
         use crate::display_language::DisplayLanguage;
         let before = crate::ui_text::current_language();
+        let canvas = Canvas::new(None).unwrap();
         for (language, types, views) in [
             (
                 DisplayLanguage::SimplifiedChinese,
@@ -237,23 +233,22 @@ mod tests {
             ),
         ] {
             crate::ui_text::set_language(language);
-            for (id, labels) in [
-                (RULER_KIND, types.as_slice()),
-                (RULER_VISIBILITY, views.as_slice()),
-            ] {
-                for current in 0..labels.len() {
-                    for (i, row) in entries(id, current).unwrap().iter().enumerate() {
-                        assert_eq!(row.label.split('\t').next().unwrap(), labels[i]);
-                        assert_eq!(row.checked, i == current);
-                        assert_eq!(row.label.ends_with("\t✓"), i == current);
-                        assert!(row
-                            .thumbnail
-                            .as_ref()
-                            .unwrap()
-                            .pixels()
-                            .chunks_exact(4)
-                            .any(|p| p[3] > 0));
-                    }
+            let buttons = fields(&canvas);
+            assert_eq!([buttons[0].label, buttons[1].label], types);
+            for current in 0..views.len() {
+                let rows = visibility_entries(current).unwrap();
+                assert_eq!(rows.len(), views.len());
+                for (i, row) in rows.iter().enumerate() {
+                    assert_eq!(row.label.split('\t').next().unwrap(), views[i]);
+                    assert_eq!(row.checked, i == current);
+                    assert_eq!(row.label.ends_with("\t✓"), i == current);
+                    assert!(row
+                        .thumbnail
+                        .as_ref()
+                        .unwrap()
+                        .pixels()
+                        .chunks_exact(4)
+                        .any(|p| p[3] > 0));
                 }
             }
         }
@@ -270,9 +265,16 @@ mod tests {
             f.iter().map(|item| item.id).collect::<Vec<_>>(),
             [RULER_LINE, RULER_ANGLE, RULER_VISIBILITY, RULER_SINGLE]
         );
-        for selected in 0..3 {
+        for (selected, visibility) in [
+            Visibility::Always,
+            Visibility::Measuring,
+            Visibility::Export,
+        ]
+        .into_iter()
+        .enumerate()
+        {
             choose(&mut c, RULER_VISIBILITY, selected);
-            let visibility = c.ruler.list.visibility;
+            assert_eq!(c.ruler.list.visibility, visibility);
             choose(&mut c, RULER_ANGLE, 0);
             assert_eq!(c.ruler.list.kind, Kind::Angle);
             assert_eq!(c.ruler.list.visibility, visibility);

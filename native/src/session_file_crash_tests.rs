@@ -46,10 +46,9 @@ impl Drop for Fixture {
 }
 
 #[test]
+#[ignore = "child entry; exercised by actual_process_exit_preserves_complete_source_or_published_file_at_each_boundary"]
 fn interruption_probe() {
-    let Some(path) = std::env::var_os(PATH_ENV) else {
-        return;
-    };
+    let path = std::env::var_os(PATH_ENV).expect("parent must supply the workspace fixture");
     let path = PathBuf::from(path);
     let base = root_dir();
     assert!(path.is_absolute() && path.starts_with(&base));
@@ -103,6 +102,7 @@ fn actual_process_exit_preserves_complete_source_or_published_file_at_each_bound
             .args([
                 "--exact",
                 "session_file_replace::crash_tests::interruption_probe",
+                "--ignored",
                 "--nocapture",
             ])
             .env(PATH_ENV, &fixture.target)

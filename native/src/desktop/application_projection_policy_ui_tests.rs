@@ -57,10 +57,9 @@ fn receive_policy_shared_native_menu_persists_and_survives_service_reset() {
             assert_eq!(stored.policy(), value);
             let menu = CreatePopupMenu().unwrap();
             ui::append_menu(menu, &app.documents[0].state).unwrap();
-            assert_ne!(
-                GetMenuState(menu, command as u32, MF_BYCOMMAND) & MF_CHECKED.0,
-                0
-            );
+            let flags = GetMenuState(menu, command as u32, MF_BYCOMMAND);
+            assert_ne!(flags, u32::MAX);
+            assert_ne!(flags & MF_CHECKED.0, 0);
             DestroyMenu(menu).unwrap();
             app.authorization.borrow_mut().request =
                 Some(Request::Select("https://selected.example".into()));
@@ -121,10 +120,9 @@ fn receive_policy_pause_menu_is_shared_without_service_and_blocks_inbox_not_cons
             app.authorization.borrow_mut().origin = Some("https://loom.example".into());
             let menu = CreatePopupMenu().unwrap();
             ui::append_menu(menu, &app.documents[0].state).unwrap();
-            assert_eq!(
-                GetMenuState(menu, ui::projection::REFRESH as u32, MF_BYCOMMAND) & MF_GRAYED.0 != 0,
-                paused
-            );
+            let flags = GetMenuState(menu, ui::projection::REFRESH as u32, MF_BYCOMMAND);
+            assert_ne!(flags, u32::MAX);
+            assert_eq!(flags & MF_GRAYED.0 != 0, paused);
             for (item, label, selected) in [
                 (
                     policy::PAUSE,
@@ -138,6 +136,7 @@ fn receive_policy_pause_menu_is_shared_without_service_and_blocks_inbox_not_cons
                 ),
             ] {
                 let flags = GetMenuState(menu, item as u32, MF_BYCOMMAND);
+                assert_ne!(flags, u32::MAX);
                 assert_eq!(flags & MF_CHECKED.0 != 0, selected);
                 assert_eq!(flags & MF_GRAYED.0, 0);
                 let mut text = [0u16; 64];
@@ -152,6 +151,10 @@ fn receive_policy_pause_menu_is_shared_without_service_and_blocks_inbox_not_cons
                     panic!("paused direct inbox reached config")
                 });
                 assert!(!app.remote_sessions.projection_pending());
+                assert_eq!(
+                    app.authorization.borrow().projection.status,
+                    crate::ui_text::text("app-projection-reception-paused")
+                );
             }
             app.authorization.borrow_mut().origin = None;
         }

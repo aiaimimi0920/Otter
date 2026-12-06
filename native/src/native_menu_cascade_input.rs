@@ -49,9 +49,7 @@ impl Cascade {
                 return Ok(());
             }
             self.command = Some(command);
-            if !self.checklist {
-                self.cancel();
-            }
+            self.cancel();
             Ok(())
         }
     }

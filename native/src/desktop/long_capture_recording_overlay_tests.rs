@@ -31,11 +31,10 @@ unsafe extern "system" fn observe_positions(
 
 #[test]
 fn modeless_preview_has_only_arrow_hits_and_finishes_without_disabling_owner() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
         let owner = crate::desktop::Window(
             CreateWindowExW(
-                // Let only the owned fixtures decide the global hit-test result; unrelated desktop
-                // windows can otherwise sit between this source and the topmost recording overlay.
+                // Use the real topmost band, but only the test windows can influence hit-testing.
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 w!("BUTTON"),
                 w!("recording source fixture"),
@@ -133,7 +132,11 @@ fn modeless_preview_has_only_arrow_hits_and_finishes_without_disabling_owner() {
                 "accepted frame must not redraw the old preview"
             );
             dialog::tests::settle(hwnd, &input);
-            assert!(positions.backing.get() > 0, "new preview must be presented");
+            assert!(
+                positions.backing.replace(0) > 0,
+                "new preview must be presented"
+            );
+            positions.arrows.set(0);
             input.job.borrow_mut().append(frame(0, 8)).unwrap();
             dialog::tests::settle(hwnd, &input);
             assert_eq!(
@@ -162,5 +165,5 @@ fn modeless_preview_has_only_arrow_hits_and_finishes_without_disabling_owner() {
         );
         assert!(IsWindowEnabled(owner.0).as_bool());
         assert!(handles.iter().all(|hwnd| !IsWindow(Some(*hwnd)).as_bool()));
-    }
+    });
 }

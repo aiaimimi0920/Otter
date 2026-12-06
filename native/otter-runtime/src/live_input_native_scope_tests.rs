@@ -81,6 +81,9 @@ fn source_rejects_a_published_old_display_without_touching_the_new_one() {
         scope
     );
     f.show();
+    let (current_target, current_scope) = scoped(&f);
+    assert_eq!(current_target.hwnd(), target.hwnd());
+    assert_ne!(current_scope, scope);
     let wire = publication.message().unwrap();
     unsafe {
         SendMessageW(target.hwnd(), wire.id, Some(wire.wp), Some(wire.lp));

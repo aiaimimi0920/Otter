@@ -110,9 +110,11 @@ fn surface_number_spinner_partitions_geometry_and_cancels_capture() {
         assert_eq!(a.top, b.top);
         assert_eq!(a.bottom, b.bottom);
         SetCapture(spin);
+        assert_eq!(GetCapture(), spin);
         SendMessageW(window.hwnd, WM_CANCELMODE, None, None);
         assert_ne!(GetCapture(), spin);
         SetCapture(spin);
+        assert_eq!(GetCapture(), spin);
         window.set_input_policy(false, false).unwrap();
         assert_ne!(GetCapture(), spin);
     }

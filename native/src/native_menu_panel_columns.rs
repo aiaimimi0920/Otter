@@ -61,6 +61,15 @@ mod tests {
                 for pair in all.windows(2) {
                     assert!(pair[0].right <= pair[1].left);
                 }
+                if width == 320 {
+                    let normal = columns(rect, dpi, 24);
+                    assert_eq!(normal.shortcut.right - normal.shortcut.left, 24);
+                    assert!(normal.label.right > normal.label.left);
+                    assert!(normal.label.right < normal.shortcut.left);
+                    let no_shortcut = columns(rect, dpi, 0);
+                    assert_eq!(no_shortcut.shortcut.left, no_shortcut.shortcut.right);
+                    assert_eq!(no_shortcut.label.right, no_shortcut.arrow.left);
+                }
             }
         }
     }

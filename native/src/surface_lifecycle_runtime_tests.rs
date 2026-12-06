@@ -17,7 +17,7 @@ fn wait(job: &Job) {
     );
 }
 #[test]
-fn cancellation_returns_uncertain_owner_without_delivering_late_success() {
+fn cancellation_after_request_returns_uncertain_owner_before_peer_reply() {
     let (listener, client, config) = fixture();
     let owner = Owner::new(binding(&client.origin));
     let mut grant = Grant::new(session(&client.origin, u64::MAX));

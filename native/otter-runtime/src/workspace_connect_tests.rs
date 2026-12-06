@@ -90,11 +90,13 @@ fn full_budget_allows_replacement_but_rejects_new_input_atomically() {
             ))
             .unwrap();
     }
-    assert!(graph
-        .connect(edge("replacement", "c", "b", "port-0"))
-        .unwrap()
-        .is_some());
+    let replacement = edge("replacement", "c", "b", "port-0");
+    assert_eq!(
+        graph.connect(replacement.clone()),
+        Ok(Some(edge("edge-0", "a", "b", "port-0")))
+    );
     assert_eq!(graph.links().len(), MAX_LINKS);
+    assert_eq!(graph.links().last(), Some(&replacement));
     let before = graph.links().to_vec();
     assert_eq!(
         graph.connect(edge("overflow", "c", "b", "new-port")),
@@ -110,7 +112,7 @@ fn full_unit_chain_checks_cycle_with_bounded_queue() {
         .unwrap();
     for index in 1..MAX_UNITS {
         graph
-            .connect(edge(
+            .add_link(edge(
                 &format!("edge-{index}"),
                 &(index - 1).to_string(),
                 &index.to_string(),

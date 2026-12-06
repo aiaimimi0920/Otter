@@ -4,7 +4,9 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
     unsafe {
         let state = State::new(None, false).unwrap();
         let (menu, _) = build_menu(&state).unwrap();
-        let tree = crate::native_menu::snapshot(menu.0).unwrap();
+        let tree = super::super::popup_menu::contents(&state, menu.0, true)
+            .unwrap()
+            .tray_tree();
         assert_eq!(tree.len(), 13);
         for (index, key) in [
             (0, "tray-capture"),
@@ -22,12 +24,21 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         }
         state.click.signals.enabled.set(true);
         let (checked_menu, _) = build_menu(&state).unwrap();
-        let checked_tree = crate::native_menu::snapshot(checked_menu.0).unwrap();
+        let checked_tree = super::super::popup_menu::contents(&state, checked_menu.0, true)
+            .unwrap()
+            .tray_tree();
         assert_eq!(checked_tree.len(), tree.len());
         assert!(checked_tree
             .iter()
             .all(|i| i.command != crate::desktop::pin_click_through::RESTORE));
-        assert!(tree[6].separator && tree[9].separator);
+        for (index, item) in tree.iter().enumerate() {
+            assert_eq!(item.separator, matches!(index, 6 | 9), "index={index}");
+            assert_eq!(
+                item.children.is_some(),
+                matches!(index, 5 | 7 | 10),
+                "index={index}"
+            );
+        }
         let delay = tree[5].children.as_ref().unwrap();
         assert_eq!(
             delay.iter().map(|i| i.command).collect::<Vec<_>>(),
@@ -46,7 +57,8 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         assert_eq!(receive.len(), keys.len());
         for (item, key) in receive.iter().zip(keys) {
             assert_eq!(item.label, crate::ui_text::text(key));
-            assert_eq!(item.radio && item.checked, key == "integration-receive");
+            assert_eq!(item.radio, key == "integration-receive", "{key}: radio");
+            assert_eq!(item.checked, key == "integration-receive", "{key}: checked");
         }
         assert!(tree[11]
             .label

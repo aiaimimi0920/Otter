@@ -48,7 +48,8 @@ fn matching_window_with_duplicate_instance_root_is_rejected_before_consumption()
 fn source() -> Vec<u8> {
     br#"{"documentRevision":9,"stickers":[{"id":"a","x":0,"y":0,"w":10,"h":10},{"id":"closed","x":0,"y":0,"w":10,"h":10}],
     "links":[{"id":"edge","fromUnitId":"a","fromPortId":"out","toUnitId":"closed","toPortId":"in"}],
-    "recycleBin":[{"entryId":"entry","sourceStickerId":"frozen","createdAt":"legacy","snapshot":{"id":"frozen","x":0,"y":0,"w":10,"h":10,"extension": { "keep" : true }}}],
+    "recycleBin":[{"entryId":"entry","sourceStickerId":"frozen","createdAt":"legacy","snapshot":{"id":"frozen","x":0,"y":0,"w":10,"h":10,"extension": { "keep" : true }}},
+    {"entryId":"untouched","sourceStickerId":"other","createdAt":"legacy","snapshot":{"id":"other","x":0,"y":0,"w":10,"h":10,"extension": { "keep" : false }}}],
     "rootExtension": { "huge":123456789012345678901234567890 }}"#.to_vec()
 }
 fn copy() -> Vec<u8> {
@@ -84,11 +85,14 @@ fn recycle_retention_preserves_raw_extensions_and_prunes_only_closed_records() {
         ["a", "fresh"]
     );
     assert!(document.workspace.links().is_empty());
-    assert!(document
-        .library(Kind::RecycleBin)
-        .unwrap()
-        .entries()
-        .is_empty());
+    let remaining = document.library(Kind::RecycleBin).unwrap();
+    let prior = crate::session_library::decode(&original, Kind::RecycleBin).unwrap();
+    assert_eq!(remaining.entries().len(), 1);
+    assert!(remaining.find("entry").is_none());
+    assert_eq!(
+        remaining.find("untouched").unwrap().original_json(),
+        prior.find("untouched").unwrap().original_json()
+    );
     let raw = std::str::from_utf8(bytes.as_ref()).unwrap();
     assert!(raw.contains(r#"{ "huge":123456789012345678901234567890 }"#));
     assert!(raw.contains(r#"{ "keep" : true }"#));
@@ -110,15 +114,23 @@ fn reference_retention_keeps_library_and_existing_edges() {
     )
     .unwrap();
     let document = session_document::decode(bytes.as_ref()).unwrap();
-    assert_eq!(document.workspace.links().len(), 1);
-    assert_eq!(
-        document
-            .library(Kind::ReferenceLibrary)
-            .unwrap()
-            .entries()
-            .len(),
-        1
-    );
+    let before = session_document::decode(source.as_bytes()).unwrap();
+    assert!(document
+        .workspace
+        .contains(&UnitId::parse("fresh").unwrap()));
+    assert_eq!(document.workspace.links(), before.workspace.links());
+    let library = document.library(Kind::ReferenceLibrary).unwrap();
+    let prior = before.library(Kind::ReferenceLibrary).unwrap();
+    assert_eq!(library.entries().len(), prior.entries().len());
+    for entry in prior.entries() {
+        assert_eq!(
+            library
+                .find(entry.entry_id.as_ref())
+                .unwrap()
+                .original_json(),
+            entry.original_json()
+        );
+    }
 }
 
 #[test]

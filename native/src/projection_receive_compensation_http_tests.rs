@@ -28,7 +28,7 @@ fn no_request(listener: &std::net::TcpListener) {
     assert!(matches!(listener.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
 }
 #[test]
-fn lost_accept_reply_keeps_durable_intent_then_authenticated_unlink_retires_after_restart() {
+fn lost_accept_reply_keeps_durable_intent_then_authenticated_unlink_retires_after_reopen() {
     lost_reply_routed(false)
 }
 fn lost_reply_routed(offline: bool) {

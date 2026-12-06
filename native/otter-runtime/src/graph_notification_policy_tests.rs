@@ -46,6 +46,7 @@ fn alternate_enabled_path_delivers_once_despite_disabled_relay_and_cycle() {
         link("cycle", &ids[2], &ids[0], "image"),
     ];
     let graph = Graph::new(&nodes, &links).unwrap();
+    assert_eq!(graph.notification_targets(&ids[0]).unwrap(), vec![&ids[3]]);
     assert_eq!(
         graph
             .notification_targets_with(&ids[0], |unit| unit != &ids[1])

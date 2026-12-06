@@ -64,8 +64,9 @@ fn surface_webp_capacity_waits_for_release_and_honors_cancel() {
         drop(occupied);
     });
     let lease = capacity(now + Duration::from_secs(3), &|| false).unwrap();
+    let waited = now.elapsed();
     release.join().unwrap();
-    assert!(now.elapsed() >= Duration::from_millis(60));
+    assert!(waited >= Duration::from_millis(60));
     drop(lease);
     let _occupied = CAPACITY.reserve(256 * 1024 * 1024).unwrap();
     assert!(capacity(Instant::now() + Duration::from_secs(3), &|| true).is_err());

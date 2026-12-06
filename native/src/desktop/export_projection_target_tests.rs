@@ -60,8 +60,23 @@ fn projection_target_rejects_ambiguous_invalid_and_unbounded_known_appearance() 
         "target"
     )
     .is_err());
-    let raw = json!({"stickers": (0..=crate::workspace::MAX_UNITS).map(|n| json!({"id":n.to_string()})).collect::<Vec<_>>()});
-    assert!(read(&serde_json::to_vec(&raw).unwrap().into(), "target").is_err());
+    let mut stickers = vec![json!({"id":"target","imageEditState":{"cornerRadius":4}})];
+    stickers.extend((1..crate::workspace::MAX_UNITS).map(|n| json!({"id":n.to_string()})));
+    let at_limit = serde_json::to_vec(&json!({"stickers":&stickers}))
+        .unwrap()
+        .into();
+    assert_eq!(
+        read(&at_limit, "target").unwrap().edit,
+        json!({"cornerRadius":4})
+    );
+    stickers.push(json!({"id":"overflow"}));
+    let over_limit = serde_json::to_vec(&json!({"stickers":stickers}))
+        .unwrap()
+        .into();
+    let Err(error) = read(&over_limit, "target") else {
+        panic!("accepted too many units")
+    };
+    assert_eq!(error.code(), E_INVALIDARG);
 }
 #[test]
 fn projection_target_rounding_clips_overlay_and_border_is_not_faded_with_base() {

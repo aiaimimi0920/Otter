@@ -125,8 +125,12 @@ mod tests {
             cursor_step([-199, -95], bounds, 0x25, true),
             Some([-200, -95])
         );
-        assert_eq!(cursor_step([98, 0], bounds, 0x27, false), Some([99, 0]));
+        assert_eq!(cursor_step([50, 0], bounds, 0x27, false), Some([51, 0]));
+        assert_eq!(cursor_step([98, 0], bounds, 0x27, true), Some([99, 0]));
         assert_eq!(cursor_step([0, 0], bounds, 0x26, true), Some([0, -10]));
-        assert_eq!(cursor_step([99, 249], bounds, 0x28, true), Some([99, 249]));
+        assert_eq!(cursor_step([99, 230], bounds, 0x28, true), Some([99, 240]));
+        assert_eq!(cursor_step([99, 248], bounds, 0x28, true), Some([99, 249]));
+        assert_eq!(cursor_step([0, 0], bounds, 0x41, false), None);
+        assert_eq!(cursor_step([0, 0], [0, 0, 0, 1], 0x27, false), None);
     }
 }

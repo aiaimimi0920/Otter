@@ -1,7 +1,7 @@
 //! Pruning affects only the recycle array; unchanged results, time/count ordering, cancellation, and source-content boundaries.
 use super::*;
 fn input() -> Vec<u8> {
-    let entries: Vec<_> = ["1970-01-01T00:00:00Z", "legacy", "1970-01-02T00:00:00Z", "1970-01-03T00:00:00Z"]
+    let entries: Vec<_> = ["legacy", "1970-01-02T00:00:00Z", "1970-01-03T00:00:00Z", "1970-01-01T00:00:00Z"]
         .iter().enumerate().map(|(i, date)| serde_json::json!({"entryId":format!("e-{i}"),"sourceStickerId":"a",
             "createdAt":date,"extension":{"keep":true},"snapshot":{"id":"a","x":0,"y":0,"w":10,"h":10}})).collect();
     serde_json::to_vec(
@@ -24,8 +24,8 @@ fn age_then_tail_count_preserves_unknown_dates_other_library_and_revision() {
     let bytes = candidate.bytes;
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(value["recycleBin"].as_array().unwrap().len(), 2);
-    assert_eq!(value["recycleBin"][0]["entryId"], "e-2");
-    assert_eq!(value["recycleBin"][1]["entryId"], "e-3");
+    assert_eq!(value["recycleBin"][0]["entryId"], "e-1");
+    assert_eq!(value["recycleBin"][1]["entryId"], "e-2");
     assert_eq!(value["recycleBin"][0]["extension"]["keep"], true);
     assert_eq!(value["documentRevision"], 9);
     assert_eq!(value["referenceLibrary"], 42);
@@ -38,8 +38,8 @@ fn age_then_tail_count_preserves_unknown_dates_other_library_and_revision() {
         .unwrap()
         .unwrap();
     let library = super::super::decode(&bytes.bytes, Kind::RecycleBin).unwrap();
-    assert_eq!(library.entries()[0].entry_id, "e-1");
     assert_eq!(library.entries().len(), 3);
+    assert_eq!(library.entries()[0].entry_id, "e-0");
 }
 #[test]
 fn no_change_does_not_allocate_candidate_and_missing_array_remains_missing() {

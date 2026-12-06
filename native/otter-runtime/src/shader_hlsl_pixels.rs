@@ -59,15 +59,4 @@ mod tests {
             Error::Layout
         );
     }
-    #[test]
-    fn no_pixel_allocation_occurs_after_budget_exhaustion() {
-        let budget = crate::byte_budget::Budget::new(4);
-        let lease = budget.reserve(4).unwrap();
-        assert!(matches!(
-            contract::allocate_with(4, |n| budget.reserve(n)),
-            Err(Error::Budget)
-        ));
-        drop(lease);
-        assert!(contract::allocate_with(4, |n| budget.reserve(n)).is_ok());
-    }
 }

@@ -155,32 +155,23 @@ unsafe fn assert_geometry(panel: HWND) {
     }
 }
 #[test]
-fn tool_panel_layout_unchanged_positions_do_not_resend_windowpos_messages() {
+fn tool_panel_layout_repairs_drift_without_resending_unchanged_positions() {
     unsafe {
         let fixture = Fixture::new();
         let button = GetDlgItem(Some(fixture.panel.0), entries().next().unwrap().0 as i32).unwrap();
         let probe = PositionProbe::new(button);
         assert_geometry(fixture.panel.0);
-        for _ in 0..3 {
-            layout(fixture.panel.0);
-        }
+        layout(fixture.panel.0);
         assert_eq!(
             probe.count(),
             0,
             "unchanged layout sent redundant positioning messages"
         );
         assert!(!IsWindowVisible(fixture.panel.0).as_bool());
-    }
-}
-#[test]
-fn tool_panel_layout_corrects_real_geometry_and_keeps_all_controls_and_hidden_state() {
-    unsafe {
-        let fixture = Fixture::new();
-        let button = GetDlgItem(Some(fixture.panel.0), entries().next().unwrap().0 as i32).unwrap();
         SetWindowPos(button, None, 2, 3, 1, 1, SWP_NOZORDER | SWP_NOACTIVATE).unwrap();
-        let probe = PositionProbe::new(button);
+        let count_after_drift = probe.count();
         layout(fixture.panel.0);
-        assert!(probe.count() > 0);
+        assert!(probe.count() > count_after_drift);
         let count = probe.count();
         layout(fixture.panel.0);
         assert_eq!(probe.count(), count);

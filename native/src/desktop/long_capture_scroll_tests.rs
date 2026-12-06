@@ -77,10 +77,13 @@ fn signed_coordinates_and_both_wheel_directions_are_preserved() {
     })
     .unwrap();
     assert_eq!(point, (-1900, -50));
-    for (axis, expected) in [(Axis::Vertical, -120), (Axis::Horizontal, 120)] {
+    for (axis, expected_msg, expected) in [
+        (Axis::Vertical, WM_MOUSEWHEEL, -120),
+        (Axis::Horizontal, WM_MOUSEHWHEEL, 120),
+    ] {
         for forward in [true, false] {
             let (msg, wp, lp) = message(axis, forward, point);
-            assert!(matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL));
+            assert_eq!(msg, expected_msg);
             assert_eq!(
                 ((wp.0 >> 16) as u16) as i16,
                 if forward { expected } else { -expected }

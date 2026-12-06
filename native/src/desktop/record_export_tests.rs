@@ -188,12 +188,9 @@ fn check_format_buttons() {
                     .commit_recording()
                     .unwrap();
                 assert_eq!(fs::read(&old).unwrap(), b"previous");
-                let out = fs::read_dir(&d.0)
-                    .unwrap()
-                    .map(|e| e.unwrap().path())
-                    .find(|p| p != &old)
-                    .unwrap();
-                assert_eq!(out.extension().unwrap(), fmt.extension());
+                let out = d.0.join(format!("Recording_2.{}", fmt.extension()));
+                assert!(out.is_file(), "{out:?}");
+                assert_eq!(fs::read_dir(&d.0).unwrap().count(), 2);
                 match fmt {
                     Format::Webp => {
                         let mut dec =
@@ -233,6 +230,7 @@ fn invalid_trim_and_cancel_leave_no_publishable_choice_or_files() {
     unsafe {
         for bad in [
             ["", "300"],
+            ["x", "300"],
             ["100", "100"],
             ["200", "50"],
             ["0", "301"],
@@ -279,13 +277,15 @@ fn cancelled_format_export_never_returns_publishable_stage() {
     for (_, fmt) in FORMATS {
         let m = movie(&d, &AtomicBool::new(false));
         let dirs = crate::install_file_leases::directories(&d.0, |_, _| Ok(())).unwrap();
-        assert!(Staged::prepare_recording(
+        let error = Staged::prepare_recording(
             dirs.last().unwrap(),
             m,
             Choice::full(fmt),
-            &AtomicBool::new(true)
+            &AtomicBool::new(true),
         )
-        .is_err());
+        .err()
+        .expect("pre-cancelled recording must not return a stage");
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "{fmt:?}");
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0);
     }
 }

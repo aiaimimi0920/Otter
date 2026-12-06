@@ -86,8 +86,18 @@ fn automatic_checks_role_conflict_suspension_and_sends_only_32_new_changes() {
     let Operation::Apply { changes, .. } = request.operation() else {
         panic!()
     };
-    assert_eq!(changes.len(), 32);
-    assert!(!acknowledged.contains_key("local-32"));
+    let expected: Vec<_> = (0..32).map(|i| format!("local-{i:02}")).collect();
+    assert!(changes.iter().map(|change| &change.object_id).eq(&expected));
+    assert!(acknowledged
+        .keys()
+        .map(String::as_str)
+        .eq(expected.iter().map(String::as_str).chain(["shape-1"])));
+    // The preexisting object also has a local edit, but it sorts after the sent batch.
+    assert_eq!(view.basis_objects()["shape-1"]["x"], 9);
+    assert_eq!(
+        acknowledged["shape-1"],
+        receiver.document().live_objects()["shape-1"]
+    );
 }
 #[test]
 fn automatic_source_checkpoint_uses_original_threshold_and_keeps_local_edits_unacknowledged() {

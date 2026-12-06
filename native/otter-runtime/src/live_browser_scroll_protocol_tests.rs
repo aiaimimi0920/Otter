@@ -173,9 +173,13 @@ fn invalid_prepared_reply_is_rejected_without_commit() {
             channel.write_all(&reply).unwrap();
             channel.read_exact(&mut [0])
         });
-        let result = request(&mut parent, None, &[0; 13]);
+        let error = request(&mut parent, None, &[0; 13]).unwrap_err();
         drop(parent);
-        assert!(task.join().unwrap().is_err());
-        assert!(result.is_err());
+        assert!(
+            task.join().unwrap().is_err(),
+            "must not send COMMIT for {reply:?}"
+        );
+        assert_eq!(error.kind(), std::io::ErrorKind::Other, "{reply:?}");
+        assert_eq!(error.to_string(), "Invalid browser scroll prepare reply");
     }
 }

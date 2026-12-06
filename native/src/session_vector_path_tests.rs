@@ -1,5 +1,6 @@
 //! Multi-point/single-point path restoration, transforms, and canonical round trips; fixed-coordinate oracles are independent of new arrow geometry.
 use super::*;
+use crate::editor::{Editor, Tool};
 fn raw(kind: &str, points: Value) -> Box<RawValue> {
     serde_json::value::to_raw_value(&serde_json::json!({"serialCounter":7,"elements":[{
         "id":"path-stable","type":kind,"zIndex":3,"points":points,
@@ -11,21 +12,38 @@ fn bent() -> Value {
 }
 #[test]
 fn restored_line_arrow_and_polyline_keep_every_sample_and_stable_identity_through_save() {
-    for kind in ["line", "arrow", "polyline"] {
-        let input = raw(kind, bent());
+    for (kind, tool) in [
+        ("line", Tool::Line),
+        ("arrow", Tool::Arrow),
+        ("polyline", Tool::Polyline),
+    ] {
+        let mut input = raw(kind, bent());
         let mut editor = restore(Some(&input)).unwrap().editor;
-        assert_eq!(editor.elements()[0].points.len(), 4);
-        assert_eq!(editor.elements()[0].points[1], Point { x: 8.0, y: 48.0 });
-        assert!(!editor.undo());
-        for _ in 0..3 {
-            let encoded =
+        let expected = [
+            Point { x: 8.0, y: 8.0 },
+            Point { x: 8.0, y: 48.0 },
+            Point { x: 56.0, y: 48.0 },
+            Point { x: 56.0, y: 48.0 },
+        ];
+        let assert_editor = |editor: &mut Editor| {
+            assert_eq!(editor.elements().len(), 1);
+            assert_eq!(editor.elements()[0].tool, tool);
+            assert_eq!(editor.elements()[0].points, expected);
+            assert!(!editor.undo());
+        };
+        assert_editor(&mut editor);
+        for _ in 0..2 {
+            let bytes =
                 crate::session_vector_write::encode(&editor, Some(&input), |_| unreachable!())
                     .unwrap();
-            let raw = RawValue::from_string(String::from_utf8(encoded).unwrap()).unwrap();
-            let encoded: Value = serde_json::from_str(raw.get()).unwrap();
+            input = RawValue::from_string(String::from_utf8(bytes).unwrap()).unwrap();
+            let encoded: Value = serde_json::from_str(input.get()).unwrap();
+            assert_eq!(encoded["elements"].as_array().unwrap().len(), 1);
             assert_eq!(encoded["elements"][0]["points"], bent());
             assert_eq!(encoded["elements"][0]["id"], "path-stable");
-            editor = restore(Some(&raw)).unwrap().editor;
+            assert_eq!(encoded["elements"][0]["type"], kind);
+            editor = restore(Some(&input)).unwrap().editor;
+            assert_editor(&mut editor);
         }
     }
 }
@@ -55,12 +73,9 @@ fn imported_bent_paths_edit_resize_undo_and_serialize_without_collapsing_to_chor
             crate::session_vector_write::encode(&editor, Some(&input), |_| unreachable!()).unwrap();
         let encoded: Value = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(
-            encoded["elements"][0]["points"][1],
-            serde_json::json!({"x":20.0,"y":51.0})
-        );
-        assert_eq!(
-            encoded["elements"][0]["points"].as_array().unwrap().len(),
-            4
+            encoded["elements"][0]["points"],
+            serde_json::json!([{"x":20.0,"y":11.0},{"x":20.0,"y":51.0},
+                {"x":116.0,"y":51.0},{"x":116.0,"y":51.0}])
         );
         assert_eq!(encoded["elements"][0]["id"], "path-stable");
     }

@@ -321,7 +321,6 @@ mod tests {
     #[test]
     fn strength_change_rejects_old_result_and_keeps_existing_strokes_unchanged() {
         let mut canvas = canvas();
-        let mut stale = completed(&canvas);
         let first = completed(&canvas);
         assert!(accept(&mut canvas, first).unwrap());
         let point = crate::viewport::Point { x: 25.0, y: 25.0 };
@@ -335,8 +334,9 @@ mod tests {
         assert!(!canvas.tool_profiles.set_blur_strength(65.0));
         assert!(canvas.tool_profiles.set_blur_strength(16.0));
         let revision = canvas.editor.revision();
-        stale.request.revision = revision; // Make only intensity differ to verify intensity admission independently.
         assert!(!canvas.pointer_down(point)); // A stale preparation snapshot must not serve as the new intensity.
+        let mut stale = completed(&canvas);
+        stale.request.sigma = 8.0; // Keep the current stamp, layer and geometry valid.
         assert!(!accept(&mut canvas, stale).unwrap());
         let current = completed(&canvas);
         assert!(accept(&mut canvas, current).unwrap());
@@ -451,7 +451,6 @@ mod tests {
         let mut canvas = canvas();
         let ready = completed(&canvas);
         accept(&mut canvas, ready).unwrap();
-        let mut stale = completed(&canvas);
         let original = canvas.editor.layers().unwrap().clone();
         let mut changed = original.clone();
         changed.annotations = Some([255, 0, 0, 255].repeat(16 * 16).into());
@@ -459,8 +458,9 @@ mod tests {
             .editor
             .replace_layers(canvas.editor.revision(), &original, changed)
             .unwrap();
-        // Exclude revision differences; complete layer identity alone must reject stale results and input snapshots.
-        stale.request.revision = canvas.editor.revision();
+        let mut stale = completed(&canvas);
+        // Isolate layer identity from the request stamp, revision and projection.
+        stale.request.source = original.clone();
         assert!(!accept(&mut canvas, stale).unwrap());
         assert!(!canvas.pointer_down(crate::viewport::Point { x: 25.0, y: 25.0 }));
         canvas.sync_raster_source();

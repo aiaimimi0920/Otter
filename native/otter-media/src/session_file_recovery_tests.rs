@@ -26,7 +26,7 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        // A linshi directory unique to this test, containing only directly created regular files; no recursive deletion.
+        // A private repository fixture containing directly created regular files; no recursive deletion.
         for entry in std::fs::read_dir(&self.0).unwrap().flatten() {
             if entry.file_type().unwrap().is_file() {
                 let _ = std::fs::remove_file(entry.path());
@@ -54,7 +54,12 @@ fn existing_target_wins_and_ambiguous_copies_are_rejected() {
     let fixture = Fixture::new();
     fixture.copy(A);
     fixture.copy(B);
-    assert!(find(&fixture.target(), &AtomicBool::new(false)).is_err());
+    let error = find(&fixture.target(), &AtomicBool::new(false)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(
+        error.to_string(),
+        "Multiple session recovery copies; select one explicitly"
+    );
     std::fs::write(fixture.target(), b"current").unwrap();
     assert!(find(&fixture.target(), &AtomicBool::new(false))
         .unwrap()
@@ -70,5 +75,7 @@ fn cancelled_search_does_not_scan_and_relative_paths_are_rejected() {
             .kind(),
         io::ErrorKind::Interrupted
     );
-    assert!(find(Path::new("relative.json"), &AtomicBool::new(false)).is_err());
+    let error = find(Path::new("relative.json"), &AtomicBool::new(false)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(error.to_string(), "Recovery target must be absolute");
 }

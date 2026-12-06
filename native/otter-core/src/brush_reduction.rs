@@ -121,18 +121,14 @@ mod tests {
         let raw = crate::paintbrush_samples::Samples::new(&points, 16.0, None)
             .unwrap()
             .count();
-        let reduced =
-            Reduced::new(crate::paintbrush_samples::Samples::new(&points, 16.0, None).unwrap())
-                .count();
-        assert!(reduced < raw / 20);
+        let mut reduced =
+            Reduced::new(crate::paintbrush_samples::Samples::new(&points, 16.0, None).unwrap());
+        assert_eq!(reduced.next().unwrap().point, points[0]);
+        let (count, end) =
+            reduced.fold((1, None), |(count, _), disk| (count + 1, Some(disk.point)));
+        assert_eq!(end, points.last().copied());
+        assert!(count < raw / 20, "raw={raw}, reduced={count}");
         assert!(std::mem::size_of::<Reduced<crate::paintbrush_samples::Samples<'_>>>() < 4096);
-        println!(
-            "native-paintbrush-reduction: points={} raw={} reduced={} iterator_bytes={}",
-            points.len(),
-            raw,
-            reduced,
-            std::mem::size_of::<Reduced<crate::paintbrush_samples::Samples<'_>>>()
-        );
     }
     fn disk(x: f32, y: f32, radius: f32) -> Disk {
         Disk {
@@ -191,6 +187,8 @@ mod tests {
         let after: Vec<_> = Reduced::new(input.iter().copied())
             .filter(|p| p.point.x <= 128.0)
             .collect();
+        assert_eq!(before.first(), input.first());
+        assert_eq!(before.last(), Some(&input[128]));
         assert_eq!(before, after);
     }
 }

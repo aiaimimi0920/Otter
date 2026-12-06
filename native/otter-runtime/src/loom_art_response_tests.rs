@@ -23,17 +23,17 @@ fn decode(value: &Value) -> Result<Event, Error> {
 
 #[test]
 fn method_and_status_result_envelopes_preserve_outputs_and_candidates() {
-    let expected = Event::Result {
-        revision: 2,
-        outputs: commit()["outputs"].clone(),
-        candidates: Some(json!([1, 2])),
-    };
-    assert_eq!(decode(&message("loom.hook.art.result")), Ok(expected));
     let status = json!({"protocolVersion":"loom.hook.v1","requestId":"request","status":"succeeded","data":commit()});
-    assert!(matches!(
-        decode(&status),
-        Ok(Event::Result { revision: 2, .. })
-    ));
+    for envelope in [message("loom.hook.art.result"), status] {
+        assert_eq!(
+            decode(&envelope),
+            Ok(Event::Result {
+                revision: 2,
+                outputs: json!({"output":{"kind":"text","text":"final"}}),
+                candidates: Some(json!([1, 2])),
+            })
+        );
+    }
     assert_eq!(
         decode(&message("loom.hook.art.preview")),
         Ok(Event::Preview {

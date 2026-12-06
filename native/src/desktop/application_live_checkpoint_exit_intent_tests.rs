@@ -49,11 +49,18 @@ fn post_commit_new_window_and_save_as_are_checked_before_destroying_sources() {
         for mode in 0..5 {
             let directory = Directory::new();
             let mut app = app(&environment);
-            let (hwnd, _) = live(&mut app, true);
+            let (hwnd, id) = live(&mut app, true);
             install(&mut app, &directory, false);
             begin(&mut app);
             ready(&app);
             tick(&mut app);
+            let bytes = directory.bytes();
+            assert_eq!(revision(&bytes), 1);
+            let document = crate::session_document::decode(&bytes).unwrap();
+            assert!(document
+                .windows
+                .iter()
+                .any(|window| window.id == id.as_str()));
             match mode {
                 0 => app.documents[0].state.new_window.set(true),
                 1 => app.documents[0].state.save_session_requested.set(true),
