@@ -91,17 +91,7 @@ impl Snapshot {
         self.append(menu.0, false)?;
         let mut point = POINT::default();
         GetCursorPos(&mut point)?;
-        let _ = SetForegroundWindow(owner);
-        let command = TrackPopupMenu(
-            menu.0,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            None,
-            owner,
-            None,
-        )
-        .0 as usize;
+        let command = crate::native_menu::cascade::track_hmenu(owner, menu.0, point).unwrap_or(0);
         let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
         Ok(self.request(command))
     }

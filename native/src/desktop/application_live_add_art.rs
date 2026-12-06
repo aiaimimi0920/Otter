@@ -74,7 +74,7 @@ impl Application {
                 }
                 // Notify only while the original Live still exists; preserve the source on failure without opening an ownerless blocking window.
                 if let Some(owner) = self.live_link_owner(&unit) {
-                    MessageBoxW(
+                    crate::desktop::modal_message::show(
                         Some(owner),
                         &HSTRING::from(crate::ui_text::format(
                             "app-live-art-not-added",

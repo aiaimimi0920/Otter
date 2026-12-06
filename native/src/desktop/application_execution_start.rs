@@ -134,7 +134,7 @@ impl Application {
             if let Err(message) = result {
                 *state.preparation_error.borrow_mut() = Some(message.into());
                 if visible && manual_trigger {
-                    MessageBoxW(
+                    crate::desktop::modal_message::show(
                         Some(document.window.0),
                         &HSTRING::from(message),
                         w!("Otter"),

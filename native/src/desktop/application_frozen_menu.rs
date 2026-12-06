@@ -65,7 +65,7 @@ impl Application {
             if !visible {
                 return Err(error);
             }
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "app-frozen-sticker-failed",

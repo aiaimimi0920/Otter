@@ -96,7 +96,7 @@ impl Application {
             visible,
             |hwnd, hex, current| crate::desktop::clipboard::copy_text_checked(hwnd, hex, current),
             |hwnd| {
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     Some(hwnd),
                     &windows::core::HSTRING::from(crate::ui_text::text(
                         "app-history-delete-confirmation",

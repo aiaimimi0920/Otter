@@ -137,7 +137,7 @@ pub(super) unsafe fn append_menu(menu: HMENU, view: &AuthorizationView) -> Resul
 }
 pub(super) unsafe fn confirm(hwnd: HWND, state: &State, command: usize) -> Result<()> {
     confirm_with(hwnd, state, command, |entry| {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(crate::ui_text::format(
                 "integration-detach-delivery-confirm",

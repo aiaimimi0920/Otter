@@ -82,7 +82,7 @@ impl Application {
                         if !report {
                             return Err(error);
                         }
-                        MessageBoxW(
+                        crate::desktop::modal_message::show(
                             Some(doc.window.0),
                             &HSTRING::from(error.to_string()),
                             w!("Otter"),

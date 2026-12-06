@@ -275,7 +275,7 @@ impl Application {
                     }
                 }
             }
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(owner),
                 &HSTRING::from(message),
                 w!("Otter"),

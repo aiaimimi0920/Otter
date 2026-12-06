@@ -280,7 +280,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         queue(hwnd, state, request)
     };
     if let Err(error) = result {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(crate::ui_text::format(
                 "integration-authorization-action-failed",

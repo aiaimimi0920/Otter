@@ -494,7 +494,7 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, force: bool) {
 
 unsafe fn report(hwnd: HWND, message: &str) {
     let message = HSTRING::from(message);
-    MessageBoxW(
+    crate::desktop::modal_message::show(
         Some(hwnd),
         PCWSTR(message.as_ptr()),
         w!("Otter"),

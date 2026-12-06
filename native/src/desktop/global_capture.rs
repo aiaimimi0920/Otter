@@ -75,7 +75,7 @@ pub(super) unsafe fn install(hwnd: HWND, state: &State) {
 }
 pub(super) unsafe fn toggle(hwnd: HWND, state: &State) {
     if let Err(error) = super::application_hotkey::request(hwnd, state) {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(crate::ui_text::format(
                 "action-hotkey-failed",

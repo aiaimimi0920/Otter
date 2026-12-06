@@ -56,7 +56,7 @@ impl Application {
                 if !report {
                     return Err(Error::new(E_FAIL, message));
                 }
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     None,
                     &HSTRING::from(message),
                     w!("Otter"),

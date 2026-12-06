@@ -233,16 +233,7 @@ pub(super) unsafe fn menu(hwnd: HWND, state: &State, point: POINT) {
             return;
         }
     }
-    let index = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-        point.x,
-        point.y,
-        None,
-        hwnd,
-        None,
-    )
-    .0 as usize;
+    let index = crate::native_menu::cascade::track_hmenu(hwnd, menu, point).unwrap_or(0);
     if index == 0 || state.closed.get() || state.changed.get() || !IsWindowVisible(hwnd).as_bool() {
         return;
     }

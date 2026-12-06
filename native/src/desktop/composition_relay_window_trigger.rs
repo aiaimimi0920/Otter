@@ -158,16 +158,7 @@ unsafe fn choose(hwnd: HWND, b: &crate::live_relay_viewer_business::Business) ->
     }
     let mut point = POINT::default();
     GetCursorPos(&mut point)?;
-    Ok(TrackPopupMenu(
-        menu.0,
-        TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-        point.x,
-        point.y,
-        None,
-        hwnd,
-        None,
-    )
-    .0 as usize)
+    crate::native_menu::cascade::track_hmenu(hwnd, menu.0, point)
 }
 pub(super) unsafe fn handle(hwnd: HWND, state: &State, message: u32, wp: WPARAM) -> bool {
     if message != WM_SYSCOMMAND || wp.0 & 0xfff0 != OPEN {

@@ -10,9 +10,9 @@ use windows::{
         Graphics::Gdi::*,
         UI::{
             Controls::{
-                DRAWITEMSTRUCT, EM_SETCUEBANNER, EM_SETLIMITTEXT, LVN_GETDISPINFOW,
-                LVS_NOCOLUMNHEADER, LVS_OWNERDATA, LVS_REPORT, LVS_SINGLESEL, NMHDR, NMLVDISPINFOW,
-                NM_DBLCLK,
+                SetWindowTheme, DRAWITEMSTRUCT, EM_SETCUEBANNER, EM_SETLIMITTEXT, LVN_GETDISPINFOW,
+                LVS_NOCOLUMNHEADER, LVS_OWNERDATA, LVS_REPORT, LVS_SINGLESEL, NMHDR,
+                NMLVCUSTOMDRAW, NMLVDISPINFOW, NM_CUSTOMDRAW, NM_DBLCLK,
             },
             WindowsAndMessaging::*,
         },
@@ -157,24 +157,21 @@ unsafe fn controls(h: HWND) -> Result<()> {
     );
 
     results::init()?;
-    let list_top = hdr_h + scale(40);
+    let list_top = hdr_h + scale(42);
     let footer_h = scale(42);
+    let list_h = (r.bottom - list_top - footer_h - scale(8)).max(24);
     let list = create(
         w!("SysListView32"),
         "",
         LIST,
-        WS_BORDER.0
-            | WS_VSCROLL.0
-            | LVS_REPORT
-            | LVS_OWNERDATA
-            | LVS_SINGLESEL
-            | LVS_NOCOLUMNHEADER,
+        WS_VSCROLL.0 | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_NOCOLUMNHEADER,
         true,
-        scale(10),
-        list_top,
-        (r.right - scale(20)).max(16),
-        (r.bottom - list_top - footer_h - scale(6)).max(24),
+        scale(11),
+        list_top + 1,
+        (r.right - scale(22)).max(16),
+        list_h,
     )?;
+    let _ = SetWindowTheme(list, w!("DarkMode_Explorer"), None);
     let bg_col = LPARAM(modal_shell::bgr(modal_shell::bg_field()).0 as isize);
     let fg_col = LPARAM(modal_shell::bgr(modal_shell::text_main()).0 as isize);
     SendMessageW(list, 0x1001, None, Some(bg_col)); // LVM_SETBKCOLOR
@@ -212,6 +209,60 @@ unsafe fn controls(h: HWND) -> Result<()> {
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if msg == WM_ERASEBKGND && wp.0 != 0 {
+        let dc = HDC(wp.0 as *mut _);
+        modal_shell::paint_surface(h, dc, &[], None);
+        let mut rc = RECT::default();
+        if GetClientRect(h, &mut rc).is_ok() {
+            let scale = |x: i32| modal_shell::px(h, x);
+            let footer_top = (rc.bottom - scale(42)).max(0);
+            modal_shell::aa::fill(
+                dc,
+                RECT {
+                    top: footer_top,
+                    ..rc
+                },
+                modal_shell::BG_FOOTER,
+            );
+            modal_shell::aa::fill(
+                dc,
+                RECT {
+                    top: footer_top,
+                    bottom: footer_top + 1,
+                    ..rc
+                },
+                modal_shell::BORDER_CARD,
+            );
+            if let Ok(list) = GetDlgItem(Some(h), LIST) {
+                let mut lr = RECT::default();
+                if GetWindowRect(list, &mut lr).is_ok() {
+                    let _ = MapWindowPoints(
+                        None,
+                        Some(h),
+                        std::slice::from_raw_parts_mut((&mut lr as *mut RECT).cast::<POINT>(), 2),
+                    );
+                    let frame = RECT {
+                        left: lr.left - 1,
+                        top: lr.top - 1,
+                        right: lr.right + 1,
+                        bottom: lr.bottom + 1,
+                    };
+                    modal_shell::aa::rounded(
+                        dc,
+                        frame,
+                        0,
+                        modal_shell::bg_field(),
+                        modal_shell::BORDER_FIELD,
+                    );
+                }
+            }
+            let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+            let old = SetDCBrushColor(dc, modal_shell::bgr(modal_shell::BORDER_OUTER));
+            FrameRect(dc, &rc, brush);
+            SetDCBrushColor(dc, old);
+        }
+        return 1;
+    }
     if let Some(r) = modal_shell::handle_chrome(h, msg, wp, lp, &[], None) {
         return r;
     }
@@ -236,7 +287,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         } else {
             Style::Ghost
         };
-        modal_shell::controls::draw(item, style, modal_shell::bg_modal());
+        modal_shell::controls::draw(item, style, modal_shell::BG_FOOTER);
         return 1;
     }
     let Some(p) = (GetWindowLongPtrW(h, USER) as *const Picker).as_ref() else {
@@ -255,6 +306,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         {
             if header.code == LVN_GETDISPINFOW {
                 p.display(&mut *(lp.0 as *mut NMLVDISPINFOW));
+                return 1;
+            }
+            if header.code == NM_CUSTOMDRAW {
+                let out = p.custom_draw(header.hwndFrom, &mut *(lp.0 as *mut NMLVCUSTOMDRAW));
+                SetWindowLongPtrW(h, WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32), out);
                 return 1;
             }
             activate = header.code == NM_DBLCLK

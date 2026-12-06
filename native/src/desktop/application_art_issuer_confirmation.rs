@@ -51,7 +51,7 @@ pub(super) unsafe fn confirm(hwnd: HWND, before: &Document, next: &Document) -> 
             "Too many issuer changes for one confirmation",
         ));
     }
-    Ok(MessageBoxW(
+    Ok(crate::desktop::modal_message::show(
         Some(hwnd),
         &HSTRING::from(message),
         &windows::core::HSTRING::from(crate::ui_text::text("app-art-issuer-title")),

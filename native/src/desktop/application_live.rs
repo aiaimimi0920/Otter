@@ -80,7 +80,7 @@ impl Application {
                     // Do not hold Session borrows across modal message pumps; failure stops only source control while capture continues.
                     if let Some((owner, error)) = notice {
                         if visible && IsWindowVisible(owner).as_bool() {
-                            MessageBoxW(
+                            crate::desktop::modal_message::show(
                                 Some(owner),
                                 &HSTRING::from(crate::ui_text::format(
                                     "action-live-control-failed",
@@ -99,7 +99,7 @@ impl Application {
                         if !visible {
                             return Err(Error::new(E_FAIL, error));
                         }
-                        MessageBoxW(
+                        crate::desktop::modal_message::show(
                             None,
                             &HSTRING::from(crate::ui_text::format(
                                 "action-live-stopped",
@@ -130,7 +130,7 @@ impl Application {
             if !visible {
                 return Err(error);
             }
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 None,
                 &HSTRING::from(crate::ui_text::format(
                     "action-live-retain-failed",
@@ -188,7 +188,7 @@ impl Application {
                 if !visible {
                     return Err(error);
                 }
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     self.source_window(&source),
                     &HSTRING::from(crate::ui_text::format(
                         "action-live-start-failed",

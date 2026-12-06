@@ -80,7 +80,7 @@ impl Application {
                     Err(error) => {
                         eprintln!("native-parameter-panel: {error}");
                         if visible && doc.is_alive() {
-                            MessageBoxW(
+                            crate::desktop::modal_message::show(
                                 Some(doc.window.0),
                                 &HSTRING::from(crate::ui_text::format(
                                     "app-parameter-panel-open-failed",

@@ -1,7 +1,7 @@
 //! Bounded native-window menus; read only external top-level titles and bind selections to objects rather than rediscovering by title.
 use crate::live_window_target::Target;
 use windows::{
-    core::{w, Error, Result, HSTRING},
+    core::{Error, Result, HSTRING},
     Win32::{
         Foundation::*,
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
@@ -119,17 +119,8 @@ pub(super) unsafe fn select(owner: HWND) -> Result<Option<Target>> {
     let menu = menu(&candidates)?;
     let mut point = POINT::default();
     GetCursorPos(&mut point)?;
-    let _ = SetForegroundWindow(owner);
-    let command = TrackPopupMenu(
-        menu.0,
-        TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-        point.x,
-        point.y,
-        None,
-        owner,
-        None,
-    )
-    .0 as u32;
+    let command =
+        crate::native_menu::cascade::track_hmenu(owner, menu.0, point).unwrap_or(0) as u32;
     let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
     take(candidates, command)
 }
@@ -137,6 +128,7 @@ pub(super) unsafe fn select(owner: HWND) -> Result<Option<Target>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::core::w;
     #[test]
     fn titles_are_bounded_and_cannot_inject_menu_shortcuts_or_control_layout() {
         let title: Vec<u16> = "A&B\tC\nD\u{202e}".encode_utf16().collect();

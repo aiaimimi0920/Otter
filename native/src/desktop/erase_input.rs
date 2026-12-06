@@ -128,7 +128,7 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
     }
 }
 unsafe fn report(hwnd: HWND, error: &str) {
-    MessageBoxW(
+    crate::desktop::modal_message::show(
         Some(hwnd),
         &HSTRING::from(crate::ui_text::format(
             "action-erase-failed",

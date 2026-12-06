@@ -4,7 +4,7 @@ use crate::surface_confirmation::{Choice, Decision, Risk};
 use windows::{
     core::HSTRING,
     Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDCANCEL, IDNO, IDYES, MB_DEFBUTTON3, MB_ICONWARNING, MB_YESNOCANCEL,
+        IDCANCEL, IDNO, IDYES, MB_DEFBUTTON3, MB_ICONWARNING, MB_YESNOCANCEL,
     },
 };
 
@@ -68,7 +68,7 @@ pub(in crate::desktop) fn native_choice(
     text: &str,
 ) -> Result<Option<Choice>> {
     let response = unsafe {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(text),
             &HSTRING::from(crate::ui_text::text("confirmation-title")),

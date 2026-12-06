@@ -59,7 +59,7 @@ pub(super) unsafe fn receive(hwnd: HWND, state: &State, parameter: WPARAM) {
     let result = paths(dropped).and_then(|paths| open(hwnd, state, paths));
     if let Err(error) = result {
         if IsWindow(Some(hwnd)).as_bool() {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "action-import-failed",

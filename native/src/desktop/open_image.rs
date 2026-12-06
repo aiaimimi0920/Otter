@@ -144,7 +144,7 @@ pub(super) unsafe fn start_destination(hwnd: HWND, state: &State, new_pin: bool)
                 "open-image-failed",
                 &[("error", error.to_string().into())],
             ));
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 PCWSTR(text.as_ptr()),
                 w!("Otter"),
@@ -161,7 +161,7 @@ pub(super) unsafe fn confirm_replace(hwnd: HWND, state: &State) -> bool {
     let has_edits = state.canvas.borrow().editor.has_edit_state();
     let stamp = state.canvas.borrow().editor.document_stamp();
     if has_edits
-        && MessageBoxW(
+        && crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(crate::ui_text::text("open-image-confirm")),
             w!("Otter"),

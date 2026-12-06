@@ -51,10 +51,10 @@ mod tests {
 }
 pub(super) unsafe fn create(hwnd: HWND) -> Result<()> {
     let edit = CreateWindowExW(
-        WS_EX_CLIENTEDGE,
+        WINDOW_EX_STYLE::default(),
         w!("EDIT"),
         None,
-        WS_VISIBLE | WS_CHILD | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        WS_VISIBLE | WS_CHILD | WS_TABSTOP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         0,
         0,
         1,
@@ -71,6 +71,8 @@ pub(super) unsafe fn create(hwnd: HWND) -> Result<()> {
         Some(WPARAM(GetStockObject(DEFAULT_GUI_FONT).0 as usize)),
         None,
     );
+    let _ = SetWindowTheme(edit, w!("DarkMode_Explorer"), None);
+    crate::desktop::modal_shell::field::install(edit)?;
     cue(edit, crate::ui_text::current_language());
     position(hwnd);
     Ok(())

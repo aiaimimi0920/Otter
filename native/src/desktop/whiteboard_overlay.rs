@@ -205,7 +205,7 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
     super::capture_countdown::cancel();
     let _ = (template, proc, Board::new);
     if let Err(e) = run_screen_whiteboard(owner, state) {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(owner),
             &HSTRING::from(e.to_string()),
             &HSTRING::from(crate::ui_text::text("tray-whiteboard")),

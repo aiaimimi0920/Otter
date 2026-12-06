@@ -8,10 +8,12 @@ use windows::{
     core::{w, Error, Result, HRESULT, HSTRING},
     Win32::{
         Foundation::*,
+        Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{
-                EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETLIMITTEXT, EM_SETSEL,
+                SetWindowTheme, EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETLIMITTEXT,
+                EM_SETSEL,
             },
             WindowsAndMessaging::*,
         },
@@ -62,8 +64,9 @@ impl Window {
                 language: crate::ui_text::current_language(),
             };
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+            crate::desktop::modal_shell::apply_dark_frame(hwnd);
             let edit = CreateWindowExW(
-                WS_EX_CLIENTEDGE,
+                WINDOW_EX_STYLE::default(),
                 w!("EDIT"),
                 None,
                 WS_CHILD
@@ -83,9 +86,8 @@ impl Window {
                 None,
             )?;
             window.state.edit.set(edit);
-            let font = windows::Win32::Graphics::Gdi::GetStockObject(
-                windows::Win32::Graphics::Gdi::DEFAULT_GUI_FONT,
-            );
+            let _ = SetWindowTheme(edit, w!("DarkMode_Explorer"), None);
+            let font = GetStockObject(DEFAULT_GUI_FONT);
             SendMessageW(
                 edit,
                 WM_SETFONT,
@@ -212,12 +214,13 @@ unsafe fn layout(hwnd: HWND, state: &State) -> Result<()> {
     }
     let mut rect = RECT::default();
     GetClientRect(hwnd, &mut rect)?;
+    let pad = crate::desktop::modal_shell::px(hwnd, 8);
     MoveWindow(
         state.edit.get(),
-        0,
-        0,
-        (rect.right - rect.left).max(0),
-        (rect.bottom - rect.top).max(0),
+        pad,
+        pad,
+        (rect.right - rect.left - pad * 2).max(0),
+        (rect.bottom - rect.top - pad * 2).max(0),
         true,
     )
 }
@@ -255,8 +258,43 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             if layout(hwnd, state).is_err() {
                 let _ = DestroyWindow(hwnd);
             }
+            let _ = InvalidateRect(Some(hwnd), None, true);
             return LRESULT(0);
         }
+    }
+    if message == WM_ERASEBKGND && wp.0 != 0 {
+        use crate::desktop::modal_shell::{self, aa, px};
+        let dc = HDC(wp.0 as *mut _);
+        let mut rc = RECT::default();
+        if GetClientRect(hwnd, &mut rc).is_ok() {
+            aa::fill(dc, rc, modal_shell::bg_modal());
+            let pad = px(hwnd, 7);
+            if rc.right > pad * 2 && rc.bottom > pad * 2 {
+                aa::rounded(
+                    dc,
+                    RECT {
+                        left: pad,
+                        top: pad,
+                        right: rc.right - pad,
+                        bottom: rc.bottom - pad,
+                    },
+                    0,
+                    modal_shell::BG_CARD,
+                    modal_shell::BORDER_CARD,
+                );
+            }
+        }
+        return LRESULT(1);
+    }
+    if matches!(message, WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT) {
+        use crate::desktop::modal_shell;
+        let dc = HDC(wp.0 as *mut _);
+        let bg = modal_shell::bgr(modal_shell::BG_CARD);
+        let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::text_main()));
+        let _ = SetBkColor(dc, bg);
+        let _ = SetBkMode(dc, OPAQUE);
+        SetDCBrushColor(dc, bg);
+        return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
     }
     DefWindowProcW(hwnd, message, wp, lp)
 }

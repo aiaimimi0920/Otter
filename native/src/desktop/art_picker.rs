@@ -84,7 +84,7 @@ pub(in crate::desktop) unsafe fn dispatch(
     {
         if let Err(error) = choose(hwnd, state, |snapshot| dialog::show(hwnd, state, snapshot)) {
             if owns(hwnd, state) {
-                MessageBoxW(
+                crate::desktop::modal_message::show(
                     Some(hwnd),
                     &windows::core::HSTRING::from(crate::ui_text::format(
                         "art-picker-add-failed",

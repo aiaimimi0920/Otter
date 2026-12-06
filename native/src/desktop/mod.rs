@@ -98,6 +98,7 @@ mod document_window;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 mod document_window_smoke;
 mod drag_input;
+mod modal_message;
 mod modal_shell;
 mod modal_slider;
 mod overlay_board;

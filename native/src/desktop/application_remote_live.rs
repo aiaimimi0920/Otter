@@ -35,7 +35,7 @@ impl Application {
             });
             return Err(Error::new(code, warnings.join("\n\n")));
         }
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             None,
             &HSTRING::from(warnings.join("\n\n")),
             w!("Otter"),

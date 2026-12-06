@@ -206,7 +206,7 @@ unsafe fn refresh(hwnd: HWND, state: &State) {
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
 unsafe fn report(hwnd: HWND, error: &str) {
-    MessageBoxW(
+    crate::desktop::modal_message::show(
         Some(hwnd),
         &HSTRING::from(crate::ui_text::format(
             "action-resize-failed",

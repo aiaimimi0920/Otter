@@ -203,7 +203,7 @@ pub(super) unsafe fn insert(hwnd: HWND, state: &State, point: Point) {
 }
 unsafe fn run(hwnd: HWND, state: &State, pending: Pending) {
     if let Err(error) = inline::begin(hwnd, state, pending) {
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &HSTRING::from(crate::ui_text::format(
                 "action-text-failed",

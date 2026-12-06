@@ -154,7 +154,7 @@ impl Application {
             let flag = Rc::new(Cell::new(false));
             self.modals.register(&flag);
             let _guard = desktop::file_dialog::Guard::begin(&flag);
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
                     "workspace-chrome-unavailable",

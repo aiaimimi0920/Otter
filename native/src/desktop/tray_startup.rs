@@ -57,7 +57,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, snapshot: Option<Status>
         let Some(_guard) = crate::desktop::file_dialog::Guard::begin(&state.file_dialog) else {
             return;
         };
-        MessageBoxW(
+        crate::desktop::modal_message::show(
             Some(hwnd),
             &windows::core::HSTRING::from(crate::ui_text::text("tray-autostart-failed")),
             w!("Otter"),

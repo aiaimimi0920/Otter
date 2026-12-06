@@ -100,32 +100,41 @@ pub(super) unsafe fn install(h: HWND, d: &Dialog<'_>) -> Result<()> {
     .ok()
 }
 unsafe fn paint(h: HWND, d: &Dialog<'_>, bounds: RECT, current: bool) {
+    use crate::desktop::modal_shell;
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(h, &mut ps);
     if !dc.is_invalid() {
-        FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
+        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+        SetDCBrushColor(dc, modal_shell::bgr(0x141922));
+        FillRect(dc, &bounds, brush);
         if current {
             if let Block::Table(g) = &d.blocks[d.index.get()] {
                 let sheet = d.sheet.get();
                 let (rows, cols) = g.size();
                 let font = SendMessageW(h, WM_GETFONT, None, None);
                 let old = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
-                SetBkMode(dc, TRANSPARENT);
+                let _ = SetBkMode(dc, TRANSPARENT);
                 for ([r, c], rect) in sheet.slots([rows, cols], bounds) {
                     let selected = sheet
                         .range
                         .is_some_and(|[t, l, b, e]| (t..b).contains(&r) && (l..e).contains(&c));
-                    let (bg, fg) = if selected {
-                        (COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT)
+                    let (bg_rgb, border_rgb, fg_rgb) = if selected {
+                        (0x2B3620, modal_shell::accent(), modal_shell::accent())
                     } else {
-                        (COLOR_WINDOW, COLOR_WINDOWTEXT)
+                        (
+                            modal_shell::BG_CARD,
+                            modal_shell::BORDER_FIELD,
+                            modal_shell::text_main(),
+                        )
                     };
-                    FillRect(dc, &rect, GetSysColorBrush(bg));
-                    FrameRect(dc, &rect, GetSysColorBrush(COLOR_GRAYTEXT));
-                    SetTextColor(dc, COLORREF(GetSysColor(fg)));
+                    SetDCBrushColor(dc, modal_shell::bgr(bg_rgb));
+                    FillRect(dc, &rect, brush);
+                    SetDCBrushColor(dc, modal_shell::bgr(border_rgb));
+                    FrameRect(dc, &rect, brush);
+                    let _ = SetTextColor(dc, modal_shell::bgr(fg_rgb));
                     let mut body = RECT {
-                        left: rect.left + 2,
-                        right: rect.right - 2,
+                        left: rect.left + 3,
+                        right: rect.right - 3,
                         ..rect
                     };
                     let mut label = g
@@ -149,6 +158,8 @@ unsafe fn paint(h: HWND, d: &Dialog<'_>, bounds: RECT, current: bool) {
                 }
             }
         }
+        SetDCBrushColor(dc, modal_shell::bgr(modal_shell::BORDER_FIELD));
+        FrameRect(dc, &bounds, brush);
     }
     let _ = EndPaint(h, &ps);
 }

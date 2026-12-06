@@ -379,7 +379,7 @@ unsafe fn poll_guarded(
     });
 }
 unsafe fn report(hwnd: HWND, message: &str) {
-    MessageBoxW(
+    crate::desktop::modal_message::show(
         Some(hwnd),
         &HSTRING::from(crate::ui_text::format(
             "action-copy-failed",

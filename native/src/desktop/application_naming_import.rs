@@ -102,7 +102,7 @@ impl Application {
             |hwnd, state| choose(hwnd, state),
             |hwnd, before, next| super::art_issuer_confirmation::confirm(hwnd, before, next),
         ) {
-            MessageBoxW(
+            crate::desktop::modal_message::show(
                 None,
                 &HSTRING::from(crate::ui_text::format(
                     "action-naming-import-failed",

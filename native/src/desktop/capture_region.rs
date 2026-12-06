@@ -417,7 +417,12 @@ unsafe extern "system" fn procedure(
                         "capture-copy-failed",
                         &[("error", error.to_string().into())],
                     ));
-                    MessageBoxW(Some(hwnd), &text, w!("Otter"), MB_OK | MB_ICONERROR);
+                    crate::desktop::modal_message::show(
+                        Some(hwnd),
+                        &text,
+                        w!("Otter"),
+                        MB_OK | MB_ICONERROR,
+                    );
                 }
                 None => {}
             }
