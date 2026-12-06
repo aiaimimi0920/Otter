@@ -65,6 +65,17 @@ class BuildGateTests(unittest.TestCase):
             self.assertIn(required, candidate)
         self.assertLess(candidate.index("-CompareRuntime"), candidate.index("actions/upload-artifact"))
 
+    def test_scoped_defender_is_opt_in_internal_candidate_only(self):
+        source = job("source", CANDIDATE_WORKFLOW)
+        candidate = job("candidate", CANDIDATE_WORKFLOW)
+        self.assertRegex(CANDIDATE_WORKFLOW, r"scoped_defender:\n(?:        .*\n)*        default: false\n")
+        self.assertIn('if [ "$SCOPED_DEFENDER" = true ]; then test "$EXPECTED_SHA" = "$GITHUB_SHA"; fi', source)
+        self.assertIn("runs-on: windows-latest", candidate)
+        self.assertIn("OTTER_CANDIDATE_RUNNER_ENVIRONMENT: ${{ runner.environment }}", candidate)
+        self.assertIn("save-if: ${{ !inputs.scoped_defender }}", candidate)
+        self.assertIn("Test-OtterCandidateDefenderScope.ps1", candidate)
+        self.assertNotIn("ScopedDefender", WORKFLOW + PUBLIC_WORKFLOW)
+
     def test_docs_lane_is_offline_and_never_promotes_a_package(self):
         docs = job("change-scope")
         self.assertIn("python3 -m unittest discover", docs)

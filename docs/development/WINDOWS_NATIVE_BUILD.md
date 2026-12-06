@@ -100,6 +100,19 @@ startup coverage on the same EXE/DLL before and after archive extraction. Its
 receipts are separate from the product tests. See [release provenance](../release/release-provenance.md) for
 the separate release validation and official tag paths.
 
+The candidate dispatch's `scoped_defender` option is **off by default**. When
+explicitly enabled, `expected_sha` is required. Only the exact clean source on
+the official `main` workflow's GitHub-hosted Windows runner is eligible. If
+Defender contextual exclusions are supported and on-access scanning is active,
+the option scopes only `.rlib` and `.rmeta` files in a new private Cargo
+intermediate directory to the compile step. Source, caches, EXE, DLL and ZIP
+are outside the scope; this run restores but does not publish a cache entry.
+Check the `Otter candidate Defender` log for the actual mode. `scoped-configured`
+must be followed by `restoration=verified` before the package can proceed;
+`inactive-not-applied`, `unsupported-not-applied` and `unavailable` do not mean
+an exclusion took effect. PRs, public release and its no-write rehearsal,
+self-hosted runners and local builds do not use this option.
+
 Run from the Otter root. Use new paths for candidate, package and runtime-evidence directories.
 `-TargetDirectory` is a fixed, reusable candidate build cache: do not write to it concurrently
 or recreate it for each run. This packaging script requires output and cache directories to be

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$RuntimeOnly, [switch]$CompareRuntime)
+param([switch]$RuntimeOnly, [switch]$CompareRuntime, [switch]$ScopedDefender)
 
 $ErrorActionPreference = 'Stop'
 $candidate = Join-Path $env:RUNNER_TEMP 'otter-native-candidate'
@@ -13,10 +13,11 @@ function Measure-Phase([string]$Name, [scriptblock]$Action) {
     finally { Write-Host ('Otter CI phase {0}: {1:F3}s' -f $Name, $timer.Elapsed.TotalSeconds) }
 }
 
-Measure-Phase build {
-    & "$PSScriptRoot/build-native-candidate.ps1" -OutputDirectory $candidate -TargetDirectory $target
-}
 if ($RuntimeOnly -and $CompareRuntime) { throw 'Select only one runtime mode.' }
+if ($ScopedDefender -and !$CompareRuntime) { throw 'Scoped Defender requires the verified candidate package mode.' }
+Measure-Phase build {
+    & "$PSScriptRoot/build-native-candidate.ps1" -OutputDirectory $candidate -TargetDirectory $target -ScopedDefender:$ScopedDefender
+}
 if ($RuntimeOnly -or $CompareRuntime) {
     $probe = if ($CompareRuntime) { "$runtime-direct" } else { $runtime }
     Measure-Phase candidate-startup {

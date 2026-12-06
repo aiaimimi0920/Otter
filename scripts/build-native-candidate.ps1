@@ -3,11 +3,13 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [Parameter(Mandatory = $true)][string]$TargetDirectory,
     [switch]$PublicRelease,
-    [switch]$ReleaseValidation
+    [switch]$ReleaseValidation,
+    [switch]$ScopedDefender
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($PublicRelease -and $ReleaseValidation) { throw 'Release validation cannot create a public candidate.' }
+if ($ScopedDefender -and ($PublicRelease -or $ReleaseValidation)) { throw 'Defender scope is internal-candidate only.' }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'file-hash.ps1')
 . (Join-Path $PSScriptRoot 'release/PathSafety.ps1')
@@ -84,7 +86,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native source preflight failed.' }
     $arguments = @('build', '--manifest-path', 'native/Cargo.toml', '--locked', '--offline', '--release', '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter-native', '--target', 'x86_64-pc-windows-msvc')
     Write-Output "Building $($version.buildVersion); log will be retained in $output"
-    Invoke-NativeCandidateTool -Executable $commands['cargo'] -Arguments $arguments -LogPath (Join-Path $output 'build.log')
+    if ($ScopedDefender) {
+        if ($dirtyLines.Count -or $env:GITHUB_SHA -cne $commit) { throw 'Scoped Defender requires the exact clean candidate source.' }
+        . (Join-Path $PSScriptRoot 'native-candidate/ScopedDefender.ps1')
+        Invoke-OtterCandidateCompile -RepoRoot $repo -Target $target -Output $output -ScopedDefender -Build {
+            Invoke-NativeCandidateTool -Executable $commands['cargo'] -Arguments $arguments -LogPath (Join-Path $output 'build.log')
+        }
+    } else {
+        Invoke-NativeCandidateTool -Executable $commands['cargo'] -Arguments $arguments -LogPath (Join-Path $output 'build.log')
+    }
     & $commands['node'] $sourceScript $repo $metadata (Join-Path $output 'source-after.json') $version.channel
     if ($LASTEXITCODE -ne 0) { throw 'Native source postflight failed.' }
     $afterCommit = (@(& $commands['git'] rev-parse HEAD) -join '').Trim()

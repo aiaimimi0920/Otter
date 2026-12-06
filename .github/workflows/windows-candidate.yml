@@ -7,6 +7,11 @@ on:
         description: "Optional exact main SHA; fail if main advanced before dispatch"
         required: false
         type: string
+      scoped_defender:
+        description: "Opt in to temporary on-access exclusions for private Rust intermediates"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -26,8 +31,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SCOPED_DEFENDER: ${{ inputs.scoped_defender }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
+          if [ "$SCOPED_DEFENDER" = true ]; then test "$EXPECTED_SHA" = "$GITHUB_SHA"; fi
           test -z "$EXPECTED_SHA" || test "$EXPECTED_SHA" = "$GITHUB_SHA"
           python3 scripts/ci_verified_product.py
 
@@ -43,6 +50,9 @@ jobs:
       - name: Validate product versions
         shell: powershell
         run: .\scripts\assert-release-version.ps1
+      - name: Verify the candidate Defender scope and restoration contract
+        shell: powershell
+        run: powershell -NoProfile -File .\scripts\tests\Test-OtterCandidateDefenderScope.ps1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -52,6 +62,8 @@ jobs:
         with:
           key: internal-thin-cgu16-v1
           workspaces: native -> ../../otter-ci-release-target
+          # Never publish cache entries from the alternate intermediate layout.
+          save-if: ${{ !inputs.scoped_defender }}
       - name: Fetch locked native dependencies
         shell: powershell
         run: |
@@ -67,7 +79,10 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-        run: .\scripts\ci-windows-internal-package.ps1 -CompareRuntime
+          OTTER_CANDIDATE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OTTER_CANDIDATE_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SCOPED_DEFENDER: ${{ inputs.scoped_defender }}
+        run: .\scripts\ci-windows-internal-package.ps1 -CompareRuntime -ScopedDefender:($env:SCOPED_DEFENDER -ceq 'true')
       - name: Upload portable Otter native package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
