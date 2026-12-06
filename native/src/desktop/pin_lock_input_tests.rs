@@ -188,6 +188,8 @@ fn pin_lock_message_entry_keeps_window_and_bounds_until_unlocked() {
 }
 #[test]
 fn pin_and_strip_single_l_toggles_once_and_edit_composes_without_locking() {
+    use windows::Win32::UI::Input::Ime::{ImmGetContext, ImmReleaseContext};
+
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _sta = crate::desktop::Apartment::new().unwrap();
         let doc = pin(true);
@@ -195,7 +197,7 @@ fn pin_and_strip_single_l_toggles_once_and_edit_composes_without_locking() {
         let panel = doc.panel.0;
         let button = GetDlgItem(Some(panel), 0x6101).unwrap();
         for h in [owner, panel, button] {
-            assert!(windows::Win32::UI::Input::Ime::ImmGetContext(h).is_invalid());
+            assert!(ImmGetContext(h).is_invalid());
         }
         let _ = ShowWindow(owner, SW_SHOW);
         let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
@@ -234,7 +236,7 @@ fn pin_and_strip_single_l_toggles_once_and_edit_composes_without_locking() {
         assert_eq!(GetFocus(), owner);
         step(owner, WM_KEYDOWN, b'L' as usize);
         assert!(!doc.state.pin_locked.get());
-        // Owned EDIT inside property/inline host retains IME context and receives text without toggling lock.
+        // An owned EDIT retains IME context and receives text without toggling lock.
         let edit = CreateWindowExW(
             Default::default(),
             windows::core::w!("EDIT"),
@@ -251,8 +253,11 @@ fn pin_and_strip_single_l_toggles_once_and_edit_composes_without_locking() {
         )
         .unwrap();
         let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
-        assert!(!windows::Win32::UI::Input::Ime::ImmGetContext(edit).is_invalid());
+        let context = ImmGetContext(edit);
+        assert!(!context.is_invalid());
+        assert!(ImmReleaseContext(edit, context).as_bool());
         let _ = SetFocus(Some(edit));
+        assert_eq!(GetFocus(), edit);
         SendMessageW(edit, WM_IME_STARTCOMPOSITION, None, None);
         step(edit, WM_KEYDOWN, 0xE5);
         step(edit, WM_KEYDOWN, b'L' as usize);
@@ -262,5 +267,9 @@ fn pin_and_strip_single_l_toggles_once_and_edit_composes_without_locking() {
         let mut text = [0u16; 8];
         assert_eq!(GetWindowTextW(edit, &mut text), 1);
         assert_eq!(text[0], b'l' as u16);
+        drop(doc);
+        for hwnd in [edit, button, panel, owner] {
+            assert!(!IsWindow(Some(hwnd)).as_bool(), "leaked Pin HWND: {hwnd:?}");
+        }
     })
 }
