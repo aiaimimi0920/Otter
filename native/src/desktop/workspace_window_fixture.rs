@@ -9,77 +9,116 @@ use windows::{
     Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
 };
 
-/// Isolates native hit tests from unrelated topmost windows without switching the input desktop.
-pub(crate) fn with_private_desktop(test: impl FnOnce()) {
-    struct Desktop {
-        previous: HDESK,
-        owned: HDESK,
-    }
-    impl Desktop {
-        fn close(&mut self) -> windows::core::Result<()> {
-            if !self.owned.is_invalid() {
-                unsafe {
-                    SetThreadDesktop(self.previous)?;
-                    CloseDesktop(self.owned)?;
-                }
-                self.owned = HDESK::default();
-            }
-            Ok(())
-        }
-    }
-    impl Drop for Desktop {
-        fn drop(&mut self) {
-            let _ = self.close();
-        }
-    }
+struct PrivateDesktop(HDESK);
 
-    let mut desktop = unsafe {
-        let thread = GetCurrentThreadId();
-        let previous = GetThreadDesktop(thread).unwrap();
+// SAFETY: HDESK is a process-wide handle; assignment affects only the calling
+// thread. The worker only borrows it and the owner closes it after joining.
+unsafe impl Sync for PrivateDesktop {}
+
+impl PrivateDesktop {
+    fn create() -> Self {
+        let thread = unsafe { GetCurrentThreadId() };
         let name = windows::core::HSTRING::from(format!(
             "Otter.Workspace.HitTest.{}.{thread}",
             std::process::id(),
         ));
-        let owned = CreateDesktopW(
-            &name,
-            None,
-            None,
-            DESKTOP_CONTROL_FLAGS(0),
-            DESKTOP_CREATEWINDOW.0
-                | DESKTOP_CREATEMENU.0
-                | DESKTOP_HOOKCONTROL.0
-                | DESKTOP_READOBJECTS.0
-                | DESKTOP_WRITEOBJECTS.0,
-            None,
-        )
-        .unwrap();
-        let desktop = Desktop { previous, owned };
-        SetThreadDesktop(owned).expect("assign isolated workspace test desktop");
-        desktop
-    };
+        Self(unsafe {
+            CreateDesktopW(
+                &name,
+                None,
+                None,
+                DESKTOP_CONTROL_FLAGS(0),
+                DESKTOP_CREATEWINDOW.0
+                    | DESKTOP_CREATEMENU.0
+                    | DESKTOP_HOOKCONTROL.0
+                    | DESKTOP_READOBJECTS.0
+                    | DESKTOP_WRITEOBJECTS.0,
+                None,
+            )
+            .expect("create isolated workspace test desktop")
+        })
+    }
+
+    fn assign(&self) {
+        unsafe { SetThreadDesktop(self.0) }.expect("assign isolated workspace test desktop");
+    }
+
+    fn close(&mut self) -> windows::core::Result<()> {
+        if !self.0.is_invalid() {
+            unsafe { CloseDesktop(self.0)? };
+            self.0 = HDESK::default();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for PrivateDesktop {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
+/// Isolates native hit tests from unrelated topmost windows without switching the input desktop.
+pub(crate) fn with_private_desktop(test: impl FnOnce()) {
+    struct RestoreDesktop(Option<HDESK>);
+    impl RestoreDesktop {
+        fn restore(&mut self) -> windows::core::Result<()> {
+            if let Some(previous) = self.0.take() {
+                unsafe { SetThreadDesktop(previous)? };
+            }
+            Ok(())
+        }
+    }
+    impl Drop for RestoreDesktop {
+        fn drop(&mut self) {
+            let _ = self.restore();
+        }
+    }
+
+    let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) }.unwrap();
+    let mut desktop = PrivateDesktop::create();
+    desktop.assign();
+    // On unwind the restore guard runs before the owned desktop is dropped.
+    let mut restore = RestoreDesktop(Some(previous));
     test();
+    restore
+        .restore()
+        .expect("restore workspace test thread desktop");
     desktop
         .close()
-        .expect("release isolated workspace test desktop");
+        .expect("close isolated workspace test desktop");
 }
 
 /// Keep thread-focus tests off the user's input desktop. A fresh thread owns
-/// its IME setting and all HWNDs, then verifies desktop cleanup before exiting.
+/// its IME setting and all HWNDs. Close the desktop after that thread exits.
 pub(crate) fn with_private_input_desktop(test: impl FnOnce() + Send + 'static) {
     #[link(name = "imm32")]
     unsafe extern "system" {
         fn ImmDisableIME(thread: u32) -> i32;
     }
-    std::thread::spawn(move || {
-        with_private_desktop(|| {
-            assert_ne!(unsafe { ImmDisableIME(GetCurrentThreadId()) }, 0);
-            PRIVATE_INPUT.with(|active| active.set(true));
-            test();
-            PRIVATE_INPUT.with(|active| active.set(false));
-        });
-    })
-    .join()
-    .unwrap();
+    let mut desktop = PrivateDesktop::create();
+    let outcome = std::thread::scope(|scope| {
+        let assigned = &desktop;
+        scope
+            .spawn(move || {
+                assigned.assign();
+                assert_ne!(unsafe { ImmDisableIME(GetCurrentThreadId()) }, 0);
+                PRIVATE_INPUT.with(|active| active.set(true));
+                test();
+                PRIVATE_INPUT.with(|active| active.set(false));
+            })
+            .join()
+    });
+    // Switching a live worker back to its original desktop was not enough:
+    // CloseDesktop could still report ERROR_BUSY. Close only after join.
+    let closed = desktop.close();
+    if let Err(panic) = outcome {
+        if let Err(error) = closed {
+            eprintln!("close isolated workspace input desktop after panic: {error}");
+        }
+        std::panic::resume_unwind(panic);
+    }
+    closed.expect("close isolated workspace input desktop after thread exit");
 }
 
 pub(crate) fn private_input_thread() -> bool {

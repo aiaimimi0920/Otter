@@ -402,6 +402,11 @@ verified candidate ZIP; source review alone does not establish package validity.
   admitted by the byte budget.
 - Preserve window capture, worker ownership and account isolation where each
   is the actual source of evidence; a pure model case does not replace them.
+- The private input desktop is closed by its caller after the GUI thread
+  exits. `CloseDesktop` intermittently returned `ERROR_BUSY` while the
+  worker was alive, even after switching back with no remaining HWNDs found
+  by `EnumThreadWindows`. The Pin keyboard case checks its own HWND teardown
+  before the worker exits; the fixture still checks `CloseDesktop` itself.
 - Workspace checkpoint candidates still to tighten: an observably different
   valid cancelled restore and a positive scaling observation in the sustained
   wheel case.
