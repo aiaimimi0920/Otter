@@ -12,7 +12,7 @@ test-support = ["otter-core/test-support"]
 [dependencies]
 otter-core = { path = "../otter-core", version = "=0.3.2" }
 base64 = "=0.22.1"
-image-webp = "=0.2.4"
+image-webp = "=0.2.5"
 png = "=0.18.1"
 sha2 = "=0.10.9"
 uuid = { version = "=1.29.3", default-features = false }
