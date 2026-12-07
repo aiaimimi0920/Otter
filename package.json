@@ -1,6 +1,6 @@
 {
   "name": "otter",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Windows-native desktop capture, sticker editing, and visual workflow workspace.",
   "type": "module",
   "author": "yamiyu",
