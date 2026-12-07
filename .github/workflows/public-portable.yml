@@ -113,7 +113,8 @@ jobs:
           $name = $archives[0].Name
           $zip = $archives[0].FullName
           & .\scripts\verify-native-package.ps1 -PublicRelease:(!$validate) -ZipPath $zip
-          $mode = if ($validate) { @() } else { @('--public-release') }
+          $mode = @()
+          if (-not $validate) { $mode += '--public-release' }
           python scripts/tests/native-package-runtime.py @mode --package-dir $package --evidence-dir $runtime
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
