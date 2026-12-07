@@ -52,7 +52,7 @@ jobs:
           ordinal=$(jq -er '.ordinal' <<< "$decision")
           milestone=$(jq -er 'if .milestone == true then "true" elif .milestone == false then "false" else error("missing milestone") end' <<< "$decision")
           echo "Release #$ordinal, milestone=$milestone" >> "$GITHUB_STEP_SUMMARY"
-          flags=(--require-candidate)
+          flags=()
           if [ "$milestone" = "true" ]; then flags+=(--full); fi
           python3 scripts/ci_verified_product.py "${flags[@]}"
 

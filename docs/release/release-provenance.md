@@ -34,14 +34,14 @@ the manual candidate's package gates, or formal release requirements.
    Push the reviewed commit to `main`. Require a successful `Build Otter EXE` on that SHA,
    not a documentation-only or compilation-only check (`slim` product gates on ordinary public releases,
    or `full` for unknown/shared inputs, and `full` native + doctest gates on every 5th public
-   `vx.y.z` milestone release). Dispatch **Package Otter Windows candidate** on
-   the identical `main` commit and require verified archive and startup evidence.
-   Its `vx.y.z.0` artifact is still internal.
+   `vx.y.z` milestone release). Manually dispatch **Dependency Security** on
+   `main` and require a passing enforce-mode scan on the exact commit before tagging.
+   An internal Windows candidate ZIP is optional and is not a public release prerequisite.
 2. Create a new lowercase three-part tag at that commit, strictly greater than all existing official
    `vx.y.z` tags. CI counts these tags in numeric version order, not creation-date order.
    Never backfill an older missing version or move, rename or delete a counted tag; this keeps
    a previous release's ordinal and required milestone gates stable. Dispatch `public-portable.yml` **on the tag**.
-   The workflow checks successful official product and manual candidate attempts for the exact commit
+   The workflow checks a successful official product attempt for the exact commit
    and required test tier, enforces the OSV verdict on the exact lock, then builds the
    EXE and DLL afresh from a clean tag reachable from `origin/main`, without restoring a compiled
    target. Only internal CI uses the cleaned, reusable ThinLTO target. There is no internal ZIP input.

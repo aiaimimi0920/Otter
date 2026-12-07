@@ -45,7 +45,7 @@ jobs:
     name: Scan committed dependency locks
     runs-on: ubuntu-latest
     env:
-      SECURITY_MODE: ${{ inputs.security-mode || 'advisory' }}
+      SECURITY_MODE: ${{ inputs.security-mode || (github.event_name == 'workflow_dispatch' && 'enforce') || 'advisory' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -154,6 +154,11 @@ class BuildGateTests(unittest.TestCase):
         self.assertNotIn("cache-directories:", PUBLIC_WORKFLOW + WORKFLOW)
         self.assertIn('case "$PRODUCT:$TIER" in false:skip|true:slim|true:full)', job("change-scope"))
         self.assertIn("ci_verified_product.py --full --require-candidate", job("source", PUBLIC_WORKFLOW))
+        self.assertNotIn("--require-candidate", job("source", PUBLIC_WORKFLOW).split('test "$GITHUB_REF_TYPE" = tag', 1)[1])
+        self.assertIn('flags+=(--full)', job("source", PUBLIC_WORKFLOW))
+        self.assertIn("security-mode: enforce", job("dependency-security", PUBLIC_WORKFLOW))
+        security = (ROOT / ".github/workflows/dependency-security.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event_name == 'workflow_dispatch' && 'enforce'", security)
         self.assertNotIn("CARGO_PROFILE_", job("portable", PUBLIC_WORKFLOW))
 
     def test_standard_user_launcher_preserves_token_boundary_and_tier_forwarding(self):
