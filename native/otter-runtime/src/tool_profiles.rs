@@ -272,9 +272,7 @@ impl ToolProfiles {
         current: StrokeStyle,
     ) -> StrokeStyle {
         if previous == next {
-            if next == Tool::Mosaic {
-                return self.styles[12].with_solid_mask(None);
-            }
+            // A real submode exit has already restored its saved peer style.
             return current;
         }
         let current = if previous == Tool::Serial {

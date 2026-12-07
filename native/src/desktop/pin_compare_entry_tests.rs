@@ -75,6 +75,44 @@ unsafe fn ready(window: &Window) {
     }
 }
 #[test]
+fn comparison_cancels_only_its_own_pointer_gesture() {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let mut app = super::super::super::tests::pins();
+        let other = app.documents[1].window.0;
+        let win = Window::open([
+            stitch::Source::capture(&app.documents[1].state).unwrap(),
+            stitch::Source::capture(&app.documents[2].state).unwrap(),
+        ])
+        .unwrap();
+        let h = win.route.hwnd.get().unwrap();
+        let send = |msg| SendMessageW(h, msg, None, Some(LPARAM(20 | (20 << 16))));
+        let dragging = || win.route.view.borrow().as_ref().unwrap().drag.is_some();
+
+        send(WM_MBUTTONDOWN);
+        assert!(dragging());
+        assert_eq!(GetCapture(), h);
+        send(WM_LBUTTONUP);
+        assert!(dragging(), "unmatched release must not stop panning");
+        assert_eq!(GetCapture(), h);
+        send(WM_CANCELMODE);
+        assert!(!dragging());
+        assert!(GetCapture().is_invalid());
+
+        send(WM_MBUTTONDOWN);
+        assert_eq!(GetCapture(), h);
+        SetCapture(other);
+        assert!(!dragging(), "capture loss must retire the draft");
+        send(WM_MBUTTONUP);
+        send(WM_LBUTTONDOWN);
+        assert_eq!(GetCapture(), other);
+        assert!(!dragging());
+        ReleaseCapture().unwrap();
+        drop(win);
+        app.shutdown();
+    });
+}
+#[test]
 fn two_pin_menu_dispatches_bundled_node_and_presentation_releases_flat_frames() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = Apartment::new().unwrap();

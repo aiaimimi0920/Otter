@@ -93,7 +93,9 @@ impl List {
         enabled || (self.visibility != Visibility::Measuring && !self.marks.is_empty())
     }
     pub fn top(&self, p: Point, tolerance: f64) -> Option<usize> {
-        self.marks.iter().rposition(|m| m.hit(p, tolerance))
+        self.marks
+            .iter()
+            .rposition(|m| m.hit_line(p, tolerance) || super::render::hit_label(m, p))
     }
     pub fn handle(&self, p: Point, tolerance: f64) -> Option<(usize, usize)> {
         self.marks.iter().enumerate().rev().find_map(|(i, m)| {

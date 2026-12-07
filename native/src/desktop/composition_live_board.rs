@@ -4,7 +4,7 @@
 use crate::{
     desktop::{
         overlay_board::{BoardOutcome, OverlayBoard},
-        overlay_board_strip::{OverlayStrip, StripPlacement, STRIP_EXEC_MSG},
+        overlay_board_strip::{OverlayStrip, StripPlacement},
         overlay_board_text::{InlineBoardEdit, INLINE_CANCEL, INLINE_COMMIT, INLINE_RESIZE},
     },
     viewport::{Point, Viewport},
@@ -28,6 +28,7 @@ pub(in crate::desktop) const LIVE_BOARD_TIMER: usize = 0x5743;
 
 pub(in crate::desktop) struct LiveBoard {
     active: Cell<bool>,
+    pointer_captured: Cell<bool>,
     board: RefCell<OverlayBoard>,
     strip: RefCell<Option<Rc<OverlayStrip>>>,
     inline_edit: RefCell<Option<InlineBoardEdit>>,
@@ -46,6 +47,7 @@ impl LiveBoard {
     pub fn new() -> Self {
         Self {
             active: Cell::new(false),
+            pointer_captured: Cell::new(false),
             board: RefCell::new(OverlayBoard::new()),
             strip: RefCell::new(None),
             inline_edit: RefCell::new(None),
@@ -63,7 +65,32 @@ impl LiveBoard {
     }
 
     pub fn blocks_source_input(&self) -> bool {
-        self.active.get() && self.board.try_borrow().is_ok_and(|b| !b.pass_through())
+        // A reentrant message during a board update cannot authorize source input.
+        self.active.get() && self.board.try_borrow().map_or(true, |b| !b.pass_through())
+    }
+
+    pub fn owns_pointer(&self) -> bool {
+        self.pointer_captured.get()
+    }
+
+    #[cfg(test)]
+    pub fn stroke_count(&self) -> usize {
+        self.board.borrow().editor().elements().len()
+    }
+
+    unsafe fn release_pointer(&self, hwnd: HWND) {
+        // ReleaseCapture synchronously reenters the Live window procedure.
+        if self.pointer_captured.replace(false) && !hwnd.is_invalid() && GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+    }
+
+    pub unsafe fn cancel_pointer(&self, hwnd: HWND) {
+        if self.owns_pointer() {
+            self.board.borrow_mut().clear_transient();
+            self.release_pointer(hwnd);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
     }
 
     fn now(&self) -> u64 {
@@ -71,12 +98,13 @@ impl LiveBoard {
     }
 
     pub unsafe fn stop(&self, hwnd: HWND) {
+        self.active.set(false);
+        self.cancel_pointer(hwnd);
         self.inline_edit.borrow_mut().take();
         self.strip.borrow_mut().take();
         if self.timer_on.replace(false) && !hwnd.is_invalid() {
             let _ = KillTimer(Some(hwnd), LIVE_BOARD_TIMER);
         }
-        self.active.set(false);
     }
 
     pub unsafe fn toggle(&self, hwnd: HWND) {
@@ -101,8 +129,9 @@ impl LiveBoard {
                 SetTimer(Some(hwnd), LIVE_BOARD_TIMER, 28, None);
             }
         } else {
-            self.finish_inline(hwnd, true);
             self.active.set(false);
+            self.cancel_pointer(hwnd);
+            self.finish_inline(hwnd, true);
             self.strip.borrow_mut().take();
             if self.timer_on.replace(false) {
                 let _ = KillTimer(Some(hwnd), LIVE_BOARD_TIMER);
@@ -168,12 +197,25 @@ impl LiveBoard {
         true
     }
 
-    pub unsafe fn on_strip_exec(&self, hwnd: HWND, wp: WPARAM, lp: LPARAM) -> bool {
+    pub unsafe fn on_strip_exec(
+        &self,
+        hwnd: HWND,
+        wp: WPARAM,
+        lp: LPARAM,
+        permitted: impl Fn() -> bool,
+    ) -> bool {
         self.finish_inline(hwnd, true);
         let Some(strip) = self.strip.borrow().clone() else {
             return false;
         };
-        let out = strip.dispatch_exec(&self.board, wp, lp);
+        let out = strip.dispatch_exec(&self.board, wp, lp, || {
+            permitted()
+                && self
+                    .strip
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|active| Rc::ptr_eq(active, &strip))
+        });
         self.apply_outcome(hwnd, out);
         true
     }
@@ -250,9 +292,6 @@ impl LiveBoard {
         wp: WPARAM,
         lp: LPARAM,
     ) -> bool {
-        if msg == STRIP_EXEC_MSG {
-            return self.on_strip_exec(hwnd, wp, lp);
-        }
         if !self.active.get() || size[0] == 0 || size[1] == 0 {
             return false;
         }
@@ -307,9 +346,17 @@ impl LiveBoard {
         }
 
         if msg == WM_LBUTTONDOWN {
+            if self.owns_pointer() || !GetCapture().is_invalid() {
+                return true;
+            }
+            self.pointer_captured.set(true);
             SetCapture(hwnd);
-        } else if msg == WM_LBUTTONUP && GetCapture() == hwnd {
-            let _ = ReleaseCapture();
+            if !self.owns_pointer() || GetCapture() != hwnd {
+                self.cancel_pointer(hwnd);
+                return true;
+            }
+        } else if msg == WM_LBUTTONUP && !self.owns_pointer() {
+            return true;
         }
         let mut screen_pt = pt;
         let _ = ClientToScreen(hwnd, &mut screen_pt);
@@ -325,9 +372,11 @@ impl LiveBoard {
             .board
             .try_borrow_mut()
             .map_or(BoardOutcome::Idle, |mut b| {
-                b.handle_canvas_pointer(hwnd, vp, msg, pt, wp.0 & 1 != 0, screen_pt, self.now())
+                let left_down = self.owns_pointer() && wp.0 & 1 != 0;
+                b.handle_canvas_pointer(hwnd, vp, msg, pt, left_down, screen_pt, self.now())
             });
         if msg == WM_LBUTTONUP {
+            self.release_pointer(hwnd);
             if let Some(strip) = self.strip.borrow().clone() {
                 if let Ok(b) = self.board.try_borrow() {
                     strip.refresh(&b);
@@ -341,7 +390,11 @@ impl LiveBoard {
     unsafe fn apply_outcome(&self, hwnd: HWND, out: BoardOutcome) {
         match out {
             BoardOutcome::Idle => {}
-            BoardOutcome::Repaint | BoardOutcome::TogglePassThrough(_) => {
+            BoardOutcome::TogglePassThrough(true) => {
+                self.cancel_pointer(hwnd);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            BoardOutcome::Repaint | BoardOutcome::TogglePassThrough(false) => {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             BoardOutcome::BeginInlineText(spec) => {

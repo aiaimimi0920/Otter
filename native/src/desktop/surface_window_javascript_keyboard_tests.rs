@@ -178,20 +178,37 @@ fn javascript_native_enter_real_hwnd_stale_focus_policy_contract_and_hidden_do_n
             type_text(hwnd, "dirty");
         }
         next(&window, &mut session);
+        let current_edit = edit(&window, &node);
+        assert_eq!(
+            current_edit, hwnd,
+            "mode {mode}: EDIT replaced before Enter"
+        );
         unsafe {
+            assert_eq!(
+                GetForegroundWindow(),
+                window.hwnd,
+                "mode {mode}: focus lost before Enter"
+            );
+            assert_eq!(
+                GetFocus(),
+                hwnd,
+                "mode {mode}: EDIT not focused before Enter"
+            );
             key(hwnd, false, false);
         }
         let prepared = window
             .prepare_javascript_edit(&fixture::binding(), None)
             .unwrap()
-            .unwrap();
+            .unwrap_or_else(|| panic!("mode {mode}: Enter not queued: {:?}", window.take_error()));
         let frame = session.local_input(prepared.input, &|| false).unwrap();
         assert_eq!(frame.default_allowed, Some(true));
         let captured_epoch = window.javascript_focus_epoch();
         match mode {
             0 => unsafe {
                 let _ = SetFocus(Some(window.hwnd));
+                assert_eq!(GetFocus(), window.hwnd, "ABA: focus did not leave EDIT");
                 let _ = SetFocus(Some(hwnd));
+                assert_eq!(GetFocus(), hwnd, "ABA: focus did not return to EDIT");
             },
             1 => {
                 window.set_input_policy(false, false).unwrap();

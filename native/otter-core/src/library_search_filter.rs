@@ -16,7 +16,8 @@ impl IndexText {
                 if !text.0.is_empty() {
                     text.0.push(' ');
                 }
-                text.0.extend(field.chars().flat_map(char::to_lowercase));
+                // Match the query's whole-string casing, including final sigma.
+                text.0.push_str(&field.to_lowercase());
             }
         }
         text
@@ -101,11 +102,13 @@ mod tests {
             "800 × 600 · 2026-11-01",
             "Unit-B",
             "Synthetic Editor",
-            snippet.as_str(),
+            &format!("{} ΟΔΥΣΣΕΎΣ", snippet.as_str()),
         );
         for (query, matches) in [
             ("600 editor 合成", true),
             ("2026 unit-b 字 注", true),
+            ("ΟΔΥΣΣΕΎΣ", true),
+            ("οδυσσεύς", true),
             ("", true),
             ("hidden", false),
             ("absent", false),

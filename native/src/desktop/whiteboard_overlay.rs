@@ -226,10 +226,11 @@ unsafe fn run_screen_whiteboard(owner: HWND, state: &State) -> Result<()> {
     let mut msg = MSG::default();
     while !session.is_closed() && IsWindow(Some(owner)).as_bool() {
         let ret = GetMessageW(&mut msg, None, 0, 0).0;
-        if ret <= 0 {
-            if ret == 0 {
-                PostQuitMessage(msg.wParam.0 as i32);
-            }
+        if ret < 0 {
+            return Err(Error::from_win32());
+        }
+        if ret == 0 {
+            PostQuitMessage(msg.wParam.0 as i32);
             break;
         }
         if msg.message == WM_KEYDOWN && msg.hwnd != session.canvas_hwnd() {
@@ -249,26 +250,25 @@ unsafe fn run_screen_whiteboard(owner: HWND, state: &State) -> Result<()> {
     let exported = session.take_save_pin_snapshot();
     drop(session);
     if let Some(snapshot) = exported {
-        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+        // Wait for the dismissed board to leave the composed screen before sampling.
+        windows::Win32::Graphics::Dwm::DwmFlush()?;
         let w = (bounds.right - bounds.left).max(1);
         let h = (bounds.bottom - bounds.top).max(1);
-        if let Ok(tile) = super::capture::region(bounds.left, bounds.top, w, h) {
-            if let Ok(composed) = super::display_composition::compose(
-                &tile,
-                &snapshot,
-                &std::sync::atomic::AtomicBool::new(false),
-            ) {
-                let _ = super::open_job::start_pin(
-                    owner,
-                    state,
-                    composed,
-                    Some(POINT {
-                        x: bounds.left,
-                        y: bounds.top,
-                    }),
-                );
-            }
-        }
+        let tile = super::capture::region(bounds.left, bounds.top, w, h)?;
+        let composed = super::display_composition::compose(
+            &tile,
+            &snapshot,
+            &std::sync::atomic::AtomicBool::new(false),
+        )?;
+        super::open_job::start_pin(
+            owner,
+            state,
+            composed,
+            Some(POINT {
+                x: bounds.left,
+                y: bounds.top,
+            }),
+        )?;
     }
     Ok(())
 }

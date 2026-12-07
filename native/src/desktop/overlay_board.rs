@@ -98,7 +98,7 @@ impl OverlayBoard {
         self.special == OverlaySpecial::PassThrough
     }
 
-    fn clear_transient(&mut self) {
+    pub(super) fn clear_transient(&mut self) {
         self.canvas.editor.cancel();
         self.canvas.path_drag = None;
         self.trail.lift();

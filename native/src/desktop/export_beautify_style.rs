@@ -27,15 +27,7 @@ impl Settings {
                 "Beautify padding exceeds output limits",
             ));
         }
-        let colors = match value["backgroundId"].as_str().unwrap_or("sunset") {
-            "ocean" => ([33, 147, 176], [109, 213, 237]),
-            "violet" => ([142, 45, 226], [74, 0, 224]),
-            "mint" => ([17, 153, 142], [56, 239, 125]),
-            "slate" => ([35, 37, 38], [65, 67, 69]),
-            "white" => ([255; 3], [255; 3]),
-            "graphite" => ([31, 41, 51], [31, 41, 51]),
-            _ => ([255, 126, 95], [254, 180, 123]),
-        };
+        let colors = Self::preset_colors(value["backgroundId"].as_str().unwrap_or("sunset"));
         Ok(Some(Self {
             ratio: Default::default(),
             header: Header::None,
@@ -48,5 +40,17 @@ impl Settings {
             shadow_offset: (raw_padding / 4.0).round().max(4.0) as u32,
             colors,
         }))
+    }
+
+    pub(in crate::desktop) fn preset_colors(id: &str) -> ([u8; 3], [u8; 3]) {
+        match id {
+            "ocean" => ([33, 147, 176], [109, 213, 237]),
+            "violet" => ([142, 45, 226], [74, 0, 224]),
+            "mint" => ([17, 153, 142], [56, 239, 125]),
+            "slate" => ([35, 37, 38], [65, 67, 69]),
+            "white" => ([255; 3], [255; 3]),
+            "graphite" => ([31, 41, 51], [31, 41, 51]),
+            _ => ([255, 126, 95], [254, 180, 123]),
+        }
     }
 }

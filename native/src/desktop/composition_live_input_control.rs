@@ -177,4 +177,14 @@ impl LiveWindow {
             input.request = Some(true);
         }
     }
+    #[cfg(test)]
+    pub(crate) fn source_activation_requested(&self) -> bool {
+        let input = self.state.input.borrow();
+        input.allowed
+            && input.desired
+            && !input.remote
+            && !input.failed
+            && (input.request == Some(true)
+                || input.events.iter().any(|event| *event != Event::Leave))
+    }
 }

@@ -1,6 +1,7 @@
-//! Disk hints contain no credentials/scenes and cannot directly restore authorized owners; file tests use only linshi.
+//! Disk hints cannot directly restore authorized owners. File tests own a unique
+//! directory under the repository scratch root.
 use super::*;
-use std::path::PathBuf;
+use std::{fs, io, path::PathBuf};
 
 fn record() -> Record {
     Record {
@@ -19,9 +20,39 @@ fn record() -> Record {
         in_flight: false,
     }
 }
-fn directory() -> PathBuf {
-    let guid = unsafe { windows::Win32::System::Com::CoCreateGuid() }.unwrap();
-    crate::test_temp_root().join(format!("surface-journal-{guid:?}"))
+struct Directory {
+    path: PathBuf,
+    resolved: PathBuf,
+}
+impl Directory {
+    fn new() -> Self {
+        let guid = unsafe { windows::Win32::System::Com::CoCreateGuid() }.unwrap();
+        let base = crate::test_temp_root();
+        let name = format!("surface-journal-{guid:?}");
+        let resolved = base.canonicalize().unwrap().join(&name);
+        let path = base.join(name);
+        fs::create_dir(&path).unwrap();
+        assert_eq!(path.canonicalize().unwrap(), resolved);
+        Self { path, resolved }
+    }
+
+    fn clean(&self) -> io::Result<()> {
+        if self.path.canonicalize()? != self.resolved {
+            return Err(io::Error::other("Surface fixture directory changed"));
+        }
+        fs::remove_dir_all(&self.resolved)
+    }
+}
+impl Drop for Directory {
+    fn drop(&mut self) {
+        if let Err(error) = self.clean() {
+            if std::thread::panicking() {
+                eprintln!("Surface fixture cleanup failed: {error}");
+            } else {
+                panic!("Surface fixture cleanup failed: {error}");
+            }
+        }
+    }
 }
 #[test]
 fn recovery_file_reader_rejects_device_paths_relative_paths_and_alternate_streams() {
@@ -38,7 +69,8 @@ fn recovery_file_reader_rejects_device_paths_relative_paths_and_alternate_stream
         let error = crate::surface_recovery_store::load(std::path::Path::new(path)).unwrap_err();
         assert_eq!(error.to_string(), message, "{path}");
     }
-    let ordinary = crate::surface_recovery_store::save(&directory(), &[record()]).unwrap();
+    let root = Directory::new();
+    let ordinary = crate::surface_recovery_store::save(&root.path, &[record()]).unwrap();
     assert_eq!(
         crate::surface_recovery_store::load(&ordinary).unwrap(),
         vec![record()]
@@ -79,10 +111,11 @@ fn malformed_extended_noncanonical_and_oversized_metadata_fail_closed() {
 }
 #[test]
 fn store_roundtrips_without_overwriting_previous_or_partial_files() {
-    let root = directory();
-    let first = crate::surface_recovery_store::save(&root, &[record()]).unwrap();
+    let fixture = Directory::new();
+    let root = &fixture.path;
+    let first = crate::surface_recovery_store::save(root, &[record()]).unwrap();
     let original = std::fs::read(&first).unwrap();
-    let second = crate::surface_recovery_store::save(&root, &[record()]).unwrap();
+    let second = crate::surface_recovery_store::save(root, &[record()]).unwrap();
     assert_ne!(first, second);
     assert_eq!(std::fs::read(&first).unwrap(), original);
     assert_eq!(
@@ -92,13 +125,14 @@ fn store_roundtrips_without_overwriting_previous_or_partial_files() {
     let partial = root.join("surface-recovery/surface-002.json");
     std::fs::write(&partial, b"{\"version\":1").unwrap();
     assert!(crate::surface_recovery_store::load(&partial).is_err());
-    let third = crate::surface_recovery_store::save(&root, &[record()]).unwrap();
+    let third = crate::surface_recovery_store::save(root, &[record()]).unwrap();
     assert!(third.ends_with("surface-003.json"));
     assert_eq!(std::fs::read(partial).unwrap(), b"{\"version\":1");
 }
 #[test]
 fn store_quota_is_shared_across_concurrent_writers_and_never_evicts() {
-    let root = directory();
+    let fixture = Directory::new();
+    let root = &fixture.path;
     std::fs::create_dir_all(root.join("surface-recovery")).unwrap();
     for index in 0..127 {
         std::fs::write(
@@ -122,5 +156,5 @@ fn store_quota_is_shared_across_concurrent_writers_and_never_evicts() {
         std::fs::read(root.join("surface-recovery/surface-000.json")).unwrap(),
         b"old"
     );
-    assert!(crate::surface_recovery_store::save(&root, &[record()]).is_err());
+    assert!(crate::surface_recovery_store::save(root, &[record()]).is_err());
 }

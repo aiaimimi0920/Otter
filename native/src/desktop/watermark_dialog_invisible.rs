@@ -86,7 +86,6 @@ pub(super) unsafe fn handle_subtab_command(
     id: i32,
     mark: &mut Mark,
     xray: &mut bool,
-    detected: &mut String,
 ) -> bool {
     match id {
         INV_SWITCH => {
@@ -122,24 +121,73 @@ pub(super) unsafe fn handle_subtab_command(
             *xray = id == INV_LENS_XRAY;
             true
         }
-        _ => detector_command(h, id, detected),
+        _ => false,
     }
 }
 
-pub(super) unsafe fn detector_command(h: HWND, id: i32, detected: &mut String) -> bool {
-    match id {
-        DET_FILE | DET_CLIP => {
-            let key = read_field(h, DET_KEY);
-            let hit = if id == DET_FILE {
-                let Some(path) = watermark_detector::pick_image_file(h) else {
-                    return true;
-                };
-                watermark_detector::detect_path(&path, &key)
-            } else {
-                watermark_detector::detect_clipboard(h, &key)
-            };
-            let (status, meta) = if let Some(hit) = hit {
-                *detected = hit.payload;
+pub(super) const DETECTOR_TIMER: usize = 34;
+
+#[derive(Default)]
+pub(super) struct Detector {
+    job: Option<watermark_detector::Job>,
+    detected: String,
+    selecting: bool,
+}
+
+impl Detector {
+    pub(super) fn begin_selection(&mut self) -> bool {
+        if self.selecting || self.job.is_some() {
+            return false;
+        }
+        self.selecting = true;
+        true
+    }
+
+    pub(super) unsafe fn complete_selection(
+        &mut self,
+        h: HWND,
+        input: Option<watermark_detector::Input>,
+        key: String,
+    ) {
+        self.selecting = false;
+        let Some(input) = input else { return };
+        self.detected.clear();
+        if SetTimer(Some(h), DETECTOR_TIMER, 50, None) == 0 {
+            self.display(h, "watermark-detect-worker-failed", "");
+            return;
+        }
+        match watermark_detector::Job::start(input, key) {
+            Ok(job) => {
+                self.job = Some(job);
+                self.display(h, "watermark-detect-running", "");
+                detector_inputs(h, false);
+            }
+            Err(error) => {
+                let _ = KillTimer(Some(h), DETECTOR_TIMER);
+                self.display(h, error, "");
+            }
+        }
+    }
+
+    unsafe fn display(&mut self, h: HWND, status: &str, meta: &str) {
+        let _ = label(h, DET_STATUS, tr(status));
+        let _ = label(h, DET_META, meta);
+        let _ = label(h, DET_OUT, &self.detected);
+        if let Ok(copy_btn) = GetDlgItem(Some(h), DET_COPY) {
+            let _ = EnableWindow(copy_btn, !self.detected.is_empty());
+            let _ = InvalidateRect(Some(copy_btn), None, false);
+        }
+    }
+
+    pub(super) unsafe fn poll(&mut self, h: HWND) {
+        let Some(result) = self.job.as_mut().and_then(watermark_detector::Job::poll) else {
+            return;
+        };
+        self.job = None;
+        let _ = KillTimer(Some(h), DETECTOR_TIMER);
+        let (status, meta) = match result {
+            Ok(Some(hit)) => {
+                self.detected = hit.payload;
                 (
                     "watermark-detect-crc-ok",
                     tr_fmt(
@@ -150,24 +198,25 @@ pub(super) unsafe fn detector_command(h: HWND, id: i32, detected: &mut String) -
                         ],
                     ),
                 )
-            } else {
-                detected.clear();
-                ("watermark-detect-none-short", String::new())
-            };
-            let _ = label(h, DET_STATUS, tr(status));
-            let _ = label(h, DET_META, &meta);
-            let _ = label(h, DET_OUT, detected);
-            if let Ok(copy_btn) = GetDlgItem(Some(h), DET_COPY) {
-                let _ = EnableWindow(copy_btn, !detected.is_empty());
-                let _ = InvalidateRect(Some(copy_btn), None, false);
             }
-            true
+            Ok(None) => ("watermark-detect-none-short", String::new()),
+            Err(error) => (error, String::new()),
+        };
+        self.display(h, status, &meta);
+        detector_inputs(h, true);
+    }
+
+    pub(super) unsafe fn copy(&self, h: HWND) {
+        watermark_detector::copy_text(h, &self.detected);
+    }
+}
+
+unsafe fn detector_inputs(h: HWND, enabled: bool) {
+    for id in [DET_KEY, DET_CLIP, DET_FILE] {
+        if let Ok(control) = GetDlgItem(Some(h), id) {
+            let _ = EnableWindow(control, enabled);
+            let _ = InvalidateRect(Some(control), None, false);
         }
-        DET_COPY => {
-            watermark_detector::copy_text(h, detected);
-            true
-        }
-        _ => false,
     }
 }
 

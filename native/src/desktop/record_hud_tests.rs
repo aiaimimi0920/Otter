@@ -23,6 +23,79 @@ fn placement_rejects_overlap_and_uses_signed_physical_bounds() {
     }
 }
 #[test]
+fn recording_hud_stale_drag_cannot_move_window_or_release_new_capture() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
+        let hud = Hud {
+            hint: Default::default(),
+            window: None,
+            rect: rect(100, 100, 240, 240),
+            work: rect(0, 0, 1920, 1080),
+            launch: Box::new(|_, _, _| panic!("moving the HUD may not start recording")),
+            flags: Default::default(),
+            fps: Cell::new(30),
+            last_status: Cell::new(None),
+            closing: Cell::new(false),
+            job: Default::default(),
+            output: Default::default(),
+            ui: Default::default(),
+        };
+        let window = crate::desktop::Window(
+            CreateDialogIndirectParamW(
+                None,
+                template().as_ptr().cast(),
+                None,
+                Some(proc),
+                LPARAM(&hud as *const _ as isize),
+            )
+            .unwrap(),
+        );
+        let other = crate::desktop::Window(
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("capture fixture"),
+                WS_POPUP,
+                0,
+                0,
+                32,
+                32,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let send = |msg, x: isize, y: isize| {
+            SendMessageW(window.0, msg, None, Some(LPARAM(x | (y << 16))))
+        };
+        let bounds = || {
+            let mut r = RECT::default();
+            GetWindowRect(window.0, &mut r).unwrap();
+            r
+        };
+        for cancel in [WM_CANCELMODE, WM_CAPTURECHANGED] {
+            send(WM_LBUTTONDOWN, 2, 4);
+            assert_eq!(GetCapture(), window.0);
+            if cancel == WM_CANCELMODE {
+                send(cancel, 0, 0);
+                assert_ne!(GetCapture(), window.0);
+            }
+            SetCapture(other.0);
+            assert_eq!(GetCapture(), other.0);
+            let before = bounds();
+            send(WM_MOUSEMOVE, 140, 120);
+            send(WM_LBUTTONUP, 140, 120);
+            assert!(hud.ui.dragging.get().is_none());
+            assert_eq!(bounds(), before);
+            assert_eq!(GetCapture(), other.0);
+            ReleaseCapture().unwrap();
+        }
+    });
+}
+
+#[test]
 fn private_recording_window_moves_minimizes_closes_and_rejects_protection() {
     crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
         use windows::Win32::UI::HiDpi::*;

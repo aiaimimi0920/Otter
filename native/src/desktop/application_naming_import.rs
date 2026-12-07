@@ -1,6 +1,6 @@
 //! Explicit naming-preference import; leave the file unchanged and validate original owner/settings snapshot at completion.
 use super::*;
-use crate::file_naming_settings::Settings;
+use crate::{app_settings_document::RulerOptions, file_naming_settings::Settings};
 use std::{os::windows::ffi::OsStringExt, path::PathBuf};
 use windows::Win32::UI::Controls::Dialogs::*;
 
@@ -11,6 +11,7 @@ pub(super) struct Pending {
     before: Settings,
     before_cache: crate::cache_policy::Policy,
     before_recycle: crate::session_library::recycle::policy::Policy,
+    before_appearance: (RulerOptions, bool),
     job: crate::desktop::naming_import_job::Job,
 }
 impl Pending {
@@ -34,6 +35,10 @@ pub(super) unsafe fn request(hwnd: HWND, state: &State) -> Result<()> {
     Ok(())
 }
 impl Application {
+    fn import_appearance(&self) -> (RulerOptions, bool) {
+        (self.ruler_options.get(), self.opacity_floor_locked.get())
+    }
+
     pub(in crate::desktop) fn install_profile_target(
         &mut self,
         target: Option<std::path::PathBuf>,
@@ -166,6 +171,12 @@ impl Application {
                     "Cache or recycle settings changed during import",
                 ));
             }
+            if self.import_appearance() != pending.before_appearance {
+                return Err(Error::new(
+                    E_ABORT,
+                    "Ruler or pin opacity settings changed during import",
+                ));
+            }
             if !self.documents.iter().any(|doc| {
                 doc.state.unit_id == pending.origin
                     && doc.is_alive()
@@ -213,6 +224,7 @@ impl Application {
                     || self.source_window(&pending.origin) != Some(hwnd)
                     || self.cache_policy.get() != pending.before_cache
                     || self.recycle_policy != pending.before_recycle
+                    || self.import_appearance() != pending.before_appearance
                     || !self.documents.iter().any(|doc| {
                         doc.state.unit_id == pending.origin
                             && doc.is_alive()
@@ -261,6 +273,7 @@ impl Application {
         let before = self.naming.borrow().clone();
         let before_cache = self.cache_policy.get();
         let before_recycle = self.recycle_policy;
+        let before_appearance = self.import_appearance();
         let doc = self
             .documents
             .iter()
@@ -274,6 +287,7 @@ impl Application {
             || *self.naming.borrow() != before
             || self.cache_policy.get() != before_cache
             || self.recycle_policy != before_recycle
+            || self.import_appearance() != before_appearance
         {
             return Err(Error::new(
                 E_ABORT,
@@ -289,6 +303,7 @@ impl Application {
             before,
             before_cache,
             before_recycle,
+            before_appearance,
             job,
         });
         Ok(())

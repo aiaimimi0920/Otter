@@ -60,17 +60,29 @@ pub(in crate::desktop) unsafe fn gesture(
     ) {
         return false;
     }
-    if msg == WM_LBUTTONDOWN
-        && s.canvas.borrow().ruler.enabled
-        && !super::super::procedure::focus_host(hwnd, s)
-    {
-        return true;
+    let editable = super::super::group_lock::pin::locks(s).allows_edit();
+    if msg == WM_LBUTTONDOWN && s.canvas.borrow().ruler.enabled {
+        // Ruler dispatch precedes the group's ordinary mouse-input path.
+        if !editable {
+            return false;
+        }
+        if !super::super::procedure::focus_host(hwnd, s) {
+            return true;
+        }
     }
     let Ok(mut c) = s.canvas.try_borrow_mut() else {
         return false;
     };
     if msg == WM_CONTEXTMENU {
-        if lp.0 == -1 || !local_pin(&c) || !c.ruler.list.visible(c.ruler.enabled) {
+        // Locks still allow the ordinary context menu, but not geometry edits.
+        if lp.0 == -1
+            || !editable
+            || !local_pin(&c)
+            || s.resolved_display.borrow().is_some()
+            || !display_snapshot::settled(&c)
+            || !c.ruler.list.current(&c.editor)
+            || !c.ruler.list.visible(c.ruler.enabled)
+        {
             return false;
         }
         let mut p = POINT {

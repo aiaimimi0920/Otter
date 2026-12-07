@@ -62,7 +62,10 @@ fn actual_file_loader_validates_pixels_type_capacity_and_cancellation() {
         .set_len((crate::sticker_image_params::MAX_FILE_BYTES + 1) as u64)
         .unwrap();
     let error = Asset::load(&file.0, &AtomicBool::new(false)).err().unwrap();
-    assert_eq!(error.message(), "请选择不超过32 MiB的普通图片文件");
+    assert_eq!(
+        error.message(),
+        crate::ui_text::text("app-sticker-file-limit")
+    );
 }
 #[test]
 fn webp_and_bmp_are_real_decodable_uploads_not_merely_extension_filters() {

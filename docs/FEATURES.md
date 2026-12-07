@@ -14,10 +14,10 @@ the capability catalog, and installed capabilities.
 | Region element snapping | Before dragging in ordinary region capture, hover over a control. Wheel up to its parent, down to its child, then click the highlighted rectangle. |
 | Lock one pin | Press `L` in browse mode, or toggle the lock in the pin menu. Unlike mouse pass-through, this keeps the context menu and copy available. |
 | Find saved items | Type in the history window to filter saved metadata, or browse Favorites in the pin menu. |
-| Stitch selected pins | Select 2–16 static pins. Configure stitch offers equal-size alignment, spacing, background, and direct PNG export without creating a pin. The source pins remain editable. |
+| Stitch selected pins | Select 2–16 static pins. Configure stitch offers adaptive alignment, spacing, and direct PNG export with transparent gaps. The source pins remain editable. |
 | Split long pins | In PNG export, split a pin wider or taller than 2400 px into numbered pages. Completed pages survive a later collision. |
 | Review stamps | The number tool also places ✓, ✗, ! and ? badges. Click for the configured radius or drag to size. Stamps do not consume a number. |
-| Leader bubbles | Drag from a target to a text box, type inline, then move the box or retarget the tip independently. |
+| Leader bubbles | Press to place the text box, drag to the target, then type inline. Move the box or retarget the tip independently. |
 | Hover pixel ruler | Static local pins can measure visible color runs in ordinary export pixels, using only the presented Otter surface. The guides do not become annotations. |
 | Beautify | The `Ctrl+S` export dialog previews effects as thumbnails. Saving the image does not remember its beautify style for the next export. |
 | Pin editing | `Ctrl+E` for crop, brush, text, shapes, blur, mosaic and opaque redaction; `Ctrl+Z`/`Ctrl+Y` to undo/redo |

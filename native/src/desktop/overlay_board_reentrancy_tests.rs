@@ -219,6 +219,9 @@ fn text_and_three_stage_callout_use_pin_inline_edit_without_modal_dialog() {
             true,
         )
         .unwrap();
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(session.canvas_hwnd(), &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
         let init_sz = board.borrow_mut().sync_inline_frame(&callout_spec, "");
         let inline = InlineBoardEdit::spawn(
             session.canvas_hwnd(),
@@ -228,6 +231,8 @@ fn text_and_three_stage_callout_use_pin_inline_edit_without_modal_dialog() {
             init_sz,
         )
         .unwrap();
+        GetWindowDisplayAffinity(inline.popup_hwnd(), &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
         let mut rc = RECT::default();
         GetWindowRect(inline.popup_hwnd(), &mut rc).unwrap();
         assert!(

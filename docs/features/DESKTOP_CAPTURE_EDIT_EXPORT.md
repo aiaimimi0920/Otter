@@ -15,10 +15,10 @@ a hardware acceptance record.
 * **Stitch selected pins:** Ctrl-select 2–16 static pins and right-click one
   of them. Choose horizontal, vertical or grid. Each pin's committed display
   is rendered separately, including redactions. The new pin contains only
-  flattened pixels. Quick commands center at original size on white, with no gap.
-  **Configure stitch** also offers adaptive alignment, 0–64 px spacing, and
-  a hex background color. Enter an absolute PNG path and choose **Export PNG**
-  to write directly without creating a pin or replacing an existing file.
+  flattened pixels. Quick commands center at original size with no gap.
+  **Configure stitch** offers adaptive alignment and 0–64 px spacing. Gaps and
+  uncovered areas are transparent. Choose **Export file…**, then select a new
+  PNG path to save without creating a pin or replacing an existing file.
 
 * **Split a long pin:** If either dimension exceeds 2400 px, the export panel
   offers PNG pages. Select 16:9 (landscape), A4 (portrait), or enter the desired
@@ -36,7 +36,11 @@ a hardware acceptance record.
   edit entry and Escape dismissal are blocked; it does not enable pass-through.
   Corner lock badges are display chrome and are not exported.
 
-* **Recording limits:** Silent region/window capture allows five minutes; explicit audio capture retains its one-minute limit. The private lossless staging file and the final output each have a 256 MiB limit, which noisy footage can reach earlier. The selected 15, 30 or 60 fps is an admission ceiling, not a guarantee of new source frames. Silent MP4 stores an unchanged interval as one sample with its duration instead of manufacturing duplicate images.
+* **Recording limits:** Region and window recordings allow up to three minutes of active capture,
+  with or without explicitly enabled system audio. Private staging and the final output are each
+  capped at 5 GiB and can reach that limit earlier. The selected 15, 30 or 60 fps is an admission
+  ceiling, not a guarantee of new source frames. Silent MP4 stores an unchanged interval as one
+  sample with its duration instead of manufacturing duplicate images.
 * **Search stored items:** History matches stored color, ID, dimensions and UTC date.
 
 * **Built-in shortcuts:** Choose the authorized Otter device in Loom, edit its
@@ -57,9 +61,9 @@ a hardware acceptance record.
   the copy or close the new pin. Ordinary exit waits for admitted archive writes;
   an already saved workspace does not allow system logoff while an output is
   pending. Archiving is not a copy of editable workspace history.
-* **Solid redaction:** Under Mosaic, enable **Solid redaction** to overwrite covered pixels, including fractional edges. Unlike an opaque-looking vector shape, the public clipboard publishes only flat pixels. Otter can paste an editable copy while the clipboard still belongs to that copy operation.
+* **Solid redaction:** Choose **Solid redaction** from the effect tool group to overwrite covered pixels, including fractional edges. Unlike an opaque-looking vector shape, the public clipboard publishes only flat pixels. Otter can paste an editable copy while the clipboard still belongs to that copy operation.
 * **Copying a pin:** `Ctrl+C` queues the image; it does not wait for encoding or for another app to release the clipboard. Wait for **Pin image copied** before pasting in another window. An earlier paste can still read the previous image. This confirms a completed write, not ongoing ownership: a subsequent copy in another app takes precedence.
-* **Beautified export:** Open the detailed export panel (`Ctrl+S` or **Export**). Choose an effect or return to Original. A preset or custom `X:Y` ratio adds outer canvas without stretching the image. The two preview buttons compare the redacted input with a thumbnail of the effect; neither changes the draft. The preview does not show exact compression artifacts or file size, and its transparency checkerboard is not exported. Confirming encodes the full-resolution image from the current draft. Saving the image does not remember its beautify style. Save a watermark template explicitly to reuse it as a default.
+* **Beautified export:** Open the detailed export panel (`Ctrl+S` or **Export**). Choose an effect or return to Original. A preset or custom `X:Y` ratio adds outer canvas without stretching the image. The two preview buttons compare the redacted input with a thumbnail of the effect; neither changes the draft. The preview does not show exact compression artifacts or file size, and its transparency checkerboard is not exported. Confirming encodes the full-resolution image from the current draft. Saving does not remember the beautify style or change the default watermark. Manage the default watermark in Loom.
 * **Region release:** Ordinary release pins immediately. Hold the left button and pause the mouse to nudge the pointer and end corner one physical pixel with the arrows. No extra confirmation. Holding `Ctrl` (copy only), `Alt` (pin and edit), or `Ctrl+Shift` (open export) on release commits immediately.
 * **Static editing:** Rectangular Blur/Mosaic use the same effects as their brush
   counterparts. Text boxes have wrapping and padding; serial arrows keep the number's

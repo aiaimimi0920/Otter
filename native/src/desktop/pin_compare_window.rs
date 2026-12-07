@@ -4,7 +4,7 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use windows::Win32::{
     System::LibraryLoader::GetModuleHandleW,
-    UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+    UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
 };
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_compare_entry_tests.rs"]
@@ -109,6 +109,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_KEYUP
             | WM_KILLFOCUS
             | WM_CAPTURECHANGED
+            | WM_CANCELMODE
             | WM_LBUTTONDOWN
             | WM_MBUTTONDOWN
             | WM_LBUTTONUP
@@ -162,7 +163,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         WM_KEYUP if w.0 == 0x20 => v.blink = Some(false),
         WM_KILLFOCUS if v.blink == Some(true) => v.blink = Some(false),
         WM_CAPTURECHANGED => v.drag = None,
+        WM_CANCELMODE => {
+            v.drag = None;
+            capture = Some(false);
+        }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+            if v.drag.is_some() || !GetCapture().is_invalid() {
+                return LRESULT(0);
+            }
             let pan = msg == WM_MBUTTONDOWN;
             if !pan {
                 v.blink = None;
@@ -172,6 +180,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             capture = Some(true);
         }
         WM_LBUTTONUP | WM_MBUTTONUP => {
+            if v.drag.is_none_or(|(pan, _)| pan != (msg == WM_MBUTTONUP)) {
+                return LRESULT(0);
+            }
             v.drag = None;
             capture = Some(false);
         }
@@ -203,17 +214,22 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
     let title = retitle.then(|| v.title());
     drop(slot);
-    if let Some(title) = title {
-        let _ = SetWindowTextW(h, &HSTRING::from(title));
-    }
     match capture {
         Some(true) => {
             SetCapture(h);
+            if GetCapture() != h {
+                if let Some(view) = route.view.borrow_mut().as_mut() {
+                    view.drag = None;
+                }
+            }
         }
-        Some(false) => {
+        Some(false) if GetCapture() == h => {
             let _ = ReleaseCapture();
         }
-        None => {}
+        _ => {}
+    }
+    if let Some(title) = title {
+        let _ = SetWindowTextW(h, &HSTRING::from(title));
     }
     let _ = InvalidateRect(Some(h), None, false);
     LRESULT(0)

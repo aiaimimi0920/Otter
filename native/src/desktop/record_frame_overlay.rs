@@ -32,6 +32,14 @@ struct FrameState {
     drag: Cell<Option<(u8, POINT, RECT)>>,
 }
 
+impl FrameState {
+    unsafe fn end_drag(&self, hwnd: HWND) {
+        if self.drag.take().is_some() && GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+    }
+}
+
 fn bgr(rgb: u32) -> COLORREF {
     COLORREF(((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF))
 }
@@ -82,18 +90,27 @@ fn hit_handle(w: i32, h: i32, pt: POINT) -> Option<u8> {
 }
 
 fn apply_resize(start: RECT, mon: RECT, idx: u8, dx: i32, dy: i32) -> RECT {
+    // A prepared selection can be narrower than MIN_SIDE. If this handle
+    // cannot reach that size on its monitor, leave the edge for the opposite handle.
+    let edge = |old: i32, delta: i32, min, max| {
+        if min <= max {
+            old.saturating_add(delta).clamp(min, max)
+        } else {
+            old
+        }
+    };
     let mut r = start;
     if matches!(idx, 0 | 6 | 7) {
-        r.left = (start.left + dx).clamp(mon.left, r.right - MIN_SIDE);
+        r.left = edge(start.left, dx, mon.left, r.right.saturating_sub(MIN_SIDE));
     }
     if matches!(idx, 2 | 3 | 4) {
-        r.right = (start.right + dx).clamp(r.left + MIN_SIDE, mon.right);
+        r.right = edge(start.right, dx, r.left.saturating_add(MIN_SIDE), mon.right);
     }
     if matches!(idx, 0 | 1 | 2) {
-        r.top = (start.top + dy).clamp(mon.top, r.bottom - MIN_SIDE);
+        r.top = edge(start.top, dy, mon.top, r.bottom.saturating_sub(MIN_SIDE));
     }
     if matches!(idx, 4 | 5 | 6) {
-        r.bottom = (start.bottom + dy).clamp(r.top + MIN_SIDE, mon.bottom);
+        r.bottom = edge(start.bottom, dy, r.top.saturating_add(MIN_SIDE), mon.bottom);
     }
     r
 }
@@ -157,13 +174,18 @@ unsafe extern "system" fn frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_LBUTTONDOWN if !st.recording.get() && st.allow_resize => {
             let mut wrc = RECT::default();
-            let _ = GetWindowRect(h, &mut wrc);
+            if GetWindowRect(h, &mut wrc).is_err() {
+                return LRESULT(0);
+            }
             let local = POINT {
                 x: lp.0 as i16 as i32,
                 y: (lp.0 >> 16) as i16 as i32,
             };
             if let Some(idx) = hit_handle(wrc.right - wrc.left, wrc.bottom - wrc.top, local) {
                 SetCapture(h);
+                if GetCapture() != h {
+                    return LRESULT(0);
+                }
                 st.drag.set(Some((
                     idx,
                     POINT {
@@ -175,10 +197,12 @@ unsafe extern "system" fn frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_MOUSEMOVE => {
+        WM_MOUSEMOVE if !st.recording.get() && GetCapture() == h => {
             if let Some((idx, start_pt, start_rc)) = st.drag.get() {
                 let mut wrc = RECT::default();
-                let _ = GetWindowRect(h, &mut wrc);
+                if GetWindowRect(h, &mut wrc).is_err() {
+                    return LRESULT(0);
+                }
                 let cur = POINT {
                     x: wrc.left + (lp.0 as i16 as i32),
                     y: wrc.top + ((lp.0 >> 16) as i16 as i32),
@@ -208,10 +232,12 @@ unsafe extern "system" fn frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_LBUTTONUP => {
-            if st.drag.take().is_some() && GetCapture() == h {
-                let _ = ReleaseCapture();
-            }
+        WM_LBUTTONUP | WM_CANCELMODE => {
+            st.end_drag(h);
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            st.drag.set(None);
             LRESULT(0)
         }
         WM_PAINT => {
@@ -315,6 +341,7 @@ impl FrameOverlay {
         allow_resize: bool,
     ) -> Result<Self> {
         ensure_class()?;
+        let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let ob = outer_bounds(rect);
         let raw = Box::into_raw(Box::new(FrameState {
             hud_hwnd,
@@ -336,7 +363,7 @@ impl FrameOverlay {
             (ob.bottom - ob.top).max(1),
             Some(hud_hwnd),
             None,
-            Some(HINSTANCE(GetModuleHandleW(None)?.0)),
+            Some(instance),
             Some(raw.cast()),
         ) {
             Ok(h) => h,
@@ -345,24 +372,19 @@ impl FrameOverlay {
                 return Err(e);
             }
         };
+        let overlay = Self { hwnd, raw };
         let _ = SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1usize as _)));
-        if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
-            let _ = DestroyWindow(hwnd);
-            drop(Box::from_raw(raw));
-            return Err(e);
-        }
+        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
         let mut affinity = 0;
         if GetWindowDisplayAffinity(hwnd, &mut affinity).is_err()
             || affinity != WDA_EXCLUDEFROMCAPTURE.0
         {
-            let _ = DestroyWindow(hwnd);
-            drop(Box::from_raw(raw));
             return Err(Error::from(E_ACCESSDENIED));
         }
         SetLayeredWindowAttributes(hwnd, bgr(KEY_RGB), 0, LWA_COLORKEY)?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(hwnd), None, false);
-        Ok(Self { hwnd, raw })
+        Ok(overlay)
     }
 
     pub fn current_rect(&self) -> RECT {
@@ -389,6 +411,7 @@ impl FrameOverlay {
         let changed_rec = (*self.raw).recording.replace(recording) != recording;
         let changed_pause = (*self.raw).paused.replace(paused) != paused;
         if changed_rec && recording {
+            (*self.raw).end_drag(self.hwnd);
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | (WS_EX_TRANSPARENT.0 as isize));
         }
@@ -409,3 +432,7 @@ impl Drop for FrameOverlay {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "record_frame_overlay_tests.rs"]
+mod tests;

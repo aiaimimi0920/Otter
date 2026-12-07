@@ -1,15 +1,17 @@
 //! Secondary property bar adapter for `OverlayStrip`: reuses Pin (`钉图`)'s exact
 //! `edit_properties::fields::fields_for`, `edit_properties::apply`, `color_dialog`, `installed_fonts`,
 //! `edit_properties::badge`, `edit_properties::align`, `edit_properties::split`, and `property_panel_captions`!
+use super::OverlayStrip;
 use crate::{
     desktop::{
         color_dialog::{self, Options as ColorOptions},
         edit_properties::{
-            self as props, align, apply, badge, fields, split, DASH, FILL, FONT, LEADER_COLOR,
+            align, apply, badge, fields, font_picker, split, DASH, FILL, FONT, LEADER_COLOR,
             ONLY_MARKS, RATIO, REVIEW_MARK, SHAPE, SOLID_COLOR, STROKE, TEXT_ALIGN_H, TEXT_ALIGN_V,
         },
         installed_fonts,
         overlay_board::{BoardOutcome, OverlayBoard, OverlaySpecial},
+        popup_menu::target::MenuTarget,
         property_panel_captions,
     },
     stroke_style::{Color, DashPattern},
@@ -21,8 +23,8 @@ use windows::{
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            IsWindow, SetWindowDisplayAffinity, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, WDA_EXCLUDEFROMCAPTURE,
+            SetWindowDisplayAffinity, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, WDA_EXCLUDEFROMCAPTURE,
         },
     },
 };
@@ -63,35 +65,61 @@ pub(super) unsafe fn refresh_properties(panel: HWND, context: u64, board: &Overl
 /// Execute a secondary property bar control action.
 /// Holds NO `RefCell<OverlayBoard>` borrow across modal popup message pumps (`track_menu` / `track_list` / `color_dialog::track`).
 pub(super) unsafe fn execute_property(
-    panel: HWND,
+    strip: &OverlayStrip,
     board: &RefCell<OverlayBoard>,
     id: u16,
-    popup_guard: &Cell<bool>,
+    current: &impl Fn() -> bool,
 ) -> Result<BoardOutcome> {
+    let panel = strip.panel;
     let Some(edit) = neuro_mini_ui::take_property_edit(panel, id) else {
         return Ok(BoardOutcome::Idle);
     };
     let menu_req = split::take_menu_request(panel, id);
+    let Some(root) = neuro_mini_ui::property_window(panel) else {
+        return Ok(BoardOutcome::Idle);
+    };
+    let target = {
+        let b = board.borrow();
+        if edit.context != strip.prop_context.get()
+            || b.special != OverlaySpecial::None
+            || id == ONLY_MARKS
+            || !fields::fields_for(&b.canvas, panel)
+                .iter()
+                .any(|f| f.id == id)
+        {
+            return Ok(BoardOutcome::Idle);
+        }
+        MenuTarget::capture(&b.canvas)
+    };
+    let valid = || {
+        current()
+            && strip.prop_context.get() == edit.context
+            && neuro_mini_ui::property_window(panel) == Some(root)
+            && board
+                .try_borrow()
+                .is_ok_and(|b| b.special == OverlaySpecial::None && target.matches(&b.canvas))
+    };
+    let popup_guard = &strip.popup_open;
     if id == REVIEW_MARK && menu_req {
         let _exp = split::ExpandedGuard::enter(panel, REVIEW_MARK);
-        track_badge_menu(panel, board, popup_guard)?;
+        track_badge_menu(panel, board, popup_guard, &valid)?;
         return Ok(BoardOutcome::Repaint);
     }
     if matches!(id, TEXT_ALIGN_H | TEXT_ALIGN_V) && menu_req {
         let _exp = split::ExpandedGuard::enter(panel, id);
-        track_align_menu(panel, board, id, popup_guard)?;
+        track_align_menu(panel, board, id, popup_guard, &valid)?;
         return Ok(BoardOutcome::Repaint);
     }
     if matches!(id, STROKE | FILL | SOLID_COLOR | LEADER_COLOR) {
-        track_color_popup(panel, board, id, popup_guard)?;
+        track_color_popup(panel, board, id, popup_guard, &valid)?;
         return Ok(BoardOutcome::Repaint);
     }
     if id == FONT {
-        track_font_popup(panel, board, popup_guard)?;
+        track_font_popup(panel, board, popup_guard, &valid)?;
         return Ok(BoardOutcome::Repaint);
     }
     if matches!(id, DASH | SHAPE) {
-        track_dash_or_shape_menu(panel, board, id, popup_guard)?;
+        track_dash_or_shape_menu(panel, board, id, popup_guard, &valid)?;
         return Ok(BoardOutcome::Repaint);
     }
     let mut b = board.borrow_mut();
@@ -109,6 +137,7 @@ unsafe fn track_color_popup(
     board: &RefCell<OverlayBoard>,
     id: u16,
     popup_guard: &Cell<bool>,
+    valid: &impl Fn() -> bool,
 ) -> Result<()> {
     let Some(anchor) = neuro_mini_ui::property_anchor(panel, id) else {
         return Ok(());
@@ -122,10 +151,14 @@ unsafe fn track_color_popup(
             let Color(r, g, bl) = v.style.solid_mask().unwrap_or(v.style.color());
             Rgba::rgb(r, g, bl)
         } else if id == LEADER_COLOR {
-            let (Color(r, g, bl), a) = (
-                b.canvas.tool_profiles.callout_style.leader_color,
-                b.canvas.tool_profiles.callout_style.leader_alpha,
-            );
+            let (Color(r, g, bl), a) = v
+                .selected
+                .and_then(|i| b.canvas.editor.elements()[i].text.as_ref())
+                .and_then(|t| t.leader_color())
+                .unwrap_or((
+                    b.canvas.tool_profiles.callout_style.leader_color,
+                    b.canvas.tool_profiles.callout_style.leader_alpha,
+                ));
             Rgba {
                 r,
                 g,
@@ -171,7 +204,7 @@ unsafe fn track_color_popup(
     popup_guard.set(true);
     let res = color_dialog::track(owner, anchor, options);
     popup_guard.set(false);
-    if !IsWindow(Some(panel)).as_bool() {
+    if !valid() {
         return Ok(());
     }
     let res = res?;
@@ -202,21 +235,13 @@ unsafe fn track_font_popup(
     panel: HWND,
     board: &RefCell<OverlayBoard>,
     popup_guard: &Cell<bool>,
+    valid: &impl Fn() -> bool,
 ) -> Result<()> {
     let Some(anchor) = neuro_mini_ui::property_anchor(panel, FONT) else {
         return Ok(());
     };
-    let cur = {
-        let b = board.borrow();
-        let Some(v) = fields::view(&b.canvas) else {
-            return Ok(());
-        };
-        if v.tool == crate::editor::Tool::Serial {
-            b.canvas.tool_profiles.serial_font_family()
-        } else {
-            b.canvas.tool_profiles.text_font.family()
-        }
-        .to_owned()
+    let Some(cur) = font_picker::current(&board.borrow().canvas) else {
+        return Ok(());
     };
     let fonts = installed_fonts::list()?;
     let sel = fonts.iter().position(|n| *n == cur);
@@ -225,11 +250,11 @@ unsafe fn track_font_popup(
     let picked = neuro_mini_ui::track_list(panel, anchor, fonts.to_vec(), sel);
     let _ = neuro_mini_ui::set_property_expanded(panel, FONT, false);
     popup_guard.set(false);
-    if !IsWindow(Some(panel)).as_bool() {
+    if !valid() {
         return Ok(());
     }
-    if let Some(idx) = picked? {
-        apply::font(&mut board.borrow_mut().canvas, &fonts[idx], None)?;
+    if let Some(font) = picked?.and_then(|idx| fonts.get(idx)) {
+        apply::font(&mut board.borrow_mut().canvas, font, None)?;
     }
     Ok(())
 }
@@ -238,6 +263,7 @@ unsafe fn track_badge_menu(
     panel: HWND,
     board: &RefCell<OverlayBoard>,
     popup_guard: &Cell<bool>,
+    valid: &impl Fn() -> bool,
 ) -> Result<()> {
     let Some(anchor) = neuro_mini_ui::property_anchor(panel, REVIEW_MARK) else {
         return Ok(());
@@ -259,7 +285,7 @@ unsafe fn track_badge_menu(
     popup_guard.set(true);
     let picked = neuro_mini_ui::track_menu(owner, anchor, entries, false);
     popup_guard.set(false);
-    if !IsWindow(Some(panel)).as_bool() {
+    if !valid() {
         return Ok(());
     }
     if let Some(idx) = picked?.map(|v| v as usize - 1) {
@@ -277,14 +303,21 @@ unsafe fn track_align_menu(
     board: &RefCell<OverlayBoard>,
     id: u16,
     popup_guard: &Cell<bool>,
+    valid: &impl Fn() -> bool,
 ) -> Result<()> {
     let Some(anchor) = neuro_mini_ui::property_anchor(panel, id) else {
         return Ok(());
     };
     let entries: Vec<MenuItem> = {
         let b = board.borrow();
+        let Some(v) = fields::view(&b.canvas) else {
+            return Ok(());
+        };
+        let text = v
+            .selected
+            .and_then(|i| b.canvas.editor.elements()[i].text.as_ref());
         if id == TEXT_ALIGN_H {
-            let cur = b.canvas.tool_profiles.text_align_h;
+            let cur = text.map_or(b.canvas.tool_profiles.text_align_h, |t| t.align_h());
             align::H_CHOICES
                 .iter()
                 .enumerate()
@@ -298,7 +331,7 @@ unsafe fn track_align_menu(
                 })
                 .collect()
         } else {
-            let cur = b.canvas.tool_profiles.text_align_v;
+            let cur = text.map_or(b.canvas.tool_profiles.text_align_v, |t| t.align_v());
             align::V_CHOICES
                 .iter()
                 .enumerate()
@@ -317,7 +350,7 @@ unsafe fn track_align_menu(
     popup_guard.set(true);
     let picked = neuro_mini_ui::track_menu(owner, anchor, entries, false);
     popup_guard.set(false);
-    if !IsWindow(Some(panel)).as_bool() {
+    if !valid() {
         return Ok(());
     }
     if let Some(idx) = picked?.map(|v| v as usize - 1) {
@@ -331,6 +364,7 @@ unsafe fn track_dash_or_shape_menu(
     board: &RefCell<OverlayBoard>,
     id: u16,
     popup_guard: &Cell<bool>,
+    valid: &impl Fn() -> bool,
 ) -> Result<()> {
     let Some(anchor) = neuro_mini_ui::property_anchor(panel, id) else {
         return Ok(());
@@ -387,12 +421,11 @@ unsafe fn track_dash_or_shape_menu(
     let picked = neuro_mini_ui::track_menu(panel, anchor, entries, compact);
     let _ = neuro_mini_ui::set_property_expanded(panel, id, false);
     popup_guard.set(false);
-    if !IsWindow(Some(panel)).as_bool() {
+    if !valid() {
         return Ok(());
     }
     if let Some(idx) = picked?.map(|v| v as usize - 1) {
         apply::value(&mut board.borrow_mut().canvas, id, Some(&idx.to_string()))?;
-        let _ = props::STROKE;
     }
     Ok(())
 }

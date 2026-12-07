@@ -347,6 +347,17 @@ pub fn embed_bgra(
 }
 
 pub fn detect_bgra(pixels: &[u8], width: u32, height: u32, key: &str) -> Option<Detection> {
+    detect_bgra_with_cancel(pixels, width, height, key, || false)
+}
+
+/// Check cancellation between extraction passes without changing the carrier order.
+pub fn detect_bgra_with_cancel(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    key: &str,
+    stopped: impl Fn() -> bool,
+) -> Option<Detection> {
     let expected = (width as usize)
         .checked_mul(height as usize)
         .and_then(|n| n.checked_mul(4))?;
@@ -360,10 +371,16 @@ pub fn detect_bgra(pixels: &[u8], width: u32, height: u32, key: &str) -> Option<
     let strengths = [Strength::Standard, Strength::Robust, Strength::Gentle];
     let mut candidates = Vec::new();
     for s in strengths {
+        if stopped() {
+            return None;
+        }
         if let Some(d) =
             dct::extract(pixels, w, h, s, key).and_then(|v| decode_votes(&v, Algorithm::Dct, key))
         {
             candidates.push(d);
+        }
+        if stopped() {
+            return None;
         }
         if let Some(d) =
             dwt::extract(pixels, w, h, s, key).and_then(|v| decode_votes(&v, Algorithm::Dwt, key))
@@ -371,8 +388,14 @@ pub fn detect_bgra(pixels: &[u8], width: u32, height: u32, key: &str) -> Option<
             candidates.push(d);
         }
     }
-    if let Some(d) = lsb::extract(pixels, key).and_then(|v| decode_votes(&v, Algorithm::Lsb, key)) {
+    if stopped() {
+        return None;
+    }
+    if let Some(d) = lsb::detect(pixels, key) {
         candidates.push(d);
+    }
+    if stopped() {
+        return None;
     }
     candidates
         .into_iter()
@@ -383,11 +406,11 @@ pub fn detect_bgra(pixels: &[u8], width: u32, height: u32, key: &str) -> Option<
 pub fn residual_map_bgra(original: &[u8], embedded: &[u8], gain: u8) -> Vec<u8> {
     let len = original.len().min(embedded.len()) & !3;
     let mut out = vec![0u8; len];
-    let g = u16::from(gain.max(1));
+    let g = u32::from(gain.max(1));
     for i in (0..len).step_by(4) {
-        let db = u16::from(original[i].abs_diff(embedded[i]));
-        let dg = u16::from(original[i + 1].abs_diff(embedded[i + 1]));
-        let dr = u16::from(original[i + 2].abs_diff(embedded[i + 2]));
+        let db = u32::from(original[i].abs_diff(embedded[i]));
+        let dg = u32::from(original[i + 1].abs_diff(embedded[i + 1]));
+        let dr = u32::from(original[i + 2].abs_diff(embedded[i + 2]));
         let energy = ((db + dg * 2 + dr) * g / 2).min(255) as u8;
         // Dark forest base (#0B120D) highlighted with Otter electric lime (#D9FF38) on carrier energy.
         out[i] = 13u8.saturating_add((u16::from(energy) * 56 / 255) as u8);

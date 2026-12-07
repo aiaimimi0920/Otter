@@ -1,6 +1,7 @@
 //! The sole file worker reads files only after user selection; inline restore treats neither filenames nor URLs as read permission.
 use super::super::{image::Image, Apartment};
 use crate::sticker_image_params::{checked_image, InlineImage, MAX_FILENAME_BYTES, MAX_FILE_BYTES};
+use crate::ui_text::text as tr;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     io::Read,
@@ -23,7 +24,7 @@ pub(in crate::desktop) struct Asset {
 }
 fn check(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Acquire) {
-        Err(Error::new(E_ABORT, "图片导入已取消"))
+        Err(Error::new(E_ABORT, tr("parameter-import-cancelled")))
     } else {
         Ok(())
     }
@@ -50,25 +51,25 @@ impl Asset {
         let filename = path
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| invalid("图片文件名无效"))?
+            .ok_or_else(|| invalid(tr("app-sticker-filename-invalid")))?
             .to_owned();
         if filename.len() > MAX_FILENAME_BYTES || filename.chars().any(char::is_control) {
-            return Err(invalid("图片文件名过长或无效"));
+            return Err(invalid(tr("app-sticker-filename-invalid")));
         }
         let mut file = std::fs::File::open(path).map_err(|e| invalid(e.to_string()))?;
         let metadata = file.metadata().map_err(|e| invalid(e.to_string()))?;
         if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_FILE_BYTES as u64 {
-            return Err(invalid("请选择不超过32 MiB的普通图片文件"));
+            return Err(invalid(tr("app-sticker-file-limit")));
         }
         let length = metadata.len() as usize;
         let mut raw_lease =
-            crate::pixels::reserve(length).ok_or_else(|| invalid("图片读取预算不足"))?;
+            crate::pixels::reserve(length).ok_or_else(|| invalid(tr("app-sticker-read-memory")))?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(length)
-            .map_err(|_| invalid("图片读取分配失败"))?;
+            .map_err(|_| invalid(tr("app-sticker-read-memory")))?;
         if !raw_lease.grow_to(bytes.capacity()) {
-            return Err(invalid("图片读取预算不足"));
+            return Err(invalid(tr("app-sticker-read-memory")));
         }
         bytes.resize(length, 0);
         file.read_exact(&mut bytes)
@@ -78,26 +79,24 @@ impl Asset {
             .map_err(|e| invalid(e.to_string()))?
             != 0
         {
-            return Err(invalid("图片读取期间发生变化，请重新选择"));
+            return Err(invalid(tr("app-sticker-file-changed")));
         }
         check(cancel)?;
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(invalid("图片读取期间超过32 MiB"));
-        }
-        let mime = mime(&bytes).ok_or_else(|| invalid("仅支持PNG、JPEG、WebP和BMP图片"))?;
+        let mime = mime(&bytes).ok_or_else(|| invalid(tr("app-sticker-file-format")))?;
         let _apartment = Apartment::new()?;
         let image = Image::from_sticker(&bytes, cancel)?;
         check(cancel)?;
         let prefix = format!("data:{mime};base64,");
         let capacity = prefix.len()
-            + base64::encoded_len(bytes.len(), true).ok_or_else(|| invalid("图片编码容量无效"))?;
-        let mut uri_lease =
-            crate::pixels::reserve(capacity).ok_or_else(|| invalid("图片编码预算不足"))?;
+            + base64::encoded_len(bytes.len(), true)
+                .ok_or_else(|| invalid(tr("app-sticker-encode-memory")))?;
+        let mut uri_lease = crate::pixels::reserve(capacity)
+            .ok_or_else(|| invalid(tr("app-sticker-encode-memory")))?;
         let mut uri = String::new();
         uri.try_reserve_exact(capacity)
-            .map_err(|_| invalid("图片编码分配失败"))?;
+            .map_err(|_| invalid(tr("app-sticker-encode-memory")))?;
         if !uri_lease.grow_to(uri.capacity()) {
-            return Err(invalid("图片编码预算不足"));
+            return Err(invalid(tr("app-sticker-encode-memory")));
         }
         uri.push_str(&prefix);
         STANDARD.encode_string(&bytes, &mut uri);
@@ -123,17 +122,17 @@ impl Asset {
         // Share bounded encoding buffers and budget leases with Loom without broadening its MIME allowlist.
         let bytes = super::super::loom_output_inline::decode_bytes(declared, encoded, cancel)?;
         if bytes.len() > MAX_FILE_BYTES || mime(&bytes) != Some(declared) {
-            return Err(invalid("贴图图片格式或容量不符"));
+            return Err(invalid(tr("app-sticker-inline-invalid")));
         }
         let _apartment = Apartment::new()?;
         let image = Image::from_sticker(&bytes, cancel)?;
         check(cancel)?;
         let capacity = format!("data:{declared};base64,").len() + encoded.len();
-        let mut uri_lease =
-            crate::pixels::reserve(capacity).ok_or_else(|| invalid("图片编码预算不足"))?;
+        let mut uri_lease = crate::pixels::reserve(capacity)
+            .ok_or_else(|| invalid(tr("app-sticker-encode-memory")))?;
         let normalized = format!("data:{declared};base64,{encoded}");
         if !uri_lease.grow_to(normalized.capacity()) {
-            return Err(invalid("图片编码预算不足"));
+            return Err(invalid(tr("app-sticker-encode-memory")));
         }
         Ok(Arc::new(Self {
             uri: normalized,

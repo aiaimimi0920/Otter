@@ -104,9 +104,12 @@ impl<'a, W: Write> Gif<'a, W> {
         Ok(self)
     }
     pub fn finish(mut self) -> io::Result<W> {
-        if self.previous.is_none() {
-            return Err(io::Error::other("empty GIF recording"));
-        }
+        // Finishing no longer needs the previous frame; release it before I/O.
+        drop(
+            self.previous
+                .take()
+                .ok_or_else(|| io::Error::other("empty GIF recording"))?,
+        );
         self.put(&[0x3b])?;
         self.out.flush()?;
         if self.stop.load(Ordering::Acquire) {

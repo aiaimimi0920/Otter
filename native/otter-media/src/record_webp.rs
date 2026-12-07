@@ -213,9 +213,12 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         if self.last.is_none() {
             return Err(io::Error::other("empty WebP recording"));
         }
-        self.rgb.clear();
-        self.still.clear();
-        self.rgb_lease.take();
+        // Finalization only needs container metadata. Free frame and scratch
+        // allocations before returning their budget or waiting for disk I/O.
+        drop(self.last.take());
+        drop(std::mem::take(&mut self.rgb));
+        drop(std::mem::take(&mut self.still));
+        drop(self.rgb_lease.take());
         let riff_len = u32::try_from(self.end - 8)
             .map_err(|_| io::Error::other("WebP RIFF container limit exceeded"))?;
         self.patch(4, &riff_len.to_le_bytes())?;

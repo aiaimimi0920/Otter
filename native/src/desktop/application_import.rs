@@ -89,6 +89,12 @@ impl Application {
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 )?;
             }
+            if visible && presentation[staged.len()].3 {
+                // Prepare the edit strip while the pin is still hidden. A
+                // failure must not publish the unit, history, or paste anchor.
+                crate::desktop::tool_panel::prepare(document.panel.0, &document.state)?;
+                crate::desktop::edit_mode::toolbar_mode(document.window.0, &document.state, true)?;
+            }
             staged.push(document);
             placements.push(request.zip(frame));
         }
@@ -135,15 +141,7 @@ impl Application {
                 self.documents[start..].iter().zip(presentation)
             {
                 let _ = ShowWindow(document.window.0, SW_SHOWNORMAL);
-                // Screenshots and pasted images default to free dragging; ordinary file imports retain the original display rules.
-                if edit {
-                    crate::desktop::tool_panel::prepare(document.panel.0, &document.state)?;
-                    crate::desktop::edit_mode::toolbar_mode(
-                        document.window.0,
-                        &document.state,
-                        true,
-                    )?;
-                }
+                // Screenshots without explicit edit intent retain free dragging.
                 if show_panel || edit {
                     let _ = ShowWindow(document.panel.0, SW_SHOWNOACTIVATE);
                 }

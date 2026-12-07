@@ -116,3 +116,41 @@ fn final_patch_and_flush_failures_are_not_success() {
         assert_eq!(s.finish().err().unwrap().to_string(), expected);
     }
 }
+
+#[test]
+fn final_flush_does_not_retain_the_last_pixel_frame() {
+    use crate::pixels::Storage;
+    use std::sync::Weak;
+
+    struct Sink {
+        out: Cursor<Vec<u8>>,
+        frame: Weak<Storage>,
+    }
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.out.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            assert!(self.frame.upgrade().is_none());
+            Ok(())
+        }
+    }
+    impl Seek for Sink {
+        fn seek(&mut self, target: SeekFrom) -> io::Result<u64> {
+            self.out.seek(target)
+        }
+    }
+
+    let stop = AtomicBool::new(false);
+    let frame: Pixels = vec![1, 2, 3, 255].into();
+    let out = Sink {
+        out: Cursor::new(Vec::new()),
+        frame: frame.downgrade(),
+    };
+    Webp::start(out, [1, 1], 1024, &stop)
+        .unwrap()
+        .frame(frame, 20)
+        .unwrap()
+        .finish()
+        .unwrap();
+}

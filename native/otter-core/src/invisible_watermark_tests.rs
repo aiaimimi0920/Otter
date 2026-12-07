@@ -129,3 +129,88 @@ fn dct_and_dwt_survive_quantization_perturbation_and_lossy_policy_upgrades_lsb()
         [13, 18, 11, 255, 69, 255, 228, 255]
     );
 }
+
+#[test]
+fn residual_map_saturates_full_contrast_at_maximum_gain() {
+    let original = [0, 0, 0, 255];
+    let changed = [255, 255, 255, 255];
+    assert_eq!(
+        residual_map_bgra(&original, &changed, u8::MAX),
+        [69, 255, 228, 255]
+    );
+}
+
+fn mixed_alpha_pixels() -> Vec<u8> {
+    let px = |i: usize| match (i + 2) % 3 {
+        0 => [0, 0, 0, 0],
+        1 => [10, 24, 30, 96],
+        _ => [30, 60, 120, 255],
+    };
+    (0..384).flat_map(px).collect()
+}
+
+#[test]
+fn lsb_uses_only_opaque_carriers_in_a_mixed_alpha_image() {
+    const PAYLOAD: &str = "Otter";
+    let base = mixed_alpha_pixels();
+    let mut marked = base.clone();
+    embed_bgra(
+        &mut marked,
+        24,
+        16,
+        PAYLOAD,
+        Algorithm::Lsb,
+        Strength::Standard,
+        "test-key",
+    )
+    .unwrap();
+    for (index, (before, after)) in base.chunks_exact(4).zip(marked.chunks_exact(4)).enumerate() {
+        if before[3] != 255 {
+            assert_eq!(before, after, "nonopaque pixel {index}");
+        }
+    }
+    let hit = detect_bgra(&marked, 24, 16, "test-key").unwrap();
+    assert_eq!(
+        (hit.algorithm, hit.payload.as_str()),
+        (Algorithm::Lsb, PAYLOAD)
+    );
+}
+
+#[test]
+fn lsb_detection_keeps_reading_older_mixed_alpha_marks() {
+    const PAYLOAD: &str = "Legacy";
+    let mut marked = mixed_alpha_pixels();
+    let key = "test-key";
+    let bits = pack_bits(PAYLOAD, Algorithm::Lsb, key).unwrap();
+    let carriers = marked.chunks_exact(4).filter(|px| px[3] == 255).count();
+    assert!(bits.len() <= carriers, "legacy writer needs a full packet");
+    let order = permute(carriers, key, b"LSB-G1");
+    for (index, pixel) in order.into_iter().enumerate() {
+        let green = &mut marked[pixel * 4 + 1];
+        *green = (*green & !1) | bits[index % bits.len()];
+    }
+    let hit = detect_bgra(&marked, 24, 16, key).unwrap();
+    assert_eq!(
+        (hit.algorithm, hit.payload.as_str()),
+        (Algorithm::Lsb, PAYLOAD)
+    );
+}
+
+#[test]
+fn lsb_rejects_insufficient_opaque_carriers_without_changing_pixels() {
+    let base = [10, 24, 30, 96].repeat(128);
+    let mut marked = base.clone();
+    assert_eq!(
+        embed_bgra(
+            &mut marked,
+            16,
+            8,
+            "Otter",
+            Algorithm::Lsb,
+            Strength::Standard,
+            "test-key",
+        ),
+        Err(Error::ImageTooSmall)
+    );
+    assert_eq!(marked, base);
+}

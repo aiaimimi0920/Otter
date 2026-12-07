@@ -1,7 +1,7 @@
 //! Production HWND routing and software presentation on a non-input private desktop.
 use super::*;
 use crate::desktop::{self as d, pixel_ruler_hud as hud};
-use otter_core::pixel_rulers::{Kind, Visibility};
+use otter_core::pixel_rulers::{Kind, Mark, Visibility};
 use windows::Win32::{
     Graphics::Gdi::{ClientToScreen, InvalidateRect},
     UI::Input::KeyboardAndMouse::*,
@@ -134,12 +134,84 @@ fn multi_ruler_window_keeps_lines_hides_restores_and_deletes_topmost() {
         assert_eq!(c.ruler.list.marks.len(), 2);
         assert_eq!(c.ruler.list.marks, originals);
         drop(c);
-        f.state.pin_locked.set(true);
-        SendMessageW(h, WM_LBUTTONDOWN, None, Some(at(150, 20)));
-        assert_ne!(GetCapture(), h);
-        assert_eq!(f.state.canvas.borrow().ruler.list.marks.len(), 2);
+        for (pin, group) in [(true, false), (false, true)] {
+            f.state.pin_locked.set(pin);
+            f.state.group_locked.set(group);
+            SendMessageW(h, WM_LBUTTONDOWN, None, Some(at(150, 20)));
+            assert_ne!(
+                GetCapture(),
+                h,
+                "drag started under pin={pin}, group={group}"
+            );
+            SendMessageW(
+                h,
+                WM_CONTEXTMENU,
+                Some(WPARAM(h.0 as usize)),
+                Some(at(p.x, p.y)),
+            );
+            assert_eq!(
+                f.state.canvas.borrow().ruler.list.marks,
+                originals,
+                "context click mutated rulers under pin={pin}, group={group}"
+            );
+        }
     });
 }
+#[test]
+fn ruler_context_click_removes_a_painted_label_but_not_an_omitted_one() {
+    d::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = d::Apartment::new().unwrap();
+        let f = setup();
+        let h = f.owner.0;
+        d::context_menu::execute(h, &f.state, hud::TOGGLE).unwrap();
+        for (mark, mut p, painted) in [
+            (
+                Mark {
+                    kind: Kind::Line,
+                    points: [[20., 5.], [100., 5.], [0., 0.]],
+                    em: 40.,
+                    bounds: [0., 0., 320., 18.],
+                },
+                POINT { x: 180, y: 15 },
+                false,
+            ),
+            (
+                Mark {
+                    kind: Kind::Angle,
+                    points: [[100., 70.], [20., 70.], [100., 30.]],
+                    em: 12.,
+                    bounds: [0., 0., 320., 240.],
+                },
+                POINT { x: 118, y: 86 },
+                true,
+            ),
+        ] {
+            {
+                let mut c = f.state.canvas.borrow_mut();
+                c.ruler.list.marks.clear();
+                c.ruler.list.marks.push(mark.clone());
+                c.ruler.list.marks_changed();
+            }
+            paint(&f);
+            assert_eq!(
+                pixel(&f, p.x as u32, p.y as u32) != [31, 77, 95, 255],
+                painted
+            );
+            assert!(ClientToScreen(h, &mut p).as_bool());
+            SendMessageW(
+                h,
+                WM_CONTEXTMENU,
+                Some(WPARAM(h.0 as usize)),
+                Some(at(p.x, p.y)),
+            );
+            assert_eq!(
+                f.state.canvas.borrow().ruler.list.marks,
+                if painted { Vec::new() } else { vec![mark] }
+            );
+        }
+    });
+}
+
 #[test]
 fn angle_ruler_window_two_stage_handles_zoom_cancel_and_shared_visibility() {
     d::workspace_window_fixture::with_private_input_desktop(|| unsafe {

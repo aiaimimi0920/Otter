@@ -217,6 +217,9 @@ unsafe extern "system" fn timeline_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            if !GetCapture().is_invalid() {
+                return LRESULT(0);
+            }
             let x = lp.0 as i16 as i32;
             let mut rc = RECT::default();
             let _ = GetClientRect(bar, &mut rc);
@@ -229,7 +232,11 @@ unsafe extern "system" fn timeline_proc(
             let end_handle = (x - xb).abs() < (x - xa).abs();
             s.drag_end.set(Some(end_handle));
             SetCapture(bar);
-            set_ms(x, end_handle);
+            if GetCapture() == bar && s.drag_end.get().is_some() {
+                set_ms(x, end_handle);
+            } else {
+                s.drag_end.set(None);
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE if GetCapture() == bar => {
@@ -241,8 +248,16 @@ unsafe extern "system" fn timeline_proc(
         WM_LBUTTONUP if GetCapture() == bar => {
             if let Some(end_handle) = s.drag_end.take() {
                 set_ms(lp.0 as i16 as i32, end_handle);
+                if GetCapture() == bar {
+                    let _ = ReleaseCapture();
+                }
             }
-            let _ = ReleaseCapture();
+            LRESULT(0)
+        }
+        WM_CANCELMODE => {
+            if s.drag_end.take().is_some() && GetCapture() == bar {
+                let _ = ReleaseCapture();
+            }
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
@@ -338,12 +353,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                     return 1;
                 }
                 s.selected.set(*format);
-                if IsWindowVisible(h).as_bool() {
-                    modal_shell::present_atomic(h);
-                } else {
-                    // Hidden message fixtures exercise the legacy direct choice contract.
-                    confirm(h, s);
-                }
+                modal_shell::present_atomic(h);
                 1
             } else if id == 1
                 && notify == BN_CLICKED

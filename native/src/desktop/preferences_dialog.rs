@@ -398,6 +398,10 @@ mod tests {
             )
             .unwrap();
             let _window = crate::desktop::Window(hwnd);
+            assert_eq!(
+                read(hwnd, 1),
+                format!("{} ↵", crate::ui_text::text("common-apply"))
+            );
             let style = |id| GetWindowLongPtrW(GetDlgItem(Some(hwnd), id).unwrap(), GWL_STYLE);
             assert_ne!(style(111) & WS_VISIBLE.0 as isize, 0);
             assert_eq!(style(101) & WS_VISIBLE.0 as isize, 0);

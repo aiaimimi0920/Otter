@@ -72,6 +72,34 @@ fn document_link_queue_consumes_request_without_connecting_locked_target() {
     }
 }
 #[test]
+fn chrome_link_admission_rechecks_locked_source_and_hidden_target() {
+    unsafe {
+        let mut app = app();
+        app.add_window(false).unwrap();
+        let catalog = Catalog::capture(&app.documents, &app.live_sessions, &app.workspace);
+        let link = catalog.make_link(0, 1, 0, 0).unwrap().unwrap();
+        for (locked, hidden) in [(true, false), (false, true), (false, false)] {
+            app.documents[0].state.group_locked.set(locked);
+            app.documents[1].state.group_hidden.set(hidden);
+            app.apply_link_creation(desktop::link_catalog::Creation {
+                catalog: catalog.clone(),
+                link: link.clone(),
+            });
+            let expected = if locked || hidden {
+                &[]
+            } else {
+                std::slice::from_ref(&link)
+            };
+            assert_eq!(
+                app.workspace.links(),
+                expected,
+                "locked={locked}, hidden={hidden}"
+            );
+        }
+        app.shutdown();
+    }
+}
+#[test]
 fn clean_mode_controls_bound_live_but_does_not_change_an_independent_host() {
     let owner = Owner::default();
     let binding = RefCell::new(owner.bind());

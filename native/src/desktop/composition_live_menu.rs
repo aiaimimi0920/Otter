@@ -184,7 +184,8 @@ pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> 
                 tr("live-menu-control-source")
             };
             let active = inp.enabled || (inp.desired && !inp.failed);
-            items.push(entry(input::TOGGLE, label, true, active));
+            let enabled = inp.desired || !state.pin.board.blocks_source_input();
+            items.push(entry(input::TOGGLE, label, enabled, active));
         }
     }
     let unlocked = !state.group_locked.get() && !state.group_hidden.get();

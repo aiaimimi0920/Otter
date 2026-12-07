@@ -1,6 +1,6 @@
 //! Font popups commit only family to the original target; application owns enumeration/sorting, Neuro-mini owns scrolling presentation.
 use super::*;
-fn current(c: &Canvas) -> Option<String> {
+pub(in crate::desktop) fn current(c: &Canvas) -> Option<String> {
     let v = fields::view(c)?;
     Some(
         v.selected

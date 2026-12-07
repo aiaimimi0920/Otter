@@ -34,7 +34,7 @@ struct Session<'a> {
     opacity_slider: Option<RangeSlider>,
     tab: u8,
     xray: bool,
-    detected: String,
+    detector: inv::Detector,
     ready: bool,
     valid: bool,
     value: Mark,
@@ -339,6 +339,27 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
     if ptr.is_null() {
         return 0;
     }
+    let id = (wp.0 & 0xFFFF) as i32;
+    let notify = ((wp.0 >> 16) & 0xFFFF) as u16;
+    if msg == WM_COMMAND && (*ptr).ready && matches!(id, DET_FILE | DET_CLIP | DET_COPY) {
+        // The native picker pumps messages. Do not retain a mutable Session
+        // reference across it, or deliver a selection to a destroyed dialog.
+        use crate::desktop::watermark_detector::{pick_image_file, Input};
+        if id == DET_COPY {
+            (*ptr).detector.copy(h);
+        } else if (*ptr).detector.begin_selection() {
+            let key = read_field(h, DET_KEY);
+            let input = if id == DET_FILE {
+                pick_image_file(h).map(Input::File)
+            } else {
+                Some(Input::clipboard())
+            };
+            if GetWindowLongPtrW(h, USER) == ptr as isize {
+                (*ptr).detector.complete_selection(h, input, key);
+            }
+        }
+        return 1;
+    }
     let s = &mut *ptr;
     if msg == WM_DRAWITEM && lp.0 != 0 {
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
@@ -360,8 +381,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
         }
     }
 
-    let id = (wp.0 & 0xFFFF) as i32;
-    let notify = ((wp.0 >> 16) & 0xFFFF) as u16;
+    if msg == WM_TIMER && wp.0 == inv::DETECTOR_TIMER {
+        s.detector.poll(h);
+        return 1;
+    }
     if msg == WM_TIMER && wp.0 == 33 {
         if !s.preview.poll() {
             let _ = KillTimer(Some(h), 33);
@@ -423,7 +446,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                 s.value.opacity = sl.value() as u8;
             }
             sync_slider_labels(h, &s.value);
-        } else if !inv::handle_subtab_command(h, id, &mut s.value, &mut s.xray, &mut s.detected)
+        } else if !inv::handle_subtab_command(h, id, &mut s.value, &mut s.xray)
             && !matches!(
                 id,
                 VIS_PATTERN | VIS_ANGLE | VIS_STEP_X | VIS_STEP_Y | INV_PAYLOAD | INV_KEY
@@ -472,7 +495,7 @@ pub(super) unsafe fn choose(
             0
         },
         xray: false,
-        detected: String::new(),
+        detector: Default::default(),
         ready: false,
         valid: true,
         value: current.clone(),

@@ -30,6 +30,9 @@ use windows::{
 
 #[path = "overlay_board_strip_place.rs"]
 mod place;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
+#[path = "overlay_board_strip_property_tests.rs"]
+mod property_tests;
 #[path = "overlay_board_strip_props.rs"]
 mod props;
 
@@ -47,7 +50,6 @@ pub(in crate::desktop) struct OverlayStrip {
     pub(super) tab_hwnd: HWND,
     show_save_pin: bool,
     pub(super) placement: Cell<StripPlacement>,
-    pub(super) snap: Cell<EdgeSnapState>,
     pub(super) popup_open: Cell<bool>,
     prop_context: Cell<u64>,
     pub(super) drag_raw: *mut DragState,
@@ -104,7 +106,12 @@ pub(in crate::desktop) fn strip_items(show_save_pin: bool) -> Vec<Item> {
         btn(ID_CLEAR, "board-tool-clear", icons::icon(0x1023), false),
     ];
     if show_save_pin {
-        v.push(btn(ID_SAVE_PIN, "pin-fit-frame", save_pin_icon(), false));
+        v.push(btn(
+            ID_SAVE_PIN,
+            "board-tool-capture-pin",
+            save_pin_icon(),
+            false,
+        ));
     }
     v
 }
@@ -136,13 +143,51 @@ impl OverlayStrip {
         show_save_pin: bool,
         board: &OverlayBoard,
     ) -> Result<Self> {
+        Self::spawn_with_prepare(owner, placement, show_save_pin, board, |strip| {
+            neuro_mini_ui::prepare(strip.panel)
+        })
+    }
+
+    pub(super) unsafe fn spawn_with_prepare(
+        owner: HWND,
+        placement: StripPlacement,
+        show_save_pin: bool,
+        board: &OverlayBoard,
+        prepare: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Self> {
         let items = strip_items(show_save_pin);
+        let anchor = match placement {
+            StripPlacement::ScreenDock(r) => r,
+            StripPlacement::AttachedPin => {
+                let mut r = RECT::default();
+                GetWindowRect(owner, &mut r)?;
+                r
+            }
+        };
+        let (_, monitor) = place::monitor_work_and_full(&anchor);
         let panel = neuro_mini_ui::create(
             owner,
             crate::ui_text::text("edit-strip-title"),
             STRIP_EXEC_MSG,
             &items,
         )?;
+        // Live Pin can survive a strip setup error. Own the panel independently
+        // of the parent, including failures before there is an edge tab.
+        let mut strip = Self {
+            owner,
+            panel,
+            tab_hwnd: HWND::default(),
+            show_save_pin,
+            placement: Cell::new(placement),
+            popup_open: Cell::new(false),
+            prop_context: Cell::new(1),
+            drag_raw: Box::into_raw(Box::new(DragState {
+                dragging: Cell::new(None),
+                moved: Cell::new(false),
+                monitor: Cell::new(monitor),
+                snap: Cell::new(EdgeSnapState::default()),
+            })),
+        };
         let _ = ImmAssociateContext(panel, HIMC::default());
         for item in &items {
             if let Item::Button(b) = item {
@@ -156,45 +201,20 @@ impl OverlayStrip {
         let mut affinity = 0;
         GetWindowDisplayAffinity(panel, &mut affinity)?;
         if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
-            let _ = DestroyWindow(panel);
             return Err(Error::from(E_ACCESSDENIED));
         }
-        let tab_hwnd = match create_edge_tab(owner) {
-            Ok(h) => h,
-            Err(e) => {
-                let _ = DestroyWindow(panel);
-                return Err(e);
-            }
-        };
-        let anchor = match placement {
-            StripPlacement::ScreenDock(r) => r,
-            StripPlacement::AttachedPin => {
-                let mut r = RECT::default();
-                let _ = GetWindowRect(owner, &mut r);
-                r
-            }
-        };
-        let (_, mon) = place::monitor_work_and_full(&anchor);
-        let drag_raw = Box::into_raw(Box::new(DragState {
-            dragging: Cell::new(None),
-            moved: Cell::new(false),
-            monitor: Cell::new(mon),
-            snap: Cell::new(EdgeSnapState::default()),
-        }));
-        let _ = SetWindowSubclass(panel, Some(drag_subclass), DRAG_SUBCLASS, drag_raw as usize);
-
-        neuro_mini_ui::prepare(panel)?;
-        let strip = Self {
-            owner,
+        strip.tab_hwnd = create_edge_tab(owner)?;
+        if !SetWindowSubclass(
             panel,
-            tab_hwnd,
-            show_save_pin,
-            placement: Cell::new(placement),
-            snap: Cell::new(EdgeSnapState::default()),
-            popup_open: Cell::new(false),
-            prop_context: Cell::new(1),
-            drag_raw,
-        };
+            Some(drag_subclass),
+            DRAG_SUBCLASS,
+            strip.drag_raw as usize,
+        )
+        .as_bool()
+        {
+            return Err(Error::from(E_FAIL));
+        }
+        prepare(&strip)?;
         strip.refresh(board);
         strip.place_initial()?;
         let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
@@ -311,7 +331,12 @@ impl OverlayStrip {
         board: &RefCell<OverlayBoard>,
         wp: WPARAM,
         lp: LPARAM,
+        current: impl Fn() -> bool,
     ) -> BoardOutcome {
+        let current = || current() && neuro_mini_ui::owner(self.panel) == Some(self.owner);
+        if !current() {
+            return BoardOutcome::Idle;
+        }
         if wp.0 == 0 && lp.0 == neuro_mini_ui::PREPARED {
             if let Ok(b) = board.try_borrow() {
                 self.refresh(&b);
@@ -321,10 +346,13 @@ impl OverlayStrip {
         if wp.0 == 0 && lp.0 == neuro_mini_ui::CLOSE {
             return BoardOutcome::Exit;
         }
+        if self.popup_open.get() {
+            return BoardOutcome::Idle;
+        }
         if lp.0 == neuro_mini_ui::PROPERTY {
-            let out = props::execute_property(self.panel, board, wp.0 as u16, &self.popup_open)
+            let out = props::execute_property(self, board, wp.0 as u16, &current)
                 .unwrap_or(BoardOutcome::Idle);
-            if IsWindow(Some(self.panel)).as_bool() {
+            if current() {
                 if let Ok(b) = board.try_borrow() {
                     self.refresh(&b);
                 }
@@ -359,7 +387,7 @@ impl OverlayStrip {
             self.popup_open.set(true);
             let picked = neuro_mini_ui::track_menu(self.panel, anchor, entries, false);
             self.popup_open.set(false);
-            if !IsWindow(Some(self.panel)).as_bool() {
+            if !current() {
                 return BoardOutcome::Idle;
             }
             match picked {

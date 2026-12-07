@@ -17,7 +17,7 @@ mod color_picker;
 #[path = "edit_property_fields.rs"]
 pub(in crate::desktop) mod fields;
 #[path = "edit_property_font.rs"]
-mod font_picker;
+pub(in crate::desktop) mod font_picker;
 #[path = "edit_property_menus.rs"]
 mod menus;
 #[path = "pixel_ruler_properties.rs"]

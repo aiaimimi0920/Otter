@@ -134,4 +134,26 @@ mod tests {
         assert_eq!(restored.paint_alpha(), line.paint_alpha());
         assert_eq!(restored.width(), 7.0);
     }
+
+    #[test]
+    fn reselecting_mosaic_preserves_settings_and_leaving_solid_restores_them() {
+        let mut profiles = ToolProfiles::default();
+        let mosaic = profiles
+            .switch(Tool::Pan, Tool::Mosaic, StrokeStyle::default())
+            .with_width(17.0)
+            .unwrap()
+            .with_mosaic_cell_value(24.0)
+            .unwrap();
+        assert_eq!(profiles.switch(Tool::Mosaic, Tool::Mosaic, mosaic), mosaic);
+        let solid = profiles
+            .switch_solid_redact(Tool::Mosaic, mosaic)
+            .with_width(35.0)
+            .unwrap()
+            .with_solid_mask(Some(Color(12, 34, 56)));
+        assert_eq!(profiles.switch(Tool::Mosaic, Tool::Mosaic, solid), mosaic);
+        assert!(!profiles.solid_redact);
+        let solid = profiles.switch_solid_redact(Tool::Mosaic, mosaic);
+        assert_eq!(solid.width(), 35.0);
+        assert_eq!(solid.solid_mask(), Some(Color(12, 34, 56)));
+    }
 }

@@ -60,6 +60,36 @@ fn panel(owner: HWND) -> Panel {
 }
 
 #[test]
+fn menu_for_child_control_inherits_root_capture_exclusion_before_showing() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let owner = Owner::new();
+        SetWindowDisplayAffinity(owner.0, WDA_EXCLUDEFROMCAPTURE).unwrap();
+        let child = Owner(
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("menu trigger"),
+                WS_CHILD,
+                0,
+                0,
+                20,
+                20,
+                Some(owner.0),
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let popup = panel(child.0);
+        assert!(!IsWindowVisible(popup.hwnd).as_bool());
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(popup.hwnd, &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+    });
+}
+
+#[test]
 fn notification_reentrancy_cannot_keep_a_destroyed_selection_valid() {
     let owner = Owner::new();
     let panel = panel(owner.0);

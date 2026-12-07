@@ -65,9 +65,6 @@ impl Mark {
                 .to_degrees()
         }
     }
-    pub fn label_origin(&self) -> Point {
-        self.label_origin_for(self.label_size())
-    }
     pub fn label_origin_for(&self, size: Point) -> Point {
         let p = if self.kind == Kind::Angle {
             self.points[0]
@@ -90,20 +87,7 @@ impl Mark {
             }
         })
     }
-    pub fn label_size(&self) -> Point {
-        [
-            (f64::from(self.em) * if self.kind == Kind::Angle { 8.5 } else { 20.0 })
-                .min(self.bounds[2]),
-            (f64::from(self.em) * if self.kind == Kind::Angle { 3.0 } else { 4.8 })
-                .min(self.bounds[3]),
-        ]
-    }
-    pub fn hit(&self, p: Point, tolerance: f64) -> bool {
-        let o = self.label_origin();
-        let s = self.label_size();
-        if (0..2).all(|i| (o[i]..=o[i] + s[i]).contains(&p[i])) {
-            return true;
-        }
+    pub fn hit_line(&self, p: Point, tolerance: f64) -> bool {
         (1..self.count()).any(|i| segment_distance(p, self.points[0], self.points[i]) <= tolerance)
     }
 }
@@ -130,8 +114,8 @@ mod tests {
         assert!(m.valid());
         assert_eq!(m.size(), [60, 60]);
         assert!((m.degrees() + 45.).abs() < 1e-10);
-        assert!(m.hit([40., 40.], 2.));
-        assert!(!m.hit([10., 70.], 2.));
+        assert!(m.hit_line([40., 40.], 2.));
+        assert!(!m.hit_line([10., 70.], 2.));
         m.kind = Kind::Angle;
         for (end, expected) in [([70., 70.], 0.), ([70., -50.], 90.), ([-50., -50.], 180.)] {
             m.points[2] = end;

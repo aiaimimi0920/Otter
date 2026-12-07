@@ -86,7 +86,7 @@ impl State {
         }
         result.map(Some)
     }
-    fn stop(&self) {
+    fn stop(&self, hwnd: HWND) {
         self.presented.clear();
         self.art_requested.set(false);
         self.drag.set(None);
@@ -94,7 +94,7 @@ impl State {
         self.input.borrow_mut().cancel();
         self.closed.set(true);
         unsafe {
-            self.pin.board.stop(HWND::default());
+            self.pin.board.stop(hwnd);
         }
         let host = self.host.borrow_mut().take();
         drop(host);
@@ -293,7 +293,8 @@ impl Drop for LiveWindow {
     fn drop(&mut self) {
         self.wheel.take();
         let alive = self.owns_hwnd();
-        self.state.stop();
+        self.state
+            .stop(if alive { self.hwnd } else { HWND::default() });
         if alive {
             unsafe {
                 SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
@@ -445,12 +446,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_DESTROY => {
-                state.stop();
+                state.stop(hwnd);
                 wheel::sync(hwnd, state);
                 Ok(())
             }
             WM_NCDESTROY => {
-                state.stop();
+                state.stop(hwnd);
                 wheel::sync(hwnd, state);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 return DefWindowProcW(hwnd, message, wp, lp);
@@ -460,7 +461,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     };
     if let Err(error) = result {
         *state.error.borrow_mut() = Some(error);
-        state.stop();
+        state.stop(hwnd);
         wheel::sync(hwnd, state);
         if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == pointer as isize {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);

@@ -31,7 +31,7 @@ pub(super) fn monitor_work_and_full(anchor: &RECT) -> (RECT, RECT) {
 
 impl OverlayStrip {
     pub unsafe fn place_initial(&self) -> Result<()> {
-        if (*self.drag_raw).moved.get() {
+        if (*self.drag_raw).moved.get() || (*self.drag_raw).snap.get().collapsed {
             return Ok(());
         }
         let dpi = GetDpiForWindow(self.owner).max(96);
@@ -49,8 +49,6 @@ impl OverlayStrip {
                 let snap_px = ((EDGE_SNAP_DIP * dpi as i32) + 48) / 96;
                 let mut sn = (*self.drag_raw).snap.get();
                 let pt = sn.snap_in_bounds(mon, x, y, w, h, snap_px);
-                (*self.drag_raw).snap.set(sn);
-                self.snap.set(sn);
                 SetWindowPos(
                     self.panel,
                     Some(HWND_TOPMOST),
@@ -60,6 +58,7 @@ impl OverlayStrip {
                     h,
                     SWP_NOACTIVATE,
                 )?;
+                (*self.drag_raw).snap.set(sn);
                 neuro_mini_ui::sync_attached(self.panel)
             }
             StripPlacement::AttachedPin => self.follow_owner(),
@@ -67,7 +66,7 @@ impl OverlayStrip {
     }
 
     pub unsafe fn follow_owner(&self) -> Result<()> {
-        if (*self.drag_raw).moved.get() || self.snap.get().collapsed {
+        if (*self.drag_raw).moved.get() || (*self.drag_raw).snap.get().collapsed {
             return Ok(());
         }
         let mut anchor = RECT::default();
@@ -90,16 +89,7 @@ impl OverlayStrip {
             (12 * dpi as i32) / 96,
         );
         let mut sn = (*self.drag_raw).snap.get();
-        let _ = sn.snap_in_bounds(
-            mon,
-            target.left,
-            target.top,
-            target.right - target.left,
-            target.bottom - target.top,
-            ((EDGE_SNAP_DIP * dpi as i32) + 48) / 96,
-        );
-        (*self.drag_raw).snap.set(sn);
-        self.snap.set(sn);
+        sn.track_anchored(mon, target, ((EDGE_SNAP_DIP * dpi as i32) + 48) / 96);
         SetWindowPos(
             self.panel,
             Some(HWND_TOPMOST),
@@ -109,6 +99,7 @@ impl OverlayStrip {
             target.bottom - target.top,
             SWP_NOACTIVATE,
         )?;
+        (*self.drag_raw).snap.set(sn);
         neuro_mini_ui::sync_attached(self.panel)
     }
 
@@ -155,18 +146,21 @@ impl OverlayStrip {
                 sn.collapsed = false;
                 sn.clear_leave();
                 (*self.drag_raw).snap.set(sn);
-                self.snap.set(sn);
                 let _ = ShowWindow(self.tab_hwnd, SW_HIDE);
+                // A collapsed bar may have missed owner moves. Re-anchor
+                // before making it visible, unless the user docked it.
+                if (*self.drag_raw).moved.get() || self.place_initial().is_err() {
+                    let _ = SetWindowPos(
+                        self.panel,
+                        Some(HWND_TOPMOST),
+                        sn.origin.x,
+                        sn.origin.y,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
                 let _ = ShowWindow(self.panel, SW_SHOWNOACTIVATE);
-                let _ = SetWindowPos(
-                    self.panel,
-                    Some(HWND_TOPMOST),
-                    sn.origin.x,
-                    sn.origin.y,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE,
-                );
                 let _ = neuro_mini_ui::sync_attached(self.panel);
             }
             return;
@@ -174,7 +168,6 @@ impl OverlayStrip {
         if self.contains_screen_point(cur) {
             sn.clear_leave();
             (*self.drag_raw).snap.set(sn);
-            self.snap.set(sn);
             return;
         }
         sn.mark_leave(now_ms);
@@ -204,6 +197,5 @@ impl OverlayStrip {
             let _ = InvalidateRect(Some(self.tab_hwnd), None, false);
         }
         (*self.drag_raw).snap.set(sn);
-        self.snap.set(sn);
     }
 }

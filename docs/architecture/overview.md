@@ -69,8 +69,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   decorated WIC bitmap. A draft shares one clock sample across watermark preview
   and encoding. The residual lens measures and blind-decodes bounded preview
   pixels off the UI thread; its PSNR and CRC result do not predict the final
-  encoded artifact. Only explicitly saved watermark defaults persist; exporting an
-  image does not save its expanded text or its beautify style.
+  encoded artifact. The export dialog has no settings write authority: exporting
+  an image does not change default watermark settings or save its beautify style.
 
 - Explicit pin copy prepares flattened formats off the UI thread. If another
   window briefly holds the clipboard before transfer, the same request may
@@ -101,9 +101,6 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 - Pin position locks are workspace state, not group permissions. The canvas
   draws their marks as window chrome. History and favorites search use their
   existing metadata indices without opening images or asking Loom to run OCR.
-
-- **Export styles:** The native dialog edits a private draft. The export worker commits
-  its encoded image first, then conditionally replaces the style-only profile baseline.
 
 - **Privilege:** Windows selects the desktop token at launch. The same workspace lock
   applies to ordinary and manually elevated sessions; Otter never hands off the lock

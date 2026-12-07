@@ -222,8 +222,8 @@ fn cancel_hide_and_destroy_release_preview_and_preserve_host_intent() {
 
 #[test]
 fn clicking_preview_activates_and_focuses_pin_owner_so_ctrl_c_copies_pin_instead_of_edit_text() {
-    let _apartment = Apartment::new().unwrap();
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
         let fixture = Fixture::new();
         let edit = Window(
             CreateWindowExW(
@@ -244,7 +244,8 @@ fn clicking_preview_activates_and_focuses_pin_owner_so_ctrl_c_copies_pin_instead
         );
         let _ = ShowWindow(edit.0, SW_SHOWNOACTIVATE);
         SetFocus(Some(edit.0)).unwrap();
-        input(fixture.window.0, 120);
+        assert_eq!(GetFocus(), edit.0);
+        fixture.send_wheel_at(120, (140, 140));
         let proxy = preview::handle(&fixture.state).unwrap();
         let style = GetWindowLongPtrW(proxy, GWL_EXSTYLE) as u32;
         assert_eq!(style & WS_EX_NOACTIVATE.0, 0);
@@ -258,17 +259,12 @@ fn clicking_preview_activates_and_focuses_pin_owner_so_ctrl_c_copies_pin_instead
             Some(WPARAM(1)),
             Some(LPARAM(20 | (20 << 16))),
         );
-        assert_eq!(
-            windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(),
-            fixture.window.0
-        );
-        SendMessageW(
-            windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(),
-            WM_KEYDOWN,
-            Some(WPARAM(0x43)),
-            Some(LPARAM(0)),
-        );
+        assert_eq!(GetFocus(), fixture.window.0);
+        let mut keys = [0; 256];
+        keys[VK_CONTROL.0 as usize] = 0x80;
+        SetKeyboardState(&keys).unwrap();
+        SendMessageW(GetFocus(), WM_KEYDOWN, Some(WPARAM(0x43)), Some(LPARAM(0)));
         assert!(fixture.state.copy_job.borrow().is_some());
         crate::desktop::copy_job::cancel(&fixture.state);
-    }
+    });
 }

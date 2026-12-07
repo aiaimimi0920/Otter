@@ -55,13 +55,19 @@ pub(super) fn append(
     } else {
         None
     };
-    let align_h = match element.get("alignH").and_then(Value::as_str) {
+    let align_h = match element.get("alignH") {
         None => crate::text_annotation::TextAlignH::Left,
-        Some(raw) => crate::text_annotation::TextAlignH::parse(raw).ok_or(Error::Style)?,
+        Some(raw) => raw
+            .as_str()
+            .and_then(crate::text_annotation::TextAlignH::parse)
+            .ok_or(Error::Style)?,
     };
-    let align_v = match element.get("alignV").and_then(Value::as_str) {
+    let align_v = match element.get("alignV") {
         None => crate::text_annotation::TextAlignV::Top,
-        Some(raw) => crate::text_annotation::TextAlignV::parse(raw).ok_or(Error::Style)?,
+        Some(raw) => raw
+            .as_str()
+            .and_then(crate::text_annotation::TextAlignV::parse)
+            .ok_or(Error::Style)?,
     };
     let text = TextAnnotation::restored(
         element["text"].as_str().ok_or(Error::Shape)?,

@@ -183,6 +183,11 @@ fn run_updated(
             if GetForegroundWindow() != foreground {
                 return Err(Error::new(E_ABORT, "Menu activation changed"));
             }
+            // Opening the popup and activating it can dispatch synchronous
+            // messages. Recheck before taking capture from a newly started drag.
+            if !GetCapture().is_invalid() {
+                return Err(Error::new(E_ABORT, "Another pointer capture is active"));
+            }
             SetCapture(root);
             if GetCapture() != root {
                 return Err(Error::new(E_ABORT, "Menu capture was interrupted"));

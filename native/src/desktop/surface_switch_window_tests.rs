@@ -80,30 +80,33 @@ fn surface_switch_window_local_mouse_toggle_survives_submission_pause() {
 }
 #[test]
 fn surface_switch_window_space_release_enter_repeat_and_focus_cancel() {
-    let _com = crate::desktop::Apartment::new().unwrap();
-    let window = mount();
-    unsafe {
-        SetFocus(Some(window.hwnd)).unwrap();
-    }
-    key(&window, WM_KEYDOWN, VK_TAB, false);
-    assert_eq!(window.state.keyboard.borrow().focused(), Some("switch"));
-    key(&window, WM_KEYDOWN, VK_RETURN, false);
-    assert!(!value(&window));
-    key(&window, WM_KEYDOWN, VK_SPACE, false);
-    key(&window, WM_KEYDOWN, VK_SPACE, true);
-    assert!(!value(&window));
-    key(&window, WM_KEYUP, VK_SPACE, false);
-    assert!(value(&window));
-    key(&window, WM_KEYUP, VK_SPACE, false);
-    assert!(value(&window));
-    key(&window, WM_KEYDOWN, VK_SPACE, false);
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _com = crate::desktop::Apartment::new().unwrap();
+        let window = mount();
+        let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetFocus(Some(window.hwnd));
+        assert_eq!(GetFocus(), window.hwnd);
+        key(&window, WM_KEYDOWN, VK_TAB, false);
+        assert_eq!(window.state.keyboard.borrow().focused(), Some("switch"));
+        key(&window, WM_KEYDOWN, VK_RETURN, false);
+        assert!(!value(&window));
+        key(&window, WM_KEYDOWN, VK_SPACE, false);
+        key(&window, WM_KEYDOWN, VK_SPACE, true);
+        assert!(!value(&window));
+        key(&window, WM_KEYUP, VK_SPACE, false);
+        assert!(value(&window));
+        let first = event(&window, true);
+        key(&window, WM_KEYUP, VK_SPACE, false);
+        assert!(value(&window));
+        key(&window, WM_KEYDOWN, VK_SPACE, false);
         SendMessageW(window.hwnd, WM_CANCELMODE, None, None);
-    }
-    key(&window, WM_KEYUP, VK_SPACE, false);
-    assert!(value(&window));
-    assert!(!window.has_pending_click());
-    assert!(window.take_error().is_none());
+        key(&window, WM_KEYUP, VK_SPACE, false);
+        assert!(value(&window));
+        assert!(!window.has_pending_edit());
+        window.settle_edits(&first).unwrap();
+        assert!(!window.has_pending_click());
+        assert!(window.take_error().is_none());
+    });
 }
 #[test]
 fn surface_switch_window_fifo_cancel_and_newer_local_value_protection() {

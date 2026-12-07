@@ -9,6 +9,7 @@ board-tool-rect = 矩形 (R)
 board-tool-spot = 聚光灯 (O)
 board-tool-clear = 清除 (E)
 board-tool-exit = 退出 (Esc)
+board-tool-capture-pin = 截屏并创建钉图
 live-board-menu = 实时画板标注	Alt+B
 live-board-pill = ✎ 实时画板
 live-corner-guide = 四角边框：左键拖动 · 右键菜单 · Alt+B 画板

@@ -113,6 +113,7 @@ impl LiveWindow {
         if self.state.group_locked.replace(locked) != locked && locked {
             unsafe {
                 local::drag::cancel(self.hwnd, &self.state);
+                self.state.pin.board.cancel_pointer(self.hwnd);
             }
             self.state.input.borrow_mut().cancel();
         }
@@ -121,6 +122,7 @@ impl LiveWindow {
             if hidden {
                 unsafe {
                     local::drag::cancel(self.hwnd, &self.state);
+                    self.state.pin.board.cancel_pointer(self.hwnd);
                 }
                 self.state.input.borrow_mut().cancel();
             }

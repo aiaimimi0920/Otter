@@ -9,7 +9,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
             Shell::{DefSubclassProc, RemoveWindowSubclass},
             WindowsAndMessaging::*,
         },
@@ -48,6 +48,23 @@ impl Default for EdgeSnapState {
 }
 
 impl EdgeSnapState {
+    /// An owner-following bar stays at its work-area placement. Only the
+    /// collapsed tab is pinned to the physical monitor edge.
+    pub fn track_anchored(&mut self, monitor: RECT, bounds: RECT, snap_px: i32) {
+        self.snap_in_bounds(
+            monitor,
+            bounds.left,
+            bounds.top,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
+            snap_px,
+        );
+        self.origin = POINT {
+            x: bounds.left,
+            y: bounds.top,
+        };
+    }
+
     pub fn snap_in_bounds(
         &mut self,
         monitor: RECT,
@@ -259,10 +276,12 @@ pub(in crate::desktop) unsafe extern "system" fn drag_subclass(
             let mut cur = RECT::default();
             if GetWindowRect(panel, &mut cur).is_ok() {
                 SetCapture(panel);
-                st.dragging.set(Some(POINT {
-                    x: sp.x - cur.left,
-                    y: sp.y - cur.top,
-                }));
+                if GetCapture() == panel {
+                    st.dragging.set(Some(POINT {
+                        x: sp.x - cur.left,
+                        y: sp.y - cur.top,
+                    }));
+                }
                 return LRESULT(0);
             }
         }
@@ -305,10 +324,13 @@ pub(in crate::desktop) unsafe extern "system" fn drag_subclass(
         }
         WM_LBUTTONUP => {
             if st.dragging.take().is_some() {
-                let _ = ReleaseCapture();
+                if GetCapture() == panel {
+                    let _ = ReleaseCapture();
+                }
                 return LRESULT(0);
             }
         }
+        WM_CANCELMODE | WM_CAPTURECHANGED => st.dragging.set(None),
         _ => {}
     }
     DefSubclassProc(panel, msg, wp, lp)

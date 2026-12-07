@@ -5,9 +5,10 @@ have mutually exclusive toolbar highlights. There is no top-left mode banner.
 Only a local static pin accepts manual geometry; a populated external projection,
 Live, a minified pin, a pending redaction, or an interaction lock does not.
 
-The themed secondary toolbar has two icon-only dropdowns and a single-ruler toggle.
-Each menu row uses the same glyph as the current toolbar option and a separate
-checked state. Menus use Otter's buffered popup, not native system hover colors.
+The themed secondary toolbar has direct **Line** and **Angle** buttons, a split
+**Visibility** button and a single-ruler toggle. Click the main part of
+**Visibility** to cycle options, or its corner arrow to open Otter's buffered
+popup. Each row shows its option's glyph and a separate checked state.
 
 - **Ruler type**: line segment or angle.
 - **Display and export**: shared between both types on this pin.
@@ -35,8 +36,9 @@ pixel deltas, Euclidean distance, and signed inclination relative to horizontal
 from the first endpoint A to the measured vertex B, releasing at B, then moving
 and clicking the second endpoint C. Hover previews B–C. The stored and painted
 geometry is always [B, A, C]. The angle is in [0, 180] degrees. Drag an existing endpoint or
-vertex to adjust it. Right-click a visible line, edge, or label to delete the
-topmost matching ruler; a miss retains the ordinary context menu.
+vertex to adjust it. On an unlocked local pin, right-click a visible line or
+label to delete the topmost matching ruler. A miss or interaction lock keeps
+the ordinary context menu.
 
 Coordinates and readings use source-image pixels, not screen pixels or DIPs.
 At most 128 rulers belong to one pin. Switching tools does not discard the
@@ -50,11 +52,11 @@ and reopening a pin does not restore them.
 The original editor and source pixels are never modified. The display and
 explicit output use one line/label vector recipe. Exports append only completed
 rulers to a detached editor snapshot, after the ordinary redaction path.
-Drafts never enter output. A ruler revision invalidates pending output and Art
-input freshness. The explicit image paths are detailed export, quick save,
-Shift-drag file export, and stitch/compare source flattening. Art inputs reuse
-the existing local image-input preparation path; this does not add execution,
-network permission, or a protocol.
+Drafts never enter output. A change to exported geometry or its export
+permission invalidates pending output and Art input freshness. The explicit
+image paths are detailed export, quick save, Shift-drag file export, and
+stitch/compare source flattening. Art inputs reuse the existing local image-input
+preparation path; this does not add execution, network permission, or a protocol.
 
 Clipboard dual-format snapshots, AI handoff snapshots, automatic capture
 archives, and source-image persistence do not receive auxiliary rulers.

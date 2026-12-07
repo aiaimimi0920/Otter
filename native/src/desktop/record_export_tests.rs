@@ -83,6 +83,13 @@ unsafe fn click_with(id: u16, d: &Dir, span: Option<[&str; 2]>, sound: bool) -> 
         Some(WPARAM(id.into())),
         Some(LPARAM(child.0 as isize)),
     );
+    assert!(s.choice.get().is_none(), "format click is not confirmation");
+    if FORMATS
+        .iter()
+        .any(|&(button, format)| button == id && (!sound || format == Format::Mp4))
+    {
+        confirm_button(h);
+    }
     let choice = s.choice.get();
     drop(_win);
     assert!(
@@ -90,6 +97,15 @@ unsafe fn click_with(id: u16, d: &Dir, span: Option<[&str; 2]>, sound: bool) -> 
         "owned export dialog must be destroyed"
     );
     choice
+}
+unsafe fn confirm_button(h: HWND) {
+    let button = GetDlgItem(Some(h), 1).unwrap();
+    SendMessageW(
+        h,
+        WM_COMMAND,
+        Some(WPARAM(1)),
+        Some(LPARAM(button.0 as isize)),
+    );
 }
 unsafe fn inspect_gif(path: &Path, delays: [u8; 2]) {
     let mut b = fs::read(path).unwrap();
@@ -329,6 +345,8 @@ fn check_long_duration() {
             Some(WPARAM(id.into())),
             Some(LPARAM(child.0 as isize)),
         );
+        assert!(s.choice.get().is_none());
+        confirm_button(h);
         s.choice.get()
     };
     let full = drive(20, None).unwrap();
@@ -340,6 +358,46 @@ fn check_long_duration() {
     );
     assert!(drive(20, Some(["0", "1000000"])).is_none());
     assert!(drive(20, Some(["125001", "125000"])).is_none());
+}
+
+#[test]
+fn timeline_cancel_retires_only_its_own_drag() {
+    private_export_process::run(|| unsafe {
+        let d = Dir::new();
+        let stop = AtomicBool::new(false);
+        let (_, p) = preview::prepare(movie(&d, &stop), &stop).unwrap();
+        let s = State::new(p);
+        let h = CreateDialogIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&s as *const _ as isize),
+        )
+        .unwrap();
+        let _win = crate::desktop::Window(h);
+        let bar = GetDlgItem(Some(h), i32::from(TIMELINE_ID)).unwrap();
+        let send = |msg| SendMessageW(bar, msg, Some(WPARAM(1)), Some(LPARAM(25)));
+        SetCapture(h);
+        assert_eq!(GetCapture(), h);
+        send(WM_LBUTTONDOWN);
+        assert_eq!(GetCapture(), h);
+        assert!(s.drag_end.get().is_none());
+        ReleaseCapture().unwrap();
+
+        send(WM_LBUTTONDOWN);
+        assert_eq!(GetCapture(), bar);
+        assert!(s.drag_end.get().is_some());
+        send(WM_CANCELMODE);
+        assert!(s.drag_end.get().is_none());
+        assert!(GetCapture().is_invalid());
+        let before = range(h, &s);
+        SetCapture(bar); // A later owner can reuse the same HWND.
+        send(WM_LBUTTONUP);
+        assert_eq!(GetCapture(), bar);
+        assert_eq!(range(h, &s), before);
+        ReleaseCapture().unwrap();
+    });
 }
 
 #[test]

@@ -148,10 +148,9 @@ impl Panel {
                 None,
                 None,
             )?;
-            let mut aff = 0;
-            if GetWindowDisplayAffinity(owner, &mut aff).is_ok() && aff == WDA_EXCLUDEFROMCAPTURE.0
-            {
-                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if let Err(error) = protect_owned_popup(owner, hwnd) {
+                let _ = DestroyWindow(hwnd);
+                return Err(error);
             }
             if !SetWindowSubclass(
                 hwnd,
@@ -336,6 +335,22 @@ impl Panel {
                 && pointer == (&*self.data as *const Data) as usize
         }
     }
+}
+
+unsafe fn protect_owned_popup(owner: HWND, popup: HWND) -> Result<()> {
+    // The trigger can be a child control. The popup is a separate top-level
+    // HWND and must not become visible without its protected surface's policy.
+    let root = GetAncestor(owner, GA_ROOT);
+    let mut affinity = 0;
+    if GetWindowDisplayAffinity(root, &mut affinity).is_ok() && affinity == WDA_EXCLUDEFROMCAPTURE.0
+    {
+        SetWindowDisplayAffinity(popup, WDA_EXCLUDEFROMCAPTURE)?;
+        GetWindowDisplayAffinity(popup, &mut affinity)?;
+        if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
+            return Err(Error::from(E_ACCESSDENIED));
+        }
+    }
+    Ok(())
 }
 impl Data {
     fn end_tray_popup(&self, hwnd: HWND) {

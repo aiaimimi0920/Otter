@@ -143,6 +143,46 @@ fn text_baseline_and_serial_circle_restore_without_guessing_text_width() {
     ));
 }
 #[test]
+fn text_alignment_defaults_only_when_the_field_is_absent() {
+    use crate::text_annotation::{TextAlignH, TextAlignV};
+    let text = serde_json::json!({"id":"text","type":"text-box","zIndex":0,"x":100,"y":200,
+        "text":"Otter","boxWidth":100,"boxPadding":4,"bold":false,
+        "style":{"color":"#123456","width":1}});
+    let measure = |_: &crate::text_annotation::TextAnnotation| {
+        Ok(TextMetrics {
+            size: Point { x: 100.0, y: 28.0 },
+            baseline: 19.0,
+        })
+    };
+    for (fields, expected) in [
+        (None, (TextAlignH::Left, TextAlignV::Top)),
+        (
+            Some(("right", "bottom")),
+            (TextAlignH::Right, TextAlignV::Bottom),
+        ),
+    ] {
+        let mut item = text.clone();
+        if let Some((h, v)) = fields {
+            item["alignH"] = h.into();
+            item["alignV"] = v.into();
+        }
+        let restored = restore_with_text(Some(&raw(serde_json::json!([item]))), measure).unwrap();
+        let annotation = restored.editor.elements()[0].text.as_ref().unwrap();
+        assert_eq!((annotation.align_h(), annotation.align_v()), expected);
+    }
+    for key in ["alignH", "alignV"] {
+        for value in [Value::Null, true.into(), 1.into(), "unknown".into()] {
+            let mut item = text.clone();
+            item[key] = value.clone();
+            let input = raw(serde_json::json!([shape("first", "rect", 0), item]));
+            assert!(
+                matches!(restore_with_text(Some(&input), measure), Err(Error::Style)),
+                "{key}: {value}"
+            );
+        }
+    }
+}
+#[test]
 fn brush_mosaic_restores_its_mask_width_and_rounded_grid_strength() {
     let input = raw(
         serde_json::json!([{"id":"mosaic","type":"mosaic","zIndex":0,

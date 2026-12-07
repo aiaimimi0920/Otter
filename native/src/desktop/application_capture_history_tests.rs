@@ -319,6 +319,49 @@ fn failed_staging_ordinary_import_and_stale_origin_never_add_history_or_windows(
     }
 }
 #[test]
+fn failed_edit_strip_preparation_keeps_the_entire_import_unpublished() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let environment = Environment::new();
+        let mut app = environment.app();
+        let window_count = app.documents.len();
+        let topology = app.workspace.topology_stamp();
+        let capture_windows = app.capture_windows.borrow().clone();
+        let mut capture = prepared(true);
+        capture.edit_on_open = true;
+        capture.ordinary_capture = true;
+        capture.ordinary_region =
+            crate::capture_last_region::Last::new([1, 2, 4, 5], vec![[0, 0, 100, 100]]);
+        let mut staged = Vec::new();
+        let result = app.add_prepared_with(
+            vec![prepared(false), capture],
+            true,
+            |app, state, show, _| {
+                let mut document = app.prepare_window(state, show)?;
+                staged.push(document.window.0);
+                if staged.len() == 2 {
+                    // Retire only the staged strip to make real preparation fail.
+                    drop(std::mem::replace(
+                        &mut document.panel,
+                        crate::desktop::Window(HWND::default()),
+                    ));
+                }
+                Ok(document)
+            },
+        );
+        assert!(result.is_err(), "edit strip preparation should fail");
+        assert_eq!(staged.len(), 2);
+        assert!(staged
+            .into_iter()
+            .all(|hwnd| !IsWindow(Some(hwnd)).as_bool()));
+        assert_eq!(app.documents.len(), window_count);
+        assert!(topology.matches(&app.workspace));
+        assert_eq!(*app.capture_windows.borrow(), capture_windows);
+        assert!(app.capture_history.view.borrow().captures.is_empty());
+        assert!(app.capture_history.view.borrow().last_region.is_none());
+        app.shutdown();
+    });
+}
+#[test]
 fn visible_capture_starts_in_free_mode_without_opening_the_edit_strip() {
     unsafe {
         let environment = Environment::new();

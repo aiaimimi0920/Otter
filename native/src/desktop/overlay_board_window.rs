@@ -32,6 +32,9 @@ use windows::{
     },
 };
 
+#[path = "overlay_board_window_pointer.rs"]
+mod pointer;
+
 const TICK_ID: usize = 0x5742;
 const USER: WINDOW_LONG_PTR_INDEX = GWLP_USERDATA;
 const SCREEN_VP: Viewport = Viewport {
@@ -57,6 +60,7 @@ struct SessionState {
     last_paint_ms: Cell<u64>,
     save_pin_requested: Cell<bool>,
     closed: Cell<bool>,
+    pointer: pointer::Capture,
 }
 
 impl SessionState {
@@ -247,7 +251,11 @@ unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         STRIP_EXEC_MSG => {
             st.finish_inline(true);
             let strip = st.strip.borrow().clone();
-            let out = strip.map_or(BoardOutcome::Idle, |s| s.dispatch_exec(&st.board, wp, lp));
+            let out = strip.map_or(BoardOutcome::Idle, |s| {
+                s.dispatch_exec(&st.board, wp, lp, || {
+                    !st.closed.get() && GetWindowLongPtrW(h, USER) == ptr as isize
+                })
+            });
             st.apply_outcome(out, true);
             LRESULT(0)
         }
@@ -268,50 +276,10 @@ unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             st.apply_outcome(out, true);
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
-            if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && st.inline_edit.borrow().is_some() {
-                st.finish_inline(true);
-                return LRESULT(0);
-            }
-            if msg == WM_LBUTTONDOWN {
-                SetCapture(h);
-            } else if msg == WM_LBUTTONUP && GetCapture() == h {
-                let _ = ReleaseCapture();
-            }
-            let pt = POINT {
-                x: lp.0 as i16 as i32,
-                y: (lp.0 >> 16) as i16 as i32,
-            };
-            let b = st.bounds.get();
-            let screen_pt = POINT {
-                x: b.left + pt.x,
-                y: b.top + pt.y,
-            };
-            let out = st
-                .board
-                .try_borrow_mut()
-                .map_or(BoardOutcome::Idle, |mut brd| {
-                    brd.handle_canvas_pointer(
-                        h,
-                        SCREEN_VP,
-                        msg,
-                        pt,
-                        wp.0 & 1 != 0,
-                        screen_pt,
-                        st.now(),
-                    )
-                });
-            if msg == WM_LBUTTONUP {
-                if let Some(strip) = st.strip.borrow().clone() {
-                    if let Ok(brd) = st.board.try_borrow() {
-                        strip.refresh(&brd);
-                    }
-                }
-            }
-            st.apply_outcome(out, msg != WM_MOUSEMOVE);
-            LRESULT(0)
-        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_CANCELMODE
+        | WM_CAPTURECHANGED => pointer::dispatch(st, h, msg, wp, lp),
         WM_TIMER if wp.0 == TICK_ID => {
+            pointer::clear_cancelled(st);
             let now = st.now();
             let trail_live = st
                 .board
@@ -341,7 +309,24 @@ impl OverlayWindowSession {
         _show_exit: bool,
         exclude_canvas_capture: bool,
     ) -> Result<Self> {
+        Self::spawn_with_canvas(
+            owner,
+            bounds,
+            show_save_pin,
+            exclude_canvas_capture,
+            |canvas, size| Composition::new(canvas, size),
+        )
+    }
+
+    unsafe fn spawn_with_canvas(
+        owner: HWND,
+        bounds: RECT,
+        show_save_pin: bool,
+        exclude_canvas_capture: bool,
+        create_canvas: impl FnOnce(HWND, D2D_SIZE_U) -> Result<Composition>,
+    ) -> Result<Self> {
         ensure_canvas_class()?;
+        let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let w = (bounds.right - bounds.left).max(1);
         let h = (bounds.bottom - bounds.top).max(1);
         let raw = Box::into_raw(Box::new(SessionState {
@@ -357,6 +342,7 @@ impl OverlayWindowSession {
             last_paint_ms: Cell::new(0),
             save_pin_requested: Cell::new(false),
             closed: Cell::new(false),
+            pointer: pointer::Capture::default(),
         }));
         let canvas_hwnd = match CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP,
@@ -369,7 +355,7 @@ impl OverlayWindowSession {
             h,
             Some(owner),
             None,
-            Some(HINSTANCE(GetModuleHandleW(None)?.0)),
+            Some(instance),
             Some(raw.cast()),
         ) {
             Ok(ch) => ch,
@@ -378,12 +364,14 @@ impl OverlayWindowSession {
                 return Err(e);
             }
         };
+        // Own the HWND and callback state before any fallible setup or presentation.
+        let session = Self { canvas_hwnd, raw };
         (*raw).canvas_hwnd.set(canvas_hwnd);
         let _ = SetPropW(canvas_hwnd, w!("NonRudeHWND"), Some(HANDLE(1usize as _)));
         if exclude_canvas_capture {
             let _ = SetWindowDisplayAffinity(canvas_hwnd, WDA_EXCLUDEFROMCAPTURE);
         }
-        (*raw).canvas_comp.replace(Some(Composition::new(
+        (*raw).canvas_comp.replace(Some(create_canvas(
             canvas_hwnd,
             D2D_SIZE_U {
                 width: w as u32,
@@ -397,23 +385,17 @@ impl OverlayWindowSession {
             let _ = SetForegroundWindow(canvas_hwnd);
         }
 
-        let strip = match OverlayStrip::spawn(
+        let strip = OverlayStrip::spawn(
             canvas_hwnd,
             StripPlacement::ScreenDock(bounds),
             show_save_pin,
             &(*raw).board.borrow(),
-        ) {
-            Ok(s) => s,
-            Err(e) => {
-                SetWindowLongPtrW(canvas_hwnd, USER, 0);
-                let _ = DestroyWindow(canvas_hwnd);
-                drop(Box::from_raw(raw));
-                return Err(e);
-            }
-        };
+        )?;
         (*raw).strip.replace(Some(Rc::new(strip)));
-        SetTimer(Some(canvas_hwnd), TICK_ID, 16, None);
-        Ok(Self { canvas_hwnd, raw })
+        if SetTimer(Some(canvas_hwnd), TICK_ID, 16, None) == 0 {
+            return Err(windows::core::Error::from_win32());
+        }
+        Ok(session)
     }
 
     pub fn canvas_hwnd(&self) -> HWND {
@@ -503,3 +485,7 @@ impl Drop for OverlayWindowSession {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "overlay_board_window_tests.rs"]
+mod tests;

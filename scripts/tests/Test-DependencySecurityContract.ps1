@@ -57,6 +57,14 @@ foreach ($required in @("osv-scan:", "run-osv-scan.cjs", "upload-sarif@", "secur
     Assert-True $workflow.Contains($required) "Dependency workflow lost required contract: $required"
 }
 Assert-True (-not $workflow.Contains("continue-on-error:")) "Scanner operational failures must remain blocking."
+foreach ($jobName in @("policy-contract", "osv-scan")) {
+    $job = [regex]::Match($workflow, "(?ms)^  ${jobName}:\r?`n(.*?)(?=^  [\w-]+:|\z)")
+    Assert-True $job.Success "Dependency workflow is missing job: $jobName"
+    $checkout = [regex]::Match($job.Groups[1].Value, '(?ms)^      - uses: actions/checkout@[^\r\n]+\r?\n(.*?)(?=^      - |\z)')
+    Assert-True $checkout.Success "Dependency job is missing checkout: $jobName"
+    $pin = '(?m)^          ref: \$\{\{ inputs\.checkout-ref \|\| github\.sha \}\}\r?$'
+    Assert-True ([regex]::Matches($checkout.Groups[1].Value, $pin).Count -eq 1) "Dependency job must check out the caller's explicit ref or the immutable event SHA: $jobName"
+}
 Assert-True ($policy.scanner.containerImage -match '^ghcr\.io/google/osv-scanner-action@sha256:[a-f0-9]{64}$') "Scanner container must be immutable."
 $advisory = Read-RepoText ([string]$policy.advisoryConfig)
 Assert-True (-not ($advisory -match '(?m)^\s*\[')) "Development advisory scans must not suppress findings."

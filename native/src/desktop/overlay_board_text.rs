@@ -184,6 +184,7 @@ impl InlineBoardEdit {
         initial_doc_size: Point,
     ) -> Result<Self> {
         ensure_inline_class()?;
+        let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let fill = spec.style.fill().unwrap_or(Color(18, 22, 29));
         let is_callout = spec.is_callout();
         let border_bgr = (!is_callout).then_some(bgr(Color(217, 255, 56)));
@@ -208,7 +209,7 @@ impl InlineBoardEdit {
             1,
             Some(owner_hwnd),
             None,
-            Some(HINSTANCE(GetModuleHandleW(None)?.0)),
+            Some(instance),
             Some(raw.cast()),
         ) {
             Ok(h) => h,
@@ -218,9 +219,26 @@ impl InlineBoardEdit {
             }
         };
 
-        let mut aff = 0;
-        if GetWindowDisplayAffinity(owner_hwnd, &mut aff).is_ok() && aff != 0 {
-            let _ = SetWindowDisplayAffinity(popup_hwnd, WINDOW_DISPLAY_AFFINITY(aff));
+        let destroy_popup = || {
+            SetWindowLongPtrW(popup_hwnd, GWLP_USERDATA, 0);
+            let _ = DestroyWindow(popup_hwnd);
+            drop(Box::from_raw(raw));
+        };
+        let mut affinity = 0;
+        if GetWindowDisplayAffinity(owner_hwnd, &mut affinity).is_ok() && affinity != 0 {
+            let protect = SetWindowDisplayAffinity(popup_hwnd, WINDOW_DISPLAY_AFFINITY(affinity))
+                .and_then(|()| {
+                    let mut actual = 0;
+                    GetWindowDisplayAffinity(popup_hwnd, &mut actual)?;
+                    if actual != affinity {
+                        return Err(windows::core::Error::from(E_ACCESSDENIED));
+                    }
+                    Ok(())
+                });
+            if let Err(error) = protect {
+                destroy_popup();
+                return Err(error);
+            }
         }
 
         let align_style = match spec.align_h {
@@ -249,14 +267,12 @@ impl InlineBoardEdit {
             1,
             Some(popup_hwnd),
             None,
-            Some(HINSTANCE(GetModuleHandleW(None)?.0)),
+            Some(instance),
             None,
         ) {
             Ok(eh) => eh,
             Err(e) => {
-                SetWindowLongPtrW(popup_hwnd, GWLP_USERDATA, 0);
-                let _ = DestroyWindow(popup_hwnd);
-                drop(Box::from_raw(raw));
+                destroy_popup();
                 return Err(e);
             }
         };

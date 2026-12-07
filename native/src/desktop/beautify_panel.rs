@@ -49,17 +49,6 @@ pub(super) const BACKGROUNDS: [&str; 9] = [
     "custom",
 ];
 
-const SWATCH_RGB: [[u32; 2]; 8] = [
-    [0xFF7E5F, 0xFEB47B],
-    [0x36D1DC, 0x5B86E5],
-    [0x8E2DE2, 0x4A00E0],
-    [0x11998E, 0x38EF7D],
-    [0x2C3E50, 0x4CA1AF],
-    [0xF4F6FA; 2],
-    [0x1E222B; 2],
-    [0; 2], // transparent checker
-];
-
 pub(super) const RATIOS: [(Ratio, &str); 5] = [
     (Ratio::Auto, "Auto"),
     (Ratio::Landscape, "16:9"),
@@ -122,11 +111,18 @@ impl Controls {
             }),
             id if (BG_BASE..BG_BASE + 8).contains(&id) => {
                 let idx = (id - BG_BASE) as usize;
-                let [first, last] = SWATCH_RGB[idx];
+                let preset = BACKGROUNDS[idx];
+                let checker = preset == "transparent";
+                let (first, last) = if checker {
+                    ([0; 3], [0; 3])
+                } else {
+                    Settings::preset_colors(preset)
+                };
+                let rgb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
                 Some(Style::Gradient {
-                    first,
-                    last,
-                    checker: idx == 7,
+                    first: rgb(first),
+                    last: rgb(last),
+                    checker,
                     active: self.enabled && self.background == idx,
                 })
             }
@@ -234,5 +230,43 @@ impl Controls {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_preset_swatches_match_export_background_colors() {
+        let controls = Controls {
+            enabled: true,
+            ..Controls::default()
+        };
+        for (index, id) in BACKGROUNDS[..7].iter().enumerate() {
+            let Some(Style::Gradient {
+                first,
+                last,
+                checker: false,
+                ..
+            }) = controls.style_for(BG_BASE + index as i32)
+            else {
+                panic!("missing color swatch for {id}");
+            };
+            let settings = Settings::read(&serde_json::json!({
+                "beautify": {"enabled": true, "backgroundId": id},
+            }))
+            .unwrap()
+            .unwrap();
+            let rgb = |packed: u32| {
+                let [_, r, g, b] = packed.to_be_bytes();
+                [r, g, b]
+            };
+            assert_eq!((rgb(first), rgb(last)), settings.colors, "{id} swatch");
+        }
+        assert!(matches!(
+            controls.style_for(BG_BASE + 7),
+            Some(Style::Gradient { checker: true, .. })
+        ));
     }
 }

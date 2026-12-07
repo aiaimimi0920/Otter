@@ -334,8 +334,16 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
             );
 
             // Verify blind extraction recovers the exact invisible watermark payload!
-            let detected = crate::desktop::watermark_detector::detect_path(&path, "")
-                .expect("expected blind invisible watermark to be detected");
+            use crate::desktop::watermark_detector::{Input, Job};
+            let mut worker = Job::start(Input::File(path.clone()), String::new()).unwrap();
+            let started = std::time::Instant::now();
+            let detected = loop {
+                if let Some(result) = worker.poll() {
+                    break result.unwrap().expect("expected blind invisible watermark");
+                }
+                assert!(started.elapsed() < std::time::Duration::from_secs(8));
+                std::thread::yield_now();
+            };
             assert_eq!(detected.payload, "OtterBlind|SYNTHETIC");
             assert_eq!(
                 detected.algorithm,

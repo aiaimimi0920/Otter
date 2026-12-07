@@ -305,9 +305,30 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
             .collect();
         assert_eq!(region_cmds, vec![LIVE_BOARD_CMD, 0x1fe0, 0x1fd0, 0x1fc0]);
 
+        // A queued menu selection must not start source control after drawing has taken over.
+        region_win.allow_input().unwrap();
+        let command = |id| SendMessageW(region_win.hwnd, WM_SYSCOMMAND, Some(WPARAM(id)), None);
+        command(LIVE_BOARD_CMD);
+        assert!(region_win.state.pin.board.blocks_source_input());
+        assert!(
+            !streamlined_items(&region_win.state)
+                .into_iter()
+                .find(|item| item.command == input::TOGGLE)
+                .unwrap()
+                .enabled
+        );
+        let _ = region_win.take_input_request();
+        command(input::TOGGLE);
+        assert_eq!(region_win.take_input_request(), None);
+        assert!(!region_win.state.input.borrow().desired);
+        command(LIVE_BOARD_CMD);
+        command(input::TOGGLE);
+        assert_eq!(region_win.take_input_request(), Some(true));
+
         // Intro guide banner arms on show and auto-dismisses once `LIVE_GUIDE_TIMER` fires.
         pin::arm_intro_guide(window.hwnd, &window.state);
         assert!(window.state.pin.chrome_flags().show_guide);
+        window.state.group_locked.set(true);
         SendMessageW(
             window.hwnd,
             WM_TIMER,
@@ -317,6 +338,7 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
             None,
         );
         assert!(!window.state.pin.chrome_flags().show_guide);
+        window.state.group_locked.set(false);
 
         // When viewport presentation is active, corner hover toggles guide visibility.
         let corner_lp = LPARAM(2 | (2 << 16));

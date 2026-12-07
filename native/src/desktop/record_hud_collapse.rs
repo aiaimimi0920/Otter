@@ -4,7 +4,7 @@ use crate::desktop::{modal_shell, overlay_board_dock::DockEdge};
 use windows::Win32::UI::{
     Controls::WM_MOUSELEAVE,
     Input::KeyboardAndMouse::{
-        ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+        GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
     },
 };
 
@@ -98,6 +98,9 @@ pub(super) unsafe fn handle_pointer(h: HWND, s: &Hud, msg: u32, lp: LPARAM) -> O
                     let mut sp = pt;
                     let _ = ClientToScreen(h, &mut sp);
                     SetCapture(h);
+                    if GetCapture() != h {
+                        return None;
+                    }
                     s.ui.dragging.set(Some(POINT {
                         x: sp.x - cur.left,
                         y: sp.y - cur.top,
@@ -169,8 +172,16 @@ pub(super) unsafe fn handle_pointer(h: HWND, s: &Hud, msg: u32, lp: LPARAM) -> O
         }
         WM_LBUTTONUP => {
             if s.ui.dragging.take().is_some() {
-                let _ = ReleaseCapture();
+                if GetCapture() == h {
+                    let _ = ReleaseCapture();
+                }
                 return Some(1);
+            }
+            None
+        }
+        WM_CANCELMODE | WM_CAPTURECHANGED => {
+            if s.ui.dragging.take().is_some() && msg == WM_CANCELMODE && GetCapture() == h {
+                let _ = ReleaseCapture();
             }
             None
         }

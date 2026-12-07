@@ -22,13 +22,13 @@ impl Pin {
 }
 
 pub(super) unsafe fn arm_intro_guide(hwnd: HWND, state: &State) {
-    state.pin.guide.intro_visible.set(true);
-    let _ = SetTimer(
+    let timer = SetTimer(
         Some(hwnd),
         super::super::chrome::LIVE_GUIDE_TIMER,
         3600,
         None,
     );
+    state.pin.guide.intro_visible.set(timer != 0);
 }
 
 pub(super) unsafe fn sync_board_input(hwnd: HWND, state: &State) {
@@ -49,6 +49,20 @@ pub(super) unsafe fn toggle_board(hwnd: HWND, state: &State) {
     sync_board_input(hwnd, state);
 }
 
+pub(super) unsafe fn observe_board_interrupt(hwnd: HWND, state: &State, message: u32, wp: WPARAM) {
+    // Board drafts and source presses are separate owners on the same HWND.
+    // Retire board capture first, then let the ordinary input lifecycle run.
+    if matches!(
+        message,
+        WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS | WM_ENTERMENULOOP
+    ) || (message == WM_ACTIVATE && wp.0 & 0xffff == WA_INACTIVE as usize)
+        || (message == WM_SIZE && wp.0 == SIZE_MINIMIZED as usize)
+        || (message == WM_SHOWWINDOW && wp.0 == 0)
+    {
+        state.pin.board.cancel_pointer(hwnd);
+    }
+}
+
 pub(super) unsafe fn board_input(
     hwnd: HWND,
     state: &State,
@@ -56,18 +70,19 @@ pub(super) unsafe fn board_input(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
-    if state.closed.get() || state.group_locked.get() || state.group_hidden.get() {
-        return false;
-    }
-    if msg == WM_TIMER && wp.0 == super::super::board::LIVE_BOARD_TIMER {
-        state.pin.board.on_timer(hwnd);
-        return true;
-    }
+    // The intro timer is one-shot even if group input was blocked in the meantime.
     if msg == WM_TIMER && wp.0 == super::super::chrome::LIVE_GUIDE_TIMER {
         let _ = KillTimer(Some(hwnd), super::super::chrome::LIVE_GUIDE_TIMER);
         if state.pin.guide.intro_visible.replace(false) {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
+        return true;
+    }
+    if state.closed.get() || state.group_locked.get() || state.group_hidden.get() {
+        return false;
+    }
+    if msg == WM_TIMER && wp.0 == super::super::board::LIVE_BOARD_TIMER {
+        state.pin.board.on_timer(hwnd);
         return true;
     }
     if !state.pin.board.is_active() {
@@ -98,13 +113,15 @@ pub(super) unsafe fn board_input(
         return state.pin.board.on_inline_msg(hwnd, wp, lp);
     }
     if msg == crate::desktop::overlay_board_strip::STRIP_EXEC_MSG {
-        let handled = state.pin.board.on_strip_exec(hwnd, wp, lp);
-        if handled {
+        let permitted =
+            || !state.closed.get() && !state.group_locked.get() && !state.group_hidden.get();
+        let handled = state.pin.board.on_strip_exec(hwnd, wp, lp, permitted);
+        if handled && permitted() {
             sync_board_input(hwnd, state);
         }
         return handled;
     }
-    if !state.pin.board.is_active() {
+    if !state.pin.board.is_active() || state.drag.get().is_some() {
         return false;
     }
     let Ok(rect) = local::client_rect(hwnd) else {

@@ -3,6 +3,7 @@ use super::collection::List;
 use crate::{
     editor::{Editor, Tool},
     stroke_style::{Color, StrokeStyle},
+    text_annotation::TextAnnotation,
     viewport::{Point, Viewport},
 };
 use otter_core::pixel_rulers::{Kind, Mark};
@@ -29,6 +30,77 @@ fn line(editor: &mut Editor, a: [f64; 2], b: [f64; 2], width: f32, color: Color)
     editor.commit(); // A draft's coincident endpoint is deliberately not a committed line.
     Ok(())
 }
+
+struct Label {
+    text: TextAnnotation,
+    measured: Point,
+    origin: [f64; 2],
+    size: [f64; 2],
+    padding: [f64; 2],
+}
+
+fn label(m: &Mark, unit: f32) -> Result<Option<Label>> {
+    let padding = [f64::from(unit) * 4., f64::from(unit) * 3.];
+    if m.bounds[2] <= padding[0] * 2. || m.bounds[3] <= padding[1] * 2. {
+        return Ok(None);
+    }
+    let caption = if !m.valid() {
+        String::from("—")
+    } else if m.kind == Kind::Angle {
+        crate::ui_text::format(
+            "pin-ruler-angle-reading",
+            &[("angle", format!("{:.1}", m.degrees()).into())],
+        )
+    } else {
+        let size = m.size();
+        crate::ui_text::format(
+            "pin-ruler-line-reading",
+            &[
+                ("width", size[0].into()),
+                ("height", size[1].into()),
+                (
+                    "distance",
+                    format!(
+                        "{:.1}",
+                        otter_core::pixel_rulers::distance(m.points[0], m.points[1])
+                    )
+                    .into(),
+                ),
+                ("angle", format!("{:.1}", m.degrees()).into()),
+            ],
+        )
+    };
+    let text =
+        TextAnnotation::new(&caption, "Segoe UI", m.em, false).ok_or_else(|| fail("text"))?;
+    let measured = unsafe { crate::desktop::annotation_text::measure(&text) }?;
+    let size = [
+        f64::from(measured.x) + padding[0] * 2.,
+        f64::from(measured.y) + padding[1] * 2.,
+    ];
+    // Keep the ruler geometry when the measured label cannot fit this crop.
+    Ok(
+        (size[0] <= m.bounds[2] && size[1] <= m.bounds[3]).then(|| Label {
+            text,
+            measured,
+            origin: m.label_origin_for(size),
+            size,
+            padding,
+        }),
+    )
+}
+
+pub(super) fn hit_label(m: &Mark, p: [f64; 2]) -> bool {
+    // Only the context-click path measures here; hover and paint caching are unchanged.
+    if !(0..2).all(|i| (m.bounds[i]..m.bounds[i] + m.bounds[i + 2]).contains(&p[i])) {
+        return false;
+    }
+    label(m, (m.em / 12.).clamp(1., 64.)).is_ok_and(|label| {
+        label.is_some_and(|l| {
+            (0..2).all(|i| (l.origin[i]..=l.origin[i] + l.size[i]).contains(&p[i]))
+        })
+    })
+}
+
 pub(super) fn append(
     editor: &mut Editor,
     marks: impl Iterator<Item = impl std::borrow::Borrow<Mark>>,
@@ -47,47 +119,16 @@ pub(super) fn append(
                 line(editor, [p[0], p[1] - arm], [p[0], p[1] + arm], width, color)?;
             }
         }
-        let label = if !m.valid() {
-            String::from("—")
-        } else if m.kind == Kind::Angle {
-            crate::ui_text::format(
-                "pin-ruler-angle-reading",
-                &[("angle", format!("{:.1}", m.degrees()).into())],
-            )
-        } else {
-            let size = m.size();
-            crate::ui_text::format(
-                "pin-ruler-line-reading",
-                &[
-                    ("width", size[0].into()),
-                    ("height", size[1].into()),
-                    (
-                        "distance",
-                        format!(
-                            "{:.1}",
-                            otter_core::pixel_rulers::distance(m.points[0], m.points[1])
-                        )
-                        .into(),
-                    ),
-                    ("angle", format!("{:.1}", m.degrees()).into()),
-                ],
-            )
-        };
-        let text = crate::text_annotation::TextAnnotation::new(&label, "Segoe UI", m.em, false)
-            .ok_or_else(|| fail("text"))?;
-        let measured = unsafe { crate::desktop::annotation_text::measure(&text) }?;
-        let pad_x = f64::from(unit) * 4.0;
-        let pad_y = f64::from(unit) * 3.0;
-        let size = [
-            f64::from(measured.x) + pad_x * 2.0,
-            f64::from(measured.y) + pad_y * 2.0,
-        ];
-        // Tiny source images can still show their geometry. Do not fail the
-        // entire pin just because there is no room for a readable label.
-        if m.bounds[2] <= f64::from(unit) * 6. || m.bounds[3] <= f64::from(unit) * 6. {
+        let Some(Label {
+            text,
+            measured,
+            origin: p,
+            size,
+            padding: [pad_x, pad_y],
+        }) = label(m, unit)?
+        else {
             continue;
-        }
-        let p = m.label_origin_for(size);
+        };
         let bg_style = StrokeStyle::new(unit, Color(235, 238, 244))
             .unwrap()
             .with_fill(Some(Color(9, 12, 17)))

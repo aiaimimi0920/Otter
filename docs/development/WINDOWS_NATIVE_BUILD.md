@@ -24,8 +24,9 @@ cases serialize in `win32-serial`. Daily pushes, pull requests and ordinary rele
 test tier (all foundational workspace crates, `integration` startup contracts and diff-impacted host
 domains). Missing diffs, unknown paths, shared crates, build and CI inputs use `full`; desktop files
 select the desktop namespace rather than guessing Rust module names from filenames.
-Local `npm run verify:local`, manual dispatches and every 5th public `vx.y.z`
-milestone release run all non-ignored tests in the `full` workspace inventory plus Cargo doctests.
+Local `npm run verify:local`, manual **Build Otter EXE** dispatches with
+`full_tests=true`, and every 5th public `vx.y.z` milestone release run all
+non-ignored tests in the `full` workspace inventory plus Cargo doctests.
 Real-foreground smoke cases have scheduling priority. The normal tier collects all
 Nextest failures in its selected inventory across both accounts; the full tier also
 runs doctests. Any failure still blocks packaging. On an official `main` repair push,

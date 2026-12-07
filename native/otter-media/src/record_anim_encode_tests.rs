@@ -152,3 +152,37 @@ fn quota_cancel_and_flush_error_never_finalize_a_partial_recording() {
         .expect("flush failure must not return a completed stream");
     assert_eq!(err.to_string(), "synthetic flush failure");
 }
+
+#[test]
+fn final_flush_does_not_retain_the_last_pixel_frame() {
+    use crate::pixels::Storage;
+    use std::sync::Weak;
+
+    struct Sink {
+        frame: Weak<Storage>,
+        flushed: bool,
+    }
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            assert!(self.frame.upgrade().is_none());
+            self.flushed = true;
+            Ok(())
+        }
+    }
+    let stop = AtomicBool::new(false);
+    let frame: Pixels = vec![1, 2, 3, 255].into();
+    let weak = frame.downgrade();
+    let sink = Sink {
+        frame: weak.clone(),
+        flushed: false,
+    };
+    let writer = Gif::start(sink, [1, 1], 1024, &stop)
+        .unwrap()
+        .frame(frame, 20)
+        .unwrap();
+    assert!(weak.upgrade().is_some(), "encoder owns the admitted frame");
+    assert!(writer.finish().unwrap().flushed);
+}

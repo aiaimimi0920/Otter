@@ -132,6 +132,29 @@ fn edge_snap_snaps_four_edges_and_auto_collapses_after_420ms() {
 }
 
 #[test]
+fn owner_following_toolbar_collapses_to_edge_without_snapping_its_restore_origin() {
+    let monitor = RECT {
+        left: -1920,
+        top: -1080,
+        right: 0,
+        bottom: 0,
+    };
+    let bounds = RECT {
+        left: -600,
+        top: -1068,
+        right: -288,
+        bottom: -1030,
+    };
+    let mut snap = EdgeSnapState::default();
+    snap.track_anchored(monitor, bounds, 16);
+    assert_eq!(snap.edge, Some(DockEdge::Top));
+    snap.mark_leave(1000);
+    assert!(snap.tick_collapse(1420));
+    assert_eq!(snap.collapsed_rect(monitor, 312, 38, 1.0).top, monitor.top);
+    assert_eq!((snap.origin.x, snap.origin.y), (bounds.left, bounds.top));
+}
+
+#[test]
 fn overlay_board_executes_pin_commands_eraser_undo_and_passthrough() {
     let _apt = Apartment::new().unwrap();
     let vp = Viewport {

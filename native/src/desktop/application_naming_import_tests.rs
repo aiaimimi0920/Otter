@@ -97,6 +97,7 @@ fn naming_import_reaps_via_application_wait_after_last_notification() {
             before: app.naming.borrow().clone(),
             before_cache: app.cache_policy.get(),
             before_recycle: app.recycle_policy,
+            before_appearance: app.import_appearance(),
             job: crate::desktop::naming_import_job::Job::start(
                 fixture.0.clone(),
                 gate.notify.clone(),
@@ -285,6 +286,57 @@ fn invalid_file_and_late_result_do_not_replace_current_settings() {
             assert_eq!(finish(&mut app).unwrap_err().message(), expected);
             assert!(app.naming_import_job.is_none());
             assert_eq!(*app.naming.borrow(), before);
+            assert_eq!(fs::read(&fixture.0).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn late_import_preserves_newer_ruler_and_opacity_preferences() {
+    unsafe {
+        let _environment = environment();
+        let bytes =
+            br#"{"schemaVersion":2,"fileNaming":{"stickerSavePattern":"must-not-install"}}"#;
+        let fixture = Fixture::new(bytes);
+        for setting in ["ruler", "opacity floor"] {
+            let mut app = app();
+            let original_document = app.naming_document.clone();
+            queue(&app);
+            app.pending_naming_import_with(|_, _| Ok(Some(fixture.0.clone())))
+                .unwrap();
+            let state = &app.documents[0].state;
+            if setting == "ruler" {
+                let mut options = state.ruler_options.get();
+                options.single = !options.single;
+                state.ruler_options.set(options);
+            } else {
+                state.opacity_floor_locked.set(false);
+            }
+            state.ruler_update_requested.set(true);
+            let expected_ruler = app.ruler_options.get();
+            let expected_opacity = app.opacity_floor_locked.get();
+
+            let error = finish(&mut app).expect_err(setting);
+            assert_eq!(error.code(), E_ABORT, "{setting}");
+            assert_eq!(
+                error.message(),
+                "Ruler or pin opacity settings changed during import",
+                "{setting}"
+            );
+            assert_eq!(app.ruler_options.get(), expected_ruler, "{setting}");
+            assert_eq!(
+                app.opacity_floor_locked.get(),
+                expected_opacity,
+                "{setting}"
+            );
+            assert_eq!(*app.naming.borrow(), Settings::default(), "{setting}");
+            assert!(std::sync::Arc::ptr_eq(
+                &original_document,
+                &app.naming_document
+            ));
+            assert!(app.naming_source.is_none());
+            assert!(app.naming_import_job.is_none());
+            assert!(app.ruler_update_requested.get());
             assert_eq!(fs::read(&fixture.0).unwrap(), bytes);
         }
     }

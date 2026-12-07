@@ -9,6 +9,7 @@ board-tool-rect = Rectangle (R)
 board-tool-spot = Spotlight (O)
 board-tool-clear = Clear (E)
 board-tool-exit = Exit (Esc)
+board-tool-capture-pin = Capture screen as pin
 live-board-menu = Live board annotate	Alt+B
 live-board-pill = ✎ Annotate
 live-corner-guide = Corners: Drag · Right-click menu · Alt+B board

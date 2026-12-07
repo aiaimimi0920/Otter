@@ -183,10 +183,12 @@ unsafe fn run(owner: HWND) -> Result<()> {
             choice,
             cancel,
         )
+        // Keep the whole consented directory chain pinned through UI-side publication.
+        .map(|stage| (stage, dirs))
         .map_err(|e| e.to_string())
     })
     .map_err(fail)?;
-    if let Some(prepared) = out.filter(|_| IsWindow(Some(owner)).as_bool()) {
+    if let Some((prepared, _dirs)) = out.filter(|_| IsWindow(Some(owner)).as_bool()) {
         prepared.commit_recording().map_err(fail)?;
     }
     Ok(())

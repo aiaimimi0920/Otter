@@ -303,6 +303,36 @@ fn cascade_hover_mnemonic_scrollbar_and_button_matching_route_through_modal_queu
 }
 
 #[test]
+fn menu_activation_cannot_steal_capture_acquired_during_prepare() {
+    let owner = Owner::new();
+    let drag = Owner::new();
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut popup = HWND::default();
+    let started = std::cell::Cell::new(false);
+    let result = run_prepared(
+        owner.0,
+        tree(),
+        POINT { x: 30, y: 30 },
+        foreground,
+        |hwnd| unsafe {
+            popup = hwnd;
+            SetCapture(drag.0);
+            assert_eq!(GetCapture(), drag.0);
+            Ok(foreground)
+        },
+        |root| unsafe {
+            started.set(true);
+            PostMessageW(Some(root), WM_KEYDOWN, WPARAM(0x1b), LPARAM(0)).unwrap();
+        },
+    );
+    assert!(!started.get(), "input started over an existing drag");
+    assert_eq!(result.unwrap_err().code(), E_ABORT);
+    assert_eq!(unsafe { GetCapture() }, drag.0);
+    assert!(!popup.is_invalid());
+    assert!(!unsafe { IsWindow(Some(popup)).as_bool() });
+}
+
+#[test]
 fn prepared_tray_activation_and_live_submenu_updates_preserve_owner_visibility() {
     let owner = Owner::new();
     let foreground = unsafe { GetForegroundWindow() };

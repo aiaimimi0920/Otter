@@ -36,6 +36,56 @@ unsafe fn begin(window: &LiveWindow, resize: bool) {
     assert!(window.state.drag.get().is_some());
     assert_eq!(GetCapture(), window.hwnd);
 }
+
+#[test]
+fn live_board_capture_survives_source_pause_but_never_commits_interrupted_strokes() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
+        let (_source, window) = window();
+        let (_other_source, newer) = self::window();
+        let board = &window.state.pin.board;
+        super::super::super::pin::toggle_board(window.hwnd, &window.state);
+        assert!(board.is_active());
+        let press = || {
+            super::super::tests::with_keys(&[], || mouse(&window, WM_LBUTTONDOWN, (-436, -436)));
+            assert_eq!(GetCapture(), window.hwnd);
+            assert!(board.owns_pointer());
+        };
+        let release = || mouse(&window, WM_LBUTTONUP, (-403, -408));
+        press();
+        release();
+        assert_ne!(GetCapture(), window.hwnd);
+        assert!(!board.owns_pointer());
+        assert_eq!(board.stroke_count(), 1);
+
+        for reason in ["capture transfer", "cancel", "board disabled"] {
+            press();
+            match reason {
+                "capture transfer" => {
+                    SetCapture(newer.hwnd);
+                }
+                "cancel" => {
+                    SendMessageW(window.hwnd, WM_CANCELMODE, None, None);
+                }
+                _ => board.set_active(window.hwnd, false),
+            }
+            assert!(!board.owns_pointer(), "{reason}");
+            assert_ne!(GetCapture(), window.hwnd, "{reason}");
+            SetCapture(newer.hwnd);
+            release();
+            assert_eq!(GetCapture(), newer.hwnd, "{reason}");
+            assert_eq!(board.stroke_count(), 1, "{reason}");
+            ReleaseCapture().unwrap();
+        }
+        board.set_active(window.hwnd, true);
+        begin(&window, false);
+        mouse(&window, WM_LBUTTONUP, (-417, -414));
+        assert!(window.state.drag.get().is_none());
+        assert_eq!(board.stroke_count(), 1);
+        assert_ne!(GetCapture(), window.hwnd);
+    });
+}
+
 #[test]
 fn live_drag_begin_reentry_cannot_replace_pending_owner_and_cancel_stays_cancelled() {
     let _apartment = Apartment::new().unwrap();

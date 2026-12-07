@@ -97,15 +97,6 @@ impl LiveWindow {
     pub(crate) fn defer_input_resume(&self) {
         self.state.input.borrow_mut().request = Some(true);
     }
-    pub(crate) fn source_activation_requested(&self) -> bool {
-        let input = self.state.input.borrow();
-        input.allowed
-            && input.desired
-            && !input.remote
-            && !input.failed
-            && (input.request == Some(true)
-                || input.events.iter().any(|event| *event != Event::Leave))
-    }
     pub(crate) fn input_resume_pending(&self) -> bool {
         self.state.input.borrow().request == Some(true)
     }
@@ -205,7 +196,12 @@ unsafe fn display_status(hwnd: HWND, state: &State, enabled: bool, pending: bool
         });
         let _ = SetWindowTextW(hwnd, &title);
     }
-    if !enabled && !pending && state.drag.get().is_none() && GetCapture() == hwnd {
+    if !enabled
+        && !pending
+        && state.drag.get().is_none()
+        && !state.pin.board.owns_pointer()
+        && GetCapture() == hwnd
+    {
         let _ = ReleaseCapture();
     }
 }
@@ -236,7 +232,7 @@ pub(super) unsafe fn cancel(hwnd: HWND, state: &State) {
     state.input.borrow_mut().cancel();
     display_status(hwnd, state, false, false);
     wheel::sync(hwnd, state);
-    if GetCapture() == hwnd {
+    if !state.pin.board.owns_pointer() && GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }
 }
@@ -282,6 +278,7 @@ pub(super) unsafe fn handle(
     wp: WPARAM,
     lp: LPARAM,
 ) -> Option<Result<()>> {
+    super::pin::observe_board_interrupt(hwnd, state, message, wp);
     if !state.popup.get() && super::menu::handle(hwnd, state, message, wp, lp) {
         return Some(Ok(()));
     }
@@ -316,7 +313,7 @@ pub(super) unsafe fn handle(
         if let Some(enable) = toggle {
             if !enable {
                 cancel(hwnd, state);
-            } else {
+            } else if !state.pin.board.blocks_source_input() {
                 state.pin.selected.set(false);
                 {
                     let mut input = state.input.borrow_mut();
