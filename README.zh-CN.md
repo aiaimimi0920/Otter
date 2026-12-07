@@ -4,59 +4,79 @@
 <p align="center">
   <a href="https://github.com/aiaimimi0920/Otter/releases">下载</a> ·
   <a href="./docs/README.md">文档中心</a> ·
+  <a href="./docs/FEATURES.md">快捷键</a> ·
   <a href="https://github.com/aiaimimi0920/Otter/issues">反馈</a>
 </p>
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-36564f?style=flat-square" alt="MIT 许可证"></a>
-  <img src="https://img.shields.io/badge/platform-Windows_10_%2F_11-36564f?style=flat-square" alt="Windows 10 / 11">
+  <img src="https://img.shields.io/badge/platform-Windows_10_%2F_11_x64-36564f?style=flat-square" alt="Windows 10 / 11 x64">
+  <img src="https://img.shields.io/badge/engine-Win32_%2B_Direct2D-36564f?style=flat-square" alt="Win32 + Direct2D 原生引擎">
   <a href="https://github.com/aiaimimi0920/Otter/actions/workflows/build-otter-exe.yml"><img src="https://github.com/aiaimimi0920/Otter/actions/workflows/build-otter-exe.yml/badge.svg" alt="Build Otter EXE"></a>
 </p>
 <p align="center"><a href="./README.md">English</a> · 简体中文</p>
 
-Otter 是一款免费开源的截图工具，让截图、标注、整理与分享融入日常工作。
-将桌面化作工作台，连接不同的处理节点，组合功能、制作效果，让截下的画面拥有更多可能。
+Otter 是一款免费开源的 Windows 原生桌面截图与视觉创作工作台，基于 Win32、Direct2D 与 DirectComposition 构建，零 WebView 开销。独立运行即可完成快速截图、桌面钉图、精细标注、像素测量与屏幕录制；接入 Loom 后，还能在桌面上直接串联 OCR、翻译、可视化 Art 节点流程与跨设备双向投射。
 
-[功能](#功能) · [开始使用](#开始使用) · [参与贡献](#参与贡献)
+<details open>
+<summary><strong>桌面工作流预览</strong> · 展开 / 收起动画</summary>
 
-## 功能
+<p align="center">
+  <img src="./docs/assets/otter-workflow-demo.gif" width="860" alt="Otter 原生工作流演示：UI 控件吸附截图与放大镜取色、像素标尺、不可逆实心遮挡、60fps 实时钉图、OCR 翻译、Loom Art 节点连线与实时调色、A/B 像素级分屏对比、跨设备双向投射与 2.5 倍放大镜/引线气泡/审阅图章批注、3 倍放大镜像素级画笔修图、60fps 录屏胶囊与 AI 本地 PNG 路径协同，以及 Shift+拖放美化导出。">
+</p>
+<p align="center">
+  <sub><a href="./docs/assets/otter-intro.mp4">▶ 观看有声高清介绍视频（MP4 · 1440×1000 · 104 秒）</a></sub>
+</p>
 
-- **截下你想要的画面。** 支持区域、窗口和长截图，也能随手拾取屏幕颜色。
-- **把图片钉在桌面。** 让参考图随时可见，通过分组、图库和历史记录整理素材。
-- **随手标注，继续编辑。** 裁剪、擦除、旋转，添加文字、箭头与图形，也能用模糊和马赛克遮挡信息。
-- **让钉图实时更新。** 把窗口或局部画面变成实时钉图，持续查看内容，并与支持的源窗口交互。
-- **连起节点，组合效果。** 接入 Loom 的 OCR、翻译和 Art 能力，通过连线组装自己的处理流程。
-- **把画面投向其他设备。** 将图片或实时画面投射到已连接、配对的设备，方便跨屏查看与协作。
+</details>
 
-[**功能与快捷键 →**](./docs/FEATURES.md)
+[核心功能](#核心功能) · [快速上手](#快速上手) · [开发与历史版本](#开发与历史版本) · [参与贡献](#参与贡献)
 
-[内部开发版：截图、脱敏标注、鼠标穿透和图像导出](./docs/features/DESKTOP_CAPTURE_EDIT_EXPORT.md)
+## 核心功能
 
-## 开始使用
+- **智能截图与屏幕录制。** 支持区域（`Ctrl+1`）、实时（`Ctrl+2`）与长截图（`Ctrl+3`）。起笔前悬停自动吸附 UI 控件边界（滚轮切换父/子层级），按 `Z` 开启像素放大镜取色，方向键逐物理像素微调选区；支持屏幕画板演示，以及最高 60 fps 的区域/窗口录屏（直存含可选系统声音的 `MP4`，或录后裁剪导出 `GIF` / 无损动态 `WebP` / `MP4`）。
+- **桌面钉图工作台与像素级测量。** 将参考图常驻桌面，按 `L` 锁定位置与尺寸，按 `Ctrl+Alt+4` 恢复鼠标穿透输入，`Alt+滚轮` 调节不透明度（可选 5% 保底锁）；支持 `Alt+R` 像素与角度标尺、2–16 张钉图自适应拼接、A/B 像素级对比（擦除/闪烁/热力图），以及历史记录与收藏夹即时检索。
+- **实时钉图（Live Pin）。** 用 `Ctrl+2` 将窗口或局部屏幕化为实时钉图，即使源窗口最小化或收入托盘仍可持续跟踪画面；支持 `Alt+B` 开启 60 fps 实时画板标注，并可向兼容源窗口转发交互操作。
+- **丰富标注与不可逆实心脱敏。** 按 `Ctrl+E` 裁剪、擦除、修图及绘制矢量图形与贝塞尔曲线；支持自动折行文本框、三段式**引线气泡**、**审阅图章**（`✓`、`✗`、`!`、`?` 与序号 `N`）、聚光灯与局部放大镜。除模糊与马赛克外，提供物理像素级覆盖的**实心遮挡**（按住 `Alt` 起笔可直接吸附已有 OCR 文字行）。
+- **Loom 节点连线与本地 AI 协同。** 连接本地 Loom 后，支持 OCR 识别（`Ctrl+4` / `Alt+4`，含结构化表格与 LaTeX 公式预览导出）、译文叠加（`Ctrl+5` / `Alt+5`）以及可视化 Art 节点组装（`Shift+1` 添加节点，`Tab` 实时调节参数）；也可右键钉图选择**「复制扁平 PNG 路径供 AI 使用」**，零上传将本机受管图片路径交给 CLI 工具。
+- **跨设备双向投射与美化导出。** 将钉图或实时画面投射至已连接配对的 Otter 设备（亦支持二维码/链接邀请），可开启双向标注实时同步；按 `Ctrl+S` 打开美化导出工作台（背景画框、自定义渐变、显式/隐形盲水印、超长图静音扫描线智能分页切分），或按住 `Shift` 直接把钉图拖入资源管理器生成 PNG。
 
-| 从这里开始 | 需要做什么 |
+[**完整功能与快捷键 →**](./docs/FEATURES.md) · [截图、脱敏标注、穿透与导出细则 →](./docs/features/DESKTOP_CAPTURE_EDIT_EXPORT.md)
+
+## 快速上手
+
+### 1. 下载与启动
+
+| 使用方式 | 操作步骤 |
 | --- | --- |
-| [公开下载](https://github.com/aiaimimi0920/Otter/releases) | 下载 Windows x64 便携 ZIP 和配套 SHA-256 校验文件。完整解压，保留同目录的 `otter_live_hover_hook.dll`，然后运行 `otter-native.exe`。便携版未做 Windows 代码签名，不是安装包。 |
-| 配合 Loom 使用 | 启动 Loom，安装所需的 OCR、翻译或 Art 能力，再[连接并授权 Otter](docs/features/LOOM_CONNECTION.md)。 |
+| **独立使用**（[GitHub Releases](https://github.com/aiaimimi0920/Otter/releases)） | 下载 Windows 10/11 x64 便携版 ZIP 及配套 `.sha256` 校验文件。**完整解压整个压缩包**，保持 `otter-native.exe` 与 `otter_live_hover_hook.dll` 位于同一目录，双击 `otter-native.exe` 即可使用截图、钉图、标注、标尺、拼接、录屏与导出。*（便携版为未做 Windows 代码签名的免安装程序。）* |
+| **配合 Loom 拓展**（可选） | 启动 Loom，按需安装并启用 OCR、翻译或 Art 能力包，随后[连接并授权 Otter](./docs/features/LOOM_CONNECTION.md)。 |
 
-1. 按 **`Ctrl+1`** 区域截图、**`Ctrl+2`** 实时截图，或 **`Ctrl+3`** 长截图。
-2. 选中钉图，按 **`Ctrl+E`** 进行编辑，或按 **`Tab`** 展开参数面板。
+### 2. 常用快捷键速览
 
-平时双击 `otter-native.exe`。需要截取管理员窗口时，先在托盘退出 Otter，再右键同一个 EXE，选**以管理员身份运行**。只影响这一次，不改变开机自启；用完退出，再双击即可恢复普通模式。Loom 和设备投射请在普通模式使用。
+| 快捷键 | 功能说明 |
+| --- | --- |
+| **`Ctrl+1`** / **`Ctrl+2`** / **`Ctrl+3`** | 区域截图（悬停吸附控件，`Z` 像素放大镜取色）/ 实时钉图 / 滚动长截图 |
+| **`Ctrl+E`** / **`Tab`** | 显示或隐藏编辑工具栏（`Ctrl+Z` / `Ctrl+Y` 撤销重做）/ 展开节点与钉图参数面板 |
+| **`Alt+R`** / **`L`** / **`Ctrl+Alt+4`** | 像素与角度标尺测量 / 锁定钉图位置与尺寸 / 从鼠标穿透恢复钉图输入 |
+| **`Ctrl+4`** · **`Alt+4`** / **`Ctrl+5`** · **`Alt+5`** | 执行或切换显示 Loom OCR 识别 / 翻译结果（需已连接并授权对应能力） |
+| **`Shift+1`** | 打开 Loom Art 菜单，为当前钉图添加并连接处理节点 |
+| **`Ctrl+S`** / **`Shift` + 拖动** | 打开美化导出与长图分页对话框（PNG / JPEG / WebP）/ 直接将 PNG 副本拖入文件夹 |
+
+- **切换界面语言：** 右键系统托盘中的 Otter 图标，选择 **Language / 语言 → English / 简体中文**，无需重启即可生效。
+- **截取管理员权限窗口：** 日常直接双击 `otter-native.exe` 运行。若需截取管理员窗口，先从托盘退出 Otter，再右键同一个 `otter-native.exe` 选择**以管理员身份运行**（仅影响当次运行，不改变开机自启；使用 Loom 与设备投射时请退出并双击恢复普通模式，详见[权限说明](./docs/features/DESKTOP_CAPTURE_EDIT_EXPORT.md#administrator-capture)）。
 
 [**完整使用教程 →**](./docs/guide/getting-started.zh-CN.md)
 
 ## 开发与历史版本
 
-主干是 Otter 的当前版本。开发、构建和内部打包见[开发指南](docs/development/WINDOWS_NATIVE_BUILD.md)。最后一个 WebView 主干保存在 Git 标签 `archive/webview-main`；已有公开下载不会随主干更改。
+`main` 分支为当前 Windows 原生版 Otter，构建、验证与内部打包流程见[开发指南](./docs/development/WINDOWS_NATIVE_BUILD.md)。历史 WebView 主干保存在 Git 标签 `archive/webview-main`，既有公开发行包不受影响。
 
 ## 参与贡献
 
 欢迎反馈问题、参与翻译、改进文档或贡献代码。
-从[参与贡献与翻译](./docs/guide/contributing.zh-CN.md)开始，
-也可以从[项目目录说明](./docs/architecture/overview.md#2-repository-layout)了解代码结构。
-新增或移动文件前，请阅读[代码组织与开发规范](./docs/development/CODE_ORGANIZATION.md)。
-代码修改请遵循[工程贡献规范](./CONTRIBUTING.md)，反馈前先搜索[已有 Issues](https://github.com/aiaimimi0920/Otter/issues)。
+你可以从[参与贡献与翻译](./docs/guide/contributing.zh-CN.md)开始，并通过[项目目录说明](./docs/architecture/overview.md#2-repository-layout)了解架构边界。
+新增或移动文件前请阅读[代码组织与开发规范](./docs/development/CODE_ORGANIZATION.md)，代码提交遵循[工程贡献规范](./CONTRIBUTING.md)，提交反馈前请先搜索[已有 Issues](https://github.com/aiaimimi0920/Otter/issues)。
 
 ## 许可证
 
-Otter 自有代码采用 [MIT 许可](./LICENSE)，依赖保留各自的[许可与声明](./THIRD_PARTY_NOTICES.md)。
+Otter 自有代码采用 [MIT 许可证](./LICENSE)，第三方依赖保留各自的[许可证与声明](./THIRD_PARTY_NOTICES.md)。

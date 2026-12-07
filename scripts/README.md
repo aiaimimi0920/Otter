@@ -9,3 +9,4 @@ The package runtime and joint test runners reuse [`native-angle/build_job.py`](n
 for Windows child-process cleanup. They do not use ANGLE to build the product.
 For paired Release memory, CPU and EXE measurements, use the
 [isolated runtime meter](../docs/development/WINDOWS_NATIVE_BUILD.md#measuring-release-footprint).
+`intro-video/` holds the reproducible [workflow storyboard and Playwright/FFmpeg renderer](intro-video/README.md) for the README GIF and introduction MP4.

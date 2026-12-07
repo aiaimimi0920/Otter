@@ -14,7 +14,7 @@ and repository `AGENTS.md` for development and verification requirements.
 | `native/assets`, `native/build_support` | Application icons, native toolbar SVGs, embedded Fluent language catalogs, versioning and Windows resources. |
 | `native/hover-hook` | Local Live hover-bridge DLL, built, verified and packaged with the same version as the EXE. |
 | `native/tests/integration.rs`, `native/tests/suites`, adjacent `*_tests.rs` | Single-entry aggregated CLI/process contracts and module regressions; shared wire fixtures live in `native/tests/fixtures` or `protocol/fixtures`. |
-| `scripts/native-candidate`, `scripts/tests`, `scripts/effective-code-lines*.mjs` | Provenance, packaging, runtime acceptance and effective-code-line checks; see [scripts](../../scripts/README.md). Only reproducible output belongs in temporary directories. |
+| `scripts/native-candidate`, `scripts/tests`, `scripts/intro-video`, `scripts/effective-code-lines*.mjs` | Provenance, packaging, runtime acceptance, reproducible intro-video/README animation generation and effective-code-line checks; see [scripts](../../scripts/README.md). Only reproducible output belongs in temporary directories. |
 | `third_party` | Pinned upstream code, patches and verifiable source provenance; no Otter business implementations. |
 
 ## Cross-module entry points
