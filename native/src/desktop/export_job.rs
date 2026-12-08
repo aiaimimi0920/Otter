@@ -18,6 +18,8 @@ mod default_save;
 #[path = "export_save_dialog.rs"]
 mod options_panel;
 pub(super) use options_panel::preference::Preference as ExportPreference;
+#[path = "export_art_file.rs"]
+pub(super) mod art_file;
 #[path = "export_original.rs"]
 pub(super) mod original;
 pub(super) use default_save::start as start_default;

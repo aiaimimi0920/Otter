@@ -3,6 +3,33 @@ use super::Capability;
 use crate::graph_execution_config::{Config, Runtime};
 use crate::graph_image::Output;
 impl Capability<'_> {
+    /// Ordered output references for a native wipe. The package supplies no UI code or resource URI.
+    pub fn image_wipe_outputs(&self) -> Option<[&str; 2]> {
+        let metadata = &self.raw["metadata"]["capabilities"];
+        if !self.enabled || metadata["preview"].as_str() != Some("image-wipe") {
+            return None;
+        }
+        let [a, b] = metadata["imageWipeOutputs"].as_array()?.as_slice() else {
+            return None;
+        };
+        let names = [a.as_str()?, b.as_str()?];
+        if names[0] == names[1] {
+            return None;
+        }
+        names
+            .iter()
+            .all(|name| {
+                let mut matching = self.outputs().filter(|port| port.name == *name);
+                matching.next().is_some_and(|port| {
+                    port.kind.eq_ignore_ascii_case("image")
+                        || port
+                            .execution_type
+                            .is_some_and(|kind| kind == "image_buffer")
+                }) && matching.next().is_none()
+            })
+            .then_some(names)
+    }
+
     /// Match legacy unitSurfaceController reference-image derivation; this is preview context, not image-read permission.
     pub fn shader_reference_port(&self) -> Option<&str> {
         if let Some(name) = super::text(

@@ -79,6 +79,7 @@ pub(super) struct Snapshot {
     view: Option<std::sync::Arc<()>>,
     stamp: Stamp,
     pub choices: Vec<Choice>,
+    pub candidate_selection: bool,
 }
 #[cfg(test)]
 struct Menu(HMENU);
@@ -250,13 +251,15 @@ impl Snapshot {
                     && !view.is_some_and(|view| view.linked.iter().any(|id| id == parameter.id)),
             });
         }
-        if choices.is_empty() {
+        let candidate_selection = capability.supports_candidate_selection();
+        if choices.is_empty() && !candidate_selection {
             return None;
         }
         Some(Self {
             view: view.map(|view| view.identity.clone()),
             stamp: Stamp::capture(state),
             choices,
+            candidate_selection,
         })
     }
     #[cfg(test)]

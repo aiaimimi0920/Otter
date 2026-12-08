@@ -156,13 +156,21 @@ impl Application {
                 stamp.matches_owners(unit, &self.documents, &self.live_sessions, &self.workspace)
             });
             let mut results = document.state.execution_results.borrow_mut();
-            let result = report.commit_checked(&mut self.executions, &mut results, |_, _| current);
+            let wipe =
+                crate::desktop::loom_result_state::image_wipe::Plan::capture(&document.state);
+            let result = report.commit_observing(
+                &mut self.executions,
+                &mut results,
+                |_, _| current,
+                |batch| wipe.and_then(|plan| plan.prepare(batch)),
+            );
             let committed = result.is_ok();
             if committed {
                 results.bind_candidate_configuration(
                     super::super::configuration_stamp::Stamp::capture(&document.state),
                 );
             }
+            let result = result.map(|wipe| results.bind_image_wipe(wipe));
             if let Err(error) = result {
                 // Do not put raw service responses/authentication information into UI state; types distinguish detailed causes.
                 let message = match error {

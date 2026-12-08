@@ -50,6 +50,72 @@ fn ids(c: &Canvas) -> Vec<u16> {
     fields::fields(c).iter().map(|f| f.id).collect()
 }
 #[test]
+fn crop_secondary_properties_and_bilingual_labels_validate_all_modes_and_icons() {
+    use crate::display_language::DisplayLanguage;
+    use crop::{FillChoice, Mode};
+    let before_lang = crate::ui_text::current_language();
+    for lang in [DisplayLanguage::English, DisplayLanguage::SimplifiedChinese] {
+        crate::ui_text::set_language(lang);
+        for key in [
+            "crop-mode-rect",
+            "crop-mode-region",
+            "crop-mode-strip-cut",
+            "crop-mode-strip-insert",
+            "crop-seam-line",
+            "crop-fill-sampled",
+            "crop-fill-solid",
+            "crop-fill-transparent",
+            "pin-rotate-left",
+            "pin-rotate-right",
+        ] {
+            let text = crate::ui_text::text(key);
+            assert!(
+                !text.is_empty() && text != key,
+                "missing translation for {key}"
+            );
+        }
+        let rot_err = crate::ui_text::format("action-rotate-failed", &[("error", "err".into())]);
+        assert!(!rot_err.is_empty() && rot_err != "action-rotate-failed");
+    }
+    crate::ui_text::set_language(DisplayLanguage::SimplifiedChinese);
+    assert_eq!(crate::ui_text::text("crop-mode-rect"), "框选裁剪");
+    assert_eq!(crate::ui_text::text("crop-mode-strip-cut"), "抽条切除");
+    assert_eq!(crate::ui_text::text("crop-mode-strip-insert"), "留白插条");
+    crate::ui_text::set_language(before_lang);
+    let mut canvas = fixture();
+    canvas.crop_mode = true;
+    canvas
+        .editor
+        .crop_to(crate::crop_geometry::Rect {
+            x: 4.0,
+            y: 4.0,
+            width: 20.0,
+            height: 20.0,
+        })
+        .unwrap();
+    for (mode, expected) in [
+        (Mode::Rect, vec![CROP_FILL_MODE]),
+        (Mode::StripCut, vec![CROP_SEAM_HINT]),
+        (Mode::StripInsert, vec![CROP_FILL_MODE]),
+    ] {
+        canvas.crop_strip.mode = mode;
+        let fields = fields::fields_for(&canvas, windows::Win32::Foundation::HWND::default());
+        assert_eq!(fields.iter().map(|f| f.id).collect::<Vec<_>>(), expected);
+        for field in fields {
+            field.icon.unwrap().validate().unwrap();
+        }
+    }
+    for choice in [
+        FillChoice::Sampled,
+        FillChoice::Solid,
+        FillChoice::Transparent,
+    ] {
+        crop::fill_menu_icon(choice).validate().unwrap();
+        crop::fill_split_icon(choice, false).validate().unwrap();
+        crop::fill_split_icon(choice, true).validate().unwrap();
+    }
+}
+#[test]
 fn creation_fields_match_real_tool_and_never_add_crop_or_generic_selection_properties() {
     let mut c = fixture();
     for t in [Tool::Pan, Tool::Select] {
@@ -103,7 +169,7 @@ fn creation_fields_match_real_tool_and_never_add_crop_or_generic_selection_prope
     c.select_tool(Tool::Text);
     assert!(!c.tool_profiles.callout);
     c.crop_mode = true;
-    assert!(ids(&c).is_empty());
+    assert_eq!(ids(&c), vec![CROP_FILL_MODE]);
 }
 #[test]
 fn exact_defaults_keep_profile_ranges_and_independent_smoothing() {

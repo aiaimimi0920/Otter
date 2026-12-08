@@ -5,8 +5,80 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+#[path = "application_background_removal_joint_tests.rs"]
+mod background_removal;
+#[path = "application_image_compare_joint_tests.rs"]
+mod image_compare;
+#[path = "application_image_compression_joint_tests.rs"]
+mod image_compression;
+#[path = "application_image_search_joint_tests.rs"]
+mod image_search;
 #[path = "application_shader_start_tests.rs"]
 mod shader;
+#[test]
+fn candidate_start_sends_declared_one_shot_identity_on_loom_wire() {
+    let _input = crate::desktop::loom_input_job::TEST_SERIAL.lock().unwrap();
+    let _apartment = Apartment::new().unwrap();
+    unsafe {
+        use crate::desktop::execution_start;
+        use serde_json::json;
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let state = State::new(None, false).unwrap();
+        let (_listener, identity, _) = crate::loom_bridge_client::tests::fixture();
+        let mut catalog = crate::loom_handshake::tests::fixture();
+        catalog["capabilities"]["artDefinitions"][0]["parameters"] = json!([
+            {"id":"query","type":"string","default":"query stays unchanged"},
+            {"id":"result_candidate_id","widget":"candidate","data_type":"string"}
+        ]);
+        let handshake = crate::loom_handshake::response(&serde_json::to_vec(&catalog).unwrap())
+            .unwrap()
+            .unwrap();
+        *state.selected_art.borrow_mut() = Some(crate::desktop::capability_selection::Selection {
+            execution: Default::default(),
+            identity: new_unit_id().unwrap(),
+            parameters: crate::loom_parameter_state::Parameters::new(
+                &handshake.capability(0).unwrap(),
+            )
+            .unwrap(),
+            catalog: Rc::new(crate::desktop::capability_job::Loaded {
+                identity,
+                handshake,
+            }),
+        });
+        let document = DocumentWindow::create(instance, state, false).unwrap();
+        let mut app = Application::new(instance, document);
+        let document = &app.documents[0];
+        assert!(execution_start::request_candidate(
+            document.window.0,
+            &document.state,
+            crate::loom_capability::CandidateId::parse("candidate:B").unwrap(),
+        )
+        .unwrap());
+        for expected in [json!("candidate:B"), serde_json::Value::Null] {
+            app.start_requested_preparations(false);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while app.documents[0].state.pending_execution.borrow().is_none() {
+                assert!(Instant::now() < deadline);
+                app.input_jobs.poll();
+                app.retire_preparations();
+                app.collect_prepared_inputs();
+                std::thread::yield_now();
+            }
+            let doc = &app.documents[0];
+            let execution = doc.state.pending_execution.borrow_mut().take().unwrap();
+            let wire: serde_json::Value = serde_json::from_str(&execution.message).unwrap();
+            let params = &wire["params"]["parameters"];
+            assert_eq!(params["query"], "query stays unchanged");
+            assert_eq!(params["result_candidate_id"], expected);
+            if expected.is_null() {
+                assert!(params.get("result_candidate_id").is_none());
+            } else {
+                execution_start::request(doc.window.0, &doc.state).unwrap();
+            }
+        }
+    }
+}
+
 #[test]
 fn menu_start_prepares_fixed_identity_and_configuration_without_connecting_on_ui_thread() {
     let _serial = crate::loom_bridge_client::tests::execution_job::SERIAL

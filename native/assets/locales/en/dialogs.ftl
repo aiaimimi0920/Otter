@@ -206,6 +206,8 @@ export-original-title = Save HDR original (without edits)
 export-original-dialog-failed = Could not open the HDR original save dialog.
 export-original-changed = The capture source changed while selecting a path. No file was written.
 export-original-failed = Could not save the HDR original. Existing files will not be overwritten.
+export-art-file = Save Art result as-is…
+export-art-file-failed = Could not save the Art result as-is (existing files will not be overwritten): { $error }
     { $error }
 export-document-changed = The document changed while selecting a save path. No file was written. Export again.
 display-output-edit-pending = Finish or cancel the current edit before exporting. No file was written.
@@ -346,6 +348,7 @@ port-output-label = Output · { $name }
 pin-stitch-horizontal = Stitch selected pins horizontally
 compare-pins = Compare Pins
 compare-effect = Before / After
+compare-art-result = Compare A/B result
 compare-controls = Art before/after · H/V: wipe · Space: blink · A: align · Wheel: zoom · Middle drag: pan
 compare-node-unavailable = The bundled comparison Art Node is unavailable. Neither image was sent.
 compare-center = Centered (A to switch)

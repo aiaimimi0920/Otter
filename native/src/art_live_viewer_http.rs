@@ -14,6 +14,7 @@ pub(crate) struct Proof {
     envelope: wire::Envelope,
     lease: Arc<Lease>,
     permit: Arc<Mutex<Permit>>,
+    original_deadline: (u64, std::time::Instant),
     observed: Mutex<u64>,
 }
 impl Prepared {
@@ -26,12 +27,17 @@ impl Prepared {
         {
             return None;
         }
+        let (grant_id, original_deadline) = {
+            let permit = self.permit.lock().ok()?;
+            (permit.grant_id().to_owned(), permit.deadline(true))
+        };
         let proof = Arc::new(Proof {
-            grant_id: self.permit.lock().ok()?.grant_id().into(),
+            grant_id,
             binding: self.request.binding.clone(),
             envelope: serde_json::from_slice(&self.envelope).ok()?,
             lease: self.lease.clone(),
             permit: self.permit.clone(),
+            original_deadline,
             observed: Mutex::new(super::now().ok()?),
         });
         proof.validate().ok()?;
@@ -57,7 +63,11 @@ impl Proof {
         self.lease
             .validate(&self.binding.origin, now)
             .map_err(|_| LiveError::Credential)?;
-        if self.lease.execution_stopped() || now < *observed {
+        if self.lease.execution_stopped()
+            || now < *observed
+            || now >= self.original_deadline.0
+            || std::time::Instant::now() >= self.original_deadline.1
+        {
             return Err(LiveError::Credential);
         }
         permit

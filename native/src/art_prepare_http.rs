@@ -17,6 +17,8 @@ use std::{
 mod cache;
 #[path = "art_prepare_package.rs"]
 mod package;
+#[path = "art_prepare_renewal.rs"]
+pub(crate) mod renewal;
 #[path = "art_prepare_resume.rs"]
 mod resume;
 #[path = "art_service_http.rs"]
@@ -37,7 +39,7 @@ pub enum Error {
     Mount(signed::Error),
 }
 /// From the host request owner, not the response; this type alone neither proves workspace existence nor prevents duplicate requests.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Request {
     pub binding: wire::Binding,
     pub permissions: Vec<wire::Permission>,
@@ -97,6 +99,9 @@ impl Prepared {
     }
     pub(crate) fn lease(&self) -> Arc<Lease> {
         self.lease.clone()
+    }
+    pub(crate) fn execution_permit(&self) -> Arc<Mutex<Permit>> {
+        self.permit.clone()
     }
     pub(crate) fn deadline(&self, online: bool) -> (u64, std::time::Instant) {
         let (wall, monotonic) = self

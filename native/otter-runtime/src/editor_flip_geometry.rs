@@ -8,6 +8,7 @@ pub struct TextFlipMetrics {
     pub advance_width: f32,
     pub left_inset: f32,
     pub baseline_from_top: f32,
+    pub layout_height: f32,
 }
 
 impl Stroke {
@@ -316,6 +317,7 @@ mod tests {
                 advance_width: 22.0,
                 left_inset: 4.0,
                 baseline_from_top: 17.0,
+                layout_height: 24.0,
             });
             let flipped = source
                 .flipped_with_text_metrics(frame(), Axis::Vertical, metrics)

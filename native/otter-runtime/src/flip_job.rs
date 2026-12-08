@@ -1,6 +1,7 @@
 //! Single-job background lifetime for flipping; cancellation, failure, or destruction must not deliver partial rasters or geometry.
 use crate::{
     edit_worker_budget::Permit,
+    editor::flip::rotate90::Rotate90Plan,
     editor::{FlipError, FlipPlan, RasterRefreshPlan},
 };
 use std::{
@@ -19,10 +20,20 @@ pub enum Error {
     Spawn(std::io::Error),
     WorkerFailed,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Flip,
+    Rotate,
+}
+enum Output {
+    Flip(RasterRefreshPlan),
+    Rotate(Rotate90Plan),
+}
 struct Running {
+    kind: Kind,
     _permit: Permit<'static>,
     cancel: Arc<AtomicBool>,
-    worker: JoinHandle<Result<RasterRefreshPlan, Error>>,
+    worker: JoinHandle<Result<Output, Error>>,
 }
 #[derive(Default)]
 pub struct Job {
@@ -40,6 +51,7 @@ impl Job {
         });
         Self {
             running: Some(Running {
+                kind: Kind::Flip,
                 _permit: permit,
                 cancel,
                 worker,
@@ -61,10 +73,35 @@ impl Job {
             .name("otter-flip".into())
             .spawn(move || {
                 plan.compute(|| signal.load(Ordering::Acquire))
+                    .map(Output::Flip)
                     .map_err(Error::Compute)
             })
             .map_err(Error::Spawn)?;
         self.running = Some(Running {
+            kind: Kind::Flip,
+            _permit: permit,
+            cancel,
+            worker,
+        });
+        Ok(())
+    }
+    pub fn start_rotate(&mut self, plan: Rotate90Plan) -> Result<(), Error> {
+        if self.is_busy() {
+            return Err(Error::Busy);
+        }
+        let permit = Permit::acquire().ok_or(Error::Busy)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let signal = cancel.clone();
+        let worker = thread::Builder::new()
+            .name("otter-rotate90".into())
+            .spawn(move || {
+                plan.compute(|| signal.load(Ordering::Acquire))
+                    .map(Output::Rotate)
+                    .map_err(Error::Compute)
+            })
+            .map_err(Error::Spawn)?;
+        self.running = Some(Running {
+            kind: Kind::Rotate,
             _permit: permit,
             cancel,
             worker,
@@ -79,10 +116,24 @@ impl Job {
     /// Do not block the message thread; a canceled candidate must not commit even if computation finished first.
     /// Editor's atomic commit entry point owns document-identity, version, and source-image validation.
     pub fn poll(&mut self) -> Option<Result<RasterRefreshPlan, Error>> {
+        let out = self.take_finished(Kind::Flip)?;
+        Some(out.and_then(|o| match o {
+            Output::Flip(plan) => Ok(plan),
+            Output::Rotate(_) => Err(Error::WorkerFailed),
+        }))
+    }
+    pub fn poll_rotate(&mut self) -> Option<Result<Rotate90Plan, Error>> {
+        let out = self.take_finished(Kind::Rotate)?;
+        Some(out.and_then(|o| match o {
+            Output::Rotate(plan) => Ok(plan),
+            Output::Flip(_) => Err(Error::WorkerFailed),
+        }))
+    }
+    fn take_finished(&mut self, expected: Kind) -> Option<Result<Output, Error>> {
         if !self
             .running
             .as_ref()
-            .is_some_and(|r| r.worker.is_finished())
+            .is_some_and(|r| r.kind == expected && r.worker.is_finished())
         {
             return None;
         }

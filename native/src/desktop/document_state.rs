@@ -41,8 +41,8 @@ impl State {
             canvas.normal_opacity = editable.opacity;
             canvas.window_opacity = editable.opacity;
             canvas.frame_style = editable.frame_style;
-            canvas.applied_crop = canvas.editor.annotation_frame();
             canvas.sync_raster_source();
+            canvas.record_applied_frame();
         }
         state
             .canvas
@@ -189,6 +189,9 @@ impl State {
             resize_wheel: Default::default(),
             flip_job: RefCell::new(Default::default()),
             crop_job: RefCell::new(None),
+            crop_preview: RefCell::new(None),
+            crop_ghost: RefCell::new(None),
+            crop_dibs: Default::default(),
             rasterize_job: RefCell::new(None),
             render_retries: Cell::new(0),
             render_active: Cell::new(false),

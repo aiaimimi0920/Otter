@@ -4,6 +4,8 @@ fn icon(name: &str) -> neuro_mini_ui::Icon {
     neuro_mini_ui::Icon::svg(match name {
         "FlipX" => include_str!("../../assets/edit-strip/SettingsFlipX.svg"),
         "FlipY" => include_str!("../../assets/edit-strip/SettingsFlipY.svg"),
+        "RotateLeft" => include_str!("../../assets/edit-strip/SettingsRotateLeft.svg"),
+        "RotateRight" => include_str!("../../assets/edit-strip/SettingsRotateRight.svg"),
         "Fit" => include_str!("../../assets/edit-strip/SettingsFit.svg"),
         "Width" => include_str!("../../assets/edit-strip/SettingsWidth.svg"),
         "Height" => include_str!("../../assets/edit-strip/SettingsHeight.svg"),
@@ -38,6 +40,8 @@ pub(super) fn fields(
     vec![
         action(FLIP_X, "pin-flip-horizontal", "FlipX"),
         action(FLIP_Y, "pin-flip-vertical", "FlipY"),
+        action(ROTATE_CCW, "pin-rotate-left", "RotateLeft"),
+        action(ROTATE_CW, "pin-rotate-right", "RotateRight"),
         action(BORDER, "pin-border", "Border"),
         action(FIT, "pin-fit-frame", "Fit"),
         Field {
@@ -135,10 +139,22 @@ mod tests {
                 Default::default(),
                 crate::editor::MirrorState { x, y },
             );
-            for (id, expected) in [(FLIP_X, x), (FLIP_Y, y), (BORDER, false), (FIT, false)] {
+            for (id, expected) in [
+                (FLIP_X, x),
+                (FLIP_Y, y),
+                (ROTATE_CCW, false),
+                (ROTATE_CW, false),
+                (BORDER, false),
+                (FIT, false),
+            ] {
                 let field = values.iter().find(|f| f.id == id).unwrap();
+                field.icon.as_ref().unwrap().validate().unwrap();
                 assert!(matches!(field.kind, Kind::Action { active, .. } if active == expected));
             }
+            assert_eq!(
+                &values.iter().map(|f| f.id).collect::<Vec<_>>()[..4],
+                &[FLIP_X, FLIP_Y, ROTATE_CCW, ROTATE_CW]
+            );
         }
     }
 }

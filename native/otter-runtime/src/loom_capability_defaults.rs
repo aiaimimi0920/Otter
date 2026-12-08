@@ -107,7 +107,10 @@ impl<'a> Capability<'a> {
             if index >= 128 {
                 return Err(Error::Capacity);
             }
-            if param.secret || crate::graph_params::internal(param.id) {
+            if param.secret
+                || param.is_candidate_selector()
+                || crate::graph_params::internal(param.id)
+            {
                 continue;
             }
             let value = match param.default {

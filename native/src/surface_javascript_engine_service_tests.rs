@@ -1,6 +1,6 @@
 //! Real QuickJS Promise continuation and protocol boundaries; waiting uses a synthetic dispatcher without networking.
 use super::*;
-use serde_json::json;
+use serde_json::{json, Value};
 fn mount(source: &str) -> Command {
     Command::Mount {
         source: source.into(),
@@ -8,6 +8,95 @@ fn mount(source: &str) -> Command {
         resources: json!({}),
     }
 }
+#[test]
+#[ignore = "requires an explicit extracted loom-plugin Stock Monitor package"]
+fn javascript_service_engine_mounts_stock_monitor_package_with_native_layout_and_raster() {
+    let root = std::path::PathBuf::from(
+        std::env::var_os("OTTER_STOCK_ART_FIXTURE").expect("explicit extracted stock Art package"),
+    );
+    assert!(root.is_absolute());
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let manifest: Value = serde_json::from_str(&read("manifest.json")).unwrap();
+    let descriptor: Value = serde_json::from_str(&read("surface/main.js.sources.json")).unwrap();
+    let mut source = String::from("(() => {\n\"use strict\";\n");
+    for file in descriptor["sourceFiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file.as_str().unwrap())
+        .chain(["surface/main.js"])
+    {
+        assert!(file.starts_with("surface/") && !file.contains("..") && !file.contains('\\'));
+        source.push_str(&read(file));
+        source.push_str("\n;\n");
+    }
+    source.push_str("\n})();\n");
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        manifest["metadata"]["otterExecution"]["sourceDigest"],
+        format!("{:x}", Sha256::digest(source.as_bytes()))
+    );
+
+    let mut engine = Engine::new().unwrap();
+    let view = Some(crate::surface_viewport::Viewport::new([900, 900], 96).unwrap());
+    let frame = engine
+        .apply(
+            Command::Mount {
+                source,
+                snapshot: json!({"revision":1,"scene":{},"state":{"inputs":{}}}),
+                resources: json!({}),
+            },
+            view,
+        )
+        .unwrap_or_else(|error| panic!("Stock Monitor mount: {error}, {:?}", engine.diagnostic()));
+    assert!(frame.timer_delay_ms.is_some());
+    let target = stock_target(&frame.scene, "1D").expect("visible period button");
+    let rows = (0..300)
+        .map(|i| json!({"date":"2026-08-14","open":41,"high":44,"low":39,"close":41+i%3,"volume":2000+i}))
+        .collect::<Vec<_>>();
+    let reply = wire::service::ResultValue::Succeeded {
+        output: json!({
+            "statePatches":[{
+                "status":"ready","code":"SZ000034","period":"day","marketStatus":"closed",
+                "quote":{"name":"Fixture Quote","price":42,"code":"SZ000034"},"history":rows
+            }],
+            "outputs":{"quote":{"code":"SZ000034","price":42,"history":{"period":"day"}}}
+        }),
+    };
+    reply.validate().unwrap();
+    let frame = engine
+        .apply_services(Command::Click { target }, view, &mut |call| {
+            assert_eq!(call.service, "art-action:stock_refresh");
+            assert_eq!(call.input["state"]["period"], "day");
+            call.validate()?;
+            Ok(reply.clone())
+        })
+        .unwrap_or_else(|error| {
+            panic!("Stock Monitor refresh: {error}, {:?}", engine.diagnostic())
+        });
+    assert!(frame.scene.to_string().contains("Fixture Quote"));
+    let result = frame.result.expect("formal quote");
+    result.validate().unwrap();
+    let wire::result::Output::Value { value } = &result.outputs["quote"] else {
+        panic!("quote is a value port");
+    };
+    assert_eq!(value["history"]["rowCount"], 300);
+    assert_eq!(value["history"]["rows"].as_array().unwrap().len(), 8);
+    let scene = wire::canvas::scene(&frame.scene).unwrap();
+    let images = wire::canvas::images(&scene, frame.canvases).unwrap();
+    assert!(images.values().any(|image| image.pixels.len() > 10_000));
+}
+
+fn stock_target(scene: &Value, label: &str) -> Option<String> {
+    if scene["props"]["label"] == label {
+        return scene["id"].as_str().map(str::to_owned);
+    }
+    scene["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| stock_target(child, label))
+}
+
 #[test]
 fn javascript_service_engine_sequential_calls_and_detached_microtasks_settle_before_frame() {
     let mut engine = Engine::new().unwrap();

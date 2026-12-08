@@ -1,10 +1,12 @@
 //! Prepare bounded candidate cards in background; no networking/local-path reads or treating previews as official ports.
 use super::*;
 use crate::image_thumbnail::Thumbnail;
+use crate::loom_capability::CandidateId;
 use std::sync::Arc;
 
 pub(crate) struct Item {
     pub index: u32,
+    id: Option<CandidateId>,
     pub title: String,
     pub thumbnail: Option<Thumbnail>,
 }
@@ -13,6 +15,18 @@ pub(crate) struct Set {
     pub selected: Option<u32>,
 }
 impl Set {
+    /// Old index-only Arts may omit IDs. A stable-selection Art may not reuse one for two cards.
+    pub(crate) fn selection_id(&self, position: usize) -> Option<&CandidateId> {
+        let id = self.items.get(position)?.id.as_ref()?;
+        (self
+            .items
+            .iter()
+            .filter(|item| item.id.as_ref() == Some(id))
+            .count()
+            == 1)
+            .then_some(id)
+    }
+
     pub(super) fn prepare(
         value: Option<&Value>,
         cancel: &AtomicBool,
@@ -58,6 +72,10 @@ impl Set {
                 .find_map(|uri| preview(uri, cancel, &mut remaining));
             prepared.push(Item {
                 index,
+                id: item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(CandidateId::parse),
                 title,
                 thumbnail,
             });

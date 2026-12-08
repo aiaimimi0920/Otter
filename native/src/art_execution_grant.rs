@@ -2,6 +2,8 @@
 //! Package signatures, resource leases, and Device tokens cannot replace this contract; grants do not automatically expose network or file interfaces.
 #[path = "art_execution_package.rs"]
 pub(crate) mod package;
+#[path = "art_execution_renewal.rs"]
+mod renewal;
 #[path = "art_execution_resume.rs"]
 pub(crate) mod resume;
 #[path = "art_execution_grant_wire.rs"]
@@ -36,6 +38,7 @@ pub struct Expected<'a> {
 }
 pub struct Permit {
     grant: Grant,
+    envelope: Option<Envelope>,
     started: Instant,
     remaining: Duration,
     offline_remaining: Option<Duration>,
@@ -61,15 +64,22 @@ fn signed_payload(bytes: &[u8], issuer: Issuer<'_>, domain: &[u8]) -> Result<Vec
         return Err(Error::Limit);
     }
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
+    envelope_payload(&envelope, issuer, domain)
+}
+fn envelope_payload(
+    envelope: &Envelope,
+    issuer: Issuer<'_>,
+    domain: &[u8],
+) -> Result<Vec<u8>, Error> {
     if envelope.algorithm != "ed25519" || envelope.key_id != issuer.key_id {
         return Err(Error::Signature);
     }
-    let payload = BASE64.decode(envelope.payload).map_err(|_| Error::Wire)?;
+    let payload = BASE64.decode(&envelope.payload).map_err(|_| Error::Wire)?;
     if payload.len() > wire::MAX_PAYLOAD {
         return Err(Error::Limit);
     }
     let signature = BASE64
-        .decode(envelope.signature)
+        .decode(&envelope.signature)
         .map_err(|_| Error::Signature)?;
     UnparsedPublicKey::new(&ED25519, issuer.public_key)
         .verify(&[domain, payload.as_slice()].concat(), &signature)
@@ -101,6 +111,9 @@ impl Permit {
     pub(crate) fn grant_id(&self) -> &str {
         &self.grant.grant_id
     }
+    pub(crate) fn online_envelope(&self) -> Option<&Envelope> {
+        self.envelope.as_ref()
+    }
     /// Create a permit only after verifying the full signature, exact request identity, authorization scope, and downloaded source.
     /// The upper-level owner still wires atomic caching/persistent clock high-water marks, issuer pairing, and production mounting.
     pub fn accept(
@@ -114,22 +127,12 @@ impl Permit {
             return Err(Error::Limit);
         }
         let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
-        if envelope.algorithm != "ed25519" || envelope.key_id != issuer.key_id {
-            return Err(Error::Signature);
-        }
-        let payload = BASE64.decode(envelope.payload).map_err(|_| Error::Wire)?;
-        if payload.len() > wire::MAX_PAYLOAD {
-            return Err(Error::Limit);
-        }
-        let signature = BASE64
-            .decode(envelope.signature)
-            .map_err(|_| Error::Signature)?;
-        UnparsedPublicKey::new(&ED25519, issuer.public_key)
-            .verify(&[wire::DOMAIN, payload.as_slice()].concat(), &signature)
-            .map_err(|_| Error::Signature)?;
+        let payload = envelope_payload(&envelope, issuer, wire::DOMAIN)?;
         let grant: Grant = serde_json::from_slice(&payload).map_err(|_| Error::Wire)?;
         validate(&grant, &expected, source, now)?;
-        Ok(Self::from_grant(grant, now))
+        let mut permit = Self::from_grant(grant, now);
+        permit.envelope = Some(envelope);
+        Ok(permit)
     }
     fn from_grant(grant: Grant, now: u64) -> Self {
         let offline_remaining = grant
@@ -141,6 +144,7 @@ impl Permit {
             remaining: Duration::from_millis(grant.expires_at_ms - now),
             offline_remaining,
             grant,
+            envelope: None,
             started: Instant::now(),
             last_wall: now,
             stopped: false,

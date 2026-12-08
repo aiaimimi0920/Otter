@@ -82,7 +82,21 @@ impl Image {
                 "Encoded image exceeds input budget",
             ));
         }
-        Self::from_encoded_limits(bytes, SizePolicy::Any, 256 * 1024 * 1024, stopped)
+        Self::from_encoded_limits(bytes, SizePolicy::Any, 256 * 1024 * 1024, None, stopped)
+    }
+    /// Validate the actual container, not just its advertised MIME or prefix.
+    pub(crate) fn from_encoded_container(
+        bytes: &[u8],
+        container: windows::core::GUID,
+        stopped: &impl Fn() -> bool,
+    ) -> Result<Self> {
+        Self::from_encoded_limits(
+            bytes,
+            SizePolicy::Any,
+            256 * 1024 * 1024,
+            Some(container),
+            stopped,
+        )
     }
     /// Check Relay's declared dimensions before pixel allocation; generic image sniffing must not admit disguised containers.
     pub(crate) fn from_relay_jpeg(bytes: &[u8], width: u32, height: u32) -> Result<Self> {
@@ -99,6 +113,7 @@ impl Image {
             bytes,
             SizePolicy::Exact(width, height),
             256 * 1024 * 1024,
+            Some(GUID_ContainerFormatJpeg),
             &|| false,
         )
     }
@@ -112,12 +127,19 @@ impl Image {
                 "Clipboard image input exceeds budget",
             ));
         }
-        Self::from_encoded_limits(bytes, SizePolicy::AtMost(8192), 64 * 1024 * 1024, stopped)
+        Self::from_encoded_limits(
+            bytes,
+            SizePolicy::AtMost(8192),
+            64 * 1024 * 1024,
+            None,
+            stopped,
+        )
     }
     fn from_encoded_limits(
         bytes: &[u8],
         size: SizePolicy,
         limit: usize,
+        container: Option<windows::core::GUID>,
         stopped: &impl Fn() -> bool,
     ) -> Result<Self> {
         unsafe {
@@ -131,10 +153,13 @@ impl Image {
                 std::ptr::null(),
                 WICDecodeMetadataCacheOnDemand,
             )?;
-            if matches!(size, SizePolicy::Exact(..))
-                && decoder.GetContainerFormat()? != GUID_ContainerFormatJpeg
-            {
-                return Err(Error::new(E_INVALIDARG, "Relay container is not JPEG"));
+            if let Some(expected) = container {
+                if decoder.GetContainerFormat()? != expected {
+                    return Err(Error::new(
+                        E_INVALIDARG,
+                        "Encoded image container does not match",
+                    ));
+                }
             }
             let frame = decoder.GetFrame(0)?;
             Self::decode_source(&factory, &frame.cast()?, size, limit, stopped)

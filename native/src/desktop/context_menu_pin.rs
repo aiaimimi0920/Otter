@@ -1,5 +1,6 @@
 //! Pins retain baseline menus; editing/debug commands stay on toolbars/shortcuts rather than crowding context menus.
 use super::*;
+use crate::desktop::export_job::art_file;
 pub(super) unsafe fn build(state: &State) -> Result<Menu> {
     let menu = Menu(CreatePopupMenu()?);
     let available =
@@ -10,6 +11,14 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
         crate::ui_text::text("common-save"),
         MF_STRING | if available { MF_ENABLED } else { MF_GRAYED },
     )?;
+    if art_file::available(state) {
+        label(
+            menu.0,
+            art_file::COMMAND,
+            crate::ui_text::text("export-art-file"),
+            MF_STRING,
+        )?;
+    }
     super::super::reference_ui::append_menu(menu.0, state)?;
     if state.canvas.borrow().pinned {
         super::super::extension_structured_input::append(menu.0, state)?;

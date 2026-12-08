@@ -184,7 +184,7 @@ unsafe fn fit_size(hwnd: HWND, state: &State, size: (i32, i32)) {
     }
 }
 
-unsafe fn fitted_viewport(
+pub(super) unsafe fn fitted_viewport(
     hwnd: HWND,
     state: &State,
     size: (i32, i32),

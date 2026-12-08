@@ -14,6 +14,8 @@ pub(in crate::desktop) mod apply;
 pub(in crate::desktop) mod badge;
 #[path = "edit_property_color.rs"]
 mod color_picker;
+#[path = "crop_properties.rs"]
+pub(in crate::desktop) mod crop;
 #[path = "edit_property_fields.rs"]
 pub(in crate::desktop) mod fields;
 #[path = "edit_property_font.rs"]
@@ -69,6 +71,8 @@ pub(in crate::desktop) const LEADER_COLOR: u16 = 37;
 pub(in crate::desktop) const CALLOUT_CURVE: u16 = 38;
 pub(in crate::desktop) const TEXT_ALIGN_H: u16 = 39;
 pub(in crate::desktop) const TEXT_ALIGN_V: u16 = 40;
+pub(in crate::desktop) const CROP_SEAM_HINT: u16 = 44;
+pub(in crate::desktop) const CROP_FILL_MODE: u16 = 45;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,
@@ -103,7 +107,13 @@ pub(super) unsafe fn refresh(state: &State) {
         neuro_mini_ui::set_properties(panel, context, fields, enabled)?;
         split::sync_buttons(
             panel,
-            &[REVIEW_MARK, RULER_VISIBILITY, TEXT_ALIGN_H, TEXT_ALIGN_V],
+            &[
+                REVIEW_MARK,
+                RULER_VISIBILITY,
+                TEXT_ALIGN_H,
+                TEXT_ALIGN_V,
+                CROP_FILL_MODE,
+            ],
         );
         let (Some(owner), Some(root)) = (
             neuro_mini_ui::owner(panel),
@@ -161,7 +171,15 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         MenuTarget::capture(&c)
     };
     let menu_req = split::take_menu_request(panel, id);
-    if id == RULER_VISIBILITY && menu_req {
+    if id == CROP_FILL_MODE && menu_req {
+        let _expanded = split::ExpandedGuard::enter(panel, CROP_FILL_MODE);
+        refresh(state);
+        super::tool_panel::popup::preserve(state, || {
+            crop::execute(owner, state, id, &target, true)
+        })?;
+    } else if matches!(id, CROP_SEAM_HINT | CROP_FILL_MODE) {
+        crop::execute(owner, state, id, &target, false)?;
+    } else if id == RULER_VISIBILITY && menu_req {
         let _expanded = split::ExpandedGuard::enter(panel, RULER_VISIBILITY);
         refresh(state);
         super::tool_panel::popup::preserve(state, || {

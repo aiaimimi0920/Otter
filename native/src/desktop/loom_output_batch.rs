@@ -1,5 +1,5 @@
 //! Atomically prepare multiport output and manage local pixels/original PNGs; callers still release remote-descriptor leases.
-use super::{image::Image, loom_output_inline, loom_output_shared};
+use super::{image::Image, loom_output_file::File, loom_output_inline, loom_output_shared};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[path = "loom_output_candidates.rs"]
@@ -51,6 +51,7 @@ pub struct Batch {
     ports: Vec<Port>,
     primary: usize,
     pub(crate) candidates: Option<std::sync::Arc<candidates::Set>>,
+    pub(super) encoded_file: Option<File>,
 }
 impl Batch {
     pub(crate) fn local_image(value: super::loom_image_value::ImageValue) -> Result<Self, Error> {
@@ -64,6 +65,7 @@ impl Batch {
             ports,
             primary: 0,
             candidates: None,
+            encoded_file: None,
         })
     }
     pub fn ports(&self) -> &[Port] {
@@ -100,6 +102,7 @@ pub fn decode(
         .try_reserve_exact(map.len())
         .map_err(|_| Error::Allocation)?;
     let mut bytes = 0usize;
+    let mut encoded_file = None;
     for (name, value) in map {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
@@ -107,9 +110,26 @@ pub fn decode(
         if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
             return Err(Error::InvalidOutputs);
         }
-        let decoded = match value["kind"].as_str() {
+        let kind = value["kind"].as_str();
+        let retain_file = match value.get("encodedFile") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true))
+                if kind == Some("inline_resource") && encoded_file.is_none() =>
+            {
+                true
+            }
+            _ => return Err(Error::InvalidOutputs),
+        };
+        let decoded = match kind {
             Some("value") => {
                 Output::Value(value.get("value").ok_or(Error::InvalidOutputs)?.clone())
+            }
+            Some("inline_resource") if retain_file => {
+                let (image, file) =
+                    File::decode(value, cancel).map_err(|_| decode_error(cancel))?;
+                bytes = bytes.checked_add(file.len()).ok_or(Error::Budget)?;
+                encoded_file = Some(file);
+                Output::Image(image)
             }
             Some("inline_resource") => Output::Image(
                 loom_output_inline::decode(value, cancel).map_err(|_| decode_error(cancel))?,
@@ -147,6 +167,7 @@ pub fn decode(
         ports,
         primary,
         candidates,
+        encoded_file,
     })
 }
 fn decode_error(cancel: &AtomicBool) -> Error {

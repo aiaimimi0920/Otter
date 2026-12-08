@@ -1,5 +1,6 @@
 //! Immutable public configuration retained during asynchronous input preparation; holds no graph borrows, secrets, or image data.
 use super::*;
+use crate::loom_capability::{CandidateId, CANDIDATE_PARAMETER};
 pub struct Configuration {
     pub(super) art_id: String,
     pub(super) image_ports: Vec<String>,
@@ -12,7 +13,15 @@ impl Configuration {
         parameters: &crate::graph_params::Params<'_>,
         images: &[&str],
     ) -> Result<Self, Error> {
-        Self::resolved_mode(art_id, parameters, images, false, false)
+        Self::resolved_mode(art_id, parameters, images, false, false, None)
+    }
+    pub fn for_candidate(
+        art_id: &str,
+        parameters: &crate::graph_params::Params<'_>,
+        images: &[&str],
+        candidate: &CandidateId,
+    ) -> Result<Self, Error> {
+        Self::resolved_mode(art_id, parameters, images, false, false, Some(candidate))
     }
     /// Shader-code retrieval and local binding consume the same resolved public parameters; forced mode is unaffected by manual disabling.
     pub fn shader_from_resolved(
@@ -20,7 +29,7 @@ impl Configuration {
         parameters: &crate::graph_params::Params<'_>,
         images: &[&str],
     ) -> Result<Self, Error> {
-        Self::resolved_mode(art_id, parameters, images, true, false)
+        Self::resolved_mode(art_id, parameters, images, true, false, None)
     }
     /// The current host installation determines the ABI; scripts/connections/disabled parameters cannot override it.
     pub fn native_shader_from_resolved(
@@ -28,7 +37,7 @@ impl Configuration {
         parameters: &crate::graph_params::Params<'_>,
         images: &[&str],
     ) -> Result<Self, Error> {
-        Self::resolved_mode(art_id, parameters, images, true, true)
+        Self::resolved_mode(art_id, parameters, images, true, true, None)
     }
     fn resolved_mode(
         art_id: &str,
@@ -36,6 +45,7 @@ impl Configuration {
         images: &[&str],
         shader: bool,
         native: bool,
+        candidate: Option<&CandidateId>,
     ) -> Result<Self, Error> {
         let image_ports = ports(art_id, images.iter().copied())?;
         let mut json = Json::with_limit(crate::graph_execution_wire::MAX_MESSAGE_BYTES);
@@ -53,6 +63,17 @@ impl Configuration {
                 json.raw(",\"shader_abi\":\"otter.hlsl.v1\"")?;
             }
             first = false;
+        }
+        if let Some(candidate) = candidate {
+            if image_ports.iter().any(|name| name == CANDIDATE_PARAMETER)
+                || parameters
+                    .entries()
+                    .any(|(name, _)| name == CANDIDATE_PARAMETER)
+            {
+                return Err(Error::InvalidValue);
+            }
+            json.field(CANDIDATE_PARAMETER, &mut first)?;
+            json.string(candidate.as_str())?;
         }
         for (name, value) in parameters.entries() {
             // Loom merges inputs and parameters into one parameter object; image sources replace same-name scalars.

@@ -27,6 +27,8 @@ action-image-loading = 图片仍在加载，请等待完成或按 Esc 取消。
 action-open-paths-invalid = 文件选择结果不完整、路径非法或超出批次限制。
 action-flip-failed = 翻转未提交，原图与标注保留。
     { $error }
+action-rotate-failed = 旋转未生效，原图像与标注保持不变。
+    { $error }
 action-erase-failed = 擦除未提交，原文档保留。
     { $error }
 action-crop-failed = 裁剪未提交，原画框及效果保留。

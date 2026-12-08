@@ -52,6 +52,17 @@ impl Report {
         state: &mut Results,
         check: impl FnMut(&UnitId, &crate::desktop::loom_input_stamp::SourceStamp) -> bool,
     ) -> Result<(), CommitError> {
+        self.commit_observing(registry, state, check, |_| ())
+    }
+
+    /// Prepare a side result from exact delivered ports; only return it after committing the batch.
+    pub(crate) fn commit_observing<T>(
+        &mut self,
+        registry: &mut Requests,
+        state: &mut Results,
+        check: impl FnMut(&UnitId, &crate::desktop::loom_input_stamp::SourceStamp) -> bool,
+        observe: impl FnOnce(&crate::desktop::loom_output_batch::Batch) -> T,
+    ) -> Result<T, CommitError> {
         if state.unit() != &self.unit
             || state.active() != Some(&self.request)
             || !self.current
@@ -60,7 +71,7 @@ impl Report {
         {
             return Err(CommitError::Stale);
         }
-        match &mut self.completion {
+        let observed = match &mut self.completion {
             Completion::Shader(completion) => {
                 let completion = completion
                     .as_mut()
@@ -68,9 +79,11 @@ impl Report {
                 let batch = completion
                     .take(&self.unit, &self.request)
                     .ok_or(CommitError::Stale)?;
+                let observed = observe(&batch);
                 state
                     .finish(&self.request, batch)
                     .map_err(CommitError::State)?;
+                observed
             }
             Completion::Remote(completion) => {
                 let completion = completion
@@ -95,16 +108,18 @@ impl Report {
                     .delivery
                     .take_released()
                     .map_err(CommitError::Output)?;
+                let observed = observe(&batch);
                 state
                     .finish(&self.request, batch)
                     .map_err(CommitError::State)?;
                 state.receive_candidates(result.candidates.take());
+                observed
             }
-        }
+        };
         // No external callbacks/await occur above, leaving no scheduling gap for registry replacement after validation.
         let finished = registry.finish(&self.unit, &self.request);
         debug_assert!(finished);
         self.current = false;
-        Ok(())
+        Ok(observed)
     }
 }

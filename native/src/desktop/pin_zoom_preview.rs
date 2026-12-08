@@ -124,7 +124,7 @@ pub(in crate::desktop) fn needs_handoff(state: &State) -> bool {
 pub(super) unsafe fn begin(hwnd: HWND, state: &State, rect: PinRect) -> Result<()> {
     begin_with_viewport(hwnd, state, rect, None)
 }
-pub(super) unsafe fn begin_with_viewport(
+pub(in crate::desktop) unsafe fn begin_with_viewport(
     hwnd: HWND,
     state: &State,
     rect: PinRect,

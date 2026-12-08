@@ -192,10 +192,13 @@ pub fn measure_flip_metrics(text: &TextAnnotation) -> Result<crate::editor::Text
         let mut lines = vec![DWRITE_LINE_METRICS::default(); count as usize];
         layout.GetLineMetrics(Some(&mut lines), &mut count)?;
         let baseline = lines[0].baseline + text.padding();
+        let layout_height = metrics.height + 2.0 * text.padding();
         if !metrics.widthIncludingTrailingWhitespace.is_finite()
             || metrics.widthIncludingTrailingWhitespace < 0.0
             || !baseline.is_finite()
             || baseline < 0.0
+            || !layout_height.is_finite()
+            || layout_height <= 0.0
         {
             return Err(windows::core::Error::new(
                 windows::Win32::Foundation::E_INVALIDARG,
@@ -210,6 +213,7 @@ pub fn measure_flip_metrics(text: &TextAnnotation) -> Result<crate::editor::Text
                 }),
             left_inset: text.padding(),
             baseline_from_top: baseline,
+            layout_height,
         })
     }
 }

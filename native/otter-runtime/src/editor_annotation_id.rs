@@ -34,6 +34,12 @@ impl Stroke {
     pub fn annotation_layer(&self) -> Option<(f64, usize)> {
         self.annotation_id.1
     }
+    pub(crate) fn refresh_identity(&mut self) -> Result<(), EditError> {
+        let mut fresh = AnnotationId::new()?;
+        fresh.1 = self.annotation_id.1;
+        self.annotation_id = fresh;
+        Ok(())
+    }
 }
 
 impl Editor {

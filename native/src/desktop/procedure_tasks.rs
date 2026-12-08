@@ -12,6 +12,7 @@ pub(super) unsafe fn complete(hwnd: HWND, state: &State, id: usize) -> bool {
         desktop::erase_input::TIMER => desktop::erase_input::poll(hwnd, state),
         desktop::resize_input::TIMER => desktop::resize_input::poll(hwnd, state),
         desktop::flip_input::TIMER => desktop::flip_input::poll(hwnd, state),
+        desktop::rotate_input::TIMER => desktop::rotate_input::poll(hwnd, state),
         desktop::crop_apply::TIMER => desktop::crop_apply::poll(hwnd, state),
         desktop::rasterize_input::TIMER => desktop::rasterize_input::poll(hwnd, state),
         _ => return false,

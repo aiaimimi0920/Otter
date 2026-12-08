@@ -55,6 +55,11 @@ impl Application {
                 let shader = self.shader_installation.as_ref().filter(|_| {
                     runtime.shader && !runtime.surface && !runtime.formal_after_preview
                 });
+                if request.candidate.is_some()
+                    && (shader.is_some() || !capability.supports_candidate_selection())
+                {
+                    return Err(crate::ui_text::text("parameter-candidate-changed"));
+                }
                 if shader.is_some() {
                     // Lift only the ShaderOnly gate for the connected local code-fetch chain; do not relax automatic-trigger/Surface/committed-execution policy.
                     runtime.shader = false;
@@ -82,6 +87,7 @@ impl Application {
                     &capability,
                     &selected.parameters,
                     shader,
+                    request.candidate.as_ref(),
                     |resolved| {
                         Self::image_inputs(
                             &self.documents,

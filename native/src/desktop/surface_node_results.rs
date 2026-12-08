@@ -41,6 +41,7 @@ impl Results {
         });
         self.surface_revoked = false;
         self.output_stamp = OutputStamp(Arc::new(()));
+        self.encoded_file = None;
         Ok(())
     }
     pub fn surface_result_revision(&self) -> Option<u64> {
@@ -77,6 +78,7 @@ impl Results {
         self.port_costs = None;
         self.formal_outputs_committed = true;
         self.output_stamp = stamp;
+        self.encoded_file = None;
         self.surface.as_mut().expect("checked surface").revision = commit.revision();
         self.status = Status::Completed;
         self.progress = Some(1.0);

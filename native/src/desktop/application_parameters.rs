@@ -28,6 +28,7 @@ impl Application {
         capability: &Capability<'_>,
         manual: &Parameters,
         shader: Option<&crate::desktop::shader_prepare::Installation>,
+        candidate: Option<&crate::loom_capability::CandidateId>,
         inputs: impl FnOnce(
             &crate::graph_params::Params<'_>,
         ) -> Result<Option<super::image_inputs::ImageInputs>, &'static str>,
@@ -44,15 +45,16 @@ impl Application {
                     return Ok(None);
                 };
                 let images: Vec<_> = inputs.ports.iter().map(String::as_str).collect();
-                let configuration =
-                    if shader.is_some_and(|installation| installation.bundle.is_none()) {
-                        Configuration::native_shader_from_resolved(capability.id, resolved, &images)
-                    } else if shader.is_some() {
-                        Configuration::shader_from_resolved(capability.id, resolved, &images)
-                    } else {
-                        Configuration::from_resolved(capability.id, resolved, &images)
-                    }
-                    .map_err(|_| crate::ui_text::text("app-execution-parameters-capture"))?;
+                let configuration = if let Some(candidate) = candidate {
+                    Configuration::for_candidate(capability.id, resolved, &images, candidate)
+                } else if shader.is_some_and(|installation| installation.bundle.is_none()) {
+                    Configuration::native_shader_from_resolved(capability.id, resolved, &images)
+                } else if shader.is_some() {
+                    Configuration::shader_from_resolved(capability.id, resolved, &images)
+                } else {
+                    Configuration::from_resolved(capability.id, resolved, &images)
+                }
+                .map_err(|_| crate::ui_text::text("app-execution-parameters-capture"))?;
                 let shader = shader
                     .map(|installation| {
                         let mut runtime = installation.capture(
@@ -142,7 +144,10 @@ impl Application {
                 pending: false,
             })
             .collect();
-        let definitions: Vec<_> = capability.parameters().collect();
+        let definitions: Vec<_> = capability
+            .parameters()
+            .filter(|p| !p.is_candidate_selector())
+            .collect();
         let declared: Vec<_> = definitions
             .iter()
             .map(|param| Param {

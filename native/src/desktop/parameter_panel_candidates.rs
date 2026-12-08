@@ -1,4 +1,4 @@
-//! Candidate cards reuse the same Snapshot to commit result_index, then schedule the sole explicit execution; painting performs no I/O.
+//! Candidate cards schedule one explicit run by identity, or commit a legacy index for older Arts.
 use super::*;
 use std::sync::Arc;
 type Set = desktop::loom_output_batch::candidates::Set;
@@ -44,7 +44,13 @@ impl Choice {
     pub(in super::super) fn available(&self, state: &State) -> bool {
         self.stamp.matches(state)
             && self.snapshot.as_ref().is_some_and(|s| s.current(state))
-            && self.parameter.is_some()
+            && self.snapshot.as_ref().is_some_and(|snapshot| {
+                if snapshot.candidate_selection {
+                    self.set.selection_id(self.item).is_some()
+                } else {
+                    self.parameter.is_some()
+                }
+            })
             && desktop::execution_start::available(state)
             && state
                 .execution_results
@@ -65,10 +71,16 @@ impl Choice {
         {
             return Ok(false);
         }
-        let Some(parameter) = self.parameter else {
+        let Some(snapshot) = &self.snapshot else {
             return Ok(false);
         };
-        let Some(snapshot) = &self.snapshot else {
+        if snapshot.candidate_selection {
+            let Some(id) = self.set.selection_id(self.item) else {
+                return Ok(false);
+            };
+            return desktop::execution_start::request_candidate(hwnd, state, id.clone());
+        }
+        let Some(parameter) = self.parameter else {
             return Ok(false);
         };
         let text = self.set.items[self.item].index.to_string();

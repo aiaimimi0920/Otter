@@ -182,6 +182,7 @@ fn encoded(app: &Application) -> serde_json::Value {
         &capability,
         &selected.parameters,
         None,
+        None,
         |_| {
             Ok(Some(super::image_inputs::ImageInputs {
                 ports: Vec::new(),

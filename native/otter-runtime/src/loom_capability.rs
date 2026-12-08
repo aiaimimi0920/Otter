@@ -10,6 +10,26 @@ pub mod ports;
 pub mod runtime;
 pub use ports::Port;
 
+pub const CANDIDATE_PARAMETER: &str = "result_candidate_id";
+
+/// Opaque selector echoed once to the Art that issued it; never interpreted as an image or URL.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CandidateId(String);
+impl CandidateId {
+    pub fn parse(value: &str) -> Option<Self> {
+        (!value.is_empty()
+            && value.len() <= 128
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)))
+        .then(|| Self(value.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 pub struct Capability<'a> {
     raw: &'a Value,
     pub id: &'a str,
@@ -151,8 +171,25 @@ impl<'a> Capability<'a> {
             })
         })
     }
+
+    pub fn supports_candidate_selection(&self) -> bool {
+        let mut selectors = self.parameters().filter(|p| p.id == CANDIDATE_PARAMETER);
+        self.enabled
+            && selectors.next().is_some_and(|p| {
+                p.is_candidate_selector()
+                    && p.data_type == Some("string")
+                    && !p.secret
+                    && p.disabled != Some(true)
+            })
+            && selectors.next().is_none()
+            && !self.inputs().any(|port| port.name == CANDIDATE_PARAMETER)
+    }
 }
 impl Parameter<'_> {
+    pub fn is_candidate_selector(&self) -> bool {
+        self.id == CANDIDATE_PARAMETER && self.widget == "candidate"
+    }
+
     pub fn options(&self) -> impl Iterator<Item = OptionItem<'_>> {
         options(self.raw)
     }

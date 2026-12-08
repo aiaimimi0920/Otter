@@ -21,6 +21,8 @@ impl Canvas {
         copy.viewport = self.viewport;
         copy.window_opacity = self.window_opacity;
         copy.frame_style = self.frame_style;
+        copy.crop_mode = self.crop_mode;
+        copy.crop_strip = self.crop_strip;
         copy.extension_views = self
             .extension_views
             .as_ref()

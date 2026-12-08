@@ -103,9 +103,17 @@ pub struct Canvas {
     pub(super) inline_callout: Option<crate::editor::Stroke>,
     pub(super) client_size: Option<Point>,
     pub(super) crop_mode: bool,
-    pub(super) crop_pending: Option<crate::editor::RasterRefreshPlan>,
+    pub(super) crop_strip: super::edit_properties::crop::Options,
+    pub(super) crop_pending: Option<super::crop_apply::Pending>,
     pub(super) applied_crop: Option<crate::crop_geometry::Rect>,
+    pub(super) applied_base: Option<(
+        crate::pixels::Pixels,
+        (u32, u32),
+        crate::crop_geometry::Rect,
+    )>,
+    pub(super) crop_geometry: super::crop_window::History,
     pub(super) crop_drag: Option<super::crop_input::Drag>,
+    pub(super) crop_reframe_delta: Option<(i32, i32)>,
     pub drag: Option<Point>,
     pub(super) draft_pointer: Option<Point>,
     pub(super) redaction_snap: Option<super::edit_mode::redaction_snap::Gesture>,
@@ -381,10 +389,21 @@ impl Canvas {
                             self.marquee.as_ref(),
                             self.viewport,
                         );
+                        let visible = self.editor.annotation_frame().or_else(|| {
+                            self.image.as_ref().map(|img| crate::crop_geometry::Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: img.width as f64,
+                                height: img.height as f64,
+                            })
+                        });
                         super::crop_input::draw(
                             target,
                             &resources.brush,
+                            self.crop_mode,
                             self.crop_drag.as_ref(),
+                            self.crop_strip.mode,
+                            visible,
                             self.viewport,
                         );
                         super::scale_handle::draw(target, &resources.brush, scale_handle);

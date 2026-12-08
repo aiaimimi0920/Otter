@@ -30,6 +30,14 @@ pub(super) unsafe fn should_refresh_tool_panel(hwnd: HWND, msg: u32, lp: LPARAM)
         return false;
     }
     let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State);
+    if matches!(msg, WM_MOUSEMOVE | WM_PAINT)
+        && state
+            .canvas
+            .try_borrow()
+            .is_ok_and(|c| c.crop_drag.is_some())
+    {
+        return false;
+    }
     !state.session_end.paused() && !drag_position_only(state, msg, lp)
 }
 
@@ -61,6 +69,7 @@ pub(super) unsafe fn before_dispatch(
     crate::desktop::pin_window::preview::click_dispatch(hwnd, state, msg, wp, lp)
         .or_else(|| crate::desktop::pin_window::animation::dispatch(hwnd, state, msg, wp))
         .or_else(|| crate::desktop::session_end::dispatch(hwnd, state, msg, wp, lp))
+        .or_else(|| crate::desktop::crop_input::dispatch_drag(hwnd, state, msg, wp, lp))
 }
 
 pub(super) unsafe fn dispatch(

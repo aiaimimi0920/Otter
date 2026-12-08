@@ -31,7 +31,7 @@ pub(super) fn signed_response(origin: &str, body: &serde_json::Value) -> serde_j
         .into();
     response
 }
-fn package_response(response: &mut serde_json::Value, device_key: &str) {
+pub(super) fn package_response(response: &mut serde_json::Value, device_key: &str) {
     use crate::art_execution_grant::package as pkg;
     let grant = serde_json::from_slice(
         &STANDARD

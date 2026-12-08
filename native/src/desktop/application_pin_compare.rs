@@ -1,5 +1,4 @@
-//! Freeze only the two confirmed display surfaces. For effects, the link must
-//! address the primary image port and the displayed result must be formal.
+//! Freeze the confirmed display surfaces or the paired formal result of a declared Art preview.
 use super::*;
 use crate::desktop::{display_snapshot, document_window::DocumentWindow};
 #[path = "pin_compare_window.rs"]
@@ -7,8 +6,9 @@ mod window;
 pub(super) use window::Window;
 pub(super) const PINS: usize = 0x21e0;
 pub(super) const EFFECT: usize = 0x21e1;
+const ART_WIPE: usize = 0x21e8;
 pub(super) fn handles(cmd: usize) -> bool {
-    matches!(cmd, PINS | EFFECT)
+    matches!(cmd, PINS | EFFECT | ART_WIPE)
 }
 #[derive(Clone)]
 struct Pair {
@@ -110,6 +110,7 @@ fn before(app: &Application, id: &UnitId) -> Option<Pair> {
 pub(super) struct Choices {
     pins: Option<Pair>,
     effect: Option<Pair>,
+    art_wipe: Option<crate::desktop::loom_result_state::OutputStamp>,
 }
 impl Choices {
     pub(super) fn capture(app: &Application, id: &UnitId, selection: &[Target]) -> Self {
@@ -119,6 +120,14 @@ impl Choices {
                 _ => None,
             },
             effect: before(app, id),
+            art_wipe: document(app, id)
+                .filter(|doc| doc.state.is_art())
+                .and_then(|doc| {
+                    doc.state
+                        .execution_results
+                        .borrow()
+                        .image_wipe_stamp(&doc.state)
+                }),
         }
     }
     pub(super) unsafe fn append(&self, menu: HMENU) -> Result<()> {
@@ -135,15 +144,37 @@ impl Choices {
                 )?;
             }
         }
+        if self.art_wipe.is_some() {
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                ART_WIPE,
+                &HSTRING::from(crate::ui_text::text("compare-art-result")),
+            )?;
+        }
         Ok(())
     }
     pub(super) unsafe fn execute(
         &self,
         app: &mut Application,
-        _id: &UnitId,
+        id: &UnitId,
         fresh: &Self,
         cmd: usize,
     ) -> Result<bool> {
+        if cmd == ART_WIPE {
+            let expected = self.art_wipe.as_ref().ok_or_else(stale)?;
+            let doc = document(app, id)
+                .filter(|doc| doc.state.is_art())
+                .ok_or_else(stale)?;
+            let images = doc
+                .state
+                .execution_results
+                .borrow()
+                .image_wipe_frames(&doc.state, expected)
+                .ok_or_else(stale)?;
+            app.pin_layout.comparison = Some(Window::open_images(images)?);
+            return Ok(true);
+        }
         let (old, new) = match cmd {
             PINS => (&self.pins, &fresh.pins),
             EFFECT => (&self.effect, &fresh.effect),

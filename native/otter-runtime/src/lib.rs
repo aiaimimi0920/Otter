@@ -15,6 +15,12 @@ pub mod capture_wgc;
 pub mod edit_history;
 pub mod edit_worker_budget;
 pub mod editor;
+pub(crate) mod editor_strip_clip;
+pub mod editor_strip_vectors;
+pub use editor::crop::reframe as editor_canvas_reframe;
+pub use editor::crop::strip as editor_strip;
+pub use editor::flip::rotate90 as editor_rotate90;
+pub use editor::flip::rotate90_geometry as editor_rotate90_geometry;
 #[cfg(windows)]
 pub mod emergency_watchdog;
 pub mod erase_job;

@@ -122,7 +122,14 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
             || tool_for_command(command).is_some()
             || matches!(
                 command,
-                super::tool_commands::SOLID_REDACT | super::tool_commands::CALLOUT
+                super::tool_commands::SOLID_REDACT
+                    | super::tool_commands::CALLOUT
+                    | super::crop_input::STRIP_CUT
+                    | super::crop_input::STRIP_INSERT
+                    | super::flip_input::HORIZONTAL
+                    | super::flip_input::VERTICAL
+                    | super::rotate_input::CCW
+                    | super::rotate_input::CW
             ))
     {
         return Ok(());
@@ -187,9 +194,13 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         super::flip_input::HORIZONTAL | super::flip_input::VERTICAL => {
             super::flip_input::start(hwnd, state, command)
         }
-        super::crop_input::START | super::crop_input::RESET => {
-            super::crop_input::command(hwnd, state, command)
+        super::rotate_input::CCW | super::rotate_input::CW => {
+            super::rotate_input::start(hwnd, state, command)
         }
+        super::crop_input::START
+        | super::crop_input::STRIP_CUT
+        | super::crop_input::STRIP_INSERT
+        | super::crop_input::RESET => super::crop_input::command(hwnd, state, command),
         0x47 => super::blur_input::start(hwnd, state),
         EDIT_TEXT => super::text_input::edit_selected(hwnd, state),
         super::text_font::COMMAND => super::text_font::show(hwnd, state),

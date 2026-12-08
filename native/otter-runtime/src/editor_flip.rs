@@ -4,6 +4,10 @@ use crate::{
     erase_layers::Layers,
     raster_flip::{self, Axis},
 };
+#[path = "editor_rotate90.rs"]
+pub mod rotate90;
+#[path = "editor_rotate90_geometry.rs"]
+pub mod rotate90_geometry;
 
 #[derive(Debug)]
 pub enum FlipError {
@@ -228,6 +232,7 @@ mod tests {
                     advance_width: 4.0,
                     left_inset: 4.0,
                     baseline_from_top: 8.0,
+                    layout_height: 16.0,
                 })
             }
         });

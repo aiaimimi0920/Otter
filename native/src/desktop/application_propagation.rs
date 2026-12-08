@@ -226,6 +226,7 @@ impl Application {
         *child.pending_start.borrow_mut() = Some(execution_start::Request {
             stamp: crate::desktop::configuration_stamp::Stamp::capture(child),
             trigger: crate::graph_execution_config::Trigger::Manual,
+            candidate: None,
         });
         self.propagate_result(&source);
         assert_eq!(

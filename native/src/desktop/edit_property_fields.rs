@@ -74,6 +74,9 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
     if c.ruler.enabled {
         return rulers::fields_for(c, panel);
     }
+    if c.crop_mode && c.minified.is_none() {
+        return crop::fields_for(c, panel);
+    }
     let Some(v) = view(c) else { return Vec::new() };
     let style = v.style;
     let tool = v.tool;

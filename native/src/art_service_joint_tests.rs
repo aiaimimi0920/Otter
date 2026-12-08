@@ -9,6 +9,8 @@ mod confirmation;
 mod package_joint;
 #[path = "art_resume_joint_tests.rs"]
 mod resume_joint;
+#[path = "art_stock_joint_tests.rs"]
+mod stock_joint;
 #[path = "art_live_viewer_joint_tests.rs"]
 mod viewer_joint;
 
@@ -110,16 +112,127 @@ fn art_service_joint_real_loom() {
     assert_eq!(sources.len(), 1);
     let source_digest = format!("{:x}", Sha256::digest(fs::read(&sources[0]).unwrap()));
     write_once(&root.join("otter-joint-cache.json"), &serde_json::to_vec(&json!({"sourceDigest":source_digest,"originalRequest":original_request,"currentRequest":binding.request_id,"cachedPrepare":true})).unwrap());
-    let mount = json!({"instance":{"descriptor":{"instanceId":binding.instance_id,"generation":binding.generation},
+    let view_for = |binding: &wire::Binding| {
+        let mount = json!({"instance":{"descriptor":{"instanceId":binding.instance_id,"generation":binding.generation},
         "attachments":{"attachment:1":{"descriptor":{"attachmentId":"attachment:1","instanceId":binding.instance_id,
         "hookNodeId":"node:1","deviceId":binding.device_id},"lifecycle":"active","lifecycleRevision":1}}}});
-    let view = crate::surface_live_binding::Binding::from_mount(
-        &serde_json::to_vec(&mount).unwrap(),
-        &binding.origin,
-        &binding.device_id,
-        "node:1",
-    )
-    .unwrap();
+        crate::surface_live_binding::Binding::from_mount(
+            &serde_json::to_vec(&mount).unwrap(),
+            &binding.origin,
+            &binding.device_id,
+            "node:1",
+        )
+        .unwrap()
+    };
+    if data["stockTrial"] == true {
+        let mut active = stock_joint::observe(
+            prepared,
+            view_for(&binding),
+            &binding,
+            root,
+            data["stockSustain"] == true,
+            "stock-quote-ready.json",
+        );
+        let mut active_lease = lease;
+        if data["stockReconnect"] == true {
+            stock_joint::wait_for_signal(root, "stock-link-down");
+            let previous_grant = active.grant_id();
+            active.expect_outage(&binding);
+            assert!(matches!(
+                client.issue_once(&identity, &AtomicBool::new(false), |_| {}),
+                Err(crate::device_session_client::Error::Connect)
+            ));
+            drop(active);
+            write_once(
+                &root.join("stock-link-observed.json"),
+                br#"{"published":false}"#,
+            );
+            stock_joint::wait_for_signal(root, "stock-link-restored");
+            // Stopping the old worker permanently cancels its execution lease. Probe
+            // Loom with a fresh request lease on the same old Device credential.
+            assert!(active_lease.execution_stopped());
+            let probe = Arc::new(owner.lease(&binding.origin, now_ms()).unwrap());
+            assert!(active_lease.same_grant(&probe));
+            let old = Prepared::fetch_resumable(
+                &client,
+                probe,
+                make_request(binding.clone()),
+                pin(),
+                &cache,
+            )
+            .map(|_| ());
+            assert_eq!(
+                old,
+                Err(ArtError::Http(
+                    crate::live_relay_http::Error::AuthorizationRequired
+                )),
+                "Loom must reject the old Device credential over restored TLS"
+            );
+            let next_session = client
+                .issue_once(&identity, &AtomicBool::new(false), |_| {})
+                .unwrap();
+            assert!(owner
+                .token_for(&binding.origin, now_ms())
+                .is_some_and(|old| {
+                    next_session
+                        .token_for(&binding.origin, now_ms())
+                        .is_ok_and(|new| old != new)
+                }));
+            owner = DeviceGrant::new(next_session);
+            assert!(active_lease.is_revoked());
+            let next_lease = Arc::new(owner.lease(&binding.origin, now_ms()).unwrap());
+            assert!(!active_lease.same_grant(&next_lease));
+            assert_eq!(active_lease.device_id(), next_lease.device_id());
+            active_lease = next_lease;
+            let prior_instance = binding.instance_id.clone();
+            binding.instance_id.push_str(":reopened");
+            binding.request_id.push_str(":reopened");
+            let prepared = Prepared::fetch_resumable(
+                &client,
+                active_lease.clone(),
+                make_request(binding.clone()),
+                pin(),
+                &cache,
+            )
+            .unwrap();
+            assert_eq!(prepared.binding(), &binding);
+            active = stock_joint::observe(
+                prepared,
+                view_for(&binding),
+                &binding,
+                root,
+                false,
+                "stock-quote-after-reconnect.json",
+            );
+            assert_ne!(previous_grant, active.grant_id());
+            assert_ne!(binding.instance_id, prior_instance);
+            let quote: serde_json::Value = serde_json::from_slice(
+                &fs::read(root.join("stock-quote-after-reconnect.json")).unwrap(),
+            )
+            .unwrap();
+            write_once(
+                &root.join("stock-reconnected.json"),
+                &serde_json::to_vec(&json!({
+                    "quote": quote, "oldSessionRejected": true, "distinctDeviceSession": true,
+                    "freshExecutionGrant": true, "newInstance": true,
+                }))
+                .unwrap(),
+            );
+        }
+        active.check_revocation(&binding, root);
+        binding.request_id.push_str(":revoked");
+        assert!(Prepared::fetch_resumable(
+            &client,
+            active_lease,
+            make_request(binding),
+            pin(),
+            &cache,
+        )
+        .is_err());
+        write_once(&root.join("otter-joint-complete"), b"revocation-rejected");
+        return;
+    }
+    let view = view_for(&binding);
     let images = data["imageService"].as_bool().unwrap_or(false);
     let mut confirmation = data["confirmationService"]
         .as_bool()
@@ -195,11 +308,7 @@ fn art_service_joint_real_loom() {
         &root.join("otter-joint-ready.json"),
         b"{\"calls\":1,\"null\":true}",
     );
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !root.join("otter-joint-revoked").exists() {
-        assert!(Instant::now() < deadline, "fixture revocation not received");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_revocation(root);
     assert!(local.click(&binding, true, &target, &|| false).is_err());
     assert!(local.refresh(&binding, true, &|| false).is_err());
     binding.request_id.push_str(":revoked");
@@ -215,4 +324,12 @@ fn art_service_joint_real_loom() {
     drop(owner);
     assert!(lease.is_revoked());
     write_once(&root.join("otter-joint-complete"), b"revocation-rejected");
+}
+
+fn wait_for_revocation(root: &std::path::Path) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !root.join("otter-joint-revoked").exists() {
+        assert!(Instant::now() < deadline, "fixture revocation not received");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

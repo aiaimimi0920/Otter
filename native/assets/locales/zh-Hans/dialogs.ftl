@@ -196,6 +196,8 @@ export-original-title = 另存 HDR 原图（不含编辑）
 export-original-dialog-failed = 无法打开 HDR 原图保存对话框。
 export-original-changed = 选择路径期间截图来源已改变，未写入文件。
 export-original-failed = 无法另存 HDR 原图；不会覆盖已有文件。
+export-art-file = 原样保存 Art 结果…
+export-art-file-failed = 无法原样保存 Art 结果（不会覆盖已有文件）：{ $error }
     { $error }
 export-document-changed = 选择保存路径期间文档已改变，未写入文件。请重新导出。
 display-output-edit-pending = 请先完成或取消当前编辑，再导出图像。未写入文件。
@@ -333,6 +335,7 @@ port-output-label = 输出 · { $name }
 pin-stitch-horizontal = 横向拼接选中钉图
 compare-pins = 像素对比视图
 compare-effect = 前后效果对比
+compare-art-result = 查看 A/B 对比
 compare-controls = Art 处理前后 · H/V 横纵卷帘 · 空格闪烁 · A 对齐 · 滚轮缩放 · 中键拖动平移
 compare-node-unavailable = 随包的像素比较 Art 节点不可用。两张图均未发送。
 compare-center = 居中对齐（A 切换）

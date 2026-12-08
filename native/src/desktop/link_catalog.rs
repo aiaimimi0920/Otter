@@ -93,7 +93,10 @@ impl Catalog {
                     }
                     parameter_start = inputs.len();
                     let mut public = Vec::new();
-                    for parameter in parameters.iter().filter(|p| !p.secret) {
+                    for parameter in parameters
+                        .iter()
+                        .filter(|p| !p.secret && !p.is_candidate_selector())
+                    {
                         add(&mut public, parameter.id);
                     }
                     inputs.extend(public);

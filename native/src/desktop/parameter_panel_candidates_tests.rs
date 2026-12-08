@@ -10,6 +10,9 @@ fn fixture() -> Fixture {
     }
 }
 fn deliver(f: &Fixture) {
+    deliver_with_ids(f, [serde_json::Value::Null, serde_json::Value::Null]);
+}
+fn deliver_with_ids(f: &Fixture, ids: [serde_json::Value; 2]) {
     let request = crate::graph_requests::Request {
         id: crate::workspace_id::UnitId::parse("candidate-result").unwrap(),
         generation: 1,
@@ -27,8 +30,8 @@ fn deliver(f: &Fixture) {
         panic!("png")
     };
     let thumbnail = format!("data:image/png;base64,{base64}");
-    let metadata = json!({"items":[{"index":0,"title":"红色","thumbnail":thumbnail},
-        {"index":2,"title":"第二个候选","thumbnail":thumbnail}],"selectedIndex":0});
+    let metadata = json!({"items":[{"index":0,"id":ids[0],"title":"红色","thumbnail":thumbnail},
+        {"index":2,"id":ids[1],"title":"第二个候选","thumbnail":thumbnail}],"selectedIndex":0});
     let batch = desktop::loom_output_batch::decode(
         &json!({"output":{"kind":"value","value":42}}),
         Some(&metadata),
@@ -43,6 +46,77 @@ fn deliver(f: &Fixture) {
     drop(results);
     unsafe {
         f.tick();
+    }
+}
+#[test]
+fn stable_candidate_click_queues_only_its_identity_and_never_persists_it() {
+    unsafe {
+        let f = Fixture::with_parameters(json!([
+            {"id":"result_candidate_id","widget":"candidate","data_type":"string","default":""},
+            {"id":"query","type":"string","default":"原查询"}
+        ]));
+        deliver_with_ids(&f, [json!("candidate:A"), json!("candidate:B")]);
+        assert!(f.binding("candidate:2").enabled);
+        assert!(f
+            .panel
+            .ui
+            .model
+            .borrow()
+            .rows
+            .iter()
+            .all(|row| row.id != "result_candidate_id"));
+        let output = f.state.execution_results.borrow().output_stamp();
+        f.click("candidate:2");
+        f.tick();
+        {
+            let pending = f.state.pending_start.borrow();
+            let request = pending.as_ref().unwrap();
+            assert_eq!(request.candidate.as_ref().unwrap().as_str(), "candidate:B");
+            assert_eq!(
+                request.trigger,
+                crate::graph_execution_config::Trigger::Manual
+            );
+        }
+        assert!(output.matches(&f.state.execution_results.borrow()));
+        assert!(f
+            .state
+            .selected_art
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .parameters
+            .get("result_candidate_id")
+            .is_none());
+        desktop::execution_start::upstream_changed(&f.state);
+        let pending = f.state.pending_start.borrow();
+        let request = pending.as_ref().unwrap();
+        assert!(request.candidate.is_none());
+        assert_eq!(
+            request.trigger,
+            crate::graph_execution_config::Trigger::Upstream
+        );
+    }
+}
+#[test]
+fn stable_candidate_never_falls_back_to_an_index_for_missing_invalid_or_duplicate_identity() {
+    unsafe {
+        let f = Fixture::with_parameters(json!([
+            {"id":"result_candidate_id","widget":"candidate","data_type":"string"},
+            {"id":"result_index","type":"number","default":0,"min":0,"max":10}
+        ]));
+        for id in [
+            serde_json::Value::Null,
+            json!("candidate:A"),
+            json!("bad id"),
+            json!("A".repeat(129)),
+        ] {
+            deliver_with_ids(&f, [json!("candidate:A"), id]);
+            assert!(!f.binding("candidate:2").enabled);
+            f.click("candidate:2");
+            f.tick();
+            assert_eq!(f.value("result_index"), 0);
+            assert!(f.state.pending_start.borrow().is_none());
+        }
     }
 }
 #[test]

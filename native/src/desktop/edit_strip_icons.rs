@@ -43,6 +43,16 @@ pub(in crate::desktop) fn icon(command: usize) -> Icon {
         0x47 => svg!("BlurTool"),
         0x57 => svg!("EraserTool"),
         0x102e => svg!("CropTool"),
+        crate::desktop::crop_input::STRIP_CUT => {
+            crate::desktop::edit_properties::crop::icons::mode_icon(
+                crate::desktop::edit_properties::crop::Mode::StripCut,
+            )
+        }
+        crate::desktop::crop_input::STRIP_INSERT => {
+            crate::desktop::edit_properties::crop::icons::mode_icon(
+                crate::desktop::edit_properties::crop::Mode::StripInsert,
+            )
+        }
         0x1007 => svg!("UndoTool"),
         0x1008 => svg!("RedoTool"),
         0x1022 => svg!("RasterizeSelectedTool"),

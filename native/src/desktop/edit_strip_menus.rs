@@ -50,6 +50,9 @@ pub(in crate::desktop) fn label(command: usize) -> &'static str {
     match command {
         0x1022 => crate::ui_text::text("edit-rasterize-selection"),
         0x1023 => crate::ui_text::text("edit-rasterize-all"),
+        crate::desktop::crop_input::START => crate::ui_text::text("crop-mode-rect"),
+        crate::desktop::crop_input::STRIP_CUT => crate::ui_text::text("crop-mode-strip-cut"),
+        crate::desktop::crop_input::STRIP_INSERT => crate::ui_text::text("crop-mode-strip-insert"),
         crate::desktop::tool_commands::SOLID_REDACT => crate::ui_text::text("tool-solid-redact"),
         crate::desktop::tool_commands::CALLOUT => crate::ui_text::text("tool-callout"),
         _ => crate::desktop::tool_commands::TOOLS

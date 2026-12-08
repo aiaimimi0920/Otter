@@ -38,6 +38,8 @@ pub(super) const FIT: u16 = 106;
 pub(super) const BORDER: u16 = 107;
 pub(super) const RADIUS: u16 = 108;
 pub(super) const OPACITY_LOCK: u16 = 111;
+pub(super) const ROTATE_CCW: u16 = 112;
+pub(super) const ROTATE_CW: u16 = 113;
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -241,9 +243,7 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
     ];
     sections.extend(connections::refresh(state, &mut s)?);
     let context = s.context;
-    let can_flip = !mini
-        && !state.is_art()
-        && (c.editor.layers().is_some() || state.resolved_display.borrow().is_some());
+    let can_flip = super::rotate_input::settings_can_orient(state, &c);
     let can_fit = !mini && fields::image_size(state, &c).is_some();
     drop(s);
     drop(c);
@@ -260,7 +260,7 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
                     let available = enabled
                         && permitted
                         && match field.id {
-                            FLIP_X | FLIP_Y => can_flip,
+                            FLIP_X | FLIP_Y | ROTATE_CCW | ROTATE_CW => can_flip,
                             FIT => can_fit,
                             WIDTH => !mini,
                             text::OCR | text::TRANSLATION => text::available(state, field.id),
@@ -449,16 +449,8 @@ pub(in crate::desktop) unsafe fn execute_with(
                 super::pin_settings_history::resize(owner, state, next)?;
             }
         }
-        FLIP_X | FLIP_Y if state.canvas.borrow().minified.is_none() && !state.is_art() => {
-            super::flip_input::start(
-                owner,
-                state,
-                if id == FLIP_X {
-                    super::flip_input::HORIZONTAL
-                } else {
-                    super::flip_input::VERTICAL
-                },
-            );
+        FLIP_X | FLIP_Y | ROTATE_CCW | ROTATE_CW => {
+            super::rotate_input::execute_setting(owner, state, id);
         }
         _ => {}
     }

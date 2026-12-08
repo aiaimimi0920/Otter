@@ -22,7 +22,10 @@ fn installed_loom_color_transfer_commits_native_png() {
     let input: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let manifest = PathBuf::from(input["manifest"].as_str().unwrap());
     let image = PathBuf::from(input["image"].as_str().unwrap());
-    assert!(manifest.is_absolute() && image.is_absolute());
+    let reference = PathBuf::from(input["reference"].as_str().unwrap());
+    let strength = input["strength"].as_u64().unwrap();
+    assert!(matches!(strength, 0 | 100));
+    assert!(manifest.is_absolute() && image.is_absolute() && reference.is_absolute());
     let identity = crate::loom_discovery::Config::from_lookup(|name| {
         (name == "LOOM_MANIFEST_PATH").then(|| manifest.clone().into_os_string())
     })
@@ -35,7 +38,7 @@ fn installed_loom_color_transfer_commits_native_png() {
     assert_eq!(art.id, ART_ID);
     assert!(art.runtime().shader);
     let mut parameters = crate::loom_parameter_state::Parameters::new(&art).unwrap();
-    parameters.set("strength", Some(json!(0))).unwrap();
+    parameters.set("strength", Some(json!(strength))).unwrap();
     let mut selection = Selection {
         execution: Default::default(),
         identity: new_unit_id().unwrap(),
@@ -62,20 +65,18 @@ fn installed_loom_color_transfer_commits_native_png() {
         .unwrap()
         .installation;
         assert!(app.shader_installation.as_ref().unwrap().bundle.is_none());
-        let source = State::new(
-            Some(crate::image_decode::Image::open(&image).unwrap()),
-            false,
-        )
-        .unwrap();
-        let source_id = source.unit_id.clone();
-        app.add_state(source, false).unwrap();
-        // Both formal ports get a real graph image. Strength zero supplies an independent
-        // pixel oracle, including alpha, without mirroring the sample's shader algorithm.
-        for port in ["input", "reference"] {
+        for (port, path) in [("input", image), ("reference", reference)] {
+            let source = State::new(
+                Some(crate::image_decode::Image::open(&path).unwrap()),
+                false,
+            )
+            .unwrap();
+            let source_id = source.unit_id.clone();
+            app.add_state(source, false).unwrap();
             app.workspace
                 .connect(crate::workspace::Link {
                     id: new_unit_id().unwrap(),
-                    from_unit: source_id.clone(),
+                    from_unit: source_id,
                     from_port: "output_image".into(),
                     to_unit: target.clone(),
                     to_port: port.into(),
@@ -122,10 +123,36 @@ fn installed_loom_color_transfer_commits_native_png() {
         let decoded =
             crate::image_decode::shader::png(output.encoded_png().unwrap(), 1024, &|| false)
                 .unwrap();
-        assert_eq!(&*decoded.rgba, &GRAPH_RGBA);
-        assert_eq!(
-            &*output.pixels,
-            &[32, 64, 128, 128, 0, 0, 0, 0, 3, 2, 1, 255]
-        );
+        if strength == 0 {
+            assert_eq!(&*decoded.rgba, &GRAPH_RGBA);
+            assert_eq!(
+                &*output.pixels,
+                &[32, 64, 128, 128, 0, 0, 0, 0, 3, 2, 1, 255]
+            );
+        } else {
+            assert_eq!(
+                [decoded.rgba[3], decoded.rgba[7], decoded.rgba[11]],
+                [128, 0, 255]
+            );
+            // The blue reference must cool both visible pixels. Leave room for LUT quantization.
+            let [r, g, b, ..] = &*decoded.rgba else {
+                panic!("unexpected RGBA length");
+            };
+            assert!(
+                *b >= 230 && (120..=145).contains(r) && (145..=170).contains(g),
+                "warm pixel was not transferred toward blue: {:?}",
+                &decoded.rgba[0..4]
+            );
+            assert!(
+                decoded.rgba[10] >= 16 && decoded.rgba[10] > decoded.rgba[8],
+                "dark pixel was not transferred toward blue: {:?}",
+                &decoded.rgba[8..12]
+            );
+            assert!(
+                output.pixels[0] > output.pixels[2],
+                "native display buffer must also be blue"
+            );
+            eprintln!("COLOR_TRANSFER_GPU_RGBA {:?}", &*decoded.rgba);
+        }
     }
 }

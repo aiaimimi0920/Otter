@@ -15,11 +15,16 @@ mod failure_tests;
 mod image_output_tests;
 #[path = "art_service_images_tests.rs"]
 mod images_tests;
+#[path = "art_service_renewal_tests.rs"]
+mod renewal_tests;
 #[path = "art_service_runtime_tests.rs"]
 mod runtime_tests;
 #[path = "art_service_signed_tests.rs"]
 mod signed_tests;
 fn service_response_source(origin: &str, source: &str) -> Value {
+    response_with_service(origin, source, SERVICE)
+}
+fn response_with_service(origin: &str, source: &str, service: &str) -> Value {
     let mut value = response(origin);
     let mut grant: wire::Grant = serde_json::from_slice(
         &STANDARD
@@ -28,7 +33,7 @@ fn service_response_source(origin: &str, source: &str) -> Value {
     )
     .unwrap();
     grant.permissions.push(wire::Permission::LoomService);
-    grant.services.push(SERVICE.into());
+    grant.services.push(service.into());
     let digest = format!("{:x}", Sha256::digest(source));
     grant.source = wire::Source {
         resource_id: format!("sha256:{digest}"),
@@ -61,6 +66,14 @@ fn setup_source(
 fn setup_source_status(
     count: usize,
     source: &'static str,
+    change: impl FnMut(usize, &str, &Value, &mut Value) -> u16 + Send + 'static,
+) -> (Prepared, Client, DeviceGrant, Arc<Lease>, JoinHandle<()>) {
+    setup_service(count, source, SERVICE, change)
+}
+fn setup_service(
+    count: usize,
+    source: &'static str,
+    service: &'static str,
     mut change: impl FnMut(usize, &str, &Value, &mut Value) -> u16 + Send + 'static,
 ) -> (Prepared, Client, DeviceGrant, Arc<Lease>, JoinHandle<()>) {
     let (listener, client, config) = fixture();
@@ -76,7 +89,7 @@ fn setup_source_status(
         reply(
             &mut stream,
             200,
-            &serde_json::to_vec(&service_response_source(&origin, source)).unwrap(),
+            &serde_json::to_vec(&response_with_service(&origin, source, service)).unwrap(),
         );
         drop(stream);
         let mut nonces = std::collections::BTreeSet::new();
@@ -100,6 +113,8 @@ fn setup_source_status(
                 } else {
                     &body["control"]
                 }
+            } else if head.starts_with("POST /v1/art/local/service/acknowledge ") {
+                &body["control"]
             } else if head.starts_with("POST /v1/art/local/service/submit-images ")
                 || head.starts_with("POST /v1/art/local/service/submit-image-output ")
             {
@@ -126,9 +141,68 @@ fn setup_source_status(
     });
     let mut input = input(&client.origin);
     input.permissions.push(wire::Permission::LoomService);
-    input.services.push(SERVICE.into());
+    input.services.push(service.into());
     let prepared = Prepared::fetch(&client, lease.clone(), input, pin()).unwrap();
     (prepared, client, device, lease, peer)
+}
+#[test]
+fn local_art_service_action_acknowledges_only_validated_terminal_reply() {
+    const ACTION: &str = "art-action:quote";
+    for (status, error, expected) in [
+        (200, None, Ok(Status::Succeeded)),
+        (
+            403,
+            Some("device_session_scope_denied"),
+            Ok(Status::Succeeded),
+        ),
+        (
+            403,
+            Some("local_art_not_approved"),
+            Err(ServiceError::Http(crate::live_relay_http::Error::Status(
+                403,
+            ))),
+        ),
+    ] {
+        let mut original = Value::Null;
+        let (mut prepared, client, _device, _lease, peer) =
+            setup_service(3, SOURCE, ACTION, move |index, head, body, response| {
+                match index {
+                    0 => {
+                        assert!(head.starts_with("POST /v1/art/local/service/submit "));
+                        original = json!({
+                            "protocolVersion":body["protocolVersion"],
+                            "owner":body["owner"],
+                            "grant":body["grant"],
+                        });
+                    }
+                    1 => {
+                        assert!(head.starts_with("POST /v1/art/local/service/poll "));
+                        assert_eq!(body, &original);
+                        response["status"] = json!("succeeded");
+                        response["output"] = json!({"price":42});
+                    }
+                    2 => {
+                        assert!(head.starts_with("POST /v1/art/local/service/acknowledge "));
+                        assert_eq!(body, &json!({"control":original,"sequence":2}));
+                        if let Some(code) = error {
+                            *response = json!({"error":{"code":code}});
+                        } else {
+                            *response = json!({"acknowledged":true});
+                        }
+                        return status;
+                    }
+                    _ => unreachable!(),
+                }
+                200
+            });
+        let mut call = Call::new(&mut prepared, &client, ACTION, json!({}), 3000).unwrap();
+        assert_eq!(call.submit().unwrap().status, Status::Accepted);
+        assert_eq!(call.poll().map(|reply| reply.status), expected);
+        if expected.is_ok() {
+            assert_eq!(call.poll().unwrap().output, Some(json!({"price":42})));
+        }
+        peer.join().unwrap();
+    }
 }
 #[test]
 fn art_service_tls_submit_progress_null_and_terminal_are_identity_bound() {

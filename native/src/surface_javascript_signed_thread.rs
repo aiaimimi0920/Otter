@@ -1,6 +1,9 @@
-//! While idle, block on commands, original Lease revocation, child termination, and initial-admission deadlines; no polling or UI join.
+//! While idle, block on commands, revocation, child termination, or the permit's
+//! next deadline. Renewal is serialized with child operations, off the UI.
 use super::*;
+use crate::live_relay_http::art_prepare::renewal::LEAD;
 use std::os::windows::io::AsRawHandle;
+use std::time::Duration;
 use windows::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::WaitForMultipleObjects,
@@ -26,12 +29,54 @@ fn refresh(
     mailbox.observe(observed);
     Ok(())
 }
+fn remaining(deadline: (u64, Instant)) -> Result<Duration, Error> {
+    let time = super::super::now().map_err(Error::Local)?;
+    let value = deadline
+        .1
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_millis(deadline.0.saturating_sub(time)));
+    if value.is_zero() {
+        return Err(Error::Stopped);
+    }
+    Ok(value)
+}
+
+fn wake_after(
+    local: &mut Local,
+    current: &Binding,
+    online: bool,
+    mailbox: &Mailbox,
+    lease: &Lease,
+    deadline: &Deadline,
+    renewal: &mut Option<Renewal>,
+) -> Result<Duration, Error> {
+    refresh(local, current, online, mailbox)?;
+    let expiry = deadline.value(lease)?;
+    let mut budget = remaining(expiry)?;
+    if let Some(renewal) = renewal.as_mut().filter(|r| r.eligible(expiry.0, lease)) {
+        if budget > LEAD {
+            return Ok(budget - LEAD);
+        }
+        renewal
+            .renew(&local.permit, lease, expiry)
+            .map_err(Error::Mount)?;
+        refresh(local, current, online, mailbox)?;
+        let expiry = deadline.value(lease)?;
+        budget = remaining(expiry)?;
+        if renewal.eligible(expiry.0, lease) && budget > LEAD {
+            return Ok(budget - LEAD);
+        }
+    }
+    Ok(budget)
+}
+
 pub(super) fn run(
     mount: impl FnOnce() -> Result<(Local, Frame), Error>,
     current: &Binding,
     lease: &Lease,
-    deadline: (u64, Instant),
+    deadline: &Deadline,
     online: bool,
+    mut renewal: Option<Renewal>,
     mailbox: &Mailbox,
 ) -> Result<(), Error> {
     let revoked = lease.execution_notification().map_err(io_error)?;
@@ -41,14 +86,15 @@ pub(super) fn run(
         .publish(Reply { sequence: 1, frame })
         .map_err(io_error)?;
     loop {
-        refresh(&mut local, current, online, mailbox)?;
-        let time = super::super::now().map_err(Error::Local)?;
-        let remaining = deadline.1.saturating_duration_since(Instant::now()).min(
-            std::time::Duration::from_millis(deadline.0.saturating_sub(time)),
-        );
-        if remaining.is_zero() {
-            return Err(Error::Stopped);
-        }
+        let remaining = wake_after(
+            &mut local,
+            current,
+            online,
+            mailbox,
+            lease,
+            deadline,
+            &mut renewal,
+        )?;
         let child = local
             .session
             .as_ref()
@@ -74,7 +120,15 @@ pub(super) fn run(
         let Some((sequence, operation)) = mailbox.take_command().map_err(io_error)? else {
             continue;
         };
-        refresh(&mut local, current, online, mailbox)?;
+        wake_after(
+            &mut local,
+            current,
+            online,
+            mailbox,
+            lease,
+            deadline,
+            &mut renewal,
+        )?;
         let frame = match operation {
             #[cfg(test)]
             Operation::Click(target) => local.click(current, online, &target, &|| false),

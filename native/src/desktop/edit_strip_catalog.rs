@@ -10,6 +10,7 @@ pub(in crate::desktop) const EFFECT: u16 = 0x6106;
 pub(super) const RASTER: u16 = 0x6107;
 pub(super) const OCR: u16 = 0x6108;
 pub(super) const TRANSLATE: u16 = 0x6109;
+pub(in crate::desktop) const CROP: u16 = crate::desktop::crop_input::START as u16;
 pub(super) const RULER: u16 = crate::desktop::pixel_ruler_hud::TOGGLE as u16;
 pub(super) use super::icons::icon;
 fn button(id: u16, label: &'static str, command: usize, dropdown: bool) -> Item {
@@ -42,7 +43,7 @@ pub(super) fn items() -> Vec<Item> {
         button(LABEL, "edit-text", 0x58, true),
         button(EFFECT, "edit-mosaic", 0x4d, true),
         button(0x57, "edit-eraser", 0x57, false),
-        button(0x102e, "edit-crop", 0x102e, false),
+        button(CROP, "edit-crop", CROP as usize, true),
         Item::Divider,
     ];
     items.extend((0x6300..0x6308).map(Item::Slot));
@@ -62,6 +63,11 @@ pub(in crate::desktop) fn choices(id: u16) -> &'static [usize] {
             0x21f4,
         ],
         RASTER => &[0x1022, 0x1023],
+        CROP => &[
+            crate::desktop::crop_input::START,
+            crate::desktop::crop_input::STRIP_CUT,
+            crate::desktop::crop_input::STRIP_INSERT,
+        ],
         _ => &[],
     }
 }

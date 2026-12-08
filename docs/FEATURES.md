@@ -20,7 +20,7 @@ the capability catalog, and installed capabilities.
 | Leader bubbles | Press to place the text box, drag to the target, then type inline. Move the box or retarget the tip independently. |
 | Hover pixel ruler | Static local pins can measure visible color runs in ordinary export pixels, using only the presented Otter surface. The guides do not become annotations. |
 | Beautify | The `Ctrl+S` export dialog previews effects as thumbnails. Saving the image does not remember its beautify style for the next export. |
-| Pin editing | `Ctrl+E` for crop, brush, text, shapes, blur, mosaic and opaque redaction; `Ctrl+Z`/`Ctrl+Y` to undo/redo |
+| Pin editing | `Ctrl+E` for unified 8-handle region crop & outward canvas expansion, strip cut, and strip insert (with desktop expansion ghost and borderless live side preview), `90°` CCW/CW lossless rotation next to flip in `⚙ Pin settings`, brush, text, shapes, blur, mosaic and opaque redaction; `Ctrl+Z`/`Ctrl+Y` to undo/redo |
 | Parameters and nodes | With a pin focused, `Tab` opens parameters and `Shift+1` opens the Art menu. `F6` enters/leaves the endpoint strip; use `Tab`/arrow keys within it, `Ctrl+Enter` to connect valid endpoints, and `F2` to focus the corresponding public parameter. |
 | OCR and translation | With the required authorization, `Ctrl+4`/`Ctrl+5` execute commands and `Alt+4`/`Alt+5` toggle results. |
 | Save and export | `Ctrl+S` saves; in browse/pan mode, hold `Shift` and drag a pin out to export a PNG copy. |

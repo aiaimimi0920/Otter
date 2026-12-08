@@ -5,6 +5,8 @@ use super::{
 };
 use crate::{graph_requests::Request, workspace_id::UnitId};
 use std::sync::Arc;
+#[path = "loom_result_image_wipe.rs"]
+pub(super) mod image_wipe;
 #[path = "art_local_result_state.rs"]
 mod local_result;
 #[path = "loom_result_restore_values.rs"]
@@ -62,6 +64,8 @@ pub struct Results {
     candidates: Option<serde_json::Value>,
     candidate_view: Option<Arc<super::loom_output_batch::candidates::Set>>,
     candidate_configuration: Option<super::configuration_stamp::Stamp>,
+    image_wipe: Option<image_wipe::Bound>,
+    encoded_file: Option<super::loom_output_file::File>,
 }
 impl Results {
     pub fn new(unit: UnitId) -> Self {
@@ -84,6 +88,8 @@ impl Results {
             candidates: None,
             candidate_view: None,
             candidate_configuration: None,
+            image_wipe: None,
+            encoded_file: None,
         }
     }
     pub fn unit(&self) -> &UnitId {
@@ -105,6 +111,8 @@ impl Results {
         self.restored_preview_locked = false;
     }
     pub fn begin(&mut self, request: Request) {
+        self.image_wipe = None;
+        self.encoded_file = None;
         self.surface = None;
         self.surface_revoked = true;
         self.invalidate_restored_preview();
@@ -125,6 +133,13 @@ impl Results {
     }
     pub fn output_stamp(&self) -> OutputStamp {
         self.output_stamp.clone()
+    }
+    pub(super) fn encoded_file(&self) -> Option<&super::loom_output_file::File> {
+        if self.status == Status::Completed {
+            self.encoded_file.as_ref()
+        } else {
+            None
+        }
     }
     /// Use official ports only; previews/display do not select execution sources. Share image pixels without copying.
     pub fn image_source(&self, name: &str) -> Option<ImageSource> {
@@ -213,12 +228,13 @@ impl Results {
     /// Callers confirm document/graph freshness before committing in the same UI scheduling segment; release remote-result leases first.
     /// Local results neither need nor may fabricate remote leases/deliveries; this layer does not replace application provenance/configuration validation.
     /// Failure preserves old results; inputs are purely local owners and can be reclaimed safely on failure.
-    pub fn finish(&mut self, request: &Request, batch: Batch) -> Result<(), Error> {
+    pub fn finish(&mut self, request: &Request, mut batch: Batch) -> Result<(), Error> {
         if self.active.as_ref() != Some(request) {
             return Err(Error::Stale);
         }
         let image = batch.primary().value.image_value();
         let candidates = batch.candidates.clone();
+        let encoded_file = batch.encoded_file.take();
         let (mut incoming, _) = batch.into_ports();
         // Baseline final image output replaces both output and output_image, sharing pixels without copying.
         if let Some(image) = &image {
@@ -244,6 +260,9 @@ impl Results {
             return Err(Error::Capacity);
         }
         let mut bytes = Meter(0);
+        if let Some(file) = &encoded_file {
+            bytes.add(file.len()).map_err(|_| Error::Budget)?;
+        }
         let mut costs = Vec::new();
         costs
             .try_reserve_exact(count)
@@ -274,6 +293,7 @@ impl Results {
         self.port_costs = Some(costs);
         self.formal_outputs_committed = true;
         self.output_stamp = output_stamp;
+        self.encoded_file = encoded_file;
         self.clear_candidates();
         self.candidate_view = candidates;
         self.display = self

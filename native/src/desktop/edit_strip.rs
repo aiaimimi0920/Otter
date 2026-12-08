@@ -143,7 +143,16 @@ fn allowed(state: &State, available: Availability, command: usize) -> bool {
                 command == catalog::TRANSLATE as usize,
             );
     }
-    if matches!(command, 0x1007 | 0x1008 | 0x1022 | 0x1023 | 0x102e) {
+    if matches!(
+        command,
+        0x1007
+            | 0x1008
+            | 0x1022
+            | 0x1023
+            | crate::desktop::crop_input::START
+            | crate::desktop::crop_input::STRIP_CUT
+            | crate::desktop::crop_input::STRIP_INSERT
+    ) {
         if !available.allows(0x53) || !available.allows(super::super::context_menu::COLOR) {
             return false;
         }
@@ -181,6 +190,7 @@ pub(super) unsafe fn refresh(state: &State) {
     let selection_enabled = canvas.selection_enabled;
     let measuring = canvas.ruler.enabled;
     let crop = canvas.crop_mode;
+    let crop_cmd = crate::desktop::crop_input::command_for_mode(canvas.crop_strip.mode);
     drop(canvas);
     let peer_command = if tool == crate::editor::Tool::Mosaic && solid_redact {
         Some(super::super::tool_commands::SOLID_REDACT)
@@ -194,7 +204,13 @@ pub(super) unsafe fn refresh(state: &State) {
             continue;
         };
         let mut command = choice(panel, button.id);
-        if let Some(peer) = peer_command.filter(|c| catalog::choices(button.id).contains(c)) {
+        if button.id == catalog::CROP {
+            command = crop_cmd;
+            if GetPropW(panel, &key(button.id)).0 as usize != command {
+                let _ = SetPropW(panel, &key(button.id), Some(HANDLE(command as *mut _)));
+            }
+        } else if let Some(peer) = peer_command.filter(|c| catalog::choices(button.id).contains(c))
+        {
             command = peer;
             if GetPropW(panel, &key(button.id)).0 as usize != command {
                 let _ = SetPropW(panel, &key(button.id), Some(HANDLE(command as *mut _)));
@@ -239,7 +255,7 @@ pub(super) unsafe fn refresh(state: &State) {
                                     && tool.spotlight()))
                     })
                 }
-            || (command == 0x102e && crop)
+            || (button.id == catalog::CROP && crop)
             || (button.id == catalog::RULER && measuring);
         let enabled = if button.id == catalog::SETTINGS {
             available.allows(super::super::context_menu::OPEN)
@@ -252,6 +268,8 @@ pub(super) unsafe fn refresh(state: &State) {
             } else {
                 crate::ui_text::text("edit-select")
             }
+        } else if button.id == catalog::CROP {
+            menus::label(command)
         } else if command == super::super::tool_commands::SOLID_REDACT {
             crate::ui_text::text("tool-solid-redact")
         } else if command == super::super::tool_commands::CALLOUT {
@@ -397,6 +415,10 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bo
     let result = if matches!(id, catalog::OCR | catalog::TRANSLATE) {
         super::super::edit_mode::execute(owner, state, true).and_then(|()| {
             super::super::extension_overlay::toggle(owner, state, id == catalog::TRANSLATE)
+        })
+    } else if dropdown && id == catalog::CROP {
+        super::super::menu_transition::prepare(owner, state).map(|()| {
+            super::super::crop_input::select_from_menu(owner, state, command);
         })
     } else {
         super::super::context_menu::execute(owner, state, command)

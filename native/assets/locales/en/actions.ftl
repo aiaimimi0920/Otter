@@ -27,6 +27,8 @@ action-image-loading = Images are still loading. Wait or press Esc to cancel.
 action-open-paths-invalid = File selection is incomplete, contains an invalid path, or exceeds the batch limit.
 action-flip-failed = Flip was not applied. The original image and annotations are unchanged.
     { $error }
+action-rotate-failed = Rotation was not applied. The original image and annotations are unchanged.
+    { $error }
 action-erase-failed = Erase was not applied. The original document is unchanged.
     { $error }
 action-crop-failed = Crop was not applied. The original frame and effects are unchanged.

@@ -16,7 +16,7 @@ use std::{
 mod mailbox;
 #[path = "surface_javascript_signed_thread.rs"]
 mod worker;
-use crate::live_relay_http::art_prepare::service::progress;
+use crate::live_relay_http::art_prepare::{renewal::Renewal, service::progress};
 pub(crate) use mailbox::Operation;
 use mailbox::{Mailbox, Reply};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ fn io_error(error: io::Error) -> Error {
 pub struct Runtime {
     binding: Binding,
     lease: Arc<Lease>,
-    deadline: (u64, Instant),
+    deadline: Deadline,
     mailbox: Arc<Mailbox>,
     thread: Option<JoinHandle<Result<(), Error>>>,
     slot: Option<Slot>,
@@ -41,6 +41,27 @@ pub struct Runtime {
     sequence: u64,
     progress: Option<Arc<progress::Channel>>,
     trigger: Option<crate::art_live_trigger::ticket::Ticket>,
+}
+#[derive(Clone)]
+enum Deadline {
+    Verified(
+        Arc<std::sync::Mutex<crate::art_execution_grant::Permit>>,
+        bool,
+    ),
+    #[cfg(test)]
+    Fixed((u64, Instant)),
+}
+impl Deadline {
+    fn value(&self, lease: &Lease) -> Result<(u64, Instant), Error> {
+        let (wall, instant) = match self {
+            Self::Verified(permit, online) => {
+                permit.lock().map_err(|_| Error::Stopped)?.deadline(*online)
+            }
+            #[cfg(test)]
+            Self::Fixed(value) => *value,
+        };
+        Ok((wall.min(lease.expires_at_ms()), instant))
+    }
 }
 /// Immutable host-prepared inputs; deliver only through the original mount-resource protocol without adding script file/network permissions.
 pub struct Content {
@@ -95,11 +116,18 @@ impl Runtime {
     ) -> io::Result<Self> {
         let lease = prepared.lease();
         let binding = prepared.binding().clone();
-        let deadline = prepared.deadline(online);
+        let renewal = online.then(|| prepared.online_renewal()).flatten();
+        let deadline = Deadline::Verified(prepared.execution_permit(), online);
         let progress = Arc::new(progress::Channel::new(notify.clone()));
         let observer = progress.clone();
-        let mut runtime =
-            Self::spawn_notified(binding, lease, deadline, online, notify, move || {
+        let mut runtime = Self::spawn_owned(
+            binding,
+            lease,
+            deadline,
+            online,
+            renewal,
+            notify,
+            move || {
                 prepared
                     .mount_content_observed(
                         view,
@@ -110,7 +138,8 @@ impl Runtime {
                         &|| false,
                     )
                     .map_err(Error::Mount)
-            })?;
+            },
+        )?;
         runtime.progress = Some(progress);
         Ok(runtime)
     }
@@ -124,6 +153,7 @@ impl Runtime {
     ) -> io::Result<Self> {
         Self::spawn_notified(binding, lease, deadline, online, Arc::new(|| {}), mount)
     }
+    #[cfg(test)]
     fn spawn_notified(
         binding: Binding,
         lease: Arc<Lease>,
@@ -132,10 +162,30 @@ impl Runtime {
         notify: Arc<dyn Fn() + Send + Sync>,
         mount: impl FnOnce() -> Result<(Local, Frame), Error> + Send + 'static,
     ) -> io::Result<Self> {
+        Self::spawn_owned(
+            binding,
+            lease,
+            Deadline::Fixed(deadline),
+            online,
+            None,
+            notify,
+            mount,
+        )
+    }
+    fn spawn_owned(
+        binding: Binding,
+        lease: Arc<Lease>,
+        deadline: Deadline,
+        online: bool,
+        renewal: Option<Renewal>,
+        notify: Arc<dyn Fn() + Send + Sync>,
+        mount: impl FnOnce() -> Result<(Local, Frame), Error> + Send + 'static,
+    ) -> io::Result<Self> {
         let slot = Slot::acquire()?;
         let mailbox = Arc::new(Mailbox::new(notify)?);
         let worker_mailbox = mailbox.clone();
         let worker_lease = lease.clone();
+        let worker_deadline = deadline.clone();
         let current = binding.clone();
         let thread = std::thread::Builder::new()
             .name("otter-signed-art".into())
@@ -145,8 +195,9 @@ impl Runtime {
                         mount,
                         &current,
                         &worker_lease,
-                        deadline,
+                        &worker_deadline,
                         online,
+                        renewal,
                         &worker_mailbox,
                     )
                 }))
@@ -225,6 +276,7 @@ impl Runtime {
     pub(crate) fn validate(&self, current: &Binding) -> Result<(), Error> {
         let observed = self.mailbox.observed_wall();
         let now = super::now().map_err(Error::Local)?;
+        let deadline = self.deadline.value(&self.lease)?;
         if current != &self.binding
             || self
                 .trigger
@@ -232,8 +284,8 @@ impl Runtime {
                 .is_some_and(|ticket| !ticket.current(current))
             || self.lease.execution_stopped()
             || now < observed
-            || now >= self.deadline.0
-            || Instant::now() >= self.deadline.1
+            || now >= deadline.0
+            || Instant::now() >= deadline.1
             || self.mailbox.completed()
             || self.thread.as_ref().is_none_or(JoinHandle::is_finished)
         {

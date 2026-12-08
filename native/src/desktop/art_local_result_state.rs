@@ -57,6 +57,7 @@ impl Results {
         // Replace completely, including empty results; finish all fallible preparation first, with no subsequent UI reentrancy or external callbacks.
         self.ports = ports;
         self.output_stamp = stamp;
+        self.encoded_file = None;
         self.clear_candidates();
         self.formal_outputs_committed = true;
         self.display = display;

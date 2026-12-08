@@ -13,6 +13,7 @@ mod restore_tests;
 pub(super) struct Request {
     pub stamp: Stamp,
     pub trigger: crate::graph_execution_config::Trigger,
+    pub candidate: Option<crate::loom_capability::CandidateId>,
 }
 /// After parameter transactions, coalesce to latest configuration; cancellation queues retire old execution first, without workers starting in edit callbacks.
 pub(super) fn parameter_changed(state: &State) {
@@ -34,10 +35,10 @@ fn automatic_changed(state: &State, automatic: crate::graph_execution_config::Tr
         .borrow_mut()
         .invalidate_restored_preview();
     let mut pending = state.pending_start.borrow_mut();
-    let trigger = if pending
-        .as_ref()
-        .is_some_and(|request| request.trigger == crate::graph_execution_config::Trigger::Manual)
-    {
+    let trigger = if pending.as_ref().is_some_and(|request| {
+        request.trigger == crate::graph_execution_config::Trigger::Manual
+            && request.candidate.is_none()
+    }) {
         crate::graph_execution_config::Trigger::Manual
     } else {
         automatic
@@ -45,6 +46,7 @@ fn automatic_changed(state: &State, automatic: crate::graph_execution_config::Tr
     *pending = Some(Request {
         stamp: Stamp::capture(state),
         trigger,
+        candidate: None,
     });
 }
 pub(super) fn available(state: &State) -> bool {
@@ -59,15 +61,32 @@ pub(super) fn ready(state: &State) -> bool {
         && state.execution_results.borrow().active().is_none()
 }
 pub(super) unsafe fn request(hwnd: HWND, state: &State) -> Result<()> {
+    queue_manual(hwnd, state, None).map(|_| ())
+}
+
+pub(super) unsafe fn request_candidate(
+    hwnd: HWND,
+    state: &State,
+    candidate: crate::loom_capability::CandidateId,
+) -> Result<bool> {
+    queue_manual(hwnd, state, Some(candidate))
+}
+
+unsafe fn queue_manual(
+    hwnd: HWND,
+    state: &State,
+    candidate: Option<crate::loom_capability::CandidateId>,
+) -> Result<bool> {
     if !IsWindow(Some(hwnd)).as_bool() {
         return Err(windows::core::Error::from_win32());
     }
     if !available(state) {
-        return Ok(());
+        return Ok(false);
     }
     *state.pending_start.borrow_mut() = Some(Request {
         stamp: Stamp::capture(state),
         trigger: crate::graph_execution_config::Trigger::Manual,
+        candidate,
     });
     if let Err(error) = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) {
         state.pending_start.borrow_mut().take();
@@ -77,7 +96,7 @@ pub(super) unsafe fn request(hwnd: HWND, state: &State) -> Result<()> {
         .execution_results
         .borrow_mut()
         .invalidate_restored_preview();
-    Ok(())
+    Ok(true)
 }
 /// Same explicit run after modeless draft commit: upgrade only the current parameter trigger, without dropping/overwriting other start requests.
 pub(super) unsafe fn request_after_parameter(hwnd: HWND, state: &State) -> Result<()> {

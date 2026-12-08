@@ -5,6 +5,11 @@
 | Single Loom, device/group catalog visibility, and actual presentation after automatic acceptance | [Two-machine acceptance](#two-machine-acceptance) |
 | QR/link v2: account invitations, PNG sync between two Loom instances on one machine, reopening and unlinking | [Account PNG joint testing](#account-png-joint-testing) |
 | Single-Loom LAN Live: WGC, H.264, reconnection, revocation and input release | [Live joint testing](../features/LIVE_JOINT_TESTING.md) |
+| Signed color-transfer Art: Loom Bridge to native D3D11 PNG output | [Color-transfer Art joint testing](#color-transfer-art-joint-testing) |
+| Signed A/B compare Art: two formal ports bound to the native wipe | [A/B compare Art joint testing](#ab-compare-art-joint-testing) |
+| Signed Image Compress Art: exact PNG and JPEG files from native formal output | [Image compression Art joint testing](#image-compression-art-joint-testing) |
+| Image Search: reordered and missing candidates against a loopback provider | [Image Search Art joint testing](#image-search-art-joint-testing) |
+| Background removal: transparent PNG on the formal output port, retained after rejection | [Background removal Art joint testing](#background-removal-art-joint-testing) |
 | Internal archive and startup after extraction | [Internal ZIP and runtime startup](WINDOWS_NATIVE_BUILD.md#internal-zip-and-runtime-startup) |
 
 ## Two-machine acceptance
@@ -77,6 +82,101 @@ This entry point verifies the v2 PNG lifecycle between two Loom instances on one
 It does not replace two-machine, Live, ordinary desktop-menu, or real OAuth/public-network acceptance.
 Check historical acceptance receipts against Git history and their original artifacts; they do not prove
 that current code passes.
+
+## Color-transfer Art joint testing
+
+Run from the Otter root, using the same unchanged, trial-signed ZIPs used for the Loom store test:
+
+```powershell
+python -B scripts/tests/loom_color_transfer_joint.py <daemon> <process.zip> <color-transfer.zip> <trial-public-trust.json> <otter-test-exe>
+python -B scripts/tests/loom_color_transfer_joint.py --case color-transfer-full <daemon> <process.zip> <color-transfer.zip> <trial-public-trust.json> <otter-test-exe>
+```
+
+Replace the placeholders with local paths. The test executable must include the ignored
+`installed_loom_color_transfer_commits_native_png` test. Supply the `trial-only-` publisher's
+public trust JSON, not a signing key. The runner installs both ZIPs with `require_trusted`
+in an isolated Loom profile and prints the evidence directory under `linshi`.
+
+The default case verifies HLSL and LUT delivery and a native D3D11 shader run that commits a PNG
+with matching RGBA at zero strength. The full-strength case uses a separate blue reference and
+checks that the visible pixels change toward blue, alpha is preserved, and the native display
+buffer has the expected color direction. Each `receipt.json` records strength, ZIP and executable
+hashes, a single successful `loom_hook_v1` run, and Bridge shutdown. The full-strength result's
+RGBA values are in `otter.log`. Neither case verifies binary provenance or foreground preview.
+
+## A/B compare Art joint testing
+
+Use the same isolated runner and Process ZIP, substituting the unchanged A/B compare Art ZIP:
+
+```powershell
+python -B scripts/tests/loom_color_transfer_joint.py --case ab-compare <daemon> <process.zip> <image-ab-compare.zip> <trial-public-trust.json> <otter-test-exe>
+```
+
+The test executable must include the ignored `installed_loom_image_compare_binds_native_wipe`
+test. The runner installs both trial-signed ZIPs, links two synthetic inputs of different sizes
+and alpha through the ordinary Application execution path, and checks that one successful
+`loom_hook_v1` run commits both formal ports. Otter must bind the native wipe to those exact
+two pixel buffers. This is not a foreground test of opening the compare menu or dragging.
+
+For the opt-in desktop check, run the same command with `--case ab-compare-foreground`
+from an interactive Windows session, using a current Otter test executable. When the synthetic
+magenta pin appears, activate it, right-click, and select **Compare A/B result** (查看 A/B 对比). Confirm that
+the native window shows both magenta and cyan. Drag the divider to the left quarter and
+release, then to the right quarter and release. The comparison window uses normal capture
+protection; observe it directly rather than inspecting a screenshot.
+
+The fixture does not inject input or grant itself foreground. It exits after observing the
+menu selection, both releases, and reuse of the two formal buffers (or times out).
+`receipt.json` must show `foregroundWipeObserved: true`, one successful `loom_hook_v1`
+run, and `bridgeStopped: true`. Record the operator's visual result separately; this
+fixture is not a substitute for installing an official package from the online store.
+
+## Image compression Art joint testing
+
+```powershell
+python -B scripts/tests/loom_color_transfer_joint.py --case compression <daemon> <process.zip> <image-compress.zip> <trial-public-trust.json> <otter-test-exe>
+```
+
+Use an Art ZIP declaring `encodedFileOutput` and a test executable containing
+`installed_loom_compression_saves_original_png_and_jpeg`. Otter executes the installed Art for
+two synthetic image inputs, checks the real menu contains the dedicated save action, and saves
+using that action's file writer without opening a foreground dialog. The runner compares both
+files byte-for-byte with Loom's direct execution on matching graph snapshots and checks the
+plugin's byte counts. Foreground menu selection and the save dialog are separate acceptance.
+
+## Image Search Art joint testing
+
+Build the native library test executable with the default CI profile and locate
+`installed_loom_image_search_keeps_selected_formal_image` using `cargo nextest list`.
+Run Loom's `scripts/tests/Test-LoomSampleArtInstallExecution.ps1` with the current
+Art, MCP and framework artifact roots and pass that exact executable as
+`-OtterImageSearchTestExecutable`. Set `TEMP` and `TMP` to the configured scratch directory.
+The isolated Loom instance supplies the catalog and Bridge; the isolated MCP serves three
+queries via a Brave-compatible fixture. The hidden Application must publish A initially,
+then B despite the reordered list, and keep the last good formal output unchanged when
+B disappears. The separate Loom-only run checks the stale-candidate reason; the native
+UI intentionally does not display raw provider errors. This test neither contacts Brave nor
+uses the original signed ZIPs unchanged, and does not qualify as a foreground click.
+
+## Background removal Art joint testing
+
+Run from the Otter root with the Cloud API framework ZIP and the background removal Art ZIP:
+
+```powershell
+python -B scripts/tests/loom_color_transfer_joint.py --case background-removal <daemon> <cloud_api.zip> <custom-remove-bg-cloud.zip> <trial-public-trust.json> <otter-test-exe>
+```
+
+The test executable must include `installed_loom_background_removal_commits_transparent_png`.
+The runner installs the unchanged trial-signed framework. It creates a separate unsigned Art
+fixture that points at a private loopback HTTP server, and allows it only in the isolated
+test profile. It uses a synthetic credential and three synthetic pixels. No real provider
+is contacted and no installed profile or original ZIP is changed.
+
+The first request checks the credential and multipart image, and the formal Otter output
+must preserve alpha values `0`, `117`, and `255`. The second receives HTTP `403`; Otter must
+show its generic failure and retain the prior output pixels and commit stamp. The receipt
+records both Loom run states and Bridge shutdown. This tests the installed execution and
+output path, not Photoroom segmentation, official signatures, or foreground interaction.
 
 ## Desktop regressions
 

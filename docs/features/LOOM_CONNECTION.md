@@ -46,6 +46,40 @@ Device connections and the local Art/extension bridge are separate paths. Otter 
 authorized capability catalog rather than providing its own marketplace. Connected does not imply
 that remote execution, shared memory or every specialized capability is available.
 
+For signed Local Art JSON actions, the native transport acknowledges a verified terminal
+reply on its original session. Current Loom can release that result without allowing the
+call to execute again. This housekeeping request does not retry the action, extend its
+authorization, or affect image and confirmation flows.
+
+An online Local Art panel that only uses its own `art-action:` services can
+refresh its short execution ticket without resetting the panel. Otter does
+this between operations on the original Device session, and Loom rechecks
+the current package and consent. Revocation or a failed refresh stops the
+panel. The refresh does not extend an existing Live attachment or carry the
+panel over to a replacement Device session.
+
+An Art may declare `metadata.capabilities.preview = "image-wipe"` and an ordered
+`imageWipeOutputs` pair of distinct declared image ports. When one completed
+execution delivers both formal images, right-click the Art node and choose
+**Compare A/B result**. The protected modeless window shares the decoded frames.
+Dragging never executes the Art again. Failed runs, old menu snapshots and
+partial results do not pair a new image with a retained old port. This does not
+give the Art permission to open a window or read images by path.
+
+When a Loom Art delivers an original PNG or JPEG as a formal encoded-file output, right-click
+the node and choose **Save Art result as-is…**. This saves the exact returned bytes to a new
+file. The regular **Save** command still exports the rendered image, including selected edits
+and export options. The original-file action is available only for the current completed result;
+it does not restore an original file when reopening a workspace.
+
+A candidate-producing Art can declare the string parameter `result_candidate_id` with
+`widget: "candidate"` and attach a distinct `id` to each `image.candidates` entry.
+Otter sends the clicked ID once on the current execution; it is not editable, linkable,
+or saved in the workspace. A card with a missing, invalid, or ambiguous ID cannot
+run in this mode. It is the Art's responsibility to return only the chosen result or
+report that it disappeared. The thumbnail is not a formal output. Older Arts that
+only declare `result_index` retain positional selection.
+
 ## LAN discovery, connection codes and approval
 
 In Loom's Otter Connection settings, enable Allow LAN Connections, select a local LAN IPv4

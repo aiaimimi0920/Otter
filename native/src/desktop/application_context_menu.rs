@@ -1,5 +1,6 @@
 //! Application owns the menu loop; between messages, advance only this menu's deletion work without reentering the general business pump.
 use super::*;
+use crate::desktop::export_job::art_file;
 use crate::desktop::{context_menu as ui, popup_menu as popup};
 use std::cell::Cell;
 
@@ -102,7 +103,7 @@ impl Application {
         }
         // Independent snapshots and Rc gates do not borrow documents, so background completion can safely return to Application.
         let layout = pin_arrange::menu::Snapshot::capture(self, &pending.origin);
-        let (hwnd, flag, contents) = {
+        let (hwnd, flag, contents, encoded_file) = {
             let doc = self
                 .documents
                 .iter()
@@ -114,6 +115,7 @@ impl Application {
                 doc.window.0,
                 doc.state.file_dialog.clone(),
                 popup::contents(&doc.state, menu.0, false)?,
+                art_file::Selection::capture(&doc.state),
             )
         };
         let mut removal = Removal::default();
@@ -136,6 +138,12 @@ impl Application {
             .unwrap()
             .state;
         match selected {
+            popup::Selection::Command(art_file::COMMAND) => {
+                if let Some(selected) = encoded_file {
+                    selected.start(hwnd, state);
+                }
+                Ok(())
+            }
             popup::Selection::Command(crate::desktop::ai_clipboard_handoff::COMMAND) => {
                 crate::desktop::ai_clipboard_handoff::start(hwnd, state)
             }

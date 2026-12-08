@@ -41,6 +41,7 @@ pub enum Error {
 
 pub struct Call<'a> {
     authority: Authority<'a>,
+    envelope: grant_wire::Envelope,
     client: &'a Client,
     owner: Owner,
     input: Value,
@@ -61,7 +62,6 @@ struct Authority<'a> {
     permit: &'a std::sync::Mutex<art_execution_grant::Permit>,
     lease: &'a crate::device_authorization_lease::Lease,
     binding: &'a grant_wire::Binding,
-    envelope: &'a [u8],
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +74,12 @@ struct Request<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout_ms: Option<u64>,
 }
+#[derive(Serialize)]
+struct Acknowledgement<'a> {
+    control: Request<'a>,
+    sequence: u64,
+}
+
 impl<'a> Call<'a> {
     /// The SDK supplies only service name and JSON; callId, complete binding, and grant must come from the host.
     pub fn new(
@@ -88,7 +94,6 @@ impl<'a> Call<'a> {
                 permit: &prepared.permit,
                 lease: &prepared.lease,
                 binding: &prepared.request.binding,
-                envelope: &prepared.envelope,
             },
             client,
             service,
@@ -139,6 +144,7 @@ impl<'a> Call<'a> {
             service: service.into(),
         };
         let (wall, monotonic) = permit.deadline(true);
+        let envelope = permit.online_envelope().cloned().ok_or(Error::Wire)?;
         let wall = wall.min(authority.lease.expires_at_ms());
         drop(permit);
         let timeout_ms = timeout_ms.min(wall.saturating_sub(time));
@@ -148,6 +154,7 @@ impl<'a> Call<'a> {
         }
         Ok(Self {
             authority,
+            envelope,
             client,
             owner,
             input,
@@ -187,6 +194,9 @@ impl<'a> Call<'a> {
             return Err(Error::Stopped);
         }
         let mut permit = self.authority.permit.lock().map_err(|_| Error::Stopped)?;
+        if permit.grant_id() != self.owner.grant_id {
+            return Err(Error::Identity);
+        }
         if cancel {
             permit
                 .authorize_cancel(&self.owner.binding, time)
@@ -258,6 +268,58 @@ impl<'a> Call<'a> {
         }
         result
     }
+
+    fn acknowledge_terminal(&mut self, reply: &Reply) -> Result<(), Error> {
+        let acknowledgement_deadline = Instant::now() + Duration::from_millis(300);
+        if !reply.status.terminal()
+            || !self.owner.service.starts_with("art-action:")
+            || self.image_output
+            || self.images.is_some()
+            || self.confirmable
+            || acknowledgement_deadline >= self.deadline
+        {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec(&Acknowledgement {
+            control: Request {
+                protocol_version: wire::PROTOCOL,
+                owner: &self.owner,
+                grant: self.envelope.clone(),
+                input: None,
+                timeout_ms: None,
+            },
+            sequence: reply.sequence,
+        })
+        .map_err(|_| Error::Wire)?;
+        let transport = self
+            .authority
+            .lease
+            .execution_control(self.client)
+            .map_err(|_| Error::Lease)?;
+        // Cleanup is optional for older daemons or a lost receipt. It never submits again.
+        // A genuine authorization denial still stops delivery of the pending result.
+        if let Ok((status, body)) = transport.exchange_until(
+            "POST",
+            "/v1/art/local/service/acknowledge",
+            &bytes,
+            acknowledgement_deadline,
+            1024,
+            None,
+        ) {
+            use crate::live_relay_http::Error as HttpError;
+            if status == 401 {
+                return Err(Error::Http(HttpError::AuthorizationRequired));
+            }
+            if status == 403
+                && !serde_json::from_slice::<Value>(&body)
+                    .is_ok_and(|value| value["error"]["code"] == "device_session_scope_denied")
+            {
+                return Err(Error::Http(HttpError::Status(403)));
+            }
+        }
+        self.authorize(false, false)
+    }
+
     fn exchange_inner(
         &mut self,
         path: &'static str,
@@ -273,7 +335,7 @@ impl<'a> Call<'a> {
         let request = Request {
             protocol_version: wire::PROTOCOL,
             owner: &self.owner,
-            grant: serde_json::from_slice(self.authority.envelope).map_err(|_| Error::Wire)?,
+            grant: self.envelope.clone(),
             input: submit.then_some(&self.input),
             timeout_ms: submit.then_some(self.timeout_ms),
         };
@@ -332,6 +394,12 @@ impl<'a> Call<'a> {
         } else {
             Reply::parse(&response, &self.owner, self.prior.as_ref())?
         };
+        if matches!(
+            path,
+            "/v1/art/local/service/submit" | "/v1/art/local/service/poll"
+        ) {
+            self.acknowledge_terminal(&reply)?;
+        }
         self.prior = Some(reply.clone());
         Ok(reply)
     }

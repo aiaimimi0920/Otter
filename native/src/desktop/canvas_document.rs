@@ -24,6 +24,18 @@ impl Canvas {
     pub fn new(image: Option<Image>) -> Result<Self> {
         let editor = raster::editor(image.as_ref())?;
         let shared_factory = acquire_canvas_factory()?;
+        let applied_base = image.as_ref().map(|img| {
+            (
+                img.pixels.clone(),
+                (img.width, img.height),
+                crate::crop_geometry::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: img.width as f64,
+                    height: img.height as f64,
+                },
+            )
+        });
         Ok(Self {
             live_pin: false,
             target: None,
@@ -45,9 +57,13 @@ impl Canvas {
             inline_callout: None,
             client_size: None,
             crop_mode: false,
+            crop_strip: Default::default(),
             crop_pending: None,
             applied_crop: None,
+            applied_base,
+            crop_geometry: Default::default(),
             crop_drag: None,
+            crop_reframe_delta: None,
             drag: None,
             draft_pointer: None,
             redaction_snap: None,
@@ -112,6 +128,19 @@ impl Canvas {
         self.crop_mode = false;
         self.crop_pending = None;
         self.applied_crop = None;
+        self.crop_geometry = Default::default();
+        self.applied_base = self.image.as_ref().map(|img| {
+            (
+                img.pixels.clone(),
+                (img.width, img.height),
+                crate::crop_geometry::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: img.width as f64,
+                    height: img.height as f64,
+                },
+            )
+        });
         self.erase_display = None;
         self.blur_ready = None;
         self.selected = None;
@@ -120,5 +149,18 @@ impl Canvas {
         self.editor.set_style(style);
         self.viewport = Viewport::default();
         Ok(())
+    }
+
+    pub(in crate::desktop) fn record_applied_frame(&mut self) {
+        self.applied_crop = self.editor.annotation_frame();
+        self.applied_base = self.image.as_ref().map(|img| {
+            let vis = self.applied_crop.unwrap_or(crate::crop_geometry::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: img.width as f64,
+                height: img.height as f64,
+            });
+            (img.pixels.clone(), (img.width, img.height), vis)
+        });
     }
 }

@@ -18,7 +18,7 @@ pub(super) struct View {
     pub pan: [i32; 2],
     pub drag: Option<(bool, [i32; 2])>,
     pub failed: bool,
-    events: mpsc::Receiver<Result<Arc<[Flat; 2]>>>,
+    events: Option<mpsc::Receiver<Result<Arc<[Flat; 2]>>>>,
     stop: Arc<AtomicBool>,
 }
 impl View {
@@ -49,7 +49,22 @@ impl View {
                 let _ = tx.send(run());
             })
             .map_err(|_| Error::from(E_OUTOFMEMORY))?;
-        Ok(Self {
+        let mut view = Self::empty();
+        view.events = Some(events);
+        view.stop = stop;
+        Ok(view)
+    }
+    pub(super) fn from_images(images: [crate::desktop::image::Image; 2]) -> Self {
+        let mut view = Self::empty();
+        view.frames = Some(Arc::new(images.map(|image| Flat {
+            width: image.width,
+            height: image.height,
+            pixels: image.pixels,
+        })));
+        view
+    }
+    fn empty() -> Self {
+        Self {
             frames: None,
             centered: false,
             blink: None,
@@ -59,13 +74,16 @@ impl View {
             pan: [0; 2],
             drag: None,
             failed: false,
-            events,
-            stop,
-        })
+            events: None,
+            stop: Arc::new(AtomicBool::new(false)),
+        }
     }
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
-        while let Ok(event) = self.events.try_recv() {
+        let Some(events) = &self.events else {
+            return false;
+        };
+        while let Ok(event) = events.try_recv() {
             match event {
                 Ok(f) => self.frames = Some(f),
                 Err(_) => self.failed = true,

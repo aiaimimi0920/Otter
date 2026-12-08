@@ -191,6 +191,7 @@ pub mod loom_input_job;
 mod loom_input_stamp;
 pub mod loom_input_tasks;
 pub mod loom_output_batch;
+mod loom_output_file;
 pub mod loom_output_inline;
 pub mod loom_output_shared;
 pub mod loom_result_state;
@@ -245,6 +246,7 @@ mod render_frame;
 mod render_surface;
 mod render_window_visibility;
 mod resize_input;
+mod rotate_input;
 mod rotation_handle;
 mod scale_handle;
 mod screen_color;
@@ -472,6 +474,9 @@ pub(super) struct State {
     resize_wheel: RefCell<resize_input::wheel::Session>,
     flip_job: RefCell<crate::flip_job::Job>,
     crop_job: RefCell<Option<crop_apply::Job>>,
+    crop_preview: RefCell<Option<crop_input::preview::Preview>>,
+    crop_ghost: RefCell<Option<crop_input::ghost::Ghost>>,
+    crop_dibs: RefCell<(crop_input::Dib, crop_input::Dib)>,
     rasterize_job: RefCell<Option<rasterize_input::Job>>,
     render_retries: Cell<u8>,
     render_active: Cell<bool>,

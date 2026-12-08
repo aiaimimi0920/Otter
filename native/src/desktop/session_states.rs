@@ -110,8 +110,6 @@ impl Parts {
             {
                 let mut canvas = state.canvas.borrow_mut();
                 canvas.editor = restored.editor;
-                // Restored positions already match the editor's current visible box; subsequent synchronization may apply only relative changes.
-                canvas.applied_crop = canvas.editor.annotation_frame();
                 canvas.frame_style = placement.frame_style;
                 canvas.normal_opacity = placement.opacity_normal as f32;
                 canvas.window_opacity = if placement.minified {
@@ -120,6 +118,8 @@ impl Parts {
                     placement.opacity_normal
                 } as f32;
                 canvas.sync_raster_source();
+                // Restored positions already match the editor's current visible box; subsequent synchronization may apply only relative changes.
+                canvas.record_applied_frame();
                 let mut capture_source = placement
                     .capture_meta
                     .as_deref()

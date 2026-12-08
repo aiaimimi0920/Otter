@@ -35,6 +35,14 @@ fn tool_catalog_keeps_command_groups_and_valid_icons() {
     assert_eq!(catalog::choices(catalog::SHAPE), &[0x52, 0x45, 0x54, 0x50]);
     assert_eq!(catalog::choices(catalog::LINE), &[0x4c, 0x4b]);
     assert_eq!(catalog::choices(catalog::BRUSH), &[0x42, 0x4a]);
+    assert_eq!(
+        catalog::choices(catalog::CROP),
+        &[
+            crate::desktop::crop_input::START,
+            crate::desktop::crop_input::STRIP_CUT,
+            crate::desktop::crop_input::STRIP_INSERT,
+        ]
+    );
     let commands: std::collections::BTreeSet<_> = [
         catalog::MODE,
         catalog::SHAPE,
@@ -68,6 +76,8 @@ fn tool_catalog_keeps_command_groups_and_valid_icons() {
         0x47,
         0x57,
         0x102e,
+        crate::desktop::crop_input::STRIP_CUT,
+        crate::desktop::crop_input::STRIP_INSERT,
         0x1007,
         0x1008,
         0x1022,
@@ -210,6 +220,39 @@ fn group_remembers_actual_tool_and_body_click_uses_original_command_without_edit
         DispatchMessageW(&message);
         assert_eq!(f.state.canvas.borrow().tool, crate::editor::Tool::Ellipse);
         assert!(stamp.matches(&f.state.canvas.borrow().editor));
+
+        // Crop dropdown sub-modes update primary Crop group choice, remember across tool switches, and toggle on body click.
+        crate::desktop::context_menu::execute(
+            f.owner.0,
+            &f.state,
+            crate::desktop::crop_input::STRIP_CUT,
+        )
+        .unwrap();
+        refresh(&f.state);
+        assert_eq!(
+            choice(f.panel.0, catalog::CROP),
+            crate::desktop::crop_input::STRIP_CUT
+        );
+        assert!(f.state.canvas.borrow().crop_mode);
+        assert_eq!(
+            f.state.canvas.borrow().crop_strip.mode,
+            crate::desktop::edit_properties::crop::Mode::StripCut
+        );
+        crate::desktop::context_menu::execute(f.owner.0, &f.state, 0x52).unwrap();
+        refresh(&f.state);
+        assert!(!f.state.canvas.borrow().crop_mode);
+        assert_eq!(
+            choice(f.panel.0, catalog::CROP),
+            crate::desktop::crop_input::STRIP_CUT
+        );
+        execute(f.owner.0, &f.state, catalog::CROP as usize, false);
+        assert!(f.state.canvas.borrow().crop_mode);
+        assert_eq!(
+            f.state.canvas.borrow().crop_strip.mode,
+            crate::desktop::edit_properties::crop::Mode::StripCut
+        );
+        execute(f.owner.0, &f.state, catalog::CROP as usize, false);
+        assert!(!f.state.canvas.borrow().crop_mode);
     }
 }
 #[test]
