@@ -204,7 +204,7 @@ pub(in crate::desktop) unsafe fn dispatch(
         }
         state.pin_animation.parked.set(false);
         state.pin_animation.moving.set(true);
-        if state.canvas.borrow().pinned && state.pin_animation.move_escape.borrow().is_none() {
+        if state.pin_animation.move_escape.borrow().is_none() {
             match super::move_escape::Guard::begin(hwnd) {
                 Ok(guard) => *state.pin_animation.move_escape.borrow_mut() = Some(guard),
                 Err(error) => *state.error.borrow_mut() = Some(error),

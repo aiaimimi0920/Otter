@@ -172,6 +172,7 @@ pub(super) unsafe fn handle(hwnd: HWND, state: &State, msg: u32, wp: WPARAM, lp:
             } else if !matches!(wp.0, 0x10..=0x12 | 0x5b | 0x5c) {
                 let mut keys = [0; 256];
                 if GetKeyboardState(&mut keys).is_ok() {
+                    local::drag::cancel(hwnd, state);
                     state.pin.request.set(Some((wp.0, lp.0, keys)));
                 }
             }

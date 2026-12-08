@@ -4,6 +4,7 @@ use crate::desktop::{
     self,
     node_menu::art_picker::{Request, Route},
 };
+use crate::pin_geometry::PinRect;
 #[path = "application_live_add_art.rs"]
 mod live;
 #[path = "application_art_source.rs"]
@@ -11,6 +12,29 @@ pub(super) mod source;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "application_add_art_tests.rs"]
 mod tests;
+
+fn child_frame(rect: RECT, shader: bool) -> PinRect {
+    let place = |width: i32, height: i32| PinRect {
+        x: rect.right.saturating_add(50).min(i32::MAX - width),
+        y: rect.top.min(i32::MAX - height),
+        width: width as u32,
+        height: height as u32,
+    };
+    if shader {
+        // A Shader preview uses the source image. Match the source HWND once,
+        // in physical pixels, without resetting geometry on subsequent runs.
+        let width = rect.right.saturating_sub(rect.left);
+        let height = rect.bottom.saturating_sub(rect.top);
+        if width > 0 && height > 0 {
+            let frame = place(width, height);
+            if DocumentWindow::valid_physical_frame(frame) {
+                return frame;
+            }
+        }
+    }
+    place(320, 240)
+}
+
 impl Application {
     pub(super) unsafe fn process_art_requests(&mut self, visible: bool) -> Result<()> {
         if self.modals.blocked() || self.session_end.paused() {
@@ -150,6 +174,7 @@ impl Application {
         let execution = art.execution_config(None);
         let guard = restore_batch::guard::Guard::capture(self)?;
         let (rect, visible) = source.geometry()?;
+        let frame = child_frame(rect, art.runtime().shader);
         let state = State::new(None, true)?;
         let child = state.unit_id.clone();
         *state.selected_art.borrow_mut() = Some(desktop::capability_selection::Selection {
@@ -183,16 +208,7 @@ impl Application {
             .borrow_mut()
             .try_reserve(2)
             .map_err(|_| Error::from(E_OUTOFMEMORY))?;
-        let document = self.prepare_window_at(
-            state,
-            visible,
-            crate::pin_geometry::PinRect {
-                x: rect.right.saturating_add(50).min(i32::MAX - 320),
-                y: rect.top.min(i32::MAX - 240),
-                width: 320,
-                height: 240,
-            },
-        )?;
+        let document = self.prepare_window_at(state, visible, frame)?;
         if !guard.matches(self)
             || self.exit_requested.get()
             || self.session_end.paused()

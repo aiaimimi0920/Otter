@@ -59,8 +59,10 @@ panel. The refresh does not extend an existing Live attachment or carry the
 panel over to a replacement Device session.
 
 An Art may declare `metadata.capabilities.preview = "image-wipe"` and an ordered
-`imageWipeOutputs` pair of distinct declared image ports. When one completed
-execution delivers both formal images, right-click the Art node and choose
+`imageWipeOutputs` pair of distinct declared image ports. For Image A/B Compare,
+connecting the second image starts a run when upstream execution and source
+notifications are enabled. When one completed execution delivers both formal
+images, right-click the Art node and choose
 **Compare A/B result**. The protected modeless window shares the decoded frames.
 Dragging never executes the Art again. Failed runs, old menu snapshots and
 partial results do not pair a new image with a retained old port. This does not

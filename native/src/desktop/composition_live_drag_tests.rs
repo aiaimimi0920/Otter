@@ -312,3 +312,26 @@ fn live_drag_group_lock_and_hide_cancel_active_owner_and_reject_new_drag() {
         }
     }
 }
+
+#[test]
+fn ctrl_c_during_live_drag_cancels_capture_and_queues_pin_copy_request() {
+    let _apartment = Apartment::new().unwrap();
+    unsafe {
+        let (_source, window) = window();
+        begin(&window, false);
+        mouse(&window, WM_MOUSEMOVE, (-396, -416));
+        assert!(window.state.drag.get().is_some());
+        assert!(!window.state.pin.selected.get());
+        super::super::tests::with_keys(&[VK_CONTROL], || {
+            SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(0x43)), Some(LPARAM(0)));
+        });
+        assert!(window.state.drag.get().is_none());
+        assert_ne!(GetCapture(), window.hwnd);
+        assert!(window.state.pin.selected.get());
+        let request = window
+            .take_pin_request()
+            .expect("Ctrl+C during live drag must queue pin copy");
+        assert_eq!(request.0, 0x43);
+        assert_ne!(request.2[VK_CONTROL.0 as usize] & 0x80, 0);
+    }
+}

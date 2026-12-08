@@ -2,10 +2,14 @@
 use super::Application;
 use crate::desktop::image::Image;
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub(super) unsafe fn observe(app: &mut Application, images: &[Image; 2]) -> Result<(), String> {
-    let hwnd = app.documents[0].window.0;
+pub(super) unsafe fn observe(
+    app: &mut Application,
+    hwnd: HWND,
+    images: &[Image; 2],
+) -> Result<(), String> {
     let compare = crate::ui_text::text("compare-art-result");
     // The test owns this one synthetic pin; never activate it or register global hotkeys.
     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);

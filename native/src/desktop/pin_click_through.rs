@@ -270,6 +270,7 @@ pub(super) fn input_result(s: &State, msg: u32, wp: WPARAM) -> Option<LRESULT> {
         | WM_IME_COMPOSITION
         | WM_CONTEXTMENU
         | WM_COMMAND
+        | super::clipboard_input::MOVE_COPY
         | super::tool_panel::EXECUTE => Some(LRESULT(0)),
         WM_SYSCOMMAND if matches!(wp.0 as u32 & 0xfff0, SC_MOVE | SC_SIZE) => Some(LRESULT(0)),
         _ => None,

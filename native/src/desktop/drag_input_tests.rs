@@ -265,3 +265,49 @@ fn transport_failure_releases_modal_and_file_guard_but_retains_published_cache()
         fs::OpenOptions::new().write(true).open(failed).unwrap();
     }
 }
+
+#[test]
+fn ctrl_c_during_active_ole_drag_cancels_transport_and_starts_copy_after_modal_guard_drops() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        struct Restore([u8; 256]);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe { SetKeyboardState(&self.0).unwrap() };
+            }
+        }
+        let mut original = [0u8; 256];
+        GetKeyboardState(&mut original).unwrap();
+        let _restore = Restore(original);
+        let mut ctrl = [0u8; 256];
+        ctrl[VK_CONTROL.0 as usize] = 0x80;
+        SetKeyboardState(&ctrl).unwrap();
+
+        for (repeat, expect_copy) in [(true, false), (false, true)] {
+            let fixture = Fixture::new();
+            let state = state();
+            start(fixture.hwnd, &state, Ok(fixture.root.clone())).unwrap();
+            wait(&state);
+            finish::poll_using(fixture.hwnd, &state, true, |_, signal| {
+                assert!(state.file_dialog.get());
+                let lp = LPARAM(if repeat { 1 << 30 } else { 0 });
+                assert!(dispatch(fixture.hwnd, &state, WM_KEYDOWN, WPARAM(0x43), lp).is_some());
+                assert!(
+                    signal.load(Ordering::Acquire),
+                    "Ctrl+C must cancel active OLE drag"
+                );
+                assert!(
+                    state.copy_job.borrow().is_none(),
+                    "copy must wait until OLE modal guard drops"
+                );
+                Ok(())
+            });
+            assert!(!state.file_dialog.get());
+            assert_eq!(
+                state.copy_job.borrow().is_some(),
+                expect_copy,
+                "repeat={repeat}"
+            );
+            crate::desktop::copy_job::cancel(&state);
+        }
+    });
+}

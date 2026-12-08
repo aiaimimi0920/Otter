@@ -54,7 +54,7 @@ impl Hud {
             .or_else(|| self.list.marks.last())
             .map(|m| m.size())
     }
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.hover_missed = false;
         self.view = None;
         self.reading = None;

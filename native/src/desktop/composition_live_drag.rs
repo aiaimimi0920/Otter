@@ -65,6 +65,17 @@ pub(in crate::desktop::composition::live::window) unsafe fn handle(
             cancel(hwnd, state);
             return true;
         }
+        if message == WM_KEYDOWN
+            && wp.0 == 0x43
+            && pressed(VK_CONTROL)
+            && !pressed(VK_MENU)
+            && !pressed(VK_LWIN)
+            && !pressed(VK_RWIN)
+        {
+            cancel(hwnd, state);
+            super::super::pin::select(hwnd, state);
+            return super::super::pin::handle(hwnd, state, message, wp, lp);
+        }
         if message == WM_LBUTTONUP {
             let owner = state.drag.get().map(|drag| drag.owner);
             update(hwnd, state, lp);

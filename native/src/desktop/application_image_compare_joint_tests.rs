@@ -1,6 +1,6 @@
 //! Verify the installed A/B Art reaches the standard Application commit and binds the real pair.
 use super::*;
-use crate::desktop::{capability_selection::Selection, loom_result_state::Status};
+use crate::desktop::{loom_result_state::Status, node_menu::art_picker::model::Snapshot};
 use std::{io::Read, path::PathBuf, sync::atomic::AtomicBool};
 
 const ART_ID: &str = "neuro.official/image-ab-compare";
@@ -41,65 +41,46 @@ fn installed_loom_image_compare_binds_native_wipe() {
         art.image_wipe_outputs(),
         Some(["output", "comparison_image"])
     );
-    let parameters = crate::loom_parameter_state::Parameters::new(&art).unwrap();
     let _input = crate::desktop::loom_input_job::TEST_SERIAL.lock().unwrap();
     let _apartment = Apartment::new().unwrap();
     unsafe {
         let instance = crate::desktop::workspace_window_fixture::register();
-        let state = State::new(None, visible).unwrap();
-        let target = state.unit_id.clone();
-        *state.selected_art.borrow_mut() = Some(Selection {
-            execution: Default::default(),
-            identity: new_unit_id().unwrap(),
-            parameters,
-            catalog: Rc::new(crate::desktop::capability_job::Loaded {
-                identity,
-                handshake,
-            }),
-        });
-        let document = if visible {
-            DocumentWindow::create_at(
-                instance,
-                state,
-                crate::pin_geometry::PinRect {
-                    x: 120,
-                    y: 120,
-                    width: 360,
-                    height: 236,
-                },
-            )
-        } else {
-            DocumentWindow::create(instance, state, false)
-        }
-        .unwrap();
+        let a = crate::image_decode::Image::open(&path("input")).unwrap();
+        let state = State::new(Some(a), false).unwrap();
+        let document = DocumentWindow::create(instance, state, false).unwrap();
         let mut app = Application::new(instance, document);
-        for port in ["input", "reference"] {
-            let image = crate::image_decode::Image::open(&path(port)).unwrap();
-            let source = State::new(Some(image), false).unwrap();
-            let source_id = source.unit_id.clone();
-            app.add_state(source, false).unwrap();
-            app.workspace
-                .connect(crate::workspace::Link {
-                    id: new_unit_id().unwrap(),
-                    from_unit: source_id,
-                    from_port: "output_image".into(),
-                    to_unit: target.clone(),
-                    to_port: port.into(),
-                })
-                .unwrap();
-        }
-        let doc = &app.documents[0];
-        crate::desktop::context_menu::execute(
-            doc.window.0,
-            &doc.state,
-            crate::desktop::execution_start::COMMAND,
-        )
-        .unwrap();
+        app.catalog.borrow_mut().loaded = Some(Rc::new(crate::desktop::capability_job::Loaded {
+            identity,
+            handshake,
+        }));
+        let source = &app.documents[0];
+        Snapshot::capture(source.window.0, &source.state)
+            .request(0, &source.state)
+            .unwrap()
+            .queue(source.window.0, &source.state)
+            .unwrap();
+        app.process_art_requests(false).unwrap();
+        assert_eq!(app.documents.len(), 2);
+        assert_eq!(app.workspace.links()[0].to_port, "input");
+        let target = &app.documents[1].state;
+        assert!(target.pending_start.borrow().is_some());
         app.start_requested_preparations(false);
+        let target = &app.documents[1].state;
+        assert!(target.pending_start.borrow().is_none());
+        assert!(target.preparation_error.borrow().is_none());
+        assert!(app.input_jobs.is_empty() && app.execution_jobs.is_empty());
+
+        let b = crate::image_decode::Image::open(&path("reference")).unwrap();
+        app.add_state(State::new(Some(b), false).unwrap(), false)
+            .unwrap();
+        app.sync_link_menus();
+        let doc = &app.documents[1];
+        let catalog = doc.state.link_catalog.borrow().clone().unwrap();
+        assert!(catalog.queue(doc.window.0, &doc.state, 2, 0, 1).unwrap());
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             app.pending_windows(false).unwrap();
-            let state = &app.documents[0].state;
+            let state = &app.documents[1].state;
             let results = state.execution_results.borrow();
             let status = results.status();
             assert_ne!(status, Status::Failed, "{:?}", results.error());
@@ -115,7 +96,7 @@ fn installed_loom_image_compare_binds_native_wipe() {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(app.executions.is_idle() && app.input_jobs.is_empty());
-        let state = &app.documents[0].state;
+        let state = &app.documents[1].state;
         let results = state.execution_results.borrow();
         let stamp = results
             .image_wipe_stamp(state)
@@ -143,7 +124,8 @@ fn installed_loom_image_compare_binds_native_wipe() {
             assert!(frame.pixels.same_storage(&formal.pixels), "{port}");
         }
         drop(results);
-        let verdict = visible.then(|| foreground::observe(&mut app, &wipe));
+        let hwnd = app.documents[1].window.0;
+        let verdict = visible.then(|| foreground::observe(&mut app, hwnd, &wipe));
         app.shutdown();
         if let Some(result) = verdict {
             result.unwrap();

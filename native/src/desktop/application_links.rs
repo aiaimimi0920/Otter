@@ -4,6 +4,9 @@ use super::Application;
 mod live;
 #[path = "application_live_unlink.rs"]
 mod unlink;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+#[path = "application_link_wipe_tests.rs"]
+mod wipe_tests;
 impl Application {
     fn can_remove_link(
         &self,
@@ -121,8 +124,18 @@ impl Application {
         {
             return;
         }
-        if let Err(error) = self.workspace.connect(request.link) {
+        if let Err(error) = self.connect_user_link(request.link) {
             eprintln!("Link creation rejected: {error:?}");
         }
+    }
+    fn connect_user_link(
+        &mut self,
+        link: crate::workspace::Link,
+    ) -> std::result::Result<(), crate::workspace::Error> {
+        self.workspace.connect(link)?;
+        // connect appends the admitted edge, even when it replaces an input.
+        let current = self.workspace.links().last().expect("connected edge");
+        unsafe { self.propagate_wipe_link(current) };
+        Ok(())
     }
 }

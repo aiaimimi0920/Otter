@@ -21,6 +21,7 @@ pub(super) struct Session {
     origin: Cell<Option<(i32, i32)>>,
     pending: RefCell<Option<Pending>>,
     active: RefCell<Option<Arc<AtomicBool>>>,
+    copy_requested: Cell<bool>,
 }
 struct Pending {
     job: drag_prepare::Job,
@@ -87,6 +88,17 @@ pub(super) unsafe fn dispatch(
 ) -> Option<LRESULT> {
     let active = state.drag.active.borrow().clone();
     if let Some(cancel) = active {
+        if msg == WM_KEYDOWN
+            && wp.0 == 0x43
+            && GetKeyState(VK_CONTROL.0 as i32) < 0
+            && GetKeyState(VK_MENU.0 as i32) >= 0
+        {
+            if lp.0 & (1 << 30) == 0 {
+                state.drag.copy_requested.set(true);
+            }
+            cancel.store(true, Ordering::Release);
+            return Some(LRESULT(0));
+        }
         if matches!(msg, WM_CLOSE | WM_DESTROY | WM_CANCELMODE)
             || (msg == WM_KEYDOWN && wp.0 == VK_ESCAPE.0 as usize)
         {
@@ -222,6 +234,7 @@ unsafe fn start(hwnd: HWND, state: &State, root: Result<PathBuf, String>) -> Res
     Ok(())
 }
 unsafe fn cancel(hwnd: HWND, state: &State) {
+    state.drag.copy_requested.set(false);
     let owned_capture = state.drag.origin.take().is_some();
     let finished = {
         let pending = state.drag.pending.borrow();

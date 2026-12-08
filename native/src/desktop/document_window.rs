@@ -107,21 +107,23 @@ impl DocumentWindow {
         Self::create_inner(instance, state, visible_panel, None)
     }
 
-    /// Restoration transactions supply physical bounds after DPI conversion; allow imageless Art and remain hidden during creation.
+    pub(super) fn valid_physical_frame(frame: crate::pin_geometry::PinRect) -> bool {
+        frame.width > 0
+            && frame.height > 0
+            && frame.width <= 8192
+            && frame.height <= 8192
+            && u64::from(frame.width) * u64::from(frame.height) <= 16_777_216
+            && i64::from(frame.x) + i64::from(frame.width) <= i64::from(i32::MAX)
+            && i64::from(frame.y) + i64::from(frame.height) <= i64::from(i32::MAX)
+    }
+
+    /// Callers supply physical bounds; allow imageless Art and remain hidden during creation.
     pub unsafe fn create_at(
         instance: HINSTANCE,
         state: State,
         frame: crate::pin_geometry::PinRect,
     ) -> Result<Self> {
-        if !state.canvas.borrow().pinned
-            || frame.width == 0
-            || frame.height == 0
-            || frame.width > 8192
-            || frame.height > 8192
-            || u64::from(frame.width) * u64::from(frame.height) > 16_777_216
-            || i64::from(frame.x) + i64::from(frame.width) > i64::from(i32::MAX)
-            || i64::from(frame.y) + i64::from(frame.height) > i64::from(i32::MAX)
-        {
+        if !state.canvas.borrow().pinned || !Self::valid_physical_frame(frame) {
             return Err(Error::new(
                 E_INVALIDARG,
                 "Invalid restored physical window frame",

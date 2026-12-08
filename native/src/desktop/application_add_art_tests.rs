@@ -17,6 +17,91 @@ unsafe fn request(app: &Application) -> Request {
         .unwrap()
 }
 #[test]
+fn new_shader_art_inherits_source_pin_size_without_changing_other_art_defaults() {
+    unsafe {
+        let _apartment = Apartment::new().unwrap();
+        for (shader, expected) in [(true, (760, 420)), (false, (320, 240))] {
+            let instance = desktop::workspace_window_fixture::register();
+            let state = State::new(
+                Some(crate::image_decode::Image {
+                    width: 2,
+                    height: 2,
+                    pixels: [10, 20, 30, 255].repeat(4).into(),
+                }),
+                true,
+            )
+            .unwrap();
+            let source = state.unit_id.clone();
+            let doc = DocumentWindow::create_at(
+                instance,
+                state,
+                crate::pin_geometry::PinRect {
+                    x: 100,
+                    y: 120,
+                    width: 760,
+                    height: 420,
+                },
+            )
+            .unwrap();
+            let size = |hwnd| {
+                let mut rect = RECT::default();
+                GetWindowRect(hwnd, &mut rect).unwrap();
+                (rect.right - rect.left, rect.bottom - rect.top)
+            };
+            let hwnd = doc.window.0;
+            assert_eq!(size(hwnd), (760, 420));
+            let mut app = Application::new(instance, doc);
+            app.catalog.borrow_mut().loaded = Some(fixture::catalog(|raw| {
+                if shader {
+                    raw["capabilities"]["artDefinitions"][0]["metadata"] = serde_json::json!({"capabilities":{"preview":"shader","shaderInput":"pixels"}});
+                }
+            }));
+            let pending = request(&app);
+            app.add_connected_art(&source, pending).unwrap();
+            let child = &app.documents[1];
+            assert_eq!(size(child.window.0), expected, "shader={shader}");
+            assert_eq!(size(hwnd), (760, 420));
+            let link = &app.workspace.links()[0];
+            assert_eq!(link.from_unit, source);
+            assert_eq!(link.to_unit, child.state.unit_id);
+            app.shutdown();
+        }
+    }
+}
+#[test]
+fn shader_child_frame_stays_within_native_bounds() {
+    let edge = RECT {
+        left: i32::MAX - 600,
+        top: -240,
+        right: i32::MAX - 1,
+        bottom: 40,
+    };
+    let child = child_frame(edge, true);
+    assert_eq!((child.x, child.y), (i32::MAX - 599, edge.top));
+    assert_eq!((child.width, child.height), (599, 280));
+
+    for rect in [
+        RECT {
+            right: 0,
+            ..Default::default()
+        },
+        RECT {
+            left: i32::MIN,
+            ..edge
+        },
+        RECT {
+            right: 5000,
+            bottom: 5000,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(child_frame(rect, true), child_frame(rect, false));
+        assert!(DocumentWindow::valid_physical_frame(child_frame(
+            rect, true
+        )));
+    }
+}
+#[test]
 fn new_art_is_independent_connected_and_defaults_upstream_request_do_not_mutate_source() {
     unsafe {
         let _apartment = Apartment::new().unwrap();

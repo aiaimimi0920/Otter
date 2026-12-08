@@ -390,28 +390,40 @@ unsafe extern "system" fn procedure(
             }
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => state.done.set(true),
-        WM_KEYDOWN if wparam.0 == 0x43 && !state.model.get().is_dragging() => {
-            let result = if GetKeyState(VK_CONTROL.0 as i32) < 0 {
-                state.model.get().rect.map(|rect| {
-                    super::clipboard::copy_region(hwnd, state.image, rect, state.origin, None)
-                })
-            } else {
-                let mut screen = POINT::default();
-                GetCursorPos(&mut screen).ok().and_then(|_| {
-                    let hud = state.hud.get()?;
-                    if !hud.valid(screen) {
-                        return None;
-                    }
-                    let point = POINT {
-                        x: screen.x.checked_sub(state.origin.x)?,
-                        y: screen.y.checked_sub(state.origin.y)?,
-                    };
-                    super::capture_pixel::valid_rgb(state.image, point)
-                        .map(|rgb| super::clipboard::copy_color(hwnd, rgb, hud.format()))
-                })
-            };
+        WM_KEYDOWN if wparam.0 == 0x43 => {
+            let result =
+                if GetKeyState(VK_CONTROL.0 as i32) < 0 && GetKeyState(VK_MENU.0 as i32) >= 0 {
+                    state.preview_rect().map(|rect| {
+                        super::clipboard::copy_region(hwnd, state.image, rect, state.origin, None)
+                    })
+                } else if !state.model.get().is_dragging() {
+                    let mut screen = POINT::default();
+                    GetCursorPos(&mut screen).ok().and_then(|_| {
+                        let hud = state.hud.get()?;
+                        if !hud.valid(screen) {
+                            return None;
+                        }
+                        let point = POINT {
+                            x: screen.x.checked_sub(state.origin.x)?,
+                            y: screen.y.checked_sub(state.origin.y)?,
+                        };
+                        super::capture_pixel::valid_rgb(state.image, point)
+                            .map(|rgb| super::clipboard::copy_color(hwnd, rgb, hud.format()))
+                    })
+                } else {
+                    None
+                };
             match result {
-                Some(Ok(())) => state.done.set(true),
+                Some(Ok(())) => {
+                    let mut model = state.model.get();
+                    model.cancel_drag();
+                    state.model.set(model);
+                    state.press.set(None);
+                    state.done.set(true);
+                    if GetCapture() == hwnd {
+                        let _ = ReleaseCapture();
+                    }
+                }
                 Some(Err(error)) => {
                     let text = HSTRING::from(crate::ui_text::format(
                         "capture-copy-failed",

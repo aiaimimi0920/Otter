@@ -24,6 +24,7 @@ pub(super) unsafe fn should_refresh_tool_panel(hwnd: HWND, msg: u32, lp: LPARAM)
                 | WM_SETCURSOR
                 | WM_ERASEBKGND
                 | WM_GETICON
+                | super::super::clipboard_input::MOVE_COPY
                 | super::super::window_geometry_wake::MESSAGE
         )
     {

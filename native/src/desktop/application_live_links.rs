@@ -96,8 +96,7 @@ impl Application {
         if self.link_owner_blocked(&link.to_unit) || self.link_owner_blocked(&link.from_unit) {
             return Err(Error::new(E_ABORT, "Live link endpoint is busy or locked"));
         }
-        self.workspace
-            .connect(link)
+        self.connect_user_link(link)
             .map_err(|error| Error::new(E_INVALIDARG, format!("Live link rejected: {error:?}")))?;
         Ok(true)
     }

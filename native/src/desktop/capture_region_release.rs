@@ -297,6 +297,40 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
         WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => state.done.set(true),
         WM_KEYDOWN
+            if state.purpose == Purpose::Ordinary
+                && wp.0 == 0x43
+                && GetKeyState(VK_CONTROL.0 as i32) < 0
+                && GetKeyState(VK_SHIFT.0 as i32) >= 0
+                && GetKeyState(VK_MENU.0 as i32) >= 0 =>
+        {
+            if let Some(rect) = state.preview().filter(|&r| {
+                super::super::capture_crop::screen_rectangle(state.origin, r)
+                    .ok()
+                    .is_some_and(|s| {
+                        !state.adjusting.get()
+                            || state.model.get().is_dragging()
+                            || state.hud.get().is_some_and(|h| {
+                                crate::capture_last_region::covered(
+                                    [s.left, s.top, s.right, s.bottom],
+                                    h.displays(),
+                                )
+                            })
+                    })
+            }) {
+                let mut model = state.model.get();
+                model.cancel_drag();
+                model.rect = Some(rect);
+                state.model.set(model);
+                state.press.set(None);
+                state.intent.set(Intent::CopyOnly);
+                state.accepted.set(true);
+                state.done.set(true);
+                if GetCapture() == hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+        }
+        WM_KEYDOWN
             if state.purpose != Purpose::Recording
                 && wp.0 == 0x43
                 && GetKeyState(VK_CONTROL.0 as i32) >= 0

@@ -252,4 +252,68 @@ mod tests {
             assert_eq!((fixed.0, fixed.2), (a, false));
         });
     }
+
+    #[test]
+    fn ctrl_c_during_ordinary_region_drag_commits_copy_intent_immediately() {
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+            struct Restore([u8; 256]);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    unsafe { SetKeyboardState(&self.0).unwrap() };
+                }
+            }
+            let mut original = [0u8; 256];
+            GetKeyboardState(&mut original).unwrap();
+            let _restore = Restore(original);
+            let mut ctrl = [0u8; 256];
+            ctrl[VK_CONTROL.0 as usize] = 0x80;
+            SetKeyboardState(&ctrl).unwrap();
+
+            let picked = select_with_targets(
+                RECT {
+                    left: -300,
+                    top: -100,
+                    right: 0,
+                    bottom: 100,
+                },
+                vec![],
+                vec![],
+                None,
+                false,
+                Purpose::Ordinary,
+                |hwnd| {
+                    let start = Some(LPARAM(50 | (40 << 16)));
+                    let end = Some(LPARAM(110 | (80 << 16)));
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), start);
+                    SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(0x43)), Some(LPARAM(0)));
+                    let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
+                    assert!(
+                        !state.done.get(),
+                        "zero-area drag must not commit before moving"
+                    );
+                    SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(9)), end);
+                    assert!(state.model.get().is_dragging());
+                    SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(0x43)), Some(LPARAM(0)));
+                    assert!(state.done.get() && state.accepted.get());
+                    assert_ne!(GetCapture(), hwnd);
+                    cancel_if_unfinished(hwnd);
+                },
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                picked,
+                (
+                    RECT {
+                        left: -250,
+                        top: -60,
+                        right: -190,
+                        bottom: -20,
+                    },
+                    Intent::CopyOnly,
+                    false,
+                )
+            );
+        });
+    }
 }

@@ -6,12 +6,29 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
-thread_local! { static MOVE_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    static MOVE_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static EXIT_ON_MOVE_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MOVE_COPY_WHILE_MOVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 unsafe extern "system" fn observed_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_ENTERSIZEMOVE {
         MOVE_ENTRIES.set(MOVE_ENTRIES.get() + 1);
     }
-    crate::desktop::procedure::window_proc(hwnd, msg, wp, lp)
+    if msg == WM_MOVING && EXIT_ON_MOVE_COPY.get() && !MOVE_COPY_WHILE_MOVING.get() {
+        let mut keys = [0u8; 256];
+        keys[VK_CONTROL.0 as usize] = 0x80;
+        SetKeyboardState(&keys).unwrap();
+    }
+    let result = crate::desktop::procedure::window_proc(hwnd, msg, wp, lp);
+    if msg == crate::desktop::clipboard_input::MOVE_COPY && EXIT_ON_MOVE_COPY.get() {
+        let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State);
+        MOVE_COPY_WHILE_MOVING
+            .set(super::animation::moving(state) && state.copy_job.borrow().is_some());
+        crate::desktop::copy_job::cancel(state);
+        SetKeyboardState(&[0u8; 256]).unwrap();
+    }
+    result
 }
 
 struct Keys([u8; 256]);
@@ -389,5 +406,108 @@ fn actual_system_move_loop_dispatches_escape_as_close() {
             !fixture.alive(),
             "native move loop must dispatch close instead of cancelling position"
         );
+    }
+}
+
+#[test]
+fn actual_system_move_loop_dispatches_ctrl_c_copy_without_aborting_or_closing() {
+    let _apartment = Apartment::new().unwrap();
+    unsafe {
+        struct ResetExitFlag;
+        impl Drop for ResetExitFlag {
+            fn drop(&mut self) {
+                EXIT_ON_MOVE_COPY.set(false);
+            }
+        }
+        EXIT_ON_MOVE_COPY.set(true);
+        let _reset = ResetExitFlag;
+        for pinned in [true, false] {
+            let _keys = Keys::held(&[]);
+            let fixture = Fixture::new(pinned);
+            let _ = ShowWindow(fixture.owner.0, SW_SHOWNOACTIVATE);
+            MOVE_ENTRIES.set(0);
+            MOVE_COPY_WHILE_MOVING.set(false);
+            PostMessageW(
+                Some(fixture.owner.0),
+                WM_KEYDOWN,
+                WPARAM(VK_RIGHT.0 as usize),
+                LPARAM(0),
+            )
+            .unwrap();
+            PostMessageW(Some(fixture.owner.0), WM_KEYDOWN, WPARAM(0x43), LPARAM(0)).unwrap();
+            PostMessageW(
+                Some(fixture.owner.0),
+                WM_KEYDOWN,
+                WPARAM(VK_RETURN.0 as usize),
+                LPARAM(0),
+            )
+            .unwrap();
+            SendMessageW(
+                fixture.owner.0,
+                WM_SYSCOMMAND,
+                Some(WPARAM(SC_MOVE as usize)),
+                None,
+            );
+            assert!(MOVE_ENTRIES.get() > 0, "pinned={pinned}");
+            assert!(
+                MOVE_COPY_WHILE_MOVING.get(),
+                "Ctrl+C must start copy while system move remains active: pinned={pinned}"
+            );
+            assert!(fixture.alive(), "pinned={pinned}");
+            assert!(
+                fixture.state.copy_job.borrow().is_some(),
+                "Ctrl+C during modal system move must start copy: pinned={pinned}"
+            );
+            crate::desktop::copy_job::cancel(&fixture.state);
+        }
+    }
+}
+
+#[test]
+fn canvas_drag_ctrl_c_retires_non_redaction_gesture_but_never_leaks_redaction_draft() {
+    let _apartment = Apartment::new().unwrap();
+    unsafe {
+        let center = crate::viewport::Point { x: 160.0, y: 120.0 };
+        let brush = Fixture::new(true);
+        crate::desktop::pin_window::fit(brush.owner.0, &brush.state);
+        brush.state.canvas.borrow_mut().select_tool(Tool::Brush);
+        assert!(brush.state.canvas.borrow_mut().pointer_down(center));
+        assert_ne!(GetCapture(), brush.owner.0);
+        assert!(brush.state.canvas.borrow().editor.draft().is_some());
+        {
+            let _ctrl = Keys::held(&[VK_CONTROL]);
+            SendMessageW(
+                brush.owner.0,
+                WM_KEYDOWN,
+                Some(WPARAM(0x43)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(brush.state.canvas.borrow().editor.draft().is_none());
+        assert!(
+            brush.state.copy_job.borrow().is_some(),
+            "non-redaction drag without capture must still cancel and copy"
+        );
+        crate::desktop::copy_job::cancel(&brush.state);
+
+        let mosaic = Fixture::new(true);
+        crate::desktop::pin_window::fit(mosaic.owner.0, &mosaic.state);
+        mosaic.state.canvas.borrow_mut().select_tool(Tool::Mosaic);
+        assert!(mosaic.state.canvas.borrow_mut().pointer_down(center));
+        assert!(mosaic.state.canvas.borrow().editor.draft().is_some());
+        {
+            let _ctrl = Keys::held(&[VK_CONTROL]);
+            SendMessageW(
+                mosaic.owner.0,
+                WM_KEYDOWN,
+                Some(WPARAM(0x43)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(
+            mosaic.state.canvas.borrow().editor.draft().is_some(),
+            "active redaction draft must not be discarded to publish unredacted pixels"
+        );
+        assert!(mosaic.state.copy_job.borrow().is_none());
     }
 }

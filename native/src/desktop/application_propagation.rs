@@ -1,6 +1,6 @@
 //! Art notifications after committed results; may relay through image pins, never trigger on previews, and perform no networking here.
-use super::Application;
-use crate::{loom_capability::Capability, workspace_id::UnitId};
+use super::{Application, DocumentWindow};
+use crate::{loom_capability::Capability, workspace::Link, workspace_id::UnitId};
 #[cfg(test)]
 #[path = "application_propagation_policy_tests.rs"]
 mod policy_tests;
@@ -118,22 +118,38 @@ impl Application {
         else {
             return;
         };
-        let selected = origin.state.selected_art.borrow();
-        let Some(selected) = selected.as_ref() else {
-            return;
-        };
-        let notify = selected
-            .catalog
-            .handshake
-            .arts()
-            .iter()
-            .filter_map(Capability::new)
-            .find(|cap| cap.id == selected.parameters.art_id())
-            .is_some_and(|_| selected.execution.notify_downstream);
-        if !notify {
+        if !art_notifies(origin) {
             return;
         }
         self.propagate_to_targets(source);
+    }
+    pub(super) unsafe fn propagate_wipe_link(&self, link: &Link) {
+        let Some(target) = self
+            .documents
+            .iter()
+            .find(|doc| doc.state.unit_id == link.to_unit)
+        else {
+            return;
+        };
+        // Adding the second image has no source-result event. Schedule only the
+        // wired preview, and let normal preparation wait until both images exist.
+        queue_upstream(target, |cap| {
+            cap.image_wipe_outputs().is_some()
+                && cap
+                    .inputs()
+                    .any(|port| port.name == link.to_port && port.is_image_like())
+                && self
+                    .documents
+                    .iter()
+                    .find(|doc| doc.state.unit_id == link.from_unit)
+                    .is_none_or(|doc| {
+                        if doc.state.is_art() {
+                            art_notifies(doc)
+                        } else {
+                            doc.state.node_settings.get().notify_downstream
+                        }
+                    })
+        });
     }
     pub(super) unsafe fn propagate_live_snapshot(&self, source: &UnitId) {
         if self.live_sessions.iter().any(|session| {
@@ -157,11 +173,33 @@ impl Application {
             {
                 continue;
             }
-            let selected = state.selected_art.borrow();
-            let Some(selected) = selected.as_ref() else {
-                continue;
-            };
-            let accepts = selected
+            queue_upstream(document, |_| true);
+        }
+    }
+}
+
+fn art_notifies(origin: &DocumentWindow) -> bool {
+    let selected = origin.state.selected_art.borrow();
+    selected.as_ref().is_some_and(|selected| {
+        selected.execution.notify_downstream
+            && selected
+                .catalog
+                .handshake
+                .arts()
+                .iter()
+                .filter_map(Capability::new)
+                .any(|cap| cap.id == selected.parameters.art_id())
+    })
+}
+
+unsafe fn queue_upstream(document: &DocumentWindow, applies: impl FnOnce(&Capability<'_>) -> bool) {
+    let state = &document.state;
+    let accepts = state
+        .selected_art
+        .borrow()
+        .as_ref()
+        .is_some_and(|selected| {
+            selected
                 .catalog
                 .handshake
                 .arts()
@@ -178,15 +216,12 @@ impl Application {
                                 cap.runtime(),
                             )
                             .is_ok()
-                });
-            if !accepts {
-                continue;
-            }
-            // Capture the old execution cancellation token before queuing new notifications, so old results cannot overwrite again before the new request.
-            if super::super::execution_cancel::request(document.window.0, state).is_ok() {
-                super::super::execution_start::upstream_changed(state);
-            }
-        }
+                        && applies(&cap)
+                })
+        });
+    // Take the old cancellation token before queuing the next request.
+    if accepts && super::super::execution_cancel::request(document.window.0, state).is_ok() {
+        super::super::execution_start::upstream_changed(state);
     }
 }
 #[cfg(test)]
