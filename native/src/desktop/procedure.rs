@@ -361,6 +361,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             LRESULT(0)
         }
         WM_KEYDOWN => {
+            if super::pin_egress_shortcuts::key(hwnd, state, wp.0 as u32, lp) {
+                return LRESULT(0);
+            }
             let control = GetKeyState(VK_CONTROL.0 as i32) < 0;
             let key = wp.0 as u32;
             if key == VK_ESCAPE.0 as u32 && super::pin_window::close_on_escape(hwnd, state, lp) {

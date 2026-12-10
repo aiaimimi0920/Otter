@@ -22,6 +22,12 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
     super::super::reference_ui::append_menu(menu.0, state)?;
     super::super::pin_anim_extract::menu(menu.0, state)?;
     if state.canvas.borrow().pinned {
+        if super::super::pin_egress_shortcuts::eligible(state) {
+            use super::super::pin_egress_shortcuts::{PRINT, PUSH};
+            for (id, key) in [(PRINT, "pin-print-menu"), (PUSH, "pin-mcp-menu")] {
+                label(menu.0, id, crate::ui_text::text(key), MF_STRING)?;
+            }
+        }
         super::super::extension_structured_input::append(menu.0, state)?;
         super::super::pin_palette_dock::append_menu(menu.0, state)?;
         if super::super::ai_clipboard_handoff::eligible(state) {

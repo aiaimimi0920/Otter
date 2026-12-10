@@ -185,6 +185,9 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     }
     // Snapshot consumers must inspect the actual draft. Preparing the menu
     // first would silently cancel a redaction before Copy/Export checks it.
+    if super::pin_egress_shortcuts::command(hwnd, state, command) {
+        return Ok(());
+    }
     if !matches!(command, EXPORT | super::copy_job::COMMAND) {
         super::menu_transition::prepare(hwnd, state)?;
     }

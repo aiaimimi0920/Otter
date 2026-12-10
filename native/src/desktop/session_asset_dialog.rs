@@ -35,6 +35,26 @@ pub(super) unsafe fn choose_path(owner: HWND, title: &str) -> Result<Option<Path
             | FOS_DONTADDTORECENT,
     )?;
     dialog.SetTitle(&HSTRING::from(title))?;
+    show_path(owner, &dialog)
+}
+
+pub(super) unsafe fn save_pdf(owner: HWND, title: &str) -> Result<Option<PathBuf>> {
+    let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+    dialog.SetOptions(
+        dialog.GetOptions()?
+            | FOS_FORCEFILESYSTEM
+            | FOS_PATHMUSTEXIST
+            | FOS_NOCHANGEDIR
+            | FOS_DONTADDTORECENT
+            | FOS_OVERWRITEPROMPT,
+    )?;
+    dialog.SetTitle(&HSTRING::from(title))?;
+    dialog.SetDefaultExtension(windows::core::w!("pdf"))?;
+    dialog.SetFileName(windows::core::w!("Otter.pdf"))?;
+    show_path(owner, &dialog)
+}
+
+unsafe fn show_path(owner: HWND, dialog: &IFileDialog) -> Result<Option<PathBuf>> {
     if let Err(error) = dialog.Show(Some(owner)) {
         if error.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
             return Ok(None);

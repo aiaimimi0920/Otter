@@ -5,13 +5,21 @@ use serde_json::Value;
 use std::{io::Read, net::IpAddr, time::Duration};
 use zeroize::Zeroizing;
 
-pub(super) struct Local {
+pub(crate) struct Local {
     origin: String,
     token: Zeroizing<String>,
     agent: ureq::Agent,
 }
 impl Local {
-    pub(super) fn new(target: Target) -> Result<Self, Error> {
+    pub(crate) fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub(crate) fn same_authority(&self, other: &Self) -> bool {
+        self.origin == other.origin && *self.token == *other.token
+    }
+
+    pub(crate) fn new(target: Target) -> Result<Self, Error> {
         let (origin, token) = target.local_control().map_err(|_| Error::LocalOnly)?;
         let mut url = url::Url::parse(origin).map_err(|_| Error::LocalOnly)?;
         // Pin localhost to loopback so DNS cannot take local-administrator credentials off-machine.
@@ -46,7 +54,7 @@ impl Local {
             agent,
         })
     }
-    pub(super) fn request(
+    pub(crate) fn request(
         &self,
         path: &str,
         body: Option<Value>,
@@ -88,5 +96,89 @@ impl Local {
             return Err(Error::Response);
         }
         serde_json::from_slice(&bytes).map_err(|_| Error::Response)
+    }
+
+    pub(crate) fn visual_context(
+        &self,
+        body: &[u8],
+        cancel: &Cancel,
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        use crate::{
+            loom_bridge_stream::BridgeStream,
+            loom_http_transport::{FixedAddress, Once},
+        };
+        use otter_core::mcp_context_policy::{MAX_RECEIPT, MAX_REQUEST, ROUTE};
+        use std::{
+            net::{SocketAddr, TcpStream},
+            time::Instant,
+        };
+        if cancel.is_stopped() {
+            return Err(Error::Stopped);
+        }
+        if body.len() > MAX_REQUEST {
+            return Err(Error::Response);
+        }
+        let url = url::Url::parse(&self.origin).map_err(|_| Error::LocalOnly)?;
+        let address = SocketAddr::new(
+            url.host_str()
+                .ok_or(Error::LocalOnly)?
+                .trim_matches(['[', ']'])
+                .parse::<IpAddr>()
+                .map_err(|_| Error::LocalOnly)?,
+            url.port_or_known_default().ok_or(Error::LocalOnly)?,
+        );
+        let uri = format!("{}{ROUTE}", self.origin)
+            .parse::<ureq::http::Uri>()
+            .map_err(|_| Error::LocalOnly)?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(2))
+            .map_err(|_| Error::LocalHttp)?;
+        let stream = BridgeStream::new(tcp, deadline).map_err(|_| Error::LocalHttp)?;
+        cancel.install(stream.interrupt_handle().map_err(|_| Error::LocalHttp)?);
+        let result = (|| {
+            if cancel.is_stopped() {
+                return Err(Error::Stopped);
+            }
+            let config = ureq::Agent::config_builder()
+                .proxy(None)
+                .max_redirects(0)
+                .max_idle_connections(0)
+                .max_response_header_size(16 * 1024)
+                .http_status_as_error(false)
+                .build();
+            let agent = ureq::Agent::with_parts(
+                config,
+                Once::local(uri.clone(), stream),
+                FixedAddress(address),
+            );
+            let auth = Zeroizing::new(format!("Bearer {}", &*self.token));
+            let request = ureq::http::Request::post(uri)
+                .header("Authorization", &*auth)
+                .header("Content-Type", "application/json")
+                .header("Connection", "close")
+                .body(body)
+                .map_err(|_| Error::LocalHttp)?;
+            let mut response = agent.run(request).map_err(|_| Error::LocalHttp)?;
+            if !response.status().is_success() {
+                return Err(Error::LocalHttp);
+            }
+            let mut bytes = Zeroizing::new(Vec::new());
+            response
+                .body_mut()
+                .as_reader()
+                .take(MAX_RECEIPT as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| Error::LocalHttp)?;
+            if bytes.len() > MAX_RECEIPT {
+                return Err(Error::Response);
+            }
+            Ok(bytes)
+        })();
+        cancel.clear();
+        if cancel.is_stopped() {
+            Err(Error::Stopped)
+        } else {
+            result
+        }
     }
 }

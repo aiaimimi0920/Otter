@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Document {
     pub schema_version: u32,
@@ -25,6 +25,21 @@ pub(crate) struct Document {
     pub device_id: Option<String>,
 }
 impl Document {
+    pub(crate) fn pinned_client(&self, cancel: &Cancel) -> Result<Client, Error> {
+        // Visual egress is deliberately narrower than ordinary public Loom connection:
+        // the saved certificate is the only trust root for this exact origin.
+        let scoped = Scoped::from_pem(&self.origin, self.certificate_pem.as_bytes())
+            .map_err(|_| Error::Tls)?;
+        let roots = Trust::new(rustls::RootCertStore::empty(), Some(scoped))
+            .roots_for(&self.origin)
+            .map_err(|_| Error::Tls)?;
+        let client = open_client(&self.origin, &roots, cancel)?;
+        if read_identity(&client, cancel)? != self.loom_id {
+            return Err(Error::Tls);
+        }
+        Ok(client)
+    }
+
     pub(crate) fn load(profile: &Path) -> Result<Option<Self>, Error> {
         let Some(bytes) = Self::read(profile)? else {
             return Ok(None);

@@ -87,6 +87,10 @@ mod loom_local_connection;
 pub mod loom_locale_protocol;
 #[cfg(windows)]
 pub(crate) mod loom_locale_runtime;
+#[cfg(windows)]
+mod loom_mcp_context_client;
+#[cfg(windows)]
+mod loom_mcp_context_protocol;
 pub mod loom_media_target;
 pub mod loom_output_leases;
 pub mod loom_pin_interaction_protocol;

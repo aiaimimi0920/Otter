@@ -234,10 +234,16 @@ impl Client {
         // Image submissions use their respective contract limits; authentication and ordinary queries remain limited to 1 MiB.
         let body_ceiling = if request.method == "POST"
             && request.device.is_some()
+            && request.path == otter_core::mcp_context_policy::ROUTE
+        {
+            otter_core::mcp_context_policy::MAX_REQUEST
+        } else if request.method == "POST"
+            && request.device.is_some()
             && matches!(
                 request.path,
                 "/v1/art/local/service/submit-images" | "/v1/art/local/service/submit-image-output"
-            ) {
+            )
+        {
             crate::live_relay_http::art_prepare::service::MAX_IMAGE_REQUEST
         } else if request.method == "POST"
             && request.device.is_some()

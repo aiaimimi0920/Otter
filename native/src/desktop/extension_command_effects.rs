@@ -73,6 +73,18 @@ pub(super) unsafe fn apply(
                                 .ok_or(Error::Wire)?,
                         )
                     };
+                    if result.is_ok()
+                        && p.get("attachmentId").and_then(|v| v.as_str())
+                            == Some("neuro.official/ocr.result")
+                    {
+                        document.egress_ocr = if *effect.kind() == EffectKind::AttachmentUpsert
+                            && command.plugin() == crate::extension_visual::OCR
+                        {
+                            super::pin_egress_ocr::Proof::capture(state, &document, revision)
+                        } else {
+                            None
+                        };
+                    }
                     result.map_err(|_| Error::AuthorityChanged)
                 }
                 EffectKind::ClipboardWriteText => {

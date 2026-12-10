@@ -29,6 +29,10 @@ fn available(state: &State) -> bool {
         .resolved_display
         .try_borrow()
         .map_or(true, |frame| frame.is_some())
+        || state
+            .pending_adoption
+            .try_borrow()
+            .map_or(true, |pending| pending.is_some())
         || state.anim_active.get()
         || state.click.active()
         || state.group_hidden.get()
@@ -81,9 +85,18 @@ pub(super) struct Source {
 }
 
 impl Source {
+    pub(super) fn display_available(state: &State) -> bool {
+        available(state)
+    }
     pub(super) fn capture(state: &State) -> Option<(Self, Evidence)> {
-        // A derived display, wipe or pending redaction is never a reason to fall back to the raw image.
         if !can_start(state) {
+            return None;
+        }
+        Self::capture_display(state)
+    }
+    pub(super) fn capture_display(state: &State) -> Option<(Self, Evidence)> {
+        // A derived display, wipe or pending redaction is never a reason to fall back to the raw image.
+        if !available(state) || !display_snapshot::ready(state) {
             return None;
         }
         let c = state.canvas.borrow();

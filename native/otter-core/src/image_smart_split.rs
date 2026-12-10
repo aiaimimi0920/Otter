@@ -31,14 +31,7 @@ impl Page {
         pixels: &[u8],
         stopped: impl Fn() -> bool,
     ) -> Result<Plan, Failure> {
-        let check = || {
-            if stopped() {
-                Err(Failure::Cancelled)
-            } else {
-                Ok(())
-            }
-        };
-        check()?;
+        cancelled(&stopped)?;
         let horizontal = w > h;
         let (long, cross) = (w.max(h), w.min(h));
         if long <= THRESHOLD || crate::viewport::checked_image_bytes(w, h) != Some(pixels.len()) {
@@ -55,67 +48,120 @@ impl Page {
             (Self::A4, true) => ratio(210, 297),
             (Self::A4, false) => ratio(297, 210),
         };
-        if long.div_ceil(ideal) > MAX_PARTS as u32 {
+        scan(w, h, horizontal, ideal, [64, 64], pixels, false, stopped)
+    }
+}
+
+/// Plan vertical print pages even below the image export length threshold.
+pub fn plan_for_ideal_span_cancellable(
+    w: u32,
+    h: u32,
+    ideal: u32,
+    pixels: &[u8],
+    stopped: impl Fn() -> bool,
+) -> Result<Plan, Failure> {
+    cancelled(&stopped)?;
+    if ideal == 0 || crate::viewport::checked_image_bytes(w, h) != Some(pixels.len()) {
+        return Err(Failure::Dimensions);
+    }
+    scan(
+        w,
+        h,
+        false,
+        ideal,
+        [ideal / 6, ideal / 12],
+        pixels,
+        true,
+        stopped,
+    )
+}
+
+fn cancelled(stopped: &impl Fn() -> bool) -> Result<(), Failure> {
+    if stopped() {
+        Err(Failure::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+fn scan(
+    w: u32,
+    h: u32,
+    horizontal: bool,
+    ideal: u32,
+    [before, after]: [u32; 2],
+    pixels: &[u8],
+    white_paper: bool,
+    stopped: impl Fn() -> bool,
+) -> Result<Plan, Failure> {
+    let (long, cross) = if horizontal { (w, h) } else { (h, w) };
+    if long.div_ceil(ideal) > MAX_PARTS as u32 {
+        return Err(Failure::TooManyParts);
+    }
+    let index = |line: u32, i: u32| {
+        if horizontal {
+            (i * w + line) as usize * 4
+        } else {
+            (line * w + i) as usize * 4
+        }
+    };
+    let score = |line: u32| -> Result<_, Failure> {
+        // Bound cancellation latency by one admitted scanline, not a whole page search.
+        cancelled(&stopped)?;
+        let mut sums = [0u64; 4];
+        let mut squares = 0u64;
+        for i in 0..cross {
+            let j = index(line, i);
+            let px = <[u8; 4]>::try_from(&pixels[j..j + 4]).unwrap();
+            let channels = if white_paper {
+                let [r, g, b] = crate::print_ink_saver::paper_rgb(px);
+                [b, g, r, 255]
+            } else {
+                px
+            };
+            for (acc, v) in sums.iter_mut().zip(channels) {
+                *acc += u64::from(v);
+                squares += u64::from(v) * u64::from(v);
+            }
+        }
+        // Variance numerator, summed over channels; prefer a lighter band on ties.
+        let variance = u128::from(cross) * u128::from(squares)
+            - sums
+                .iter()
+                .map(|&s| u128::from(s) * u128::from(s))
+                .sum::<u128>();
+        Ok((
+            variance,
+            u64::from(cross) * 765 - sums[..3].iter().sum::<u64>(),
+        ))
+    };
+    let mut parts = Vec::new();
+    let mut start = 0;
+    while long - start > ideal {
+        if parts.len() + 1 >= MAX_PARTS {
             return Err(Failure::TooManyParts);
         }
-        let index = |line: u32, i: u32| {
-            if horizontal {
-                (i * w + line) as usize * 4
-            } else {
-                (line * w + i) as usize * 4
-            }
-        };
-        let score = |line: u32| -> Result<_, Failure> {
-            // Bound cancellation latency by one admitted scanline, not a whole page search.
-            check()?;
-            let mut sums = [0u64; 4];
-            let mut squares = 0u64;
-            for i in 0..cross {
-                let j = index(line, i);
-                for (acc, &v) in sums.iter_mut().zip(&pixels[j..j + 4]) {
-                    *acc += u64::from(v);
-                    squares += u64::from(v) * u64::from(v);
-                }
-            }
-            // Variance numerator, summed over channels; prefer a lighter band on ties.
-            let variance = u128::from(cross) * u128::from(squares)
-                - sums
-                    .iter()
-                    .map(|&s| u128::from(s) * u128::from(s))
-                    .sum::<u128>();
-            Ok((
-                variance,
-                u64::from(cross) * 765 - sums[..3].iter().sum::<u64>(),
-            ))
-        };
-        let mut parts = Vec::new();
-        let mut start = 0;
-        while long - start > ideal {
-            if parts.len() + 1 >= MAX_PARTS {
-                return Err(Failure::TooManyParts);
-            }
-            let target = start + ideal;
-            let low = target.saturating_sub(64).max(start + ideal.div_ceil(2));
-            let high = target.saturating_add(64).min(long - 1);
-            let mut prev = score(low - 1)?;
-            let mut best = (u128::MAX, u64::MAX, u32::MAX, u32::MAX);
-            for line in low..=high {
-                let next = score(line)?;
-                best = best.min((
-                    prev.0 + next.0,
-                    prev.1 + next.1,
-                    line.abs_diff(target),
-                    line,
-                ));
-                prev = next;
-            }
-            parts.push(start..best.3);
-            start = best.3;
+        let target = start + ideal;
+        let low = target.saturating_sub(before).max(start + ideal.div_ceil(2));
+        let high = target.saturating_add(after).min(long - 1);
+        let mut prev = score(low - 1)?;
+        let mut best = (u128::MAX, u64::MAX, u32::MAX, u32::MAX);
+        for line in low..=high {
+            let next = score(line)?;
+            best = best.min((
+                prev.0 + next.0,
+                prev.1 + next.1,
+                line.abs_diff(target),
+                line,
+            ));
+            prev = next;
         }
-        check()?;
-        parts.push(start..long);
-        Ok(Plan { horizontal, parts })
+        parts.push(start..best.3);
+        start = best.3;
     }
+    cancelled(&stopped)?;
+    parts.push(start..long);
+    Ok(Plan { horizontal, parts })
 }
 
 #[cfg(test)]

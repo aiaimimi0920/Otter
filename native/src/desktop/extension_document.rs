@@ -9,6 +9,7 @@ use serde_json::{value::RawValue, Map, Value};
 use std::sync::Arc;
 pub(super) struct Owner {
     pub(super) store: Store,
+    pub(super) egress_ocr: Option<super::pin_egress_ocr::Proof>,
     pub(super) legacy_text: crate::sticker_extra_text::Legacy,
     pub(super) translations: Table,
     revision: Option<u64>,
@@ -20,6 +21,7 @@ impl Default for Owner {
     fn default() -> Self {
         Self {
             store: Store::default(),
+            egress_ocr: None,
             legacy_text: Default::default(),
             translations: Table::default(),
             revision: Some(0),
@@ -92,6 +94,7 @@ impl Owner {
         Self {
             translations: Table::default(),
             store,
+            egress_ocr: None,
             legacy_text: Default::default(),
             revision,
             source: None,

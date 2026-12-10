@@ -58,21 +58,8 @@ fn failure() -> Error {
     Error::new(E_FAIL, text("ai-path-failed"))
 }
 pub(super) fn eligible(s: &State) -> bool {
-    let c = s.canvas.borrow();
-    c.pinned
-        && !c.live_pin
-        && !s.is_art()
-        // Extension overlays are not part of the editor compositor. Never
-        // offer the underlying frame as if it were the visible pin.
-        && c.extension_views.is_none()
-        && c.minified.is_none()
-        && c.image.is_some()
-        && c.editor.draft().is_none()
-        && !s.group_locked.get()
-        && s.resolved_display.borrow().is_none()
-        && !s.file_dialog.get()
-        && !s.modals.blocked()
-        && display_snapshot::ready(s)
+    // This handoff does not compose extension overlays or in-image translation.
+    display_snapshot::static_pin_ready(s) && s.canvas.borrow().extension_views.is_none()
 }
 pub(super) unsafe fn start(h: HWND, s: &State) -> Result<()> {
     start_at(

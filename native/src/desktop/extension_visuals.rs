@@ -101,6 +101,12 @@ impl Bound {
     pub(super) fn is_empty(&self) -> bool {
         self.views.items.is_empty()
     }
+    pub(super) fn all_surfaces_suppressed(&self) -> bool {
+        self.views
+            .items
+            .iter()
+            .all(|(v, _)| self.views.suppressed(v))
+    }
     pub(super) fn resize(
         &self,
         canvas: &Canvas,

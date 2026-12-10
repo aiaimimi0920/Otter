@@ -161,6 +161,58 @@ fn translation_peek_and_wysiwyg_export_keeps_vectors_excludes_chrome_at_both_den
 }
 
 #[test]
+fn pin_egress_composes_in_image_translation_but_rejects_peek_and_ocr_surface() {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
+        let doc = fixture::pin(false, false);
+        let state = &doc.state;
+        let hwnd = doc.window.0;
+        assert!(pin_egress_shortcuts::eligible(state));
+        let (source, evidence) = pin_palette_source::Source::capture_display(state).unwrap();
+        let flat = source
+            .compose(&std::sync::atomic::AtomicBool::new(false))
+            .unwrap();
+        assert!(
+            !is_ink(pixel(&flat, 38, 65)),
+            "must not output original ink"
+        );
+
+        let f8 = WPARAM(VK_F8.0 as usize);
+        assert!(translation_gesture::keyboard_peek(
+            hwnd, state, WM_KEYDOWN, f8
+        ));
+        assert!(!pin_egress_shortcuts::eligible(state));
+        assert!(!evidence.current(state));
+        assert!(translation_gesture::keyboard_peek(
+            hwnd, state, WM_KEYUP, f8
+        ));
+        assert!(pin_egress_shortcuts::eligible(state));
+
+        state
+            .extension_document
+            .borrow_mut()
+            .store
+            .visibility(&[
+                ("neuro.official/text-translation.result", false),
+                ("neuro.official/ocr.result", true),
+            ])
+            .unwrap();
+        extension_overlay::sync(hwnd, state).unwrap();
+        let canvas = state.canvas.borrow();
+        assert!(canvas
+            .extension_views
+            .as_ref()
+            .unwrap()
+            .active(&canvas, None, false));
+        drop(canvas);
+        assert!(
+            !pin_egress_shortcuts::eligible(state),
+            "unbaked OCR Surface"
+        );
+    });
+}
+
+#[test]
 fn translation_visibility_and_user_edits_reuse_the_inpainted_base() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apartment = Apartment::new().unwrap();

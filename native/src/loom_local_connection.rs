@@ -12,7 +12,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 #[path = "loom_local_connection_http.rs"]
-mod http;
+pub(crate) mod http;
 #[path = "loom_local_connection_owner.rs"]
 pub(crate) mod owner;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

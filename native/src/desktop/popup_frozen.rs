@@ -18,9 +18,8 @@ mod remove;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "popup_frozen_smoke.rs"]
 pub(in crate::desktop) mod smoke;
-#[path = "popup_frozen_worker.rs"]
-mod worker;
 use super::super::frozen_library_ui::Choice;
+use crate::desktop::popup_frozen_worker as worker;
 const BATCH: usize = 64;
 const CAPACITY: usize = crate::session_library::MAX_ENTRIES;
 const BASE: usize = usize::MAX - 32768;

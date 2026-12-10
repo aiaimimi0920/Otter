@@ -35,6 +35,21 @@ pub(super) fn ready(s: &super::State) -> bool {
         && c.translation.as_ref().is_none_or(|t| t.editing.is_none())
 }
 
+/// Shared local-pin admission; each output decides which views it can composite.
+pub(super) fn static_pin_ready(s: &super::State) -> bool {
+    let c = s.canvas.borrow();
+    c.pinned
+        && !c.live_pin
+        && !s.is_art()
+        && c.minified.is_none()
+        && c.image.is_some()
+        && !s.group_locked.get()
+        && s.resolved_display.borrow().is_none()
+        && !s.file_dialog.get()
+        && !s.modals.blocked()
+        && ready(s)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Rulers {
     Output(u64),

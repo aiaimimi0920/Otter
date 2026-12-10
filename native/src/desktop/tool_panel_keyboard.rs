@@ -114,10 +114,9 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
     if super::super::clipboard_input::translate(owner, message) {
         return true;
     }
-    // Only the strip itself and its direct BUTTONs proxy the pin's L. Property
-    // editors and unrelated/previously focused controls keep their own input.
+    // Only the strip and its direct buttons proxy these pin chords. Property
+    // inputs, including IME edits, keep their own keyboard messages.
     if message.message == WM_KEYDOWN
-        && message.wParam.0 == b'L' as usize
         && neuro_mini_ui::is_toolbar(panel)
         && GetFocus() == message.hwnd
     {
@@ -128,14 +127,24 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
                 && GetClassNameW(target, &mut class) == 6
                 && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button"))
         {
-            return super::super::group_lock::pin::dispatch(
+            if super::super::pin_egress_shortcuts::key(
                 owner,
                 state,
-                message.message,
-                message.wParam,
+                message.wParam.0 as u32,
                 message.lParam,
-            )
-            .is_some();
+            ) {
+                return true;
+            }
+            if message.wParam.0 == b'L' as usize {
+                return super::super::group_lock::pin::dispatch(
+                    owner,
+                    state,
+                    message.message,
+                    message.wParam,
+                    message.lParam,
+                )
+                .is_some();
+            }
         }
     }
     if message.message != WM_KEYDOWN

@@ -86,6 +86,24 @@ impl<T: Send + 'static> Slot<T> {
         }))
     }
 }
+impl<T: Send + 'static> Slot<windows::core::Result<T>> {
+    /// Pixel output workers share the existing application-wide edit output quota.
+    pub(super) fn start_output(
+        &self,
+        name: &str,
+        work: impl FnOnce(&AtomicBool) -> windows::core::Result<T> + Send + 'static,
+    ) -> windows::core::Result<Job<windows::core::Result<T>>> {
+        use windows::{core::Error, Win32::Foundation::E_FAIL};
+        let permit = crate::edit_worker_budget::Permit::acquire_output()
+            .ok_or_else(|| Error::from(E_FAIL))?;
+        self.start(name, None, move |stop| {
+            let _permit = permit;
+            work(stop)
+        })
+        .map_err(|e| Error::new(E_FAIL, e.to_string()))?
+        .ok_or_else(|| Error::from(E_FAIL))
+    }
+}
 impl<T> Job<T> {
     pub fn is_finished(&self) -> bool {
         self.thread.as_ref().is_some_and(Thread::is_finished)
