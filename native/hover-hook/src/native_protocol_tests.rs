@@ -131,7 +131,7 @@ impl Fixture {
         fixture.publish(303);
         fixture
     }
-    fn publish(&self, nonce: usize) {
+    fn publish(&self, request_id: usize) {
         let owner = self.owner.0;
         put(owner, COMMIT, 0);
         for (key, val) in [
@@ -150,7 +150,7 @@ impl Fixture {
         crate::native_input_scope::Snapshot::default()
             .publish(owner)
             .unwrap();
-        put(owner, COMMIT, nonce);
+        put(owner, COMMIT, request_id);
     }
     fn read(&self) -> Option<Request> {
         Request::read(self.owner.0, 303, self.child.0)
