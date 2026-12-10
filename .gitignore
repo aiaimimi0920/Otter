@@ -24,6 +24,7 @@ node_modules/
 /release/
 /coverage/
 /test-results/
+/.ci-test-tier.json
 /playwright-report/
 /blob-report/
 /otter.exe
