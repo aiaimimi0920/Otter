@@ -1,5 +1,6 @@
 //! Scalar protocol for local native button/hover transactions; properties are not authentication, and hosts still check permissions/Destination.
-//! Independent epochs distinguish pause/resume and nonces distinguish button transactions; never reuse hover ACTIVE revoked by mouse Leave.
+//! Independent epochs distinguish pause/resume. Request IDs correlate input transactions and are not cryptographic nonces.
+//! Never reuse hover ACTIVE revoked by mouse Leave.
 use crate::scope;
 use windows::{
     core::{w, PCWSTR},
@@ -70,8 +71,8 @@ pub fn valid_packet(message: u32, wp: usize, lp: isize) -> bool {
 }
 
 impl Request {
-    fn snapshot(owner: HWND, nonce: usize) -> Option<Self> {
-        if nonce == 0 || value(owner, COMMIT) != nonce {
+    fn snapshot(owner: HWND, request_id: usize) -> Option<Self> {
+        if request_id == 0 || value(owner, COMMIT) != request_id {
             return None;
         }
         Some(Self {
@@ -80,7 +81,7 @@ impl Request {
             epoch: value(owner, REQUEST_EPOCH),
             root: HWND(value(owner, ROOT) as *mut _),
             destination: HWND(value(owner, DESTINATION) as *mut _),
-            nonce,
+            nonce: request_id,
             message: u32::try_from(value(owner, MESSAGE)).ok()?,
             wp: value(owner, WP),
             lp: value(owner, LP) as isize,
@@ -89,8 +90,8 @@ impl Request {
     }
 
     /// Read on source message threads; reread commit state at both ends to reject partial publication/revocation/cross-thread targets.
-    pub fn read(owner: HWND, nonce: usize, receiving: HWND) -> Option<Self> {
-        let request = Self::snapshot(owner, nonce)?;
+    pub fn read(owner: HWND, request_id: usize, receiving: HWND) -> Option<Self> {
+        let request = Self::snapshot(owner, request_id)?;
         if request.destination != receiving
             || request.cookie == 0
             || request.epoch == 0
@@ -123,7 +124,7 @@ impl Request {
             }
         }
         (request.popup_scope.valid_for(request.root, owner)
-            && Self::snapshot(owner, nonce) == Some(request)
+            && Self::snapshot(owner, request_id) == Some(request)
             && value(owner, scope::COOKIE) == request.cookie
             && value(owner, EPOCH) == request.epoch)
             .then_some(request)
