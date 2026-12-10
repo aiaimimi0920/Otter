@@ -12,6 +12,7 @@ pub(super) struct Cache {
     stamp: Option<Stamp>,
     missing: bool,
     language_redraw: bool,
+    pub(super) bake: super::translation_bake_job::Owner,
 }
 impl Cache {
     fn matches(
@@ -40,6 +41,8 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
         return refresh_language(hwnd, state);
     }
     let mut canvas = state.canvas.borrow_mut();
+    cache.bake.revoke();
+    canvas.translation_preparing = false;
     let cached = canvas.translation.take();
     // Revoke old projections first; failed preparation must not keep displaying already-revoked/invalid old scenes.
     let captured = extension_visuals::clear(&mut canvas);
@@ -67,7 +70,17 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
                     match super::translation_layer::Layer::prepare(
                         &canvas, &document, revision, cached, active,
                     ) {
-                        Ok(layer) => canvas.translation = layer,
+                        Ok(super::translation_layer::Prepared::Ready(layer)) => {
+                            canvas.translation = layer
+                        }
+                        Ok(super::translation_layer::Prepared::Pending(request)) => {
+                            // A failed timer must not turn a visible translation
+                            // request into permission to export source pixels.
+                            canvas.translation_preparing = true;
+                            if let Err(error) = cache.bake.submit(hwnd, request) {
+                                eprintln!("native-translation-backdrop: {error}");
+                            }
+                        }
                         Err(error) => eprintln!("native-translation-backdrop: {error}"),
                     }
                     if active && canvas.translation.is_some() {

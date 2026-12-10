@@ -1,11 +1,12 @@
 // Renders Otter's Windows-native introduction MP4 (1440x1000 @ 24fps + stereo piano score) and GitHub README GIF (<10 MB).
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { buildIntroHtml } from "./build-html.mjs";
+import { encode, stageMedia } from "./media-io.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -28,15 +29,7 @@ function findSystemBrowser() {
   return candidates.find((p) => fs.existsSync(p)) || undefined;
 }
 
-function runFfmpeg(args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
-    let stderr = "";
-    child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-8000); });
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}:\n${stderr}`))));
-  });
-}
+const runFfmpeg = (args) => encode("ffmpeg", args);
 
 async function encodeMasterMp4(htmlPath, scorePath, mp4Path) {
   const executablePath = findSystemBrowser();
@@ -44,10 +37,13 @@ async function encodeMasterMp4(htmlPath, scorePath, mp4Path) {
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
-    page.on("pageerror", (err) => { throw err; });
+    let pageError;
+    page.on("pageerror", (err) => { pageError ??= err; });
+    const checkPage = () => { if (pageError) throw pageError; };
 
     const renderUrl = `${pathToFileURL(htmlPath).href}?render=1`;
     await page.goto(renderUrl, { waitUntil: "load" });
+    checkPage();
     await page.waitForFunction(() => window.otterDemo && window.otterDemo.status().ready === true, null, { timeout: 15000 });
     const status = await page.evaluate(() => window.otterDemo.status());
     if (status.failed && status.failed.length > 0) {
@@ -77,40 +73,34 @@ async function encodeMasterMp4(htmlPath, scorePath, mp4Path) {
       "-shortest",
       mp4Path,
     ];
-    const ff = spawn("ffmpeg", ffArgs, { stdio: ["pipe", "ignore", "pipe"] });
-    let stderr = "";
-    ff.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-8000); });
-    const ffClosed = new Promise((resolve, reject) => {
-      ff.on("error", reject);
-      ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg mp4 encode exited ${code}:\n${stderr}`))));
-    });
-
     const totalFrames = Math.round(DURATION_SEC * VIDEO_FPS);
     const started = Date.now();
-    for (let i = 0; i < totalFrames; i++) {
-      const t = Math.min(DURATION_SEC, i / VIDEO_FPS);
-      await page.evaluate((sec) => window.otterDemo.seek(sec), t);
-      const buf = await page.screenshot({
-        type: "jpeg",
-        quality: 95,
-        clip: { x: 0, y: 0, width: 1440, height: 1000 },
-      });
-      if (!ff.stdin.write(buf)) {
-        await new Promise((r) => ff.stdin.once("drain", r));
-      }
-      if ((i + 1) % 300 === 0 || i + 1 === totalFrames) {
-        const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-        console.log(`[intro-video] Rendered frame ${i + 1}/${totalFrames} (${t.toFixed(1)}s) in ${elapsed}s`);
+    async function* frames() {
+      checkPage();
+      for (let i = 0; i < totalFrames; i++) {
+        const t = Math.min(DURATION_SEC, i / VIDEO_FPS);
+        await page.evaluate((sec) => window.otterDemo.seek(sec), t);
+        const buf = await page.screenshot({
+          type: "jpeg",
+          quality: 95,
+          clip: { x: 0, y: 0, width: 1440, height: 1000 },
+        });
+        checkPage();
+        yield buf;
+        if ((i + 1) % 300 === 0 || i + 1 === totalFrames) {
+          const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+          console.log(`[intro-video] Rendered frame ${i + 1}/${totalFrames} (${t.toFixed(1)}s) in ${elapsed}s`);
+        }
       }
     }
-    ff.stdin.end();
-    await ffClosed;
+    await encode("ffmpeg", ffArgs, frames());
+    checkPage();
   } finally {
     await browser.close();
   }
 }
 
-async function encodeReadmeGif(mp4Path, gifPath) {
+async function encodeReadmeGif(mp4Path, gifPath, stage) {
   const presets = [
     { width: 864, height: 600, fps: 8, colors: 176 },
     { width: 816, height: 566, fps: 8, colors: 160 },
@@ -118,7 +108,7 @@ async function encodeReadmeGif(mp4Path, gifPath) {
     { width: 720, height: 500, fps: 8, colors: 128 },
   ];
   for (const preset of presets) {
-    const palettePath = path.join(TMP_DIR, `palette-${preset.width}-${preset.colors}.png`);
+    const palettePath = path.join(stage, `palette-${preset.width}-${preset.colors}.png`);
     const scaleFilter = `fps=${preset.fps},scale=${preset.width}:${preset.height}:flags=lanczos,hqdn3d=0:0:3:3`;
     await runFfmpeg([
       "-y", "-i", mp4Path,
@@ -158,13 +148,16 @@ async function main() {
   console.log(`[intro-video] Wrote interactive HTML stage: ${htmlPath}`);
 
   const mp4Path = path.join(DOCS_ASSETS_DIR, "otter-intro.mp4");
-  await encodeMasterMp4(htmlPath, manifest.files.score, mp4Path);
-  fs.copyFileSync(mp4Path, path.join(OUT_DIR, "otter-intro.mp4"));
-  const mp4Bytes = fs.statSync(mp4Path).size;
+  const gifPath = path.join(DOCS_ASSETS_DIR, "otter-workflow-demo.gif");
+  const outputs = [mp4Path, gifPath, path.join(OUT_DIR, "otter-intro.mp4")];
+  const [mp4Bytes, gifBytes] = await stageMedia(TMP_DIR, outputs, async ([mp4, gif, copy], stage) => {
+    await encodeMasterMp4(htmlPath, manifest.files.score, mp4);
+    const size = await encodeReadmeGif(mp4, gif, stage);
+    fs.copyFileSync(mp4, copy);
+    return [fs.statSync(mp4).size, size];
+  });
   console.log(`[intro-video] Master MP4 ready: ${mp4Path} (${(mp4Bytes / (1024 * 1024)).toFixed(2)} MiB)`);
 
-  const gifPath = path.join(DOCS_ASSETS_DIR, "otter-workflow-demo.gif");
-  const gifBytes = await encodeReadmeGif(mp4Path, gifPath);
   console.log(`[intro-video] README GIF ready: ${gifPath} (${gifBytes} bytes)`);
 }
 

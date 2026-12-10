@@ -39,6 +39,10 @@ impl<T> Clone for Slot<T> {
     }
 }
 impl<T> Slot<T> {
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(*self.0.borrow(), State::Idle)
+    }
+
     pub fn reap(&self) {
         let mut state = self.0.borrow_mut();
         if matches!(&*state, State::Retired(thread) if thread.is_finished()) {

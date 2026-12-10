@@ -46,6 +46,9 @@ impl Stroke {
             .map(|[c, tip]| rotation::rotate(tip, c, self.rotation));
 
         let mut result = self.clone();
+        if !result.map_visual_clip(&map_pt)? {
+            return Err(EditError::InvalidPoint);
+        }
         match self.tool {
             Tool::Text => rotate_text_stroke(self, &mut result, metrics, &map_pt)?,
             Tool::Serial => {

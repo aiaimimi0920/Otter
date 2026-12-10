@@ -104,6 +104,7 @@ fn keyboard_navigation_and_language_refresh_preserve_state() {
         let source = make_source();
         let shared: Shared = Default::default();
         screenshot(&shared, "k1", &sample_image(8, 8, [0, 0, 255, 255]), 1);
+        screenshot(&shared, "k2", &sample_image(8, 8, [0, 255, 0, 255]), 2);
         shared.borrow_mut().status = Some("existing event snapshot".into());
         let mut window = Window::new(source.0, origin("fixture"), shared.clone()).unwrap();
         decode_all(&shared);
@@ -125,7 +126,16 @@ fn keyboard_navigation_and_language_refresh_preserve_state() {
             &window.state,
             WPARAM(b'A' as usize)
         ));
-        assert_eq!(window.state.grid.borrow().selected.len(), 1);
+        assert_eq!(window.state.grid.borrow().selected.len(), 2);
+        assert!(grid_nav::key_down(
+            hwnd,
+            &window.state,
+            WPARAM(VK_RETURN.0 as usize)
+        ));
+        assert!(matches!(
+            shared.borrow_mut().action.take(),
+            Some((_, Action::ReuseBatch(items))) if items.len() == 2
+        ));
         keys[VK_CONTROL.0 as usize] = 0;
         SetKeyboardState(&keys).unwrap();
         assert!(grid_nav::key_down(
@@ -172,6 +182,44 @@ fn keyboard_navigation_and_language_refresh_preserve_state() {
             assert_eq!(probe.moves.get(), 0);
         }
         drop(probe);
+    });
+}
+
+#[test]
+fn batch_pin_does_not_deliver_a_subset_when_a_selected_preview_failed() {
+    with_private_input_desktop(|| unsafe {
+        let _com = crate::desktop::Apartment::new().unwrap();
+        let source = make_source();
+        let shared: Shared = Default::default();
+        let image = sample_image(8, 8, [0, 0, 255, 255]);
+        screenshot(&shared, "missing-preview", &image, 0);
+        let mut window = Window::new(source.0, origin("mixed"), shared.clone()).unwrap();
+        screenshot(&shared, "ready-preview", &image, 1);
+        let data = shared.borrow().data.clone();
+        let batch = shared.borrow().previews.batch(&data).unwrap();
+        shared
+            .borrow_mut()
+            .previews
+            .publish(batch.on_failure(), &data);
+        window.update().unwrap();
+        assert_eq!(
+            data.screenshots
+                .iter()
+                .filter(|shot| shared.borrow().previews.get(shot).is_some())
+                .count(),
+            1,
+        );
+        for rank in 0..2 {
+            grid_nav::update_selection(&window.state, rank, true, false);
+        }
+        let hwnd = window.handle().unwrap();
+        let metrics = layout::Metrics::compute(hwnd, &window.state).unwrap();
+        click_rect(hwnd, metrics.footer_button(false));
+        assert!(matches!(
+            shared.borrow_mut().action.take(),
+            Some((_, Action::ReuseBatchUnavailable))
+        ));
+        assert_eq!(window.state.grid.borrow().selected.len(), 2);
     });
 }
 

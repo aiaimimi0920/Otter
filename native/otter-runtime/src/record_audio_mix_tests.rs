@@ -96,46 +96,122 @@ fn mid_recording_mic_mute_zeroes_mic_and_vu_while_preserving_system_track() {
     let stop = AtomicBool::new(false);
     let live = LiveMix::default();
     let sys_pcm = 12_000i16.to_le_bytes().repeat(100 * 48);
-    let mic_1 = 20_000i16.to_le_bytes().repeat(50 * 48);
-    let mic_2 = 20_000i16.to_le_bytes().repeat(50 * 48);
-
-    let mut cap = open_sources_with(
-        AudioSources {
-            loopback: true,
-            microphone: true,
-        },
-        live.clone(),
-        |src| {
-            let packets = match src {
-                Source::Loopback => vec![(1_000_000, sys_pcm.clone())],
-                Source::Microphone => vec![(1_000_000, mic_1.clone())],
-                Source::Silent => unreachable!(),
-            };
-            Ok(Box::new(DummyDevice {
-                packets,
-                live: false,
-            }))
-        },
-    )
-    .unwrap()
-    .unwrap();
-
+    let mic = 20_000i16.to_le_bytes().repeat(100 * 48);
+    // Two switches within the same queued packet, including a fractional-sample
+    // mute. Neither backend may use the final gate for the entire tick.
+    let start = 1_000_000;
+    let mute = start + 100_100;
+    let unmute = start + 700_100;
+    let cutoff = 480;
+    let reopen = 3_361;
+    let sources = AudioSources {
+        loopback: true,
+        microphone: true,
+    };
+    let factory = |src| -> io::Result<Box<dyn Device>> {
+        let pcm = match src {
+            Source::Loopback => sys_pcm.clone(),
+            Source::Microphone => mic.clone(),
+            Source::Silent => unreachable!(),
+        };
+        Ok(Box::new(DummyDevice {
+            packets: vec![(start, pcm)],
+            live: false,
+        }))
+    };
+    let mut cap = open_sources_with(sources, live.clone(), factory)
+        .unwrap()
+        .unwrap();
+    let mut streaming =
+        super::super::streaming::Loopback::open(sources, live.clone(), &mut factory.clone())
+            .unwrap();
     cap.first_frame(0);
-    cap.update(1_000_000, 0, true, &stop).unwrap();
-    cap.update(1_500_000, 50, true, &stop).unwrap();
-    assert!(live.vu() > 500);
-
-    // Mute mid-recording: VU clears immediately and second half passes system 1.0x.
-    live.set_mic_muted(true);
+    streaming.first_frame(0);
+    cap.update(start, 0, true, &stop).unwrap();
+    streaming.update(start, 0, true, &stop, |_| Ok(())).unwrap();
+    live.gate().set(true, Some(mute));
     assert_eq!(live.vu(), 0);
-    cap.update(2_000_000, 100, false, &stop).unwrap();
+    live.gate().set(false, Some(unmute));
+    cap.update(start + 1_000_000, 100, true, &stop).unwrap();
+    assert!(live.vu() > 500);
+    cap.update(start + 1_000_000, 100, false, &stop).unwrap();
     let track = cap.finish(100).unwrap();
-    let first_half = i16::from_le_bytes(track.slice(10, 11).unwrap()[..2].try_into().unwrap());
-    let second_half = i16::from_le_bytes(track.slice(70, 71).unwrap()[..2].try_into().unwrap());
-    assert!(first_half > 20_000, "mixed sys+mic expected: {first_half}");
-    assert_eq!(second_half, 12_000, "muted tail must keep 1.0x sys");
-    let wf = track.waveform();
-    assert_eq!(wf.len(), WAVEFORM_BUCKETS);
-    assert!(wf[0] > 0);
-    drop(mic_2);
+    let mut streamed = Vec::new();
+    streaming
+        .update(start + 1_000_000, 100, false, &stop, |pcm| {
+            streamed.extend_from_slice(pcm);
+            Ok(())
+        })
+        .unwrap();
+    let editable = track.slice(0, 100).unwrap();
+    assert_eq!(editable, streamed);
+    for (idx, pcm) in editable.chunks_exact(2).enumerate() {
+        let actual = i16::from_le_bytes(pcm.try_into().unwrap());
+        let expected = if (cutoff..reopen).contains(&idx) {
+            12_000
+        } else {
+            mix_sample(12_000, 20_000, true)
+        };
+        assert_eq!(actual, expected, "sample {idx}");
+    }
+}
+
+#[test]
+fn missing_clock_and_evicted_gate_history_never_admit_uncertain_microphone_pcm() {
+    let live = LiveMix::default();
+    let mut gate = live.gate();
+    let mut out = [0, 42];
+    gate.set(true, None);
+    assert!(!gate.copy_pcm(1_000, 0, &[0, 42], &mut out));
+    gate.set(false, Some(20_000));
+    assert!(!gate.copy_pcm(1_000, 0, &[0, 42], &mut out));
+    for i in 1..=140 {
+        gate.set(i % 2 == 1, Some(20_000 + i * 10_000));
+    }
+    assert!(!gate.copy_pcm(21_000, 0, &[0, 42], &mut out));
+    assert_eq!(out, [0, 0]);
+}
+
+#[test]
+fn microphone_only_masks_already_buffered_samples_before_both_outputs() {
+    let stop = AtomicBool::new(false);
+    let live = LiveMix::default();
+    let epoch = 1_000_000;
+    let sources = AudioSources::from_source(Source::Microphone);
+    let factory = |_| -> io::Result<Box<dyn Device>> {
+        Ok(Box::new(DummyDevice {
+            packets: vec![(epoch, 7_000i16.to_le_bytes().repeat(48 * 20))],
+            live: false,
+        }))
+    };
+    let mut editable = open_sources_with(sources, live.clone(), factory)
+        .unwrap()
+        .unwrap();
+    let mut direct =
+        super::super::streaming::Loopback::open(sources, live.clone(), &mut factory.clone())
+            .unwrap();
+    editable.first_frame(0);
+    direct.first_frame(0);
+    for (qpc, elapsed) in [(epoch, 0), (epoch + 50_000, 5)] {
+        editable.update(qpc, elapsed, true, &stop).unwrap();
+        direct
+            .update(qpc, elapsed, true, &stop, |_| unreachable!())
+            .unwrap();
+    }
+    live.gate().set(true, Some(epoch + 60_000));
+    live.gate().set(false, Some(epoch + 150_000));
+    editable.update(epoch + 200_000, 20, false, &stop).unwrap();
+    let track = editable.finish(20).unwrap();
+    let mut stream = Vec::new();
+    direct
+        .update(epoch + 200_000, 20, false, &stop, |pcm| {
+            stream.extend_from_slice(pcm);
+            Ok(())
+        })
+        .unwrap();
+    let pcm = track.slice(0, 20).unwrap();
+    assert_eq!(pcm, stream);
+    assert_eq!(&pcm[..6 * 96], 7_000i16.to_le_bytes().repeat(6 * 48));
+    assert_eq!(&pcm[6 * 96..15 * 96], [0; 9 * 96]);
+    assert_eq!(&pcm[15 * 96..], 7_000i16.to_le_bytes().repeat(5 * 48));
 }

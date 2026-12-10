@@ -74,7 +74,10 @@ record-trim-summary = 已选 { $seconds } 秒
 record-trim-total = 总长 { $ms } ms
 modal-unit-days = 天
 modal-unit-entries = 条
-record-link-unsupported = 此文件夹不支持硬链接，录像未发布。下次导出时请选择本机 NTFS 文件夹。
+record-link-unsupported = 此文件夹不支持硬链接，录像未发布。请使用本机 NTFS 文件夹保存录像。
+record-direct-save-retry = 无法保存 MP4：{ $error }
+
+    要丢弃这段录像吗？选择“否”可改存到其他文件夹。
 record-audio-off = 声音：关闭（所有格式）
 record-audio-system = MP4：默认播放设备上所有应用的系统声音，不只所选窗口
 record-audio-mic = 麦克风

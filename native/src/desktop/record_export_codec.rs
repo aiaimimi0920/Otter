@@ -73,14 +73,59 @@ fn check(stop: &AtomicBool) -> io::Result<()> {
     }
 }
 
+fn prepare_source(source: &mut Recording, out: &mut File, stop: &AtomicBool) -> io::Result<()> {
+    check(stop)?;
+    source.rewind()?;
+    if out.metadata()?.len() != 0 || out.stream_position()? != 0 || source.encoded_len() > LIMIT {
+        return Err(io::Error::other("invalid recording extent"));
+    }
+    Ok(())
+}
+
+fn copy_recording(source: &mut Recording, out: &mut File, stop: &AtomicBool) -> io::Result<()> {
+    let mut buf = [0; 65536];
+    loop {
+        check(stop)?;
+        let n = source.read(&mut buf)?;
+        if n == 0 {
+            return check(stop);
+        }
+        out.write_all(&buf[..n])?;
+    }
+}
+
+pub(in crate::desktop) fn copy_direct_mp4(
+    source: &mut Recording,
+    out: &mut File,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    if !source.direct_mp4() || source.has_audio() {
+        return Err(io::Error::other("expected a sealed direct MP4"));
+    }
+    prepare_source(source, out, stop)?;
+    copy_recording(source, out, stop)
+}
+
 pub(in crate::desktop) fn encode(
     mut source: Recording,
     out: &mut File,
     choice: Choice,
     stop: &AtomicBool,
 ) -> io::Result<()> {
-    check(stop)?;
-    source.rewind()?;
+    let has_edits = choice.plan.is_some_and(|p| !p.is_empty());
+    if source.direct_mp4() {
+        if choice.format != Format::Mp4
+            || choice.range.is_some()
+            || has_edits
+            || choice.scale != ScalePreset::Original
+        {
+            return Err(io::Error::other(
+                "streamed MP4 requires unchanged full export",
+            ));
+        }
+        return copy_direct_mp4(&mut source, out, stop);
+    }
+    prepare_source(&mut source, out, stop)?;
     let raw_audio = source.take_audio();
     let audio = if choice.format != Format::Mp4 {
         if raw_audio.is_some() && !choice.strip_audio {
@@ -90,38 +135,12 @@ pub(in crate::desktop) fn encode(
     } else {
         raw_audio
     };
-    if out.metadata()?.len() != 0 || out.stream_position()? != 0 || source.encoded_len() > LIMIT {
-        return Err(io::Error::other("invalid recording extent"));
-    }
-    let has_edits = choice.plan.is_some_and(|p| !p.is_empty());
-    let direct = source.direct_mp4();
-    if direct
-        && (audio.is_some()
-            || choice.format != Format::Mp4
-            || choice.range.is_some()
-            || has_edits
-            || choice.scale != ScalePreset::Original)
+    if choice.format == Format::Webp
+        && choice.range.is_none()
+        && !has_edits
+        && choice.scale == ScalePreset::Original
     {
-        return Err(io::Error::other(
-            "streamed MP4 requires unchanged full export",
-        ));
-    }
-    if direct
-        || (choice.format == Format::Webp
-            && choice.range.is_none()
-            && !has_edits
-            && choice.scale == ScalePreset::Original)
-    {
-        let mut buf = [0; 65536];
-        loop {
-            check(stop)?;
-            let n = source.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])?;
-        }
-        return check(stop);
+        return copy_recording(&mut source, out, stop);
     }
     let fps = source.fps();
     let dec = image_webp::WebPDecoder::new(BufReader::new(source)).map_err(io::Error::other)?;

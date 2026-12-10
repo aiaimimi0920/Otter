@@ -100,11 +100,32 @@ impl Data {
         map: Map,
         overrides: Option<&TranslationOverrides>,
     ) -> Result<Self> {
+        Self::prepare_cancellable(image, blocks, map, overrides, || false)
+    }
+
+    pub(super) fn prepare_cancellable(
+        image: &Image,
+        blocks: &Blocks,
+        map: Map,
+        overrides: Option<&TranslationOverrides>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self> {
+        let check = || {
+            if cancelled() {
+                Err(windows::core::Error::from(
+                    windows::Win32::Foundation::E_ABORT,
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
         let lease = pixels::reserve(image.pixels.len()).ok_or(E_OUTOFMEMORY)?;
         let mut base = image.pixels.to_vec();
         let mut theme = Vec::with_capacity(blocks.items.len());
         let frost = overrides.is_some_and(|o| o.mode() == Mode::FrostedOverlay);
         for item in &blocks.items {
+            check()?;
             let patch = inpaint_block(&image.pixels, (image.width, image.height), item.rect, frost)
                 .map_err(|_| windows::core::Error::from(E_OUTOFMEMORY))?;
             replace(&mut base, image.width as usize, patch.rect, &patch.pixels);
@@ -124,7 +145,7 @@ impl Data {
             map,
             identity: Arc::new(()),
         };
-        result.blocks = result.layout(blocks, overrides)?;
+        result.blocks = result.layout(blocks, overrides, check)?;
         Ok(result)
     }
 
@@ -137,7 +158,7 @@ impl Data {
             base: self.base.clone(),
             theme: self.theme.clone(),
             map: self.map,
-            blocks: self.layout(blocks, overrides)?,
+            blocks: self.layout(blocks, overrides, || Ok(()))?,
             identity: Arc::new(()),
         })
     }
@@ -146,6 +167,7 @@ impl Data {
         &self,
         blocks: &Blocks,
         overrides: Option<&TranslationOverrides>,
+        check: impl Fn() -> Result<()>,
     ) -> Result<Vec<Arc<Rendered>>> {
         blocks
             .items
@@ -153,6 +175,7 @@ impl Data {
             .zip(self.theme.iter())
             .enumerate()
             .map(|(position, (item, theme))| {
+                check()?;
                 let text = overrides
                     .and_then(|o| o.edit(item.index))
                     .unwrap_or(&item.machine);

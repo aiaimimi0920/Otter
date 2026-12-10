@@ -149,6 +149,95 @@ pub(super) fn render_snapshot(layers: &Layers, snapshot: &Editor) -> Result<Laye
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_crop_keeps_crossing_vectors_editable_without_painting_the_new_margin() {
+        use crate::{
+            crop_geometry::Rect,
+            desktop::{export, image::Image},
+            editor::{crop::strip::StripFill, Tool},
+            raster_reframe::IntRect,
+        };
+        let _apartment = super::super::Apartment::new().unwrap();
+        let mut editor = Editor::with_layers(Layers {
+            size: (32, 24),
+            base: [255; 4].repeat(32 * 24).into(),
+            annotations: None,
+            annotation_size: None,
+        })
+        .unwrap();
+        editor.set_style(
+            editor
+                .style()
+                .with_color(crate::stroke_style::Color(0, 0, 0)),
+        );
+        editor.begin(Tool::Line, Point { x: 2., y: 12. }).unwrap();
+        editor.extend(Point { x: 28., y: 12. }).unwrap();
+        assert!(editor.commit());
+        let id = editor.elements()[0].annotation_id().to_owned();
+        editor
+            .crop_to(Rect {
+                x: 8.,
+                y: 4.,
+                width: 12.,
+                height: 16.,
+            })
+            .unwrap();
+        let plan = editor
+            .prepare_reframe(
+                IntRect {
+                    left: -8,
+                    top: 0,
+                    right: 24,
+                    bottom: 16,
+                },
+                StripFill::Solid([255; 4]),
+            )
+            .unwrap()
+            .unwrap()
+            .compute(|| false)
+            .unwrap();
+        assert!(editor.commit_reframe(plan).unwrap());
+        let clip = Rect {
+            x: 8.,
+            y: 0.,
+            width: 12.,
+            height: 16.,
+        };
+        assert_eq!(editor.elements()[0].visual_clip(), Some(clip));
+        assert!(editor.undo());
+        assert_eq!(editor.elements()[0].visual_clip(), None);
+        assert!(editor.redo());
+        let layers = editor.layers().unwrap().clone();
+        let bytes = crate::session_vector_write::encode(&editor, None, |_| unreachable!()).unwrap();
+        let raw =
+            serde_json::value::RawValue::from_string(String::from_utf8(bytes).unwrap()).unwrap();
+        let loaded = crate::session_vectors::restore(Some(&raw))
+            .unwrap()
+            .editor
+            .with_restored_layers(layers.clone())
+            .unwrap();
+        assert_eq!(loaded.elements()[0].annotation_id(), id);
+        assert_eq!(loaded.elements()[0].visual_clip(), Some(clip));
+        let base = Image {
+            width: layers.size.0,
+            height: layers.size.1,
+            pixels: layers.base,
+        };
+        for editor in [&editor, &loaded] {
+            let png = export::style::Snapshot::default()
+                .encoded_png(&base, editor, 1.)
+                .unwrap();
+            let image = export::decode_png(png.to_vec());
+            let sample = |x| {
+                let i = (8 * image.width + x) as usize * 4;
+                &image.pixels[i..i + 4]
+            };
+            assert_eq!(sample(4), &[255; 4]);
+            assert_ne!(sample(12), &[255; 4]);
+            assert_eq!(sample(24), &[255; 4]);
+        }
+    }
     #[test]
     fn cropped_rasterization_fits_existing_texture_and_translates_selected_vector() {
         let source = Layers {

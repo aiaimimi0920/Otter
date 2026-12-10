@@ -96,7 +96,7 @@ pub(in crate::desktop) unsafe fn gesture(
         };
         (capture::current(&c, tool, family), family)
     };
-    if let Err(error) = state.appearance.start(|doc| {
+    if let Err(error) = state.appearance.save_preset(|doc| {
         if reset {
             doc.reset_style_preset(family, i)
         } else {

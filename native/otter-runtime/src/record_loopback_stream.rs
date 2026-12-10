@@ -33,7 +33,7 @@ pub struct Loopback {
     live: LiveMix,
     sys: Option<Channel>,
     mic: Option<Channel>,
-    mic_unmuted: [bool; WINDOW_MS],
+    mic_unmuted: [u64; WINDOW_MS],
     last_elapsed: u64,
     base: u64,
     first: Option<u64>,
@@ -44,33 +44,28 @@ fn drain_channel(
     ch: &mut Channel,
     (epoch, offset, base, elapsed, active): (u64, u64, u64, u64, bool),
     cancel: &AtomicBool,
-    mute_vu: Option<(&LiveMix, u64)>,
+    live: Option<&LiveMix>,
 ) -> io::Result<()> {
-    let muted = mute_vu.is_some_and(|(_, gate)| gate == u64::MAX);
-    if muted {
-        if let Some((live, _)) = mute_vu {
-            live.clear_vu();
-        }
-    }
     let pcm = &mut ch.pcm;
     ch.dev.drain(
         &mut |stamp, bytes| {
             if cancel.load(Ordering::Acquire) || bytes.len() % 2 != 0 {
                 return Err(io::Error::other("invalid audio packet"));
             }
-            if let Some((live, gate)) = mute_vu {
-                if muted || stamp < gate || live.mic_gate() != gate {
-                    return Ok(());
-                }
-                live.update_vu_from_pcm(bytes);
-            }
-            let (sample, skip) = mix::packet_slice(stamp, epoch, bytes.len());
+            let (sample, mut skip) = mix::packet_slice(stamp, epoch, bytes.len());
             if skip == bytes.len() {
                 return Ok(());
             }
-            let relative = (i128::from(offset) - i128::from(base)) * 96 + sample.max(0) * 2;
+            let mut relative =
+                (i128::from(offset) - i128::from(base)) * BYTES_MS as i128 + sample.max(0) * 2;
             if relative < 0 {
-                return Err(io::Error::other("late loopback packet"));
+                if live.is_none() {
+                    return Err(io::Error::other("late loopback packet"));
+                }
+                // Delayed microphone packets may straddle an already emitted
+                // PCM window. Retain only the suffix that can still be placed.
+                skip += (-relative).min((bytes.len() - skip) as i128) as usize;
+                relative = 0;
             }
             let start = usize::try_from(relative).map_err(io::Error::other)?;
             let end = if active {
@@ -87,9 +82,14 @@ fn drain_channel(
                 let hi = start
                     .checked_add(n)
                     .ok_or_else(|| io::Error::other("audio extent"))?;
-                pcm.get_mut(start..hi)
-                    .ok_or_else(|| io::Error::other("audio backlog exceeds bound"))?
-                    .copy_from_slice(&bytes[skip..skip + n]);
+                let dst = pcm
+                    .get_mut(start..hi)
+                    .ok_or_else(|| io::Error::other("audio backlog exceeds bound"))?;
+                if let Some(live) = live {
+                    live.gate().copy_pcm(stamp, skip, bytes, dst);
+                } else {
+                    dst.copy_from_slice(&bytes[skip..skip + n]);
+                }
             }
             Ok(())
         },
@@ -139,7 +139,7 @@ impl Loopback {
             live,
             sys,
             mic,
-            mic_unmuted: [false; WINDOW_MS],
+            mic_unmuted: [0; WINDOW_MS],
             last_elapsed: 0,
             base: 0,
             first: None,
@@ -165,16 +165,23 @@ impl Loopback {
         if let Some(first) = self.first {
             let skip_ms = (first.clamp(self.base, until) - self.base) as usize;
             if skip_ms < count_ms {
-                if let (Some(sys), Some(mic)) = (self.sys.as_mut(), self.mic.as_ref()) {
-                    for ms in skip_ms..count_ms {
-                        if self.mic_unmuted[ms] {
-                            let (lo, hi) = (ms * BYTES_MS, (ms + 1) * BYTES_MS);
-                            mix::mix_in_place(&mut sys.pcm[lo..hi], &mic.pcm[lo..hi]);
-                        }
+                let bytes = skip_ms * BYTES_MS..count;
+                let masks = &self.mic_unmuted[skip_ms..count_ms];
+                match (&mut self.sys, &mut self.mic) {
+                    (Some(sys), Some(mic)) => {
+                        mix::mix_marked(
+                            &mut sys.pcm[bytes.clone()],
+                            &mic.pcm[bytes.clone()],
+                            masks,
+                        );
+                        sink(&sys.pcm[bytes])?;
                     }
-                }
-                if let Some(ch) = self.sys.as_ref().or(self.mic.as_ref()) {
-                    sink(&ch.pcm[skip_ms * BYTES_MS..count])?;
+                    (None, Some(mic)) => {
+                        mix::mute_unmarked(&mut mic.pcm[bytes.clone()], masks);
+                        sink(&mic.pcm[bytes])?;
+                    }
+                    (Some(sys), None) => sink(&sys.pcm[bytes])?,
+                    (None, None) => return Err(io::Error::other("empty audio stream")),
                 }
             }
         }
@@ -182,7 +189,7 @@ impl Loopback {
             ch.shift(count);
         }
         self.mic_unmuted.copy_within(count_ms.., 0);
-        self.mic_unmuted[WINDOW_MS - count_ms..].fill(false);
+        self.mic_unmuted[WINDOW_MS - count_ms..].fill(0);
         self.base = until;
         Ok(())
     }
@@ -208,24 +215,28 @@ impl Loopback {
                 }
             }
             let base = self.base;
-            let gate = self.live.mic_gate();
-            if gate != u64::MAX && self.sys.is_some() && self.mic.is_some() {
-                let (lo, hi) = (
-                    self.last_elapsed.saturating_sub(base) as usize,
-                    (elapsed.saturating_sub(base) as usize).min(WINDOW_MS),
-                );
-                if lo < hi {
-                    self.mic_unmuted[lo..hi].fill(true);
-                }
-            }
-            self.last_elapsed = elapsed;
             let ctx = (epoch, offset, base, elapsed, active);
             if let Some(ch) = self.sys.as_mut() {
                 drain_channel(ch, ctx, cancel, None)?;
             }
             if let Some(ch) = self.mic.as_mut() {
-                drain_channel(ch, ctx, cancel, Some((&self.live, gate)))?;
+                drain_channel(ch, ctx, cancel, Some(&self.live))?;
             }
+            if self.mic.is_some() {
+                let lo = self.last_elapsed.max(base);
+                let hi = elapsed.min(base + WINDOW_MS as u64);
+                if lo < hi {
+                    mix::mark_open(
+                        &mut self.mic_unmuted[(lo - base) as usize..(hi - base) as usize],
+                        &self.live.gate(),
+                        epoch,
+                        offset,
+                        lo,
+                        hi,
+                    );
+                }
+            }
+            self.last_elapsed = elapsed;
             if !active {
                 for ch in [&mut self.sys, &mut self.mic].into_iter().flatten() {
                     ch.dev.reset()?;

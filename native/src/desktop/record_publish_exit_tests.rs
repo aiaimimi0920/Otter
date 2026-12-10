@@ -4,7 +4,7 @@ use super::*;
 use crate::desktop::record_entry::codec::Format;
 use std::{
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -97,7 +97,7 @@ fn assert_only_fixture(dir: &Path, old: &Path) {
         "leaked output or stage"
     );
 }
-fn each_format(mut run: impl FnMut(&Path, &File, Format, &Path, &AtomicBool)) {
+fn formats(formats: &[Format], mut run: impl FnMut(&Path, &File, Format, &Path, &AtomicBool)) {
     let id = format!("record-publish-{:?}", unsafe { CoCreateGuid().unwrap() });
     let dir = checked_dir(&id);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -112,7 +112,7 @@ fn each_format(mut run: impl FnMut(&Path, &File, Format, &Path, &AtomicBool)) {
     let foreign = dir.join(FOREIGN);
     fs::write(&foreign, b"foreign marker").unwrap();
     let stop = AtomicBool::new(false);
-    for format in [Format::Gif, Format::Webp, Format::Mp4] {
+    for &format in formats {
         let suffix = format.extension();
         let first = format!("Recording.{suffix}");
         let old = dir.join(&first);
@@ -125,6 +125,62 @@ fn each_format(mut run: impl FnMut(&Path, &File, Format, &Path, &AtomicBool)) {
     drop(pins);
     fs::remove_dir(dir).unwrap();
 }
+
+fn each_format(run: impl FnMut(&Path, &File, Format, &Path, &AtomicBool)) {
+    formats(&[Format::Gif, Format::Webp, Format::Mp4], run);
+}
+
+#[test]
+fn direct_mp4_retains_the_same_sealed_bytes_after_flush_and_link_failures() {
+    formats(&[Format::Mp4], |dir, directory, _, old, stop| {
+        use otter_runtime::record_session::Session;
+        let mut source = Session::direct_mp4(dir, [64, 64], 4 << 20, 0, stop)
+            .unwrap()
+            .tick(0, || Ok([10, 11, 12, 255].repeat(4096).into()))
+            .unwrap()
+            .tick(100, || Ok([20, 21, 22, 255].repeat(4096).into()))
+            .unwrap()
+            .finish(200)
+            .unwrap();
+        let mut expected = Vec::new();
+        source.read_to_end(&mut expected).unwrap();
+        assert_eq!(&expected[4..8], b"ftyp");
+        // A flush error comes after the source has already been read to EOF.
+        let failed = Staged::prepare_movie(
+            directory,
+            Format::Mp4,
+            stop,
+            |_| Err(io::Error::from_raw_os_error(29)),
+            |out| codec::copy_direct_mp4(&mut source, out, stop),
+        );
+        assert_eq!(failed.err().unwrap().raw_os_error(), Some(29));
+        assert_eq!(source.stream_position().unwrap(), expected.len() as u64);
+        let stage = Staged::prepare_direct_mp4(directory, &mut source, stop).unwrap();
+        assert_eq!(stage.file.metadata().unwrap().len(), expected.len() as u64);
+        let err = stage
+            .commit_recording_with(|s, name| {
+                if name == Path::new("Recording.mp4") {
+                    s.publish_name(name, true)
+                } else {
+                    Err(io::Error::from_raw_os_error(112))
+                }
+            })
+            .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(112));
+        assert!(!dir.join("Recording_2.mp4").exists());
+
+        let saved = Staged::prepare_direct_mp4(directory, &mut source, stop)
+            .unwrap()
+            .commit_recording_named("Recording")
+            .unwrap();
+        assert_eq!(saved, Path::new("Recording_2.mp4"));
+        assert_eq!(fs::read(dir.join(&saved)).unwrap(), expected);
+        assert_eq!(fs::read(old).unwrap(), b"old recording");
+        fs::remove_file(dir.join(saved)).unwrap();
+        drop(source);
+    });
+}
+
 #[test]
 fn failed_final_link_after_collision_retires_encoded_stage_and_preserves_old_files() {
     each_format(|dir, directory, format, old, stop| {

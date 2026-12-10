@@ -91,6 +91,7 @@ impl Canvas {
             frame_style: Default::default(),
             extension_views: None,
             translation: None,
+            translation_preparing: false,
             minified: None,
             minified_source: None,
             minified_opacity: 0.9,

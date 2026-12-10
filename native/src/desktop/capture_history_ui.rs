@@ -31,6 +31,7 @@ pub(super) enum Action {
     Color(Color, String),
     Reuse(Arc<()>, Image),
     ReuseBatch(Vec<(Arc<()>, Image)>),
+    ReuseBatchUnavailable,
     Delete(Arc<()>),
     Recapture(crate::capture_last_region::Last),
 }

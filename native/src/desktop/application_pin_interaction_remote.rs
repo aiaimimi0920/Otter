@@ -18,7 +18,6 @@ pub(super) struct Owner {
     target: Option<(String, String)>,
     receiver: String,
     generation: Option<String>,
-    unsupported_on_peer: bool,
     next: Option<Instant>,
     job: Option<Job<Snapshot>>,
     pending: Option<Save>,
@@ -48,7 +47,6 @@ impl Owner {
         }
         self.target = None;
         self.generation = None;
-        self.unsupported_on_peer = false;
         self.receiver.clear();
         self.receipt = None;
         self.next = None;
@@ -59,6 +57,27 @@ impl Owner {
         self.reset();
         self.job.take();
         self.pending.take();
+    }
+
+    fn retry(&mut self, error: Error, now: Instant) {
+        use crate::live_relay_http::Error::Status;
+        let delay = match error {
+            Error::Http(Status(404 | 409)) => {
+                self.generation = None;
+                self.receipt = None;
+                if matches!(error, Error::Http(Status(404))) {
+                    Duration::from_secs(60)
+                } else {
+                    Duration::from_secs(15)
+                }
+            }
+            _ => Duration::from_secs(15),
+        };
+        self.next = Some(now + delay);
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        self.job.is_none() && !self.saving() && self.next.is_some_and(|d| d <= now)
     }
 
     fn complete(&mut self, app: &mut Application, now: u64) {
@@ -74,20 +93,8 @@ impl Owner {
         }
         let snapshot = match result {
             Ok(value) => value,
-            Err(Error::Http(crate::live_relay_http::Error::Status(404))) => {
-                self.unsupported_on_peer = true;
-                self.next = None;
-                return;
-            }
             Err(error) => {
-                if matches!(
-                    error,
-                    Error::Http(crate::live_relay_http::Error::Status(409))
-                ) {
-                    self.generation = None;
-                    self.receipt = None;
-                }
-                self.next = Some(Instant::now() + Duration::from_secs(15));
+                self.retry(error, Instant::now());
                 return;
             }
         };
@@ -174,12 +181,7 @@ impl Application {
             self.execution_wake.callback()();
         }
         owner.complete(self, now);
-        if let Some((origin, loom)) = owner.target.clone().filter(|_| {
-            !owner.unsupported_on_peer
-                && owner.job.is_none()
-                && !owner.saving()
-                && owner.next.is_some_and(|d| d <= Instant::now())
-        }) {
+        if let Some((origin, loom)) = owner.target.clone().filter(|_| owner.due(Instant::now())) {
             owner.next = Some(Instant::now() + POLL_INTERVAL);
             let settings = self
                 .naming_document
@@ -212,4 +214,22 @@ impl Application {
         }
         self.pin_interaction_remote = owner;
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unsupported_peer_is_reprobed_without_changing_target() {
+    let mut owner = Owner {
+        target: Some(("origin".into(), "loom".into())),
+        generation: Some("old".into()),
+        ..Owner::default()
+    };
+    let now = Instant::now();
+    owner.retry(Error::Http(crate::live_relay_http::Error::Status(404)), now);
+    let retry = now + Duration::from_secs(60);
+    assert_eq!(owner.deadline(), Some(retry));
+    assert!(!owner.due(retry - Duration::from_millis(1)));
+    assert!(owner.due(retry));
+    assert_eq!(owner.target.as_ref().unwrap().1, "loom");
+    assert!(owner.generation.is_none());
 }

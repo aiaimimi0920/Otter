@@ -5,7 +5,10 @@ use super::{
 };
 use crate::{
     app_settings_document::{BeautifySavedTemplate, SavedHeader, SavedRatio},
-    desktop::{application::appearance::Shared, export::source_resolution::beautify::Header},
+    desktop::{
+        application::appearance::{Receipt, Shared},
+        export::source_resolution::beautify::Header,
+    },
     ui_text::text,
 };
 use otter_core::beautify_layout::Ratio;
@@ -23,7 +26,7 @@ pub(super) const ID: i32 = 317;
 #[derive(Default)]
 pub(super) struct Button<'a> {
     pub profile: Option<&'a Shared>,
-    saving: bool,
+    saving: Option<Receipt>,
     shown: Option<(&'static str, bool)>,
 }
 impl<'a> Button<'a> {
@@ -104,9 +107,9 @@ pub(super) unsafe fn event(panel: &mut Panel, forget: bool) {
     } else {
         draft
     };
-    match profile.start(|doc| doc.set_export_beautify_default(next)) {
-        Ok(()) => {
-            panel.remember.saving = true;
+    match profile.save_template(|doc| doc.set_export_beautify_default(next)) {
+        Ok(receipt) => {
+            panel.remember.saving = Some(receipt);
             panel.custom_status = None;
         }
         Err(error) => {
@@ -118,14 +121,14 @@ pub(super) unsafe fn event(panel: &mut Panel, forget: bool) {
 
 pub(super) unsafe fn refresh(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
     let profile = panel.remember.profile;
-    if panel.remember.saving {
-        if let Some(result) = profile.and_then(Shared::poll) {
-            panel.remember.saving = false;
+    if let Some(receipt) = &panel.remember.saving {
+        if let Some(result) = profile.and_then(|shared| receipt.poll(shared)) {
+            panel.remember.saving = None;
             panel.custom_status = result.err().map(|_| text("beautify-memory-failed").into());
         }
     }
     let selected = profile.and_then(Shared::saved_template);
-    let key = if panel.remember.saving {
+    let key = if panel.remember.saving.is_some() {
         "beautify-memory-saving"
     } else if let Some(template) = selected {
         if snapshot(&panel.beautify).as_ref() == Some(&template) {
@@ -144,5 +147,5 @@ pub(super) unsafe fn refresh(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
         let _ = EnableWindow(button, visible.1);
         let _ = InvalidateRect(Some(button), None, false);
     }
-    Ok(panel.remember.saving)
+    Ok(panel.remember.saving.is_some())
 }

@@ -1,5 +1,6 @@
 //! Stage under the consented directory object. Publish by basename on the
 //! same open file; neither publication nor cleanup resolves a DOS path again.
+use crate::desktop::record_entry::codec::{self, Format};
 use std::{
     fs::File,
     io::{self, Write},
@@ -34,7 +35,7 @@ fn status(s: NTSTATUS) -> io::Result<()> {
 pub(in crate::desktop) struct Staged {
     file: File,
     published: bool,
-    recording: Option<crate::desktop::record_entry::codec::Format>,
+    recording: Option<Format>,
 }
 impl Staged {
     pub(in crate::desktop) fn prepare_recording(
@@ -45,12 +46,32 @@ impl Staged {
     ) -> io::Result<Self> {
         Self::prepare_recording_with_sync(directory, source, choice, cancel, File::sync_all)
     }
+    pub(in crate::desktop) fn prepare_direct_mp4(
+        directory: &File,
+        source: &mut otter_runtime::record_session::Recording,
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
+        Self::prepare_movie(directory, Format::Mp4, cancel, File::sync_all, |out| {
+            codec::copy_direct_mp4(source, out, cancel)
+        })
+    }
     fn prepare_recording_with_sync(
         directory: &File,
         source: otter_runtime::record_session::Recording,
         choice: crate::desktop::record_entry::codec::Choice,
         cancel: &AtomicBool,
         sync: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        Self::prepare_movie(directory, choice.format, cancel, sync, |out| {
+            codec::encode(source, out, choice, cancel)
+        })
+    }
+    fn prepare_movie(
+        directory: &File,
+        format: Format,
+        cancel: &AtomicBool,
+        sync: impl FnOnce(&File) -> io::Result<()>,
+        encode: impl FnOnce(&mut File) -> io::Result<()>,
     ) -> io::Result<Self> {
         if cancel.load(Ordering::Acquire) {
             return Err(io::Error::new(
@@ -59,7 +80,7 @@ impl Staged {
             ));
         }
         let mut staged = Self::recording_file(directory)?;
-        crate::desktop::record_entry::codec::encode(source, &mut staged.file, choice, cancel)?;
+        encode(&mut staged.file)?;
         sync(&staged.file)?;
         if cancel.load(Ordering::Acquire) {
             return Err(io::Error::new(
@@ -67,7 +88,7 @@ impl Staged {
                 "recording export cancelled",
             ));
         }
-        staged.recording = Some(choice.format);
+        staged.recording = Some(format);
         Ok(staged)
     }
     #[cfg(test)]

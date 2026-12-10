@@ -75,6 +75,11 @@ impl Editor {
         }
         validate(offset)?;
         for stroke in &mut self.elements {
+            if let Some(mut clip) = stroke.visual_clip() {
+                clip.x += f64::from(offset.x);
+                clip.y += f64::from(offset.y);
+                stroke.set_visual_clip(clip)?;
+            }
             for point in &mut stroke.points {
                 let translated = Point {
                     x: point.x + offset.x,
@@ -190,6 +195,7 @@ impl Editor {
             text: None,
             mosaic_cell: self.style.mosaic_cell(),
             effect_rect: false,
+            visual_clip: None,
             solid_mask: self.style.solid_mask().filter(|_| tool == Tool::Mosaic),
             serial_arrow_tip: None,
             lens: (tool == Tool::Magnifier).then(Lens::default),

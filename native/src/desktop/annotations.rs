@@ -221,7 +221,7 @@ pub(super) unsafe fn draw_scene(
                     vp.origin.x += offset.x * vp.scale;
                     vp.origin.y += offset.y * vp.scale;
                 }
-                (stroke, vp)
+                (stroke, vp, viewport)
             })
     };
     // After undoing/deleting the last effect, release its cache on the next frame rather than waiting for window destruction.
@@ -303,6 +303,9 @@ pub(super) unsafe fn draw_scene(
                     position.origin.y += offset.y * position.scale;
                 }
             }
+            let _clip = stroke.visual_clip().map(|clip| {
+                super::render_frame::Clip::push(target, &visual_clip_rect(clip, position))
+            });
             if rank == 4 {
                 magnifier::draw(target, pass, stroke, position)?;
             } else if let Some(texture) =
@@ -316,6 +319,15 @@ pub(super) unsafe fn draw_scene(
         }
     }
     Ok(())
+}
+
+fn visual_clip_rect(clip: crate::crop_geometry::Rect, viewport: Viewport) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: viewport.origin.x + clip.x as f32 * viewport.scale,
+        top: viewport.origin.y + clip.y as f32 * viewport.scale,
+        right: viewport.origin.x + (clip.x + clip.width) as f32 * viewport.scale,
+        bottom: viewport.origin.y + (clip.y + clip.height) as f32 * viewport.scale,
+    }
 }
 
 unsafe fn draw_stroke(

@@ -151,6 +151,12 @@ impl Application {
             Action::ReuseBatch(items) => {
                 self.restore_history(document, items)?;
             }
+            Action::ReuseBatchUnavailable => {
+                return Err(Error::new(
+                    E_FAIL,
+                    crate::ui_text::text("app-history-preview-unavailable"),
+                ));
+            }
             Action::Recapture(last) => {
                 // Close the popup first; recapture flushes DWM before opening the selector.
                 self.history_window.take();

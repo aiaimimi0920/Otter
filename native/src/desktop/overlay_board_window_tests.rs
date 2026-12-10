@@ -111,7 +111,7 @@ fn interrupted_strip_drag_cannot_move_the_toolbar_or_release_another_windows_cap
         )
         .unwrap();
         let other = session.canvas_hwnd();
-        let strip = (*session.raw).strip.borrow().clone().unwrap();
+        let strip = session.state.strip.borrow().clone().unwrap();
         let h = strip.panel;
         let send = |msg, x: isize, y: isize| {
             SendMessageW(h, msg, Some(WPARAM(1)), Some(LPARAM(x | (y << 16))));
@@ -157,7 +157,7 @@ fn interrupted_pointer_gestures_discard_drafts_without_undoing_committed_ink() {
         let other =
             OverlayWindowSession::spawn(HWND::default(), bounds, false, true, true).unwrap();
         let h = session.canvas_hwnd();
-        let state = &*session.raw;
+        let state = &session.state;
         let send = |msg, flags, x: isize, y: isize| {
             SendMessageW(h, msg, Some(WPARAM(flags)), Some(LPARAM(x | (y << 16))));
         };
@@ -196,5 +196,38 @@ fn interrupted_pointer_gestures_discard_drafts_without_undoing_committed_ink() {
             let board = state.board.borrow();
             assert!(stamp.matches(board.editor()), "cancel message {cancel:#x}");
         }
+    });
+}
+
+#[test]
+fn nested_canvas_dispatch_survives_session_drop_and_cannot_publish_after_close() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let session = OverlayWindowSession::spawn(
+            HWND::default(),
+            RECT {
+                left: 0,
+                top: 0,
+                right: 240,
+                bottom: 160,
+            },
+            true,
+            true,
+            true,
+        )
+        .unwrap();
+        let hwnd = session.canvas_hwnd();
+        let state = Rc::downgrade(&session.state);
+        // Use the same ownership path as the HWND procedure. The injected
+        // nested callback retires the owning session as recording stop does.
+        with_canvas_state(hwnd, move |dispatch| {
+            with_canvas_state(hwnd, |_| drop(session)).unwrap();
+            assert!(dispatch.closed.get());
+            assert!(!IsWindow(Some(hwnd)).as_bool());
+            dispatch.apply_outcome(BoardOutcome::SavePin, true);
+            assert!(!dispatch.save_pin_requested.get());
+        })
+        .unwrap();
+        assert!(state.upgrade().is_none());
     });
 }

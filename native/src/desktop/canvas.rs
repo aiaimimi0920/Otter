@@ -151,6 +151,7 @@ pub struct Canvas {
     pub(super) frame_style: crate::pin_frame_style::Style,
     pub(super) extension_views: Option<super::extension_visuals::Bound>,
     pub(super) translation: Option<super::translation_layer::Layer>,
+    pub(super) translation_preparing: bool,
     pub(super) minified: Option<minified::Presentation>,
     pub(super) minified_source: Option<minified_source::Source>,
     pub(super) minified_opacity: f32,

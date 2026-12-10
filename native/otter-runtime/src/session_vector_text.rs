@@ -8,9 +8,10 @@ pub struct Metrics {
 pub(super) fn append(
     editor: &mut Editor,
     element: &Value,
-    serial: bool,
+    kind: &str,
     measure: &mut impl FnMut(&TextAnnotation) -> Result<Metrics, Error>,
 ) -> Result<(), Error> {
+    let serial = matches!(kind, "serial" | "serial-arrow");
     let anchor = point(element)?;
     let radius = element["style"]
         .get("cornerRadius")
@@ -33,8 +34,8 @@ pub(super) fn append(
         .get("fontFamily")
         .and_then(Value::as_str)
         .unwrap_or("Segoe UI");
-    let callout = element["type"] == "text-callout";
-    let boxed = callout || element["type"] == "text-box";
+    let callout = kind == "text-callout";
+    let boxed = callout || kind == "text-box";
     if !boxed
         && (element.get("boxWidth").is_some()
             || element.get("boxPadding").is_some()
@@ -73,7 +74,7 @@ pub(super) fn append(
         element["text"].as_str().ok_or(Error::Shape)?,
         family,
         font_size,
-        if boxed || element["type"] == "serial-arrow" {
+        if boxed || kind == "serial-arrow" {
             element["bold"].as_bool().ok_or(Error::Style)?
         } else {
             serial
@@ -155,7 +156,7 @@ pub(super) fn append(
             serial,
         )
         .map_err(|_| Error::Geometry)?;
-    if element["type"] == "serial-arrow" {
+    if kind == "serial-arrow" {
         editor
             .restore_serial_tip(point(&element["serialArrowTip"])?)
             .map_err(|_| Error::Geometry)?;

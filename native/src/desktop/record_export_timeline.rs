@@ -124,12 +124,20 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn paint_timeline(
         let selected_idx = s.selected_seg.get();
         for (i, seg) in plan.segments().iter().enumerate() {
             let (mut start, mut end) = (seg.start_ms, seg.end_ms);
-            if let Some(segments_ui::TimelineDrag::SegEdge(index, is_end, ms)) = s.drag_end.get() {
+            if let Some(segments_ui::TimelineDrag::SegEdge {
+                index,
+                is_end,
+                preview_ms,
+                ..
+            }) = s.drag_end.get()
+            {
                 if index == i {
                     if is_end {
-                        end = ms.clamp(start + otter_core::record_timeline_edits::MIN_SEG_MS, b);
+                        end = preview_ms
+                            .clamp(start + otter_core::record_timeline_edits::MIN_SEG_MS, b);
                     } else {
-                        start = ms.clamp(a, end - otter_core::record_timeline_edits::MIN_SEG_MS);
+                        start = preview_ms
+                            .clamp(a, end - otter_core::record_timeline_edits::MIN_SEG_MS);
                     }
                 }
             }

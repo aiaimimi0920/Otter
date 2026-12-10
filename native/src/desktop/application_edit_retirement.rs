@@ -20,6 +20,7 @@ struct Jobs {
     resize: resize_job::Job,
     rasterize: Option<desktop::rasterize_input::Job>,
     crop: Option<desktop::crop_apply::Job>,
+    translation: desktop::translation_bake_job::Owner,
 }
 
 impl Application {
@@ -39,7 +40,7 @@ impl Application {
 }
 
 impl Jobs {
-    fn busy(&self) -> bool {
+    fn busy(&mut self) -> bool {
         self.blur.is_busy()
             || self.spotlight_blur.is_busy()
             || self.erase.is_busy()
@@ -47,6 +48,7 @@ impl Jobs {
             || self.resize.is_busy()
             || self.rasterize.is_some()
             || self.crop.is_some()
+            || !self.translation.reap_retired()
     }
 
     fn reap(&mut self) {
@@ -93,12 +95,14 @@ impl Retired {
             resize: state.resize_job.take(),
             rasterize: state.rasterize_job.take(),
             crop: state.crop_job.take(),
+            translation: std::mem::take(&mut state.extension_overlay.borrow_mut().bake),
         };
         jobs.blur.cancel(); // Also drops the pending replacement.
         jobs.spotlight_blur.cancel();
         jobs.erase.cancel();
         jobs.flip.cancel();
         jobs.resize.cancel();
+        jobs.translation.revoke();
         if let Some(job) = &jobs.rasterize {
             job.cancel();
         }

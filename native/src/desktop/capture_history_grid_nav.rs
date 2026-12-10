@@ -89,7 +89,7 @@ pub(super) unsafe fn key_down(hwnd: HWND, state: &State, wp: WPARAM) -> bool {
                 let _ = layout::clamp_and_invalidate(hwnd, state);
                 return true;
             }
-            Focus::Card(rank) => reuse_action(state, rank),
+            Focus::Card(rank) => card_activation(state, rank, ctrl),
             Focus::Search => None,
         };
         if let Some(action) = action {
@@ -102,6 +102,14 @@ pub(super) unsafe fn key_down(hwnd: HWND, state: &State, wp: WPARAM) -> bool {
         return true;
     }
     false
+}
+
+pub(super) fn card_activation(state: &State, rank: usize, batch: bool) -> Option<Action> {
+    if batch {
+        batch_reuse_action(state)
+    } else {
+        reuse_action(state, rank)
+    }
 }
 
 fn next_tab_focus(cur: Focus, back: bool, colors: usize, shots: usize) -> Focus {
@@ -185,18 +193,25 @@ pub(super) fn reuse_action(state: &State, rank: usize) -> Option<Action> {
 }
 
 pub(super) fn batch_reuse_action(state: &State) -> Option<Action> {
-    let keys = state.grid.borrow().selected.clone();
+    let grid = state.grid.borrow();
+    let keys = &grid.selected;
+    if keys.len() < 2 {
+        return None;
+    }
+    if keys.len() > crate::desktop::open_job::MAX_BATCH {
+        return Some(Action::ReuseBatchUnavailable);
+    }
     let data = state.data.borrow();
     let view = state.view.borrow();
-    let items: Vec<_> = keys
+    let items: Option<Vec<_>> = keys
         .iter()
-        .filter_map(|key| {
+        .map(|key| {
             let shot = data.by_key(key)?;
             let preview = view.previews.get(shot)?;
             Some((shot.key.clone(), preview.image.clone()))
         })
         .collect();
-    (!items.is_empty()).then_some(Action::ReuseBatch(items))
+    Some(items.map_or(Action::ReuseBatchUnavailable, Action::ReuseBatch))
 }
 
 pub(super) fn delete_action(state: &State, rank: usize) -> Option<Action> {

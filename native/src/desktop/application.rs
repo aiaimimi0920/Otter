@@ -376,7 +376,7 @@ impl Application {
         self.process_authorization();
         self.process_remote_locale();
         self.process_remote_shortcuts();
-        self.settle_appearance();
+        self.settle_appearance(visible);
         self.process_pin_interaction();
         self.process_remote_watermark();
         for doc in &self.documents {

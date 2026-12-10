@@ -37,11 +37,13 @@ pub(in crate::desktop) unsafe fn hole(
 }
 unsafe fn masks<'a>(
     target: &ID2D1RenderTarget,
-    strokes: impl Iterator<Item = (&'a Stroke, Viewport)>,
-) -> Result<Option<(D2D_RECT_F, ID2D1GeometryGroup, ID2D1PathGeometry)>> {
+    strokes: impl Iterator<Item = (&'a Stroke, Viewport, Viewport)>,
+) -> Result<Option<(D2D_RECT_F, ID2D1Geometry, ID2D1PathGeometry)>> {
     let f = target.GetFactory()?;
     let mut holes = Vec::new();
-    for (s, v) in strokes {
+    let mut domains = Vec::new();
+    let mut unbounded = false;
+    for (s, v, domain_vp) in strokes {
         let [a, b] = s.points.as_slice() else {
             continue;
         };
@@ -70,6 +72,15 @@ unsafe fn masks<'a>(
         } else {
             geometry
         };
+        let geometry = if let Some(domain) = s.visual_clip() {
+            let clip = f.CreateRectangleGeometry(&visual_clip_rect(domain, domain_vp))?;
+            let clipped = combine(&f, &geometry, &clip.cast()?, D2D1_COMBINE_MODE_INTERSECT)?;
+            domains.push(Some(clip.cast()?));
+            clipped.cast()?
+        } else {
+            unbounded = true;
+            geometry
+        };
         holes.push(Some(geometry));
     }
     if holes.is_empty() {
@@ -83,12 +94,32 @@ unsafe fn masks<'a>(
         right,
         bottom,
     };
-    let outer = f.CreateRectangleGeometry(&outer_rect)?;
+    let outer: ID2D1Geometry = f.CreateRectangleGeometry(&outer_rect)?.cast()?;
+    let holes: ID2D1Geometry = group.cast()?;
+    if unbounded {
+        let dark = combine(&f, &outer, &holes, D2D1_COMBINE_MODE_EXCLUDE)?;
+        return Ok(Some((outer_rect, holes, dark)));
+    }
+    let domains: ID2D1Geometry = f
+        .CreateGeometryGroup(D2D1_FILL_MODE_WINDING, &domains)?
+        .cast()?;
+    let visible = combine(&f, &outer, &domains, D2D1_COMBINE_MODE_INTERSECT)?;
+    let dark = combine(&f, &visible.cast()?, &holes, D2D1_COMBINE_MODE_EXCLUDE)?;
+    let sharp = combine(&f, &outer, &dark.cast()?, D2D1_COMBINE_MODE_EXCLUDE)?;
+    Ok(Some((outer_rect, sharp.cast()?, dark)))
+}
+
+unsafe fn combine(
+    f: &ID2D1Factory,
+    a: &ID2D1Geometry,
+    b: &ID2D1Geometry,
+    mode: D2D1_COMBINE_MODE,
+) -> Result<ID2D1PathGeometry> {
     let mask = f.CreatePathGeometry()?;
     let sink = mask.Open()?;
-    outer.CombineWithGeometry(&group, D2D1_COMBINE_MODE_EXCLUDE, None, 0.25, &sink)?;
+    a.CombineWithGeometry(b, mode, None, 0.25, &sink)?;
     sink.Close()?;
-    Ok(Some((outer_rect, group, mask)))
+    Ok(mask)
 }
 
 pub(super) unsafe fn draw_raster<'a>(
@@ -96,7 +127,7 @@ pub(super) unsafe fn draw_raster<'a>(
     image: &crate::blur_image::BlurImage,
     viewport: Viewport,
     cache: &mut Cache,
-    strokes: impl Iterator<Item = (&'a Stroke, Viewport)>,
+    strokes: impl Iterator<Item = (&'a Stroke, Viewport, Viewport)>,
     opacity: f32,
     sharp: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -110,7 +141,7 @@ pub(super) unsafe fn draw_raster<'a>(
         let _layer = super::super::annotation_opacity::push_mask_mode(
             target,
             bounds,
-            holes.cast()?,
+            holes,
             D2D1_ANTIALIAS_MODE_ALIASED,
         );
         sharp()?;
@@ -170,7 +201,7 @@ pub(super) unsafe fn draw<'a>(
     blur_image: Option<&crate::blur_image::BlurImage>,
     viewport: Viewport,
     cache: &mut Cache,
-    strokes: impl Iterator<Item = (&'a Stroke, Viewport)>,
+    strokes: impl Iterator<Item = (&'a Stroke, Viewport, Viewport)>,
 ) -> Result<()> {
     if percent == 0 && blur_image.is_none() {
         return Ok(());

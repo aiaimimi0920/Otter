@@ -204,13 +204,9 @@ unsafe fn run(owner: HWND) -> Result<()> {
         return Ok(());
     }
     if movie.direct_mp4() {
-        if let Some(saved) = export_dialog::deliver::publish_to_default_saved(
-            owner,
-            Some(recorded_rect),
-            movie,
-            codec::Choice::full(codec::Format::Mp4),
-            None,
-        )? {
+        if let Some(saved) =
+            export_dialog::deliver::publish_direct_mp4(owner, recorded_rect, movie)?
+        {
             let _ = direct_toast::show(owner, saved, recorded_rect);
         }
         return Ok(());

@@ -3,6 +3,7 @@ use super::{
     canvas::Canvas,
     display_frame::Frame,
     extension_document::{Owner, Source},
+    translation_bake_job::{Input, Outcome, Request},
     translation_blocks::Blocks,
     translation_export_bake::{Data, Frozen, Map},
     translation_overrides::{Mode, Table},
@@ -50,21 +51,21 @@ impl Layer {
         revision: u64,
         cached: Option<Self>,
         active: bool,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Prepared> {
         let cached = cached.filter(|l| {
             l.source.matches(&canvas.editor, None)
                 && super::translation_blocks::source_key(&document.store, Some(revision)).as_ref()
                     == Some(&l.blocks.key)
         });
         if !active {
-            return Ok(cached.map(|mut layer| {
+            return Ok(Prepared::Ready(cached.map(|mut layer| {
                 layer.active = false;
                 layer.editing = None;
                 layer
-            }));
+            })));
         }
         let Some(image) = canvas.image.as_ref() else {
-            return Ok(None);
+            return Ok(Prepared::Ready(None));
         };
         let size = (image.width, image.height);
         let visible = canvas.editor.annotation_frame().unwrap_or(Rect {
@@ -76,27 +77,50 @@ impl Layer {
         let map = Map::new(canvas.editor.raster_base_projection());
         let Some(blocks) = Blocks::read(&document.store, revision, size, map.pixel_region(visible))
         else {
-            return Ok(None);
+            return Ok(Prepared::Ready(None));
         };
         let overrides = document.translations.load(&blocks.key);
         let mode = overrides.map(|o| o.mode()).unwrap_or_default();
         if let Some(mut old) = cached.filter(|l| l.mode == mode && *l.blocks == blocks) {
             old.active = true;
             old.editing = None;
-            return Ok(Some(old));
+            return Ok(Prepared::Ready(Some(old)));
         }
-        let data = Data::prepare(image, &blocks, map, overrides)?;
-        Ok(Some(Self {
-            source: Source::capture(canvas, None),
+        let input = Input {
+            image: image.clone(),
             blocks: Arc::new(blocks),
+            map,
+            table: document.translations.clone(),
+        };
+        if input.heavy() {
+            return Ok(Prepared::Pending(Request {
+                input,
+                source: Source::capture(canvas, None),
+                stamp: document.stamp(),
+                outcome: Outcome::Initial,
+            }));
+        }
+        let data = Data::prepare(&input.image, &input.blocks, map, overrides)?;
+        Ok(Prepared::Ready(Some(Self::new(
+            Source::capture(canvas, None),
+            input.blocks,
+            data,
+            mode,
+        ))))
+    }
+
+    pub(super) fn new(source: Source, blocks: Arc<Blocks>, data: Data, mode: Mode) -> Self {
+        Self {
+            source,
+            blocks,
             render: Frozen(Arc::new(data)),
             key_peek: false,
             toolbar_peek: false,
             editing: None,
             target: None,
             mode,
-            active,
-        }))
+            active: true,
+        }
     }
 
     pub(super) fn current(&self, canvas: &Canvas, frame: Option<&Frame>) -> bool {
@@ -133,6 +157,11 @@ impl Layer {
             origin.y + (map.origin[1] + rect.bottom() as f32 * map.scale[1]) * scale,
         ]
     }
+}
+
+pub(super) enum Prepared {
+    Ready(Option<Layer>),
+    Pending(Request),
 }
 
 pub(super) fn visible(canvas: &Canvas, frame: Option<&Frame>) -> Option<Frozen> {
@@ -179,17 +208,30 @@ pub(super) unsafe fn change(
         return Ok(());
     }
     let overrides = table.load(&layer.blocks.key);
-    let data = if overrides.map(|r| r.mode()).unwrap_or(Mode::default()) == old_mode {
+    let mode = overrides.map(|o| o.mode()).unwrap_or_default();
+    let mut bake = state.extension_overlay.borrow_mut();
+    bake.bake.revoke();
+    let data = if mode == old_mode {
         layer.render.0.restyle(&layer.blocks, overrides)?
     } else {
-        Data::prepare(
-            canvas.image.as_ref().expect("bound static image"),
-            &layer.blocks,
-            layer.render.0.map,
-            overrides,
-        )?
+        let input = Input {
+            image: canvas.image.as_ref().expect("bound static image").clone(),
+            blocks: layer.blocks.clone(),
+            map: layer.render.0.map,
+            table: table.clone(),
+        };
+        if input.heavy() {
+            let request = Request {
+                input,
+                source: Source::capture(&canvas, None),
+                stamp: document.stamp(),
+                outcome: Outcome::Mode(layer.render.0.identity.clone()),
+            };
+            return bake.bake.submit(hwnd, request);
+        }
+        Data::prepare(&input.image, &input.blocks, input.map, overrides)?
     };
-    let mode = overrides.map(|o| o.mode()).unwrap_or_default();
+    drop(bake);
     document.translation_changed(table);
     let layer = canvas.translation.as_mut().unwrap();
     layer.render = Frozen(Arc::new(data));

@@ -287,3 +287,41 @@ fn rotated_diamond_redaction_survives_partial_strip_cut_with_valid_quads_and_und
     assert_eq!(editor.elements().len(), 1);
     assert_eq!(editor.elements()[0].rotation, 45.0);
 }
+
+#[test]
+fn rotated_redaction_cut_preserves_one_identity_across_both_sides_and_history() {
+    let mut editor = solid_editor(64, 64, [20, 40, 60, 255]);
+    editor.begin(Tool::Mosaic, p(18.0, 18.0)).unwrap();
+    editor.mark_effect_rect().unwrap();
+    editor.extend(p(46.0, 46.0)).unwrap();
+    assert!(editor.commit());
+    assert!(editor.rotate(0, 45.0).unwrap());
+    let original = editor.elements()[0].annotation_id().to_owned();
+    apply_strip(
+        &mut editor,
+        StripOp::Cut {
+            axis: Axis::Horizontal,
+            start: 30,
+            end: 34,
+            seam_hint: false,
+        },
+    );
+    let ids = |editor: &Editor| {
+        editor
+            .elements()
+            .iter()
+            .map(|s| s.annotation_id().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let first = ids(&editor);
+    assert!(first.len() >= 2);
+    assert_eq!(first[0], original);
+    assert_eq!(
+        first.iter().collect::<std::collections::HashSet<_>>().len(),
+        first.len()
+    );
+    assert!(editor.undo());
+    assert_eq!(ids(&editor), [original]);
+    assert!(editor.redo());
+    assert_eq!(ids(&editor), first);
+}

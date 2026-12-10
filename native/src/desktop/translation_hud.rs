@@ -106,10 +106,17 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, id: u16) -> Result<()> {
     edit::finish(hwnd, state, true)?;
     match id {
         MODE => {
-            layer::change(hwnd, state, |table, blocks| {
-                table.toggle_mode(&blocks.key);
-                true
-            })?;
+            if !state
+                .extension_overlay
+                .borrow_mut()
+                .bake
+                .cancel_mode_change()
+            {
+                layer::change(hwnd, state, |table, blocks| {
+                    table.toggle_mode(&blocks.key);
+                    true
+                })?;
+            }
         }
         PEEK => {
             if let Some(l) = state.canvas.borrow_mut().translation.as_mut() {

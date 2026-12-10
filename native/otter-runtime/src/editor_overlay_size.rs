@@ -50,6 +50,12 @@ impl Editor {
                 None
             };
             changed.update_resize_preview(original, factors, measured, Some(Point::default()))?;
+            if !changed.map_visual_clip(|point| Point {
+                x: point.x * factors.x,
+                y: point.y * factors.y,
+            })? {
+                return Err(EditError::InvalidPoint);
+            }
         }
         if let Some(crop) = &mut snapshot.crop {
             let scale = |r: crate::crop_geometry::Rect| crate::crop_geometry::Rect {

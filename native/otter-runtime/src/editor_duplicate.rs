@@ -26,6 +26,7 @@ impl Editor {
             point.x += 12.0;
             point.y += 12.0;
         }
+        duplicated.translate_clip_from(source, Point { x: 12., y: 12. });
         let index = self.elements.len();
         self.retained_points += duplicated.points.len();
         self.elements.push(duplicated);

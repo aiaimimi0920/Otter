@@ -71,6 +71,28 @@ fn stacked_preview_preserves_single_and_renders_blue_badge_for_multi() {
 }
 
 #[test]
+fn move_or_ole_error_cannot_publish_the_original_batch_paths() {
+    use drag_transport::Outcome::*;
+    let paths = [PathBuf::from("one.png"), PathBuf::from("two.png")];
+    for (result, expected_calls) in [
+        (Ok(Moved), 0),
+        (Ok(Copied), 1),
+        (Ok(Cancelled), 1),
+        (Err(windows::Win32::Foundation::E_FAIL.into()), 0),
+    ] {
+        let expected_error = result.is_err();
+        let mut calls = 0;
+        let completed = complete_drag(result, &paths, |published| {
+            assert_eq!(published, paths);
+            calls += 1;
+            Ok(())
+        });
+        assert_eq!(completed.is_err(), expected_error);
+        assert_eq!(calls, expected_calls);
+    }
+}
+
+#[test]
 fn multi_pin_batch_stages_three_ordered_pngs_and_roundtrips_cf_hdrop() {
     unsafe {
         let _com = crate::desktop::Apartment::new().unwrap();

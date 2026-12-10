@@ -358,6 +358,7 @@ mod tool_panel_actions;
 mod tool_panel_availability;
 mod transform_handle_layout;
 mod transform_mode;
+mod translation_bake_job;
 mod translation_blocks;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 mod translation_edit_layout_tests;

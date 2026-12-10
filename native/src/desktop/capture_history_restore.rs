@@ -129,25 +129,29 @@ pub(super) unsafe fn snapshot(
     };
     ClientToScreen(source_hwnd, &mut center).ok()?;
     let monitors = crate::desktop::capture_monitors::snapshot().unwrap_or_default();
-    let items: Vec<_> = items
+    let unavailable = || {
+        Error::new(
+            E_FAIL,
+            crate::ui_text::text("app-history-preview-unavailable"),
+        )
+    };
+    if !(1..=MAX_BATCH).contains(&items.len()) {
+        return Err(unavailable());
+    }
+    // The current history may have changed since the gesture. Reject the
+    // entire request rather than pinning only the entries still present.
+    let items = items
         .into_iter()
-        .take(MAX_BATCH)
-        .filter_map(|(key, fallback)| {
-            let shot = view.data.by_key(&key)?;
-            Some(RestoreEntry {
+        .map(|(key, fallback)| {
+            let shot = view.data.by_key(&key).ok_or_else(unavailable)?;
+            Ok(RestoreEntry {
                 digest: shot.original_digest.clone(),
                 pending: shot.pending_original.clone(),
                 origin: shot.capture_origin(),
                 fallback,
             })
         })
-        .collect();
-    if items.is_empty() {
-        return Err(Error::new(
-            E_FAIL,
-            crate::ui_text::text("app-history-preview-unavailable"),
-        ));
-    }
+        .collect::<Result<Vec<_>>>()?;
     Ok(Batch {
         profile_root: view.profile_root.clone(),
         center,

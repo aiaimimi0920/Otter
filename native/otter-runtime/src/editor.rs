@@ -153,6 +153,7 @@ pub struct Stroke {
     pub mosaic_cell: f32,
     pub solid_mask: Option<Color>,
     pub effect_rect: bool,
+    visual_clip: Option<crate::crop_geometry::Rect>,
     /// Local offset from the circle center in radii. Box geometry stays exactly two points.
     pub serial_arrow_tip: Option<Point>,
     pub lens: Option<Lens>,
@@ -246,6 +247,7 @@ impl Editor {
             blur: None,
             mosaic_cell: self.style.mosaic_cell(),
             effect_rect: false,
+            visual_clip: None,
             solid_mask: self.style.solid_mask().filter(|_| tool == Tool::Mosaic),
             serial_arrow_tip: None,
             lens: (tool == Tool::Magnifier).then(Lens::default),
@@ -474,18 +476,8 @@ impl Editor {
         if self.retained_points + stroke.points.len() > MAX_TOTAL_POINTS {
             return Err(EditError::BudgetExceeded);
         }
-        for p in &stroke.points {
-            validate(Point {
-                x: p.x + offset.x,
-                y: p.y + offset.y,
-            })?;
-        }
         let mut moved = stroke.clone();
-        for point in &mut moved.points {
-            point.x += offset.x;
-            point.y += offset.y;
-        }
-        moved.reanchor_translated_lens(stroke)?;
+        moved.update_translation_preview(stroke, offset)?;
         let original = std::mem::replace(&mut self.elements[index], moved);
         self.retained_points += original.points.len();
         self.retained_points -= self.history.record(Entry::replaced(index, original));
@@ -493,6 +485,9 @@ impl Editor {
         Ok(true)
     }
 }
+
+#[path = "editor_visual_clip.rs"]
+mod visual_clip;
 
 #[path = "editor_resize.rs"]
 pub mod resize;

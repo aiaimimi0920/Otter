@@ -9,7 +9,7 @@ use otter_core::tool_style_presets::ToolStylePresets;
 use std::{
     cell::RefCell,
     path::PathBuf,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -24,10 +24,30 @@ pub(in crate::desktop) struct Shared(Rc<RefCell<Owner>>);
 #[derive(Default)]
 struct Owner {
     context: Option<Context>,
+    projected_document: Option<Arc<Document>>,
     saved: Option<BeautifySavedTemplate>,
     presets: ToolStylePresets,
     job: Option<Save>,
     settled: Option<locale::SavedSettings>,
+    preset_failed: bool,
+}
+impl Owner {
+    fn project_document(&mut self, document: &Arc<Document>) {
+        if self
+            .projected_document
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, document))
+        {
+            return;
+        }
+        self.saved = document
+            .export_beautify_default()
+            .expect("validated template");
+        self.presets = document
+            .tool_style_presets()
+            .expect("validated style presets");
+        self.projected_document = Some(document.clone());
+    }
 }
 struct Context {
     source: Option<Arc<Source>>,
@@ -36,9 +56,21 @@ struct Context {
     notify: Notify,
 }
 struct Save {
+    completion: Option<Weak<SaveResult>>,
     cancel: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<locale::SavedSettings, locale::Outcome>>>,
+}
+
+type SaveResult = RefCell<Option<Result<(), String>>>;
+
+pub(in crate::desktop) struct Receipt(Rc<SaveResult>);
+
+impl Receipt {
+    pub(in crate::desktop) fn poll(&self, shared: &Shared) -> Option<Result<(), String>> {
+        shared.reap();
+        self.0.borrow_mut().take()
+    }
 }
 impl Drop for Save {
     fn drop(&mut self) {
@@ -56,6 +88,7 @@ impl Shared {
         Self(Rc::new(RefCell::new(Owner {
             saved: document.export_beautify_default().unwrap(),
             presets: document.tool_style_presets().unwrap(),
+            projected_document: Some(document.clone()),
             context: Some(Context {
                 source: Some(source),
                 path,
@@ -80,8 +113,23 @@ impl Shared {
         let owner = self.0.borrow();
         owner.job.is_some() || owner.settled.is_some()
     }
-    pub(in crate::desktop) fn start(
+    pub(in crate::desktop) fn save_preset(
         &self,
+        edit: impl FnOnce(&mut Document) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.start(None, edit)
+    }
+    pub(in crate::desktop) fn save_template(
+        &self,
+        edit: impl FnOnce(&mut Document) -> Result<(), String>,
+    ) -> Result<Receipt, String> {
+        let completion = Rc::new(RefCell::new(None));
+        self.start(Some(Rc::downgrade(&completion)), edit)?;
+        Ok(Receipt(completion))
+    }
+    fn start(
+        &self,
+        completion: Option<Weak<SaveResult>>,
         edit: impl FnOnce(&mut Document) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut owner = self.0.borrow_mut();
@@ -107,32 +155,32 @@ impl Shared {
             })
             .map_err(|error| error.to_string())?;
         owner.job = Some(Save {
+            completion,
             cancel,
             ready,
             worker: Some(worker),
         });
         Ok(())
     }
-    pub(in crate::desktop) fn poll(&self) -> Option<Result<(), String>> {
+    fn reap(&self) {
         let mut owner = self.0.borrow_mut();
-        let job = owner.job.as_mut()?;
-        if !job.worker.as_ref()?.is_finished() {
-            return None;
+        if !owner
+            .job
+            .as_ref()
+            .and_then(|j| j.worker.as_ref())
+            .is_some_and(|w| w.is_finished())
+        {
+            return;
         }
-        let result = job.worker.take()?.join();
-        owner.job = None;
-        Some(match result {
+        let mut job = owner.job.take().expect("finished appearance job");
+        let result = job
+            .worker
+            .take()
+            .expect("finished appearance worker")
+            .join();
+        let result = match result {
             Ok(Ok(saved)) => {
-                owner.saved = saved
-                    .source
-                    .document()
-                    .export_beautify_default()
-                    .expect("validated template");
-                owner.presets = saved
-                    .source
-                    .document()
-                    .tool_style_presets()
-                    .expect("validated style presets");
+                owner.project_document(saved.source.document());
                 if let Some(context) = &mut owner.context {
                     context.document = saved.source.document().clone();
                     context.source = Some(saved.source.clone());
@@ -145,7 +193,14 @@ impl Shared {
                 Err(error)
             }
             _ => Err("Settings transaction cancelled or incomplete".into()),
-        })
+        };
+        if let Some(completion) = &job.completion {
+            if let Some(receipt) = completion.upgrade() {
+                *receipt.borrow_mut() = Some(result);
+            }
+        } else {
+            owner.preset_failed |= result.is_err();
+        }
     }
     pub(super) fn deadline(&self) -> Option<Instant> {
         let owner = self.0.borrow();
@@ -160,8 +215,8 @@ impl Application {
         self.appearance.active()
     }
 
-    pub(super) fn settle_appearance(&mut self) {
-        self.appearance.poll();
+    pub(super) unsafe fn settle_appearance(&mut self, visible: bool) {
+        self.appearance.reap();
         let result = self.appearance.0.borrow_mut().settled.take();
         if let Some(saved) = result {
             self.naming_document = saved.source.document().clone();
@@ -175,6 +230,21 @@ impl Application {
                 }
             }
         }
+        if !self.modals.blocked() {
+            let failed = std::mem::take(&mut self.appearance.0.borrow_mut().preset_failed);
+            if failed && visible && !self.exit_requested.get() {
+                use windows::{
+                    core::{w, HSTRING},
+                    Win32::UI::WindowsAndMessaging::*,
+                };
+                crate::desktop::modal_message::show(
+                    None,
+                    &HSTRING::from(crate::ui_text::text("preset-slot-save-failed")),
+                    w!("Otter"),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+        }
     }
 
     pub(super) fn refresh_appearance_context(&self) {
@@ -182,34 +252,103 @@ impl Application {
             return;
         }
         // The shared profile busy check also reads the appearance owner.
-        let context = self
-            .naming_profile_target
-            .as_ref()
-            .filter(|target| {
-                !self.locale_busy()
-                    && self.naming_save_job.is_none()
-                    && self.naming_import_job.is_none()
-                    && !self.exit_requested.get()
-                    && !self.session_end.paused()
-                    && self.naming_source.as_ref().is_none_or(|s| {
-                        s.recovery_target().is_none() && s.path() == target.as_path()
-                    })
-            })
-            .map(|path| Context {
-                source: self.naming_source.clone(),
-                path: path.clone(),
-                document: self.naming_document.clone(),
-                notify: self.execution_wake.callback(),
-            });
+        let target = self.naming_profile_target.as_ref().filter(|target| {
+            !self.locale_busy()
+                && self.naming_save_job.is_none()
+                && self.naming_import_job.is_none()
+                && !self.exit_requested.get()
+                && !self.session_end.paused()
+                && self
+                    .naming_source
+                    .as_ref()
+                    .is_none_or(|s| s.recovery_target().is_none() && s.path() == target.as_path())
+        });
         let mut owner = self.appearance.0.borrow_mut();
-        owner.context = context;
-        owner.saved = self
-            .naming_document
-            .export_beautify_default()
-            .expect("validated template");
-        owner.presets = self
-            .naming_document
-            .tool_style_presets()
-            .expect("validated style presets");
+        owner.project_document(&self.naming_document);
+        // Writability can change without a new document. Recheck the gate,
+        // but keep the prepared path and callback across ordinary messages.
+        let Some(path) = target else {
+            owner.context = None;
+            return;
+        };
+        if owner.context.as_ref().is_some_and(|current| {
+            current.path == *path
+                && Arc::ptr_eq(&current.document, &self.naming_document)
+                && match (&current.source, &self.naming_source) {
+                    (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }) {
+            return;
+        }
+        owner.context = Some(Context {
+            source: self.naming_source.clone(),
+            path: path.clone(),
+            document: self.naming_document.clone(),
+            notify: self.execution_wake.callback(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use otter_core::tool_style_presets::{PresetFamily, StylePresetSlot};
+
+    #[test]
+    fn appearance_save_routes_failure_to_its_request_owner() {
+        let shared = Shared::default();
+        let receipt = Receipt(Rc::new(RefCell::new(None)));
+        for completion in [Some(Rc::downgrade(&receipt.0)), None] {
+            let worker = std::thread::spawn(|| {
+                Err(locale::Outcome::Failed("fixture publish failure".into()))
+            });
+            let modal = completion.is_some();
+            shared.0.borrow_mut().job = Some(Save {
+                completion,
+                cancel: Arc::default(),
+                ready: Arc::default(),
+                worker: Some(worker),
+            });
+            let start = Instant::now();
+            while shared.active() {
+                shared.reap();
+                assert!(start.elapsed() < std::time::Duration::from_secs(2));
+                std::thread::yield_now();
+            }
+            assert_eq!(shared.0.borrow().preset_failed, !modal);
+            assert_eq!(
+                receipt.poll(&shared),
+                modal.then(|| Err("fixture publish failure".into())),
+            );
+            assert!(receipt.poll(&shared).is_none());
+        }
+    }
+
+    #[test]
+    fn appearance_projection_replaces_values_only_for_a_new_settings_document() {
+        let mut owner = Owner::default();
+        let initial = Arc::new(Document::default());
+        owner.project_document(&initial);
+        owner.project_document(&initial);
+        assert_eq!(Arc::strong_count(&initial), 2);
+
+        let mut updated = (*initial).clone();
+        let family = PresetFamily::StrokeAndShape;
+        let StylePresetSlot::Geometry(mut style) = owner.presets.slot(family, 0) else {
+            unreachable!()
+        };
+        style.width = 23.0;
+        updated
+            .write_style_preset(0, StylePresetSlot::Geometry(style))
+            .unwrap();
+        let updated = Arc::new(updated);
+        owner.project_document(&updated);
+        assert_eq!(Arc::strong_count(&initial), 1);
+        assert_eq!(
+            owner.presets.slot(family, 0),
+            StylePresetSlot::Geometry(style)
+        );
     }
 }

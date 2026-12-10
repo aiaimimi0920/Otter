@@ -10,7 +10,13 @@ use player::{set_scrub_ms, ScrubFocus};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TimelineDrag {
     Trim(bool),
-    SegEdge(usize, bool, u32),
+    SegEdge {
+        index: usize,
+        is_end: bool,
+        press_x: i32,
+        original_ms: u32,
+        preview_ms: u32,
+    },
     NewSeg(i32, u32, u32, bool),
     SegClick(usize, i32, bool),
 }
@@ -135,6 +141,36 @@ pub(super) unsafe fn px_to_ms(bar: HWND, x: i32, duration: u32) -> u32 {
     (rel.clamp(0.0, 1.0) * f64::from(duration)).round() as u32
 }
 
+fn segment_edge_ms(
+    original_ms: u32,
+    press_x: i32,
+    x: i32,
+    span_px: i64,
+    duration: u32,
+    deadzone_px: i32,
+) -> u32 {
+    let delta_px = i64::from(x) - i64::from(press_x);
+    if delta_px.abs() < i64::from(deadzone_px) {
+        return original_ms;
+    }
+    // Absolute hit coordinates are rounded for drawing. Apply relative
+    // movement to the exact stored value instead of re-quantizing it.
+    let delta_ms = (delta_px as f64 * f64::from(duration) / span_px as f64).round() as i64;
+    (i64::from(original_ms) + delta_ms).clamp(0, i64::from(duration)) as u32
+}
+
+unsafe fn dragged_edge_ms(bar: HWND, duration: u32, press_x: i32, x: i32, original: u32) -> u32 {
+    let (_, _, span_px, _) = bar_metrics(bar, duration);
+    segment_edge_ms(
+        original,
+        press_x,
+        x,
+        span_px,
+        duration,
+        modal_shell::px(bar, 4),
+    )
+}
+
 pub(super) unsafe fn begin_timeline_drag(
     bar: HWND,
     dialog: HWND,
@@ -157,13 +193,18 @@ pub(super) unsafe fn begin_timeline_drag(
     let plan = s.plan.borrow();
     for (index, seg) in plan.segments().iter().enumerate() {
         let (xs, xe) = (px_at(seg.start_ms), px_at(seg.end_ms));
-        if (x - xs).abs() <= ear_hot && (x - xs).abs() <= (x - xe).abs() {
+        let (ds, de) = (x.abs_diff(xs), x.abs_diff(xe));
+        if ds.min(de) <= ear_hot as u32 {
             s.selected_seg.set(Some(index));
-            return TimelineDrag::SegEdge(index, false, seg.start_ms);
-        }
-        if (x - xe).abs() <= ear_hot {
-            s.selected_seg.set(Some(index));
-            return TimelineDrag::SegEdge(index, true, seg.end_ms);
+            let is_end = de < ds;
+            let original_ms = if is_end { seg.end_ms } else { seg.start_ms };
+            return TimelineDrag::SegEdge {
+                index,
+                is_end,
+                press_x: x,
+                original_ms,
+                preview_ms: original_ms,
+            };
         }
     }
     if let Some(index) = plan.hit_segment(ms) {
@@ -186,11 +227,26 @@ pub(super) unsafe fn update_timeline_drag(
             set_scrub_ms(bar, dialog, s, x, end);
             drag
         }
-        TimelineDrag::SegEdge(index, is_end, _) => {
+        TimelineDrag::SegEdge {
+            index,
+            is_end,
+            press_x,
+            original_ms,
+            preview_ms,
+        } => {
             // Only commit at release; sweeping over another segment and back
             // must not delete it, and losing capture must leave the plan intact.
-            let _ = InvalidateRect(Some(bar), None, false);
-            TimelineDrag::SegEdge(index, is_end, px_to_ms(bar, x, s.preview.duration))
+            let next_ms = dragged_edge_ms(bar, s.preview.duration, press_x, x, original_ms);
+            if next_ms != preview_ms {
+                let _ = InvalidateRect(Some(bar), None, false);
+            }
+            TimelineDrag::SegEdge {
+                index,
+                is_end,
+                press_x,
+                original_ms,
+                preview_ms: next_ms,
+            }
         }
         TimelineDrag::NewSeg(ax, ams, _, moved) => {
             let moved = moved || (x - ax).abs() >= modal_shell::px(bar, 4);
@@ -216,17 +272,25 @@ pub(super) unsafe fn finish_timeline_drag(
 ) {
     match drag {
         TimelineDrag::Trim(end) => return set_scrub_ms(bar, dialog, s, x, end),
-        TimelineDrag::SegEdge(index, is_end, _) => {
-            let ms = px_to_ms(bar, x, s.preview.duration);
-            let mut plan = s.plan.borrow_mut();
-            if let Some(seg) = plan.segments().get(index).copied() {
-                let [a, b] = if is_end {
-                    [seg.start_ms, ms]
-                } else {
-                    [ms, seg.end_ms]
-                };
-                if let Some(i) = plan.resize_segment(index, a, b) {
-                    s.selected_seg.set(Some(i));
+        TimelineDrag::SegEdge {
+            index,
+            is_end,
+            press_x,
+            original_ms,
+            ..
+        } => {
+            let ms = dragged_edge_ms(bar, s.preview.duration, press_x, x, original_ms);
+            if ms != original_ms {
+                let mut plan = s.plan.borrow_mut();
+                if let Some(seg) = plan.segments().get(index).copied() {
+                    let [a, b] = if is_end {
+                        [seg.start_ms, ms]
+                    } else {
+                        [ms, seg.end_ms]
+                    };
+                    if let Some(i) = plan.resize_segment(index, a, b) {
+                        s.selected_seg.set(Some(i));
+                    }
                 }
             }
         }
@@ -256,4 +320,28 @@ pub(super) unsafe fn finish_timeline_drag(
         }
     }
     update(dialog, s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_edge_uses_exact_time_and_relative_pointer_motion() {
+        let edge_at = |x| segment_edge_ms(10_123, 53, x, 500, 100_000, 4);
+        let mut plan = TimelinePlan::new(0, 100_000);
+        let index = plan.upsert_segment(10_123, 20_456, SegmentOp::Cut).unwrap();
+        for x in [53, 55, 50] {
+            assert_eq!(edge_at(x), plan.segments()[index].start_ms);
+        }
+        assert_eq!(edge_at(58), 11_123);
+        assert_eq!(edge_at(48), 9_123);
+        assert_eq!(
+            edge_at(53),
+            10_123,
+            "returning to the press point restores the exact boundary"
+        );
+        assert_eq!(edge_at(-600), 0);
+        assert_eq!(edge_at(600), 100_000);
+    }
 }

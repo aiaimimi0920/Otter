@@ -180,9 +180,25 @@ pub(super) unsafe fn run_ole_export(
     if GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 {
         return Ok(());
     }
-    let result = drag_transport::drag_export_snapshots(&paths, cancel, &preview);
-    after_drag(&paths)?;
-    result.map(|_| ()).map_err(|error| error.to_string())
+    complete_drag(
+        drag_transport::drag_export_snapshots(&paths, cancel, &preview),
+        &paths,
+        after_drag,
+    )
+}
+
+fn complete_drag(
+    result: windows::core::Result<drag_transport::Outcome>,
+    paths: &[PathBuf],
+    after_drag: impl FnOnce(&[PathBuf]) -> Result<(), String>,
+) -> Result<(), String> {
+    let outcome = result.map_err(|error| error.to_string())?;
+    // A Shift MOVE may remove the source names even while our read handles
+    // remain valid. Ctrl+C normally cancels OLE and may publish the intact set.
+    if outcome != drag_transport::Outcome::Moved {
+        after_drag(paths)?;
+    }
+    Ok(())
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]

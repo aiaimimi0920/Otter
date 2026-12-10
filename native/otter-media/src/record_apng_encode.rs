@@ -3,14 +3,15 @@
 //! merges stationary frames via in-place `fcTL` delay patching.
 use crate::{
     anim_quantize::{changed_bounds_opaque, Rect},
-    byte_budget::Lease,
-    pixels::{self, Pixels},
+    pixels::Pixels,
     record_apng_chunks::{
-        actl_payload, bgra_rect_to_rgb24, compress_rgb_idat, fctl_payload, ihdr_payload,
-        patch_actl, patch_fctl_delay, write_bytes, write_chunk, PNG_SIGNATURE,
+        actl_payload, fctl_payload, ihdr_payload, patch_actl, patch_fctl_delay, write_bytes,
+        write_chunk, PNG_SIGNATURE,
     },
     record_webp::{OpaqueFrame, MAX_DURATION_MS, MAX_RECORD_BYTES},
 };
+#[path = "record_apng_stream.rs"]
+mod stream;
 use std::{
     io::{self, Seek, SeekFrom, Write},
     sync::atomic::{AtomicBool, Ordering},
@@ -28,10 +29,6 @@ pub struct Apng<'a, W> {
     out: W,
     size: [u16; 2],
     last: Option<Pixels>,
-    rgb: Vec<u8>,
-    png_scratch: Vec<u8>,
-    idat_scratch: Vec<u8>,
-    rgb_lease: Option<Lease>,
     actl_data_pos: u64,
     last_fctl_data_pos: u64,
     last_fctl_payload: [u8; 26],
@@ -54,10 +51,6 @@ impl<'a, W: Write + Seek> Apng<'a, W> {
             out,
             size,
             last: None,
-            rgb: Vec::new(),
-            png_scratch: Vec::new(),
-            idat_scratch: Vec::new(),
-            rgb_lease: None,
             actl_data_pos: 0,
             last_fctl_data_pos: 0,
             last_fctl_payload: [0; 26],
@@ -144,36 +137,6 @@ impl<'a, W: Write + Seek> Apng<'a, W> {
     }
 
     fn emit_rect(&mut self, current: &[u8], rect: Rect, delay_ms: u16) -> io::Result<()> {
-        let need = usize::from(rect.width) * usize::from(rect.height) * 3;
-        let grow = need > self.rgb.capacity();
-        if let Some(lease) = self.rgb_lease.as_mut() {
-            if !lease.grow_to(need) {
-                return Err(io::Error::other("APNG pixel budget"));
-            }
-        } else {
-            self.rgb_lease =
-                Some(pixels::reserve(need).ok_or_else(|| io::Error::other("APNG pixel budget"))?);
-        }
-        if grow {
-            self.rgb
-                .try_reserve_exact(need.saturating_sub(self.rgb.len()))
-                .map_err(|_| io::Error::other("APNG RGB allocation"))?;
-        }
-        self.rgb.resize(need, 0);
-        bgra_rect_to_rgb24(
-            current,
-            self.size[0],
-            rect,
-            &mut self.rgb[..need],
-            self.stop,
-        )?;
-        compress_rgb_idat(
-            &self.rgb[..need],
-            rect.width,
-            rect.height,
-            &mut self.png_scratch,
-            &mut self.idat_scratch,
-        )?;
         let fctl = fctl_payload(self.next_seq, rect, delay_ms);
         self.last_fctl_data_pos = write_chunk(
             &mut self.out,
@@ -184,28 +147,25 @@ impl<'a, W: Write + Seek> Apng<'a, W> {
             &[&fctl],
         )?;
         self.last_fctl_payload = fctl;
-        if self.num_frames == 0 {
+        self.next_seq += 1;
+        stream::compress(current, self.size[0], rect, self.stop, |bytes| {
+            let seq = self.next_seq.to_be_bytes();
+            let (kind, parts): (_, &[&[u8]]) = if self.num_frames == 0 {
+                (b"IDAT", &[bytes])
+            } else {
+                self.next_seq += 1;
+                (b"fdAT", &[&seq, bytes])
+            };
             write_chunk(
                 &mut self.out,
                 &mut self.end,
                 self.quota,
                 self.stop,
-                b"IDAT",
-                &[&self.idat_scratch],
+                kind,
+                parts,
             )?;
-            self.next_seq += 1;
-        } else {
-            let seq = (self.next_seq + 1).to_be_bytes();
-            write_chunk(
-                &mut self.out,
-                &mut self.end,
-                self.quota,
-                self.stop,
-                b"fdAT",
-                &[&seq, &self.idat_scratch],
-            )?;
-            self.next_seq += 2;
-        }
+            Ok(())
+        })?;
         self.num_frames += 1;
         self.held_ms = u32::from(delay_ms);
         Ok(())
@@ -216,10 +176,6 @@ impl<'a, W: Write + Seek> Apng<'a, W> {
             return Err(io::Error::other("empty APNG recording"));
         }
         drop(self.last.take());
-        drop(std::mem::take(&mut self.rgb));
-        drop(std::mem::take(&mut self.png_scratch));
-        drop(std::mem::take(&mut self.idat_scratch));
-        drop(self.rgb_lease.take());
         write_chunk(
             &mut self.out,
             &mut self.end,

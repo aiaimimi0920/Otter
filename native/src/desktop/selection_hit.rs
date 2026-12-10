@@ -56,6 +56,12 @@ unsafe fn contains(
     point: Point,
     tolerance: f32,
 ) -> Result<bool> {
+    if stroke.visual_clip().is_some_and(|clip| {
+        let (x, y) = (f64::from(point.x), f64::from(point.y));
+        x < clip.x || y < clip.y || x >= clip.x + clip.width || y >= clip.y + clip.height
+    }) {
+        return Ok(false);
+    }
     let Some(&a) = stroke.points.first() else {
         return Ok(false);
     };

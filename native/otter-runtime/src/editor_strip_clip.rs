@@ -9,8 +9,9 @@ use crate::{
     viewport::Point,
 };
 
-/// Prune strokes completely outside an active `CropView` and clip straddling `effect_rect` quads to `frame`
-/// before materializing `frame` into a new canvas, so previously cropped-out strokes never reappear in margins.
+/// Prune strokes completely outside an active `CropView` and clip straddling
+/// `effect_rect` quads to `frame`. A paint clip preserves the rest as editable
+/// vectors without allowing discarded pixels to reappear in the new frame.
 pub(crate) fn prepare_cropped_elements(
     elements: &[Stroke],
     frame: Option<Rect>,
@@ -36,9 +37,14 @@ pub(crate) fn prepare_cropped_elements(
             ] {
                 p = clip_half_plane(&p, ax, b, ge);
             }
-            emit_convex_quads(s, p, &mut out)?;
-        } else if overlaps_frame(s, bounds) {
-            out.push(s.clone());
+            let first_piece = out.len();
+            emit_convex_quads(s, p, &mut out, first_piece)?;
+        } else if let Some(clip) = paint_clip(s, f) {
+            let mut next = s.clone();
+            if let Some(clip) = clip {
+                next.set_visual_clip(clip)?;
+            }
+            out.push(next);
         }
     }
     Ok(out)
@@ -67,25 +73,35 @@ pub(crate) fn clip_effect_rect_strip(
             return Ok(out);
         }
         let mapped = pts.into_iter().map(|p| op.map_pt(p)).collect();
-        emit_convex_quads(stroke, mapped, &mut out)?;
+        emit_convex_quads(stroke, mapped, &mut out, 0)?;
         return Ok(out);
     }
     match op {
         VectorStripOp::Cut { axis, start, end } => {
-            emit_convex_quads(stroke, clip_half_plane(&pts, axis, start, false), &mut out)?;
+            emit_convex_quads(
+                stroke,
+                clip_half_plane(&pts, axis, start, false),
+                &mut out,
+                0,
+            )?;
             let mut tail = clip_half_plane(&pts, axis, end, true);
             shift_axis(&mut tail, axis, -(end - start));
-            emit_convex_quads(stroke, tail, &mut out)?;
+            emit_convex_quads(stroke, tail, &mut out, 0)?;
         }
         VectorStripOp::Insert { axis, split, delta } => {
             let mapped: Vec<Point> = pts.iter().map(|&p| op.map_pt(p)).collect();
             if max_c <= split || min_c >= split || effect_rect::valid(&mapped) {
-                emit_convex_quads(stroke, mapped, &mut out)?;
+                emit_convex_quads(stroke, mapped, &mut out, 0)?;
             } else {
-                emit_convex_quads(stroke, clip_half_plane(&pts, axis, split, false), &mut out)?;
+                emit_convex_quads(
+                    stroke,
+                    clip_half_plane(&pts, axis, split, false),
+                    &mut out,
+                    0,
+                )?;
                 let mut tail = clip_half_plane(&pts, axis, split, true);
                 shift_axis(&mut tail, axis, delta);
-                emit_convex_quads(stroke, tail, &mut out)?;
+                emit_convex_quads(stroke, tail, &mut out, 0)?;
             }
         }
     }
@@ -100,24 +116,54 @@ fn baked_points(s: &Stroke) -> Vec<Point> {
     s.points.iter().map(|&p| rot.apply(p)).collect()
 }
 
-fn overlaps_frame(s: &Stroke, (fx0, fy0, fx1, fy1): (f32, f32, f32, f32)) -> bool {
-    let sample: Vec<Point> = if s.rotation != 0.0 && s.points.len() == 2 {
-        let (a, b) = (s.points[0], s.points[1]);
-        let rot = Rotation::new(rotation::center(&s.points), s.rotation);
-        [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }]
-            .into_iter()
-            .map(|p| rot.apply(p))
-            .collect()
-    } else if s.tool == Tool::Serial && s.points.len() == 2 {
-        let c = rotation::center(&s.points);
-        let r = ((s.points[1].x - s.points[0].x).abs() * 0.5).max(1.0);
-        return (c.x + r) > fx0 && (c.x - r) < fx1 && (c.y + r) > fy0 && (c.y - r) < fy1;
+fn paint_clip(s: &Stroke, mut frame: Rect) -> Option<Option<Rect>> {
+    if let Some(previous) = s.visual_clip() {
+        let x = frame.x.max(previous.x);
+        let y = frame.y.max(previous.y);
+        frame = Rect {
+            x,
+            y,
+            width: (frame.x + frame.width).min(previous.x + previous.width) - x,
+            height: (frame.y + frame.height).min(previous.y + previous.height) - y,
+        };
+        if frame.width <= 0. || frame.height <= 0. {
+            return None;
+        }
+    }
+    // Text glyph overhang and callout leaders require the actual renderer;
+    // keep them behind a clip rather than treating layout anchors as paint.
+    if matches!(s.tool, Tool::Text | Tool::Magnifier) || s.tool.spotlight() {
+        return Some(Some(frame));
+    }
+    let bounds = crate::group_bounds::bounds(s)?;
+    // Include the outline (including mitered paths) and AA fringe.
+    let pad = 1.
+        + f64::from(s.width)
+            * if matches!(
+                s.tool,
+                Tool::Rectangle | Tool::Ellipse | Tool::RoundedRectangle | Tool::Serial
+            ) {
+                1.
+            } else {
+                5.
+            };
+    let [l, t] = [bounds.low.x, bounds.low.y].map(|v| f64::from(v) - pad);
+    let [r, b] = [bounds.high.x, bounds.high.y].map(|v| f64::from(v) + pad);
+    let (right, bottom) = (frame.x + frame.width, frame.y + frame.height);
+    if r <= frame.x || l >= right || b <= frame.y || t >= bottom {
+        return None;
+    }
+    if !s.tool.spotlight()
+        && s.visual_clip().is_none()
+        && l >= frame.x
+        && t >= frame.y
+        && r <= right
+        && b <= bottom
+    {
+        Some(None)
     } else {
-        baked_points(s)
-    };
-    let (min_x, max_x) = axis_bounds(&sample, Axis::Vertical);
-    let (min_y, max_y) = axis_bounds(&sample, Axis::Horizontal);
-    max_x > fx0 && min_x < fx1 && max_y > fy0 && min_y < fy1
+        Some(Some(frame))
+    }
 }
 
 fn is_axis_aligned_rect(p: &[Point]) -> bool {
@@ -167,6 +213,7 @@ fn emit_convex_quads(
     template: &Stroke,
     raw: Vec<Point>,
     out: &mut Vec<Stroke>,
+    first_piece: usize,
 ) -> Result<(), EditError> {
     let poly = clean_convex(raw);
     let ((x0, x1), (y0, y1)) = (
@@ -176,7 +223,6 @@ fn emit_convex_quads(
     if poly.len() < 3 || (x1 - x0) < 1.0 || (y1 - y0) < 1.0 || polygon_area(&poly) < 0.5 {
         return Ok(());
     }
-    let start_len = out.len();
     for q in decompose_to_quads(&poly) {
         q.iter().try_for_each(|&p| validate_pt(p))?;
         if !effect_rect::valid(&q) {
@@ -185,7 +231,9 @@ fn emit_convex_quads(
         let mut piece = template.clone();
         piece.rotation = 0.0;
         piece.points = q.to_vec();
-        if out.len() > start_len {
+        // Only one output of the whole operation retains the source identity,
+        // even when earlier/later half-planes are emitted separately.
+        if out.len() != first_piece {
             piece.refresh_identity()?;
         }
         out.push(piece);

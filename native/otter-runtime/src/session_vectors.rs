@@ -170,7 +170,7 @@ pub fn restore_with_resources(
     }
     let mut ids = Vec::with_capacity(ordered.len());
     for (_, id, element) in ordered {
-        let kind = element["type"].as_str().ok_or(Error::Shape)?;
+        let (kind, clip) = clipped_kind(element)?;
         if (element.get("calloutTip").is_some()
             || element.get("calloutCurve").is_some()
             || element.get("leaderColor").is_some())
@@ -182,12 +182,8 @@ pub fn restore_with_resources(
             kind,
             "text" | "text-box" | "text-callout" | "serial" | "serial-arrow"
         ) {
-            text::append(
-                &mut editor,
-                element,
-                matches!(kind, "serial" | "serial-arrow"),
-                &mut measure,
-            )?;
+            text::append(&mut editor, element, kind, &mut measure)?;
+            apply_clip(&mut editor, clip)?;
             ids.push(id.to_owned());
             continue;
         }
@@ -264,6 +260,9 @@ pub fn restore_with_resources(
             points.iter().map(point).collect::<Result<Vec<_>, _>>()?
         };
         let rectangular = matches!(kind, "mosaic-rect" | "blur-rect" | "solid-rect");
+        if rectangular && clip.is_some() {
+            return Err(Error::Unsupported);
+        }
         if rectangular && !crate::editor::effect_rect::valid(&points) {
             return Err(Error::Geometry);
         }
@@ -364,6 +363,7 @@ pub fn restore_with_resources(
                 .restore_lens(point(&element["sourceOffset"])?, zoom, shape)
                 .map_err(|_| Error::Geometry)?;
         }
+        apply_clip(&mut editor, clip)?;
         ids.push(id.to_owned());
     }
     Ok(Restored {
@@ -375,6 +375,38 @@ pub fn restore_with_resources(
         ids,
         serial_counter,
     })
+}
+
+fn clipped_kind(element: &Value) -> Result<(&str, Option<crate::crop_geometry::Rect>), Error> {
+    let kind = element["type"].as_str().ok_or(Error::Shape)?;
+    if kind != "otter-clipped" {
+        return Ok((kind, None));
+    }
+    let kind = element["clippedType"].as_str().ok_or(Error::Shape)?;
+    let coordinates = element["visualClip"].as_array().ok_or(Error::Geometry)?;
+    let [x, y, right, bottom] = coordinates.as_slice() else {
+        return Err(Error::Geometry);
+    };
+    let get = |value: &Value| value.as_f64().ok_or(Error::Geometry);
+    let (x, y) = (get(x)?, get(y)?);
+    Ok((
+        kind,
+        Some(crate::crop_geometry::Rect {
+            x,
+            y,
+            width: get(right)? - x,
+            height: get(bottom)? - y,
+        }),
+    ))
+}
+
+fn apply_clip(editor: &mut Editor, clip: Option<crate::crop_geometry::Rect>) -> Result<(), Error> {
+    if let Some(clip) = clip {
+        editor
+            .restore_visual_clip(clip)
+            .map_err(|_| Error::Geometry)?;
+    }
+    Ok(())
 }
 #[cfg(test)]
 #[path = "session_vectors_tests.rs"]

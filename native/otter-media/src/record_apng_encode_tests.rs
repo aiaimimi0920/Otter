@@ -108,7 +108,7 @@ fn true_color_incremental_apng_merges_stationary_frames_and_decodes_bit_exact() 
         3,
         "stationary frames must merge without extra fcTL"
     );
-    assert_eq!(fdats.len(), 2);
+    assert!(fdats.len() >= 2);
     for (seq, chunk) in chunks
         .iter()
         .filter(|c| matches!(&c.kind, b"fcTL" | b"fdAT"))
@@ -146,6 +146,71 @@ fn true_color_incremental_apng_merges_stationary_frames_and_decodes_bit_exact() 
         }
     }
     assert!(data.len() < f0.len(), "incremental APNG must stay compact");
+}
+
+#[test]
+fn wide_entropy_stream_uses_multiple_chunks_and_surfaces_output_quota() {
+    let stop = AtomicBool::new(false);
+    let (w, h) = (256usize, 192usize);
+    let mut random = 1u32;
+    let mut noisy = || -> Vec<u8> {
+        (0..w * h)
+            .flat_map(|_| {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                let [b, g, r, _] = random.to_le_bytes();
+                [b, g, r, 255]
+            })
+            .collect()
+    };
+    let frames = [noisy(), noisy()];
+    let cancel = AtomicBool::new(false);
+    let mut emitted = 0;
+    let error = stream::compress(
+        &frames[0],
+        w as u16,
+        Rect {
+            x: 0,
+            y: 0,
+            width: w as u16,
+            height: h as u16,
+        },
+        &cancel,
+        |_| {
+            emitted += 1;
+            cancel.store(true, Ordering::Release);
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(emitted > 0);
+    assert!(error.to_string().contains("recording cancelled"));
+    let make =
+        |quota| Apng::start(Cursor::new(Vec::new()), [w as u16, h as u16], quota, &stop).unwrap();
+    let Err(error) = make(100_000).frame(frames[0].clone().into(), 20) else {
+        panic!("chunk output must enforce the quota");
+    };
+    assert!(error.to_string().contains("APNG output quota exceeded"));
+    let data = make(1_000_000)
+        .frame(frames[0].clone().into(), 20)
+        .unwrap()
+        .frame(frames[1].clone().into(), 20)
+        .unwrap()
+        .finish()
+        .unwrap()
+        .into_inner();
+    let chunks = parse_chunks(&data);
+    assert!(chunks.iter().filter(|c| &c.kind == b"IDAT").count() > 1);
+    assert!(chunks.iter().filter(|c| &c.kind == b"fdAT").count() > 1);
+    let mut reader = png::Decoder::new(Cursor::new(data)).read_info().unwrap();
+    let mut output = vec![0; w * h * 3];
+    for expected in frames {
+        reader.next_frame(&mut output).unwrap();
+        for (actual, bgra) in output.chunks_exact(3).zip(expected.chunks_exact(4)) {
+            assert_eq!(actual, &[bgra[2], bgra[1], bgra[0]]);
+        }
+    }
 }
 
 #[test]

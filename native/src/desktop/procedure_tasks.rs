@@ -10,6 +10,7 @@ pub(super) unsafe fn complete(hwnd: HWND, state: &State, id: usize) -> bool {
         desktop::open_job::OPEN_TIMER => desktop::open_job::finish(hwnd, state, false),
         desktop::blur_input::TIMER => desktop::blur_input::poll(hwnd, state),
         desktop::spotlight_blur_input::TIMER => desktop::spotlight_blur_input::poll(hwnd, state),
+        desktop::translation_bake_job::TIMER => desktop::translation_bake_job::poll(hwnd, state),
         desktop::erase_input::TIMER => desktop::erase_input::poll(hwnd, state),
         desktop::resize_input::TIMER => desktop::resize_input::poll(hwnd, state),
         desktop::flip_input::TIMER => desktop::flip_input::poll(hwnd, state),
@@ -27,6 +28,13 @@ pub(super) unsafe fn cancel_all(hwnd: HWND, state: &State) {
     desktop::copy_job::cancel(state);
     state.blur_job.borrow_mut().cancel();
     desktop::spotlight_blur_input::cancel(hwnd, state);
+    // Escape cancels a draft mode change, not an initial bake of a committed
+    // attachment. The caller already holds the canvas borrow.
+    state
+        .extension_overlay
+        .borrow_mut()
+        .bake
+        .cancel_mode_change();
     state.erase_job.borrow_mut().cancel();
     desktop::rasterize_input::cancel(state);
     state.resize_job.borrow().cancel();

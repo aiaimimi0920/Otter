@@ -121,6 +121,9 @@ impl Stroke {
             validate(transformed(point))?;
         }
         let mut result = self.clone();
+        if !result.map_visual_clip(mirror)? {
+            return Err(EditError::InvalidPoint);
+        }
         for point in &mut result.points {
             *point = transformed(*point);
         }

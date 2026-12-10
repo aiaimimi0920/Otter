@@ -45,8 +45,7 @@ pub struct Capture {
     live: LiveMix,
     sys: Option<(Box<dyn Device>, Track)>,
     mic: Option<(Box<dyn Device>, Track)>,
-    mic_unmuted: Option<(Zeroizing<Vec<u8>>, crate::byte_budget::Lease)>,
-    mic_muted_seen: bool,
+    mic_unmuted: Option<(Vec<u64>, crate::byte_budget::Lease)>,
     last_elapsed: u64,
     segment: Option<(u64, u64)>,
     first: Option<u64>,
@@ -68,11 +67,11 @@ pub(super) fn open_sources_with(
         .microphone
         .then(|| -> io::Result<_> { Ok((factory(Source::Microphone)?, Track::new()?)) })
         .transpose()?;
-    let mic_unmuted = if sources.dual() {
+    let mic_unmuted = if sources.microphone {
         let size = MAX_DURATION_MS as usize;
-        let lease =
-            crate::pixels::reserve(size).ok_or_else(|| io::Error::other("recording mix budget"))?;
-        Some((Zeroizing::new(vec![0; size]), lease))
+        let lease = crate::pixels::reserve(size * size_of::<u64>())
+            .ok_or_else(|| io::Error::other("recording mix budget"))?;
+        Some((vec![0; size], lease))
     } else {
         None
     };
@@ -82,7 +81,6 @@ pub(super) fn open_sources_with(
         sys,
         mic,
         mic_unmuted,
-        mic_muted_seen: false,
         last_elapsed: 0,
         segment: None,
         first: None,
@@ -93,25 +91,13 @@ fn drain_track(
     (dev, track): &mut (Box<dyn Device>, Track),
     (base, offset, elapsed, active): (u64, u64, u64, bool),
     cancel: &AtomicBool,
-    mute_vu: Option<(&LiveMix, u64)>,
+    live: Option<&LiveMix>,
 ) -> io::Result<()> {
-    let muted = mute_vu.is_some_and(|(_, gate)| gate == u64::MAX);
-    if muted {
-        if let Some((live, _)) = mute_vu {
-            live.clear_vu();
-        }
-    }
     let (pcm, high) = (&mut track.pcm, &mut track.end);
     dev.drain(
         &mut |stamp, data| {
             if cancel.load(Ordering::Acquire) || data.len() % 2 != 0 {
                 return Err(io::Error::other("invalid or cancelled PCM packet"));
-            }
-            if let Some((live, gate)) = mute_vu {
-                if muted || stamp < gate || live.mic_gate() != gate {
-                    return Ok(());
-                }
-                live.update_vu_from_pcm(data);
             }
             let (sample, skip) = mix::packet_slice(stamp, base, data.len());
             let start = (offset as usize * BYTES_MS).saturating_add(
@@ -126,8 +112,16 @@ fn drain_track(
             };
             let n = (data.len() - skip).min(limit.saturating_sub(start));
             if n > 0 {
-                pcm[start..start + n].copy_from_slice(&data[skip..skip + n]);
-                *high = (*high).max(start + n);
+                let dst = &mut pcm[start..start + n];
+                let admitted = if let Some(live) = live {
+                    live.gate().copy_pcm(stamp, skip, data, dst)
+                } else {
+                    dst.copy_from_slice(&data[skip..skip + n]);
+                    true
+                };
+                if admitted {
+                    *high = (*high).max(start + n);
+                }
             }
             Ok(())
         },
@@ -165,19 +159,6 @@ impl Capture {
                     slot.0.stop()?;
                 }
             }
-            let gate = self.live.mic_gate();
-            if gate == u64::MAX {
-                self.mic_muted_seen = true;
-            } else if let Some((map, _)) = self.mic_unmuted.as_mut() {
-                let (lo, hi) = (
-                    (self.last_elapsed as usize).min(map.len()),
-                    (elapsed as usize).min(map.len()),
-                );
-                if lo < hi {
-                    map[lo..hi].fill(1);
-                }
-            }
-            self.last_elapsed = elapsed;
             if let Some(sys) = self.sys.as_mut() {
                 drain_track(sys, (base, offset, elapsed, active), cancel, None)?;
             }
@@ -186,9 +167,23 @@ impl Capture {
                     mic,
                     (base, offset, elapsed, active),
                     cancel,
-                    Some((&self.live, gate)),
+                    Some(&self.live),
                 )?;
             }
+            if let Some((map, _)) = self.mic_unmuted.as_mut() {
+                let lo = self.last_elapsed;
+                if lo < elapsed {
+                    mix::mark_open(
+                        &mut map[lo as usize..elapsed as usize],
+                        &self.live.gate(),
+                        base,
+                        offset,
+                        lo,
+                        elapsed,
+                    );
+                }
+            }
+            self.last_elapsed = elapsed;
             if !active {
                 self.segment = None;
                 self.live.clear_vu();
@@ -217,7 +212,7 @@ impl Capture {
         }
         if !self.sources.loopback
             && self.sources.microphone
-            && !self.mic_muted_seen
+            && !self.live.gate().ever_muted()
             && self
                 .mic
                 .as_ref()
@@ -228,20 +223,23 @@ impl Capture {
             ));
         }
         let end_ms = elapsed.max(first + 1) as usize;
-        let mut out = match (self.sys.take(), self.mic.take()) {
-            (Some((_, mut sys)), Some((_, mic))) => {
-                if let Some((map, _lease)) = self.mic_unmuted.take() {
-                    for ms in first as usize..end_ms {
-                        if map[ms] != 0 {
-                            let (lo, hi) = (ms * BYTES_MS, (ms + 1) * BYTES_MS);
-                            mix::mix_in_place(&mut sys.pcm[lo..hi], &mic.pcm[lo..hi]);
-                        }
-                    }
-                }
+        let start = first as usize;
+        let bytes = start * BYTES_MS..end_ms * BYTES_MS;
+        let masks = self
+            .mic_unmuted
+            .as_ref()
+            .map(|(map, _)| &map[start..end_ms]);
+        let mut out = match (self.sys.take(), self.mic.take(), masks) {
+            (Some((_, mut sys)), Some((_, mic)), Some(masks)) => {
+                mix::mix_marked(&mut sys.pcm[bytes.clone()], &mic.pcm[bytes], masks);
                 sys
             }
-            (Some((_, sys)), None) | (None, Some((_, sys))) => sys,
-            (None, None) => return Err(io::Error::other("empty audio timeline")),
+            (None, Some((_, mut mic)), Some(masks)) => {
+                mix::mute_unmarked(&mut mic.pcm[bytes], masks);
+                mic
+            }
+            (Some((_, sys)), None, None) => sys,
+            _ => return Err(io::Error::other("invalid audio track configuration")),
         };
         out.origin = first as usize * BYTES_MS;
         out.end = end_ms * BYTES_MS;

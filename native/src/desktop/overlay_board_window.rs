@@ -43,8 +43,7 @@ const SCREEN_VP: Viewport = Viewport {
 };
 
 pub(in crate::desktop) struct OverlayWindowSession {
-    canvas_hwnd: HWND,
-    raw: *mut SessionState,
+    state: Rc<SessionState>,
 }
 
 struct SessionState {
@@ -135,6 +134,9 @@ impl SessionState {
     }
 
     unsafe fn apply_outcome(&self, out: BoardOutcome, immediate: bool) {
+        if self.closed.get() {
+            return;
+        }
         match out {
             BoardOutcome::Idle => {}
             BoardOutcome::Repaint => {
@@ -196,14 +198,43 @@ fn ensure_canvas_class() -> Result<()> {
 
 unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
-        let cs = &*(lp.0 as *const CREATESTRUCTW);
-        SetWindowLongPtrW(h, USER, cs.lpCreateParams as isize);
+        let creation = &*(lp.0 as *const CREATESTRUCTW);
+        let state = &*creation.lpCreateParams.cast::<Rc<SessionState>>();
+        SetWindowLongPtrW(h, USER, Rc::into_raw(state.clone()) as isize);
+        state.canvas_hwnd.set(h);
     }
-    let ptr = GetWindowLongPtrW(h, USER) as *const SessionState;
-    if ptr.is_null() {
+    if msg == WM_NCDESTROY {
+        let ptr = SetWindowLongPtrW(h, USER, 0) as *const SessionState;
+        if !ptr.is_null() {
+            let state = Rc::from_raw(ptr);
+            state.closed.set(true);
+            state.canvas_hwnd.set(HWND::default());
+        }
         return DefWindowProcW(h, msg, wp, lp);
     }
-    let st = &*ptr;
+    with_canvas_state(h, |st| {
+        if st.closed.get() {
+            DefWindowProcW(h, msg, wp, lp)
+        } else {
+            dispatch_canvas(st, h, msg, wp, lp)
+        }
+    })
+    .unwrap_or_else(|| DefWindowProcW(h, msg, wp, lp))
+}
+
+unsafe fn with_canvas_state<T>(h: HWND, dispatch: impl FnOnce(&SessionState) -> T) -> Option<T> {
+    let ptr = GetWindowLongPtrW(h, USER) as *const SessionState;
+    if ptr.is_null() {
+        return None;
+    }
+    // A nested menu pump can synchronously destroy the recording's board.
+    // Keep this dispatch alive independently of both the HWND and its session.
+    Rc::increment_strong_count(ptr);
+    let state = Rc::from_raw(ptr);
+    Some(dispatch(&state))
+}
+
+unsafe fn dispatch_canvas(st: &SessionState, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
@@ -252,9 +283,7 @@ unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             st.finish_inline(true);
             let strip = st.strip.borrow().clone();
             let out = strip.map_or(BoardOutcome::Idle, |s| {
-                s.dispatch_exec(&st.board, wp, lp, || {
-                    !st.closed.get() && GetWindowLongPtrW(h, USER) == ptr as isize
-                })
+                s.dispatch_exec(&st.board, wp, lp, || !st.closed.get())
             });
             st.apply_outcome(out, true);
             LRESULT(0)
@@ -329,7 +358,7 @@ impl OverlayWindowSession {
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let w = (bounds.right - bounds.left).max(1);
         let h = (bounds.bottom - bounds.top).max(1);
-        let raw = Box::into_raw(Box::new(SessionState {
+        let state = Rc::new(SessionState {
             bounds: Cell::new(bounds),
             board: RefCell::new(OverlayBoard::new()),
             strip: RefCell::new(None),
@@ -343,8 +372,8 @@ impl OverlayWindowSession {
             save_pin_requested: Cell::new(false),
             closed: Cell::new(false),
             pointer: pointer::Capture::default(),
-        }));
-        let canvas_hwnd = match CreateWindowExW(
+        });
+        let canvas_hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             w!("Otter.OverlayBoard.Canvas"),
             w!("Otter Board"),
@@ -356,22 +385,15 @@ impl OverlayWindowSession {
             Some(owner),
             None,
             Some(instance),
-            Some(raw.cast()),
-        ) {
-            Ok(ch) => ch,
-            Err(e) => {
-                drop(Box::from_raw(raw));
-                return Err(e);
-            }
-        };
+            Some(std::ptr::from_ref(&state).cast()),
+        )?;
         // Own the HWND and callback state before any fallible setup or presentation.
-        let session = Self { canvas_hwnd, raw };
-        (*raw).canvas_hwnd.set(canvas_hwnd);
+        let session = Self { state };
         let _ = SetPropW(canvas_hwnd, w!("NonRudeHWND"), Some(HANDLE(1usize as _)));
         if exclude_canvas_capture {
             let _ = SetWindowDisplayAffinity(canvas_hwnd, WDA_EXCLUDEFROMCAPTURE);
         }
-        (*raw).canvas_comp.replace(Some(create_canvas(
+        session.state.canvas_comp.replace(Some(create_canvas(
             canvas_hwnd,
             D2D_SIZE_U {
                 width: w as u32,
@@ -379,7 +401,7 @@ impl OverlayWindowSession {
             },
         )?));
         // Present the cleared transparent DComp frame BEFORE showing `canvas_hwnd` so DWM never flashes an uninitialized surface!
-        (*raw).paint_now()?;
+        session.state.paint_now()?;
         let _ = ShowWindow(canvas_hwnd, SW_SHOWNOACTIVATE);
         if !exclude_canvas_capture {
             let _ = SetForegroundWindow(canvas_hwnd);
@@ -389,9 +411,9 @@ impl OverlayWindowSession {
             canvas_hwnd,
             StripPlacement::ScreenDock(bounds),
             show_save_pin,
-            &(*raw).board.borrow(),
+            &session.state.board.borrow(),
         )?;
-        (*raw).strip.replace(Some(Rc::new(strip)));
+        session.state.strip.replace(Some(Rc::new(strip)));
         if SetTimer(Some(canvas_hwnd), TICK_ID, 16, None) == 0 {
             return Err(windows::core::Error::from_win32());
         }
@@ -399,11 +421,14 @@ impl OverlayWindowSession {
     }
 
     pub fn canvas_hwnd(&self) -> HWND {
-        self.canvas_hwnd
+        self.state.canvas_hwnd.get()
     }
 
     pub unsafe fn dispatch_global_key(&self, vk: usize, ctrl: bool) -> bool {
-        let st = &*self.raw;
+        let st = &self.state;
+        if st.closed.get() {
+            return false;
+        }
         let Ok(b_ref) = st.board.try_borrow() else {
             return false;
         };
@@ -429,26 +454,24 @@ impl OverlayWindowSession {
     }
 
     pub fn is_closed(&self) -> bool {
-        unsafe { (*self.raw).closed.get() }
+        self.state.closed.get()
     }
 
     pub fn take_save_pin_snapshot(&self) -> Option<Editor> {
-        unsafe {
-            (*self.raw)
-                .save_pin_requested
-                .get()
-                .then(|| (*self.raw).board.borrow().editor().export_snapshot())
-        }
+        self.state
+            .save_pin_requested
+            .get()
+            .then(|| self.state.board.borrow().editor().export_snapshot())
     }
 
     pub unsafe fn set_bounds(&self, next: RECT) {
-        if (*self.raw).bounds.replace(next) == next {
+        if self.state.closed.get() || self.state.bounds.replace(next) == next {
             return;
         }
         let w = (next.right - next.left).max(1);
         let h = (next.bottom - next.top).max(1);
         let _ = SetWindowPos(
-            self.canvas_hwnd,
+            self.canvas_hwnd(),
             Some(HWND_TOPMOST),
             next.left,
             next.top,
@@ -456,32 +479,33 @@ impl OverlayWindowSession {
             h,
             SWP_NOACTIVATE,
         );
-        if let Some(comp) = (*self.raw).canvas_comp.borrow_mut().as_mut() {
+        if let Some(comp) = self.state.canvas_comp.borrow_mut().as_mut() {
             let _ = comp.resize(D2D_SIZE_U {
                 width: w as u32,
                 height: h as u32,
             });
         }
-        if let Some(strip) = (*self.raw).strip.borrow().as_ref() {
+        if let Some(strip) = self.state.strip.borrow().as_ref() {
             strip.set_screen_bounds(next);
         }
-        let _ = (*self.raw).paint_now();
+        let _ = self.state.paint_now();
     }
 }
 
 impl Drop for OverlayWindowSession {
     fn drop(&mut self) {
         unsafe {
-            (*self.raw).closed.set(true);
-            let _ = KillTimer(Some(self.canvas_hwnd), TICK_ID);
-            (*self.raw).inline_edit.borrow_mut().take();
-            (*self.raw).strip.borrow_mut().take();
-            (*self.raw).canvas_comp.borrow_mut().take();
-            if IsWindow(Some(self.canvas_hwnd)).as_bool() {
-                SetWindowLongPtrW(self.canvas_hwnd, USER, 0);
-                let _ = DestroyWindow(self.canvas_hwnd);
+            self.state.closed.set(true);
+            if !self.canvas_hwnd().is_invalid() {
+                let _ = KillTimer(Some(self.canvas_hwnd()), TICK_ID);
             }
-            drop(Box::from_raw(self.raw));
+            drop(self.state.inline_edit.replace(None));
+            drop(self.state.strip.replace(None));
+            drop(self.state.canvas_comp.replace(None));
+            let hwnd = self.canvas_hwnd();
+            if !hwnd.is_invalid() {
+                let _ = DestroyWindow(hwnd);
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Outer-box resizing, step translation, and BGRA gap masking for orthogonal boolean regions.
-use super::{evaluate_steps, BooleanOp, EvaluatedRegion, GapFill, Step};
+use super::{BooleanOp, EvaluatedRegion, GapFill, Occupancy, Step};
 use std::{collections::BTreeMap, ops::Range};
 
 pub(super) fn clip_rect(r: [i32; 4], limit: [i32; 2]) -> Option<[i32; 4]> {
@@ -64,9 +64,13 @@ pub fn resize_outer(
             })
             .collect()
     };
-    let nonempty = |s: &[Step]| evaluate_steps(s, limit, None).outer_bounds.is_some();
     let full = build(dx, dy);
-    if nonempty(&full) {
+    if full == steps
+        || Occupancy::build(&full, limit, None)
+            .grid
+            .into_iter()
+            .any(|on| on)
+    {
         return full;
     }
     // Ordered Union/Subtract and mixed-axis corner motion need not be monotone.

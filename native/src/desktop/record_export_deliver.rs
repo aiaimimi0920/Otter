@@ -97,15 +97,104 @@ pub(in crate::desktop::record_entry) unsafe fn publish_to_default_saved(
     let chosen_stem = stem
         .map(str::to_owned)
         .unwrap_or_else(default_recording_stem);
-    // Completing a direct recording commits the only sealed copy. An
-    // accidental Escape in the progress dialog must not discard it.
-    let cancellable = !movie.direct_mp4();
-    let out = capture::stage_video_near(owner, anchor, cancellable, move |cancel| {
+    let out = capture::stage_video_near(owner, anchor, true, move |cancel| {
         publish_recording_to_target(&target, movie, choice, &chosen_stem, cancel)
             .map_err(|e| e.to_string())
     })
     .map_err(fail)?;
     Ok(out.filter(|_| IsWindow(Some(owner)).as_bool()))
+}
+
+struct DirectMovie {
+    source: Recording,
+    published: Option<PathBuf>,
+}
+
+impl DirectMovie {
+    fn save(
+        &mut self,
+        folder: Option<&Path>,
+        stem: &str,
+        stop: &AtomicBool,
+    ) -> std::result::Result<(), String> {
+        let target;
+        let (path, pins) = if let Some(path) = folder {
+            let pins = crate::install_file_leases::directories(path, |_, _| Ok(()))
+                .map_err(|e| e.to_string())?;
+            (path, pins)
+        } else {
+            target = resolve_default_saved_target()?;
+            (
+                target.path(),
+                target.pin_directories().map_err(|e| e.to_string())?,
+            )
+        };
+        let leaf = pins.last().ok_or("Missing target directory")?;
+        let name = Staged::prepare_direct_mp4(leaf, &mut self.source, stop)
+            .and_then(|stage| stage.commit_recording_named(stem))
+            .map_err(|e| e.to_string())?;
+        self.published = Some(path.join(name));
+        Ok(())
+    }
+}
+
+pub(in crate::desktop::record_entry) unsafe fn publish_direct_mp4(
+    owner: HWND,
+    anchor: RECT,
+    source: Recording,
+) -> Result<Option<PathBuf>> {
+    // The UI retains the private, delete-on-close movie across attempts.
+    // The worker borrows it and records the commit before the progress UI can close.
+    let movie = Arc::new(Mutex::new(DirectMovie {
+        source,
+        published: None,
+    }));
+    let stem = default_recording_stem();
+    let mut folder: Option<PathBuf> = None;
+    while IsWindow(Some(owner)).as_bool() {
+        let work = Arc::clone(&movie);
+        let stem = stem.clone();
+        let dest = folder.take();
+        let result = capture::stage_video_near(owner, Some(anchor), false, move |stop| {
+            work.lock()
+                .map_err(|e| e.to_string())?
+                .save(dest.as_deref(), &stem, stop)
+        });
+        // The blocking progress dialog always joins the worker before returning.
+        // A completed commit wins even if the dialog lost its normal result.
+        if let Some(saved) = movie.lock().map_err(fail)?.published.take() {
+            return Ok(IsWindow(Some(owner)).as_bool().then_some(saved));
+        }
+        let mut error = result
+            .err()
+            .unwrap_or_else(|| "Publication interrupted".into());
+        while IsWindow(Some(owner)).as_bool() {
+            let answer = crate::desktop::modal_message::show(
+                Some(owner),
+                ui_text::format(
+                    "record-direct-save-retry",
+                    &[("error", error.clone().into())],
+                ),
+                w!("Otter"),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+            );
+            if answer == IDYES {
+                return Ok(None);
+            }
+            if answer != IDNO {
+                return Err(fail(error));
+            }
+            match session_asset_dialog::choose_path(owner, ui_text::text("record-folder")) {
+                Ok(Some(path)) => {
+                    folder = Some(path);
+                    break;
+                }
+                Ok(None) => (),
+                Err(e) => error = e.to_string(),
+            }
+        }
+    }
+    Ok(None)
 }
 
 pub(in crate::desktop::record_entry) unsafe fn publish_to_chosen_folder(

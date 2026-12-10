@@ -110,6 +110,17 @@ the owning MTA thread shuts down explicitly without making the HUD wait for a dr
 `record_follow_region_tests` exercises private-cache reuse and retirement without requiring WGC hardware.
 For timeline editing, core `record_timeline_edits` owns the bounded segment draft;
 `record_timeline_projection` owns piecewise timing, idle suggestions and preview stepping.
+`record_apng_stream` feeds bounded RGB rows to the APNG writer without a full-frame
+RGB or compressed temporary buffer. `record_audio_gate` admits microphone samples
+against the timestamped mute transitions and supplies the output mask shared by
+the editable and streaming recorders.
+
+Desktop `translation_bake_job` owns the cancellable, budgeted background backdrop
+for large static translation results. The owner checks source and attachment
+identity again before publishing the backdrop and glyphs together. Runtime
+`editor_visual_clip` keeps discarded CropView paint out of expanded margins
+without flattening editable vectors; the native painter and session schema share
+that clip.
 
 Animated playback indexing lives in media `anim_apng_index`, `anim_webp_admission`
 and `anim_frame_stream`; `anim_webp_lossless_gate` limits codec Huffman allocation

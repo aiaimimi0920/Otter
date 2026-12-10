@@ -61,16 +61,20 @@ fn transform_stroke(
         next.tool,
         Tool::Brush | Tool::Paintbrush | Tool::Highlighter | Tool::Mosaic | Tool::Blur
     ) && !next.effect_rect;
+    let mut clip_shift = None;
 
     if freehand {
         match op {
             // Move whole freehand stroke by bbox center to prevent fake bridge lines across inserted gap.
             VectorStripOp::Insert { split, delta, .. } if (min_c + max_c) * 0.5 >= split => {
                 shift_axis(&mut next.points, axis, delta);
+                clip_shift = Some(delta);
             }
             VectorStripOp::Cut { .. } if op.cut_contains(min_c, max_c) => return Ok(None),
             VectorStripOp::Cut { .. } => map_all(&mut next.points, op),
-            VectorStripOp::Insert { .. } => {}
+            VectorStripOp::Insert { .. } => {
+                clip_shift = Some(0.);
+            }
         }
     } else if next.tool == Tool::Serial && next.points.len() == 2 {
         let center = (min_c + max_c) * 0.5;
@@ -86,6 +90,7 @@ fn transform_stroke(
             VectorStripOp::Insert { .. } => 0.0,
         };
         shift_axis(&mut next.points, axis, shift);
+        clip_shift = Some(shift);
     } else {
         if op.cut_contains(min_c, max_c) {
             return Ok(None);
@@ -105,6 +110,17 @@ fn transform_stroke(
         if !valid {
             return Ok(None);
         }
+    }
+    if !next.map_visual_clip(|p| {
+        let mut p = shift_pt(p, off);
+        if let Some(shift) = clip_shift {
+            shift_axis(std::slice::from_mut(&mut p), axis, shift);
+            p
+        } else {
+            op.map_pt(p)
+        }
+    })? {
+        return Ok(None);
     }
 
     next.points.iter().try_for_each(|&p| validate_pt(p))?;

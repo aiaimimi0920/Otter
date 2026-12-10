@@ -135,6 +135,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
     }
     if matches!(msg, WM_DESTROY | WM_NCDESTROY) {
         render_recovery::close(hwnd);
+        super::translation_bake_job::revoke(hwnd, state);
         super::open_job::cancel(state);
     }
     if let Some(result) = super::window_geometry_wake::dispatch(hwnd, &state.geometry_wake, msg, lp)

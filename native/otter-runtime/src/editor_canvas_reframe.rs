@@ -119,10 +119,8 @@ impl Editor {
         {
             return Err(EditError::BudgetExceeded);
         }
-        let visible_elements = crate::editor_strip_clip::prepare_cropped_elements(
-            &self.elements,
-            self.crop.as_ref().map(|_| view.frame),
-        )?;
+        let visible_elements =
+            crate::editor_strip_clip::prepare_cropped_elements(&self.elements, Some(view.frame))?;
         let extra: usize = visible_elements.iter().map(|s| s.points.len()).sum();
         if visible_elements.len() > MAX_ELEMENTS
             || self
@@ -200,6 +198,11 @@ impl Editor {
 
 fn shift_stroke(src: &Stroke, dx: f32, dy: f32) -> Result<Stroke, EditError> {
     let mut next = src.clone();
+    if let Some(mut clip) = src.visual_clip() {
+        clip.x += f64::from(dx);
+        clip.y += f64::from(dy);
+        next.set_visual_clip(clip)?;
+    }
     for p in &mut next.points {
         p.x += dx;
         p.y += dy;

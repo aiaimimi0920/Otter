@@ -72,6 +72,7 @@ impl Stroke {
         for (point, &source) in self.points.iter_mut().zip(&original.points) {
             *point = translated(source, offset);
         }
+        self.translate_clip_from(original, offset);
     }
 }
 

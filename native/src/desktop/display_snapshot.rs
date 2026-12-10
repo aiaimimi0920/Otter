@@ -6,7 +6,7 @@ use std::sync::Arc;
 /// Publishing only the last committed editor while a redaction is being
 /// previewed could disclose exactly the pixels the user intended to remove.
 pub(super) fn settled(c: &Canvas) -> bool {
-    !c.display_waiting && locally_settled(c)
+    !c.display_waiting && !c.translation_preparing && locally_settled(c)
 }
 
 // Graph inputs refer to a local base/editor, not the producer's own resolved

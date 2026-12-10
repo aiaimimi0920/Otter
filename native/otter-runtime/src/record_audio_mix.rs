@@ -1,10 +1,10 @@
-//! Opt-in dual-source WASAPI mixing (`AudioSources`), lock-free atomic mic
-//! mute/VU state (`LiveMix`), `-3.01 dB` soft-knee limiter, and 64-bucket waveform.
+//! Opt-in dual-source WASAPI mixing, microphone gate/VU, and 64-bucket waveform.
 use super::Source;
-use std::sync::{
-    atomic::{AtomicU16, AtomicU64, Ordering},
-    Arc,
-};
+use std::sync::{Arc, Mutex};
+
+#[path = "record_audio_gate.rs"]
+mod gate;
+pub(super) use gate::{mark_open, mix_marked, mute_unmarked, Gate};
 
 pub const WAVEFORM_BUCKETS: usize = 64;
 const MINUS_3DB_Q15: i32 = 23_170; // round(32768 / sqrt(2))
@@ -51,61 +51,31 @@ impl AudioSources {
 }
 
 #[derive(Clone, Default)]
-pub struct LiveMix {
-    mic_open_since: Arc<AtomicU64>,
-    mic_vu: Arc<AtomicU16>,
-}
+pub struct LiveMix(Arc<Mutex<Gate>>);
 
 impl LiveMix {
     pub fn is_mic_muted(&self) -> bool {
-        self.mic_gate() == u64::MAX
+        self.0.lock().unwrap().muted()
     }
 
     pub fn set_mic_muted(&self, muted: bool) {
-        // The WASAPI timestamp clock distinguishes old queued packets after unmute.
-        let stamp = if muted {
-            u64::MAX
-        } else {
-            super::now().unwrap_or(u64::MAX)
-        };
-        self.mic_open_since.store(stamp, Ordering::Release);
-        if muted {
-            self.clear_vu();
-        }
-    }
-
-    pub(super) fn mic_gate(&self) -> u64 {
-        self.mic_open_since.load(Ordering::Acquire)
+        self.0.lock().unwrap().set(muted, super::now().ok());
     }
 
     pub fn vu(&self) -> u16 {
-        if self.is_mic_muted() {
-            0
-        } else {
-            self.mic_vu.load(Ordering::Relaxed)
-        }
+        self.0.lock().unwrap().vu
     }
 
     pub fn clear_vu(&self) {
-        self.mic_vu.store(0, Ordering::Relaxed);
+        self.0.lock().unwrap().vu = 0;
     }
 
     pub fn update_vu_from_pcm(&self, pcm: &[u8]) {
-        if self.is_mic_muted() {
-            self.clear_vu();
-            return;
-        }
-        let mut peak = 0u32;
-        for s in pcm.chunks_exact(2) {
-            let amp = i32::from(i16::from_le_bytes([s[0], s[1]])).unsigned_abs();
-            if amp > peak {
-                peak = amp;
-            }
-        }
-        let norm = ((peak * 1000) / 32_767).min(1000) as u16;
-        if !self.is_mic_muted() {
-            self.mic_vu.store(norm, Ordering::Relaxed);
-        }
+        self.0.lock().unwrap().update_vu(pcm);
+    }
+
+    pub(super) fn gate(&self) -> std::sync::MutexGuard<'_, Gate> {
+        self.0.lock().unwrap()
     }
 }
 

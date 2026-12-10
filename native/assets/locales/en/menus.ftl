@@ -74,7 +74,10 @@ record-trim-summary = Selected { $seconds } s
 record-trim-total = Total { $ms } ms
 modal-unit-days = days
 modal-unit-entries = items
-record-link-unsupported = This folder does not support hard links. Nothing was published. Choose a local NTFS folder for the next export.
+record-link-unsupported = This folder does not support hard links. No file was published. Choose a local NTFS folder to save the recording.
+record-direct-save-retry = The MP4 could not be saved: { $error }
+
+    Discard this recording? Choose No to save it in another folder.
 record-audio-off = Audio: Off (all formats)
 record-direct-mp4 = Stream MP4 · full clip only (15 / 30 / 60 fps)
 record-direct-status = { $seconds } s · { $fps } fps · { $kib } KiB / 5 GB · Up to 3 min

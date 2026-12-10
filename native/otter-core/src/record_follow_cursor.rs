@@ -137,11 +137,11 @@ pub fn shrink_fullscreen_for_follow(
     monitor: [i32; 4],
     anchor: Option<[i32; 2]>,
 ) -> [i32; 4] {
-    let rw = (rect[2] - rect[0]).max(0);
-    let rh = (rect[3] - rect[1]).max(0);
-    let mw = (monitor[2] - monitor[0]).max(64);
-    let mh = (monitor[3] - monitor[1]).max(64);
-    if rw < mw && rh < mh {
+    // A strip may span one whole axis and still follow on the other. Only
+    // replace a true full-monitor selection with the smaller preset.
+    let mw = monitor[2] - monitor[0];
+    let mh = monitor[3] - monitor[1];
+    if rect != monitor || mw < 64 || mh < 64 {
         return rect;
     }
     let (tw, th) = if mw > 1280 && mh > 720 {
@@ -237,6 +237,30 @@ mod record_follow_cursor_tests {
 
         let packed = pack_origin(-1234, -567);
         assert_eq!(unpack_origin(packed), [-1234, -567]);
+    }
+
+    #[test]
+    fn follow_preserves_full_width_and_full_height_partial_selections() {
+        let monitor = [-2560, -440, 0, 1000];
+        for selection in [[-2560, 300, 0, 400], [-360, -440, -260, 1000]] {
+            assert_eq!(
+                shrink_fullscreen_for_follow(selection, monitor, Some([-1000, 100])),
+                selection
+            );
+            let mut camera = FollowCamera::new(
+                [selection[0], selection[1]],
+                [
+                    (selection[2] - selection[0]) as u32,
+                    (selection[3] - selection[1]) as u32,
+                ],
+                monitor,
+            );
+            camera.step(Some((-20.0, 950.0)), 0.05);
+            let after = camera.rect();
+            assert_eq!(after[2] - after[0], selection[2] - selection[0]);
+            assert_eq!(after[3] - after[1], selection[3] - selection[1]);
+            assert_ne!(after, selection);
+        }
     }
 
     #[test]

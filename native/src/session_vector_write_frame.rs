@@ -53,6 +53,39 @@ pub(super) fn write_spotlight(root: &mut Map<String, Value>, editor: &Editor) {
     }
 }
 
+pub(super) fn write_clip(
+    element: &mut Value,
+    clip: Option<Rect>,
+    origin: Point,
+    mapping: Option<Mapping>,
+) -> Result<(), Error> {
+    let Some(clip) = clip else { return Ok(()) };
+    let (scale, offset) = mapping.map_or((1., Point::default()), Mapping::components);
+    let axis = |v: f64, origin: f32, offset: f32| {
+        (v - f64::from(origin)) * f64::from(scale) + f64::from(offset)
+    };
+    let bounds = [
+        axis(clip.x, origin.x, offset.x),
+        axis(clip.y, origin.y, offset.y),
+        axis(clip.x + clip.width, origin.x, offset.x),
+        axis(clip.y + clip.height, origin.y, offset.y),
+    ];
+    if bounds
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > 4_000_000.)
+        || bounds[0] >= bounds[2]
+        || bounds[1] >= bounds[3]
+    {
+        return Err(Error::Geometry);
+    }
+    // An older reader must reject the unknown type rather than silently show
+    // pixels previously hidden by a materialized crop.
+    let kind = std::mem::replace(&mut element["type"], "otter-clipped".into());
+    element["clippedType"] = kind;
+    element["visualClip"] = json!(bounds);
+    Ok(())
+}
+
 pub(super) fn translate(element: &mut Value, origin: Point) -> Result<(), Error> {
     if origin == Point::default() {
         return Ok(());

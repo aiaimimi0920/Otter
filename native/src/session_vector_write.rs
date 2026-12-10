@@ -134,6 +134,7 @@ fn encode_impl(
         if let Some(mapping) = mapping {
             mapping.apply(stroke, &mut value, &mut baseline, cancelled)?;
         }
+        frame::write_clip(&mut value, stroke.visual_clip(), origin, mapping)?;
         elements.push(value);
     }
     root.insert("elements".into(), elements.into());
@@ -219,6 +220,8 @@ fn element(
         "sourceOffset",
         "zoomTenths",
         "zoomPercent",
+        "clippedType",
+        "visualClip",
     ] {
         object.remove(key);
     }
