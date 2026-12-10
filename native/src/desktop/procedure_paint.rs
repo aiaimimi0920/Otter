@@ -40,6 +40,7 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         .current_wipe_frames(state)
         .cloned();
     let translation_interactive = super::super::translation_gesture::can_interact(state);
+    let palette_spotlight = super::super::pin_palette_dock::spotlight(state);
     let display = state.resolved_display.borrow();
     let mut canvas = state.canvas.borrow_mut();
     let wipe = wipe
@@ -69,7 +70,8 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
                 .map(super::super::pin_anim_hud_paint::Hud::from_session)
         })
         .flatten();
-    canvas.paint_presentation(
+    canvas.palette_spotlight = palette_spotlight;
+    let result = canvas.paint_presentation(
         hwnd,
         width,
         height,
@@ -78,7 +80,9 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         wipe,
         hud.as_ref(),
         translation_interactive,
-    )?;
+    );
+    canvas.palette_spotlight = None;
+    result?;
     Ok(if width > 0 && height > 0 {
         canvas.take_submission(normal)
     } else {
@@ -146,6 +150,7 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
     if state.render_active.get() {
         return defer_nested(hwnd, state, validate);
     }
+    super::super::pin_palette_dock::expire(hwnd, state);
     if super::super::pin_window::preview::needs_handoff(state)
         || super::super::pin_window::preview::active(state)
             && super::super::pin_image_wipe::active(state)

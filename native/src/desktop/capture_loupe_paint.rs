@@ -5,7 +5,12 @@ pub(super) struct Picture {
     pub window: Cell<HWND>,
     pub grid: Cell<Grid>,
     pub format: Cell<Format>,
-    samples: Arc<super::sampler::Shared>,
+    pub boolean_tab: Cell<bool>,
+    pub base: Cell<Option<[u8; 3]>>,
+    pub pending: Cell<Option<u64>>,
+    pub placement: Cell<Option<(Bounds, POINT, Option<Bounds>)>>,
+    pub placed: Cell<Option<Bounds>>,
+    pub(super) samples: Arc<super::sampler::Shared>,
 }
 
 impl Picture {
@@ -14,6 +19,11 @@ impl Picture {
             window: Cell::default(),
             grid: Cell::new([None; 225]),
             format: Cell::default(),
+            boolean_tab: Cell::default(),
+            base: Cell::default(),
+            pending: Cell::default(),
+            placement: Cell::default(),
+            placed: Cell::default(),
             samples,
         }
     }
@@ -88,10 +98,7 @@ unsafe extern "system" fn procedure(
         WM_ERASEBKGND => LRESULT(1),
         super::sampler::READY => {
             let picture = &*(data as *const Picture);
-            if let Some(grid) = picture.samples.take_latest() {
-                picture.grid.set(grid);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+            picture.receive(hwnd);
             LRESULT(0)
         }
         WM_PAINT => {
@@ -137,7 +144,7 @@ unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
         FillRect(dc, &rect, brush);
     };
     let grid = p.grid.get();
-    fill(area(0, 0, 168, 204), 0x282421);
+    fill(area(0, 0, 168, p.height()), 0x282421);
     for (i, c) in grid.iter().enumerate() {
         let x = (i % 15) as i32;
         let y = (i / 15) as i32;
@@ -176,7 +183,17 @@ unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
             156,
             center.map_or_else(|| "—".into(), |c| format.describe(c)),
         ),
-        (181, crate::ui_text::text("capture-loupe-keys").into()),
+        (
+            181,
+            crate::ui_text::text(if p.base.get().is_some() {
+                "capture-loupe-wcag-keys"
+            } else if p.boolean_tab.get() {
+                "capture-loupe-boolean-keys"
+            } else {
+                "capture-loupe-keys"
+            })
+            .into(),
+        ),
     ] {
         let mut units: Vec<_> = text.encode_utf16().collect();
         DrawTextW(
@@ -185,5 +202,8 @@ unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
             &mut area(1, y, 167, y + 22),
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
+    }
+    if let Some(base) = p.base.get() {
+        super::wcag_paint::render(dc, dpi, base, center);
     }
 }

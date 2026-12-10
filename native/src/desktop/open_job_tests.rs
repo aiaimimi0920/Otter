@@ -1,5 +1,6 @@
 //! Background-task/revision-guard tests show no file dialogs and touch no real user data.
 use super::*;
+use crate::desktop::canvas::Canvas;
 use crate::{editor::Tool, viewport::Point};
 
 #[test]

@@ -15,6 +15,7 @@ pub(super) const READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 
 
 struct Request {
     wanted: Option<POINT>,
+    lock: Option<(u64, POINT)>,
     stop: bool,
 }
 
@@ -22,6 +23,7 @@ pub(super) struct Shared {
     request: Mutex<Request>,
     wake: Condvar,
     latest: Mutex<Option<Grid>>,
+    locked: Mutex<Option<(u64, Option<[u8; 3]>)>>,
     notified: AtomicBool,
 }
 
@@ -147,19 +149,28 @@ impl Sampler {
             .name("otter-loupe".into())
             .spawn(move || unsafe {
                 let Some(surface) = PatchSurface::new() else {
+                    let mut request = worker_shared.request.lock().unwrap();
+                    request.stop = true;
+                    if let Some((id, _)) = request.lock.take() {
+                        *worker_shared.locked.lock().unwrap() = Some((id, None));
+                        worker_shared.notify(raw_hwnd);
+                    }
                     return;
                 };
                 let mut last_tick = Instant::now() - Duration::from_millis(16);
                 loop {
-                    let start = {
+                    let (mut start, mut ticket) = {
                         let mut guard = worker_shared.request.lock().unwrap();
-                        while guard.wanted.is_none() && !guard.stop {
+                        while guard.wanted.is_none() && guard.lock.is_none() && !guard.stop {
                             guard = worker_shared.wake.wait(guard).unwrap();
                         }
                         if guard.stop {
                             return;
                         }
-                        guard.wanted.take().unwrap()
+                        match guard.lock.take() {
+                            Some((id, point)) => (point, Some(id)),
+                            None => (guard.wanted.take().unwrap(), None),
+                        }
                     };
                     let elapsed = last_tick.elapsed();
                     if elapsed < Duration::from_millis(8) {
@@ -168,30 +179,25 @@ impl Sampler {
                         if guard.stop {
                             return;
                         }
-                        let start = guard.wanted.take().unwrap_or(start);
-                        drop(guard);
-                        last_tick = Instant::now();
-                        if let Some(grid) = surface.sample(start, &displays) {
-                            *worker_shared.latest.lock().unwrap() = Some(grid);
-                            if !worker_shared.notified.swap(true, Ordering::AcqRel) {
-                                let target = HWND(raw_hwnd as *mut _);
-                                if PostMessageW(Some(target), READY, WPARAM(0), LPARAM(0)).is_err()
-                                {
-                                    worker_shared.notified.store(false, Ordering::Release);
-                                }
+                        if ticket.is_none() {
+                            if let Some((id, point)) = guard.lock.take() {
+                                start = point;
+                                ticket = Some(id);
+                            } else if let Some(point) = guard.wanted.take() {
+                                start = point;
                             }
                         }
-                        continue;
                     }
                     last_tick = Instant::now();
-                    if let Some(grid) = surface.sample(start, &displays) {
+                    let grid = surface.sample(start, &displays);
+                    if let Some(id) = ticket {
+                        *worker_shared.locked.lock().unwrap() =
+                            Some((id, grid.and_then(|g| g[112])));
+                    } else if let Some(grid) = grid {
                         *worker_shared.latest.lock().unwrap() = Some(grid);
-                        if !worker_shared.notified.swap(true, Ordering::AcqRel) {
-                            let target = HWND(raw_hwnd as *mut _);
-                            if PostMessageW(Some(target), READY, WPARAM(0), LPARAM(0)).is_err() {
-                                worker_shared.notified.store(false, Ordering::Release);
-                            }
-                        }
+                    }
+                    if ticket.is_some() || grid.is_some() {
+                        worker_shared.notify(raw_hwnd);
                     }
                 }
             })
@@ -202,29 +208,48 @@ impl Sampler {
         })
     }
 
-    pub(super) fn request(&self, start: POINT) {
+    pub(super) fn request(&self, start: POINT, lock: Option<u64>) -> bool {
         let mut guard = self.shared.request.lock().unwrap();
+        if guard.stop {
+            return false;
+        }
+        if let Some(id) = lock {
+            guard.lock = Some((id, start));
+        }
         guard.wanted = Some(start);
         self.shared.wake.notify_one();
+        true
     }
 }
 
 impl Shared {
+    unsafe fn notify(&self, hwnd: isize) {
+        if !self.notified.swap(true, Ordering::AcqRel)
+            && PostMessageW(Some(HWND(hwnd as *mut _)), READY, WPARAM(0), LPARAM(0)).is_err()
+        {
+            self.notified.store(false, Ordering::Release);
+        }
+    }
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             request: Mutex::new(Request {
                 wanted: None,
+                lock: None,
                 stop: false,
             }),
             wake: Condvar::new(),
             latest: Mutex::new(None),
+            locked: Mutex::new(None),
             notified: AtomicBool::new(false),
         })
     }
 
-    pub(super) fn take_latest(&self) -> Option<Grid> {
+    pub(super) fn take(&self) -> (Option<Grid>, Option<(u64, Option<[u8; 3]>)>) {
         self.notified.store(false, Ordering::Release);
-        self.latest.lock().unwrap().take()
+        (
+            self.latest.lock().unwrap().take(),
+            self.locked.lock().unwrap().take(),
+        )
     }
 }
 

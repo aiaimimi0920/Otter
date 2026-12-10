@@ -70,6 +70,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         // Consume nested paint before even the input observers inspect document state.
         return paint::defer_nested(hwnd, state, true);
     }
+    if super::pin_palette_dock::observe(hwnd, state, msg, wp, lp) {
+        return LRESULT(0);
+    }
     if *animated && super::pin_anim_player::dispatch(hwnd, state, msg, wp) {
         return LRESULT(0);
     }

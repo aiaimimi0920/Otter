@@ -405,19 +405,10 @@ unsafe extern "system" fn procedure(
                         super::clipboard::copy_region(hwnd, state.image, rect, state.origin, None)
                     })
                 } else if !state.model.get().is_dragging() {
-                    let mut screen = POINT::default();
-                    GetCursorPos(&mut screen).ok().and_then(|_| {
-                        let hud = state.hud.get()?;
-                        if !hud.valid(screen) {
-                            return None;
-                        }
-                        let point = POINT {
-                            x: screen.x.checked_sub(state.origin.x)?,
-                            y: screen.y.checked_sub(state.origin.y)?,
-                        };
-                        super::capture_pixel::valid_rgb(state.image, point)
-                            .map(|rgb| super::clipboard::copy_color(hwnd, rgb, hud.format()))
-                    })
+                    state
+                        .hud
+                        .get()
+                        .and_then(|hud| hud.copy_frozen(hwnd, state.image, state.origin, lparam))
                 } else {
                     None
                 };

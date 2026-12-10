@@ -1,5 +1,5 @@
 //! Single background decoding task; COM stays thread-local, result commits validate document identity/revision, and idle periods do not poll.
-use super::{canvas::Canvas, open_image::PreparedDocument, Apartment, State};
+use super::{open_image::PreparedDocument, Apartment, State};
 use std::{
     path::PathBuf,
     sync::{
@@ -22,6 +22,9 @@ use batch::load_inputs;
 #[path = "open_decode.rs"]
 mod decode;
 use decode::load_input;
+#[path = "open_job_evidence.rs"]
+mod evidence;
+use evidence::DocumentToken;
 pub(super) const MAX_BATCH: usize = 32;
 pub(super) enum Input {
     Stitch(super::application::StitchJob),
@@ -40,6 +43,7 @@ pub(super) enum Input {
     Encoded(crate::pixels::Pixels),
     Dib(crate::pixels::Pixels),
     Image(super::image::Image),
+    PaletteCard(super::image::Image, Box<super::pin_palette_card::Origin>),
     Editable(
         Arc<super::clipboard_editable::Content>,
         Option<super::clipboard_placement::Request>,
@@ -52,33 +56,6 @@ pub(super) enum Input {
             crate::capture_job::Context,
         )>,
     ),
-}
-
-struct DocumentToken {
-    stamp: crate::editor::DocumentStamp,
-    pixels: Option<crate::pixels::Pixels>,
-}
-impl DocumentToken {
-    fn capture(canvas: &Canvas) -> Self {
-        Self {
-            stamp: canvas.editor.document_stamp(),
-            pixels: canvas.image.as_ref().map(|image| image.pixels.clone()),
-        }
-    }
-    fn matches(&self, canvas: &Canvas) -> bool {
-        self.stamp.matches(&canvas.editor)
-            && canvas.minified.is_none()
-            && canvas.editor.draft().is_none()
-            && canvas.selection_drag.is_none()
-            && canvas.marquee.is_none()
-            && canvas.path_drag.is_none()
-            && canvas.erase_gesture.is_none()
-            && match (&self.pixels, &canvas.image) {
-                (None, None) => true,
-                (Some(pixels), Some(image)) => pixels.same_storage(&image.pixels),
-                _ => false,
-            }
-    }
 }
 
 pub(super) struct OpenJob {
@@ -284,12 +261,17 @@ pub(super) unsafe fn start_positioned(
     check_pin_slot(state, new_pin)?;
     if state.open_job.borrow().is_some() {
         return match input {
-            Input::History(_) => Err(Error::new(E_ABORT, "Image loading capacity is busy")),
+            Input::History(_) | Input::PaletteCard(..) => {
+                Err(Error::new(E_ABORT, "Image loading capacity is busy"))
+            }
             _ => Ok(()),
         };
     }
     let canvas = state.canvas.borrow();
-    let token = DocumentToken::capture(&canvas);
+    let token = match &input {
+        Input::PaletteCard(_, origin) => DocumentToken::Palette(origin.clone()),
+        _ => DocumentToken::capture(&canvas),
+    };
     let pinned = new_pin || canvas.pinned;
     drop(canvas);
     let wake_hwnd = hwnd.0 as isize;
@@ -450,6 +432,9 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, force: bool) {
         }
     };
     if job.new_pin {
+        if !job.token.attach_to_pin(state, &mut prepared) {
+            return;
+        }
         *state.new_pin.borrow_mut() = Some(prepared);
         return;
     }

@@ -159,6 +159,9 @@ pub(in crate::desktop) fn select_capture_with_preset(
         if visible {
             state.hud.install(input.0)?;
             if let Some(hud) = state.hud.get() {
+                if purpose == Purpose::Ordinary {
+                    hud.use_boolean_tab();
+                }
                 if !cycle::apply_prefill(&state, hud.displays()) {
                     return Ok(None);
                 }
@@ -207,7 +210,7 @@ pub(in crate::desktop) fn select_capture_with_preset(
         if let Some(h) = state.hud.get() {
             h.hide();
         }
-        if let Some(point) = state.color.get() {
+        if let Some((point, base)) = state.color.get() {
             let _ = ShowWindow(outline.0, SW_HIDE);
             if !state.dim.get().is_invalid() {
                 let _ = ShowWindow(state.dim.get(), SW_HIDE);
@@ -217,10 +220,11 @@ pub(in crate::desktop) fn select_capture_with_preset(
             let sample =
                 crate::desktop::capture::region(origin.x + point.x, origin.y + point.y, 1, 1)?;
             let rgb = crate::desktop::capture_pixel::rgb(&sample, POINT::default()).unwrap();
-            crate::desktop::clipboard::copy_color(
+            crate::desktop::capture_loupe_window::copy_sample(
                 input.0,
                 rgb,
                 state.hud.get().map(|h| h.format()).unwrap_or_default(),
+                base,
             )?;
         }
         if visible

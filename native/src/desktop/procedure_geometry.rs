@@ -158,6 +158,7 @@ pub(super) unsafe fn dispatch(
             // The default procedure first dispatches WM_SIZE and adapts the viewport; only then may transparent overlays synchronously trigger host painting.
             crate::desktop::application::chrome::geometry(&state.chrome, hwnd, msg);
             crate::desktop::tool_panel::follow(hwnd, state, msg);
+            crate::desktop::pin_palette_dock::follow(hwnd, state);
             crate::desktop::device_authorization_ui::share::follow(hwnd, state);
         }
     }

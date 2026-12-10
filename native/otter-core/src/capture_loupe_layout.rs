@@ -1,15 +1,26 @@
 //! Physical screen layout; DIP margins scale with the monitor under the pointer.
 pub type Bounds = [i32; 4];
+pub const STANDARD_HEIGHT_DIP: i32 = 204;
+pub const WCAG_HEIGHT_DIP: i32 = 248;
 pub fn scale(dip: i32, dpi: u32) -> i32 {
     (dip * dpi.clamp(48, 768) as i32 + 48) / 96
 }
 fn overlaps([l, t, r, b]: Bounds, o: Bounds) -> bool {
     l < o[2] && r > o[0] && t < o[3] && b > o[1]
 }
-pub fn place(screen: Bounds, [px, py]: [i32; 2], selection: Option<Bounds>, dpi: u32) -> Bounds {
+pub fn place(screen: Bounds, pointer: [i32; 2], selection: Option<Bounds>, dpi: u32) -> Bounds {
+    place_with_height(screen, pointer, selection, dpi, STANDARD_HEIGHT_DIP)
+}
+pub fn place_with_height(
+    screen: Bounds,
+    [px, py]: [i32; 2],
+    selection: Option<Bounds>,
+    dpi: u32,
+    height: i32,
+) -> Bounds {
     let [l, t, r, b] = screen;
     let w = scale(168, dpi).min(r.saturating_sub(l)).max(0);
-    let h = scale(204, dpi).min(b.saturating_sub(t)).max(0);
+    let h = scale(height, dpi).min(b.saturating_sub(t)).max(0);
     let gap = scale(24, dpi);
     let safe = scale(36, dpi);
     let rect = |x: i32, y: i32| {
@@ -96,6 +107,20 @@ mod tests {
                 assert!(l >= s[0] && r <= s[2] && t >= s[1] && b <= s[3]);
                 assert_eq!([r - l, b - t], size, "dpi={dpi}");
                 assert!((l - x).max(x - r).max(t - y).max(y - b) >= clearance);
+            }
+        }
+    }
+    #[test]
+    fn wcag_height_keeps_the_pointer_clear_at_each_negative_monitor_corner() {
+        let screen = [-1920, -1080, 0, 0];
+        for dpi in [96, 144, 192] {
+            for pointer in [[-1919, -1079], [-1, -1], [-1919, -1], [-1, -1079]] {
+                let [l, t, r, b] =
+                    place_with_height(screen, pointer, Some(screen), dpi, WCAG_HEIGHT_DIP);
+                assert_eq!([r - l, b - t], [scale(168, dpi), scale(248, dpi)]);
+                assert!(l >= -1920 && t >= -1080 && r <= 0 && b <= 0);
+                let [x, y] = pointer;
+                assert!((l - x).max(x - r).max(t - y).max(y - b) >= scale(36, dpi));
             }
         }
     }

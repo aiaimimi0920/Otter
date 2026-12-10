@@ -119,16 +119,7 @@ pub(super) unsafe fn dispatch(
             let preview = state.screen_color.borrow().as_ref()?.preview.clone();
             let point = hook::commit_point();
             preview.hide();
-            let color = preview
-                .valid(point)
-                .then(|| {
-                    windows::Win32::Graphics::Dwm::DwmFlush()?;
-                    let im = super::capture::region(point.x, point.y, 1, 1)?;
-                    super::capture_pixel::valid_rgb(&im, POINT::default())
-                        .map(|[r, g, b]| Color(r, g, b))
-                        .ok_or_else(|| Error::new(E_FAIL, "Missing picker pixel"))
-                })
-                .transpose();
+            let color = preview.valid(point).then(|| sample(point)).transpose();
             match color {
                 Ok(c) => finish(hwnd, state, c),
                 Err(e) => {
@@ -148,23 +139,38 @@ pub(super) unsafe fn dispatch(
                 eprintln!("native-screen-color: {e}");
             }
         }
-        WM_KEYDOWN if matches!(wp.0, 0x5a | 0x09) => {
-            if lp.0 & (1 << 30) != 0 {
-                return Some(LRESULT(1));
-            }
+        WM_KEYDOWN
+            if wp.0 == 0x43
+                && GetKeyState(VK_CONTROL.0 as i32) >= 0
+                && GetKeyState(VK_MENU.0 as i32) >= 0 =>
+        {
             let preview = state.screen_color.borrow().as_ref()?.preview.clone();
-            if wp.0 == 0x5a {
-                preview.toggle();
-            } else {
-                preview.cycle();
-            }
+            let Some(base) = preview.copy_key(lp) else {
+                return Some(LRESULT(1));
+            };
             let mut p = POINT::default();
-            if GetCursorPos(&mut p).is_ok() {
-                if let Err(e) = preview.refresh(p, None, None) {
-                    preview.hide();
-                    eprintln!("native-screen-color: {e}");
+            if GetCursorPos(&mut p).is_ok() && preview.valid(p) {
+                preview.hide();
+                let result = sample(p).and_then(|Color(r, g, b)| {
+                    super::capture_loupe_window::copy_sample(
+                        hwnd,
+                        [r, g, b],
+                        preview.format(),
+                        base,
+                    )
+                });
+                match result {
+                    Ok(()) => finish(hwnd, state, None),
+                    Err(e) => {
+                        let _ = preview.refresh(p, None, None);
+                        eprintln!("native-screen-color: {e}");
+                    }
                 }
             }
+        }
+        WM_KEYDOWN if matches!(wp.0, 0x5a | 0x09 | 0x57) => {
+            let preview = state.screen_color.borrow().as_ref()?.preview.clone();
+            preview.key(wp, lp, None, None);
         }
         WM_SETCURSOR => {
             if let Ok(cursor) = LoadCursorW(None, IDC_CROSS) {
@@ -177,6 +183,13 @@ pub(super) unsafe fn dispatch(
         _ => return None,
     }
     Some(LRESULT(1))
+}
+unsafe fn sample(point: POINT) -> Result<Color> {
+    windows::Win32::Graphics::Dwm::DwmFlush()?;
+    let im = super::capture::region(point.x, point.y, 1, 1)?;
+    super::capture_pixel::valid_rgb(&im, POINT::default())
+        .map(|[r, g, b]| Color(r, g, b))
+        .ok_or_else(|| Error::new(E_FAIL, "Missing picker pixel"))
 }
 unsafe fn finish(hwnd: HWND, state: &State, color: Option<Color>) {
     let session = state.screen_color.borrow_mut().take();

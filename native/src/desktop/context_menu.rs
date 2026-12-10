@@ -169,6 +169,9 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     if command == super::extension_structured_input::COMMAND {
         return super::extension_structured_input::open(hwnd, state);
     }
+    if command == super::pin_palette_dock::COMMAND {
+        return super::pin_palette_dock::toggle(hwnd, state);
+    }
     if command == super::group_lock::pin::COMMAND {
         super::group_lock::pin::toggle(hwnd, state);
         return Ok(());

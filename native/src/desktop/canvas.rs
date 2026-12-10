@@ -80,6 +80,7 @@ struct Target {
 pub struct Canvas {
     pub(super) pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
     pub(super) pixel_hover: super::pin_pixel_hover::Hud,
+    pub(super) palette_spotlight: Option<std::rc::Rc<super::pin_palette_spotlight::Mask>>,
     pub(super) display_waiting: bool,
     pub(super) live_pin: bool,
     target: Option<Target>,
@@ -351,6 +352,9 @@ impl Canvas {
                             )?;
                             if pass.lower() {
                                 return Ok(());
+                            }
+                            if let Some(mask) = &self.palette_spotlight {
+                                mask.present(target, self.viewport);
                             }
                             if let Some(views) = &self.extension_views {
                                 views.draw(

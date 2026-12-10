@@ -129,6 +129,7 @@ impl Content {
             cancelled,
         )?;
         Ok(PreparedDocument {
+            palette_origin: None,
             animation: None,
             frame_name: None,
             edit_on_open: false,

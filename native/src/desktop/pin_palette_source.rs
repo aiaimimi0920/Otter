@@ -1,0 +1,202 @@
+//! Palette pixels enter exclusively through the committed, flattened display pipeline.
+use super::{display_snapshot, export::style::Snapshot, image::Image, Apartment, State};
+use crate::{
+    editor::Editor,
+    pixels::{self, Pixels, Storage},
+};
+use otter_core::palette_oklab::{extract_top_palette, Palette, SAMPLE_BYTES};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Weak,
+};
+use windows::{
+    core::{Error, Result},
+    Win32::{
+        Foundation::{E_ABORT, E_INVALIDARG, E_OUTOFMEMORY, WINCODEC_ERR_BADIMAGE},
+        Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory, WICRect},
+        System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+    },
+};
+
+#[derive(Clone)]
+pub(super) struct Evidence {
+    stamp: display_snapshot::Stamp,
+    base: Weak<Storage>,
+}
+
+fn available(state: &State) -> bool {
+    if state
+        .resolved_display
+        .try_borrow()
+        .map_or(true, |frame| frame.is_some())
+        || state.anim_active.get()
+        || state.click.active()
+        || state.group_hidden.get()
+        || state.shake.hidden.get()
+        || super::pin_image_wipe::active(state)
+    {
+        return false;
+    }
+    state.canvas.try_borrow().is_ok_and(|c| {
+        c.pinned
+            && !c.live_pin
+            && !c.crop_mode
+            && c.minified.is_none()
+            && c.image.is_some()
+            // Translation peek is presentation-only; never turn a temporary
+            // view of the underlying text into a persistent palette or card.
+            && !c.translation.as_ref().is_some_and(|t| t.current(&c, None) && t.peek())
+    })
+}
+
+pub(super) fn can_start(state: &State) -> bool {
+    available(state)
+        && display_snapshot::ready(state)
+        && state
+            .pin_palette_empty
+            .borrow()
+            .as_ref()
+            .is_none_or(|empty| !empty.current(state))
+}
+
+impl Evidence {
+    pub(super) fn current(&self, state: &State) -> bool {
+        if !available(state) || !display_snapshot::ready(state) {
+            return false;
+        }
+        let c = state.canvas.borrow();
+        self.stamp.matches(&c, None)
+            && c.image
+                .as_ref()
+                .is_some_and(|im| self.base.ptr_eq(&im.pixels.downgrade()))
+    }
+}
+
+pub(super) struct Source {
+    image: Image,
+    editor: Editor,
+    style: Snapshot,
+    opacity: f32,
+    pub(super) bounds: [f32; 4],
+}
+
+impl Source {
+    pub(super) fn capture(state: &State) -> Option<(Self, Evidence)> {
+        // A derived display, wipe or pending redaction is never a reason to fall back to the raw image.
+        if !can_start(state) {
+            return None;
+        }
+        let c = state.canvas.borrow();
+        let evidence = Evidence {
+            stamp: display_snapshot::Stamp::geometry(&c),
+            base: c.image.as_ref()?.pixels.downgrade(),
+        };
+        let (image, editor) = display_snapshot::capture(&c, None)?;
+        let (width, height) = editor
+            .layers()
+            .map_or((image.width, image.height), |layers| layers.size);
+        let bounds = editor
+            .annotation_frame()
+            .map_or([0., 0., width as f32, height as f32], |r| {
+                [r.x as f32, r.y as f32, r.width as f32, r.height as f32]
+            });
+        Some((
+            Self {
+                image,
+                editor,
+                style: Snapshot::capture_output(&c, None),
+                opacity: c.normal_opacity,
+                bounds,
+            },
+            evidence,
+        ))
+    }
+    pub(super) fn compose(&self, stop: &AtomicBool) -> Result<Image> {
+        let _apartment = Apartment::new()?;
+        let wic: IWICImagingFactory =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+        let composed =
+            self.style
+                .compose_cancellable(&self.image, &self.editor, &wic, self.opacity, stop)?;
+        let (mut width, mut height) = (0, 0);
+        unsafe {
+            composed.bitmap.GetSize(&mut width, &mut height)?;
+        }
+        let stride = width
+            .checked_mul(4)
+            .ok_or_else(|| Error::from(E_INVALIDARG))?;
+        let count = crate::viewport::checked_image_bytes(width, height)
+            .filter(|_| stride != 0 && height != 0)
+            .ok_or_else(|| Error::from(E_INVALIDARG))?;
+        let (mut bytes, lease) = buffer(count)?;
+        let rows = (262144 / stride).max(1);
+        for (i, strip) in bytes.chunks_mut((rows * stride) as usize).enumerate() {
+            cancelled(stop)?;
+            let rect = WICRect {
+                X: 0,
+                Y: (i as u32 * rows) as i32,
+                Width: width as i32,
+                Height: (strip.len() / stride as usize) as i32,
+            };
+            unsafe {
+                composed.bitmap.CopyPixels(&rect, stride, strip)?;
+            }
+        }
+        cancelled(stop)?;
+        Ok(Image {
+            width,
+            height,
+            pixels: Pixels::from_reserved(bytes, lease),
+        })
+    }
+}
+
+pub(super) fn buffer(len: usize) -> Result<(Vec<u8>, crate::byte_budget::Lease)> {
+    let mut lease = pixels::reserve(len).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| Error::from(E_OUTOFMEMORY))?;
+    if !lease.grow_to(data.capacity()) {
+        return Err(E_OUTOFMEMORY.into());
+    }
+    data.resize(len, 0);
+    Ok((data, lease))
+}
+
+pub(super) fn cancelled(stop: &AtomicBool) -> Result<()> {
+    if stop.load(Ordering::Acquire) {
+        Err(E_ABORT.into())
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn extract(image: &Image) -> Result<Option<Palette>> {
+    let _samples = pixels::reserve(SAMPLE_BYTES).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
+    let [width, height] = [image.width as usize, image.height as usize];
+    if crate::viewport::checked_image_bytes(image.width, image.height) != Some(image.pixels.len()) {
+        return Err(WINCODEC_ERR_BADIMAGE.into());
+    }
+    Ok(extract_top_palette(&image.pixels, width, height, width * 4))
+}
+
+pub(super) fn labels(image: &Image, palette: &Palette, stop: &AtomicBool) -> Result<Pixels> {
+    let (mut labels, lease) = buffer(image.pixels.len() / 4)?;
+    // A small fixed direct-mapped cache pays for OKLab once per repeated PBGRA value.
+    let mut cache = [(0u32, 255u8); 4096];
+    for (row, pixels) in labels
+        .chunks_mut(image.width as usize)
+        .zip(image.pixels.chunks_exact(image.width as usize * 4))
+    {
+        cancelled(stop)?;
+        for (out, pixel) in row.iter_mut().zip(pixels.chunks_exact(4)) {
+            let key = u32::from_le_bytes(pixel.try_into().expect("PBGRA pixel"));
+            let slot = (key.wrapping_mul(0x9e3779b9) >> 20) as usize;
+            if cache[slot].0 != key {
+                cache[slot] = (key, palette.classify(pixel));
+            }
+            *out = cache[slot].1;
+        }
+    }
+    Ok(Pixels::from_reserved(labels, lease))
+}

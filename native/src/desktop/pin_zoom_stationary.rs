@@ -9,7 +9,9 @@ pub(in crate::desktop) fn active(state: &State) -> bool {
     state.pin_animation.parked.get()
 }
 pub(in crate::desktop) fn eligible(state: &State) -> bool {
-    if crate::desktop::pin_image_wipe::active(state) {
+    if crate::desktop::pin_image_wipe::active(state)
+        || crate::desktop::pin_palette_dock::opened(state)
+    {
         return false;
     }
     let canvas = state.canvas.borrow();

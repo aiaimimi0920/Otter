@@ -104,6 +104,8 @@ impl State {
             extension_toolbar: Default::default(),
             extension_target: Default::default(),
             extension_commands: Default::default(),
+            pin_palette: Default::default(),
+            pin_palette_empty: Default::default(),
             extension_notices: Default::default(),
             extension_document: Default::default(),
             extension_overlay: Default::default(),

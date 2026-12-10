@@ -44,7 +44,22 @@ pub(in crate::desktop) unsafe fn copy_checked(
     current: impl FnOnce() -> bool,
 ) -> Result<()> {
     let prepared = prepare_text(text)?;
-    publish(owner, prepared, current)
+    publish(owner, prepared, current, || true)
+}
+pub(in crate::desktop) unsafe fn copy_palette_checked(
+    owner: HWND,
+    text: &str,
+    current: impl Fn() -> bool,
+) -> Result<()> {
+    let units = units(text)?;
+    #[cfg(test)]
+    if CAPTURE.with(|capture| capture.borrow().is_some()) {
+        require_current(&current)?;
+        require_current(&current)?;
+        CAPTURE.with(|capture| capture.borrow_mut().as_mut().unwrap().push(units));
+        return Ok(());
+    }
+    publish(owner, prepare_units(units)?, &current, &current)
 }
 pub(in crate::desktop) unsafe fn copy_full_checked(
     owner: HWND,
@@ -53,7 +68,7 @@ pub(in crate::desktop) unsafe fn copy_full_checked(
 ) -> Result<()> {
     // Full-text entry does not use extension-command truncation; explicitly reject oversized/invalid text before touching the original clipboard.
     let prepared = prepare_units(full_units(text)?)?;
-    publish(owner, prepared, current)
+    publish(owner, prepared, current, || true)
 }
 fn full_units(text: &str) -> Result<Vec<u16>> {
     bounded_units(text, 20 * 1024 * 1024, 20 * 1024 * 1024, false)
@@ -81,7 +96,7 @@ pub(in crate::desktop) unsafe fn copy_extension_checked(
         CAPTURE.with(|capture| capture.borrow_mut().as_mut().unwrap().push(units));
         return Ok(());
     }
-    publish(owner, prepare_units(units)?, current)
+    publish(owner, prepare_units(units)?, current, || true)
 }
 #[cfg(test)]
 thread_local! {
@@ -103,17 +118,28 @@ pub(in crate::desktop) fn capture_extension_copy(run: impl FnOnce()) -> Vec<Vec<
     run();
     CAPTURE.with(|capture| capture.borrow_mut().take().unwrap())
 }
-unsafe fn publish(owner: HWND, prepared: Prepared, current: impl FnOnce() -> bool) -> Result<()> {
-    OpenClipboard(Some(owner))?;
-    let _clipboard = Clipboard;
-    // Revalidate window/selection after locking but before clearing; failures must not erase the user's original clipboard.
+fn require_current(current: impl FnOnce() -> bool) -> Result<()> {
     if !current() {
         return Err(Error::new(
             E_ABORT,
             "Surface selection changed before clipboard publication",
         ));
     }
+    Ok(())
+}
+unsafe fn publish(
+    owner: HWND,
+    prepared: Prepared,
+    before: impl FnOnce() -> bool,
+    after: impl FnOnce() -> bool,
+) -> Result<()> {
+    OpenClipboard(Some(owner))?;
+    let _clipboard = Clipboard;
+    require_current(before)?;
     EmptyClipboard()?;
+    // EmptyClipboard can notify the former owner synchronously. A revoked
+    // derived display must not publish after that notification returns.
+    require_current(after)?;
     prepared.transfer(13) // CF_UNICODETEXT; system publication failure cannot restore original third-party formats.
 }
 #[cfg(test)]

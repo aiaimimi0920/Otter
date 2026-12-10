@@ -55,6 +55,7 @@ impl Canvas {
             ruler: Default::default(),
             pixel_view: Default::default(),
             pixel_hover: Default::default(),
+            palette_spotlight: None,
             callout_drag: None,
             text_box_drag: None,
             inline_callout: None,

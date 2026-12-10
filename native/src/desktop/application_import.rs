@@ -3,6 +3,9 @@ use super::*;
 #[cfg(test)]
 #[path = "application_external_text_paste_tests.rs"]
 mod external_text;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+#[path = "application_pin_palette_tests.rs"]
+mod palette_tests;
 #[path = "application_paste_target.rs"]
 mod paste_target;
 
@@ -22,7 +25,7 @@ impl Application {
     }
     pub(super) unsafe fn add_prepared_with(
         &mut self,
-        pins: Vec<super::super::open_image::PreparedDocument>,
+        mut pins: Vec<super::super::open_image::PreparedDocument>,
         visible: bool,
         mut prepare: impl FnMut(
             &Self,
@@ -39,6 +42,29 @@ impl Application {
                 E_OUTOFMEMORY,
                 "Native import window budget exhausted",
             ));
+        }
+        let palette = if pins.len() == 1 {
+            pins[0].palette_origin.take()
+        } else if pins.iter().any(|pin| pin.palette_origin.is_some()) {
+            return Err(Error::new(
+                E_INVALIDARG,
+                "Palette card must be opened alone",
+            ));
+        } else {
+            None
+        };
+        let current = |app: &Self| {
+            palette.as_ref().is_none_or(|origin| {
+                app.workspace.contains(&origin.unit)
+                    && app.documents.iter().any(|document| {
+                        document.state.unit_id == origin.unit
+                            && document.is_alive()
+                            && origin.current(&document.state)
+                    })
+            })
+        };
+        if !current(self) {
+            return Ok(());
         }
         self.documents
             .try_reserve(pins.len())
@@ -98,6 +124,10 @@ impl Application {
             }
             staged.push(document);
             placements.push(request.zip(frame));
+        }
+        // Staging HWNDs can reenter the UI. Recheck before any unit is registered or shown.
+        if !current(self) {
+            return Ok(());
         }
         let start = self.documents.len();
         self.workspace

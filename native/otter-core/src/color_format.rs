@@ -47,15 +47,7 @@ impl Format {
     }
 }
 pub fn use_black_cross(rgb: [u8; 3]) -> bool {
-    let [r, g, b] = rgb.map(|c| {
-        let v = f64::from(c) / 255.0;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    });
-    let luminance = r * 0.2126 + g * 0.7152 + b * 0.0722;
+    let luminance = crate::wcag_contrast::srgb_relative_luminance(rgb);
     (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05)
 }
 #[cfg(test)]

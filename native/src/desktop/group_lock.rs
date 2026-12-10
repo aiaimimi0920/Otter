@@ -40,6 +40,7 @@ pub(super) fn allows(command: usize) -> bool {
                 | menu::OPEN
                 | menu::EXPORT
                 | super::copy_job::COMMAND
+                | super::pin_palette_dock::COMMAND
                 | super::paste_input::COMMAND
                 | super::capture_input::NEW_PIN
                 | super::capture_input::NEW_FULL_PIN

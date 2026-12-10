@@ -190,7 +190,7 @@ impl Snapshot {
             dibv5,
         })
     }
-    pub(super) fn compose_cancellable(
+    pub(in crate::desktop) fn compose_cancellable(
         &self,
         image: &Image,
         editor: &Editor,

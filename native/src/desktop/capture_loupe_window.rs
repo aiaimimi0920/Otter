@@ -1,9 +1,6 @@
 //! One input-transparent popup per picker. Sampling uses physical coordinates and a bounded patch.
 use super::{capture_pixel, image::Image, Window};
-use crate::{
-    capture_loupe_layout::{place, Bounds},
-    color_format::Format,
-};
+use crate::{capture_loupe_layout::Bounds, color_format::Format};
 use std::{
     cell::{Cell, OnceCell},
     rc::Rc,
@@ -21,6 +18,9 @@ use windows::{
 mod paint;
 #[path = "capture_loupe_sampler.rs"]
 mod sampler;
+#[path = "capture_loupe_wcag_paint.rs"]
+mod wcag_paint;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 pub(super) const UPDATE: u32 = WM_APP + 0x663;
 pub(super) type Grid = [Option<[u8; 3]>; 225];
 pub(super) struct Hud {
@@ -30,7 +30,7 @@ pub(super) struct Hud {
     displays: Vec<Bounds>,
     hidden: Cell<bool>,
     queued: Cell<bool>,
-    placed: Cell<Option<(Bounds, bool)>>,
+    lock_serial: Cell<u64>,
 }
 impl Hud {
     pub(super) unsafe fn new(owner: HWND) -> Result<Self> {
@@ -66,7 +66,7 @@ impl Hud {
             displays,
             hidden: Cell::new(true),
             queued: Cell::new(false),
-            placed: Cell::new(None),
+            lock_serial: Cell::new(0),
         })
     }
     pub(super) fn hwnd(&self) -> HWND {
@@ -77,7 +77,8 @@ impl Hud {
         self.hidden.get()
     }
     pub(super) unsafe fn hide(&self) {
-        self.placed.set(None);
+        self.picture.placement.set(None);
+        self.picture.pending.set(None);
         let _ = ShowWindow(self.hwnd(), SW_HIDE);
     }
     pub(super) fn show(&self) {
@@ -89,6 +90,10 @@ impl Hud {
             self.hide();
         }
     }
+    pub(super) fn use_boolean_tab(&self) {
+        self.picture.boolean_tab.set(true);
+    }
+
     pub(super) fn format(&self) -> Format {
         self.picture.format.get()
     }
@@ -121,11 +126,101 @@ impl Hud {
     pub(super) fn displays(&self) -> &[Bounds] {
         &self.displays
     }
+    // Outer None declines the command; inner None means single-color copy.
+    pub(super) unsafe fn copy_key(&self, lp: LPARAM) -> Option<Option<[u8; 3]>> {
+        self.copy_mode(
+            lp.0 & (1 << 30) == 0 && plain_modifiers(),
+            GetKeyState(VK_SHIFT.0 as i32) < 0,
+        )
+    }
+
+    fn copy_mode(&self, admitted: bool, shift: bool) -> Option<Option<[u8; 3]>> {
+        if !admitted || (shift && self.picture.pending.get().is_some()) {
+            return None;
+        }
+        Some(if shift { self.picture.base.get() } else { None })
+    }
+    pub(super) unsafe fn copy_frozen(
+        &self,
+        hwnd: HWND,
+        image: &Image,
+        origin: POINT,
+        lp: LPARAM,
+    ) -> Option<Result<()>> {
+        let base = self.copy_key(lp)?;
+        let mut screen = POINT::default();
+        GetCursorPos(&mut screen).ok()?;
+        if !self.valid(screen) {
+            return None;
+        }
+        let point = POINT {
+            x: screen.x.checked_sub(origin.x)?,
+            y: screen.y.checked_sub(origin.y)?,
+        };
+        let rgb = capture_pixel::valid_rgb(image, point)?;
+        Some(copy_sample(hwnd, rgb, self.format(), base))
+    }
+    pub(super) unsafe fn key(
+        &self,
+        wp: WPARAM,
+        lp: LPARAM,
+        selection: Option<Bounds>,
+        frozen: Option<(&Image, POINT)>,
+    ) -> bool {
+        if !matches!(wp.0, 0x5a | 0x09 | 0x57) || !plain_modifiers() {
+            return false;
+        }
+        if lp.0 & (1 << 30) != 0 {
+            return true;
+        }
+        let lock = match wp.0 {
+            0x5a => {
+                self.toggle();
+                None
+            }
+            0x09 => {
+                self.cycle();
+                None
+            }
+            _ => self.wcag_key(GetKeyState(VK_SHIFT.0 as i32) < 0),
+        };
+        let mut p = POINT::default();
+        if GetCursorPos(&mut p).is_ok() {
+            if let Err(e) = self.refresh_at(p, selection, frozen, lock) {
+                self.hide();
+                eprintln!("native-picker-hud: {e}");
+            }
+        } else if lock.is_some() {
+            self.picture.pending.set(None);
+        }
+        true
+    }
+    fn wcag_key(&self, replace: bool) -> Option<u64> {
+        self.show();
+        if !replace && (self.picture.base.get().is_some() || self.picture.pending.get().is_some()) {
+            self.picture.pending.set(None);
+            self.picture.base.set(None);
+            return None;
+        }
+        let id = self.lock_serial.get().wrapping_add(1);
+        self.lock_serial.set(id);
+        self.picture.pending.set(Some(id));
+        Some(id)
+    }
     pub(super) unsafe fn refresh(
         &self,
         pointer: POINT,
         selection: Option<Bounds>,
         frozen: Option<(&Image, POINT)>,
+    ) -> Result<()> {
+        self.refresh_at(pointer, selection, frozen, None)
+    }
+    unsafe fn refresh_at(
+        &self,
+        pointer: POINT,
+        selection: Option<Bounds>,
+        frozen: Option<(&Image, POINT)>,
+        lock: Option<u64>,
     ) -> Result<()> {
         self.queued.set(false);
         if self.hidden.get() {
@@ -140,6 +235,9 @@ impl Hud {
             y: pointer.y.saturating_sub(7),
         };
         let hwnd = self.hwnd();
+        self.picture
+            .placement
+            .set(Some((monitor, pointer, selection)));
         if let Some((image, origin)) = frozen {
             let grid = std::array::from_fn(|i| {
                 let x = start.x.saturating_add((i % 15) as i32);
@@ -154,51 +252,41 @@ impl Hud {
                 )
             });
             self.picture.grid.set(grid);
+            if let Some(id) = lock {
+                self.picture.finish_lock(id, grid[112]);
+            }
             let _ = InvalidateRect(Some(hwnd), None, false);
         } else {
             let worker = self.sampler.get_or_init(|| {
                 sampler::Sampler::start(hwnd, self.displays.clone(), self.samples.clone())
             });
-            if let Some(sampler) = worker {
-                sampler.request(start);
+            if !worker
+                .as_ref()
+                .is_some_and(|sampler| sampler.request(start, lock))
+            {
+                if let Some(id) = lock {
+                    self.picture.finish_lock(id, None);
+                }
             }
-            if let Some(grid) = self.samples.take_latest() {
-                self.picture.grid.set(grid);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+            self.picture.receive(hwnd);
         }
-        let visible = IsWindowVisible(hwnd).as_bool();
-        let flags = if visible {
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW
-        } else {
-            SWP_NOACTIVATE | SWP_SHOWWINDOW
-        };
-        let mut dpi = GetDpiForWindow(hwnd);
-        for _ in 0..2 {
-            let bounds @ [l, t, r, b] = place(monitor, [pointer.x, pointer.y], selection, dpi);
-            if self.placed.get() == Some((bounds, true)) && visible {
-                break;
-            }
-            SetWindowPos(
-                hwnd,
-                (!visible).then_some(HWND_TOPMOST),
-                l,
-                t,
-                r - l,
-                b - t,
-                flags,
-            )?;
-            self.placed.set(Some((bounds, true)));
-            let next = GetDpiForWindow(hwnd);
-            if next == dpi {
-                break;
-            }
-            dpi = next;
-        }
-        if !visible {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-        }
-        Ok(())
+        self.picture.reposition(hwnd)
+    }
+}
+unsafe fn plain_modifiers() -> bool {
+    GetKeyState(VK_CONTROL.0 as i32) >= 0 && GetKeyState(VK_MENU.0 as i32) >= 0
+}
+pub(super) unsafe fn copy_sample(
+    hwnd: HWND,
+    rgb: [u8; 3],
+    format: Format,
+    base: Option<[u8; 3]>,
+) -> Result<()> {
+    if let Some(base) = base {
+        let report = crate::wcag_contrast::WcagAudit::evaluate(base, rgb).format_report(format);
+        super::clipboard::copy_text_checked(hwnd, &report, || true)
+    } else {
+        super::clipboard::copy_color(hwnd, rgb, format)
     }
 }
 impl Drop for Hud {
@@ -240,7 +328,7 @@ impl Selector {
     }
     pub(super) unsafe fn dispatch(
         &self,
-        hwnd: HWND,
+        _hwnd: HWND,
         msg: u32,
         wp: WPARAM,
         lp: LPARAM,
@@ -250,28 +338,18 @@ impl Selector {
         image: Option<&Image>,
     ) -> bool {
         let Some(h) = self.get() else { return false };
+        let rect = selection.map(|r| {
+            [
+                r.left.saturating_add(origin.x),
+                r.top.saturating_add(origin.y),
+                r.right.saturating_add(origin.x),
+                r.bottom.saturating_add(origin.y),
+            ]
+        });
         match msg {
-            WM_KEYDOWN if matches!(wp.0, 0x5a | 0x09) => {
-                if lp.0 & (1 << 30) == 0 {
-                    if wp.0 == 0x5a {
-                        h.toggle();
-                    } else {
-                        h.cycle();
-                    }
-                    h.schedule(hwnd);
-                }
-                true
-            }
+            WM_KEYDOWN => h.key(wp, lp, rect, image.map(|i| (i, origin))),
             UPDATE => {
                 if let Some(p) = point {
-                    let rect = selection.map(|r| {
-                        [
-                            r.left.saturating_add(origin.x),
-                            r.top.saturating_add(origin.y),
-                            r.right.saturating_add(origin.x),
-                            r.bottom.saturating_add(origin.y),
-                        ]
-                    });
                     if let Err(e) = h.refresh(
                         POINT {
                             x: p.x.saturating_add(origin.x),
@@ -322,3 +400,7 @@ fn loupe_defaults_to_hidden_until_toggled() {
         assert!(hud.hidden.get());
     }
 }
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[path = "capture_loupe_wcag_tests.rs"]
+mod tests;

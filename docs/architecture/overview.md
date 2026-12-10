@@ -46,6 +46,15 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   Outside edit mode the translation remains visible without the hover outline.
   Hold `F8` for a temporary peek; `Tab` still opens the parameter panel.
 
+- The capture loupe locks the physical sample at `W`/`Shift+W` independently
+  of pointer-motion sampling; `Shift+C` uses the committed second sample for
+  the WCAG report. The pin palette clusters the settled redacted composite
+  with no fallback to hidden source pixels, including during translation peek.
+  The no-activate dock routes paired mouse presses/releases; its format key
+  stays with the focused source pin. Spotlight adds darkness only and never
+  enters saved output. Clipboard transfer and hidden card-window staging
+  recheck the source immediately before publishing a result.
+
 - `canvas.whiteboard` opens a transparent composition surface on the owner's monitor from the tray or an explicitly assigned shortcut. Only focused client input draws a laser trail or bounded local editor vectors. Holding Shift makes just this HWND pass pointer hits through; a focused release restores it, while focus loss or a missing release closes the session. Closing drops the editor, toolbar, timer and graph. No desktop pixels enter a document or an export.
   `whiteboard_handoff` owns one bounded snapshot between board retirement and a separate selector. A board can issue it once. The selector checks its target on messages and timer ticks; the first mismatch or expiry drops the vectors even if the old geometry returns. Only a fresh confirmation for the same display, physical bounds, DPI and board generation can move them out. The 15-second budget starts before retirement; the receipt lasts at most another two seconds within that budget. In private-window tests the selector paints its own opaque geometry plane, never the desktop, and a separate Enter confirms the painted selection. Only a synthetic tile is composed. There is **no production capture command**: real display identity, destination and user confirmation across modal teardown still require platform verification. The normal live chooser primes a loupe and frozen selectors already hold a frame; neither should be substituted, nor should capture protection be changed.
 

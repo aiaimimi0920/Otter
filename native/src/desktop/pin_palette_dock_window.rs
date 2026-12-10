@@ -1,0 +1,245 @@
+//! Owned rounded popup. The owner is looked up only for a synchronous message.
+use super::{input, session};
+use crate::desktop::{buffered_paint, pin_palette_dock_paint, State};
+use otter_core::{capture_loupe_layout::scale, pin_palette_layout::place_dock};
+use std::{cell::Cell, rc::Rc};
+use windows::{
+    core::{w, Error, Result},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        UI::{HiDpi::GetDpiForWindow, Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+const ID: usize = 0x2d60;
+pub(super) struct Window {
+    pub hwnd: Cell<HWND>,
+    placed: Cell<Option<([i32; 4], u32)>>,
+}
+
+impl Window {
+    pub(super) unsafe fn new(owner: HWND) -> Result<Rc<Self>> {
+        let hwnd = crate::desktop::Window(CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("STATIC"),
+            w!(""),
+            WS_POPUP | WS_CLIPSIBLINGS,
+            0,
+            0,
+            1,
+            1,
+            Some(owner),
+            None,
+            None,
+            None,
+        )?);
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(owner, &mut affinity)?;
+        SetWindowDisplayAffinity(hwnd.0, WINDOW_DISPLAY_AFFINITY(affinity))?;
+        let window = Rc::new(Self {
+            hwnd: Cell::new(HWND::default()),
+            placed: Cell::default(),
+        });
+        let pointer = Rc::into_raw(window.clone());
+        if !SetWindowSubclass(hwnd.0, Some(procedure), ID, pointer as usize).as_bool() {
+            drop(Rc::from_raw(pointer));
+            return Err(Error::from_win32());
+        }
+        window.hwnd.set(hwnd.0);
+        std::mem::forget(hwnd);
+        Ok(window)
+    }
+
+    pub(super) unsafe fn destroy(&self) {
+        let hwnd = self.hwnd.get();
+        if !hwnd.is_invalid() {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    pub(super) unsafe fn invalidate(&self) {
+        let _ = InvalidateRect(Some(self.hwnd.get()), None, false);
+    }
+
+    pub(super) unsafe fn follow(&self, owner: HWND, count: usize) -> Result<bool> {
+        let mut bounds = RECT::default();
+        GetWindowRect(owner, &mut bounds)?;
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(
+            MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        )
+        .ok()?;
+        let rect = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        let dpi = GetDpiForWindow(owner);
+        let position @ [l, t, r, b] = place_dock(rect(bounds), rect(monitor.rcWork), dpi, count);
+        let hwnd = self.hwnd.get();
+        if self.placed.get() == Some((position, dpi)) && IsWindowVisible(hwnd).as_bool() {
+            return Ok(false);
+        }
+        if self
+            .placed
+            .get()
+            .is_none_or(|(a, d)| (a[2] - a[0], a[3] - a[1], d) != (r - l, b - t, dpi))
+        {
+            let radius = scale(16, dpi);
+            let region = CreateRoundRectRgn(0, 0, r - l + 1, b - t + 1, radius, radius);
+            if region.is_invalid() {
+                return Err(Error::from_win32());
+            }
+            if SetWindowRgn(hwnd, Some(region), false) == 0 {
+                let _ = DeleteObject(region.into());
+                return Err(Error::from_win32());
+            }
+        }
+        SetWindowPos(
+            hwnd,
+            None,
+            l,
+            t,
+            r - l,
+            b - t,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+        )?;
+        self.placed.set(Some((position, dpi)));
+        self.invalidate();
+        Ok(true)
+    }
+}
+
+unsafe extern "system" fn procedure(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _: usize,
+    data: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(procedure), ID);
+        Rc::from_raw(data as *const Window)
+            .hwnd
+            .set(HWND::default());
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if msg == WM_MOUSEACTIVATE {
+        return LRESULT(MA_NOACTIVATE as isize);
+    }
+    if msg == WM_NCHITTEST {
+        // A STATIC without SS_NOTIFY otherwise passes real mouse input through.
+        return LRESULT(HTCLIENT as isize);
+    }
+    if msg == WM_ERASEBKGND {
+        return LRESULT(1);
+    }
+    let Ok(owner) = GetWindow(hwnd, GW_OWNER) else {
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    };
+    let state = GetWindowLongPtrW(owner, GWLP_USERDATA) as *const State;
+    let Some(state) = state.as_ref().filter(|s| s.lifetime.owns(owner)) else {
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    };
+    let Some(entry) = session(state).filter(|e| e.popup.hwnd.get() == hwnd) else {
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    };
+    if msg == WM_PAINT {
+        if !entry.evidence.current(state) {
+            super::close(owner, state);
+            return LRESULT(0);
+        }
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(hwnd, &mut ps);
+        let ready = entry.ready.borrow().clone();
+        if let Some(ready) = ready {
+            let mut client = RECT::default();
+            if !dc.is_invalid() && GetClientRect(hwnd, &mut client).is_ok() {
+                let paint = |dc| {
+                    pin_palette_dock_paint::paint(
+                        dc,
+                        client,
+                        GetDpiForWindow(owner),
+                        &ready.palette,
+                        entry.format.get(),
+                        entry.base.get(),
+                        entry.hovered.get(),
+                        true,
+                    )
+                };
+                if let Ok(Some(frame)) = buffered_paint::Frame::begin(dc, &client) {
+                    paint(frame.dc);
+                    let _ = frame.commit();
+                } else {
+                    paint(dc);
+                }
+            }
+        }
+        let _ = EndPaint(hwnd, &ps);
+        return LRESULT(0);
+    }
+    if input::pointer(owner, state, &entry, msg, lp) {
+        return LRESULT(0);
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+#[cfg(test)]
+#[test]
+fn pin_palette_owned_popup_follows_without_activation_and_is_destroyed_with_owner() {
+    unsafe {
+        let owner = crate::desktop::Window(
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                80,
+                80,
+                96,
+                96,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let popup = Window::new(owner.0).unwrap();
+        assert_eq!(GetWindow(popup.hwnd.get(), GW_OWNER).unwrap(), owner.0);
+        assert_eq!(
+            SendMessageW(popup.hwnd.get(), WM_NCHITTEST, None, None).0,
+            HTCLIENT as isize
+        );
+        assert_eq!(
+            SendMessageW(popup.hwnd.get(), WM_MOUSEACTIVATE, None, None).0,
+            MA_NOACTIVATE as isize
+        );
+        let affinity = |hwnd| {
+            let mut value = 0;
+            GetWindowDisplayAffinity(hwnd, &mut value).unwrap();
+            value
+        };
+        assert_eq!(affinity(owner.0), affinity(popup.hwnd.get()));
+        popup.follow(owner.0, 3).unwrap();
+        let a = popup.placed.get().unwrap().0;
+        SetWindowPos(
+            owner.0,
+            None,
+            220,
+            200,
+            120,
+            130,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        popup.follow(owner.0, 3).unwrap();
+        let b = popup.placed.get().unwrap().0;
+        assert_ne!(a, b);
+        assert_ne!(GetForegroundWindow(), popup.hwnd.get());
+        drop(owner);
+        assert!(popup.hwnd.get().is_invalid());
+    }
+}

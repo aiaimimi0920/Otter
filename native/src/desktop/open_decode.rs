@@ -47,7 +47,7 @@ pub(super) fn load_input(
         Input::Files(_) | Input::History(_) | Input::PreferAnimation(..) => {
             return Err("Batch input requires batch preparation".into())
         }
-        Input::Image(image) => prepare(image),
+        Input::Image(image) | Input::PaletteCard(image, _) => prepare(image),
         Input::Editable(content, placement) => content.prepare(stopped).map(|mut p| {
             p.placement = placement;
             p

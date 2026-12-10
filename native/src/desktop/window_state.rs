@@ -15,6 +15,8 @@ pub(crate) struct State {
     pub(super) projection_edit: RefCell<Option<projection_edit_workspace::Owner>>,
     pub(super) projection_mode: RefCell<Option<device_authorization_ui::editing::Preference>>,
     pub(super) screen_color: RefCell<Option<screen_color::Session>>,
+    pub(super) pin_palette: RefCell<Option<std::rc::Rc<pin_palette_dock::Session>>>,
+    pub(super) pin_palette_empty: RefCell<Option<pin_palette_source::Evidence>>,
     pub(super) drag: drag_input::Session,
     pub(super) group_catalog: std::rc::Rc<RefCell<Vec<crate::workspace::Group>>>,
     pub(super) group_id: RefCell<Option<crate::workspace_id::UnitId>>,

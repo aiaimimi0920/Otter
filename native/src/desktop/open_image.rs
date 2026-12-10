@@ -13,6 +13,7 @@ use windows::{
 };
 
 pub(super) struct PreparedDocument {
+    pub(super) palette_origin: Option<Box<super::pin_palette_card::Origin>>,
     pub(super) animation: Option<otter_media::anim_sequence::Sequence>,
     pub(super) frame_name: Option<String>,
     pub(super) edit_on_open: bool,
@@ -108,6 +109,7 @@ impl PreparedDocument {
         }
         let region = region?;
         Ok(Self {
+            palette_origin: None,
             animation: None,
             frame_name: None,
             edit_on_open: false,

@@ -69,6 +69,7 @@ pub(super) unsafe fn toggle(hwnd: HWND, state: &State) {
 }
 
 unsafe fn set(hwnd: HWND, state: &State, enabled: bool) -> Result<()> {
+    super::pin_palette_dock::close(hwnd, state);
     state.capture_protection_requested.set(enabled);
     let windows = [
         hwnd,

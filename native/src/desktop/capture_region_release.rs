@@ -40,7 +40,7 @@ struct Selection {
     press: Cell<Option<POINT>>,
     pointer: Cell<Option<POINT>>,
     last_motion: Cell<Option<std::time::Instant>>,
-    color: Cell<Option<POINT>>,
+    color: Cell<Option<(POINT, Option<[u8; 3]>)>>,
     done: Cell<bool>,
     accepted: Cell<bool>,
     failed: Cell<bool>,
@@ -225,7 +225,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     let boolean_active = state.purpose == Purpose::Ordinary && state.boolean.borrow().active;
     let forward_hud = !boolean_active
         || message == crate::desktop::capture_loupe_window::UPDATE
-        || (message == WM_KEYDOWN && wp.0 == 0x5a && GetKeyState(VK_CONTROL.0 as i32) >= 0);
+        || (message == WM_KEYDOWN
+            && matches!(wp.0, 0x5a | 0x57)
+            && GetKeyState(VK_CONTROL.0 as i32) >= 0
+            && GetKeyState(VK_MENU.0 as i32) >= 0);
     if forward_hud
         && state.hud.dispatch(
             hwnd,
@@ -240,7 +243,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     {
         return LRESULT(0);
     }
-    if boolean_active {
+    let copy_mode = (message == WM_KEYDOWN && wp.0 == 0x43 && state.purpose != Purpose::Recording)
+        .then(|| state.hud.get().and_then(|h| h.copy_key(lp)))
+        .flatten();
+    if boolean_active && (copy_mode.is_none() || state.boolean.borrow().drag.is_some()) {
         return boolean_ctrl::dispatch(hwnd, state, message, wp, lp)
             .unwrap_or_else(|| DefWindowProcW(hwnd, message, wp, lp));
     }
@@ -392,19 +398,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 }
             }
         }
-        WM_KEYDOWN
-            if state.purpose != Purpose::Recording
-                && wp.0 == 0x43
-                && GetKeyState(VK_CONTROL.0 as i32) >= 0
-                && !state.model.get().is_dragging() =>
-        {
+        WM_KEYDOWN if copy_mode.is_some() && !state.model.get().is_dragging() => {
             let mut screen = POINT::default();
             if GetCursorPos(&mut screen).is_ok() && state.hud.get().is_some_and(|h| h.valid(screen))
             {
-                state.color.set(Some(POINT {
-                    x: screen.x - state.origin.x,
-                    y: screen.y - state.origin.y,
-                }));
+                state.color.set(Some((
+                    POINT {
+                        x: screen.x - state.origin.x,
+                        y: screen.y - state.origin.y,
+                    },
+                    copy_mode.flatten(),
+                )));
                 state.done.set(true);
             }
         }
