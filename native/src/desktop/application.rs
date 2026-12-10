@@ -305,6 +305,7 @@ pub(super) struct Application {
     shortcut_display:
         std::rc::Rc<std::cell::Cell<Option<(bool, super::shortcut_registry::Registered)>>>,
     tray_recovery: std::rc::Rc<std::cell::Cell<bool>>,
+    clear_pins: std::rc::Rc<std::cell::Cell<bool>>,
     shortcut_policy: std::rc::Rc<std::cell::RefCell<crate::shortcut_policy::Policy>>,
     long_hotkey_enabled: std::rc::Rc<std::cell::Cell<bool>>,
     live_hotkey_enabled: std::rc::Rc<std::cell::Cell<bool>>,

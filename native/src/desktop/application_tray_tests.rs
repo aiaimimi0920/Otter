@@ -11,6 +11,103 @@ unsafe fn app() -> Application {
 }
 
 #[test]
+fn tray_clear_pins_closes_visible_hidden_and_locked_documents_and_keeps_resident() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
+        let mut app = app();
+        let image = desktop::image::Image::from_encoded(smoke::image_fixture::PNG).unwrap();
+        for _ in 0..2 {
+            app.add_state(State::new(Some(image.clone()), true).unwrap(), false)
+                .unwrap();
+        }
+        app.add_state(State::new(Some(image), false).unwrap(), false)
+            .unwrap();
+        let unpinned = app.documents[3].window.0;
+        let resident = app.documents[0].window.0;
+        app.ensure_tray_with(|doc| tray::start_with(&doc.state, || Ok(())));
+        let visible = &app.documents[1];
+        let hidden = &app.documents[2];
+        visible.show_content(SW_SHOWNOACTIVATE);
+        hidden.state.group_hidden.set(true);
+        hidden.state.group_locked.set(true);
+        assert!(IsWindowVisible(visible.window.0).as_bool());
+        assert!(!IsWindowVisible(hidden.window.0).as_bool());
+        let closing =
+            [visible, hidden].map(|doc| (doc.window.0, doc.panel.0, doc.state.unit_id.clone()));
+        let history = app.capture_history.view.clone();
+        let source = app.restored_session.as_ref().unwrap().original.clone();
+        hidden.state.file_dialog.set(true);
+        assert!(
+            tray::actions::execute(hidden.window.0, &hidden.state, tray::actions::CLEAR_PINS)
+                .unwrap()
+        );
+        assert_eq!(app.documents.len(), 4, "callback must defer closure");
+        assert!(app.process_clear_pins());
+        for (hwnd, panel, unit) in closing {
+            assert!(!IsWindow(Some(hwnd)).as_bool());
+            assert!(!IsWindow(Some(panel)).as_bool());
+            assert!(!app.workspace.contains(&unit));
+        }
+        assert_eq!(app.documents.len(), 2);
+        assert_eq!(app.documents[0].window.0, resident);
+        assert!(tray::is_resident(&app.documents[0].state));
+        assert_eq!(app.documents[1].window.0, unpinned);
+        assert!(app.documents[1].is_alive());
+        assert!(std::rc::Rc::ptr_eq(&history, &app.capture_history.view));
+        assert!(app
+            .restored_session
+            .as_ref()
+            .unwrap()
+            .original
+            .same_storage(&source));
+        assert!(tray::actions::execute(
+            resident,
+            &app.documents[0].state,
+            tray::actions::CLEAR_PINS
+        )
+        .unwrap());
+        assert!(app.process_clear_pins());
+        assert!(!app.process_clear_pins());
+        assert!(IsWindow(Some(resident)).as_bool());
+    });
+}
+
+#[test]
+fn tray_clear_pins_recreates_the_resident_when_the_tray_owner_is_a_pin() {
+    unsafe {
+        let _apartment = Apartment::new().unwrap();
+        let mut app = app();
+        let doc = &app.documents[0];
+        doc.state.canvas.borrow_mut().pinned = true;
+        let unit = doc.state.unit_id.clone();
+        assert!(
+            tray::actions::execute(doc.window.0, &doc.state, tray::actions::CLEAR_PINS).unwrap()
+        );
+        assert!(app.process_clear_pins());
+        assert!(app.documents.is_empty());
+        let mut quit = MSG::default();
+        // Drain posted wakeups before Win32 generates the low-priority quit message.
+        for _ in 0..64 {
+            assert!(PeekMessageW(&mut quit, None, 0, 0, PM_REMOVE).as_bool());
+            if quit.message == WM_QUIT {
+                break;
+            }
+            DispatchMessageW(&quit);
+        }
+        assert_eq!(quit.message, WM_QUIT);
+        assert_eq!(quit.wParam.0, 0);
+        app.resume_empty_with(|doc| tray::start_with(&doc.state, || Ok(())))
+            .unwrap();
+        assert!(!app.workspace.contains(&unit));
+        let host = &app.documents[0];
+        assert!(host.is_alive() && tray::is_resident(&host.state));
+        let canvas = host.state.canvas.borrow();
+        assert!(!canvas.pinned && canvas.image.is_none());
+        assert!(!IsWindowVisible(host.window.0).as_bool());
+    }
+}
+
+#[test]
 fn clipboard_cascade_and_current_target_reach_real_staged_windows() {
     unsafe {
         let _apartment = Apartment::new().unwrap();

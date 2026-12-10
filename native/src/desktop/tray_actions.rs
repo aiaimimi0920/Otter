@@ -55,6 +55,12 @@ pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()
     )?;
     std::mem::forget(sub);
     append_action(menu, state, context_menu::OPEN, "tray-open-image")?;
+    AppendMenuW(
+        menu,
+        MF_STRING,
+        CLEAR_PINS,
+        &windows::core::HSTRING::from(crate::ui_text::text("tray-clear-pins")),
+    )?;
     if state.shake.signals.count.get() != 0 {
         AppendMenuW(
             menu,
@@ -79,6 +85,7 @@ unsafe fn append_action(menu: HMENU, state: &State, command: usize, label: &str)
     )
 }
 const RESTORE_SHAKE: usize = 0x21c1;
+pub(in crate::desktop) const CLEAR_PINS: usize = 0x21c4;
 pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
     let slots = state
         .shortcut_display
@@ -120,12 +127,24 @@ pub(in crate::desktop) fn execute_with(
     }
     true
 }
-pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> bool {
+pub(in crate::desktop) unsafe fn execute(
+    hwnd: HWND,
+    state: &State,
+    command: usize,
+) -> Result<bool> {
+    if command == CLEAR_PINS {
+        // App-wide, even for a hidden/disabled owner. Defer destruction until the tray callback unwinds.
+        if !state.tray.clear_pins.get() {
+            PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0))?;
+            state.tray.clear_pins.set(true);
+        }
+        return Ok(true);
+    }
     if command == RESTORE_SHAKE {
         state.shake.signals.restore.set(true);
-        return true;
+        return Ok(true);
     }
-    execute_with(
+    Ok(execute_with(
         command,
         || {
             IsWindow(Some(hwnd)).as_bool()
@@ -144,7 +163,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> bool 
                 capture_input::start(hwnd, state, command);
             }
         },
-    )
+    ))
 }
 #[cfg(test)]
 mod tests {

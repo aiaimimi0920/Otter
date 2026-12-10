@@ -27,6 +27,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 pub(super) struct Tray {
     installed: Cell<bool>,
     pub(super) recovery: std::rc::Rc<Cell<bool>>,
+    pub(super) clear_pins: std::rc::Rc<Cell<bool>>,
     resident: Cell<bool>,
     hidden: Cell<bool>,
     panel_visible: Cell<bool>,
@@ -340,7 +341,7 @@ unsafe fn menu(hwnd: HWND, state: &State, position: WPARAM) -> Result<()> {
             _ => {
                 if !delay::execute(hwnd, state, command)?
                     && !language::execute(hwnd, state, command)?
-                    && !actions::execute(hwnd, state, command)
+                    && !actions::execute(hwnd, state, command)?
                 {
                     let _ = Shell_NotifyIconW(NIM_SETFOCUS, &data(hwnd));
                 }

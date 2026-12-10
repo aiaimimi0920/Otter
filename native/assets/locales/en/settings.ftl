@@ -5,6 +5,7 @@ tray-capture = Capture
 tray-live-capture = Live capture…
 tray-long-capture = Scrolling capture
 tray-open-image = Edit image
+tray-clear-pins = Clear pinned images
 tray-detect-watermark = Detect invisible watermark…
 tray-receive = Receive projection
 tray-autostart = Start with Windows

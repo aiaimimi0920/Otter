@@ -7,7 +7,7 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         let tree = super::super::popup_menu::contents(&state, menu.0, true)
             .unwrap()
             .tray_tree();
-        assert_eq!(tree.len(), 14);
+        assert_eq!(tree.len(), 15);
         for (index, key) in [
             (0, "tray-capture"),
             (1, "tray-live-capture"),
@@ -18,29 +18,35 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             (6, "tray-delay"),
             (8, "tray-receive"),
             (9, "tray-open-image"),
-            (11, "tray-language"),
-            (13, "tray-exit"),
+            (10, "tray-clear-pins"),
+            (12, "tray-language"),
+            (14, "tray-exit"),
         ] {
             assert_eq!(tree[index].label, crate::ui_text::text(key));
         }
+        assert_eq!(tree[10].command, actions::CLEAR_PINS);
+        assert!(tree[10].enabled);
         assert!(tree.iter().all(|i| {
             i.command != super::super::capture_input::QUICK_SAVE
                 && i.command != super::super::capture_history_ui::COMMAND
         }));
         state.click.signals.enabled.set(true);
+        state.file_dialog.set(true);
         let (checked_menu, _) = build_menu(&state).unwrap();
         let checked_tree = super::super::popup_menu::contents(&state, checked_menu.0, true)
             .unwrap()
             .tray_tree();
         assert_eq!(checked_tree.len(), tree.len());
+        assert!(!checked_tree[9].enabled);
+        assert!(checked_tree[10].enabled);
         assert!(checked_tree
             .iter()
             .all(|i| i.command != crate::desktop::pin_click_through::RESTORE));
         for (index, item) in tree.iter().enumerate() {
-            assert_eq!(item.separator, matches!(index, 7 | 10), "index={index}");
+            assert_eq!(item.separator, matches!(index, 7 | 11), "index={index}");
             assert_eq!(
                 item.children.is_some(),
-                matches!(index, 6 | 8 | 11),
+                matches!(index, 6 | 8 | 12),
                 "index={index}"
             );
         }
@@ -65,10 +71,10 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             assert_eq!(item.radio, key == "integration-receive", "{key}: radio");
             assert_eq!(item.checked, key == "integration-receive", "{key}: checked");
         }
-        assert!(tree[12]
+        assert!(tree[13]
             .label
             .starts_with(crate::ui_text::text("tray-autostart")));
-        assert_eq!(tree[11].children.as_ref().unwrap().len(), 2);
+        assert_eq!(tree[12].children.as_ref().unwrap().len(), 2);
     }
 }
 #[test]

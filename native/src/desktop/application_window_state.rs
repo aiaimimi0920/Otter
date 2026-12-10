@@ -115,6 +115,7 @@ impl Application {
         state.appearance = self.appearance.clone();
         state.shortcut_display = self.shortcut_display.clone();
         state.tray.recovery = self.tray_recovery.clone();
+        state.tray.clear_pins = self.clear_pins.clone();
         state.long_hotkey_enabled = self.long_hotkey_enabled.clone();
         state.live_hotkey_enabled = self.live_hotkey_enabled.clone();
         state.exit_requested = self.exit_requested.clone();

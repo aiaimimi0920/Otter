@@ -8,6 +8,7 @@ impl Application {
         let shortcut_policy = initial.state.shortcut_policy.clone();
         let shortcut_display = initial.state.shortcut_display.clone();
         let tray_recovery = initial.state.tray.recovery.clone();
+        let clear_pins = initial.state.tray.clear_pins.clone();
         let long_hotkey_enabled = initial.state.long_hotkey_enabled.clone();
         let live_hotkey_enabled = initial.state.live_hotkey_enabled.clone();
         let exit_requested = initial.state.exit_requested.clone();
@@ -127,6 +128,7 @@ impl Application {
             shortcut_policy,
             shortcut_display,
             tray_recovery,
+            clear_pins,
             long_hotkey_enabled,
             live_hotkey_enabled,
             capture_active,

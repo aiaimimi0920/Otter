@@ -174,6 +174,37 @@ unsafe fn settle(app: &mut Application) -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn tray_clear_pins_stops_standalone_live_pins_and_discards_an_inflight_freeze() {
+    unsafe {
+        use crate::desktop::tray;
+        let environment = Environment::new();
+        let mut app = environment.app();
+        let (hwnd, unit) = live(&mut app, true);
+        queue(hwnd);
+        app.process_live_freeze(false).unwrap();
+        assert!(app.live_freeze_job.is_some());
+        let host = &app.documents[0];
+        assert!(
+            tray::actions::execute(host.window.0, &host.state, tray::actions::CLEAR_PINS).unwrap()
+        );
+        assert!(app.process_clear_pins());
+        assert!(!IsWindow(Some(hwnd)).as_bool());
+        assert!(!app.workspace.contains(&unit));
+        settle(&mut app).unwrap();
+        assert_eq!(
+            app.documents.len(),
+            1,
+            "cancelled readback must not reopen a pin"
+        );
+        let canvas = app.documents[0].state.canvas.borrow();
+        assert!(!canvas.pinned && canvas.image.is_none());
+        drop(canvas);
+        app.shutdown_live().unwrap();
+    }
+}
+
 #[test]
 fn freeze_uses_commit_time_image_region_after_live_move_and_resize() {
     unsafe {

@@ -79,10 +79,16 @@ impl Job {
         self.worker.as_ref()?;
         reap_deadline(&self.ready)
     }
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+        self.cancel();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

@@ -5,6 +5,7 @@ tray-capture = 截图
 tray-live-capture = 实时截图
 tray-long-capture = 长截图
 tray-open-image = 编辑图片
+tray-clear-pins = 清空钉图
 tray-detect-watermark = 检测图片隐水印…
 tray-receive = 接收投射
 tray-autostart = 自启动

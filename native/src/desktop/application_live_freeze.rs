@@ -12,6 +12,12 @@ pub(in crate::desktop::application) struct Pending {
     pin_key: Option<(usize, isize, [u8; 256])>,
 }
 impl Application {
+    pub(in crate::desktop::application) fn cancel_live_freeze(&self) {
+        if let Some(pending) = &self.live_freeze_job {
+            pending.job.cancel();
+        }
+    }
+
     pub(super) fn live_freeze_reap_deadline(&self) -> Option<std::time::Instant> {
         if self.modals.blocked() || self.automatic_save_pending() {
             return None;
@@ -32,6 +38,9 @@ impl Application {
             let pending = self.live_freeze_job.take().expect("ready freeze owner");
             // Wake only when returning the single slot; other Live intents remain in their original windows, without busy polling.
             PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0))?;
+            if pending.job.cancelled() {
+                return Ok(());
+            }
             let pin = result.map_err(|error| Error::new(E_FAIL, error))?;
             if let Some(key) = pending.pin_key {
                 self.commit_live_pin(pending.unit, pending.source, pin, key, visible)?;

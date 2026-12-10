@@ -114,6 +114,10 @@ impl Application {
             }
             // First copy at most 4 owner-validated handles; keyboard translation may dispatch synchronously, so do not borrow the owner across it.
             self.dispatch_local_message(&message);
+            if self.process_clear_pins() && self.documents.is_empty() {
+                // The last host queued WM_QUIT. Let the normal empty-workspace path reinstall the resident.
+                continue;
+            }
             self.process_context_menu();
             if self.close_requested() {
                 continue;
@@ -173,6 +177,37 @@ impl Application {
             self.ensure_tray();
         }
         Ok(())
+    }
+
+    pub(super) unsafe fn process_clear_pins(&mut self) -> bool {
+        if !self.clear_pins.replace(false) {
+            return false;
+        }
+        self.cancel_live_freeze();
+        for session in &mut self.live_sessions {
+            session.stop();
+        }
+        self.remote_sessions.cancel_viewers();
+        for doc in &self.documents {
+            if doc.is_alive() && doc.state.canvas.borrow().pinned {
+                // Hide the pin and its attached chrome together, but never veto closure on a hide failure.
+                if let Err(error) = chrome::hide_pin(doc.window.0, &doc.state) {
+                    eprintln!("native-clear-pins-hide: {error}");
+                }
+                if doc.is_alive() {
+                    if let Err(error) = DestroyWindow(doc.window.0) {
+                        eprintln!("native-clear-pins: {error}");
+                    }
+                }
+            }
+        }
+        let previous = self.documents.len();
+        self.collect_closed();
+        if self.documents.len() == previous {
+            // A standalone Live pin is not a DocumentWindow, so collect_closed may see no change.
+            self.retain_workspace_owners();
+        }
+        true
     }
 
     pub(super) unsafe fn dispatch_local_message(&mut self, message: &MSG) {

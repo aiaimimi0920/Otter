@@ -48,6 +48,10 @@ This is separate from OCR translation and Loom's own language. See [display lang
 2. Move the resulting pinned image to the desired desktop position for reference or further editing.
 3. Use **`Ctrl+2`** for live capture or **`Ctrl+3`** for long capture. Source compatibility and resource limits are explained in [live capture](../features/LIVE_CAPTURE.md).
 
+To close all desktop pins, including hidden, locked, and live pins, right-click
+Otter's tray icon and choose **Clear pinned images** below **Edit image**.
+It closes them immediately without confirmation and leaves source files and capture history intact.
+
 UAC secure-desktop capture and overlays are unsupported. Live capture does not guarantee background input in every application or a fixed frame rate. See [security boundaries](../security/SECURITY_BOUNDARIES.md).
 
 ## 2. Edit and annotate
