@@ -40,7 +40,11 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   local inpainting or a frosted fallback. Inline edits live in a separate
   source-revision/digest-bound workspace record, never in the attachments.
   Copy and export replay the replacement backdrop and DirectWrite text below
-  annotations. Peek and edit controls remain presentation-only.
+  annotations. Only mode and original/translation icons live in the secondary
+  strip outside the pin. In the edit strip's Select mode (`Ctrl+E`), hover over
+  a block for an outline or double-click it to open the native IME editor.
+  Outside edit mode the translation remains visible without the hover outline.
+  Hold `F8` for a temporary peek; `Tab` still opens the parameter panel.
 
 - `canvas.whiteboard` opens a transparent composition surface on the owner's monitor from the tray or an explicitly assigned shortcut. Only focused client input draws a laser trail or bounded local editor vectors. Holding Shift makes just this HWND pass pointer hits through; a focused release restores it, while focus loss or a missing release closes the session. Closing drops the editor, toolbar, timer and graph. No desktop pixels enter a document or an export.
   `whiteboard_handoff` owns one bounded snapshot between board retirement and a separate selector. A board can issue it once. The selector checks its target on messages and timer ticks; the first mismatch or expiry drops the vectors even if the old geometry returns. Only a fresh confirmation for the same display, physical bounds, DPI and board generation can move them out. The 15-second budget starts before retirement; the receipt lasts at most another two seconds within that budget. In private-window tests the selector paints its own opaque geometry plane, never the desktop, and a separate Enter confirms the painted selection. Only a synthetic tile is composed. There is **no production capture command**: real display identity, destination and user confirmation across modal teardown still require platform verification. The normal live chooser primes a loupe and frozen selectors already hold a frame; neither should be substituted, nor should capture protection be changed.
@@ -170,6 +174,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   The draft view uses this annotation layout for drawing and hit testing; the
   underlying native EDIT still owns clipboard, composition, text and undo. A
   visual soft wrap never inserts a character or changes the workspace history.
+  Inline translation uses the same source-coordinate layout before and after
+  commit, without caret-driven scrolling. Ordinary drawing above a static
+  OCR source does not invalidate its attached result.
   One-way projection keeps the receiving pin's crop and frame. When a resolved
   source has privacy effects, its pixels are composed on a worker first;
   outside a redacted source crop the supplied grid is transparent, not original pixels.

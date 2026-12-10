@@ -64,8 +64,26 @@ impl Editor {
         } else {
             Entry::added(index)
         };
-        self.retained_points -= self.history.record(entry);
+        // Plain drawing is composed above OCR; sampling effects and privacy masks
+        // retain the conservative source-invalidation policy.
+        let overlay = matches!(
+            self.elements[index].tool,
+            Tool::Brush
+                | Tool::Highlighter
+                | Tool::Paintbrush
+                | Tool::Polyline
+                | Tool::Line
+                | Tool::Arrow
+                | Tool::Rectangle
+                | Tool::RoundedRectangle
+                | Tool::Ellipse
+                | Tool::Triangle
+                | Tool::Polygon
+                | Tool::Bezier
+        );
+        self.retained_points -= self.history.record(entry.with_overlay(overlay));
         self.revision = self.revision.wrapping_add(1);
+        self.overlay_revision = self.overlay_revision.wrapping_add(u64::from(overlay));
         true
     }
 }

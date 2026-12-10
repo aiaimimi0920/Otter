@@ -15,6 +15,19 @@ pub(super) struct Model {
     // and soft wraps never insert extra units into the native text store.
     lf: Vec<(u32, u32)>,
 }
+type Layout = crate::surface_text::Layout;
+type Reflow = dyn Fn(HWND, Option<&Layout>) -> Result<Option<(Layout, Vec<(u32, u32)>)>>;
+
+/// A fixed source block may be clipped by the pin but must never scroll or
+/// reposition its glyphs as the caret moves. Other boxed editors still scroll.
+pub(in crate::desktop) struct Fixed {
+    pub scale: [f32; 2],
+    pub origin: [f32; 2],
+    pub ink: COLORREF,
+    pub paper: COLORREF,
+    pub reflow: Box<Reflow>,
+}
+
 impl Model {
     fn native(&self, p: u32) -> u32 {
         p + self.lf.partition_point(|&(model, _)| model < p) as u32
@@ -24,13 +37,14 @@ impl Model {
             .min(self.layout.text_len())
     }
 }
-pub(super) struct View {
+pub(in crate::desktop) struct View {
     edit: HWND,
     cover: HWND,
     factory: windows::Win32::Graphics::Direct2D::ID2D1Factory,
     scale: f32,
     pad: f32,
     keyed: Cell<bool>,
+    fixed: Option<Fixed>,
     frame: RefCell<Option<Rc<Model>>>,
     anchor: Cell<u32>,
     active: Cell<u32>,
@@ -46,6 +60,25 @@ impl View {
         scale: f32,
         pad: f32,
         keyed: bool,
+    ) -> Result<Rc<Self>> {
+        Self::create(edit, scale, pad, keyed, None)
+    }
+
+    pub(in crate::desktop) unsafe fn install_fixed(edit: HWND, fixed: Fixed) -> Result<Rc<Self>> {
+        let view = Self::create(edit, 1., 0., false, Some(fixed))?;
+        view.sync_fixed()?;
+        let mut rc = RECT::default();
+        GetClientRect(edit, &mut rc)?;
+        view.place(rc.right, rc.bottom)?;
+        Ok(view)
+    }
+
+    unsafe fn create(
+        edit: HWND,
+        scale: f32,
+        pad: f32,
+        keyed: bool,
+        fixed: Option<Fixed>,
     ) -> Result<Rc<Self>> {
         use windows::Win32::Graphics::Direct2D::*;
         let factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -70,6 +103,7 @@ impl View {
             scale,
             pad,
             keyed: Cell::new(keyed),
+            fixed,
             frame: Default::default(),
             anchor: Cell::new(0),
             active: Cell::new(0),
@@ -87,6 +121,37 @@ impl View {
             }
         }
         Ok(view)
+    }
+
+    fn scales(&self) -> [f32; 2] {
+        self.fixed.as_ref().map_or([self.scale; 2], |f| f.scale)
+    }
+
+    fn origin(&self) -> [f32; 2] {
+        self.fixed
+            .as_ref()
+            .map_or_else(|| self.offset.get().map(|n| self.pad - n), |f| f.origin)
+    }
+
+    fn sync_fixed(&self) -> Result<()> {
+        let fixed = self.fixed.as_ref().expect("fixed layout");
+        let frame = self.frame.borrow().clone();
+        if let Some((layout, lf)) = (fixed.reflow)(self.edit, frame.as_deref().map(|m| &m.layout))?
+        {
+            if frame.is_none_or(|m| !m.layout.same_text(&layout) || m.lf != lf) {
+                *self.frame.borrow_mut() = Some(Rc::new(Model { layout, lf }));
+                self.preferred.set(None);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(in crate::desktop) fn layout_for_test(&self) -> (Layout, [f32; 2]) {
+        (
+            self.frame.borrow().as_ref().unwrap().layout.clone(),
+            self.origin(),
+        )
     }
     pub(super) unsafe fn update(
         &self,
@@ -210,7 +275,27 @@ unsafe extern "system" fn route(
         }
         let result = DefSubclassProc(hwnd, msg, wp, lp);
         if view.owns(hwnd) && view.owns(view.cover) {
-            if msg == WM_SETTEXT {
+            if view.fixed.is_some()
+                && matches!(
+                    msg,
+                    WM_SETTEXT
+                        | WM_CHAR
+                        | WM_PASTE
+                        | WM_CUT
+                        | WM_CLEAR
+                        | WM_UNDO
+                        | EM_UNDO
+                        | EM_REPLACESEL
+                        | WM_KEYDOWN
+                        | WM_IME_COMPOSITION
+                        | WM_IME_ENDCOMPOSITION
+                )
+            {
+                if let Err(e) = view.sync_fixed() {
+                    eprintln!("native-translation-edit-layout: {e}");
+                }
+                view.invalidate();
+            } else if msg == WM_SETTEXT && view.fixed.is_none() {
                 // Multiline EDIT omits EN_CHANGE for WM_SETTEXT.
                 if let Ok(parent) = GetParent(hwnd) {
                     messages::send(parent, messages::CHANGE, false);
@@ -225,6 +310,9 @@ unsafe extern "system" fn route(
                     | WM_CUT
                     | WM_CLEAR
                     | WM_UNDO
+                    | EM_UNDO
+                    | EM_REPLACESEL
+                    | WM_SETTEXT
                     | WM_KEYDOWN
                     | EM_SETSEL
                     | WM_IME_STARTCOMPOSITION

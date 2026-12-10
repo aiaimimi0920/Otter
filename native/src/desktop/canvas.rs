@@ -189,7 +189,7 @@ impl Canvas {
         dpi: u32,
         frame: Option<&super::display_frame::Frame>,
     ) -> Result<()> {
-        self.paint_presentation(hwnd, width, height, dpi, frame, None, None)
+        self.paint_presentation(hwnd, width, height, dpi, frame, None, None, false)
     }
 
     pub(super) fn paint_presentation(
@@ -201,6 +201,7 @@ impl Canvas {
         frame: Option<&super::display_frame::Frame>,
         wipe: Option<(&[Image; 2], super::pin_image_wipe::Divider)>,
         animation: Option<&super::pin_anim_hud_paint::Hud>,
+        translation_interactive: bool,
     ) -> Result<()> {
         self.ensure_render_admitted()?;
         if frame.is_none() {
@@ -338,7 +339,6 @@ impl Canvas {
                                 editor: &self.editor,
                                 viewport: self.viewport,
                                 translation: translation.as_ref(),
-                                editing: self.translation.as_ref().and_then(|l| l.editing),
                             }
                             .draw(
                                 image,
@@ -366,7 +366,7 @@ impl Canvas {
                                 super::translation_hud::draw(
                                     self.viewport,
                                     self.translation.as_ref().unwrap(),
-                                    self.client_size.unwrap(),
+                                    translation_interactive,
                                     target,
                                     &resources.brush,
                                 )?;

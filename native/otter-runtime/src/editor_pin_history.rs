@@ -26,8 +26,11 @@ impl PinChange {
 }
 impl Editor {
     /// undo/redo already cleared old delivery; this pin entry advances presentation counts only, while content entries still advance content evidence.
-    pub(super) fn commit_history_step(&mut self) {
+    pub(super) fn commit_history_step(&mut self, redo: bool) {
+        // After the cursor moves, the applied entry is the next one in the reverse direction.
+        let overlay = self.history.next_is_overlay(!redo);
         self.revision = self.revision.wrapping_add(1);
+        self.overlay_revision = self.overlay_revision.wrapping_add(u64::from(overlay));
         self.presentation_revision = self
             .presentation_revision
             .wrapping_add(u64::from(self.pending_pin.is_some()));

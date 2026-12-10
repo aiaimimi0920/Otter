@@ -36,6 +36,7 @@ pub struct Annotations {
 
 pub struct Entry {
     pin: Option<Box<crate::editor::PinChange>>,
+    overlay: bool,
     annotations: Option<Box<Annotations>>,
     document: Option<Box<Document>>,
     index: usize,
@@ -100,6 +101,7 @@ impl Entry {
         Self {
             index,
             pin: None,
+            overlay: false,
             occupied: true,
             stored: None,
             style: None,
@@ -115,6 +117,10 @@ impl Entry {
             mirror: None,
             spotlight: None,
         }
+    }
+    pub(crate) fn with_overlay(mut self, overlay: bool) -> Self {
+        self.overlay = overlay;
+        self
     }
     pub fn removed(index: usize, stroke: Stroke) -> Self {
         Self {
@@ -351,6 +357,17 @@ pub struct History {
     cursor: usize,
 }
 impl History {
+    pub(crate) fn next_is_overlay(&self, redo: bool) -> bool {
+        let index = if redo {
+            Some(self.cursor)
+        } else {
+            self.cursor.checked_sub(1)
+        };
+        index
+            .and_then(|i| self.entries.get(i))
+            .is_some_and(|e| e.overlay)
+    }
+
     pub fn availability(&self) -> (bool, bool) {
         (self.cursor > 0, self.cursor < self.entries.len())
     }

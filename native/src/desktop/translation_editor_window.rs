@@ -1,151 +1,182 @@
-//! Native translation EDIT owns its window, font, and brush; composition defers edit shortcuts to the IME.
-use super::translation_export_bake::Theme;
-use std::sync::atomic::{AtomicUsize, Ordering};
+//! Native EDIT owns input/IME; the shared DirectWrite view paints the exact committed layout.
+use super::{
+    text_input::inline::boxed::{Fixed, View},
+    translation_export_bake::{Rendered, Theme},
+    translation_overrides::valid_text,
+};
+#[path = "translation_editor_popup.rs"]
+mod popup;
+pub(super) use popup::show;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
         Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Controls::EM_SETLIMITTEXT, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*,
-            Shell::*, WindowsAndMessaging::*,
-        },
+        UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
 
-const DONE: u32 = WM_APP + 0x5E0;
+pub(super) const DONE: u32 = WM_APP + 0x5E0;
 const CANCEL: u32 = WM_APP + 0x5E1;
 const BLUR: u32 = WM_APP + 0x5E2;
-pub(super) const LIMIT: usize = 2 * otter_core::translation_block_layout::MAX_TEXT_CHARS;
-static EPOCH: AtomicUsize = AtomicUsize::new(4);
+const LIMIT: usize = 2 * otter_core::translation_block_layout::MAX_TEXT_CHARS;
+static EPOCH: AtomicUsize = AtomicUsize::new(2);
 
 pub(super) struct Window {
+    popup: popup::Window,
     hwnd: HWND,
     epoch: usize,
-    paper: COLORREF,
-    ink: COLORREF,
-    brush: HBRUSH,
-    font: HFONT,
-}
-
-fn color([r, g, b]: [u8; 3]) -> COLORREF {
-    COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16))
+    #[cfg(test)]
+    pub(super) view: std::rc::Rc<View>,
 }
 
 impl Window {
     pub(super) unsafe fn new(
         hwnd: HWND,
         bounds: [f32; 4],
-        height: f32,
-        mode: (bool, bool),
-        text: &str,
+        scale: [f32; 2],
+        lines: usize,
+        item: Arc<Rendered>,
         theme: Theme,
     ) -> Result<Self> {
-        let dpi = GetDpiForWindow(hwnd).max(1) as f32 / 96.;
-        let [l, t, r, b] = bounds.map(|n| (n * dpi).round() as i32);
-        let flags = if mode.1 {
-            ES_AUTOHSCROLL
-        } else {
-            ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN
-        };
         let epoch = EPOCH
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(4))
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(2))
             .map_err(|_| Error::from(E_FAIL))?;
+        let (popup, dpi) = popup::Window::new(hwnd, bounds, theme)?;
+        let mut client = RECT::default();
+        GetClientRect(popup.hwnd(), &mut client)?;
+        let initial = item
+            .text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\n', "\r\n");
         let input = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("EDIT"),
-            &HSTRING::from(text.replace('\n', "\r\n")),
+            &HSTRING::from(initial),
+            // These flags allow the hidden GDI layout to accept text beyond
+            // its client area. Only the fixed DirectWrite cover is painted.
             WS_CHILD
+                | WS_VISIBLE
                 | WS_TABSTOP
-                | WINDOW_STYLE((flags | if mode.0 { ES_CENTER } else { 0 }) as u32),
-            l,
-            t,
-            (r - l).max(1),
-            (b - t).max(1),
-            Some(hwnd),
+                | WS_CLIPCHILDREN
+                | WINDOW_STYLE(
+                    (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | ES_AUTOHSCROLL) as u32,
+                ),
+            0,
+            0,
+            client.right,
+            client.bottom,
+            Some(popup.hwnd()),
             None,
             None,
             None,
         )?;
-        let paper = color(theme.paper);
-        let edit = Self {
-            hwnd: input,
-            epoch,
-            paper,
-            ink: color(theme.ink),
-            brush: CreateSolidBrush(paper),
-            font: CreateFontW(
-                -(height * dpi).round().max(1.) as i32,
-                0,
-                0,
-                0,
-                FW_NORMAL.0 as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY,
-                0,
-                w!("Segoe UI"),
-            ),
-        };
-        if edit.font.is_invalid()
-            || edit.brush.is_invalid()
-            || !SetWindowSubclass(
-                input,
-                Some(key),
-                DONE as usize,
-                epoch | (usize::from(mode.1) << 1),
-            )
-            .as_bool()
-        {
+        let scale = scale.map(|s| s * dpi);
+        let pin_pixel = popup.origin();
+        let origin = [
+            1. + (bounds[0] * dpi - pin_pixel.x as f32) / scale[0],
+            1. + (bounds[1] * dpi - pin_pixel.y as f32) / scale[1],
+        ];
+        let view = View::install_fixed(
+            input,
+            Fixed {
+                scale,
+                origin,
+                ink: popup::color(theme.ink),
+                paper: popup::color(theme.paper),
+                reflow: Box::new(move |hwnd, previous| {
+                    let (units, crlf) = read(hwnd)?;
+                    let layout = match previous.filter(|p| p.has_units(&units)) {
+                        Some(p) => p.clone(),
+                        None => item.glyphs.draft(lines, units)?,
+                    };
+                    Ok(Some((layout, crlf)))
+                }),
+            },
+        )?;
+        if !SetWindowSubclass(input, Some(key), DONE as usize, epoch).as_bool() {
             return Err(Error::from_win32());
         }
+        SendMessageW(input, EM_SETLIMITTEXT, Some(WPARAM(LIMIT)), None);
+        let selector = Some(WPARAM(EMSIS_COMPOSITIONSTRING as usize));
+        let ime = SendMessageW(input, EM_GETIMESTATUS, selector, None);
         SendMessageW(
             input,
-            WM_SETFONT,
-            Some(WPARAM(edit.font.0 as usize)),
-            Some(LPARAM(1)),
+            EM_SETIMESTATUS,
+            selector,
+            Some(LPARAM(ime.0 | EIMES_COMPLETECOMPSTRKILLFOCUS as isize)),
         );
-        SendMessageW(input, EM_SETLIMITTEXT, Some(WPARAM(LIMIT)), None);
-        Ok(edit)
+        #[cfg(not(test))]
+        drop(view); // The edit and cover subclasses hold the view until HWND teardown.
+        Ok(Self {
+            popup,
+            hwnd: input,
+            epoch,
+            #[cfg(test)]
+            view,
+        })
     }
 
     pub(super) fn hwnd(&self) -> HWND {
         self.hwnd
     }
 
-    pub(super) unsafe fn notify(&self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Notice> {
-        if self.hwnd.0 as isize != lp.0 {
-            return None;
-        }
-        if matches!(msg, WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC) {
-            let dc = HDC(wp.0 as *mut _);
-            SetBkColor(dc, self.paper);
-            SetTextColor(dc, self.ink);
-            return Some(Notice::Color(LRESULT(self.brush.0 as isize)));
-        }
-        (matches!(msg, DONE | CANCEL | BLUR) && wp.0 == self.epoch).then_some(Notice::Finish {
-            commit: msg != CANCEL,
-            blur: msg == BLUR,
-        })
+    pub(super) fn placement(&self) -> (HWND, POINT) {
+        (self.popup.hwnd(), self.popup.origin())
+    }
+
+    pub(super) fn value(&self) -> Result<String> {
+        let (units, _) = read(self.hwnd)?;
+        let text = String::from_utf16(&units).map_err(|_| Error::from(E_INVALIDARG))?;
+        valid_text(&text)
+            .then_some(text)
+            .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid translation edit"))
+    }
+
+    pub(super) fn notify(&self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Notice> {
+        (matches!(msg, DONE | CANCEL | BLUR) && wp.0 == self.epoch && self.hwnd.0 as isize == lp.0)
+            .then_some(Notice {
+                commit: msg != CANCEL,
+                blur: msg == BLUR,
+            })
     }
 }
 
-pub(super) enum Notice {
-    Color(LRESULT),
-    Finish { commit: bool, blur: bool },
+pub(super) struct Notice {
+    pub(super) commit: bool,
+    pub(super) blur: bool,
 }
 
-impl Drop for Window {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-            let _ = DeleteObject(HGDIOBJ(self.font.0));
-            let _ = DeleteObject(HGDIOBJ(self.brush.0));
+type Text = (Vec<u16>, Vec<(u32, u32)>);
+fn read(hwnd: HWND) -> Result<Text> {
+    let n = unsafe { GetWindowTextLengthW(hwnd) };
+    if !(0..=LIMIT as i32).contains(&n) {
+        return Err(Error::new(E_INVALIDARG, "Invalid translation edit length"));
+    }
+    let mut buffer = vec![0; n as usize + 1];
+    if n != unsafe { GetWindowTextW(hwnd, &mut buffer) } {
+        return Err(Error::new(E_FAIL, "Translation edit changed during read"));
+    }
+    let mut units = Vec::with_capacity(n as usize);
+    let mut crlf = Vec::new();
+    let mut source = buffer[..n as usize].iter().copied().enumerate().peekable();
+    while let Some((i, unit)) = source.next() {
+        if unit == 13 && source.next_if(|(_, next)| *next == 10).is_some() {
+            crlf.push((units.len() as u32, i as u32));
         }
+        units.push(if unit == 13 { 10 } else { unit });
+    }
+    Ok((units, crlf))
+}
+
+unsafe fn cancel(input: HWND) {
+    let mut flags = 0;
+    if GetWindowSubclass(input, Some(key), DONE as usize, Some(&mut flags)).as_bool() {
+        post(input, flags, CANCEL);
     }
 }
 
@@ -167,7 +198,8 @@ unsafe extern "system" fn key(
     }
     if flags & 1 == 0
         && matches!(msg, WM_KEYDOWN | WM_CHAR | WM_KEYUP)
-        && (wp.0 == VK_ESCAPE.0 as usize || flags & 2 != 0 && wp.0 == VK_RETURN.0 as usize)
+        && (wp.0 == VK_ESCAPE.0 as usize
+            || wp.0 == VK_RETURN.0 as usize && GetKeyState(VK_SHIFT.0 as i32) >= 0)
     {
         if msg == WM_KEYDOWN && lp.0 & (1 << 30) == 0 {
             post(
@@ -193,11 +225,11 @@ unsafe extern "system" fn key(
 }
 
 unsafe fn post(hwnd: HWND, flags: usize, msg: u32) {
-    if let Ok(parent) = GetParent(hwnd) {
+    if let Ok(owner) = GetParent(hwnd).and_then(|popup| GetWindow(popup, GW_OWNER)) {
         if let Err(error) = PostMessageW(
-            Some(parent),
+            Some(owner),
             msg,
-            WPARAM(flags & !3),
+            WPARAM(flags & !1),
             LPARAM(hwnd.0 as isize),
         ) {
             eprintln!("native-translation-edit-post: {error}");

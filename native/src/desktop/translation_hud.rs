@@ -1,23 +1,126 @@
-//! Presentation-only mode/peek pill, hover outline and inline focus affordance.
-use super::{canvas::Canvas, translation_layer::Layer, translation_layer_paint as text};
-use crate::viewport::Point;
+//! Translation presentation: only marks inside the pin; controls use its attached secondary strip.
+use super::{canvas::Canvas, translation_inline_edit as edit, translation_layer as layer, State};
+use crate::viewport::Viewport;
+use neuro_mini_ui::{Icon, PropertyField, PropertyKind};
+use std::sync::Arc;
 use windows::{
     core::Result,
-    Win32::Graphics::{
-        Direct2D::{Common::*, *},
-        DirectWrite::*,
+    Win32::{
+        Foundation::HWND,
+        Graphics::Direct2D::{Common::*, *},
+        UI::WindowsAndMessaging::{IsWindowVisible, WM_WINDOWPOSCHANGED},
     },
 };
 
-pub(super) const TIMER: usize = 0x5E0;
-pub(super) const INTRO_MS: u32 = 1800;
 const ACCENT: [u8; 3] = [56, 189, 248];
 const GREEN: [u8; 3] = [74, 222, 128];
+pub(super) const MODE: u16 = 51;
+pub(super) const PEEK: u16 = 52;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Button {
-    Mode,
-    Peek,
+pub(super) struct Target {
+    generation: Arc<()>,
+    showing_original: bool,
+}
+
+impl PartialEq for Target {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.generation, &other.generation)
+            && self.showing_original == other.showing_original
+    }
+}
+
+fn strip_layer(c: &Canvas) -> Option<&layer::Layer> {
+    c.translation
+        .as_ref()
+        .filter(|l| c.pin_move_ready() && !c.ruler.enabled && l.current(c, None))
+}
+
+impl Target {
+    pub(super) fn capture(c: &Canvas) -> Option<Self> {
+        let l = strip_layer(c)?;
+        Some(Self {
+            generation: l.render.0.identity.clone(),
+            showing_original: l.toolbar_peek,
+        })
+    }
+}
+
+pub(super) fn fields(c: &Canvas) -> Vec<PropertyField> {
+    let Some(l) = strip_layer(c) else {
+        return Vec::new();
+    };
+    let action = |id, label, svg, active| PropertyField {
+        id,
+        label: crate::ui_text::text(label),
+        icon: Some(Icon::svg(svg)),
+        kind: PropertyKind::Action {
+            value: "".into(),
+            active,
+            width: 28,
+        },
+    };
+    let mode = match l.mode {
+        super::translation_overrides::Mode::Inpaint => (
+            "translate-mode-inpaint",
+            include_str!("../../assets/edit-strip/PropertyMaskArea.svg"),
+        ),
+        super::translation_overrides::Mode::FrostedOverlay => (
+            "translate-mode-frosted",
+            include_str!("../../assets/edit-strip/BlurTool.svg"),
+        ),
+    };
+    let peek = if l.toolbar_peek {
+        (
+            "translate-show-translation",
+            include_str!("../../assets/edit-strip/Translate.svg"),
+        )
+    } else {
+        (
+            "translate-peek-original",
+            include_str!("../../assets/edit-strip/Ocr.svg"),
+        )
+    };
+    vec![
+        action(MODE, mode.0, mode.1, false),
+        action(PEEK, peek.0, peek.1, l.toolbar_peek),
+    ]
+}
+
+pub(super) fn handles(id: u16) -> bool {
+    matches!(id, MODE | PEEK)
+}
+
+pub(super) unsafe fn refresh(hwnd: HWND, state: &State) {
+    if IsWindowVisible(state.tool_panel.get()).as_bool() {
+        super::edit_properties::refresh(state);
+        super::tool_panel::follow(hwnd, state, WM_WINDOWPOSCHANGED);
+    }
+}
+
+pub(super) unsafe fn execute(hwnd: HWND, state: &State, id: u16) -> Result<()> {
+    if !super::translation_gesture::allowed(state, true)
+        || !super::extension_overlay::current(state)
+    {
+        return Ok(());
+    }
+    edit::finish(hwnd, state, true)?;
+    match id {
+        MODE => {
+            layer::change(hwnd, state, |table, blocks| {
+                table.toggle_mode(&blocks.key);
+                true
+            })?;
+        }
+        PEEK => {
+            if let Some(l) = state.canvas.borrow_mut().translation.as_mut() {
+                l.toolbar_peek = !l.toolbar_peek;
+            }
+            layer::redraw(hwnd, state)?;
+            refresh(hwnd, state);
+        }
+        _ => unreachable!("not a translation field"),
+    }
+    Ok(())
 }
 
 fn rect([left, top, right, bottom]: [f32; 4]) -> D2D_RECT_F {
@@ -29,141 +132,49 @@ fn rect([left, top, right, bottom]: [f32; 4]) -> D2D_RECT_F {
     }
 }
 
-fn contains(rect: D2D_RECT_F, p: Point) -> bool {
-    p.x >= rect.left && p.x < rect.right && p.y >= rect.top && p.y < rect.bottom
-}
-
-fn buttons(size: Point) -> Option<(D2D_RECT_F, D2D_RECT_F)> {
-    if size.x < 72. || size.y < 38. {
-        return None;
-    }
-    let right = size.x - 8.;
-    let left = (right - 235.).max(8.);
-    let median = left + (right - left) * 0.41;
-    Some((
-        rect([left, 8., median, 32.]),
-        rect([median, 8., right, 32.]),
-    ))
-}
-
-pub(super) fn hit(canvas: &Canvas, p: Point) -> Option<Button> {
-    let (a, b) = buttons(canvas.client_size?)?;
-    if contains(a, p) {
-        Some(Button::Mode)
-    } else if contains(b, p) {
-        Some(Button::Peek)
-    } else {
-        None
-    }
-}
-
-unsafe fn label(
-    target: &ID2D1RenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    area: D2D_RECT_F,
-    id: &str,
-) -> Result<()> {
-    let factory = super::annotation_text::shared_factory()?;
-    let format = text::format(&factory, 11.)?;
-    format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-    format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-    format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-    let value: Vec<_> = crate::ui_text::text(id).encode_utf16().collect();
-    target.DrawText(
-        &value,
-        &format,
-        &area,
-        brush,
-        D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-        DWRITE_MEASURING_MODE_NATURAL,
-    );
-    Ok(())
-}
-
 pub(super) unsafe fn draw(
-    viewport: crate::viewport::Viewport,
-    layer: &Layer,
-    client: Point,
+    viewport: Viewport,
+    l: &layer::Layer,
+    interactive: bool,
     target: &ID2D1RenderTarget,
     brush: &ID2D1SolidColorBrush,
 ) -> Result<()> {
+    if l.peek() {
+        return Ok(());
+    }
+    use super::translation_layer_paint::rgba;
     let saved = brush.GetColor();
-    let result = (|| {
-        if !layer.peek() {
-            if let Some(position) = layer.editing {
-                brush.SetColor(&text::rgba(ACCENT, 1.));
-                target.DrawRectangle(&rect(layer.rect(viewport, position)), brush, 1.5, None);
-            } else if let Some(position) = layer.hover.and_then(|p| layer.hit(viewport, p)) {
-                let area = rect(layer.rect(viewport, position));
-                brush.SetColor(&text::rgba(ACCENT, 1.));
-                let factory = target.GetFactory()?;
-                let dash = factory.CreateStrokeStyle(
-                    &D2D1_STROKE_STYLE_PROPERTIES {
-                        dashStyle: D2D1_DASH_STYLE_DASH,
-                        ..Default::default()
+    if let Some(position) = l.editing.filter(|_| interactive) {
+        brush.SetColor(&rgba(ACCENT, 1.));
+        target.DrawRectangle(&rect(l.rect(viewport, position)), brush, 1.5, None);
+    } else if let Some(position) = l.target.filter(|_| interactive) {
+        let dash = target.GetFactory()?.CreateStrokeStyle(
+            &D2D1_STROKE_STYLE_PROPERTIES {
+                dashStyle: D2D1_DASH_STYLE_DASH,
+                ..Default::default()
+            },
+            None,
+        )?;
+        brush.SetColor(&rgba(ACCENT, 1.));
+        target.DrawRectangle(&rect(l.rect(viewport, position)), brush, 1., &dash);
+    }
+    brush.SetColor(&rgba(GREEN, 1.));
+    for (position, rendered) in l.render.0.blocks.iter().enumerate() {
+        if rendered.text != l.blocks.items[position].machine {
+            let r = rect(l.rect(viewport, position));
+            target.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: D2D_POINT_2F {
+                        x: r.right - 4.,
+                        y: r.top + 4.,
                     },
-                    None,
-                )?;
-                target.DrawRectangle(&area, brush, 1., &dash);
-                let top = if area.top >= 19. {
-                    area.top - 19.
-                } else {
-                    area.bottom + 2.
-                };
-                let hint = rect([area.left, top, (area.left + 82.).min(client.x), top + 17.]);
-                brush.SetColor(&text::rgba([16, 23, 36], 0.94));
-                target.FillRectangle(&hint, brush);
-                brush.SetColor(&text::rgba(ACCENT, 1.));
-                label(target, brush, hint, "translate-edit-hint")?;
-            }
-            for (position, rendered) in layer.render.0.blocks.iter().enumerate() {
-                if rendered.text == layer.blocks.items[position].machine {
-                    continue;
-                }
-                let r = rect(layer.rect(viewport, position));
-                brush.SetColor(&text::rgba(GREEN, 1.));
-                target.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: D2D_POINT_2F {
-                            x: r.right - 4.,
-                            y: r.top + 4.,
-                        },
-                        radiusX: 2.,
-                        radiusY: 2.,
-                    },
-                    brush,
-                );
-            }
+                    radiusX: 2.,
+                    radiusY: 2.,
+                },
+                brush,
+            );
         }
-        if layer.hover.is_some()
-            || layer.peek()
-            || layer.opened.elapsed().as_millis() < u128::from(INTRO_MS)
-        {
-            if let Some((a, b)) = buttons(client) {
-                brush.SetColor(&text::rgba([16, 23, 36], 0.93));
-                target.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: rect([a.left, a.top, b.right, b.bottom]),
-                        radiusX: 12.,
-                        radiusY: 12.,
-                    },
-                    brush,
-                );
-                let mode = if layer.mode == super::translation_overrides::Mode::Inpaint {
-                    "translate-mode-inpaint"
-                } else {
-                    "translate-mode-frosted"
-                };
-                brush.SetColor(&text::rgba([247, 250, 252], 1.));
-                label(target, brush, a, mode)?;
-                if layer.peek() {
-                    brush.SetColor(&text::rgba(ACCENT, 1.));
-                }
-                label(target, brush, b, "translate-peek-original")?;
-            }
-        }
-        Ok(())
-    })();
+    }
     brush.SetColor(&saved);
-    result
+    Ok(())
 }

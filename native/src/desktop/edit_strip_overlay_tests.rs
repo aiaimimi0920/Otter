@@ -85,7 +85,7 @@ fn stale_busy_actions_are_rejected_and_source_change_invalidates_translation_not
             let mut c = f.state.canvas.borrow_mut();
             c.editor
                 .begin(
-                    crate::editor::Tool::Brush,
+                    crate::editor::Tool::Mosaic,
                     crate::viewport::Point { x: 1., y: 1. },
                 )
                 .unwrap();

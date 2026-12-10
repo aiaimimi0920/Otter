@@ -1,16 +1,15 @@
 //! Associate one native EDIT with one rendered block generation; only committed text reaches the companion table.
 use super::{
-    translation_editor_window::{Notice, Window, LIMIT},
+    translation_editor_window::{self as ui, Notice, Window},
     translation_export_bake::Frozen,
-    translation_layer,
-    translation_overrides::valid_text,
-    State,
+    translation_layer, State,
 };
 use windows::{
-    core::{Error, Result},
+    core::Result,
     Win32::{
         Foundation::*,
-        UI::{Controls::EM_SETSEL, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        Graphics::Gdi::ClientToScreen,
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
 
@@ -22,13 +21,12 @@ pub(super) struct Edit {
 
 pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result<()> {
     if state.translation_input.edit.borrow().is_some()
-        || state.pin_locked.get()
-        || state.group_locked.get()
+        || !super::translation_gesture::can_interact(state)
         || !super::extension_overlay::current(state)
     {
         return Ok(());
     }
-    let (generation, bounds, height, index, mode, text) = {
+    let (generation, bounds, scale, index, lines, item) = {
         let canvas = state.canvas.borrow();
         let Some(layer) = canvas
             .translation
@@ -41,29 +39,25 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result
             return Ok(());
         };
         let block = &layer.blocks.items[position];
-        let mode = (
-            item.glyphs.centered(),
-            block.lines == 1 && !item.text.contains('\n'),
-        );
-        let height = item.glyphs.em() * layer.render.0.map.scale[1] * canvas.viewport.scale;
         (
             layer.render.clone(),
             layer.rect(canvas.viewport, position),
-            height,
+            layer.render.0.map.scale.map(|s| s * canvas.viewport.scale),
             block.index,
-            mode,
-            item.text.clone(),
+            block.lines,
+            item.clone(),
         )
     };
     let window = Window::new(
         hwnd,
         bounds,
-        height,
-        mode,
-        &text,
+        scale,
+        lines,
+        item,
         generation.0.theme(position),
     )?;
     let control = window.hwnd();
+    let (popup, _) = window.placement();
     {
         let mut canvas = state.canvas.borrow_mut();
         let Some(layer) = canvas
@@ -80,10 +74,55 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result
         generation,
         index,
     });
-    let _ = ShowWindow(control, SW_SHOW);
-    let _ = SetFocus(Some(control));
-    SendMessageW(control, EM_SETSEL, None, Some(LPARAM(-1)));
-    translation_layer::redraw(hwnd, state)
+    if let Err(error) = ui::show(popup, control) {
+        let _ = finish(hwnd, state, false);
+        return Err(error);
+    }
+    // The redirected view overlays the committed scene; draft layout never enters export.
+    super::extension_visuals::invalidate(hwnd);
+    Ok(())
+}
+
+pub(super) unsafe fn follow(hwnd: HWND, state: &State) -> Result<()> {
+    let placement = state
+        .translation_input
+        .edit
+        .borrow()
+        .as_ref()
+        .map(|e| e.window.placement());
+    if let Some((popup, mut origin)) = placement {
+        ClientToScreen(hwnd, &mut origin).ok()?;
+        SetWindowPos(
+            popup,
+            None,
+            origin.x,
+            origin.y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn handles(state: &State) -> Option<(HWND, HWND)> {
+    let edit = state.translation_input.edit.borrow();
+    let window = &edit.as_ref()?.window;
+    Some((window.placement().0, window.hwnd()))
+}
+
+#[cfg(test)]
+pub(super) fn layout_for_test(state: &State) -> (crate::surface_text::Layout, [f32; 2]) {
+    state
+        .translation_input
+        .edit
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .window
+        .view
+        .layout_for_test()
 }
 
 fn same(state: &State, generation: &Frozen) -> bool {
@@ -97,21 +136,6 @@ fn same(state: &State, generation: &Frozen) -> bool {
         .is_some_and(|l| l.current(&canvas, None) && &l.render == generation && !canvas.crop_mode)
 }
 
-unsafe fn value(hwnd: HWND) -> Result<String> {
-    let mut units = vec![0; LIMIT + 2];
-    let n = GetWindowTextW(hwnd, &mut units) as usize;
-    if GetWindowTextLengthW(hwnd) as usize != n {
-        return Err(Error::new(E_INVALIDARG, "Invalid translation edit length"));
-    }
-    let content = String::from_utf16(&units[..n])
-        .map_err(|_| Error::from(E_INVALIDARG))?
-        .replace("\r\n", "\n");
-    if !valid_text(&content) {
-        return Err(Error::new(E_INVALIDARG, "Invalid translation edit"));
-    }
-    Ok(content)
-}
-
 pub(super) unsafe fn finish(hwnd: HWND, state: &State, commit: bool) -> Result<()> {
     // Take the edit before moving focus: WM_KILLFOCUS may synchronously re-enter the host.
     let Some(edit) = state.translation_input.edit.borrow_mut().take() else {
@@ -122,7 +146,7 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, commit: bool) -> Result<(
         let _ = SetFocus(Some(hwnd));
     }
     let result = if commit && same(state, &edit.generation) && !state.session_end.paused() {
-        value(edit.window.hwnd()).and_then(|content| {
+        edit.window.value().and_then(|content| {
             translation_layer::change(hwnd, state, |table, blocks| {
                 let machine = blocks
                     .items
@@ -162,14 +186,10 @@ pub(super) unsafe fn message(
         let edit = edit.as_ref()?;
         (edit.window.notify(msg, wp, lp)?, edit.window.hwnd())
     };
-    if let Notice::Color(result) = notice {
-        return Some(result);
-    }
-    if let Notice::Finish { commit, blur } = notice {
-        if !(blur && GetFocus() == control) {
-            if let Err(error) = finish(hwnd, state, commit) {
-                eprintln!("native-translation-edit: {error}");
-            }
+    let Notice { commit, blur } = notice;
+    if !(blur && GetFocus() == control) {
+        if let Err(error) = finish(hwnd, state, commit) {
+            eprintln!("native-translation-edit: {error}");
         }
     }
     Some(LRESULT(0))

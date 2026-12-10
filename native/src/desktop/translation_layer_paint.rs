@@ -50,7 +50,10 @@ fn extent(rect: PixelRect) -> (f32, f32) {
 
 impl Glyphs {
     pub(super) fn fit(rect: PixelRect, lines: usize, color: Rgb, text: &str) -> Result<Self> {
-        let text: Vec<_> = text.encode_utf16().collect();
+        Self::fit_units(rect, lines, color, text.encode_utf16().collect())
+    }
+
+    fn fit_units(rect: PixelRect, lines: usize, color: Rgb, text: Vec<u16>) -> Result<Self> {
         let factory = unsafe { annotation_text::shared_factory()? };
         let failure = std::cell::Cell::new(None);
         let fit = shape::fit(rect, lines, |em, w| {
@@ -87,8 +90,19 @@ impl Glyphs {
         })
     }
 
-    pub(super) fn em(&self) -> f32 {
-        self.fit.em
+    pub(super) fn draft(
+        &self,
+        lines: usize,
+        units: Vec<u16>,
+    ) -> Result<crate::surface_text::Layout> {
+        let native = unsafe {
+            if self.text == units {
+                self.layout()?
+            } else {
+                Self::fit_units(self.rect, lines, self.color, units.clone())?.layout()?
+            }
+        };
+        crate::surface_text::Layout::from_annotation(native, units)
     }
 
     pub(super) fn centered(&self) -> bool {

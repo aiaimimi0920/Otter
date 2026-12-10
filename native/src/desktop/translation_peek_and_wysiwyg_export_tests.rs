@@ -3,11 +3,43 @@ use super::{translation_inline_edit_preserves_ocr_digest_and_persists_tests as f
 use crate::viewport::Point;
 use otter_core::{export_zoom_policy::PinZoomSnapshot, pin_pixel_view::PixelViewConfig};
 use std::sync::Arc;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_F8;
 
 fn pixel(image: &image::Image, x: u32, y: u32) -> [u8; 4] {
     let at = ((y * image.width + x) * 4) as usize;
     image.pixels[at..at + 4].try_into().unwrap()
+}
+
+pub(super) unsafe fn glyph_pixels(
+    doc: &document_window::DocumentWindow,
+    glyphs: bool,
+) -> [Vec<u32>; 2] {
+    let c = doc.state.canvas.borrow();
+    let mut copy = c.zoom_snapshot(None).unwrap().unwrap();
+    drop(c);
+    if !glyphs {
+        let render = copy.translation.take().unwrap().render;
+        copy.editor = crate::editor::Editor::with_layers(crate::erase_layers::Layers {
+            size: fixture::SIZE,
+            base: render.0.base.pixels.clone(),
+            annotations: None,
+            annotation_size: None,
+        })
+        .unwrap();
+    }
+    let (w, h) = fixture::SIZE;
+    copy.paint(doc.window.0, w, h, 96).unwrap();
+    let frame = copy
+        .take_submission(false)
+        .unwrap()
+        .prepare_preview(0, false)
+        .unwrap();
+    // Sample the pin's composed pixels away from HUD outlines and from the native EDIT.
+    [(32..193, 47..87), (147..223, 12..32)].map(|(xs, ys)| {
+        ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .map(|(x, y)| frame.fixture_pixel(x, y).0)
+            .collect()
+    })
 }
 
 fn snapshot(state: &State, scale: u32, clipboard: bool) -> image::Image {
@@ -51,8 +83,8 @@ fn is_ink([b, g, r, _]: [u8; 4]) -> bool {
 
 #[test]
 fn translation_peek_and_wysiwyg_export_keeps_vectors_excludes_chrome_at_both_densities() {
-    let _apartment = Apartment::new().unwrap();
-    unsafe {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
         let doc = fixture::pin(true, false);
         let state = &doc.state;
         let hwnd = doc.window.0;
@@ -79,12 +111,13 @@ fn translation_peek_and_wysiwyg_export_keeps_vectors_excludes_chrome_at_both_den
             "arrow must overlay the replacement"
         );
         assert!((62..86).any(|y| (65..165).any(|x| is_ink(pixel(&edited, x, y)))));
-        {
-            let mut canvas = state.canvas.borrow_mut();
-            let layer = canvas.translation.as_mut().unwrap();
-            layer.hover = Some(Point { x: 54., y: 62. });
-            layer.opened = std::time::Instant::now();
-        }
+        state
+            .canvas
+            .borrow_mut()
+            .translation
+            .as_mut()
+            .unwrap()
+            .target = Some(0);
         assert_eq!(snapshot(state, 1, false).pixels, edited.pixels);
         for &(x, y) in &[(228, 15), (30, 45), (34, 48)] {
             assert_eq!(
@@ -111,22 +144,26 @@ fn translation_peek_and_wysiwyg_export_keeps_vectors_excludes_chrome_at_both_den
             })),
             "translated glyphs were not drawn at 2× density"
         );
-        let tab = WPARAM(VK_TAB.0 as usize);
-        assert!(translation_gesture::tab(hwnd, state, WM_KEYDOWN, tab));
+        let f8 = WPARAM(VK_F8.0 as usize);
+        assert!(translation_gesture::keyboard_peek(
+            hwnd, state, WM_KEYDOWN, f8
+        ));
         assert!(!edited_stamp.matches(&state.canvas.borrow(), None));
         let peek = snapshot(state, 1, true);
         assert_eq!(pixel(&peek, p.0, p.1), pixel(&original, p.0, p.1));
         assert!(is_red(pixel(&peek, 110, 58)), "peek is base-only");
-        assert!(translation_gesture::tab(hwnd, state, WM_KEYUP, tab));
+        assert!(translation_gesture::keyboard_peek(
+            hwnd, state, WM_KEYUP, f8
+        ));
         assert!(edited_stamp.matches(&state.canvas.borrow(), None));
         assert_eq!(snapshot(state, 1, false).pixels, edited.pixels);
-    }
+    });
 }
 
 #[test]
 fn translation_visibility_and_user_edits_reuse_the_inpainted_base() {
-    let _apartment = Apartment::new().unwrap();
-    unsafe {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
         let doc = fixture::pin(false, false);
         let state = &doc.state;
         let cached = translation_layer::visible(&state.canvas.borrow(), None).unwrap();
@@ -145,29 +182,34 @@ fn translation_visibility_and_user_edits_reuse_the_inpainted_base() {
             let shown = translation_layer::visible(&state.canvas.borrow(), None);
             assert_eq!(shown.as_ref(), visible.then_some(&edited));
         }
-    }
+    });
 }
 
 #[test]
 fn translation_export_resamples_preexisting_spotlight_without_reviving_source_ink() {
-    let _apartment = Apartment::new().unwrap();
-    unsafe {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
         let doc = fixture::pin(false, true);
         let state = &doc.state;
-        let tab = WPARAM(VK_TAB.0 as usize);
-        assert!(translation_gesture::tab(
+        let f8 = WPARAM(VK_F8.0 as usize);
+        assert!(translation_gesture::keyboard_peek(
             doc.window.0,
             state,
             WM_KEYDOWN,
-            tab
+            f8
         ));
         assert!(is_ink(pixel(&snapshot(state, 1, true), 38, 65)));
-        assert!(translation_gesture::tab(doc.window.0, state, WM_KEYUP, tab));
+        assert!(translation_gesture::keyboard_peek(
+            doc.window.0,
+            state,
+            WM_KEYUP,
+            f8
+        ));
         for density in [1, 2] {
             let png = snapshot(state, density, false);
             assert!(!is_ink(pixel(&png, 38 * density, 65 * density)));
         }
-    }
+    });
 }
 
 pub(super) fn spotlight(editor: &mut crate::editor::Editor) {

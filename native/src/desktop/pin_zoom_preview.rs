@@ -252,12 +252,15 @@ impl Preview {
             canvas.display_waiting = state.canvas.borrow().display_waiting;
             // Preview geometry is speculative. Never mutate the host viewport before presentation commits.
             canvas.viewport = viewport.unwrap_or_else(|| state.canvas.borrow().viewport);
-            canvas.paint_display(
+            canvas.paint_presentation(
                 self.window.hwnd,
                 rect.width,
                 rect.height,
                 dpi,
                 state.resolved_display.borrow().as_ref(),
+                None,
+                None,
+                crate::desktop::translation_gesture::can_interact(state),
             )?;
             canvas
                 .take_submission(false)

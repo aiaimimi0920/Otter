@@ -45,21 +45,26 @@ pub(super) struct Stamp {
 pub(super) struct Source {
     document: crate::editor::DocumentStamp,
     display: Option<Arc<()>>,
+    static_image: bool,
 }
 impl Source {
     pub(super) fn capture(canvas: &Canvas, frame: Option<&Frame>) -> Self {
         Self {
             document: canvas.editor.document_stamp(),
             display: frame.map(|f| f.identity.clone()),
+            static_image: frame.is_none() && canvas.image.is_some() && !canvas.live_pin,
         }
     }
     pub(super) fn matches(&self, editor: &crate::editor::Editor, frame: Option<&Frame>) -> bool {
-        self.document.matches_content(editor)
-            && match (&self.display, frame) {
-                (None, None) => true,
-                (Some(identity), Some(frame)) => Arc::ptr_eq(identity, &frame.identity),
-                _ => false,
-            }
+        (if self.static_image {
+            self.document.matches_recognition_source(editor)
+        } else {
+            self.document.matches_content(editor)
+        }) && match (&self.display, frame) {
+            (None, None) => true,
+            (Some(identity), Some(frame)) => Arc::ptr_eq(identity, &frame.identity),
+            _ => false,
+        }
     }
 }
 impl Owner {

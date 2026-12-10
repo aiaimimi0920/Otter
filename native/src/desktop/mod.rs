@@ -334,6 +334,8 @@ mod tool_panel_availability;
 mod transform_handle_layout;
 mod transform_mode;
 mod translation_blocks;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+mod translation_edit_layout_tests;
 mod translation_editor_window;
 mod translation_export_bake;
 mod translation_gesture;
@@ -341,6 +343,8 @@ mod translation_hud;
 mod translation_inline_edit;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 mod translation_inline_edit_preserves_ocr_digest_and_persists_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+mod translation_interaction_tests;
 mod translation_layer;
 mod translation_layer_paint;
 mod translation_menu;

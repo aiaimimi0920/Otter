@@ -1,9 +1,7 @@
 //! Convert only translation clicks to client input; real drags re-enter the native caption move path.
-use super::{
-    translation_hud as hud, translation_inline_edit as edit, translation_layer as layer, State,
-};
+use super::{translation_inline_edit as edit, translation_layer as layer, State};
 use crate::{editor::Tool, viewport::Point};
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::{ClientToScreen, ScreenToClient},
@@ -16,18 +14,21 @@ mod pointer;
 pub(super) struct Input {
     pub(super) edit: RefCell<Option<edit::Edit>>,
     press: RefCell<Option<Press>>,
+    // Click history must not keep an old raster or its pixel lease alive.
+    last_click: RefCell<Option<(usize, Arc<()>)>>,
 }
 
 struct Press {
     point: Point,
     block: usize,
-    generation: super::translation_export_bake::Frozen,
+    generation: Arc<()>,
+    double: bool,
 }
 
-fn allowed(state: &State, pan: bool) -> bool {
+pub(super) fn allowed(state: &State, editing: bool) -> bool {
     if state.session_end.paused()
         || state.group_hidden.get()
-        || state.modals.blocked()
+        || !super::capture_input::exclusive_available(state)
         || state.anim_active.get()
         || state.inline_text.borrow().is_some()
     {
@@ -36,8 +37,8 @@ fn allowed(state: &State, pan: bool) -> bool {
     let c = state.canvas.borrow();
     !c.crop_mode
         && !c.blocks_wheel()
-        && (!pan
-            || c.tool == Tool::Pan
+        && (!editing
+            || c.pin_move_ready()
                 && !c.ruler.enabled
                 && !state.pin_locked.get()
                 && !state.group_locked.get()
@@ -45,6 +46,14 @@ fn allowed(state: &State, pan: bool) -> bool {
         && c.translation.as_ref().is_some_and(|l| l.current(&c, None))
         && state.resolved_display.borrow().is_none()
         && !super::pin_image_wipe::active(state)
+}
+
+pub(super) fn can_interact(state: &State) -> bool {
+    let panel = state.tool_panel.get();
+    (unsafe { IsWindowVisible(panel).as_bool() }) && allowed(state, true) && {
+        let c = state.canvas.borrow();
+        c.tool == Tool::Select && c.selection_enabled
+    }
 }
 
 unsafe fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> Option<(Point, POINT)> {
@@ -71,12 +80,16 @@ unsafe fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> Option<(Point, POINT)> 
 }
 
 pub(super) unsafe fn screen_hit(hwnd: HWND, state: &State, lp: LPARAM) -> bool {
-    allowed(state, true)
-        && point(hwnd, lp, true).is_some_and(|(p, _)| {
-            let c = state.canvas.borrow();
-            let l = c.translation.as_ref().unwrap();
-            hud::hit(&c, p).is_some() || !l.peek() && l.hit(c.viewport, p).is_some()
-        })
+    can_interact(state)
+        && !modifiers()
+        && point(hwnd, lp, true)
+            .is_some_and(|(p, _)| pointer::hit(&state.canvas.borrow(), p).is_some())
+}
+
+unsafe fn modifiers() -> bool {
+    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+        .into_iter()
+        .any(|k| GetKeyState(k.0 as i32) < 0)
 }
 
 fn update(state: &State, f: impl FnOnce(&mut layer::Layer) -> bool) -> bool {
@@ -94,8 +107,12 @@ unsafe fn redraw(hwnd: HWND, state: &State) {
     }
 }
 
-pub(super) unsafe fn tab(hwnd: HWND, state: &State, msg: u32, wp: WPARAM) -> bool {
-    if wp.0 != VK_TAB.0 as usize || !matches!(msg, WM_KEYDOWN | WM_KEYUP) {
+fn peek_key(msg: u32, wp: WPARAM) -> bool {
+    wp.0 == VK_F8.0 as usize && matches!(msg, WM_KEYDOWN | WM_KEYUP)
+}
+
+pub(super) unsafe fn keyboard_peek(hwnd: HWND, state: &State, msg: u32, wp: WPARAM) -> bool {
+    if !peek_key(msg, wp) {
         return false;
     }
     let down = msg == WM_KEYDOWN;
@@ -109,9 +126,7 @@ pub(super) unsafe fn tab(hwnd: HWND, state: &State, msg: u32, wp: WPARAM) -> boo
         && (!down
             || !allowed(state, false)
             || state.translation_input.edit.borrow().is_some()
-            || [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
-                .into_iter()
-                .any(|k| GetKeyState(k.0 as i32) < 0))
+            || modifiers())
     {
         return false;
     }
@@ -125,16 +140,27 @@ fn moved(a: Point, b: Point) -> bool {
     (a.x - b.x).hypot(a.y - b.y) >= 3.
 }
 
+pub(super) unsafe fn leave_edit_mode(hwnd: HWND, state: &State) -> windows::core::Result<()> {
+    edit::finish(hwnd, state, true)?;
+    state.translation_input.last_click.borrow_mut().take();
+    update(state, |l| l.target.take().is_some());
+    Ok(())
+}
+
 pub(super) unsafe fn cancel(hwnd: HWND, state: &State, cancel_edit: bool) {
-    let captured = state.translation_input.press.borrow_mut().take().is_some()
-        | update(state, |l| std::mem::take(&mut l.mouse_peek));
+    let captured = state.translation_input.press.borrow_mut().take().is_some();
+    state.translation_input.last_click.borrow_mut().take();
     if captured && GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }
     if update(state, |l| {
-        std::mem::take(&mut l.key_peek) | l.hover.take().is_some()
-    }) || captured
-    {
+        let held = std::mem::take(&mut l.key_peek);
+        if cancel_edit {
+            (l.target.take().is_some() | std::mem::take(&mut l.toolbar_peek)) || held
+        } else {
+            held
+        }
+    }) {
         redraw(hwnd, state);
     }
     if cancel_edit {
@@ -152,12 +178,10 @@ pub(super) unsafe fn dispatch(
     if let Some(result) = edit::message(hwnd, state, msg, wp, lp) {
         return Some(result);
     }
-    let handled = Some(LRESULT(0));
-    if msg == WM_TIMER && wp.0 == hud::TIMER {
-        let _ = KillTimer(Some(hwnd), hud::TIMER);
-        redraw(hwnd, state);
-        return handled;
+    if msg == WM_MOVE {
+        report(edit::follow(hwnd, state));
     }
+    let handled = Some(LRESULT(0));
     let hiding = msg == WM_SHOWWINDOW && wp.0 == 0;
     if (hiding
         || matches!(
@@ -173,7 +197,7 @@ pub(super) unsafe fn dispatch(
         );
         return None;
     }
-    if tab(hwnd, state, msg, wp) {
+    if keyboard_peek(hwnd, state, msg, wp) {
         return handled;
     }
     pointer::dispatch(hwnd, state, msg, lp)

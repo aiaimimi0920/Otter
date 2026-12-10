@@ -228,7 +228,7 @@ impl Engine {
     }
 }
 impl Layout {
-    /// Reuse cluster hit testing on an annotation's actual layout. Do not
+    /// Reuse cluster hit testing on an existing document layout. Do not
     /// apply Surface whitespace, CSS line height or font-family resolution.
     pub(crate) fn from_annotation(native: IDWriteTextLayout, text: Vec<u16>) -> Result<Self> {
         let mut metrics = DWRITE_TEXT_METRICS::default();
@@ -276,6 +276,9 @@ impl Layout {
     pub(crate) fn same_text(&self, other: &Self) -> bool {
         self.text == other.text
     }
+    pub(crate) fn has_units(&self, units: &[u16]) -> bool {
+        &*self.text == units
+    }
     pub(crate) fn allocated_width(&self) -> f32 {
         self.metrics.layoutWidth
     }
@@ -315,6 +318,21 @@ impl Layout {
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
             );
         }
+        Ok(())
+    }
+
+    pub(crate) unsafe fn draw_color_fonts(
+        &self,
+        target: &ID2D1RenderTarget,
+        brush: &ID2D1SolidColorBrush,
+    ) -> Result<()> {
+        use windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+        target.DrawTextLayout(
+            D2D_POINT_2F::default(),
+            &self.native,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        );
         Ok(())
     }
 }

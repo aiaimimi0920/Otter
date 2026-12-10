@@ -1,6 +1,7 @@
 //! Secondary edit-strip target evidence, field commits, and toolbar wiring; the theme library exclusively owns controls/shells.
 use super::{
-    canvas::Canvas, popup_menu::target::MenuTarget, tool_panel_availability::Availability, State,
+    canvas::Canvas, popup_menu::target::MenuTarget, tool_panel_availability::Availability,
+    translation_hud, State,
 };
 use windows::{
     core::Result,
@@ -85,6 +86,7 @@ pub(in crate::desktop) const SPOT_BLUR: u16 = 46;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,
+    translation: Option<translation_hud::Target>,
     context: u64,
 }
 pub(super) unsafe fn refresh(state: &State) {
@@ -98,9 +100,12 @@ pub(super) unsafe fn refresh(state: &State) {
     let Ok(mut session) = state.edit_properties.try_borrow_mut() else {
         return;
     };
-    if !session.target.as_ref().is_some_and(|t| t.matches(&c)) {
+    let translation = translation_hud::Target::capture(&c);
+    if !session.target.as_ref().is_some_and(|t| t.matches(&c)) || session.translation != translation
+    {
         session.context = session.context.wrapping_add(1);
         session.target = Some(MenuTarget::capture(&c));
+        session.translation = translation;
     }
     let mut fields = fields::fields_for(&c, panel);
     let previews = presets::append(state, &c, &mut fields);
@@ -173,6 +178,8 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         let session = state.edit_properties.borrow();
         if edit.context != session.context
             || !session.target.as_ref().is_some_and(|t| t.matches(&c))
+            || translation_hud::handles(id)
+                && session.translation != translation_hud::Target::capture(&c)
             || !ready(state, &c)
         {
             return Ok(());
@@ -186,6 +193,9 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         }
         MenuTarget::capture(&c)
     };
+    if translation_hud::handles(id) {
+        return translation_hud::execute(owner, state, id);
+    }
     let menu_req = split::take_menu_request(panel, id);
     if let Some(i) = presets::index(id) {
         presets::apply(owner, state, i)?;

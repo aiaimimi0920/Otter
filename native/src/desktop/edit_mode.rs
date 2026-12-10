@@ -36,6 +36,9 @@ pub(super) unsafe fn toggle(hwnd: HWND, state: &State) -> Result<()> {
     execute(hwnd, state, enabled)
 }
 pub(super) unsafe fn toolbar_mode(hwnd: HWND, state: &State, editing: bool) -> Result<()> {
+    if !editing {
+        super::translation_gesture::leave_edit_mode(hwnd, state)?;
+    }
     super::menu_transition::prepare(hwnd, state)?;
     state
         .canvas

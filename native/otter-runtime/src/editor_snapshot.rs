@@ -83,6 +83,7 @@ impl Editor {
             identity: std::sync::Arc::default(),
             revision: self.revision,
             presentation_revision: self.presentation_revision,
+            overlay_revision: self.overlay_revision,
             serial_count: self.serial_count,
             spotlight: self.spotlight.clone(),
             history: History::default(),

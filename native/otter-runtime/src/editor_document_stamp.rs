@@ -7,6 +7,7 @@ pub struct DocumentStamp {
     identity: Arc<()>,
     revision: u64,
     presentation_revision: u64,
+    overlay_revision: u64,
 }
 
 impl Editor {
@@ -15,6 +16,7 @@ impl Editor {
             identity: self.identity.clone(),
             revision: self.revision,
             presentation_revision: self.presentation_revision,
+            overlay_revision: self.overlay_revision,
         }
     }
 }
@@ -28,6 +30,19 @@ impl DocumentStamp {
         self.same_document(editor)
             && self.revision.wrapping_sub(self.presentation_revision)
                 == editor.revision.wrapping_sub(editor.presentation_revision)
+    }
+    /// Static recognition reads the base image, not ordinary overlaid drawing.
+    /// Crop, raster edits, and sampling/privacy effects still change this stamp.
+    pub fn matches_recognition_source(&self, editor: &Editor) -> bool {
+        self.same_document(editor)
+            && self
+                .revision
+                .wrapping_sub(self.presentation_revision)
+                .wrapping_sub(self.overlay_revision)
+                == editor
+                    .revision
+                    .wrapping_sub(editor.presentation_revision)
+                    .wrapping_sub(editor.overlay_revision)
     }
     pub fn same_document(&self, editor: &Editor) -> bool {
         Arc::ptr_eq(&self.identity, &editor.identity)

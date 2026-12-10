@@ -41,7 +41,6 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
     }
     let mut canvas = state.canvas.borrow_mut();
     let cached = canvas.translation.take();
-    let mouse_peek = cached.as_ref().is_some_and(|l| l.mouse_peek);
     // Revoke old projections first; failed preparation must not keep displaying already-revoked/invalid old scenes.
     let captured = extension_visuals::clear(&mut canvas);
     cache.catalog = snapshot.as_ref().map(Arc::downgrade).unwrap_or_default();
@@ -84,18 +83,10 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
     drop(document);
     drop(cache);
     super::translation_gesture::cancel(hwnd, state, true);
-    if (captured || mouse_peek) && windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() == hwnd
-    {
+    if captured && windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() == hwnd {
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
     }
-    if state.canvas.borrow().translation.is_some() {
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
-            Some(hwnd),
-            super::translation_hud::TIMER,
-            super::translation_hud::INTRO_MS,
-            None,
-        );
-    }
+    super::translation_hud::refresh(hwnd, state);
     super::hit_region::update(hwnd, state)?;
     extension_visuals::invalidate(hwnd);
     super::pin_window::stationary::refresh(hwnd, state)?;

@@ -13,6 +13,9 @@ pub(super) unsafe fn geometry(v: &View, m: &Model) -> Result<([f32; 2], [f32; 3]
         h = rect.bottom - rect.top;
         y = cy - h * 0.5;
     }
+    if v.fixed.is_some() {
+        return Ok((v.origin(), [x, y, h]));
+    }
     let mut rect = RECT::default();
     GetClientRect(v.edit, &mut rect)?;
     let mut offset = v.offset.get();
@@ -58,10 +61,11 @@ pub(super) unsafe fn before(v: &View, msg: u32, wp: WPARAM, lp: LPARAM) -> Optio
         let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
         let active = v.active.get();
         let (next, affinity) = if pointer {
-            let [ox, oy] = [v.pad - v.offset.get()[0], v.pad - v.offset.get()[1]];
+            let [ox, oy] = v.origin();
+            let [sx, sy] = v.scales();
             let pt = [
-                (lp.0 as i16 as f32) / v.scale - ox,
-                ((lp.0 >> 16) as i16 as f32) / v.scale - oy,
+                (lp.0 as i16 as f32) / sx - ox,
+                ((lp.0 >> 16) as i16 as f32) / sy - oy,
             ];
             let hit = m.layout.hit_text(pt)?;
             if msg == WM_LBUTTONDBLCLK {
@@ -139,15 +143,16 @@ pub(super) unsafe fn caret(v: &View) {
     let Ok(([ox, oy], [x, y, h])) = geometry(v, &m) else {
         return;
     };
+    let [sx, sy] = v.scales();
     let pt = POINT {
-        x: ((ox + x) * v.scale).round() as i32,
-        y: ((oy + y) * v.scale).round() as i32,
+        x: ((ox + x) * sx).round() as i32,
+        y: ((oy + y) * sy).round() as i32,
     };
     let rect = RECT {
         left: pt.x,
         top: pt.y,
         right: pt.x.saturating_add(1),
-        bottom: pt.y.saturating_add((h * v.scale).ceil() as i32),
+        bottom: pt.y.saturating_add((h * sy).ceil() as i32),
     };
     let mut info = GUITHREADINFO {
         cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,

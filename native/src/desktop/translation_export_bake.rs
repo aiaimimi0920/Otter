@@ -177,7 +177,6 @@ impl Data {
         brush: &ID2D1SolidColorBrush,
         viewport: crate::viewport::Viewport,
         opacity: f32,
-        hidden: Option<usize>,
     ) -> Result<()> {
         let origin = [
             viewport.origin.x + self.map.origin[0] * viewport.scale,
@@ -188,10 +187,8 @@ impl Data {
             origin,
             self.map.scale.map(|x| x * viewport.scale),
             || {
-                for (position, item) in self.blocks.iter().enumerate() {
-                    if Some(position) != hidden {
-                        item.glyphs.draw(target, brush, opacity)?;
-                    }
+                for item in &self.blocks {
+                    item.glyphs.draw(target, brush, opacity)?;
                 }
                 Ok(())
             },

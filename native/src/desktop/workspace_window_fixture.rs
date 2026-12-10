@@ -130,6 +130,7 @@ pub(super) unsafe fn register() -> HINSTANCE {
     let instance = HINSTANCE::from(GetModuleHandleW(None).unwrap());
     REGISTER.call_once(|| {
         let atom = RegisterClassW(&WNDCLASSW {
+            style: CS_DBLCLKS,
             hInstance: instance,
             lpszClassName: w!("Otter.Native.Workspace"),
             // Preserve actual window-procedure identity so endpoint exclusion distinguishes ordinary documents from Live.

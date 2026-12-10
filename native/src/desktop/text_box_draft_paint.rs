@@ -20,8 +20,10 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
     if rc.right <= 0 || rc.bottom <= 0 {
         return Ok(());
     }
-    let popup = GetParent(v.edit)?;
-    let (ink, bg) = paint::colors(popup);
+    let (ink, bg) = match &v.fixed {
+        Some(f) => (f.ink, f.paper),
+        None => paint::colors(GetParent(v.edit)?),
+    };
     SetDCBrushColor(dc, bg);
     FillRect(dc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
     let Some(m) = v.frame.borrow().clone() else {
@@ -54,10 +56,11 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
     let brush = t.CreateSolidColorBrush(&rgba(ink), None)?;
     let mut matrix = Default::default();
     t.GetTransform(&mut matrix);
-    matrix.M11 = v.scale;
-    matrix.M22 = v.scale;
-    matrix.M31 = ox * v.scale;
-    matrix.M32 = oy * v.scale;
+    let [sx, sy] = v.scales();
+    matrix.M11 = sx;
+    matrix.M22 = sy;
+    matrix.M31 = ox * sx;
+    matrix.M32 = oy * sy;
     t.SetTransform(&matrix);
     desktop::render_frame::draw(&t, || {
         t.Clear(Some(&rgba(bg)));
@@ -76,7 +79,11 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
             }
         }
         brush.SetColor(&rgba(ink));
-        m.layout.draw(&t, &brush, [0., 0.])?;
+        if v.fixed.is_some() {
+            m.layout.draw_color_fonts(&t, &brush)?;
+        } else {
+            m.layout.draw(&t, &brush, [0., 0.])?;
+        }
         if a == b && GetFocus() == v.edit {
             let caret = if ink == bg { COLORREF(0x00ffffff) } else { ink };
             brush.SetColor(&rgba(caret));
@@ -84,7 +91,7 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
                 &D2D_RECT_F {
                     left: cx,
                     top: cy,
-                    right: cx + 1.5 / v.scale,
+                    right: cx + 1.5 / sx,
                     bottom: cy + ch,
                 },
                 &brush,

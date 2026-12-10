@@ -95,7 +95,6 @@ impl Paint<'_> {
                                     scale: 1.,
                                 },
                                 opacity,
-                                None,
                             )?;
                         }
                         if with_border {

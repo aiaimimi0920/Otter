@@ -172,25 +172,6 @@ impl Application {
         if drawer::translate(&self.chrome.ui, message) {
             return true;
         }
-        if message.wParam.0 == VK_TAB.0 as usize
-            && matches!(message.message, WM_KEYDOWN | WM_KEYUP)
-            && GetFocus() == message.hwnd
-        {
-            for doc in self
-                .documents
-                .iter()
-                .filter(|d| d.window.0 == message.hwnd && d.is_alive())
-            {
-                if desktop::translation_gesture::tab(
-                    message.hwnd,
-                    &doc.state,
-                    message.message,
-                    message.wParam,
-                ) {
-                    return true;
-                }
-            }
-        }
         if keyboard::translate(&self.chrome.ui, message) {
             return true;
         }

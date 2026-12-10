@@ -172,6 +172,7 @@ pub struct Editor {
     style: StrokeStyle,
     revision: u64,
     presentation_revision: u64,
+    overlay_revision: u64,
     serial_count: u32,
     spotlight: SpotlightState,
     elements: Vec<Stroke>,
@@ -377,7 +378,7 @@ impl Editor {
         }) {
             return false;
         }
-        self.commit_history_step();
+        self.commit_history_step(false);
         true
     }
 
@@ -397,7 +398,7 @@ impl Editor {
         {
             return false;
         }
-        self.commit_history_step();
+        self.commit_history_step(true);
         true
     }
 

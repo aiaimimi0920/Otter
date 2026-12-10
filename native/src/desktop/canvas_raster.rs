@@ -172,7 +172,6 @@ pub(super) struct Local<'a> {
     pub editor: &'a Editor,
     pub viewport: Viewport,
     pub translation: Option<&'a Frozen>,
-    pub editing: Option<usize>,
 }
 
 impl Local<'_> {
@@ -193,7 +192,6 @@ impl Local<'_> {
             editor,
             viewport,
             translation,
-            editing,
         } = self;
         let Geometry {
             base,
@@ -228,7 +226,7 @@ impl Local<'_> {
                         (viewport, projection),
                         || {
                             if let Some(t) = translation {
-                                t.0.draw(target, brush, viewport, 1., editing)?;
+                                t.0.draw(target, brush, viewport, 1.)?;
                             }
                             if with_border {
                                 border()

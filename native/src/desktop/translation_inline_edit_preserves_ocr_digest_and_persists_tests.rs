@@ -1,15 +1,19 @@
-//! A real child EDIT commits into the companion table; the standard workspace restore consumes the saved field.
+//! A real owned EDIT commits into the companion table; the standard workspace restore consumes the saved field.
 use super::*;
 use crate::{crop_geometry::Rect, extension_visual as visual, viewport::Point};
 use serde_json::json;
 use std::sync::{atomic::AtomicBool, Arc};
 use windows::{
-    core::{w, HSTRING, PCWSTR},
-    Win32::UI::HiDpi::GetDpiForWindow,
+    core::HSTRING,
+    Win32::UI::{
+        HiDpi::GetDpiForWindow,
+        Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_CONTROL},
+    },
 };
 
 pub(super) const BEFORE: &str = "工人池";
 pub(super) const AFTER: &str = "工作线程池";
+pub(super) const OTHER: &str = "任务队列";
 pub(super) const SIZE: (u32, u32) = (240, 120);
 
 pub(super) fn base() -> image::Image {
@@ -34,7 +38,8 @@ pub(super) fn base() -> image::Image {
 fn store() -> crate::unit_attachment_store::Store {
     let mut ocr = crate::unit_attachment_store::tests::attachment();
     ocr["payload"] = json!({"fullText":"Worker pool","sourceWidth":SIZE.0,"sourceHeight":SIZE.1,
-        "textBlocks":[{"left":30,"top":44,"width":165,"height":46,"text":"Worker pool"}],
+        "textBlocks":[{"left":30,"top":44,"width":165,"height":46,"text":"Worker pool"},
+            {"left":145,"top":10,"width":80,"height":24,"text":"Queue"}],
         "visible":false,"surfaceScene":{"id":"ocr","type":"text","props":{"text":"Worker pool"}}});
     let digest = crate::unit_attachment_json::digest(&ocr["payload"]);
     ocr["payloadDigest"] = json!(digest);
@@ -43,12 +48,16 @@ fn store() -> crate::unit_attachment_store::Store {
         "pluginVersion":"1.0.0","resourceRefs":[],"overlayVisible":true,
         "payload":{"sourceRevision":0,"sourceAttachment":{"attachmentId":"neuro.official/ocr.result",
             "revision":1,"digest":digest},"originalText":"Worker pool","visible":true,
-            "textBlocks":[{"sourceBlockIndices":[0],"translatedText":BEFORE}],
+            "textBlocks":[{"sourceBlockIndices":[0],"translatedText":BEFORE},
+                {"sourceBlockIndices":[1],"translatedText":OTHER}],
             "surfaceScene":{"id":"result","type":"text","props":{"text":BEFORE}}}});
     crate::unit_attachment_store::tests::store(vec![ocr, translation])
 }
 
 pub(super) unsafe fn pin(arrow: bool, spot: bool) -> document_window::DocumentWindow {
+    assert!(workspace_window_fixture::private_input_thread());
+    // Synthetic clicks/shortcuts should not inherit modifiers typed by the interactive user.
+    SetKeyboardState(&[0; 256]).unwrap();
     let instance = workspace_window_fixture::register();
     let state = State::new(Some(base()), true).unwrap();
     if arrow {
@@ -89,14 +98,31 @@ pub(super) unsafe fn pin(arrow: bool, spot: bool) -> document_window::DocumentWi
     doc
 }
 
+pub(super) unsafe fn toggle_edit_mode(doc: &document_window::DocumentWindow) {
+    let mut keys = [0; 256];
+    GetKeyboardState(&mut keys).unwrap();
+    let mut control = keys;
+    control[VK_CONTROL.0 as usize] = 0x80;
+    SetKeyboardState(&control).unwrap();
+    SendMessageW(doc.window.0, WM_KEYDOWN, Some(WPARAM(b'E' as usize)), None);
+    SetKeyboardState(&keys).unwrap();
+}
+
 pub(super) unsafe fn edit(doc: &document_window::DocumentWindow) {
     let hwnd = doc.window.0;
     let dpi = GetDpiForWindow(hwnd).max(1) as u32;
-    let pos = LPARAM(((72 * dpi / 96) << 16 | (76 * dpi / 96)) as isize);
-    for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
-        assert!(translation_gesture::dispatch(hwnd, &doc.state, msg, WPARAM(0), pos).is_some());
+    let pos = LPARAM(((76 * dpi / 96) << 16 | (72 * dpi / 96)) as isize);
+    // This helper serves attachment/export tests, not the physical focus contract.
+    // The full WndProc/focus path is exercised on an isolated desktop separately.
+    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    toggle_edit_mode(doc);
+    for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP] {
+        assert!(
+            translation_gesture::dispatch(hwnd, &doc.state, msg, WPARAM(0), pos).is_some(),
+            "unhandled click message {msg:#x}"
+        );
     }
-    let edit = FindWindowExW(Some(hwnd), None, w!("EDIT"), PCWSTR::null()).unwrap();
+    let (_, edit) = translation_inline_edit::handles(&doc.state).unwrap();
     let mut initial = [0; 32];
     let n = GetWindowTextW(edit, &mut initial) as usize;
     assert_eq!(String::from_utf16(&initial[..n]).unwrap(), BEFORE);
@@ -107,8 +133,8 @@ pub(super) unsafe fn edit(doc: &document_window::DocumentWindow) {
 
 #[test]
 fn translation_inline_edit_preserves_ocr_digest_and_persists() {
-    let _apartment = Apartment::new().unwrap();
-    unsafe {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
         let doc = pin(false, false);
         let attachment_before = {
             let owner = doc.state.extension_document.borrow();
@@ -198,5 +224,5 @@ fn translation_inline_edit_preserves_ocr_digest_and_persists() {
                 .text,
             BEFORE
         );
-    }
+    });
 }

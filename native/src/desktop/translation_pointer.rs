@@ -1,55 +1,50 @@
-//! Translation pointer dispatch. Pointer moves only redraw when crossing a block or entering/leaving the window.
+//! Keep single-click selection and caption dragging distinct from double-click editing.
 use super::*;
-use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 
-unsafe fn hover(hwnd: HWND, state: &State, msg: u32, p: Point) {
-    let mut c = state.canvas.borrow_mut();
-    let viewport = c.viewport;
-    let Some(l) = c.translation.as_mut() else {
-        return;
-    };
-    let previous = l.hover.replace(p);
-    let changed = previous.is_none_or(|old| l.hit(viewport, old) != l.hit(viewport, p));
-    drop(c);
-    let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
-        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-        hwndTrack: hwnd,
-        dwFlags: TME_LEAVE
-            | if msg == WM_NCMOUSEMOVE {
-                TME_NONCLIENT
-            } else {
-                TRACKMOUSEEVENT_FLAGS(0)
-            },
-        dwHoverTime: 0,
-    });
-    if changed {
+pub(super) fn hit(c: &super::super::canvas::Canvas, p: Point) -> Option<usize> {
+    let layer = c.translation.as_ref()?;
+    let index = (!layer.peek())
+        .then(|| layer.hit(c.viewport, p))
+        .flatten()?;
+    // The usual Select mode may start an annotation drag on this pixel. Do not mask it.
+    if c.tool == Tool::Select && c.selection_enabled {
+        let image = c.image_point(p, false)?;
+        let annotation = unsafe {
+            super::super::selection_hit::pick(&c.factory, &c.editor, image, 5. / c.viewport.scale)
+        };
+        if !matches!(annotation, Ok(None)) {
+            return None;
+        }
+    }
+    Some(index)
+}
+
+unsafe fn choose(hwnd: HWND, state: &State, target: Option<usize>) {
+    if update(state, |l| {
+        std::mem::replace(&mut l.target, target) != target
+    }) {
         redraw(hwnd, state);
     }
 }
 
 pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -> Option<LRESULT> {
     let handled = Some(LRESULT(0));
-    if matches!(msg, WM_MOUSELEAVE | WM_NCMOUSELEAVE) {
-        if update(state, |l| l.hover.take().is_some()) {
-            redraw(hwnd, state);
-        }
-        return None;
-    }
     if !matches!(
         msg,
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | WM_NCMOUSEMOVE
+        WM_LBUTTONDOWN
+            | WM_LBUTTONDBLCLK
+            | WM_LBUTTONUP
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+            | WM_MOUSEMOVE
+            | WM_NCMOUSEMOVE
     ) {
         return None;
     }
-    let held = state.translation_input.press.borrow().is_some()
-        || state
-            .canvas
-            .borrow()
-            .translation
-            .as_ref()
-            .is_some_and(|l| l.mouse_peek);
+    let held = state.translation_input.press.borrow().is_some();
     let motion = matches!(msg, WM_MOUSEMOVE | WM_NCMOUSEMOVE);
-    if !allowed(state, !motion || held) {
+    if !can_interact(state) || !held && modifiers() {
+        state.translation_input.last_click.borrow_mut().take();
         if held {
             cancel(hwnd, state, false);
         }
@@ -57,7 +52,12 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
     }
     let (p, location) = point(hwnd, lp, msg == WM_NCMOUSEMOVE)?;
     if motion {
-        hover(hwnd, state, msg, p);
+        if !held {
+            let target = hit(&state.canvas.borrow(), p);
+            if target.is_some() {
+                choose(hwnd, state, target);
+            }
+        }
         if state
             .translation_input
             .press
@@ -82,62 +82,64 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
     }
     if msg == WM_LBUTTONUP && held {
         let press = state.translation_input.press.borrow_mut().take();
-        if update(state, |l| std::mem::take(&mut l.mouse_peek)) {
-            redraw(hwnd, state);
-        }
         if GetCapture() == hwnd {
             let _ = ReleaseCapture();
         }
-        if let Some(press) = press.filter(|b| !moved(b.point, p)) {
-            if update(state, |l| l.render == press.generation && !l.peek()) {
+        if let Some(press) = press.filter(|b| !moved(b.point, p) && !modifiers()) {
+            let same = {
+                let c = state.canvas.borrow();
+                c.translation
+                    .as_ref()
+                    .is_some_and(|l| Arc::ptr_eq(&l.render.0.identity, &press.generation))
+                    && hit(&c, p) == Some(press.block)
+            };
+            if same && press.double {
                 report(edit::begin(hwnd, state, press.block));
+            } else if same {
+                *state.translation_input.last_click.borrow_mut() =
+                    Some((press.block, press.generation));
             }
         }
         return handled;
     }
-    let (button, hit, generation) = {
+    let target = {
         let c = state.canvas.borrow();
-        let l = c.translation.as_ref().unwrap();
-        (
-            hud::hit(&c, p),
-            (!l.peek()).then(|| l.hit(c.viewport, p)).flatten(),
-            l.render.clone(),
-        )
+        hit(&c, p)
     };
     if msg == WM_RBUTTONUP {
-        super::super::translation_menu::open(hwnd, state, hit?, generation, location);
+        let generation = state.canvas.borrow().translation.as_ref()?.render.clone();
+        super::super::translation_menu::open(hwnd, state, target?, generation, location);
         return handled;
     }
-    if msg != WM_LBUTTONDOWN {
+    if msg == WM_RBUTTONDOWN {
+        state.translation_input.last_click.borrow_mut().take();
+    }
+    if !matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
         return None;
     }
+    let last = state.translation_input.last_click.borrow_mut().take();
+    let block = target?;
     if state.translation_input.edit.borrow().is_some() {
         report(edit::finish(hwnd, state, true));
         if state.translation_input.edit.borrow().is_some() {
             return handled;
         }
     }
-    match button {
-        Some(hud::Button::Mode) => report(layer::change(hwnd, state, |t, b| {
-            t.toggle_mode(&b.key);
-            true
-        })),
-        Some(hud::Button::Peek) => {
-            update(state, |l| {
-                l.mouse_peek = true;
-                true
-            });
-            SetCapture(hwnd);
-            redraw(hwnd, state);
-        }
-        None => {
-            *state.translation_input.press.borrow_mut() = Some(Press {
-                point: p,
-                block: hit?,
-                generation,
-            });
-            SetCapture(hwnd);
-        }
+    if !super::super::procedure::focus_host(hwnd, state) {
+        return handled;
     }
+    choose(hwnd, state, target);
+    let c = state.canvas.borrow();
+    let generation = c.translation.as_ref()?.render.0.identity.clone();
+    drop(c);
+    let double = msg == WM_LBUTTONDBLCLK
+        && last.is_some_and(|(first, id)| first == block && Arc::ptr_eq(&id, &generation));
+    *state.translation_input.press.borrow_mut() = Some(Press {
+        point: p,
+        block,
+        generation,
+        double,
+    });
+    SetCapture(hwnd);
     handled
 }

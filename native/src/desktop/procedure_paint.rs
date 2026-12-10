@@ -39,6 +39,7 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         .borrow()
         .current_wipe_frames(state)
         .cloned();
+    let translation_interactive = super::super::translation_gesture::can_interact(state);
     let display = state.resolved_display.borrow();
     let mut canvas = state.canvas.borrow_mut();
     let wipe = wipe
@@ -76,6 +77,7 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         display.as_ref(),
         wipe,
         hud.as_ref(),
+        translation_interactive,
     )?;
     Ok(if width > 0 && height > 0 {
         canvas.take_submission(normal)

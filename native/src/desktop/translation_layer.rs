@@ -17,10 +17,9 @@ pub(super) struct Layer {
     pub(super) blocks: Arc<Blocks>,
     pub(super) render: Frozen,
     pub(super) key_peek: bool,
-    pub(super) mouse_peek: bool,
+    pub(super) toolbar_peek: bool,
     pub(super) editing: Option<usize>,
-    pub(super) hover: Option<Point>,
-    pub(super) opened: std::time::Instant,
+    pub(super) target: Option<usize>,
     pub(super) mode: Mode,
     active: bool,
 }
@@ -37,10 +36,9 @@ impl Layer {
             blocks: self.blocks.clone(),
             render: self.render.clone(),
             key_peek: self.key_peek,
-            mouse_peek: self.mouse_peek,
+            toolbar_peek: self.toolbar_peek,
             editing: self.editing,
-            hover: self.hover,
-            opened: self.opened,
+            target: self.target,
             mode: self.mode,
             active: self.active,
         })
@@ -83,9 +81,6 @@ impl Layer {
         let overrides = document.translations.load(&blocks.key);
         let mode = overrides.map(|o| o.mode()).unwrap_or_default();
         if let Some(mut old) = cached.filter(|l| l.mode == mode && *l.blocks == blocks) {
-            if !old.active {
-                old.opened = std::time::Instant::now();
-            }
             old.active = true;
             old.editing = None;
             return Ok(Some(old));
@@ -96,10 +91,9 @@ impl Layer {
             blocks: Arc::new(blocks),
             render: Frozen(Arc::new(data)),
             key_peek: false,
-            mouse_peek: false,
+            toolbar_peek: false,
             editing: None,
-            hover: None,
-            opened: std::time::Instant::now(),
+            target: None,
             mode,
             active,
         }))
@@ -114,7 +108,7 @@ impl Layer {
     }
 
     pub(super) fn peek(&self) -> bool {
-        self.key_peek || self.mouse_peek
+        self.key_peek || self.toolbar_peek
     }
 
     pub(super) fn hit(&self, viewport: crate::viewport::Viewport, point: Point) -> Option<usize> {
@@ -202,5 +196,6 @@ pub(super) unsafe fn change(
     layer.mode = mode;
     drop(canvas);
     drop(document);
+    super::translation_hud::refresh(hwnd, state);
     redraw(hwnd, state)
 }
