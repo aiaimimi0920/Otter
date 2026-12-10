@@ -60,8 +60,8 @@ impl Drop for Running {
 
 /// Execute only on the receiver's source thread. Allow only verified menu descendants to nest, independently saving/restoring the original transaction.
 /// Windows manages in-flight execution references to remote hook DLLs; host cancellation does not mean this function returned.
-pub fn dispatch(owner: HWND, nonce: usize, receiving: HWND) -> windows::core::Result<bool> {
-    let Some(request) = Request::read(owner, nonce, receiving) else {
+pub fn dispatch(owner: HWND, request_id: usize, receiving: HWND) -> windows::core::Result<bool> {
+    let Some(request) = Request::read(owner, request_id, receiving) else {
         return Ok(false);
     };
     let parent = CURRENT.with(Cell::get);
@@ -86,7 +86,7 @@ pub fn dispatch(owner: HWND, nonce: usize, receiving: HWND) -> windows::core::Re
     ANCHOR.with(|slot| slot.set(crate::native_popup_placement::Anchor::read(request)));
     crate::native_activation::prepare(request)?;
     // Anchor queries/source-queue activation can reenter applications; accept only original provenance. Claimed is not executed, and rejection never replays.
-    if Request::read(owner, nonce, receiving) != Some(request) {
+    if Request::read(owner, request_id, receiving) != Some(request) {
         return Ok(false);
     }
     // request contains only allowlisted buttons/integer parameters; no host addresses or arbitrary message IDs.
