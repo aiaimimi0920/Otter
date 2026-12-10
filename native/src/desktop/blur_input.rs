@@ -32,6 +32,9 @@ pub(super) fn selected_strength(canvas: &Canvas) -> Option<f32> {
     })
 }
 fn target_matches(canvas: &Canvas, request: &Request) -> bool {
+    if let Some(preset) = &canvas.preset_blur {
+        return preset.matches(canvas, request);
+    }
     match request.target {
         Some(index) => {
             canvas.tool == Tool::Select
@@ -124,6 +127,10 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
     submit(hwnd, state, request);
 }
 pub(super) unsafe fn submit(hwnd: HWND, state: &State, request: Request) {
+    state.canvas.borrow_mut().preset_blur = None;
+    queue(hwnd, state, request);
+}
+pub(super) unsafe fn queue(hwnd: HWND, state: &State, request: Request) {
     let result = submit_with(
         state,
         request,
@@ -195,6 +202,9 @@ fn accept(canvas: &mut Canvas, completed: Completed) -> Result<bool, String> {
         request.base_projection,
     )
     .ok_or("模糊图像尺寸不匹配")?;
+    if let Some(preset) = canvas.preset_blur.take() {
+        return unsafe { preset.apply(canvas, prepared) }.map_err(|error| error.to_string());
+    }
     if let Some(index) = request.target {
         let changed = canvas
             .editor
@@ -242,10 +252,14 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
         match result {
             Ok(true) => {
                 let _ = InvalidateRect(Some(hwnd), None, false);
+                super::edit_properties::refresh(state);
             }
             Ok(false) => {}
             Err(error) => report(hwnd, &error),
         }
+    }
+    if !state.blur_job.borrow().is_busy() {
+        state.canvas.borrow_mut().preset_blur = None;
     }
 }
 unsafe fn report(hwnd: HWND, error: &str) {

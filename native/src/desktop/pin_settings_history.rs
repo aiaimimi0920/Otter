@@ -47,6 +47,7 @@ pub(super) unsafe fn opacity(hwnd: HWND, state: &State, value: f32) -> Result<bo
     Ok(changed)
 }
 pub(super) unsafe fn step(hwnd: HWND, state: &State, redo: bool) -> Result<bool> {
+    super::spotlight_blur_input::cancel(hwnd, state);
     let (changed, effect, selected) = {
         let mut c = state.canvas.borrow_mut();
         if c.cancel_gesture() {
@@ -80,6 +81,9 @@ pub(super) unsafe fn step(hwnd: HWND, state: &State, redo: bool) -> Result<bool>
             return Err(error);
         }
         refresh_presentation(&mut state.canvas.borrow_mut(), selected);
+    }
+    if changed && state.lifetime.owns(hwnd) {
+        super::spotlight_blur_input::ensure_hydrated(hwnd, state);
     }
     Ok(changed)
 }

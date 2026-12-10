@@ -74,6 +74,9 @@ impl Document {
         document.last_display_language_request()?;
         document.last_display_language_receipt()?;
         document.shortcut_settings()?;
+        document.pin_interaction()?;
+        document.export_beautify_default()?;
+        document.tool_style_presets()?;
         document.ruler_options()?;
         document.pin_opacity_floor_locked()?;
         Ok(document)
@@ -292,8 +295,15 @@ pub use shortcuts::ShortcutSettings;
 #[path = "app_settings_rulers.rs"]
 mod rulers;
 pub use rulers::RulerOptions;
+#[path = "app_settings_beautify.rs"]
+mod beautify;
+#[path = "app_settings_pin_interaction.rs"]
+mod pin_interaction;
 #[path = "app_settings_pin_opacity.rs"]
 mod pin_opacity;
+pub(crate) use beautify::*;
+#[path = "app_settings_style_presets.rs"]
+mod style_presets;
 
 struct BoundedOutput(Vec<u8>);
 impl Write for BoundedOutput {

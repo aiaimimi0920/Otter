@@ -157,7 +157,10 @@ impl Application {
         });
     }
     pub(super) fn locale_busy(&self) -> bool {
-        self.locale.job.is_some() || self.shortcut_remote.saving()
+        self.locale.job.is_some()
+            || self.shortcut_remote.saving()
+            || self.pin_interaction_remote.saving()
+            || self.appearance_busy()
     }
     pub(super) fn locale_blocks_exit(&self) -> bool {
         self.locale_busy() || self.locale.remote.is_some() || self.locale.local.get().is_some()

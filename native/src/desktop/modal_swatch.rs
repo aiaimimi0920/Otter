@@ -1,15 +1,13 @@
 //! Shared circular color swatches and selectable two-line algorithm cards for dark modals.
 use super::*;
 
-pub(super) unsafe fn paint_swatch(
+unsafe fn swatch_frame(
     dc: HDC,
     item: &DRAWITEMSTRUCT,
-    colors: [u32; 2],
-    checker: bool,
     active: bool,
     hot: bool,
     backdrop: u32,
-) {
+) -> RECT {
     let r = item.rcItem;
     let d = px(item.hwndItem, 28)
         .min(r.right - r.left)
@@ -32,7 +30,31 @@ pub(super) unsafe fn paint_swatch(
         let rim_d = rim_rc.right - rim_rc.left;
         aa::rounded(dc, rim_rc, rim_d / 2, 0x2E3644, 0x2E3644);
     }
-    aa::swatch(dc, aa::inset(rc, two * 2), colors[0], colors[1], checker);
+    aa::inset(rc, two * 2)
+}
+
+pub(super) unsafe fn paint_swatch(
+    dc: HDC,
+    item: &DRAWITEMSTRUCT,
+    colors: [u32; 2],
+    checker: bool,
+    active: bool,
+    hot: bool,
+    backdrop: u32,
+) {
+    let inner = swatch_frame(dc, item, active, hot, backdrop);
+    aa::swatch(dc, inner, colors[0], colors[1], checker);
+}
+
+pub(super) unsafe fn paint_adaptive_swatch(
+    dc: HDC,
+    item: &DRAWITEMSTRUCT,
+    active: bool,
+    hot: bool,
+    backdrop: u32,
+) {
+    let inner = swatch_frame(dc, item, active, hot, backdrop);
+    aa::adaptive_swatch(dc, inner);
 }
 
 pub(super) unsafe fn paint_algorithm(

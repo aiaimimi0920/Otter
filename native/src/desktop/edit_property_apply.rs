@@ -184,7 +184,7 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
         }
         SPOT_DENSITY if tool.spotlight() => {
             c.editor
-                .set_spotlight_percent(number(raw, 20, 90)? as u8)
+                .set_spotlight_percent(number(raw, 0, 90)? as u8)
                 .map_err(|_| invalid())?;
             if let Some(i) = v.selected {
                 c.selected = Some((i, c.editor.revision()));

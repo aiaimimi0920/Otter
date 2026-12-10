@@ -4,7 +4,7 @@ use super::*;
 use windows::{core::w, Win32::UI::Controls::*};
 #[path = "modal_swatch.rs"]
 mod swatch;
-use swatch::{paint_algorithm, paint_swatch};
+use swatch::{paint_adaptive_swatch, paint_algorithm, paint_swatch};
 
 #[derive(Clone, Copy)]
 pub(in crate::desktop) enum Style {
@@ -36,6 +36,9 @@ pub(in crate::desktop) enum Style {
         first: u32,
         last: u32,
         checker: bool,
+        active: bool,
+    },
+    AdaptiveSwatch {
         active: bool,
     },
     Algorithm {
@@ -235,6 +238,10 @@ unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u3
                 hot || focused,
                 bg_hint,
             );
+            return;
+        }
+        Style::AdaptiveSwatch { active } => {
+            paint_adaptive_swatch(dc, item, active, hot || focused, bg_hint);
             return;
         }
         Style::Switch { on } | Style::SwitchCard { on, .. } | Style::InlineSwitch { on } => {

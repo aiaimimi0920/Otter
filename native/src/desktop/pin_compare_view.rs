@@ -1,5 +1,4 @@
-//! Presentation only: flatten the admitted source and formal Art result.
-//! The comparison HWND never executes an image-processing algorithm.
+//! Prepare admitted pin displays off-thread; the comparison HWND only presents the result.
 use super::*;
 use crate::image_stitch::Flat;
 use otter_core::image_diff::{self, Alignment};
@@ -53,15 +52,6 @@ impl View {
         view.events = Some(events);
         view.stop = stop;
         Ok(view)
-    }
-    pub(super) fn from_images(images: [crate::desktop::image::Image; 2]) -> Self {
-        let mut view = Self::empty();
-        view.frames = Some(Arc::new(images.map(|image| Flat {
-            width: image.width,
-            height: image.height,
-            pixels: image.pixels,
-        })));
-        view
     }
     fn empty() -> Self {
         Self {

@@ -10,7 +10,7 @@ fn final_pixels_are_sampled_after_selection_not_from_shortcut_time() {
         || {
             assert_eq!(color.get(), 10);
             color.set(200);
-            Ok(Some((
+            Ok(Some(SelectedCapture::plain(
                 RECT {
                     left: -40,
                     top: 20,
@@ -22,7 +22,8 @@ fn final_pixels_are_sampled_after_selection_not_from_shortcut_time() {
         },
         || Ok(true),
         || panic!("A new pin does not replace the source document"),
-        |screen, _| {
+        |selected| {
+            let screen = selected.screen;
             assert_eq!(screen.left, -40);
             assert_eq!(
                 (screen.right - screen.left, screen.bottom - screen.top),
@@ -42,7 +43,7 @@ fn cancellation_and_selector_failure_never_start_capture() {
         || Ok(None),
         || panic!("Cancellation must not validate an owner"),
         || panic!("Cancellation must not prompt"),
-        |_, _| -> Result<Option<()>> { panic!("Cancelled selection must not capture") }
+        |_| -> Result<Option<()>> { panic!("Cancelled selection must not capture") }
     )
     .unwrap()
     .is_none());
@@ -51,7 +52,7 @@ fn cancellation_and_selector_failure_never_start_capture() {
         || Err(Error::new(E_ABORT, "Selection interrupted")),
         || panic!("Failed selection must not validate an owner"),
         || panic!("Failed selection must not prompt"),
-        |_, _| -> Result<Option<()>> { panic!("Failed selection must not capture") },
+        |_| -> Result<Option<()>> { panic!("Failed selection must not capture") },
     )
     .unwrap_err();
     assert_eq!(error.code(), E_ABORT);
@@ -79,7 +80,7 @@ fn only_a_selected_replacement_prompts_and_declining_never_acquires_pixels() {
             new_pin,
             || {
                 selected.set(true);
-                Ok(Some((target, intent)))
+                Ok(Some(SelectedCapture::plain(target, intent)))
             },
             || Ok(true),
             || {
@@ -90,10 +91,10 @@ fn only_a_selected_replacement_prompts_and_declining_never_acquires_pixels() {
                 prompted.set(true);
                 accept
             },
-            |r, i| {
+            |s| {
                 assert!(selected.get());
                 assert_eq!(prompted.get(), prompts, "{intent:?}");
-                Ok(Some((r, i)))
+                Ok(Some((s.screen, s.intent)))
             },
         )
         .unwrap();

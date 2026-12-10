@@ -35,6 +35,7 @@ pub struct Execution {
 pub struct Completion {
     // Optional large contexts do not inflate every shared task's Completion enum; recipe data remains Arc-shared.
     pub(super) shader_recipe: Option<Box<super::shader_recipe_cache::Acquired>>,
+    pub(super) wipe_frames: Option<[super::image::Image; 2]>,
     pub identity: Identity,
     pub unit: UnitId,
     pub request: Request,
@@ -183,8 +184,19 @@ impl Job {
                         Err(error) => result = Err(Failure::Shader(error)),
                     }
                 }
+                let mut wipe_frames = None;
+                if result.is_ok() {
+                    match inputs.decode_wipe_inputs(&signal) {
+                        Ok(frames) => wipe_frames = frames,
+                        Err(()) if signal.load(Ordering::Acquire) => {
+                            result = Err(Failure::Cancelled);
+                        }
+                        Err(()) => result = Err(Failure::CompareInputs),
+                    }
+                }
                 let mut completion = Completion {
                     shader_recipe,
+                    wipe_frames,
                     identity: execution.identity,
                     unit: execution.unit,
                     request: execution.request,

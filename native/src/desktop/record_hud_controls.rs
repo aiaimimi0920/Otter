@@ -1,7 +1,14 @@
-//! Prepare-phase control state transitions (`fps`, `direct_mp4`, `audio` loopback) for Region Recording `Hud`,
-//! gating `EnableWindow` on actual state changes to prevent synchronous Win32 button flicker before `present_atomic`.
+//! Prepare & live-recording control transitions (`fps`, `direct_mp4`, dual-source audio,
+//! mid-recording mic mute, burn-in toggles, countdown, and command dispatch) for `Hud`.
+#[path = "record_hud_commands.rs"]
+mod hud_commands;
+#[path = "record_webcam_menu.rs"]
+pub(super) mod webcam_menu;
+pub(super) use hud_commands::command;
+
 use super::*;
 use crate::desktop::modal_shell;
+use otter_runtime::record_session::audio::{AudioSources, Source};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 
 pub(super) unsafe fn enable_if_changed(ctl: HWND, enable: bool) {
@@ -10,21 +17,132 @@ pub(super) unsafe fn enable_if_changed(ctl: HWND, enable: bool) {
     }
 }
 
+pub(super) unsafe fn sync_window_target(s: &Hud) {
+    if let Some(live_rc) = s
+        .window
+        .as_ref()
+        .and_then(|target| window_capture::bounds(target).ok())
+    {
+        s.ui.live_rect.set(Some(live_rc));
+        s.flags.burnin.set_rect(live_rc);
+        if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
+            fo.set_rect(live_rc);
+        }
+    }
+}
+
+pub(super) unsafe fn sync_excluded_hwnds(h: HWND, s: &Hud) {
+    let fo = s.ui.frame_overlay.borrow();
+    let frame_h = fo.as_ref().map_or(0, |f| f.hwnd().0 as isize);
+    let hdr_h = fo
+        .as_ref()
+        .and_then(|f| f.header_hwnd())
+        .map_or(0, |x| x.0 as isize);
+    let raw = |h: HWND| h.0 as isize;
+    let board = s.ui.board_session.borrow();
+    let countdown = s.ui.countdown_overlay.borrow();
+    let preview = s.ui.webcam_preview.borrow();
+    let board_h = board.as_ref().map_or(0, |b| raw(b.canvas_hwnd()));
+    let cd_h = countdown.as_ref().map_or(0, |c| raw(c.hwnd()));
+    let cam_h = preview.as_ref().map_or(0, |p| raw(p.hwnd()));
+    s.flags
+        .burnin
+        .set_excluded([h.0 as isize, frame_h, hdr_h, board_h, cd_h, cam_h, 0, 0]);
+}
+
+pub(super) unsafe fn on_frame_resized(h: HWND, s: &Hud) {
+    let rect =
+        s.ui.frame_overlay
+            .borrow()
+            .as_ref()
+            .map(frame::FrameOverlay::current_rect);
+    if let Some(next) = rect {
+        s.ui.live_rect.set(Some(next));
+        let preview = s.ui.webcam_preview.borrow().clone();
+        if let Some(pv) = preview {
+            pv.sync_region(next);
+        }
+        let _ = set_direct(h, s, s.flags.direct_mp4.load(Ordering::Acquire));
+        let _ = layout::position(h, next, s.work, s);
+        modal_shell::present_atomic(h);
+    }
+}
+
+pub(super) unsafe fn sync_live_overlays(h: HWND, s: &Hud) {
+    let prior = s.active_rect();
+    sync_window_target(s);
+    if s.flags.webcam_frame.take_disconnected() {
+        webcam_menu::stop_webcam(h, s);
+    }
+    if s.job.borrow().is_some() {
+        if s.window.is_none() && s.flags.follow_enabled.load(Ordering::Acquire) {
+            let [ox, oy] = otter_core::record_follow_cursor::unpack_origin(
+                s.flags.live_origin.load(Ordering::Acquire),
+            );
+            let base = s.active_rect();
+            let live_rc = RECT {
+                left: ox,
+                top: oy,
+                right: ox + (base.right - base.left),
+                bottom: oy + (base.bottom - base.top),
+            };
+            if live_rc != base {
+                s.ui.live_rect.set(Some(live_rc));
+                if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
+                    fo.set_rect(live_rc);
+                }
+            }
+        }
+        if s.ui
+            .board_session
+            .borrow()
+            .as_ref()
+            .is_some_and(|b| b.is_closed())
+        {
+            s.ui.board_session.borrow_mut().take();
+            sync_excluded_hwnds(h, s);
+            modal_shell::present_atomic(h);
+        }
+    }
+    let next = s.active_rect();
+    if next != prior {
+        let preview = s.ui.webcam_preview.borrow().clone();
+        if let Some(pv) = preview {
+            pv.sync_region(next);
+        }
+    }
+}
+
+pub(super) fn remove_hook(s: &Hud) {
+    let hook = s.ui.burnin_hook.borrow_mut().take();
+    drop(hook);
+}
+
+pub(super) unsafe fn teardown_overlays(s: &Hud) {
+    remove_hook(s);
+    let webcam = s.ui.webcam_session.take();
+    let preview = s.ui.webcam_preview.take();
+    drop((webcam, preview));
+    drop(s.ui.countdown_overlay.take());
+    drop(s.ui.board_session.take());
+    drop(s.ui.frame_overlay.take());
+    s.flags.burnin.clear();
+}
+
+pub(super) unsafe fn cleanup_and_revoke(h: HWND, s: &Hud) {
+    teardown_overlays(s);
+    consent::clear(h, &s.flags);
+    s.flags.burn.end();
+    s.hint.revoke(h, &s.flags.proof);
+}
+
 pub(super) unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()> {
     let valid_size = otter_runtime::capture_target::dimensions(s.active_rect())
         .ok()
         .is_some_and(|(w, h)| Session::supports_direct_size([w, h]));
-    let available = valid_size
-        && s.fps.get() == 60
-        && *s
-            .flags
-            .audio
-            .lock()
-            .map_err(|_| fail("audio control unavailable"))?
-            != otter_runtime::record_session::audio::Source::Microphone;
-    let direct = requested && available;
+    let direct = requested && valid_size;
     s.flags.direct_mp4.store(direct, Ordering::Release);
-    enable_if_changed(GetDlgItem(Some(h), 19)?, available);
+    enable_if_changed(GetDlgItem(Some(h), 19)?, valid_size);
     if let Ok(md) = GetDlgItem(Some(h), layout::ID_MODE_DIRECT) {
         enable_if_changed(md, valid_size);
     }
@@ -35,37 +153,114 @@ pub(super) unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()>
 pub(super) unsafe fn set_fps(h: HWND, s: &Hud, next: u32, prefer_direct_on_60: bool) -> Result<()> {
     s.fps.set(next);
     SetDlgItemTextW(h, 11, &HSTRING::from(format!("{next} fps")))?;
-    let want_direct = if next == 60 {
-        prefer_direct_on_60 || s.flags.direct_mp4.load(Ordering::Acquire)
-    } else {
-        false
-    };
+    let want_direct =
+        (next == 60 && prefer_direct_on_60) || s.flags.direct_mp4.load(Ordering::Acquire);
     set_direct(h, s, want_direct)?;
     layout::status(h, s)?;
     modal_shell::present_atomic(h);
     Ok(())
 }
 
-pub(super) unsafe fn set_audio_source(
-    h: HWND,
-    s: &Hud,
-    source: otter_runtime::record_session::audio::Source,
-) -> Result<()> {
-    use otter_runtime::record_session::audio::Source;
-    let key = {
-        let mut value = s
-            .flags
-            .audio
-            .lock()
-            .map_err(|_| fail("audio control unavailable"))?;
-        *value = source;
-        match source {
-            Source::Loopback => "record-audio-system",
-            _ => "record-audio-off",
-        }
+pub(super) unsafe fn apply_audio_sources(h: HWND, s: &Hud, sources: AudioSources) -> Result<()> {
+    *s.flags
+        .audio_sources
+        .lock()
+        .map_err(|_| fail("audio control unavailable"))? = sources;
+    *s.flags
+        .audio
+        .lock()
+        .map_err(|_| fail("audio control unavailable"))? = sources.to_legacy_source();
+    let key = if sources.loopback {
+        "record-audio-system"
+    } else {
+        "record-audio-off"
     };
     SetDlgItemTextW(h, 14, &HSTRING::from(ui_text::text(key)))?;
+    SendDlgItemMessageW(
+        h,
+        20,
+        BM_SETCHECK,
+        WPARAM(sources.microphone as usize),
+        LPARAM(0),
+    );
+    if !sources.microphone {
+        s.flags.live_mix.set_mic_muted(false);
+    }
     layout::status(h, s)?;
     modal_shell::present_atomic(h);
+    Ok(())
+}
+
+pub(super) unsafe fn toggle_microphone(h: HWND, s: &Hud) -> Result<()> {
+    if s.job.borrow().is_some() {
+        if s.flags.effective_audio_sources().microphone {
+            s.flags
+                .live_mix
+                .set_mic_muted(!s.flags.live_mix.is_mic_muted());
+            modal_shell::present_atomic(h);
+        }
+        return Ok(());
+    }
+    hints::protected(h)?;
+    let mut cur = s.flags.effective_audio_sources();
+    cur.microphone = !cur.microphone;
+    apply_audio_sources(h, s, cur)
+}
+
+pub(super) unsafe fn start_recording_now(h: HWND, s: &Hud) -> Result<()> {
+    hints::protected(h)?;
+    drop(s.ui.countdown_overlay.take());
+    s.ui.last_readout.set(None);
+    for id in [19, 14, 20, 11, layout::ID_AUDIO_MUTE, layout::ID_AUDIO_SYS] {
+        if let Ok(ctl) = GetDlgItem(Some(h), id) {
+            enable_if_changed(ctl, false);
+        }
+    }
+    if let Ok(ctl) = GetDlgItem(Some(h), layout::ID_FOLLOW_CURSOR) {
+        enable_if_changed(ctl, s.flags.follow_enabled.load(Ordering::Acquire));
+    }
+    enable_if_changed(GetDlgItem(Some(h), 13)?, true);
+    SetDlgItemTextW(h, 12, &HSTRING::from(ui_text::text("record-pause")))?;
+    let target_rect = s.active_rect();
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96);
+    s.flags
+        .dpi_scale_x100
+        .store((dpi * 100) / 96, Ordering::Release);
+    s.flags.live_origin.store(
+        otter_core::record_follow_cursor::pack_origin(target_rect.left, target_rect.top),
+        Ordering::Release,
+    );
+    s.flags.burnin.set_rect(target_rect);
+    s.flags
+        .burnin
+        .window_relative
+        .store(s.window.is_some(), Ordering::Release);
+    let follow = s.window.is_none() && s.flags.follow_enabled.load(Ordering::Acquire);
+    s.flags
+        .burnin
+        .follow_hotkey
+        .store(follow, Ordering::Release);
+    s.flags.burnin.clear();
+    if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
+        fo.set_follow_guide(false);
+        fo.set_recording_state(true, false);
+    }
+    sync_excluded_hwnds(h, s);
+    if s.ui.interactive.get() {
+        s.ui.burnin_hook
+            .replace(Some(burnin_hook::BurninHook::install(
+                h,
+                s.flags.burnin.clone(),
+            )?));
+    }
+    s.job.replace(Some(
+        (s.launch)(target_rect, s.fps.get(), s.flags.clone()).map_err(fail)?,
+    ));
+    if follow && s.ui.interactive.get() {
+        let _ = SetTimer(Some(h), TIMER, 33, None);
+    }
+    layout::enter_active_mode(h, s)?;
+    s.hint.executed(h, &s.flags.proof, COMMAND)?;
+    let _ = EnableWindow(GetDlgItem(Some(h), 18)?, true);
     Ok(())
 }

@@ -47,12 +47,14 @@ pub struct StripPlan {
     elements: Vec<Stroke>,
     result_layers: Option<Layers>,
     result_elements: Vec<Stroke>,
+    spotlight_blur_px: u8,
+    result_spotlight_blur: Option<crate::blur_image::BlurImage>,
     prepared: bool,
 }
 
 impl StripPlan {
     pub fn requires_effect_compute(&self) -> bool {
-        if self.elements.iter().any(|s| s.tool == Tool::Blur) {
+        if self.elements.iter().any(|s| s.tool == Tool::Blur) || self.spotlight_blur_px > 0 {
             return true;
         }
         let (vw, vh) = (u64::from(self.view.size.0), u64::from(self.view.size.1));
@@ -138,6 +140,42 @@ impl Editor {
             }
             stroke.blur = Some(small);
         }
+        if let Some(image) = &snapshot.spotlight.blur_image {
+            let scale = (720.0 / image.width() as f64)
+                .min(1120.0 / image.height() as f64)
+                .min(1.0);
+            let size = (
+                (image.width() as f64 * scale).round().max(1.0) as u32,
+                (image.height() as f64 * scale).round().max(1.0) as u32,
+            );
+            let frame = crate::crop_geometry::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: size.0 as f64,
+                height: size.1 as f64,
+            };
+            let key = (
+                image.pixels().as_ptr() as usize,
+                image.width(),
+                image.height(),
+                size,
+            );
+            let pixels = if let Some(pixels) = sampled.get(&key) {
+                crate::pixels::Pixels::clone(pixels)
+            } else {
+                crate::raster_projection::project(
+                    image.pixels(),
+                    (image.width(), image.height()),
+                    size,
+                    frame,
+                    || false,
+                )?
+            };
+            let small = BlurImage::with_strength(size.0, size.1, pixels, image.strength())
+                .and_then(|b| b.with_frame(image.frame()))
+                .ok_or(BlurError::InvalidInput)?;
+            snapshot.spotlight.blur_image = Some(small);
+        }
         Ok(snapshot)
     }
 
@@ -208,6 +246,8 @@ impl Editor {
             elements: self.elements.clone(),
             result_layers: None,
             result_elements: Vec::new(),
+            spotlight_blur_px: self.spotlight.blur_px,
+            result_spotlight_blur: None,
             prepared: false,
         }))
     }
@@ -237,6 +277,10 @@ impl Editor {
         {
             return Err(EditError::BudgetExceeded);
         }
+        let next_spotlight = SpotlightState {
+            blur_image: plan.result_spotlight_blur,
+            ..self.spotlight.clone()
+        };
         let previous = Document {
             elements: std::mem::replace(&mut self.elements, plan.result_elements),
             serial: self.serial_count,
@@ -244,7 +288,7 @@ impl Editor {
             crop: self.crop.take(),
             logical_size: self.logical_size.take(),
             mirror: self.mirror,
-            spotlight: self.spotlight_percent,
+            spotlight: std::mem::replace(&mut self.spotlight, next_spotlight),
         };
         self.retained_points += next_points;
         self.retained_points -= self.history.record(Entry::document(previous));

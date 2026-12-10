@@ -152,11 +152,15 @@ helpers remain under `cfg(test)`, and default Release integration tests separate
 Launch the executable extracted from the ZIP with an isolated profile: execute `--workspace-check` and `--session-check`
 with an external PNG asset, including hidden window creation, Direct2D drawing, device recreation
 and verification that the input PNG is unchanged. Check that an empty profile creates no workspace
-file and that `--smoke-test` and invalid arguments are rejected as expected. Release retains default
+file and that `--smoke-test` and invalid arguments are rejected as expected. A separate no-argument
+launch verifies a stable resident workspace without a blocking modal on a private non-interactive
+desktop, then stops the owned process tree. This does not test the visible Explorer tray.
+Release retains default
 unwinding so worker panic reporting and destructor-based file-replacement recovery are not bypassed;
 size optimizations must preserve these recovery contracts.
 The two hidden startup checks have 60-second hang limits; the three argument-rejection checks have
-15-second limits. No session-fixture directories remain after the probe completes.
+15-second limits. Resident startup has a 30-second limit. No session-fixture directories remain
+after the probe completes.
 Receipts record actual duration, limits, exit codes and success markers; these limits are not
 cold-start performance metrics.
 Do not replace a running Otter instance. Follow [Live joint testing](../features/LIVE_JOINT_TESTING.md)

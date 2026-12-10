@@ -129,6 +129,8 @@ impl Fixture {
 
 #[path = "pin_zoom_animation_tests.rs"]
 mod animation_tests;
+#[path = "pin_dblclick_window_tests.rs"]
+mod dblclick_tests;
 #[path = "pin_minified_present_tests.rs"]
 mod minified_tests;
 #[path = "pin_move_preview_tests.rs"]

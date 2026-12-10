@@ -35,6 +35,9 @@ impl State {
         let mut state = Self::new(None, true)?;
         state.capture_origin = prepared.capture_origin;
         state.canvas.borrow_mut().replace_image(prepared.image)?;
+        state.anim_active.set(prepared.animation.is_some());
+        *state.anim_pin.borrow_mut() = prepared.animation.map(super::pin_anim_player::Session::new);
+        state.frame_name = prepared.frame_name;
         if let Some(editable) = prepared.editable {
             let mut canvas = state.canvas.borrow_mut();
             canvas.editor = editable.editor;
@@ -66,6 +69,9 @@ impl State {
         canvas.pinned = pinned;
         let unit_id = new_unit_id()?;
         Ok(Self {
+            anim_pin: Default::default(),
+            anim_active: Cell::new(false),
+            frame_name: None,
             live_pin: Cell::new(false),
             live_resume: Cell::new(false),
             chrome: Default::default(),
@@ -135,6 +141,7 @@ impl State {
             naming_update_requested: Cell::new(false),
             naming_autosave: Default::default(),
             ruler_options: Default::default(),
+            appearance: Default::default(),
             opacity_floor_locked: std::rc::Rc::new(Cell::new(true)),
             ruler_update_requested: Default::default(),
             display_language_request: Default::default(),
@@ -153,8 +160,12 @@ impl State {
             lifetime: Default::default(),
             geometry_wake: Default::default(),
             pin_zoom: Default::default(),
+            last_pre_actual_rect: Default::default(),
+            pin_interaction: Default::default(),
+            pixel_view: Default::default(),
             pin_resize: Default::default(),
             pin_animation: Default::default(),
+            pin_image_wipe: Default::default(),
             shake: Default::default(),
             click: Default::default(),
             priority_watcher: RefCell::new(None),
@@ -184,6 +195,7 @@ impl State {
             modals: Default::default(),
             open_job: RefCell::new(None),
             blur_job: RefCell::new(Default::default()),
+            spotlight_blur_job: RefCell::new(Default::default()),
             erase_job: RefCell::new(Default::default()),
             resize_job: RefCell::new(Default::default()),
             resize_wheel: Default::default(),

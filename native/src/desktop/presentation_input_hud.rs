@@ -48,7 +48,7 @@ pub(super) unsafe fn own_button(h: HWND, wp: WPARAM, lp: LPARAM) -> bool {
     let id = wp.0 & 0xffff;
     if wp.0 >> 16 != BN_CLICKED as usize
         || lp.0 == 0
-        || !matches!(id, 2 | 11..=15 | 18 | 19 | 23..=29 | 32..=34)
+        || !matches!(id, 2 | 11..=15 | 18..=20 | 23..=29 | 32..=39)
     {
         return false;
     }

@@ -39,6 +39,20 @@ pub fn encode_visible(
     })
 }
 
+pub(super) fn write_spotlight(root: &mut Map<String, Value>, editor: &Editor) {
+    let has_spot = editor.elements().iter().any(|s| s.tool.spotlight());
+    if has_spot || editor.spotlight_percent() != 60 {
+        root.insert("spotlightPercent".into(), json!(editor.spotlight_percent()));
+    } else {
+        root.remove("spotlightPercent");
+    }
+    if editor.spotlight_blur_px() > 0 {
+        root.insert("spotlightBlurPx".into(), json!(editor.spotlight_blur_px()));
+    } else {
+        root.remove("spotlightBlurPx");
+    }
+}
+
 pub(super) fn translate(element: &mut Value, origin: Point) -> Result<(), Error> {
     if origin == Point::default() {
         return Ok(());

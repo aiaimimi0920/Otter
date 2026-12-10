@@ -19,7 +19,7 @@ pub(in crate::desktop) unsafe fn dispatch(
     let result = if state.canvas.borrow().minified.is_some() {
         super::restore_minified(hwnd, state)
     } else {
-        if !state.canvas.borrow().pinned || state.canvas.borrow().tool != crate::editor::Tool::Pan {
+        if !super::dblclick::eligible(state) {
             return None;
         }
         let mut point = POINT {
@@ -29,7 +29,7 @@ pub(in crate::desktop) unsafe fn dispatch(
         if msg == WM_LBUTTONDBLCLK && !ClientToScreen(hwnd, &mut point).as_bool() {
             return Some(LRESULT(0));
         }
-        collapse(hwnd, state, (point.x, point.y))
+        super::dblclick::execute(hwnd, state, (point.x, point.y))
     };
     if let Err(error) = result {
         eprintln!("native-minified-toggle: {error}");
@@ -124,6 +124,7 @@ pub(in crate::desktop) unsafe fn collapse(
         canvas.window_opacity = canvas.minified_opacity;
         (opacity, canvas.viewport)
     };
+    super::super::pin_anim_player::reconcile(hwnd, state);
     if let Err(error) = present(hwnd, state, after) {
         let mut canvas = state.canvas.borrow_mut();
         canvas.minified = None;
@@ -150,7 +151,9 @@ pub(super) unsafe fn prepare(hwnd: HWND, state: &State) -> Result<()> {
 pub(super) unsafe fn present(hwnd: HWND, state: &State, target: PinRect) -> Result<()> {
     // The model has switched to the target form; commit the complete target image/border frame before changing masked-host geometry.
     super::fit_size(hwnd, state, (target.width as i32, target.height as i32));
-    super::preview::begin(hwnd, state, target)?;
+    if !crate::desktop::pin_image_wipe::active(state) {
+        super::preview::begin(hwnd, state, target)?;
+    }
     if !super::presentation::apply(hwnd, state, target) {
         return Err(state
             .error

@@ -25,9 +25,11 @@ impl Fixture {
         })
         .unwrap();
         Input {
+            original: None,
             width: 4,
             height: 4,
             pixels,
+            deferred: None,
             editor,
             opacity: 0.5,
             style: Default::default(),
@@ -50,6 +52,13 @@ impl Drop for Fixture {
                 fs::remove_file(entry.unwrap().path()).unwrap();
             }
             fs::remove_dir(cache).unwrap();
+        }
+        let originals = crate::capture_history::originals::dir(&self.0);
+        if originals.exists() {
+            for entry in fs::read_dir(&originals).unwrap() {
+                fs::remove_file(entry.unwrap().path()).unwrap();
+            }
+            fs::remove_dir(originals).unwrap();
         }
         if self.0.exists() {
             fs::remove_dir(&self.0).unwrap();
@@ -205,4 +214,64 @@ fn pre_cancelled_prepare_does_not_create_cache_and_invalid_root_error_is_observa
     assert!(job.take_ready().unwrap().is_err());
     assert_eq!(fs::read(&fixture.0).unwrap(), b"not a directory");
     fs::remove_file(&fixture.0).unwrap();
+}
+
+#[test]
+fn corrupt_and_missing_history_originals_fall_back_without_losing_valid_batch_items() {
+    use crate::{capture_history::originals, desktop::drag_batch_prepare, image_decode::Image};
+    let fixture = Fixture::new();
+    let image = |width: u32, height: u32, value| Image {
+        width,
+        height,
+        pixels: [value, value, value, 255]
+            .repeat((width * height) as usize)
+            .into(),
+    };
+    let source = image(16, 8, 151);
+    let valid = originals::encode_png(&source).unwrap();
+    let good = originals::digest(&valid);
+    originals::write(&fixture.0, &good, &valid).unwrap();
+    let corrupt = originals::digest(&originals::encode_png(&image(16, 8, 93)).unwrap());
+    // A PNG signature alone would accept the wrong original for this row.
+    fs::write(
+        originals::dir(&fixture.0).join(format!("{corrupt}.png")),
+        &*valid,
+    )
+    .unwrap();
+    let missing = "a".repeat(64);
+    let cases = [
+        ("good", good, 1),
+        ("corrupt", corrupt, 27),
+        ("missing", missing, 53),
+    ];
+    let inputs = cases
+        .into_iter()
+        .map(|(stem, digest, value)| {
+            Input::from_history_original(
+                image(4, 2, value),
+                Some(fixture.0.clone()),
+                Some(digest),
+                None,
+                fixture.0.clone(),
+                stem.into(),
+                Default::default(),
+            )
+        })
+        .collect();
+    let mut job = drag_batch_prepare::Job::start(inputs).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !job.is_finished() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let ready = job.take_ready().unwrap().unwrap().unwrap();
+    let (paths, _, _lock, _handles) = ready.commit_with_handles(&AtomicBool::new(false)).unwrap();
+    assert_eq!(paths.len(), 3);
+    assert_eq!(fs::read(&paths[0]).unwrap().as_slice(), &*valid);
+    let _apartment = super::super::Apartment::new().unwrap();
+    for (path, value) in paths[1..].iter().zip([27, 53]) {
+        let decoded = Image::open(path).unwrap();
+        assert_eq!((decoded.width, decoded.height), (4, 2));
+        assert_eq!(&*decoded.pixels, &*image(4, 2, value).pixels);
+    }
 }

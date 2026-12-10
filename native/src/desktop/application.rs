@@ -27,6 +27,7 @@ mod loom_connection;
 #[path = "application_pin_arrange.rs"]
 mod pin_arrange;
 pub(in crate::desktop) use pin_arrange::stitch::Job as StitchJob;
+pub(in crate::desktop) use pin_arrange::stitch::Source as ComposedPinSource;
 #[path = "application_projection_inbox.rs"]
 mod projection;
 #[path = "application_projection_edit.rs"]
@@ -40,6 +41,8 @@ pub(super) use commands::{
     OPEN_SESSION, OPEN_SESSION_ASSETS, SAVE_NAMING, SAVE_PNG_DEFAULT, SAVE_SESSION,
     SAVE_SESSION_AS, UPDATE_NAMING,
 };
+#[path = "application_appearance_settings.rs"]
+pub(super) mod appearance;
 #[path = "application_art_issuer_confirmation.rs"]
 mod art_issuer_confirmation;
 #[cfg(test)]
@@ -94,7 +97,7 @@ mod groups;
 #[path = "application_groups_smoke.rs"]
 mod groups_smoke;
 #[path = "application_capture_history.rs"]
-mod history;
+pub(super) mod history;
 #[path = "application_image_inputs.rs"]
 mod image_inputs;
 #[path = "application_import.rs"]
@@ -141,6 +144,13 @@ mod parameters;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "application_paste_smoke.rs"]
 mod paste_smoke;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+#[path = "application_pin_interaction_joint.rs"]
+mod pin_interaction_joint;
+#[path = "application_pin_interaction_remote.rs"]
+mod pin_interaction_remote;
+#[path = "application_pin_interaction_save.rs"]
+mod pin_interaction_save;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "application_pin_smoke.rs"]
 mod pin_smoke;
@@ -241,6 +251,10 @@ pub(super) struct Application {
     locale: locale::Owner,
     locale_remote: locale_remote::Owner,
     shortcut_remote: shortcut_remote::Owner,
+    pin_interaction_remote: pin_interaction_remote::Owner,
+    appearance: appearance::Shared,
+    pin_interaction:
+        std::rc::Rc<std::cell::Cell<otter_core::pin_interaction_policy::PinInteractionPolicy>>,
     watermark_remote: watermark_remote::Owner,
     naming_document: std::sync::Arc<crate::app_settings_document::Document>,
     art_issuers: crate::art_issuer_trust::Authority,
@@ -362,6 +376,8 @@ impl Application {
         self.process_authorization();
         self.process_remote_locale();
         self.process_remote_shortcuts();
+        self.settle_appearance();
+        self.process_pin_interaction();
         self.process_remote_watermark();
         for doc in &self.documents {
             if super::display_edit::settle(&doc.state) {
@@ -450,36 +466,6 @@ impl Application {
                     );
                 }
             }
-        }
-        Ok(())
-    }
-
-    unsafe fn add_window(&mut self, visible: bool) -> Result<()> {
-        self.add_state(State::new(None, false)?, visible)
-    }
-    unsafe fn add_state(&mut self, state: State, visible: bool) -> Result<()> {
-        if self.documents.len() >= crate::workspace::MAX_UNITS {
-            return Err(Error::new(
-                E_OUTOFMEMORY,
-                "Native document window budget exhausted",
-            ));
-        }
-        self.documents
-            .try_reserve(1)
-            .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot allocate document owner"))?;
-        let document = self.prepare_window(state, visible)?;
-        self.workspace
-            .add_units([document.state.unit_id.clone()])
-            .map_err(|error| {
-                Error::new(E_FAIL, format!("Cannot register workspace unit: {error:?}"))
-            })?;
-        let hwnd = document.window.0;
-        let panel = document.panel.0;
-        self.documents.push(document);
-        self.sync_capture_windows();
-        if visible {
-            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-            let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
         }
         Ok(())
     }

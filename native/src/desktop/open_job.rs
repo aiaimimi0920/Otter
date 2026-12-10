@@ -25,6 +25,7 @@ use decode::load_input;
 pub(super) const MAX_BATCH: usize = 32;
 pub(super) enum Input {
     Stitch(super::application::StitchJob),
+    History(super::application::history::restore::Batch),
     TextCard(Vec<u16>),
     Ordinary(
         crate::capture_job::Captured,
@@ -33,6 +34,8 @@ pub(super) enum Input {
         Option<super::capture_window_meta::Meta>,
     ),
     File(PathBuf),
+    AnimationFrame(Box<super::pin_anim_extract::Still>),
+    PreferAnimation(Vec<PathBuf>, Box<Input>),
     Files(Vec<PathBuf>),
     Encoded(crate::pixels::Pixels),
     Dib(crate::pixels::Pixels),
@@ -280,7 +283,10 @@ pub(super) unsafe fn start_positioned(
     }
     check_pin_slot(state, new_pin)?;
     if state.open_job.borrow().is_some() {
-        return Ok(());
+        return match input {
+            Input::History(_) => Err(Error::new(E_ABORT, "Image loading capacity is busy")),
+            _ => Ok(()),
+        };
     }
     let canvas = state.canvas.borrow();
     let token = DocumentToken::capture(&canvas);
@@ -474,9 +480,11 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, force: bool) {
         );
         return;
     }
+    super::pin_anim_player::replace(hwnd, state, prepared.animation);
     *state.hit_region.borrow_mut() = prepared.region;
+    let region = prepared.ordinary_region;
     if captured {
-        super::capture_history_ui::record(state);
+        super::capture_history_ui::record_with_region(state, region.as_ref());
     }
     if state.canvas.borrow().pinned {
         super::pin_window::fit(hwnd, state);
@@ -487,8 +495,8 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, force: bool) {
         return;
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
-    if let Some(region) = prepared.ordinary_region {
-        state.capture_history.borrow_mut().last_region = Some(region);
+    if let Some(region) = region {
+        state.capture_history.borrow_mut().record_region(region);
     }
 }
 

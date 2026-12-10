@@ -112,16 +112,14 @@ fn label(state: &State) -> String {
                 .shortcut_display
                 .get()
                 .map(|(_, slots)| slots)
-                .unwrap_or([
-                    true,
-                    state.live_hotkey_enabled.get(),
-                    state.long_hotkey_enabled.get(),
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                ]),
+                .unwrap_or_else(|| {
+                    std::array::from_fn(|i| match i {
+                        0 => true,
+                        1 => state.live_hotkey_enabled.get(),
+                        2 => state.long_hotkey_enabled.get(),
+                        _ => false,
+                    })
+                }),
         )
         .filter_map(|(s, on)| if on { None } else { s.as_deref() })
         .collect::<Vec<_>>();
@@ -241,6 +239,8 @@ unsafe fn dispatch_with(
                 super::whiteboard_overlay::COMMAND => {
                     super::shortcut_registry::registered(state)[7]
                 }
+                super::capture_input::SILENT_OCR => super::shortcut_registry::registered(state)[8],
+                super::capture_input::QUICK_SAVE => super::shortcut_registry::registered(state)[9],
                 _ => state.global_capture.get(),
             }
             && IsWindowEnabled(hwnd).as_bool()

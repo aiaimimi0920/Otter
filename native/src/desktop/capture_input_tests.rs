@@ -91,7 +91,12 @@ fn replace_region_rechecks_document_after_selection_and_after_discard_prompt() {
                         if !change_during_prompt {
                             state.canvas.borrow_mut().editor = crate::editor::Editor::default();
                         }
-                        Ok(Some((RECT::default(), Intent::Pin)))
+                        Ok(Some(
+                            crate::desktop::capture_boolean_mask_delivery::SelectedCapture::plain(
+                                RECT::default(),
+                                Intent::Pin,
+                            ),
+                        ))
                     },
                     owner,
                     || {
@@ -99,7 +104,7 @@ fn replace_region_rechecks_document_after_selection_and_after_discard_prompt() {
                         state.canvas.borrow_mut().editor = crate::editor::Editor::default();
                         true
                     },
-                    |_, _| panic!("A replaced document must never authorize sampling"),
+                    |_| panic!("A replaced document must never authorize sampling"),
                 )
             });
             assert!(matches!(result, Err(error) if error.code() == E_ABORT));

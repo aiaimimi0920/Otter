@@ -129,6 +129,8 @@ impl Content {
             cancelled,
         )?;
         Ok(PreparedDocument {
+            animation: None,
+            frame_name: None,
             edit_on_open: false,
             ordinary_region: None,
             ordinary_capture: false,

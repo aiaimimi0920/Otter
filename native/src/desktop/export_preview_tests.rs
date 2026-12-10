@@ -1,6 +1,34 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+#[test]
+fn export_current_pin_zoom_preview_retires_cache_and_restores_original() {
+    let _apt = crate::desktop::Apartment::new().unwrap();
+    let mut preview = Preview::new(source());
+    settle_thumbnail(&mut preview);
+    let old = preview.cache.clone();
+    let request = crate::desktop::export::zoom::Request {
+        snapshot: otter_core::export_zoom_policy::PinZoomSnapshot {
+            natural_size: (2, 2),
+            display_size: (16, 16),
+            pixel_view: Default::default(),
+        },
+        bake_grid: false,
+    };
+    preview.zoom(Some(request));
+    assert!(!Arc::ptr_eq(&old, &preview.cache));
+    assert!(preview.thumbnail.is_none());
+    assert_eq!(preview.extent(), Some((16, 16)));
+    let scaled = crate::desktop::export::decode_png(finish(&mut preview).to_vec());
+    assert_eq!((scaled.width, scaled.height), (16, 16));
+    assert!(preview.estimated_bytes.is_some_and(|n| n > 0));
+    preview.zoom(None);
+    let restored = crate::desktop::export::decode_png(finish(&mut preview).to_vec());
+    assert_eq!((restored.width, restored.height), (2, 2));
+    assert_eq!(restored.pixels, source().image.pixels);
+    assert_eq!(preview.estimated_bytes, None);
+}
+
 fn source() -> Source {
     Source {
         image: crate::desktop::image::Image {

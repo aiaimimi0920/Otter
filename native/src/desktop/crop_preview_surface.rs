@@ -210,16 +210,10 @@ pub(in crate::desktop) unsafe fn thumbnail(canvas: &Canvas) -> Result<Image> {
             pixels::reserve,
             |t, pass| {
                 t.Clear(Some(&D2D1_COLOR_F::default()));
-                t.DrawBitmap(
-                    &bitmap,
-                    None,
-                    1.0,
-                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                    None,
-                );
                 let _restore = render_frame::save_transform(t);
                 let mut doc = Default::default();
                 t.GetTransform(&mut doc);
+                let original = doc;
                 let (sx, sy) = (
                     width as f32 / view.frame.width as f32,
                     height as f32 / view.frame.height as f32,
@@ -228,7 +222,7 @@ pub(in crate::desktop) unsafe fn thumbnail(canvas: &Canvas) -> Result<Image> {
                     (sx, sy, -view.frame.x as f32 * sx, -view.frame.y as f32 * sy);
                 t.SetTransform(&doc);
                 let mut cache = effect_cache::Cache::default();
-                annotations::draw_layers(
+                annotations::draw_scene(
                     t,
                     &brush,
                     &editor,
@@ -236,6 +230,23 @@ pub(in crate::desktop) unsafe fn thumbnail(canvas: &Canvas) -> Result<Image> {
                     Default::default(),
                     &mut cache,
                     pass,
+                    Some(annotations::RasterScene {
+                        opacity: 1.0,
+                        allow_blur: true,
+                        sharp: &mut |_| {
+                            let _restore = render_frame::save_transform(t);
+                            t.SetTransform(&original);
+                            t.DrawBitmap(
+                                &bitmap,
+                                None,
+                                1.0,
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                None,
+                            );
+                            Ok(())
+                        },
+                        border: &mut || Ok(()),
+                    }),
                 )
             },
         )

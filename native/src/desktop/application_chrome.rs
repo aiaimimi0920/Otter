@@ -49,7 +49,7 @@ pub(in crate::desktop) mod ports;
 mod scene;
 #[path = "workspace_node_selection.rs"]
 mod selection;
-pub(in crate::desktop) use selection::observe as select_node;
+pub(in crate::desktop) use selection::{observe as select_node, selected_hosts};
 #[cfg(test)]
 #[path = "workspace_chrome_tests.rs"]
 pub(in crate::desktop) mod tests;
@@ -60,13 +60,21 @@ pub(in crate::desktop) type Binding = RefCell<Weak<Ui>>;
 pub(in crate::desktop) use parameter_scroll::{
     close_parameter_rows, focus_parameter, reveal_parameter,
 };
+pub(super) enum LinkChange {
+    Connect(desktop::link_catalog::Creation),
+    Disconnect {
+        catalog: Rc<Catalog>,
+        from: (usize, usize),
+        to: (usize, usize),
+    },
+}
 pub(in crate::desktop) struct Ui {
     scene: RefCell<Option<Rc<scene::Scene>>>,
     nodes: RefCell<Vec<Node>>,
     mode: Cell<Mode>,
     disclosed: RefCell<std::collections::HashMap<Port, bool>>,
     press: RefCell<Option<input::Press>>,
-    pending: RefCell<Option<desktop::link_catalog::Creation>>,
+    pending: RefCell<Option<LinkChange>>,
     port_settings: RefCell<Option<ports::Open>>,
     keyboard: keyboard::Control,
     rails: RefCell<Vec<(usize, desktop::document_window::parameter_panel::Inline)>>,
@@ -215,34 +223,31 @@ impl Owner {
     pub(super) fn handles(&self) -> Vec<HWND> {
         self.ui.handles()
     }
-    pub(super) fn take(&self) -> Option<desktop::link_catalog::Creation> {
+    pub(super) fn take(&self) -> Option<LinkChange> {
         if self.ui.blocked() {
             self.ui.pending.borrow_mut().take();
             return None;
         }
         let request = self.ui.pending.borrow_mut().take()?;
         let scene = self.ui.scene.borrow().clone()?;
-        if !Rc::ptr_eq(&request.catalog, &scene.catalog) {
-            return None;
-        }
-        for unit in [&request.link.from_unit, &request.link.to_unit] {
-            let endpoint = scene
-                .catalog
-                .endpoints
-                .iter()
-                .position(|e| &e.unit == unit)?;
-            let node = self.ui.node(endpoint)?;
-            let hwnd = HWND(node.hwnd as *mut _);
-            if !node.interactive
-                || !unsafe {
-                    IsWindowVisible(hwnd).as_bool()
-                        && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == node.marker
-                }
-            {
-                return None;
+        let (catalog, endpoints) = match &request {
+            LinkChange::Connect(request) => {
+                let index = |unit| scene.catalog.endpoints.iter().position(|e| &e.unit == unit);
+                (
+                    &request.catalog,
+                    [
+                        index(&request.link.from_unit)?,
+                        index(&request.link.to_unit)?,
+                    ],
+                )
             }
-        }
-        Some(request)
+            LinkChange::Disconnect { catalog, from, to } => (catalog, [from.0, to.0]),
+        };
+        (Rc::ptr_eq(catalog, &scene.catalog)
+            && endpoints
+                .into_iter()
+                .all(|endpoint| unsafe { input::current(&self.ui, endpoint) }))
+        .then_some(request)
     }
     pub(super) unsafe fn close(&mut self) {
         self.ui.closed.set(true);

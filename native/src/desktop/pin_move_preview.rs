@@ -8,7 +8,10 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State) {
         canvas.pin_move_ready()
             && (canvas.image.is_some() || state.resolved_display.borrow().is_some())
     };
-    if !eligible || !IsWindowVisible(hwnd).as_bool() {
+    if !eligible
+        || crate::desktop::pin_image_wipe::active(state)
+        || !IsWindowVisible(hwnd).as_bool()
+    {
         return;
     }
     let mut rect = RECT::default();

@@ -1,222 +1,233 @@
-//! DPI layout and internal scrolling for standard history buttons; no physical-display changes or image allocations.
+//! Pure virtual-grid geometry and zero-MoveWindow scroll state for CaptureHistory.
 use super::*;
+use std::ops::Range;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-fn scaled(dpi: u32, value: i32) -> i32 {
+
+pub(super) fn scaled(dpi: u32, value: i32) -> i32 {
     (i64::from(value) * i64::from(dpi.max(96)) / 96) as i32
 }
-pub(super) unsafe fn create(hwnd: HWND, state: &State) -> Result<()> {
-    for base in [100, 200, 300] {
-        for index in 0..24 {
-            let child = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("BUTTON"),
-                None,
-                WS_CHILD | WS_TABSTOP | WINDOW_STYLE((BS_OWNERDRAW | BS_NOTIFY) as u32),
-                0,
-                0,
-                0,
-                0,
-                Some(hwnd),
-                Some(HMENU((base + index) as *mut _)),
-                None,
-                None,
-            )?;
-            SendMessageW(
-                child,
-                WM_SETFONT,
-                Some(WPARAM(GetStockObject(DEFAULT_GUI_FONT).0 as usize)),
-                None,
-            );
-            let _ = crate::desktop::dialog_controls::button(child);
-            state.children.borrow_mut().push(child);
-        }
-    }
-    Ok(())
-}
-pub(super) unsafe fn update(hwnd: HWND, state: &State) -> Result<()> {
-    labels(state, state.language.get())?;
-    geometry(hwnd, state, true, None)
-}
-pub(super) unsafe fn refresh_previews(state: &State) {
-    let data = state.data.borrow().clone();
-    let children = state.children.borrow().clone();
-    for (shot, &child) in data.screenshots.iter().zip(children.iter().skip(24)) {
-        let ready = state.view.borrow().previews.get(shot).is_some();
-        let _ = EnableWindow(child, ready);
-        let _ = InvalidateRect(Some(child), None, false);
+
+pub(super) fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+    RECT {
+        left,
+        top,
+        right,
+        bottom,
     }
 }
-pub(super) unsafe fn labels(
-    state: &State,
-    language: crate::ui_text::DisplayLanguage,
-) -> Result<()> {
-    // HWND messages may reenter the parent. Keep an owned snapshot, not a live RefCell borrow.
-    let data = state.data.borrow().clone();
-    let children = state.children.borrow().clone();
-    for (slot, child) in children.into_iter().enumerate() {
-        let index = slot % 24;
-        let label = match slot / 24 {
-            0 => data
-                .colors
-                .get(index)
-                .map(|entry| HSTRING::from(&entry.hex)),
-            1 => data.screenshots.get(index).map(|entry| {
-                HSTRING::from(crate::ui_text::format_for(
-                    language,
-                    "capture-history-image",
-                    &[
-                        ("index", (index + 1).into()),
-                        ("width", entry.width.into()),
-                        ("height", entry.height.into()),
-                    ],
-                ))
-            }),
-            _ => data.screenshots.get(index).map(|_| {
-                HSTRING::from(crate::ui_text::format_for(
-                    language,
-                    "capture-history-delete",
-                    &[("index", (index + 1).into())],
-                ))
-            }),
+
+#[derive(Clone, Copy)]
+pub(super) struct Metrics {
+    pub dpi: u32,
+    pub client: RECT,
+    pub header_bottom: i32,
+    pub footer_top: i32,
+    pub viewport: RECT,
+    pub top_pad: i32,
+    pub margin: i32,
+    pub gap: i32,
+    pub chip_size: i32,
+    pub chip_gap: i32,
+    pub chips_per_row: i32,
+    pub shots_top: i32,
+    pub columns: i32,
+    pub card_w: i32,
+    pub card_h: i32,
+    pub content_height: i32,
+    pub max_scroll: i32,
+}
+
+impl Metrics {
+    pub(super) fn scale(&self, dip: i32) -> i32 {
+        scaled(self.dpi, dip)
+    }
+    pub(super) unsafe fn compute(hwnd: HWND, state: &State) -> Result<Self> {
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client)?;
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let (colors, shots) = {
+            let f = state.filter.borrow();
+            (f.colors.len(), f.shots.len())
         };
-        if let Some(label) = label {
-            SetWindowTextW(child, &label)?;
+        Ok(Self::from_parts(
+            client,
+            dpi,
+            colors,
+            shots,
+            state.grid.borrow().selected.len(),
+            !state.status.borrow().is_empty(),
+        ))
+    }
+    pub(super) fn from_parts(
+        client: RECT,
+        dpi: u32,
+        colors: usize,
+        shots: usize,
+        selected: usize,
+        has_status: bool,
+    ) -> Self {
+        let s = |v: i32| scaled(dpi, v);
+        let header_bottom = s(44);
+        let footer_h = if selected >= 2 {
+            s(36)
+        } else if has_status {
+            s(28)
+        } else {
+            0
+        };
+        let footer_top = (client.bottom - footer_h).max(header_bottom);
+        let viewport = rect(0, header_bottom, client.right, footer_top);
+        let (margin, gap, top_pad) = (s(12), s(10), s(10));
+        let inner_w = (client.right - margin * 2 - s(8)).max(s(180));
+        let (chip_size, chip_gap) = (s(22), s(6));
+        let chips_per_row = ((inner_w + chip_gap) / (chip_size + chip_gap)).max(1);
+        let color_rows = colors.div_ceil(chips_per_row as usize) as i32;
+        let colors_h = if color_rows == 0 {
+            0
+        } else {
+            color_rows * chip_size + (color_rows - 1) * chip_gap + s(10)
+        };
+        let shots_top = top_pad + colors_h;
+        let columns = 3;
+        let card_w = ((inner_w - gap * (columns - 1)) / columns).max(s(60));
+        let card_h = s(114);
+        let shot_rows = shots.div_ceil(columns as usize) as i32;
+        let shots_h = if shot_rows == 0 {
+            0
+        } else {
+            shot_rows * card_h + (shot_rows - 1) * gap
+        };
+        let content_height = shots_top + shots_h + s(14);
+        let max_scroll = (content_height - (footer_top - header_bottom).max(0)).max(0);
+        Self {
+            dpi,
+            client,
+            header_bottom,
+            footer_top,
+            viewport,
+            top_pad,
+            margin,
+            gap,
+            chip_size,
+            chip_gap,
+            chips_per_row,
+            shots_top,
+            columns,
+            card_w,
+            card_h,
+            content_height,
+            max_scroll,
         }
     }
-    Ok(())
+
+    pub(super) fn search_slot(&self) -> RECT {
+        let m = self.scale(10);
+        rect(
+            m,
+            self.scale(8),
+            (self.client.right - m).max(self.scale(40)),
+            self.scale(36),
+        )
+    }
+
+    pub(super) fn color_rect(&self, rank: usize, scroll: i32) -> RECT {
+        let (col, row) = (
+            rank as i32 % self.chips_per_row,
+            rank as i32 / self.chips_per_row,
+        );
+        let l = self.margin + col * (self.chip_size + self.chip_gap);
+        let t = self.header_bottom + self.top_pad + row * (self.chip_size + self.chip_gap) - scroll;
+        rect(l, t, l + self.chip_size, t + self.chip_size)
+    }
+
+    pub(super) fn shot_rect(&self, rank: usize, scroll: i32) -> RECT {
+        let (col, row) = (rank as i32 % self.columns, rank as i32 / self.columns);
+        let l = self.margin + col * (self.card_w + self.gap);
+        let t = self.header_bottom + self.shots_top + row * (self.card_h + self.gap) - scroll;
+        rect(l, t, l + self.card_w, t + self.card_h)
+    }
+
+    pub(super) fn delete_rect(&self, card: RECT) -> RECT {
+        let (btn, pad) = (self.scale(20), self.scale(5));
+        rect(
+            card.right - pad - btn,
+            card.top + pad,
+            card.right - pad,
+            card.top + pad + btn,
+        )
+    }
+
+    pub(super) fn recapture_rect(&self, card: RECT) -> RECT {
+        let (btn, pad) = (self.scale(20), self.scale(5));
+        let b = card.bottom - self.scale(22) - pad;
+        rect(card.right - pad - btn, b - btn, card.right - pad, b)
+    }
+
+    pub(super) fn footer_button(&self, copy: bool) -> RECT {
+        let (h, w, m) = (self.scale(24), self.scale(82), self.scale(10));
+        let r = self.client.right - m - if copy { w + self.scale(6) } else { 0 };
+        let t = self.footer_top + ((self.client.bottom - self.footer_top) - h) / 2;
+        rect((r - w).max(m), t, r, t + h)
+    }
+
+    pub(super) fn visible_shot_rows(&self, shot_count: usize, scroll: i32) -> Range<usize> {
+        let total = shot_count.div_ceil(self.columns as usize);
+        if total == 0 || self.footer_top <= self.header_bottom {
+            return 0..0;
+        }
+        let pitch = (self.card_h + self.gap).max(1);
+        let view_h = self.footer_top - self.header_bottom;
+        let first = ((scroll - self.shots_top).max(0) / pitch) as usize;
+        let last = (((scroll + view_h - self.shots_top).max(0)) / pitch + 1) as usize;
+        first.min(total)..last.min(total)
+    }
+
+    pub(super) fn scrollbar_thumb(&self, scroll: i32) -> Option<RECT> {
+        let pad = self.scale(4);
+        let track_h = self.footer_top - self.header_bottom - 2 * pad;
+        if self.max_scroll <= 0 || track_h <= 0 {
+            return None;
+        }
+        let track_top = self.header_bottom + pad;
+        let view_h = (self.footer_top - self.header_bottom).max(1);
+        let thumb_h = ((i64::from(view_h) * i64::from(track_h)) / i64::from(self.content_height))
+            .clamp(i64::from(self.scale(24).min(track_h)), i64::from(track_h))
+            as i32;
+        let travel = (track_h - thumb_h).max(0);
+        let offset = ((i64::from(scroll) * i64::from(travel)) / i64::from(self.max_scroll)) as i32;
+        let r = self.client.right - self.scale(3);
+        Some(rect(
+            r - self.scale(4).max(3),
+            track_top + offset,
+            r,
+            track_top + offset + thumb_h,
+        ))
+    }
+
+    pub(super) fn reveal_scroll(&self, item: RECT, scroll: i32) -> Option<i32> {
+        let pad = self.scale(6);
+        let delta = if item.top < self.header_bottom + pad {
+            item.top - (self.header_bottom + pad)
+        } else if item.bottom > self.footer_top - pad {
+            item.bottom - (self.footer_top - pad)
+        } else {
+            0
+        };
+        let next = scroll.saturating_add(delta).clamp(0, self.max_scroll);
+        (next != scroll).then_some(next)
+    }
 }
 
 pub(super) unsafe fn resize(hwnd: HWND, state: &State) -> Result<()> {
-    geometry(hwnd, state, false, None)
+    super::search::position(hwnd);
+    clamp_and_invalidate(hwnd, state)
 }
 
-unsafe fn geometry(
-    hwnd: HWND,
-    state: &State,
-    refresh_visibility: bool,
-    requested_scroll: Option<i32>,
-) -> Result<()> {
-    let mut client = RECT::default();
-    GetClientRect(hwnd, &mut client)?;
-    let dpi = GetDpiForWindow(hwnd);
-    let scale = |value| scaled(dpi, value);
-    let width = client.right.max(scale(240));
-    let margin = scale(12);
-    let row = scale(126);
-    super::search::position(hwnd);
-    let shot_top = scale(252);
-    let shots = state.filter.borrow().shots.len();
-    let content = shot_top + row * shots.div_ceil(3) as i32 + scale(48);
-    let max_scroll = (content - client.bottom).max(0);
-    let current = state.scroll.get();
-    let scroll = requested_scroll.unwrap_or(current).clamp(0, max_scroll);
-    // At a scroll boundary the effective position has not changed. Resize and data
-    // updates still run layout because the viewport or its contents may have changed.
-    if requested_scroll.is_some() && scroll == current {
-        return Ok(());
-    }
-    state.scroll.set(scroll);
-    SetScrollInfo(
-        hwnd,
-        SB_VERT,
-        &SCROLLINFO {
-            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
-            nMin: 0,
-            nMax: content - 1,
-            nPage: client.bottom.max(0) as u32,
-            nPos: scroll,
-            ..Default::default()
-        },
-        true,
-    );
-    let children = state.children.borrow().clone();
-    for (slot, child) in children.into_iter().enumerate() {
-        let index = slot % 24;
-        let base = slot / 24;
-        let rank = {
-            let f = state.filter.borrow();
-            (if base == 0 { &f.colors } else { &f.shots })
-                .iter()
-                .position(|&i| i == index)
-        };
-        let Some(index) = rank else {
-            if refresh_visibility {
-                let _ = ShowWindow(child, SW_HIDE);
-            }
-            continue;
-        };
-        let (x, y, w, h) = if base == 0 {
-            let cell = (width - 2 * margin) / 6;
-            (
-                margin + index as i32 % 6 * cell,
-                scale(72) + index as i32 / 6 * scale(34),
-                cell - 4,
-                scale(30),
-            )
-        } else {
-            let cell = (width - 2 * margin) / 3;
-            (
-                margin + index as i32 % 3 * cell,
-                shot_top + index as i32 / 3 * row + if base == 2 { scale(94) } else { 0 },
-                cell - 6,
-                scale(if base == 2 { 24 } else { 90 }),
-            )
-        };
-        MoveWindow(child, x, y - scroll, w, h, true)?;
-        if refresh_visibility {
-            let _ = ShowWindow(child, SW_SHOWNOACTIVATE);
-        }
-    }
+pub(super) unsafe fn clamp_and_invalidate(hwnd: HWND, state: &State) -> Result<()> {
+    let metrics = Metrics::compute(hwnd, state)?;
+    state
+        .scroll
+        .set(state.scroll.get().clamp(0, metrics.max_scroll));
     let _ = InvalidateRect(Some(hwnd), None, false);
     Ok(())
-}
-pub(super) unsafe fn scroll(hwnd: HWND, state: &State, msg: u32, wp: WPARAM) {
-    let next = if msg == WM_MOUSEWHEEL {
-        state.scroll.get().saturating_sub(
-            ((wp.0 >> 16) as u16 as i16 as i32 / 120) * scaled(GetDpiForWindow(hwnd), 68),
-        )
-    } else {
-        let mut info = SCROLLINFO {
-            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_ALL,
-            ..Default::default()
-        };
-        let _ = GetScrollInfo(hwnd, SB_VERT, &mut info);
-        match wp.0 as u16 as i32 {
-            0 => state.scroll.get() - scaled(GetDpiForWindow(hwnd), 34),
-            1 => state.scroll.get() + scaled(GetDpiForWindow(hwnd), 34),
-            2 => state.scroll.get() - info.nPage as i32,
-            3 => state.scroll.get() + info.nPage as i32,
-            4 | 5 => info.nTrackPos,
-            6 => 0,
-            7 => info.nMax,
-            _ => state.scroll.get(),
-        }
-    };
-    if next != state.scroll.get() {
-        let _ = geometry(hwnd, state, false, Some(next));
-    }
-}
-pub(super) unsafe fn focus(hwnd: HWND, state: &State, child: HWND) {
-    let mut rect = RECT::default();
-    let mut client = RECT::default();
-    if GetWindowRect(child, &mut rect).is_err() || GetClientRect(hwnd, &mut client).is_err() {
-        return;
-    }
-    let mut point = POINT {
-        x: rect.left,
-        y: rect.top,
-    };
-    let _ = ScreenToClient(hwnd, &mut point);
-    let bottom = point.y + rect.bottom - rect.top;
-    let delta = if point.y < 0 {
-        point.y
-    } else {
-        (bottom - client.bottom).max(0)
-    };
-    if delta != 0 {
-        let next = state.scroll.get().saturating_add(delta);
-        let _ = geometry(hwnd, state, false, Some(next));
-    }
 }

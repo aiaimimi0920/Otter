@@ -13,6 +13,7 @@ pub enum CommitError {
     ExecutionFailed,
     PendingCleanup,
     Output(TakeError),
+    CompareOutput,
     State(crate::desktop::loom_result_state::Error),
 }
 impl Report {
@@ -52,7 +53,7 @@ impl Report {
         state: &mut Results,
         check: impl FnMut(&UnitId, &crate::desktop::loom_input_stamp::SourceStamp) -> bool,
     ) -> Result<(), CommitError> {
-        self.commit_observing(registry, state, check, |_| ())
+        self.commit_observing(registry, state, check, |_, _| ())
     }
 
     /// Prepare a side result from exact delivered ports; only return it after committing the batch.
@@ -61,7 +62,10 @@ impl Report {
         registry: &mut Requests,
         state: &mut Results,
         check: impl FnMut(&UnitId, &crate::desktop::loom_input_stamp::SourceStamp) -> bool,
-        observe: impl FnOnce(&crate::desktop::loom_output_batch::Batch) -> T,
+        observe: impl FnOnce(
+            &crate::desktop::loom_output_batch::Batch,
+            Option<[crate::desktop::image::Image; 2]>,
+        ) -> T,
     ) -> Result<T, CommitError> {
         if state.unit() != &self.unit
             || state.active() != Some(&self.request)
@@ -79,7 +83,7 @@ impl Report {
                 let batch = completion
                     .take(&self.unit, &self.request)
                     .ok_or(CommitError::Stale)?;
-                let observed = observe(&batch);
+                let observed = observe(&batch, None);
                 state
                     .finish(&self.request, batch)
                     .map_err(CommitError::State)?;
@@ -108,10 +112,20 @@ impl Report {
                     .delivery
                     .take_released()
                     .map_err(CommitError::Output)?;
-                let observed = observe(&batch);
-                state
-                    .finish(&self.request, batch)
-                    .map_err(CommitError::State)?;
+                let frames = completion.wipe_frames.take();
+                let compare = frames.is_some();
+                if compare
+                    && !matches!(batch.ports(), [port] if port.name == "output" && port.value.image().is_some())
+                {
+                    return Err(CommitError::CompareOutput);
+                }
+                let observed = observe(&batch, frames);
+                let committed = if compare {
+                    state.finish_replacing(&self.request, batch)
+                } else {
+                    state.finish(&self.request, batch)
+                };
+                committed.map_err(CommitError::State)?;
                 state.receive_candidates(result.candidates.take());
                 observed
             }

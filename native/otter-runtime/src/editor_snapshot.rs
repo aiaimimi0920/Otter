@@ -64,6 +64,7 @@ impl Editor {
         let mut snapshot = self.export_snapshot();
         snapshot.raster = None;
         snapshot.mirror = MirrorState::default();
+        snapshot.spotlight.blur_image = None;
         snapshot
     }
     /// Collaboration basis removes shareable vectors only; preserve materialized rasters, crops, and logical geometry unchanged.
@@ -83,7 +84,7 @@ impl Editor {
             revision: self.revision,
             presentation_revision: self.presentation_revision,
             serial_count: self.serial_count,
-            spotlight_percent: self.spotlight_percent,
+            spotlight: self.spotlight.clone(),
             history: History::default(),
             elements,
             retained_points,

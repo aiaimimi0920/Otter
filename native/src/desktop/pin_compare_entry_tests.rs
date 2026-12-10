@@ -11,6 +11,16 @@ mod alignment;
 mod art;
 #[path = "pin_compare_hardware_tests.rs"]
 mod hardware;
+unsafe fn assert_retired_command(app: &mut Application, id: &UnitId, cmd: usize) {
+    let state = &document(app, id).unwrap().state;
+    let snapshot = menu::Snapshot::capture(app, id);
+    let popup = crate::desktop::context_menu::build(state).unwrap();
+    snapshot.append(popup.0).unwrap();
+    assert_eq!(GetMenuState(popup.0, cmd as u32, MF_BYCOMMAND), u32::MAX);
+    assert!(!snapshot.execute(app, id, cmd).unwrap());
+    assert!(app.pin_layout.comparison.is_none());
+}
+
 unsafe fn click(app: &mut Application, id: &UnitId, cmd: usize, enabled: bool) {
     let doc = document(app, id).unwrap();
     SendMessageW(
@@ -209,7 +219,7 @@ fn two_pin_menu_dispatches_bundled_node_and_presentation_releases_flat_frames() 
     });
 }
 #[test]
-fn before_after_requires_primary_connected_image_and_formal_display() {
+fn completed_connected_art_has_no_legacy_before_after_command() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = Apartment::new().unwrap();
         let mut app = super::super::super::tests::pins();
@@ -223,9 +233,7 @@ fn before_after_requires_primary_connected_image_and_formal_display() {
             to_unit: id.clone(),
             to_port: "input_image".into(),
         };
-        app.workspace.add_link(link.clone()).unwrap();
-        app.sync_display_frames();
-        click(&mut app, &id, EFFECT, false);
+        app.workspace.add_link(link).unwrap();
         let stop = std::sync::atomic::AtomicBool::new(false);
         let image = crate::desktop::image::Image {
             width: 1,
@@ -244,44 +252,8 @@ fn before_after_requires_primary_connected_image_and_formal_display() {
             .restore_outputs(&raw, &stop)
             .unwrap();
         app.sync_display_frames();
-        click(&mut app, &id, EFFECT, true);
-        let win = app.pin_layout.comparison.as_ref().unwrap();
-        ready(win);
-        {
-            let slot = win.route.view.borrow();
-            let f = slot.as_ref().unwrap().frames.as_ref().unwrap();
-            assert_eq!(f[0].width, 60);
-            assert_eq!(&f[1].pixels[..], &[8, 6, 4, 255]);
-        }
-        app.workspace.remove_link(&link.id);
-        click(&mut app, &id, EFFECT, false);
-        // Shader primary is explicit, not the first link or first image-like input.
-        let catalog = crate::desktop::node_menu::art_picker::tests::catalog(|raw| {
-            let art = &mut raw["capabilities"]["artDefinitions"][0];
-            art["metadata"] =
-                serde_json::json!({"capabilities":{"preview":"shader","shaderInput":"main"}});
-            art["inputs"] = serde_json::json!([{"name":"reference","type":"image"},{"name":"main","type":"image"}]);
-        });
-        let cap = catalog.handshake.capability(0).unwrap();
-        let selection = crate::desktop::capability_selection::Selection {
-            parameters: crate::loom_parameter_state::Parameters::new(&cap).unwrap(),
-            execution: cap.execution_config(None),
-            identity: UnitId::parse("compare-shader").unwrap(),
-            catalog,
-        };
-        app.documents[2].state.local_art_id = None;
-        *app.documents[2].state.selected_art.borrow_mut() = Some(selection);
-        let mut link = link;
-        link.to_port = "reference".into();
-        app.workspace.add_link(link.clone()).unwrap();
-        app.sync_display_frames();
-        click(&mut app, &id, EFFECT, false);
-        app.workspace.remove_link(&link.id);
-        link.to_port = "main".into();
-        app.workspace.add_link(link).unwrap();
-        app.sync_display_frames();
-        click(&mut app, &id, EFFECT, true);
-        ready(app.pin_layout.comparison.as_ref().unwrap());
+        assert!(display_snapshot::ready(&app.documents[2].state));
+        assert_retired_command(&mut app, &id, 0x21e1);
         app.shutdown();
     });
 }

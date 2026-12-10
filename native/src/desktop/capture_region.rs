@@ -4,14 +4,22 @@ use std::cell::Cell;
 #[path = "capture_region_paint.rs"]
 mod drawing;
 #[path = "capture_region_release.rs"]
-mod release;
+pub(super) mod release;
 pub(super) use release::delayed as select_delayed;
 pub(super) use release::record as select_record_target;
 pub(super) fn select_with_intent(
-    last: Option<crate::capture_last_region::Last>,
-) -> Result<Option<(RECT, otter_core::capture_commit_intent::Intent)>> {
+    regions: crate::capture_last_region::RecentRegions,
+    prefill: Option<crate::capture_last_region::Last>,
+    preset_intent: Option<otter_core::capture_commit_intent::Intent>,
+) -> Result<Option<super::capture_boolean_mask_delivery::SelectedCapture>> {
     let targets = super::capture_windows::candidates()?;
-    release::select(targets.iter().map(|t| t.0).collect(), targets, last)
+    release::select(
+        targets.iter().map(|t| t.0).collect(),
+        targets,
+        regions,
+        prefill,
+        preset_intent,
+    )
 }
 use windows::{
     core::{w, Error, Result, HSTRING},

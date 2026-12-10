@@ -33,21 +33,11 @@ pub(super) const NOTE: i32 = 314;
 pub(super) const BACKGROUND_LABEL: i32 = 315;
 pub(super) const RATIO_LABEL: i32 = 316;
 
-pub(super) const BG_BASE: i32 = 360; // 360..=368 (9 presets)
-pub(super) const RATIO_BASE: i32 = 370; // 370..=374 (5 ratios)
-pub(super) const HEADER_BASE: i32 = 375; // 375..=377 (3 headers)
+pub(super) const BG_BASE: i32 = 380; // 380..=389; 360..=363 belong to output density.
+pub(super) const RATIO_BASE: i32 = 390; // 390..=394 (5 ratios)
+pub(super) const HEADER_BASE: i32 = 395; // 395..=397 (3 headers)
 
-pub(super) const BACKGROUNDS: [&str; 9] = [
-    "sunset",
-    "ocean",
-    "violet",
-    "mint",
-    "slate",
-    "white",
-    "graphite",
-    "transparent",
-    "custom",
-];
+pub(super) use crate::app_settings_document::BACKGROUNDS;
 
 pub(super) const RATIOS: [(Ratio, &str); 5] = [
     (Ratio::Auto, "Auto"),
@@ -90,7 +80,7 @@ impl Controls {
     pub(super) fn button_ids() -> impl Iterator<Item = i32> {
         [TOGGLE, FIRST_COLOR, LAST_COLOR]
             .into_iter()
-            .chain(BG_BASE..BG_BASE + 9)
+            .chain(BG_BASE..BG_BASE + 10)
             .chain(RATIO_BASE..RATIO_BASE + 5)
             .chain(HEADER_BASE..HEADER_BASE + 3)
     }
@@ -109,7 +99,10 @@ impl Controls {
                 on: self.enabled,
                 note: crate::ui_text::text("beautify-collapsed-note"),
             }),
-            id if (BG_BASE..BG_BASE + 8).contains(&id) => {
+            id if id == BG_BASE => Some(Style::AdaptiveSwatch {
+                active: self.enabled && self.background == 0,
+            }),
+            id if (BG_BASE + 1..BG_BASE + 9).contains(&id) => {
                 let idx = (id - BG_BASE) as usize;
                 let preset = BACKGROUNDS[idx];
                 let checker = preset == "transparent";
@@ -126,8 +119,8 @@ impl Controls {
                     active: self.enabled && self.background == idx,
                 })
             }
-            id if id == BG_BASE + 8 => Some(Style::Pill {
-                active: self.enabled && self.background == 8,
+            id if id == BG_BASE + 9 => Some(Style::Pill {
+                active: self.enabled && self.background == 9,
             }),
             FIRST_COLOR | LAST_COLOR => {
                 let [r, g, b] = self.colors[(id - FIRST_COLOR) as usize];
@@ -243,13 +236,17 @@ mod tests {
             enabled: true,
             ..Controls::default()
         };
-        for (index, id) in BACKGROUNDS[..7].iter().enumerate() {
+        assert!(matches!(
+            controls.style_for(BG_BASE),
+            Some(Style::AdaptiveSwatch { active: true })
+        ));
+        for (index, id) in BACKGROUNDS[1..8].iter().enumerate() {
             let Some(Style::Gradient {
                 first,
                 last,
                 checker: false,
                 ..
-            }) = controls.style_for(BG_BASE + index as i32)
+            }) = controls.style_for(BG_BASE + 1 + index as i32)
             else {
                 panic!("missing color swatch for {id}");
             };
@@ -265,8 +262,25 @@ mod tests {
             assert_eq!((rgb(first), rgb(last)), settings.colors, "{id} swatch");
         }
         assert!(matches!(
-            controls.style_for(BG_BASE + 7),
+            controls.style_for(BG_BASE + 8),
             Some(Style::Gradient { checker: true, .. })
+        ));
+        assert!(matches!(
+            controls.style_for(BG_BASE + 9),
+            Some(Style::Pill { active: false })
         ));
     }
 }
+
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-capture",
+        feature = "test-canvas",
+        feature = "test-save"
+    )
+))]
+#[path = "beautify_adaptive_tests.rs"]
+mod beautify_adaptive_tests;

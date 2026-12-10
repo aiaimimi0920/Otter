@@ -50,6 +50,8 @@ use windows::{
 mod capture;
 #[path = "canvas_display.rs"]
 mod display;
+#[path = "canvas_image_wipe.rs"]
+mod image_wipe;
 #[cfg(test)]
 #[path = "canvas_long_raster_tests.rs"]
 mod long_raster_tests;
@@ -66,10 +68,13 @@ struct Target {
     effects: super::effect_cache::Cache,
     brush: ID2D1SolidColorBrush,
     raster: raster::Resources,
+    image_wipe: image_wipe::Resources,
     surface: RenderSurface,
 }
 
 pub struct Canvas {
+    pub(super) pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
+    pub(super) pixel_hover: super::pin_pixel_hover::Hud,
     pub(super) display_waiting: bool,
     pub(super) live_pin: bool,
     target: Option<Target>,
@@ -96,6 +101,7 @@ pub struct Canvas {
         Option<crate::crop_geometry::Rect>,
         Option<crate::image_projection::Projection>,
     )>,
+    pub(super) preset_blur: Option<super::edit_properties::preset_selection::Pending>,
     pub viewport: Viewport,
     pub(super) ruler: super::pixel_ruler_hud::Hud,
     pub(super) callout_drag: Option<super::text_input::callout::Drag>,
@@ -177,6 +183,19 @@ impl Canvas {
         dpi: u32,
         frame: Option<&super::display_frame::Frame>,
     ) -> Result<()> {
+        self.paint_presentation(hwnd, width, height, dpi, frame, None, None)
+    }
+
+    pub(super) fn paint_presentation(
+        &mut self,
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: u32,
+        frame: Option<&super::display_frame::Frame>,
+        wipe: Option<(&[Image; 2], super::pin_image_wipe::Divider)>,
+        animation: Option<&super::pin_anim_hud_paint::Hud>,
+    ) -> Result<()> {
         self.ensure_render_admitted()?;
         if frame.is_none() {
             self.validate_scale_display();
@@ -199,11 +218,17 @@ impl Canvas {
         unsafe {
             let size = D2D_SIZE_U { width, height };
             self.ensure_target(hwnd, size, dpi)?;
-            self.target
-                .as_mut()
-                .unwrap()
-                .surface
-                .set_opacity(self.window_opacity)?;
+            let resources = self.target.as_mut().unwrap();
+            resources.raster.pixel_view = if self.pinned {
+                self.pixel_view
+            } else {
+                Default::default()
+            };
+            resources.surface.set_opacity(self.window_opacity)?;
+            if let Some((images, split)) = wipe {
+                return self.draw_image_wipe(size, dpi, images, split);
+            }
+            resources.image_wipe = Default::default();
             if self.display_waiting || frame.is_some_and(|f| !f.current_producer()) {
                 return self.draw_waiting_display(size);
             }
@@ -234,9 +259,12 @@ impl Canvas {
             let resources = self.target.as_mut().unwrap();
             resources.surface.resize(size)?;
             let target = resources.surface.resource_target();
-            resources
-                .raster
-                .sync_frame(target, self.image.as_ref(), Some(&self.editor))?;
+            resources.raster.sync_animation(
+                target,
+                self.image.as_ref(),
+                &self.editor,
+                animation.is_some(),
+            )?;
             target.SetDpi(dpi as f32, dpi as f32);
             let mut lens = None;
             let confirmed = resources.surface.draw(|target| {
@@ -278,14 +306,6 @@ impl Canvas {
                                         })
                                 });
                             let clipped = super::render_frame::Clip::push(target, &clip);
-                            resources.raster.draw_interleaved(
-                                target,
-                                &base,
-                                &clip,
-                                erasing,
-                                (self.viewport, projection),
-                                || frame.border_over_clip(target, &clip),
-                            )?;
                             let pending = if !self.group_preview.is_empty() {
                                 super::annotations::Preview {
                                     draft: true,
@@ -307,7 +327,8 @@ impl Canvas {
                                     ..Default::default()
                                 }
                             };
-                            let drawing = super::annotations::draw_layers(
+                            let border = || frame.border_over_clip(target, &clip);
+                            let drawing = super::annotations::draw_scene(
                                 target,
                                 &resources.brush,
                                 &self.editor,
@@ -315,6 +336,21 @@ impl Canvas {
                                 pending,
                                 &mut resources.effects,
                                 pass,
+                                Some(super::annotations::RasterScene {
+                                    opacity: 1.0,
+                                    allow_blur: erasing.is_none(),
+                                    sharp: &mut |with_border| {
+                                        resources.raster.draw_interleaved(
+                                            target,
+                                            &base,
+                                            &clip,
+                                            erasing,
+                                            (self.viewport, projection),
+                                            || if with_border { border() } else { Ok(()) },
+                                        )
+                                    },
+                                    border: &mut || border(),
+                                }),
                             );
                             drop(clipped);
                             drawing?;
@@ -437,6 +473,10 @@ impl Canvas {
                                 drag.paint(target, &resources.brush, self.viewport);
                             }
                             self.ruler.paint(target, &resources.brush, self.viewport)?;
+                            self.pixel_hover.paint(target)?;
+                            if let Some(hud) = animation {
+                                super::pin_anim_hud_paint::paint(hud, target, &resources.brush)?;
+                            }
                         }
                         Ok(())
                     },

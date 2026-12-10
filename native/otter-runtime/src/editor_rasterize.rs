@@ -41,7 +41,10 @@ impl Editor {
             retained_points,
             revision: self.revision,
             style: self.style,
-            spotlight_percent: self.spotlight_percent,
+            spotlight: SpotlightState {
+                percent: self.spotlight.percent,
+                ..SpotlightState::default()
+            },
             crop: self.crop,
             logical_size: self.logical_size,
             ..Self::default()

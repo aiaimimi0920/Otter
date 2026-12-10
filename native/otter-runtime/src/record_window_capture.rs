@@ -4,6 +4,8 @@ use super::*;
 use crate::{live_window_target::Target, pixels};
 use std::io;
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
+#[path = "record_follow_region.rs"]
+pub mod follow_region;
 #[path = "record_window_fit.rs"]
 mod raster;
 #[path = "record_capture_stream.rs"]
@@ -31,9 +33,15 @@ pub fn bounds(target: &Target) -> io::Result<RECT> {
 }
 pub struct Region {
     target: crate::capture_target::Target,
+    driver: RegionDriver,
     stream: stream::PersistentWgc,
-    driver: stream::CachedDriver<pixels::Pixels>,
 }
+
+enum RegionDriver {
+    Fixed(stream::CachedDriver<pixels::Pixels>),
+    Follow(follow_region::FollowRegion),
+}
+
 impl Region {
     pub fn open(target: crate::capture_target::Target) -> io::Result<Self> {
         target.validate().map_err(failed)?;
@@ -48,13 +56,18 @@ impl Region {
         Ok(Self {
             target,
             stream,
-            driver: Default::default(),
+            driver: RegionDriver::Fixed(Default::default()),
         })
     }
     pub fn frame(&mut self, cancel: &AtomicBool) -> io::Result<pixels::Pixels> {
-        let target = &self.target;
-        let stream = &mut self.stream;
-        self.driver.next(
+        if !matches!(self.driver, RegionDriver::Fixed(_)) {
+            self.driver = RegionDriver::Fixed(Default::default());
+        }
+        let RegionDriver::Fixed(driver) = &mut self.driver else {
+            unreachable!()
+        };
+        let (target, stream) = (&self.target, &mut self.stream);
+        driver.next(
             cancel,
             || target.validate().map_err(failed),
             |wait_initial| {
@@ -62,14 +75,14 @@ impl Region {
                     stream.validate_delivery()?;
                     return Ok(None);
                 };
-                let area = target.region();
-                let item_size = stream.size();
+                let (area, size) = (target.region(), stream.size());
                 let sdr = stream.read_frame(&frame, |ctx, tex, content| {
-                    if !same_size(item_size, content) {
+                    if !same_size(size, content) {
                         return Err(failed("recording target changed"));
                     }
                     unsafe { capture_readback::sdr::region(ctx, tex, area, cancel) }.map_err(failed)
                 })?;
+                drop(frame);
                 if (sdr.width, sdr.height) != (area.width, area.height) {
                     return Err(failed("recording target changed"));
                 }
@@ -77,6 +90,22 @@ impl Region {
                 Ok(Some(sdr.pixels))
             },
         )
+    }
+    pub fn frame_at(
+        &mut self,
+        dynamic_origin: Option<[i32; 2]>,
+        cancel: &AtomicBool,
+    ) -> io::Result<pixels::Pixels> {
+        let Some(origin) = dynamic_origin else {
+            return self.frame(cancel);
+        };
+        if !matches!(self.driver, RegionDriver::Follow(_)) {
+            self.driver = RegionDriver::Follow(Default::default());
+        }
+        let RegionDriver::Follow(follow) = &mut self.driver else {
+            unreachable!()
+        };
+        follow.frame_at(&self.target, &mut self.stream, origin, cancel)
     }
 }
 pub struct Window {

@@ -92,6 +92,9 @@ impl Application {
         let panel = document.panel.0;
         let pinned = document.state.canvas.borrow().pinned;
         self.documents.push(document);
+        if let Some(doc) = self.documents.last() {
+            crate::desktop::spotlight_blur_input::ensure_hydrated(doc.window.0, &doc.state);
+        }
         self.capture_windows.borrow_mut().extend([hwnd, panel]);
         let record = self.restored_session.as_mut().unwrap();
         record.edit_original(append.retained.into());

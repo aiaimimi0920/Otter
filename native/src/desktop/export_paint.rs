@@ -68,37 +68,51 @@ impl Paint<'_> {
                     } else {
                         Default::default()
                     };
-                    source_resolution::draw(target, self.bitmap, layout, sampling, opacity);
-                    if let Some(style) = decoration {
-                        style.transform(target, output);
-                        style.border(target)?;
-                        target.SetTransform(&document);
-                    } else if let Some(border) = layout.and_then(|layout| layout.border.as_ref()) {
-                        border.draw(target, layout.unwrap().visible)?;
-                    }
-                    if let Some(bitmap) = self.annotations {
-                        let destination = crop
-                            .map(|r| D2D_RECT_F {
-                                left: r.x as f32,
-                                top: r.y as f32,
-                                right: (r.x + r.width) as f32,
-                                bottom: (r.y + r.height) as f32,
-                            })
-                            .unwrap_or(D2D_RECT_F {
-                                left: 0.0,
-                                top: 0.0,
-                                right: output.0 as f32,
-                                bottom: output.1 as f32,
-                            });
-                        target.DrawBitmap(
-                            bitmap,
-                            Some(&destination),
-                            1.0,
-                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                            None,
-                        );
-                    }
-                    annotations::draw_layers(
+                    let border = || {
+                        if let Some(style) = decoration {
+                            style.transform(target, output);
+                            style.border(target)?;
+                            target.SetTransform(&document);
+                        } else if let Some(layout) = layout {
+                            if let Some(border) = &layout.border {
+                                border.draw(target, layout.visible)?;
+                            }
+                        }
+                        Ok(())
+                    };
+                    let mut sharp = |with_border| {
+                        source_resolution::draw(target, self.bitmap, layout, sampling, opacity);
+                        if let Some(layout) = layout.filter(|l| l.pixel_view.show_grid) {
+                            super::zoom::grid(target, self.bitmap, layout)?;
+                        }
+                        if with_border {
+                            border()?;
+                        }
+                        if let Some(bitmap) = self.annotations {
+                            let destination = crop
+                                .map(|r| D2D_RECT_F {
+                                    left: r.x as f32,
+                                    top: r.y as f32,
+                                    right: (r.x + r.width) as f32,
+                                    bottom: (r.y + r.height) as f32,
+                                })
+                                .unwrap_or(D2D_RECT_F {
+                                    left: 0.0,
+                                    top: 0.0,
+                                    right: output.0 as f32,
+                                    bottom: output.1 as f32,
+                                });
+                            target.DrawBitmap(
+                                bitmap,
+                                Some(&destination),
+                                1.0,
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                None,
+                            );
+                        }
+                        Ok(())
+                    };
+                    annotations::draw_scene(
                         target,
                         self.brush,
                         self.editor,
@@ -109,6 +123,12 @@ impl Paint<'_> {
                         Default::default(),
                         &mut super::super::effect_cache::Cache::default(),
                         pass,
+                        Some(annotations::RasterScene {
+                            opacity,
+                            allow_blur: true,
+                            sharp: &mut sharp,
+                            border: &mut || border(),
+                        }),
                     )?;
                     drop(rounded);
                     Ok(())

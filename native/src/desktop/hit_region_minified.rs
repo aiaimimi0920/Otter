@@ -31,6 +31,7 @@ pub(super) unsafe fn update(hwnd: HWND, state: &State) -> Result<()> {
                 .map_or(0, |image| image.pixels.as_ptr() as usize),
             revision: editor.revision(),
             pan: canvas.tool == Tool::Pan,
+            wipe: false,
             client: (client.right as u32, client.bottom as u32),
             dpi: GetDpiForWindow(hwnd),
             viewport: Default::default(),

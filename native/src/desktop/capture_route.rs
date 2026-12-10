@@ -2,24 +2,30 @@
 use super::*;
 use crate::desktop::capture::Frame;
 
+use otter_core::capture_commit_intent::Intent;
+
 pub(super) struct Route {
     pub new_pin: bool,
     pub quick_region: bool,
+    pub preset_intent: Option<Intent>,
     region: bool,
 }
 impl Route {
     pub fn resolve(command: usize) -> Option<Self> {
-        let (new_pin, region) = match command {
-            COMMAND => (false, true),
-            FULL_SCREEN => (false, false),
-            NEW_PIN => (true, true),
-            NEW_FULL_PIN => (true, false),
-            LONG_RECORDING | LONG_VERTICAL | LONG_HORIZONTAL => (true, true),
+        let (new_pin, region, preset_intent) = match command {
+            COMMAND => (false, true, None),
+            FULL_SCREEN => (false, false, None),
+            NEW_PIN => (true, true, None),
+            NEW_FULL_PIN => (true, false, None),
+            SILENT_OCR => (true, true, Some(Intent::SilentOcr)),
+            QUICK_SAVE => (true, true, Some(Intent::QuickSave)),
+            LONG_RECORDING | LONG_VERTICAL | LONG_HORIZONTAL => (true, true, None),
             _ => return None,
         };
         Some(Self {
             new_pin,
-            quick_region: matches!(command, COMMAND | NEW_PIN),
+            quick_region: matches!(command, COMMAND | NEW_PIN | SILENT_OCR | QUICK_SAVE),
+            preset_intent,
             region,
         })
     }
@@ -46,18 +52,26 @@ mod tests {
     use super::*;
     #[test]
     fn commands_separate_selection_and_document_delivery() {
-        for (command, new_pin, region) in [
-            (COMMAND, false, true),
-            (FULL_SCREEN, false, false),
-            (NEW_PIN, true, true),
-            (NEW_FULL_PIN, true, false),
-            (LONG_VERTICAL, true, true),
-            (LONG_RECORDING, true, true),
-            (LONG_HORIZONTAL, true, true),
+        for (command, new_pin, region, preset) in [
+            (COMMAND, false, true, None),
+            (FULL_SCREEN, false, false, None),
+            (NEW_PIN, true, true, None),
+            (NEW_FULL_PIN, true, false, None),
+            (SILENT_OCR, true, true, Some(Intent::SilentOcr)),
+            (QUICK_SAVE, true, true, Some(Intent::QuickSave)),
+            (LONG_VERTICAL, true, true, None),
+            (LONG_RECORDING, true, true, None),
+            (LONG_HORIZONTAL, true, true, None),
         ] {
             let route = Route::resolve(command).unwrap();
-            assert_eq!((route.new_pin, route.region), (new_pin, region));
-            assert_eq!(route.quick_region, matches!(command, COMMAND | NEW_PIN));
+            assert_eq!(
+                (route.new_pin, route.region, route.preset_intent),
+                (new_pin, region, preset)
+            );
+            assert_eq!(
+                route.quick_region,
+                matches!(command, COMMAND | NEW_PIN | SILENT_OCR | QUICK_SAVE)
+            );
         }
         assert!(Route::resolve(usize::MAX).is_none());
     }

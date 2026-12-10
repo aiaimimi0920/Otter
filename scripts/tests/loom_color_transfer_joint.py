@@ -80,7 +80,7 @@ def fixture_for(case, root, manifest, api, contents, receipt):
                 write_png(path, 360, 236, [bytes(rgb + [255]) * 360] * 236)
         else:
             write_png(image, 1, 2, [bytes([255, 0, 0, 255]), bytes([0, 0, 255, 255])])
-            write_png(reference, 2, 1, [bytes([0, 255, 0, 128, 0, 0, 0, 0])])
+            write_png(reference, 2, 1, [bytes([0, 0, 0, 0, 0, 255, 0, 128])])
         return {"manifest": str(manifest), "input": str(image), "reference": str(reference),
                 "foreground": visible}
     if case == "compression":
@@ -270,8 +270,8 @@ def main():
                 test_env[fixture_env] = str(fixture)
             foreground = args.case == "ab-compare-foreground"
             if foreground:
-                print("Click the magenta test pin to activate it, then right-click. "
-                      "Select Compare A/B result, drag and release left, then right.", flush=True)
+                print("Drag the divider inside the A/B Art pin; "
+                      "release it left, then right.", flush=True)
             with (root / "otter.log").open("wb") as test_log:
                 run = subprocess.run([args.otter_test_exe, "--exact", test, "--ignored",
                                       "--nocapture"], cwd=root, env=test_env,
@@ -298,7 +298,7 @@ def main():
             if args.case == "compression":
                 receipt["outputFiles"] = verify_compressed_files(root, api)
             if foreground:
-                assert ("OTTER_IMAGE_COMPARE_FOREGROUND menu=selected left=released "
+                assert ("OTTER_IMAGE_COMPARE_FOREGROUND host=art-pin left=released "
                         "right=released frames=reused" in output)
                 receipt["foregroundWipeObserved"] = True
     finally:

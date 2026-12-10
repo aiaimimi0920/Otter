@@ -32,6 +32,7 @@ fn cancelled_worker_keeps_single_owner_without_blocking_input_or_releasing_new_c
         });
         let stamp = crate::desktop::display_snapshot::Stamp::capture(&state.canvas.borrow(), None);
         *state.drag.pending.borrow_mut() = Some(Pending {
+            original: false,
             job: drag_prepare::Job::from_test_worker(worker, signal.clone()),
             stamp,
         });
@@ -85,6 +86,7 @@ fn destroy_cancels_but_leaves_unfinished_worker_for_owner_transfer() {
         });
         let stamp = crate::desktop::display_snapshot::Stamp::capture(&state.canvas.borrow(), None);
         *state.drag.pending.borrow_mut() = Some(Pending {
+            original: false,
             job: drag_prepare::Job::from_test_worker(worker, signal.clone()),
             stamp,
         });

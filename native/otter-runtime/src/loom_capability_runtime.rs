@@ -5,11 +5,41 @@ use crate::graph_image::Output;
 impl Capability<'_> {
     /// Ordered output references for a native wipe. The package supplies no UI code or resource URI.
     pub fn image_wipe_outputs(&self) -> Option<[&str; 2]> {
+        if self.raw["metadata"]["capabilities"]
+            .get("imageWipeInputs")
+            .is_some()
+        {
+            return None;
+        }
+        self.image_wipe_ports("imageWipeOutputs", self.outputs())
+    }
+    /// The current contract uses the two prepared inputs for preview and one formal composite.
+    pub fn image_wipe_inputs(&self) -> Option<[&str; 2]> {
+        let mut output = self.outputs();
+        let port = output.next()?;
+        if port.name != "output" || !wipe_image(&port) || output.next().is_some() {
+            return None;
+        }
+        if self.raw["metadata"]["capabilities"]
+            .get("imageWipeOutputs")
+            .is_some()
+        {
+            return None;
+        }
+        self.image_wipe_ports("imageWipeInputs", self.inputs())
+    }
+    pub fn image_wipe(&self) -> bool {
+        self.image_wipe_inputs().is_some() || self.image_wipe_outputs().is_some()
+    }
+    fn image_wipe_ports<'a, I>(&'a self, key: &str, ports: I) -> Option<[&'a str; 2]>
+    where
+        I: Iterator<Item = super::Port<'a>> + Clone,
+    {
         let metadata = &self.raw["metadata"]["capabilities"];
         if !self.enabled || metadata["preview"].as_str() != Some("image-wipe") {
             return None;
         }
-        let [a, b] = metadata["imageWipeOutputs"].as_array()?.as_slice() else {
+        let [a, b] = metadata[key].as_array()?.as_slice() else {
             return None;
         };
         let names = [a.as_str()?, b.as_str()?];
@@ -19,13 +49,8 @@ impl Capability<'_> {
         names
             .iter()
             .all(|name| {
-                let mut matching = self.outputs().filter(|port| port.name == *name);
-                matching.next().is_some_and(|port| {
-                    port.kind.eq_ignore_ascii_case("image")
-                        || port
-                            .execution_type
-                            .is_some_and(|kind| kind == "image_buffer")
-                }) && matching.next().is_none()
+                let mut matching = ports.clone().filter(|port| port.name == *name);
+                matching.next().is_some_and(|port| wipe_image(&port)) && matching.next().is_none()
             })
             .then_some(names)
     }
@@ -104,6 +129,9 @@ impl Capability<'_> {
                 || self.raw["execution"]["type"].as_str() == Some("workflow"),
         }
     }
+}
+fn wipe_image(port: &super::Port<'_>) -> bool {
+    port.kind.eq_ignore_ascii_case("image") || port.execution_type == Some("image_buffer")
 }
 // Shader-port heuristics match legacy previews, unlike generic graph ports' name-based image-like supplementation rules.
 fn shader_image_port(port: &super::Port<'_>) -> bool {
@@ -231,6 +259,41 @@ mod tests {
         let cap = Capability::new(&raw).unwrap();
         assert!(!cap.runtime().shader && !cap.runtime().surface);
     }
+
+    #[test]
+    fn image_wipe_inputs_are_ordered_and_require_one_declared_composite() {
+        let valid = json!({
+            "id": "compare",
+            "inputs": [{"name":"input","type":"image"},{"name":"reference","type":"image"}],
+            "outputs": [{"name":"output","type":"image"}],
+            "metadata": {"capabilities": {
+                "preview": "image-wipe",
+                "imageWipeInputs": ["reference", "input"]
+            }}
+        });
+        assert_eq!(
+            Capability::new(&valid).unwrap().image_wipe_inputs(),
+            Some(["reference", "input"])
+        );
+        for (pointer, value) in [
+            (
+                "/outputs",
+                json!([{"name":"output","type":"image"},{"name":"other","type":"image"}]),
+            ),
+            ("/outputs/0/type", json!("text")),
+            ("/inputs/0/type", json!("text")),
+            ("/metadata/capabilities/imageWipeInputs/0", json!("input")),
+            (
+                "/metadata/capabilities/imageWipeInputs/1",
+                json!("undeclared"),
+            ),
+        ] {
+            let mut raw = valid.clone();
+            *raw.pointer_mut(pointer).unwrap() = value;
+            assert!(!Capability::new(&raw).unwrap().image_wipe(), "{pointer}");
+        }
+    }
+
     #[test]
     fn explicit_formal_flag_and_expensive_search_defaults_match_main() {
         let raw = json!({"id":"test","execution":{"type":"mcp","toolName":"SEARCH_IMAGES"},

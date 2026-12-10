@@ -62,6 +62,11 @@ pub(super) unsafe fn poll(
             && !next.cancel.load(Ordering::Acquire)
             && !next.sequence.is_some_and(|s| current_sequence() != s)
             && state.inline_text.borrow().is_none()
+            && (next
+                .plan
+                .as_ref()
+                .is_none_or(|plan| plan.original.is_none())
+                || crate::desktop::pin_anim_extract::untouched(state).is_some())
             && next.stamp.matches(
                 &state.canvas.borrow(),
                 state.resolved_display.borrow().as_ref(),
@@ -72,6 +77,7 @@ pub(super) unsafe fn poll(
         return;
     }
     if !IsWindow(Some(hwnd)).as_bool()
+        || (job.original && crate::desktop::pin_anim_extract::untouched(state).is_none())
         || state.inline_text.borrow().is_some()
         || job.sequence.is_some_and(|s| current_sequence() != s)
         || !eligible(
@@ -132,7 +138,12 @@ pub(super) unsafe fn poll(
             );
             // Only explicit, sequence-guarded pin copies get a receipt. A
             // notification failure cannot turn a committed copy into a retry.
-            if job.sequence.is_some() && state.lifetime.owns(hwnd) && state.canvas.borrow().pinned {
+            if job.close_after_confirmation && job.sequence.is_some() {
+                crate::desktop::pin_window::dblclick::copy_confirmed(hwnd, state);
+            } else if job.sequence.is_some()
+                && state.lifetime.owns(hwnd)
+                && state.canvas.borrow().pinned
+            {
                 if let Err(e) = crate::desktop::extension_notices::copied_image(hwnd, state) {
                     eprintln!("native-copy-notice: {}", e.code());
                 }

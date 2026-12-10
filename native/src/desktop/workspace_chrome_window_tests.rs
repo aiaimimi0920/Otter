@@ -73,19 +73,17 @@ unsafe fn border_covers(ui: &Ui, endpoint: usize, point: Point) -> bool {
     let _ = DeleteObject(region.into());
     IsWindowVisible(hwnd).as_bool() && covered
 }
-unsafe fn mouse(ui: &Ui, hwnd: HWND, msg: u32, point: Point) {
+unsafe fn client_point(hwnd: HWND, point: Point) -> LPARAM {
     let mut client = POINT {
         x: point.x,
         y: point.y,
     };
     ScreenToClient(hwnd, &mut client).ok().unwrap();
     assert!(i16::try_from(client.x).is_ok() && i16::try_from(client.y).is_ok());
-    input::mouse(
-        hwnd,
-        ui,
-        msg,
-        LPARAM(((client.y as u16 as u32) << 16 | client.x as u16 as u32) as isize),
-    );
+    LPARAM(((client.y as u16 as u32) << 16 | client.x as u16 as u32) as isize)
+}
+unsafe fn mouse(ui: &Ui, hwnd: HWND, msg: u32, point: Point) {
+    input::mouse(hwnd, ui, msg, client_point(hwnd, point));
 }
 fn port(ui: &Ui, node: usize, side: Side) -> (HWND, Port, Point) {
     let hwnd = ui
@@ -334,21 +332,65 @@ fn actual_drop_queues_once_and_reconnect_cancel_preserves_original_edge() {
         );
         app.sync_workspace_chrome(true);
         let old = app.workspace.links()[0].clone();
-        let ui = &app.chrome.ui;
-        mouse(ui, target_hwnd, WM_LBUTTONDOWN, target);
-        mouse(
-            ui,
-            target_hwnd,
-            WM_MOUSEMOVE,
-            Point {
-                x: target.x,
-                y: target.y + 200,
-            },
-        );
+        let ui = app.chrome.ui.clone();
+        let blank = Point {
+            x: target.x,
+            y: target.y + 200,
+        };
+        let send =
+            |hwnd, msg, point| SendMessageW(hwnd, msg, None, Some(client_point(hwnd, point)));
+        let drag = |hwnd, start, end| {
+            send(hwnd, WM_LBUTTONDOWN, start);
+            assert_eq!(GetCapture(), hwnd);
+            send(hwnd, WM_MOUSEMOVE, end);
+        };
+
+        drag(target_hwnd, target, blank);
         assert!(ui.press.borrow().as_ref().unwrap().source.is_some());
-        ui.cancel();
+        send(target_hwnd, WM_CANCELMODE, blank);
+        send(target_hwnd, WM_LBUTTONUP, blank);
         app.pending_link_changes();
-        assert_eq!(app.workspace.links(), [old]);
+        assert_eq!(app.workspace.links(), std::slice::from_ref(&old));
+
+        let frame = ui.node(1).unwrap().rect;
+        let body = Point {
+            x: frame.left + 40,
+            y: frame.top + 40,
+        };
+        for (hwnd, start, end) in [
+            (target_hwnd, target, body),
+            (target_hwnd, target, source),
+            (source_hwnd, source, blank),
+        ] {
+            drag(hwnd, start, end);
+            send(hwnd, WM_LBUTTONUP, end);
+            assert!(ui.pending.borrow().is_none());
+            app.pending_link_changes();
+            assert_eq!(app.workspace.links(), std::slice::from_ref(&old));
+        }
+
+        for locked in [true, false] {
+            drag(target_hwnd, target, blank);
+            assert_eq!(app.workspace.links(), std::slice::from_ref(&old));
+            send(target_hwnd, WM_LBUTTONUP, blank);
+            assert_ne!(GetCapture(), target_hwnd);
+            assert!(matches!(
+                ui.pending.borrow().as_ref(),
+                Some(LinkChange::Disconnect { .. })
+            ));
+            assert_eq!(app.workspace.links(), std::slice::from_ref(&old));
+            app.documents[0].state.group_locked.set(locked);
+            app.pending_link_changes();
+            assert!(ui.pending.borrow().is_none());
+            if locked {
+                assert_eq!(app.workspace.links(), std::slice::from_ref(&old));
+                app.documents[0].state.group_locked.set(false);
+            } else {
+                assert!(app.workspace.links().is_empty());
+                app.sync_workspace_chrome(true);
+                assert!(ui.scene.borrow().as_ref().unwrap().edges.is_empty());
+            }
+        }
         app.shutdown();
     });
 }

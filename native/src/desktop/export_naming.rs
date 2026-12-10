@@ -5,6 +5,29 @@ use windows::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocal
 pub(super) fn suggested(state: &State) -> Option<String> {
     suggested_for(state, Pattern::Save)
 }
+pub(super) fn render_capture_stem(state: &State, dimensions: (u32, u32)) -> Option<String> {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis())
+        .unwrap_or(0)
+        .to_string();
+    let context = crate::file_naming::Context {
+        app: "Otter",
+        kind: "image",
+        label: "image",
+        unit_id: state.unit_id.as_str(),
+        width: Some(dimensions.0),
+        height: Some(dimensions.1),
+        ..Default::default()
+    };
+    render_stem(
+        unsafe { GetLocalTime() },
+        &state.naming.borrow(),
+        &context,
+        &timestamp,
+        Pattern::Save,
+    )
+}
 #[allow(dead_code)]
 pub(super) fn suggested_as(state: &State, ext: &str) -> Option<String> {
     suggested_stem(state, Pattern::Save).map(|stem| format!("{stem}.{ext}"))
@@ -25,6 +48,9 @@ fn suggested_for(state: &State, pattern: Pattern) -> Option<String> {
     suggested_stem(state, pattern).map(|s| format!("{s}.png"))
 }
 fn suggested_stem(state: &State, pattern: Pattern) -> Option<String> {
+    if let Some(stem) = &state.frame_name {
+        return Some(stem.clone());
+    }
     let dimensions = display_snapshot::dimensions(
         &state.canvas.borrow(),
         state.resolved_display.borrow().as_ref(),

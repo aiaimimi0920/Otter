@@ -8,13 +8,14 @@ use windows::{
 #[path = "blur_tile_padding.rs"]
 mod padding;
 
-pub(super) unsafe fn draw(
+pub(in crate::desktop) unsafe fn draw(
     target: &ID2D1RenderTarget,
     image: &BlurImage,
     viewport: Viewport,
     bounds: D2D_RECT_F,
     mask: &ID2D1Geometry,
     cache: &mut Cache,
+    opacity: f32,
 ) -> Result<()> {
     let frame = image.frame();
     let origin_x = viewport.origin.x + frame.x as f32 * viewport.scale;
@@ -83,7 +84,7 @@ pub(super) unsafe fn draw(
                     right: origin_x + ex as f32 * scale_x,
                     bottom: origin_y + ey as f32 * scale_y,
                 }),
-                1.0,
+                opacity,
                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 None,
             );

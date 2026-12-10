@@ -30,6 +30,7 @@ struct Input<T = Outcome> {
     terminal: RefCell<Option<String>>,
     protect: bool,
     quiet: bool,
+    cancellable: bool,
     anchor: Option<RECT>,
     scene: layout::Scene,
 }
@@ -43,6 +44,7 @@ impl<T> Input<T> {
             terminal: RefCell::new(None),
             protect,
             quiet: false,
+            cancellable: true,
             anchor: None,
             scene: layout::Scene::Capture,
         }
@@ -120,11 +122,23 @@ pub unsafe fn show_cached(
 pub(in crate::desktop) unsafe fn stage_video_near<T: Send + 'static>(
     owner: HWND,
     anchor: Option<RECT>,
+    cancellable: bool,
     work: impl FnOnce(&std::sync::atomic::AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> Result<Option<T>, String> {
     let mut input = Input::new(Box::new(move || CaptureJob::spawn(work)), true);
     input.anchor = anchor;
     input.scene = layout::Scene::Video;
+    input.cancellable = cancellable;
+    run(owner, input)
+}
+pub(in crate::desktop) unsafe fn run_quiet<T: Send + 'static>(
+    owner: HWND,
+    anchor: RECT,
+    work: impl FnOnce(&std::sync::atomic::AtomicBool) -> Result<T, String> + Send + 'static,
+) -> Result<Option<T>, String> {
+    let mut input = Input::new(Box::new(move || CaptureJob::spawn(work)), true);
+    input.quiet = true;
+    input.anchor = Some(anchor);
     run(owner, input)
 }
 unsafe fn run<T>(owner: HWND, input: Input<T>) -> Result<Option<T>, String> {
@@ -174,7 +188,7 @@ unsafe fn poll<T>(hwnd: HWND, input: &Input<T>) {
     }
 }
 unsafe fn cancel<T>(hwnd: HWND, input: &Input<T>, error: Option<&str>) {
-    if input.result.borrow().is_some() {
+    if !input.cancellable || input.result.borrow().is_some() {
         return;
     }
     input.cancelling.set(true);
@@ -245,6 +259,11 @@ unsafe extern "system" fn procedure<T>(hwnd: HWND, message: u32, wp: WPARAM, lp:
             }
             let _ = modal_shell::install(hwnd, &[], &[], &[2]);
             layout::place_dialog(hwnd, input.anchor);
+            if !input.cancellable {
+                if let Ok(button) = GetDlgItem(Some(hwnd), 2) {
+                    let _ = EnableWindow(button, false);
+                }
+            }
             let factory = input.factory.borrow_mut().take();
             let Some(factory) = factory else {
                 return 1;

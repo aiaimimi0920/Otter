@@ -9,6 +9,8 @@ use windows::Win32::{
 #[path = "pin_minified.rs"]
 mod minified;
 pub(super) use minified::restore as restore_minified;
+#[path = "pin_dblclick_dispatch.rs"]
+pub(super) mod dblclick;
 #[path = "pin_minify.rs"]
 mod minify;
 pub(super) use minify::dispatch as dispatch_minified;
@@ -82,11 +84,15 @@ pub(super) unsafe fn close_on_escape(hwnd: HWND, state: &State, lp: LPARAM) -> b
 
 pub(super) unsafe fn can_close_on_escape(state: &State, lp: LPARAM) -> bool {
     // Held/combined keys still only cancel operations; cancelling a draft must not continue deleting other pins.
-    if lp.0 & (1 << 30) != 0
-        || [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+    lp.0 & (1 << 30) == 0
+        && ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
             .iter()
             .any(|key| GetKeyState(key.0 as i32) < 0)
-        || state.group_locked.get()
+        && can_close_idle_pin(state)
+}
+
+fn can_close_idle_pin(state: &State) -> bool {
+    if state.group_locked.get()
         || state.group_hidden.get()
         || !super::capture_input::exclusive_available(state)
         || super::group_lock::editing_busy(state)

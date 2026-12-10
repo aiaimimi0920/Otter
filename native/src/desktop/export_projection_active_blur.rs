@@ -8,6 +8,8 @@ pub(in crate::desktop) fn prepare_active(
     cancel: &AtomicBool,
 ) -> Result<Editor> {
     check(cancel)?;
+    // Local blur uses its historical pre-erasure sampling contract.
+    // Spotlight is attached separately, against the final raster.
     if !editor.elements().iter().any(|stroke| stroke.blur.is_some()) {
         return Ok(editor.export_snapshot());
     }
@@ -35,9 +37,20 @@ pub(in crate::desktop) fn prepare_active(
             mask.1.to_bits() as u64,
         ];
         if let Some(prepared) = cache.get(&key) {
-            return Ok(prepared.clone());
+            return Ok::<BlurImage, Error>(prepared.clone());
         }
-        let prepared = prepare(image, editor, geometry, &parent, original, cancel)?;
+        let prepared = prepare_spec(
+            image,
+            editor,
+            geometry,
+            &parent,
+            frame,
+            original.strength(),
+            clip,
+            mask,
+            false,
+            cancel,
+        )?;
         cache.try_reserve(1).map_err(|_| {
             Error::new(
                 windows::Win32::Foundation::E_OUTOFMEMORY,
@@ -49,15 +62,51 @@ pub(in crate::desktop) fn prepare_active(
     })
 }
 
-fn prepare(
+pub(super) fn prepare_spotlight(
+    image: &Image,
+    editor: &Editor,
+    geometry: &Frame,
+    cancel: &AtomicBool,
+) -> Result<BlurImage> {
+    let parent = geometry.layout(image, editor)?;
+    let frame = editor
+        .spotlight_blur_image()
+        .map(BlurImage::frame)
+        .or_else(|| editor.full_logical_frame())
+        .unwrap_or(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: geometry.logical.width,
+            height: geometry.logical.height,
+        });
+    let strength = f32::from(editor.spotlight_blur_px());
+    prepare_spec(
+        image,
+        editor,
+        geometry,
+        &parent,
+        frame,
+        strength,
+        None,
+        (1.0, 1.0),
+        true,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_spec(
     image: &Image,
     editor: &Editor,
     geometry: &Frame,
     parent: &Layout,
-    original: &BlurImage,
+    frame: Rect,
+    strength: f32,
+    effect_clip: Option<Rect>,
+    effect_mask_scale: (f32, f32),
+    spotlight: bool,
     cancel: &AtomicBool,
 ) -> Result<BlurImage> {
-    let frame = original.frame();
     let output = (
         (frame.width * parent.output.0 as f64 / parent.visible.width).ceil() as u32,
         (frame.height * parent.output.1 as f64 / parent.visible.height).ceil() as u32,
@@ -67,6 +116,7 @@ fn prepare(
     // Reuse the final base image's propagation/legacy Region/Empty layout, rather than contain-fitting the entire natural image again.
     // Replace visible with the full effect sampling frame, retaining neighborhoods outside crop; still preserve the base's own content clip.
     let mut layout = Layout {
+        pixel_view: Default::default(),
         output,
         visible: frame,
         base: parent.base,
@@ -84,7 +134,7 @@ fn prepare(
         border: None,
         radius: 0.0,
     };
-    let clip = original.effect_clip().map(|clip| D2D_RECT_F {
+    let clip = effect_clip.map(|clip| D2D_RECT_F {
         left: clip.x as f32,
         top: clip.y as f32,
         right: (clip.x + clip.width) as f32,
@@ -129,6 +179,7 @@ fn prepare(
     // clip constrains all sampled colors, not only the base; otherwise raster annotations outside clip convolve into it.
     let composed = if has_overlay && clip.is_some() {
         let layout = Layout {
+            pixel_view: Default::default(),
             output,
             visible: frame,
             base: D2D_RECT_F {
@@ -156,27 +207,33 @@ fn prepare(
     } else {
         composed
     };
-    let pixels = crate::blur::region_scaled(
-        &composed,
-        output,
-        crate::blur::Region {
-            x: 0,
-            y: 0,
-            width: output.0,
-            height: output.1,
-        },
-        original.strength(),
-        (sx as f32, sy as f32),
-        || cancel.load(Ordering::Acquire),
-    )
+    let cancelled = || cancel.load(Ordering::Acquire);
+    let scale = (sx as f32, sy as f32);
+    let pixels = if spotlight {
+        crate::blur::spotlight_scaled(&composed, output, strength, scale, cancelled)
+    } else {
+        crate::blur::region_scaled(
+            &composed,
+            output,
+            crate::blur::Region {
+                x: 0,
+                y: 0,
+                width: output.0,
+                height: output.1,
+            },
+            strength,
+            scale,
+            cancelled,
+        )
+    }
     .map_err(failure)?;
-    let mut prepared = BlurImage::with_strength(output.0, output.1, pixels, original.strength())
+    let mut prepared = BlurImage::with_strength(output.0, output.1, pixels, strength)
         .and_then(|image| image.with_frame(frame))
         .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid active blur texture"))?;
-    if let Some(clip) = original.effect_clip() {
+    if let Some(clip) = effect_clip {
         prepared = prepared
             .with_effect_clip(clip)
-            .and_then(|image| image.with_effect_mask_scale(original.effect_mask_scale()))
+            .and_then(|image| image.with_effect_mask_scale(effect_mask_scale))
             .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid active blur clip"))?;
     }
     check(cancel)?;

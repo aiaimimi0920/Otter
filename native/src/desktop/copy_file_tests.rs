@@ -5,6 +5,30 @@ mod order_tests;
 #[path = "copy_placement_tests.rs"]
 mod placement_tests;
 use std::{fs, path::PathBuf};
+#[test]
+fn export_current_pin_zoom_copy_worker_stages_png_dib_and_file_without_editable() {
+    let _apt = crate::desktop::Apartment::new().unwrap();
+    unsafe {
+        let fixture = Fixture::new();
+        let state = state();
+        let mut plan = fixture.plan();
+        plan.zoom = Some(super::super::export::zoom::Request {
+            snapshot: otter_core::export_zoom_policy::PinZoomSnapshot {
+                natural_size: (2, 2),
+                display_size: (16, 16),
+                pixel_view: Default::default(),
+            },
+            bake_grid: false,
+        });
+        start_with_plan(fixture.hwnd, &state, Some(plan));
+        assert!(!state.copy_job.borrow().as_ref().unwrap().preserve_edits);
+        assert_eq!(finish(&fixture, &state), 1);
+        let files = fixture.files();
+        assert_eq!(files.len(), 1);
+        let decoded = super::super::export::decode_png(fs::read(&files[0]).unwrap());
+        assert_eq!((decoded.width, decoded.height), (16, 16));
+    }
+}
 struct Fixture {
     root: PathBuf,
     hwnd: HWND,
@@ -34,9 +58,11 @@ impl Fixture {
     }
     fn plan(&self) -> file_plan::Plan {
         file_plan::Plan {
+            zoom: None,
             root: self.root.clone(),
             stem: "复制🙂".into(),
             policy: Default::default(),
+            original: None,
         }
     }
     fn files(&self) -> Vec<PathBuf> {

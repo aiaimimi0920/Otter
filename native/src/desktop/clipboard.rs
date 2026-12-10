@@ -367,6 +367,13 @@ unsafe fn prepare_formats(
         files,
     })
 }
+pub(super) unsafe fn copy_files(owner: HWND, paths: &[std::path::PathBuf]) -> Result<()> {
+    let bytes = super::paste_input::file::encode(paths)?;
+    publish(owner, 15, bytes.len(), |dst| {
+        dst.copy_from_slice(&bytes);
+        Ok(())
+    })
+}
 pub(super) unsafe fn copy_color(
     owner: HWND,
     rgb: [u8; 3],

@@ -22,6 +22,8 @@ pub struct ReframePlan {
     fill: StripFill,
     result_elements: Vec<Stroke>,
     result_layers: Option<Layers>,
+    spotlight_blur_px: u8,
+    result_spotlight_blur: Option<crate::blur_image::BlurImage>,
     prepared: bool,
 }
 
@@ -31,7 +33,7 @@ impl ReframePlan {
     }
 
     pub fn requires_effect_compute(&self) -> bool {
-        if self.result_elements.iter().any(|s| s.tool == Tool::Blur) {
+        if self.result_elements.iter().any(|s| s.tool == Tool::Blur) || self.spotlight_blur_px > 0 {
             return true;
         }
         let in_px = u64::from(self.view.size.0) * u64::from(self.view.size.1);
@@ -77,7 +79,12 @@ impl ReframePlan {
             base: new_base,
             annotations,
         };
-        recompute_blurs(&new_layers, &mut self.result_elements, &cancelled)?;
+        self.result_spotlight_blur = recompute_blurs(
+            &new_layers,
+            &mut self.result_elements,
+            self.spotlight_blur_px,
+            &cancelled,
+        )?;
         if cancelled() {
             return Err(BlurError::Cancelled);
         }
@@ -140,6 +147,8 @@ impl Editor {
             fill,
             result_elements,
             result_layers: None,
+            spotlight_blur_px: self.spotlight.blur_px,
+            result_spotlight_blur: None,
             prepared: false,
         }))
     }
@@ -169,6 +178,10 @@ impl Editor {
         {
             return Err(EditError::BudgetExceeded);
         }
+        let next_spotlight = SpotlightState {
+            blur_image: plan.result_spotlight_blur,
+            ..self.spotlight.clone()
+        };
         let previous = Document {
             elements: std::mem::replace(&mut self.elements, plan.result_elements),
             serial: self.serial_count,
@@ -176,7 +189,7 @@ impl Editor {
             crop: self.crop.take(),
             logical_size: self.logical_size.take(),
             mirror: self.mirror,
-            spotlight: self.spotlight_percent,
+            spotlight: std::mem::replace(&mut self.spotlight, next_spotlight),
         };
         self.retained_points += next_points;
         self.retained_points -= self.history.record(Entry::document(previous));

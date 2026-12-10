@@ -164,7 +164,7 @@ fn tiled_blur_matches_full_bitmap_across_seams_and_reuses_visible_tiles() {
                 let previous = cache.blur_uploads;
                 target.BeginDraw();
                 target.Clear(Some(&D2D1_COLOR_F::default()));
-                draw(&target, image, viewport, visible, &mask, &mut cache).unwrap();
+                draw(&target, image, viewport, visible, &mask, &mut cache, 1.0).unwrap();
                 target.EndDraw(None, None).unwrap();
                 if pass == 1 {
                     assert_eq!(cache.blur_uploads, previous);

@@ -132,6 +132,36 @@ pub(super) unsafe fn swatch(dc: HDC, rc: RECT, first: u32, last: u32, checker: b
     });
 }
 
+/// Draw a circular 4-quadrant aurora gradient swatch with a centered 4-point sparkle star.
+pub(super) unsafe fn adaptive_swatch(dc: HDC, rc: RECT) {
+    let d = rc.right - rc.left;
+    if !(2..=128).contains(&d) || rc.bottom - rc.top != d {
+        return;
+    }
+    let span = (d - 1).max(1) as u32;
+    let half = (d as f32 - 1.0) * 0.5;
+    let star_r = (d as f32 * 0.34).max(2.5);
+    let star_lim = star_r.powf(0.62);
+    let mut star_axis = [0.0; 128];
+    for (i, power) in star_axis[..d as usize].iter_mut().enumerate() {
+        *power = (i as f32 - half).abs().powf(0.62);
+    }
+    dib(dc, rc, |x, y| {
+        let edge = |p: i32| p.min(d - p - 1);
+        let cov = coverage(edge(x), edge(y), d / 2, 0);
+        let top = mix(0x38BDF8, 0xA855F7, x as u32, span);
+        let bot = mix(0xFB7185, 0xF59E0B, x as u32, span);
+        let mut rgb = mix(top, bot, y as u32, span);
+        let dist = star_axis[x as usize] + star_axis[y as usize];
+        if dist < star_lim {
+            let alpha =
+                (((star_lim - dist) / (star_lim * 0.35)).clamp(0.0, 1.0) * 16.0).round() as u32;
+            rgb = mix(rgb, 0xFFFFFF, alpha, 16);
+        }
+        pixel(rgb, rgb, cov, cov)
+    });
+}
+
 /// Keep premultiplied BGRA for AlphaBlend; GDI clipping remains authoritative.
 unsafe fn dib(dc: HDC, rc: RECT, sample: impl Fn(i32, i32) -> u32) {
     let w = rc.right - rc.left;

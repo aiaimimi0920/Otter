@@ -11,15 +11,24 @@ pub(super) struct Board {
     files: Vec<PathBuf>,
 }
 thread_local! {pub(super) static BOARD:RefCell<Option<Board>>=const {RefCell::new(None)};}
-pub(in super::super) unsafe fn start_private(h: HWND, s: &State) -> bool {
+pub(in super::super) unsafe fn start_private(
+    h: HWND,
+    s: &State,
+    static_frame: bool,
+    close_on_confirmation: bool,
+) -> bool {
     let args = BOARD.with_borrow(|b| {
         b.as_ref().map(|b| {
             (
                 b.sequence,
                 file_plan::Plan {
+                    zoom: None,
                     root: b.root.clone(),
                     stem: "synthetic".into(),
                     policy: s.cache_policy.get(),
+                    original: (!static_frame)
+                        .then(|| desktop::pin_anim_extract::untouched(s))
+                        .flatten(),
                 },
             )
         })
@@ -27,7 +36,14 @@ pub(in super::super) unsafe fn start_private(h: HWND, s: &State) -> bool {
     let Some((sequence, plan)) = args else {
         return false;
     };
-    start_guarded_at(h, s, Some(plan), Some(sequence), None);
+    start_guarded_with_intent(
+        h,
+        s,
+        Some(plan),
+        Some(sequence),
+        None,
+        close_on_confirmation,
+    );
     true
 }
 pub(in super::super) unsafe fn poll_private(h: HWND, s: &State) -> bool {
@@ -97,6 +113,37 @@ pub(super) unsafe fn initialize() -> PathBuf {
         })
     });
     root
+}
+pub(in crate::desktop) fn expect_animation_formats(
+    writes: usize,
+    frame: [u8; 4],
+    original: Option<&[u8]>,
+) {
+    BOARD.with_borrow(|slot| {
+        let b = slot.as_ref().unwrap();
+        assert_eq!(b.writes, writes);
+        assert_eq!(b.files.len(), 1);
+        let image = desktop::export::decode_png(b.png.clone());
+        assert_eq!(&image.pixels[..4], &frame);
+        assert_eq!(&b.dib[124..128], &frame);
+        let actual = std::fs::read(&b.files[0]).unwrap();
+        assert_eq!(&actual, original.unwrap_or(&b.png));
+        assert_eq!(
+            otter_media::anim_container_sniff::sniff_animated(&actual).is_some(),
+            original.is_some()
+        );
+    });
+}
+
+pub(in crate::desktop) unsafe fn isolated_board_guard() -> impl Drop {
+    struct RemoveBoard(PathBuf);
+    impl Drop for RemoveBoard {
+        fn drop(&mut self) {
+            BOARD.with_borrow_mut(|b| *b = None);
+            let _ = std::fs::remove_dir_all(crate::temp_root::fixture_directory(&self.0));
+        }
+    }
+    RemoveBoard(initialize())
 }
 pub(super) fn mark(start: Instant, event: &str, seq: u32) {
     BOARD.with_borrow(|b| {

@@ -1,4 +1,5 @@
-//! Draggable positioning, 4-edge snap (`<= 16px`), and `420ms` auto-collapse for Region Recording 2.0 `Hud`.
+//! Draggable positioning, 4-edge snap (`<= 16px`), and `124×24 DIP` (`76×40` vertical)
+//! stateful mini-pill collapse with `150ms` hover dwell expansion.
 use super::{layout::*, *};
 use crate::desktop::{modal_shell, overlay_board_dock::DockEdge};
 use windows::Win32::UI::{
@@ -8,7 +9,11 @@ use windows::Win32::UI::{
     },
 };
 
-pub(super) unsafe fn set_capsule_collapsed(h: HWND, s: &Hud, collapse: bool) {
+pub(in crate::desktop::record_entry) unsafe fn set_capsule_collapsed(
+    h: HWND,
+    s: &Hud,
+    collapse: bool,
+) {
     if s.ui.collapsed.get() == collapse {
         return;
     }
@@ -16,7 +21,8 @@ pub(super) unsafe fn set_capsule_collapsed(h: HWND, s: &Hud, collapse: bool) {
         return;
     };
     s.ui.collapsed.set(collapse);
-    for id in [ID_GRIP, ID_ACTIVE_READOUT, ID_REC_BOARD, 12, 13, 2] {
+    s.ui.hover_since.set(None);
+    for &(id, ..) in &ACTIVE_RECTS {
         if let Ok(ctl) = GetDlgItem(Some(h), id) {
             modal_shell::set_child_visible_quiet(ctl, !collapse);
         }
@@ -30,15 +36,18 @@ pub(super) unsafe fn set_capsule_collapsed(h: HWND, s: &Hud, collapse: bool) {
             x: cur.left,
             y: cur.top,
         });
-        let thick = modal_shell::px(h, 10);
-        let long = modal_shell::px(h, 88);
-        let (x, y, w, hgt) = match edge {
-            DockEdge::Top => (cur.left + (ew - long) / 2, mon.top, long, thick),
-            DockEdge::Bottom => (cur.left + (ew - long) / 2, mon.bottom - thick, long, thick),
-            DockEdge::Left => (mon.left, cur.top + (eh - long) / 2, thick, long),
-            DockEdge::Right => (mon.right - thick, cur.top + (eh - long) / 2, thick, long),
+        let (pw, ph) = match edge {
+            DockEdge::Top | DockEdge::Bottom => (modal_shell::px(h, 124), modal_shell::px(h, 24)),
+            DockEdge::Left | DockEdge::Right => (modal_shell::px(h, 76), modal_shell::px(h, 40)),
         };
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, hgt, SWP_NOACTIVATE);
+        let (x, y) = match edge {
+            DockEdge::Top => (cur.left + (ew - pw) / 2, mon.top),
+            DockEdge::Bottom => (cur.left + (ew - pw) / 2, mon.bottom - ph),
+            DockEdge::Left => (mon.left, cur.top + (eh - ph) / 2),
+            DockEdge::Right => (mon.right - pw, cur.top + (eh - ph) / 2),
+        };
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE);
+        super::theme::apply_strip_region(h, pw, ph);
     } else {
         let orig = s.ui.expanded_origin.get();
         let _ = SetWindowPos(
@@ -50,20 +59,41 @@ pub(super) unsafe fn set_capsule_collapsed(h: HWND, s: &Hud, collapse: bool) {
             eh,
             SWP_NOACTIVATE,
         );
+        super::theme::apply_strip_region(h, ew, eh);
     }
     modal_shell::present_atomic(h);
     let _ = InvalidateRect(Some(h), None, true);
 }
 
 pub(super) unsafe fn tick_collapse(h: HWND, s: &Hud) {
+    tick_collapse_at(h, s, Instant::now(), || {
+        let mut cur = RECT::default();
+        let mut pt = POINT::default();
+        GetWindowRect(h, &mut cur).is_ok()
+            && GetCursorPos(&mut pt).is_ok()
+            && PtInRect(&cur, pt).as_bool()
+    });
+}
+
+pub(in crate::desktop::record_entry) unsafe fn tick_collapse_at(
+    h: HWND,
+    s: &Hud,
+    now: Instant,
+    pointer_inside: impl FnOnce() -> bool,
+) {
+    if s.ui.collapsed.get() {
+        if let Some(since) = s.ui.hover_since.get() {
+            if !pointer_inside() {
+                s.ui.hover_since.set(None);
+            } else if now.saturating_duration_since(since) >= Duration::from_millis(150) {
+                set_capsule_collapsed(h, s, false);
+            }
+        }
+        return;
+    }
     if let Some(since) = s.ui.leave_since.get() {
-        if since.elapsed() >= Duration::from_millis(420) && !s.ui.collapsed.get() {
-            let mut cur = RECT::default();
-            let mut pt = POINT::default();
-            let inside = GetWindowRect(h, &mut cur).is_ok()
-                && GetCursorPos(&mut pt).is_ok()
-                && PtInRect(&cur, pt).as_bool();
-            if inside {
+        if now.saturating_duration_since(since) >= Duration::from_millis(420) {
+            if pointer_inside() {
                 s.ui.leave_since.set(None);
             } else {
                 set_capsule_collapsed(h, s, true);
@@ -123,8 +153,9 @@ pub(super) unsafe fn handle_pointer(h: HWND, s: &Hud, msg: u32, lp: LPARAM) -> O
                 let _ = TrackMouseEvent(&mut tme);
             }
             if s.ui.collapsed.get() {
-                set_capsule_collapsed(h, s, false);
-                s.ui.leave_since.set(None);
+                if s.ui.hover_since.get().is_none() {
+                    s.ui.hover_since.set(Some(Instant::now()));
+                }
                 return Some(1);
             }
             s.ui.leave_since.set(None);
@@ -166,6 +197,9 @@ pub(super) unsafe fn handle_pointer(h: HWND, s: &Hud, msg: u32, lp: LPARAM) -> O
                     0,
                     SWP_NOSIZE | SWP_NOACTIVATE,
                 );
+                if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
+                    fo.sync_header();
+                }
                 return Some(1);
             }
             None
@@ -187,6 +221,7 @@ pub(super) unsafe fn handle_pointer(h: HWND, s: &Hud, msg: u32, lp: LPARAM) -> O
         }
         WM_MOUSELEAVE => {
             s.ui.tracking_leave.set(false);
+            s.ui.hover_since.set(None);
             if s.job.borrow().is_some()
                 && s.ui.dock_edge.get().is_some()
                 && !s.ui.collapsed.get()

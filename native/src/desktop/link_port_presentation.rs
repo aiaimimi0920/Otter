@@ -4,6 +4,7 @@ use neuro_mini_ui::Icon;
 pub(in crate::desktop) struct Presentation {
     pub label: String,
     pub icon: Icon,
+    pub accepts_label_drop: bool,
 }
 fn icon(value_type: Option<&str>, widget: Option<&str>) -> Icon {
     let kind = value_type.unwrap_or("").to_lowercase();
@@ -55,6 +56,7 @@ impl Presentation {
         let mut value_type = image.then_some("image");
         let mut widget = None;
         let mut parameter_widget = None;
+        let mut accepts_label_drop = false;
         if let Some(capability) = capability {
             let port = if input {
                 capability.inputs().find(|p| p.name == name)
@@ -65,6 +67,10 @@ impl Presentation {
                 label = port.label;
                 value_type = Some(port.kind);
                 widget = port.widget;
+                accepts_label_drop = input
+                    && (port.kind.eq_ignore_ascii_case("image")
+                        || port.execution_type == Some("image_buffer"))
+                    && capability.image_wipe();
             }
             if input {
                 if let Some(parameter) = capability.parameters().find(|p| p.id == name && !p.secret)
@@ -72,6 +78,7 @@ impl Presentation {
                     label = parameter.label;
                     value_type = None; // Baseline paramPropertyType uses normalized widgets.
                     parameter_widget = Some(parameter.widget);
+                    accepts_label_drop = false;
                 }
             }
         }
@@ -82,6 +89,7 @@ impl Presentation {
                 .take(128)
                 .collect(),
             icon: icon(value_type, parameter_widget.as_deref().or(widget)),
+            accepts_label_drop,
         }
     }
 }

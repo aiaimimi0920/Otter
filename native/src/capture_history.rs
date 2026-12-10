@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 #[path = "capture_history_image.rs"]
 pub(crate) mod image;
+#[path = "capture_history_originals.rs"]
+pub(crate) mod originals;
 #[path = "capture_history_store.rs"]
 pub(crate) mod store;
 pub(crate) const LIMIT: usize = 24;
@@ -28,10 +30,33 @@ pub(crate) struct Screenshot {
     pub width: u32,
     pub height: u32,
     pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<[i32; 4]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monitors: Vec<[i32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_digest: Option<String>,
     #[serde(skip)]
     pub preview: Option<image::Preview>,
     #[serde(skip)]
+    pub pending_original: Option<crate::pixels::Pixels>,
+    #[serde(skip)]
     pub key: std::sync::Arc<()>,
+}
+impl Screenshot {
+    pub fn capture_origin(&self) -> Option<[i32; 2]> {
+        self.origin
+            .or_else(|| self.region.map(|rect| [rect[0], rect[1]]))
+    }
+    pub fn last_region(&self) -> Option<crate::capture_last_region::Last> {
+        let rect = self.region?;
+        if self.monitors.is_empty() {
+            return None;
+        }
+        crate::capture_last_region::Last::new(rect, self.monitors.clone())
+    }
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Data {
@@ -152,6 +177,13 @@ impl Data {
                 {
                     continue;
                 }
+                if entry.region.is_some() && entry.last_region().is_none() {
+                    entry.region = None;
+                    entry.monitors.clear();
+                }
+                entry.original_digest = entry
+                    .original_digest
+                    .filter(|key| originals::valid_digest(key));
                 // Older versions may save a large-image fallback; the decoder scales first and never allocates the entire large image.
                 if !entry.thumbnail.starts_with("data:image/") {
                     continue;

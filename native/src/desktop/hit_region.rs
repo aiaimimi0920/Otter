@@ -127,6 +127,7 @@ pub(super) unsafe fn rebuild(hwnd: HWND, state: &State) -> Result<()> {
     if state.canvas.borrow().minified.is_some() {
         return minified::update(hwnd, state);
     }
+    let wipe = super::pin_image_wipe::active(state);
     // Borrow models only while generating regions; SetWindowRgn may synchronously send messages, so release every RefCell first.
     let prepared = {
         let canvas = state.canvas.borrow();
@@ -146,27 +147,34 @@ pub(super) unsafe fn rebuild(hwnd: HWND, state: &State) -> Result<()> {
         let annotations = editor
             .layers()
             .and_then(|layers| layers.annotations.as_ref());
-        let Some(image) = display
+        let image = display
             .as_ref()
             .map(|frame| &frame.image)
             .or(committed.as_ref())
-            .or(canvas.image.as_ref())
-        else {
+            .or(canvas.image.as_ref());
+        if image.is_none() && !wipe {
             return Ok(());
+        }
+        // A fixed admission rectangle avoids cropping changing alpha silhouettes
+        // or the HUD; window pixels themselves remain transparent.
+        let animation = state.anim_pin.borrow().is_some() && display.is_none();
+        let id = if animation {
+            0
+        } else {
+            image.map_or(0, |image| image.pixels.as_ptr() as usize)
         };
-        let id = image.pixels.as_ptr() as usize;
-        let annotation_size = editor
-            .layers()
-            .map_or((image.width, image.height), |layers| {
-                layers.annotation_dimensions()
-            });
+        let annotation_size = editor.layers().map_or_else(
+            || image.map_or((0, 0), |i| (i.width, i.height)),
+            |layers| layers.annotation_dimensions(),
+        );
         let dpi = GetDpiForWindow(hwnd);
         let mut client = RECT::default();
         GetClientRect(hwnd, &mut client)?;
         let key = Key {
             source: id,
-            revision: editor.revision(),
+            revision: if animation { 0 } else { editor.revision() },
             pan: canvas.tool == Tool::Pan,
+            wipe: wipe || animation,
             client: (client.right as u32, client.bottom as u32),
             dpi,
             viewport: canvas.viewport,
@@ -179,9 +187,10 @@ pub(super) unsafe fn rebuild(hwnd: HWND, state: &State) -> Result<()> {
         if cache.key == Some(key) && state.pin_resize.rect.get().is_none() {
             return Ok(());
         }
-        let region = if canvas.tool != Tool::Pan {
+        let region = if wipe || animation || canvas.tool != Tool::Pan {
             OwnedRegion::checked(CreateRectRgn(0, 0, client.right, client.bottom))?
         } else {
+            let image = image.expect("checked ordinary hit region source");
             if cache
                 .source
                 .as_ref()

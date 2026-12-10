@@ -21,18 +21,27 @@ pub(crate) fn available() -> usize {
 pub struct Storage {
     bytes: Vec<u8>,
     _lease: Lease,
+    _owner_lease: Option<Lease>,
 }
 #[derive(Debug, Clone)]
 pub struct Pixels(Arc<Storage>);
 impl Pixels {
     pub fn from_reserved(bytes: Vec<u8>, lease: Lease) -> Self {
+        Self::from_owner_reserved(bytes, lease, None)
+    }
+    /// Keep a narrower owner budget alive even if the buffer outlives that owner.
+    pub fn from_owner_reserved(bytes: Vec<u8>, lease: Lease, owner: Option<Lease>) -> Self {
         assert!(
-            bytes.capacity() <= lease.bytes(),
+            bytes.capacity() <= lease.bytes()
+                && owner
+                    .as_ref()
+                    .is_none_or(|lease| bytes.capacity() <= lease.bytes()),
             "pixel allocation exceeds reserved capacity"
         );
         Self(Arc::new(Storage {
             bytes,
             _lease: lease,
+            _owner_lease: owner,
         }))
     }
     // Long-lived small previews must not retain working buffers with large unused capacities through sharing.
@@ -44,6 +53,10 @@ impl Pixels {
     }
     pub fn downgrade(&self) -> std::sync::Weak<Storage> {
         Arc::downgrade(&self.0)
+    }
+    /// Edit a worker-owned frame without a second lease or pixel allocation.
+    pub fn as_mut_unique(&mut self) -> Option<&mut [u8]> {
+        Arc::get_mut(&mut self.0).map(|storage| storage.bytes.as_mut_slice())
     }
 }
 impl Deref for Pixels {

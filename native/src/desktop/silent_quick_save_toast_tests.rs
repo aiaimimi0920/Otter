@@ -1,0 +1,221 @@
+//! Selection shortcuts (`Ctrl+T` / `Ctrl+S` / preset intent), zero-modal silent quick-save, and `SilentToast` no-activate window contract tests.
+use super::super::{
+    capture_region::release::test_select_ordinary_with_preset,
+    document_window::DocumentWindow,
+    export,
+    image::Image,
+    silent_capture_toast::{self, Action, Tone},
+    State,
+};
+use super::{poll, shutdown as save_shutdown, start, test_wait_finished};
+use otter_core::capture_commit_intent::Intent;
+use std::{ffi::OsString, fs, path::PathBuf};
+use windows::{
+    core::w,
+    Win32::{
+        Foundation::*,
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+};
+
+struct Cleanup;
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        unsafe {
+            save_shutdown();
+            silent_capture_toast::shutdown();
+        }
+    }
+}
+
+struct EnvDirGuard {
+    dir: PathBuf,
+    prev: Option<OsString>,
+}
+impl EnvDirGuard {
+    fn new() -> Self {
+        let guid = unsafe { windows::Win32::System::Com::CoCreateGuid().unwrap() };
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("otter-silent-save-{guid:?}"));
+        let prev = std::env::var_os("OTTER_NATIVE_PROFILE_DIR");
+        std::env::set_var("OTTER_NATIVE_PROFILE_DIR", &dir);
+        Self { dir, prev }
+    }
+}
+impl Drop for EnvDirGuard {
+    fn drop(&mut self) {
+        match &self.prev {
+            Some(v) => std::env::set_var("OTTER_NATIVE_PROFILE_DIR", v),
+            None => std::env::remove_var("OTTER_NATIVE_PROFILE_DIR"),
+        }
+        let saved = self.dir.join("saved");
+        if saved.is_dir() {
+            for entry in fs::read_dir(&saved).into_iter().flatten().flatten() {
+                let _ = fs::remove_file(entry.path());
+            }
+            let _ = fs::remove_dir(&saved);
+        }
+        let _ = fs::remove_dir(&self.dir);
+    }
+}
+
+struct KeyRestore([u8; 256]);
+impl Drop for KeyRestore {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetKeyboardState(&self.0);
+        }
+    }
+}
+
+unsafe fn drag_key_intent(
+    vk: usize,
+    preset: Option<Intent>,
+    modifiers: &[VIRTUAL_KEY],
+    tab: bool,
+) -> Option<Intent> {
+    let mut keys = [0u8; 256];
+    for modifier in modifiers {
+        keys[modifier.0 as usize] = 0x80;
+    }
+    SetKeyboardState(&keys).unwrap();
+    let screen = RECT {
+        left: -300,
+        top: -100,
+        right: 0,
+        bottom: 100,
+    };
+    test_select_ordinary_with_preset(screen, preset, |hwnd| {
+        let start = Some(LPARAM(50 | (40 << 16)));
+        let end = Some(LPARAM(110 | (80 << 16)));
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), start);
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), end);
+        if tab {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_TAB.0 as usize)), None);
+            SendMessageW(hwnd, WM_LBUTTONUP, None, end);
+        }
+        if vk != 0 {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(vk)), Some(LPARAM(0)));
+        } else {
+            SendMessageW(hwnd, WM_LBUTTONUP, None, end);
+        }
+        // Close rejected cases without hanging if a positive dispatch regresses.
+        SendMessageW(hwnd, WM_CLOSE, None, None);
+    })
+    .unwrap()
+    .map(|picked| picked.0.intent)
+}
+
+#[test]
+fn ctrl_t_ctrl_s_selection_and_quick_save_writes_incremented_png_without_modal() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let mut original = [0u8; 256];
+        GetKeyboardState(&mut original).unwrap();
+        let _keys = KeyRestore(original);
+        for tab in [false, true] {
+            assert_eq!(
+                drag_key_intent(0x54, None, &[VK_CONTROL], tab),
+                Some(Intent::SilentOcr)
+            );
+            assert_eq!(
+                drag_key_intent(0x53, None, &[VK_CONTROL], tab),
+                Some(Intent::QuickSave)
+            );
+            assert_eq!(
+                drag_key_intent(0x54, None, &[VK_CONTROL, VK_MENU], tab),
+                None
+            );
+            assert_eq!(
+                drag_key_intent(0x53, None, &[VK_CONTROL, VK_SHIFT], tab),
+                None
+            );
+        }
+        assert_eq!(
+            drag_key_intent(0, Some(Intent::SilentOcr), &[], false),
+            Some(Intent::SilentOcr)
+        );
+        assert_eq!(
+            drag_key_intent(13, Some(Intent::QuickSave), &[], true),
+            Some(Intent::QuickSave)
+        );
+    });
+
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let _apartment = super::super::Apartment::new().unwrap();
+        let _cleanup = Cleanup;
+        let guard = EnvDirGuard::new();
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let state = State::new(None, false).unwrap();
+        state.naming.borrow_mut().sticker_save_pattern = "Otter_{width}x{height}".into();
+        let doc = DocumentWindow::create(instance, state, false).unwrap();
+
+        let color = [11u8, 22, 33, 255];
+        let image = Image {
+            width: 2,
+            height: 2,
+            pixels: color.repeat(4).into(),
+        };
+        for _ in 0..2 {
+            start(
+                doc.window.0,
+                &doc.state,
+                image.clone(),
+                POINT { x: 12, y: 24 },
+            );
+            test_wait_finished();
+            poll(doc.window.0, &doc.state);
+        }
+
+        assert!(!doc.state.modals.blocked());
+        assert!(doc.state.new_pin.borrow().is_none());
+        assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Success);
+
+        let saved = guard.dir.join("saved");
+        let mut files: Vec<PathBuf> = fs::read_dir(&saved)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        files.sort();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].file_name().unwrap(), "Otter_2x2.png");
+        assert_eq!(files[1].file_name().unwrap(), "Otter_2x2_2.png");
+        for path in &files {
+            let decoded = export::decode_png(fs::read(path).unwrap());
+            assert_eq!((decoded.width, decoded.height), (2, 2));
+            assert_eq!(&*decoded.pixels, &*image.pixels);
+        }
+    });
+}
+
+#[test]
+fn silent_toast_window_never_activates_and_excludes_from_capture() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let _apartment = super::super::Apartment::new().unwrap();
+        let _cleanup = Cleanup;
+        silent_capture_toast::show(
+            HWND::default(),
+            Some(POINT { x: 100, y: 100 }),
+            Tone::Success,
+            "ok",
+            "sub",
+            Action::ToPin,
+            Some(2000),
+        )
+        .unwrap();
+        let (hwnd, tone, _) = silent_capture_toast::test_snapshot();
+        assert!(!hwnd.is_invalid());
+        assert_eq!(tone, Tone::Success);
+        assert_eq!(
+            SendMessageW(hwnd, WM_MOUSEACTIVATE, None, None),
+            LRESULT(MA_NOACTIVATE as isize)
+        );
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let required = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        assert_eq!(ex_style & required.0, required.0);
+        assert_eq!(GetPropW(hwnd, w!("NonRudeHWND")).0 as usize, 1);
+        let mut affinity = 0u32;
+        GetWindowDisplayAffinity(hwnd, &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+    });
+}

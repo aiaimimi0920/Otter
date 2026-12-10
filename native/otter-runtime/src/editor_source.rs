@@ -3,6 +3,7 @@ use super::*;
 impl Editor {
     pub fn source_replaceable(&self) -> bool {
         self.draft.is_none()
+            && self.spotlight.blur_image.is_none()
             && self.elements.iter().all(|stroke| stroke.blur.is_none())
             && self
                 .raster

@@ -5,6 +5,7 @@ mod dynamic;
 pub use dynamic::region as dynamic_region;
 #[path = "capture_wait_dialog.rs"]
 mod wait_dialog;
+pub(super) use wait_dialog::run_quiet;
 pub use wait_dialog::show as wait_dynamic;
 pub(super) use wait_dialog::show_quick as wait_quick;
 pub(super) use wait_dialog::stage_video_near;

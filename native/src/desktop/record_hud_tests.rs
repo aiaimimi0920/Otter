@@ -231,7 +231,7 @@ fn hidden_protected_hud_routes_fps_pause_resume_stop_to_private_worker() {
         use otter_runtime::record_session::audio::Source;
         assert_eq!(*hud.flags.audio.lock().unwrap(), Source::Silent);
         use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-        assert!(!IsWindowEnabled(GetDlgItem(Some(h), 20).unwrap()).as_bool());
+        assert!(IsWindowEnabled(GetDlgItem(Some(h), 20).unwrap()).as_bool());
         for next in [Source::Loopback, Source::Silent] {
             press(14);
             assert_eq!(*hud.flags.audio.lock().unwrap(), next);
@@ -437,7 +437,7 @@ fn fullscreen_region_places_protected_hud_without_no_space_error_and_switches_se
         press(layout::ID_FPS_15);
         assert_eq!(hud.fps.get(), 15);
         press(layout::ID_MODE_DIRECT);
-        assert_eq!(hud.fps.get(), 60);
+        assert_eq!(hud.fps.get(), 15);
         assert!(hud.flags.direct_mp4.load(Ordering::Acquire));
         press(layout::ID_MODE_TRIM);
         assert!(!hud.flags.direct_mp4.load(Ordering::Acquire));

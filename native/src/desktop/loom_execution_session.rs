@@ -28,6 +28,7 @@ pub enum Failure {
     InvalidLeases(crate::loom_output_leases::Error),
     PendingRelease(Box<Delivery>),
     Shader(super::shader_fetch_render::Error),
+    CompareInputs,
 }
 pub struct Session<'a> {
     pub identity: &'a Identity,

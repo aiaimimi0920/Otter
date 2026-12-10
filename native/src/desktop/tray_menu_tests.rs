@@ -7,21 +7,26 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         let tree = super::super::popup_menu::contents(&state, menu.0, true)
             .unwrap()
             .tray_tree();
-        assert_eq!(tree.len(), 13);
+        assert_eq!(tree.len(), 14);
         for (index, key) in [
             (0, "tray-capture"),
             (1, "tray-live-capture"),
             (2, "tray-long-capture"),
             (3, "record-title"),
             (4, "tray-whiteboard"),
-            (5, "tray-delay"),
-            (7, "tray-receive"),
-            (8, "tray-open-image"),
-            (10, "tray-language"),
-            (12, "tray-exit"),
+            (5, "tray-silent-ocr"),
+            (6, "tray-delay"),
+            (8, "tray-receive"),
+            (9, "tray-open-image"),
+            (11, "tray-language"),
+            (13, "tray-exit"),
         ] {
             assert_eq!(tree[index].label, crate::ui_text::text(key));
         }
+        assert!(tree.iter().all(|i| {
+            i.command != super::super::capture_input::QUICK_SAVE
+                && i.command != super::super::capture_history_ui::COMMAND
+        }));
         state.click.signals.enabled.set(true);
         let (checked_menu, _) = build_menu(&state).unwrap();
         let checked_tree = super::super::popup_menu::contents(&state, checked_menu.0, true)
@@ -32,14 +37,14 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             .iter()
             .all(|i| i.command != crate::desktop::pin_click_through::RESTORE));
         for (index, item) in tree.iter().enumerate() {
-            assert_eq!(item.separator, matches!(index, 6 | 9), "index={index}");
+            assert_eq!(item.separator, matches!(index, 7 | 10), "index={index}");
             assert_eq!(
                 item.children.is_some(),
-                matches!(index, 5 | 7 | 10),
+                matches!(index, 6 | 8 | 11),
                 "index={index}"
             );
         }
-        let delay = tree[5].children.as_ref().unwrap();
+        let delay = tree[6].children.as_ref().unwrap();
         assert_eq!(
             delay.iter().map(|i| i.command).collect::<Vec<_>>(),
             [
@@ -47,7 +52,7 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
                 super::super::capture_countdown::FIVE
             ]
         );
-        let receive = tree[7].children.as_ref().unwrap();
+        let receive = tree[8].children.as_ref().unwrap();
         let keys = [
             "integration-pause",
             "integration-receive",
@@ -60,10 +65,10 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             assert_eq!(item.radio, key == "integration-receive", "{key}: radio");
             assert_eq!(item.checked, key == "integration-receive", "{key}: checked");
         }
-        assert!(tree[11]
+        assert!(tree[12]
             .label
             .starts_with(crate::ui_text::text("tray-autostart")));
-        assert_eq!(tree[10].children.as_ref().unwrap().len(), 2);
+        assert_eq!(tree[11].children.as_ref().unwrap().len(), 2);
     }
 }
 #[test]

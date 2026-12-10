@@ -4,6 +4,7 @@ use crate::{crop_geometry::Rect, pin_frame_style::Style};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::desktop) struct Snapshot {
+    pub zoom: Option<super::zoom::Request>,
     pub style: Style,
     logical: (f64, f64),
 }
@@ -45,6 +46,7 @@ impl Snapshot {
             (0.0, 0.0)
         };
         Self {
+            zoom: None,
             style: c.frame_style,
             logical,
         }
@@ -98,6 +100,9 @@ impl Snapshot {
         opacity: f32,
         reserve: impl Fn(usize) -> Option<crate::byte_budget::Lease>,
     ) -> Result<ComposedImage> {
+        if let Some(request) = self.zoom {
+            return super::zoom::compose(image, editor, self, wic, opacity, request, &false.into());
+        }
         if self.style == Style::default() {
             return compose_opacity(image, editor, wic, opacity, reserve);
         }
@@ -112,16 +117,29 @@ impl Snapshot {
         }
         compose_frame(image, editor, wic, opacity, reserve, None, Some(self))
     }
+    #[cfg(test)]
     pub(in crate::desktop) fn clipboard(
         self,
         image: &Image,
         editor: &Editor,
         opacity: f32,
     ) -> Result<super::super::clipboard_bitmap::Payload> {
+        self.clipboard_cancellable(image, editor, opacity, &false.into())
+    }
+    pub(in crate::desktop) fn clipboard_cancellable(
+        self,
+        image: &Image,
+        editor: &Editor,
+        opacity: f32,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<super::super::clipboard_bitmap::Payload> {
         let _apartment = Apartment::new()?;
         let wic: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-        let bitmap = self.compose(image, editor, &wic, opacity, crate::pixels::reserve)?;
+        let bitmap = self.compose_cancellable(image, editor, &wic, opacity, stop)?;
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(Error::from(windows::Win32::Foundation::E_ABORT));
+        }
         let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap)?;
         let dibv5 = super::super::clipboard_bitmap::encode(&wic, &bitmap.bitmap)?;
         drop(bitmap);
@@ -129,6 +147,34 @@ impl Snapshot {
             png: stream_pixels(stream, size)?,
             dibv5,
         })
+    }
+    pub(super) fn compose_cancellable(
+        &self,
+        image: &Image,
+        editor: &Editor,
+        wic: &IWICImagingFactory,
+        opacity: f32,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<ComposedImage> {
+        use source_resolution::source_blur;
+        use std::sync::atomic::Ordering;
+        let cancelled = || stop.load(Ordering::Acquire);
+        if let Some(request) = self.zoom {
+            return super::zoom::compose(image, editor, self, wic, opacity, request, stop);
+        }
+        if cancelled() {
+            return Err(Error::from(windows::Win32::Foundation::E_ABORT));
+        }
+        let prepared = source_blur::needs_hydration(editor)
+            .then(|| source_blur::hydrate_for_export(image, editor, cancelled))
+            .transpose()?;
+        self.compose(
+            image,
+            prepared.as_ref().unwrap_or(editor),
+            wic,
+            opacity,
+            crate::pixels::reserve,
+        )
     }
     pub(in crate::desktop) fn png(
         self,
@@ -152,12 +198,31 @@ impl Snapshot {
         mark: &watermark::Settings,
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<(crate::pixels::Pixels, crate::desktop::drag_preview::Preview)> {
+        let (png, preview) =
+            self.drag_png_with_preview(image, editor, opacity, mark, stop, true)?;
+        Ok((png, preview.expect("drag preview was requested")))
+    }
+
+    pub(in crate::desktop) fn drag_png_with_preview(
+        self,
+        image: &Image,
+        editor: &Editor,
+        opacity: f32,
+        mark: &watermark::Settings,
+        stop: &std::sync::atomic::AtomicBool,
+        need_preview: bool,
+    ) -> Result<(
+        crate::pixels::Pixels,
+        Option<crate::desktop::drag_preview::Preview>,
+    )> {
         let _apartment = Apartment::new()?;
         let wic: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-        let bitmap = self.compose(image, editor, &wic, opacity, crate::pixels::reserve)?;
+        let bitmap = self.compose_cancellable(image, editor, &wic, opacity, stop)?;
         watermark::paint_default(&bitmap.bitmap, mark, stop)?;
-        let preview = crate::desktop::drag_preview::prepare(&wic, &bitmap.bitmap)?;
+        let preview = need_preview
+            .then(|| crate::desktop::drag_preview::prepare(&wic, &bitmap.bitmap))
+            .transpose()?;
         let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap)?;
         drop(bitmap);
         Ok((stream_pixels(stream, size)?, preview))

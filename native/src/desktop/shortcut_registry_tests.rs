@@ -74,7 +74,7 @@ fn occupied_primary_aborts_edits_but_restore_registers_other_available_keys() {
     transition(&mut actual, want, false, apply).unwrap();
     assert_eq!(
         actual.map(|v| v.is_some()),
-        [false, true, true, false, false, false, false, false]
+        [false, true, true, false, false, false, false, false, false, false]
     );
 }
 
@@ -104,7 +104,7 @@ fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
         for scroll in [false, true] {
             assert_eq!(
                 wanted(&p, true, enabled, suppressed, scroll).map(|c| c.is_some()),
-                [false, false, scroll, false, true, true, false, false]
+                [false, false, scroll, false, true, true, false, false, false, false]
             );
             assert_eq!(
                 wanted(&p, false, enabled, suppressed, scroll),
@@ -136,6 +136,45 @@ fn whiteboard_binding_is_unbound_until_explicit_registration_and_rejects_stale_d
         Some(super::super::whiteboard_overlay::COMMAND)
     );
     assert_eq!(match_binding(slots, WPARAM(992), msg), None);
+}
+
+#[test]
+fn silent_ocr_and_quick_save_slots_bind_and_route_when_registered() {
+    let mut p = Policy::default();
+    assert_eq!(wanted(&p, true, true, false, false)[8], None);
+    assert_eq!(wanted(&p, true, true, false, false)[9], None);
+    let ocr = Chord {
+        key: b'T',
+        modifiers: crate::shortcut_policy::CTRL | crate::shortcut_policy::ALT,
+    };
+    let save = Chord {
+        key: b'S',
+        modifiers: crate::shortcut_policy::CTRL | crate::shortcut_policy::ALT,
+    };
+    p.bindings.push(crate::shortcut_policy::Binding {
+        action: "capture.ocr".into(),
+        chord: Some(ocr),
+    });
+    p.bindings.push(crate::shortcut_policy::Binding {
+        action: "capture.quick-save".into(),
+        chord: Some(save),
+    });
+    p.validate().unwrap();
+    let desired = wanted(&p, true, true, false, false);
+    assert_eq!((desired[8], desired[9]), (Some(ocr), Some(save)));
+    let mut slots = fixture_defaults();
+    slots[8] = Some((993, ocr));
+    slots[9] = Some((994, save));
+    let msg_for = |c: Chord| LPARAM(((u32::from(c.key) << 16) | u32::from(c.modifiers)) as isize);
+    assert_eq!(
+        match_binding(slots, WPARAM(993), msg_for(ocr)),
+        Some(super::super::capture_input::SILENT_OCR)
+    );
+    assert_eq!(
+        match_binding(slots, WPARAM(994), msg_for(save)),
+        Some(super::super::capture_input::QUICK_SAVE)
+    );
+    assert_eq!(match_binding(slots, WPARAM(995), msg_for(ocr)), None);
 }
 
 #[test]

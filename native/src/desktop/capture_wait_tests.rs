@@ -113,6 +113,37 @@ fn cancel_keeps_dialog_responsive_until_worker_cleanup_and_discards_success() {
     }
 }
 #[test]
+fn direct_record_mp4_wait_ignores_escape_close_and_display_change() {
+    unsafe {
+        let (release, wait) = mpsc::sync_channel(1);
+        let mut input = Input::new(
+            Box::new(move || {
+                CaptureJob::spawn(move |cancel| {
+                    wait.recv_timeout(Duration::from_secs(3)).unwrap();
+                    assert!(!cancel.load(std::sync::atomic::Ordering::Acquire));
+                    Ok(outcome())
+                })
+            }),
+            false,
+        );
+        input.cancellable = false;
+        let window = hidden(&input);
+        assert!(!IsWindowEnabled(GetDlgItem(Some(window.0), 2).unwrap()).as_bool());
+        for (msg, wparam) in [(WM_COMMAND, 2), (WM_CLOSE, 0), (WM_DISPLAYCHANGE, 0)] {
+            SendMessageW(window.0, msg, Some(WPARAM(wparam)), Some(LPARAM(0)));
+        }
+        assert!(!input.cancelling.get());
+        assert!(input.result.borrow().is_none());
+        release.send(()).unwrap();
+        settle(window.0, &input);
+        assert!(matches!(
+            input.result.borrow_mut().take(),
+            Some(Ok(Some(_)))
+        ));
+    }
+}
+
+#[test]
 fn display_change_is_error_and_external_destruction_cancels_and_joins() {
     unsafe {
         let input = Input::new(

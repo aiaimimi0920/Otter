@@ -12,6 +12,7 @@ enum Job {
     AiPath(crate::desktop::ai_clipboard_handoff::Job),
     Copy(copy_job::Job),
     Drag(drag_prepare::Job),
+    BatchDrag(crate::desktop::drag_batch_prepare::Job),
     Export(export_job::ExportJob),
 }
 
@@ -21,6 +22,7 @@ impl Job {
             Self::AiPath(job) => job.is_finished(),
             Self::Copy(job) => job.is_finished(),
             Self::Drag(job) => job.is_finished(),
+            Self::BatchDrag(job) => job.is_finished(),
             Self::Export(job) => job.is_finished(),
         }
     }
@@ -46,6 +48,9 @@ impl Retired {
         }
         if let Some(drag) = state.drag.retire_preparation() {
             self.jobs.push(Job::Drag(drag));
+        }
+        if let Some(batch) = state.drag.retire_batch_preparation() {
+            self.jobs.push(Job::BatchDrag(batch));
         }
         if let Some(export) = state.export.take() {
             self.jobs.push(Job::Export(export));

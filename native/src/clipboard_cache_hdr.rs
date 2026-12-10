@@ -48,6 +48,7 @@ pub fn stage(
     Ok(Prepared {
         staged,
         stem: stem.into(),
+        extension: "png",
         receipt: draft.ok_or_else(|| io::Error::other("Missing HDR cache receipt"))?,
         _lock: lock,
     })

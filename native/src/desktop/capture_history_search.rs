@@ -8,6 +8,7 @@ pub(super) struct Filter {
     pub colors: Vec<usize>,
     pub shots: Vec<usize>,
 }
+#[cfg(test)]
 impl Filter {
     pub fn contains(&self, id: usize) -> bool {
         match id {
@@ -54,7 +55,7 @@ pub(super) unsafe fn create(hwnd: HWND) -> Result<()> {
         WINDOW_EX_STYLE::default(),
         w!("EDIT"),
         None,
-        WS_VISIBLE | WS_CHILD | WS_TABSTOP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        WS_VISIBLE | WS_CHILD | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         0,
         0,
         1,
@@ -65,14 +66,7 @@ pub(super) unsafe fn create(hwnd: HWND) -> Result<()> {
         None,
     )?;
     SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(256)), None);
-    SendMessageW(
-        edit,
-        WM_SETFONT,
-        Some(WPARAM(GetStockObject(DEFAULT_GUI_FONT).0 as usize)),
-        None,
-    );
     let _ = SetWindowTheme(edit, w!("DarkMode_Explorer"), None);
-    crate::desktop::modal_shell::field::install(edit)?;
     cue(edit, crate::ui_text::current_language());
     position(hwnd);
     Ok(())
@@ -93,10 +87,10 @@ pub(super) unsafe fn position(hwnd: HWND) {
             let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as i32;
             let _ = MoveWindow(
                 edit,
-                8 * dpi / 96,
-                3 * dpi / 96,
-                (client.right - 16 * dpi / 96).max(1),
-                24 * dpi / 96,
+                16 * dpi / 96,
+                13 * dpi / 96,
+                (client.right - 32 * dpi / 96).max(1),
+                19 * dpi / 96,
                 true,
             );
         }

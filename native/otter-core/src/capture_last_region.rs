@@ -44,6 +44,12 @@ pub fn covered(rect: Bounds, monitors: &[Bounds]) -> bool {
     })
 }
 impl Last {
+    pub fn rect(&self) -> Bounds {
+        self.rect
+    }
+    pub fn topology(&self) -> &[Bounds] {
+        &self.topology
+    }
     pub fn new(rect: Bounds, mut topology: Vec<Bounds>) -> Option<Self> {
         if topology.is_empty()
             || topology.len() > 64
@@ -87,6 +93,57 @@ impl Last {
         })
     }
 }
+
+pub const RECENT_LIMIT: usize = 12;
+
+#[derive(Clone, Debug, Default)]
+pub struct RecentRegions {
+    items: Vec<Last>,
+}
+impl RecentRegions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn from_single(last: Option<Last>) -> Self {
+        let mut ring = Self::default();
+        if let Some(last) = last {
+            ring.push(last);
+        }
+        ring
+    }
+    pub fn push(&mut self, last: Last) {
+        self.items.retain(|old| old.rect != last.rect);
+        self.items.insert(0, last);
+        self.items.truncate(RECENT_LIMIT);
+    }
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+    pub fn latest(&self) -> Option<&Last> {
+        self.items.first()
+    }
+    pub fn valid_count(&self, monitors: &[Bounds]) -> usize {
+        self.items
+            .iter()
+            .filter(|last| last.restore(monitors).is_some())
+            .count()
+    }
+    pub fn cycle(&self, step: usize, monitors: &[Bounds]) -> Option<(Bounds, usize, usize)> {
+        let valid: Vec<Bounds> = self
+            .items
+            .iter()
+            .filter_map(|last| last.restore(monitors))
+            .collect();
+        if valid.is_empty() {
+            return None;
+        }
+        let index = step % valid.len();
+        Some((valid[index], index + 1, valid.len()))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +165,33 @@ mod tests {
             last.restore(&[left, [0, 60, 100, 160]]),
             Some([-80, 20, 0, 80])
         );
+    }
+    #[test]
+    fn recent_regions_deduplicates_promotes_and_clips_on_monitor_removal() {
+        let primary = [0, 0, 100, 100];
+        let secondary = [100, 0, 200, 100];
+        let both = vec![primary, secondary];
+        let a = [10, 10, 50, 50];
+        let b = [120, 10, 180, 60]; // entirely on secondary
+        let c = [60, 20, 140, 80]; // spans primary + secondary
+        let mut ring = RecentRegions::default();
+        for rect in [a, b, a, c] {
+            ring.push(Last::new(rect, both.clone()).unwrap());
+        }
+        assert_eq!(ring.len(), 3);
+        assert_eq!(ring.cycle(0, &both), Some((c, 1, 3)));
+        assert_eq!(ring.cycle(1, &both), Some((a, 2, 3)));
+        assert_eq!(ring.cycle(2, &both), Some((b, 3, 3)));
+        assert_eq!(ring.cycle(3, &both), Some((c, 1, 3)));
+        // Unplugging secondary drops B completely and clips C to primary.
+        let single = [primary];
+        assert_eq!(ring.valid_count(&single), 2);
+        assert_eq!(ring.cycle(0, &single), Some(([60, 20, 100, 80], 1, 2)));
+        assert_eq!(ring.cycle(1, &single), Some((a, 2, 2)));
+        assert_eq!(ring.cycle(2, &single), Some(([60, 20, 100, 80], 1, 2)));
+        for i in 0..20 {
+            ring.push(Last::new([i, 0, i + 10, 10], vec![primary]).unwrap());
+        }
+        assert_eq!(ring.len(), RECENT_LIMIT);
     }
 }

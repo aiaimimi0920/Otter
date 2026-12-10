@@ -1,7 +1,16 @@
 //! Excluded (`WDA_EXCLUDEFROMCAPTURE`) recording region frame overlay:
-//! - Prepare phase: crisp `2px` `#D9FF38` right-angle border + 8 square resize handles outside `rect`.
-//! - Active phase: click-through (`WS_EX_TRANSPARENT`) `2px` status border (`#EF4444` rec / `#F59E0B` paused).
-use std::{cell::Cell, sync::OnceLock};
+//! - Prepare: DPI-adaptive `3 DIP` `#38BDF8` corner brackets, 4-edge pan (`IDC_SIZEALL`), 8-handle resize, and header pill.
+//! - Active: click-through (`WS_EX_TRANSPARENT`) `#E11D48` (rec) / `#F59E0B` (paused) border.
+#[path = "record_frame_overlay_proc.rs"]
+mod frame_overlay_proc;
+use frame_overlay_proc::frame_proc;
+
+use crate::desktop::modal_shell;
+use otter_core::record_frame_presets::{self as presets, Bounds, FramePreset, HitZone};
+use std::{
+    cell::{Cell, RefCell},
+    sync::OnceLock,
+};
 use windows::{
     core::{w, Error, Result},
     Win32::{
@@ -12,12 +21,13 @@ use windows::{
     },
 };
 
-pub(super) const MSG_FRAME_RESIZED: u32 = WM_APP + 0x379;
-const PAD: i32 = 8;
-const MIN_SIDE: i32 = 48;
-const KEY_RGB: u32 = 0x00FF00FF; // Magenta colorkey for transparent interior & exterior
+#[path = "record_frame_header.rs"]
+mod header;
 
-pub(super) struct FrameOverlay {
+pub(super) const MSG_FRAME_RESIZED: u32 = WM_APP + 0x379;
+const KEY_RGB: u32 = 0x00FF00FF;
+
+pub(in crate::desktop::record_entry) struct FrameOverlay {
     hwnd: HWND,
     raw: *mut FrameState,
 }
@@ -27,9 +37,12 @@ struct FrameState {
     rect: Cell<RECT>,
     monitor: RECT,
     allow_resize: bool,
+    preset: Cell<FramePreset>,
     recording: Cell<bool>,
     paused: Cell<bool>,
-    drag: Cell<Option<(u8, POINT, RECT)>>,
+    follow_guide: Cell<bool>,
+    drag: Cell<Option<(HitZone, POINT, RECT)>>,
+    header: RefCell<Option<header::FrameHeader>>,
 }
 
 impl FrameState {
@@ -40,296 +53,71 @@ impl FrameState {
     }
 }
 
-fn bgr(rgb: u32) -> COLORREF {
-    COLORREF(((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF))
+fn to_b(r: RECT) -> Bounds {
+    Bounds {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
 }
-
-fn outer_bounds(r: RECT) -> RECT {
+fn from_b(b: Bounds) -> RECT {
     RECT {
-        left: r.left - PAD,
-        top: r.top - PAD,
-        right: r.right + PAD,
-        bottom: r.bottom + PAD,
+        left: b.left,
+        top: b.top,
+        right: b.right,
+        bottom: b.bottom,
     }
 }
-
-fn handle_rects(w: i32, h: i32) -> [RECT; 8] {
-    let hs = 8;
-    let l = PAD - hs;
-    let r = w - PAD;
-    let t = PAD - hs;
-    let b = h - PAD;
-    let mx = w / 2 - hs / 2;
-    let my = h / 2 - hs / 2;
-    let mk = |x: i32, y: i32| RECT {
-        left: x,
-        top: y,
-        right: x + hs,
-        bottom: y + hs,
-    };
-    [
-        mk(l, t),  // 0: TL
-        mk(mx, t), // 1: T
-        mk(r, t),  // 2: TR
-        mk(r, my), // 3: R
-        mk(r, b),  // 4: BR
-        mk(mx, b), // 5: B
-        mk(l, b),  // 6: BL
-        mk(l, my), // 7: L
-    ]
-}
-
-fn hit_handle(w: i32, h: i32, pt: POINT) -> Option<u8> {
-    handle_rects(w, h)
-        .into_iter()
-        .enumerate()
-        .find_map(|(i, r)| {
-            (pt.x >= r.left - 3 && pt.x <= r.right + 3 && pt.y >= r.top - 3 && pt.y <= r.bottom + 3)
-                .then_some(i as u8)
-        })
-}
-
+#[cfg(test)]
 fn apply_resize(start: RECT, mon: RECT, idx: u8, dx: i32, dy: i32) -> RECT {
-    // A prepared selection can be narrower than MIN_SIDE. If this handle
-    // cannot reach that size on its monitor, leave the edge for the opposite handle.
-    let edge = |old: i32, delta: i32, min, max| {
-        if min <= max {
-            old.saturating_add(delta).clamp(min, max)
-        } else {
-            old
-        }
-    };
-    let mut r = start;
-    if matches!(idx, 0 | 6 | 7) {
-        r.left = edge(start.left, dx, mon.left, r.right.saturating_sub(MIN_SIDE));
-    }
-    if matches!(idx, 2 | 3 | 4) {
-        r.right = edge(start.right, dx, r.left.saturating_add(MIN_SIDE), mon.right);
-    }
-    if matches!(idx, 0 | 1 | 2) {
-        r.top = edge(start.top, dy, mon.top, r.bottom.saturating_sub(MIN_SIDE));
-    }
-    if matches!(idx, 4 | 5 | 6) {
-        r.bottom = edge(start.bottom, dy, r.top.saturating_add(MIN_SIDE), mon.bottom);
-    }
-    r
+    apply_resize_preset(start, mon, idx, dx, dy, FramePreset::Free)
+}
+fn apply_resize_preset(
+    start: RECT,
+    mon: RECT,
+    idx: u8,
+    dx: i32,
+    dy: i32,
+    preset: FramePreset,
+) -> RECT {
+    from_b(presets::apply_resize_with_preset(
+        to_b(start),
+        to_b(mon),
+        idx,
+        dx,
+        dy,
+        preset,
+    ))
+}
+unsafe fn metrics(h: HWND) -> (i32, i32, i32) {
+    let hs = modal_shell::px(h, 10).max(8);
+    (hs, hs, hs)
+}
+fn pt_from_lp(lp: LPARAM) -> (i32, i32) {
+    (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32)
 }
 
-fn ensure_class() -> Result<()> {
-    static REG: OnceLock<bool> = OnceLock::new();
-    if REG.get().is_some() {
-        return Ok(());
+unsafe fn apply_new_rect(h: HWND, st: &FrameState, next: RECT, notify_hud: bool) {
+    if st.rect.replace(next) == next {
+        return;
     }
-    unsafe {
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(frame_proc),
-            hInstance: HINSTANCE(GetModuleHandleW(None)?.0),
-            lpszClassName: w!("Otter.Record.FrameOverlay"),
-            ..Default::default()
-        };
-        let _ = RegisterClassW(&wc);
+    let ob = presets::outer_bounds(to_b(next), metrics(h).0);
+    let _ = SetWindowPos(
+        h,
+        Some(HWND_TOPMOST),
+        ob.left,
+        ob.top,
+        (ob.right - ob.left).max(1),
+        (ob.bottom - ob.top).max(1),
+        SWP_NOACTIVATE,
+    );
+    if let Some(hdr) = st.header.borrow().as_ref() {
+        hdr.sync_rect(next);
     }
-    let _ = REG.set(true);
-    Ok(())
-}
-
-unsafe extern "system" fn frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_NCCREATE {
-        let cs = &*(lp.0 as *const CREATESTRUCTW);
-        SetWindowLongPtrW(h, GWLP_USERDATA, cs.lpCreateParams as isize);
-    }
-    let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const FrameState;
-    if ptr.is_null() {
-        return DefWindowProcW(h, msg, wp, lp);
-    }
-    let st = &*ptr;
-    match msg {
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_ERASEBKGND => LRESULT(1),
-        WM_SETCURSOR if !st.recording.get() && st.allow_resize => {
-            let mut cursor = POINT::default();
-            let mut wrc = RECT::default();
-            if GetCursorPos(&mut cursor).is_ok() && GetWindowRect(h, &mut wrc).is_ok() {
-                let local = POINT {
-                    x: cursor.x - wrc.left,
-                    y: cursor.y - wrc.top,
-                };
-                if let Some(idx) = hit_handle(wrc.right - wrc.left, wrc.bottom - wrc.top, local) {
-                    let id = match idx {
-                        0 | 4 => IDC_SIZENWSE,
-                        2 | 6 => IDC_SIZENESW,
-                        1 | 5 => IDC_SIZENS,
-                        _ => IDC_SIZEWE,
-                    };
-                    if let Ok(c) = LoadCursorW(None, id) {
-                        SetCursor(Some(c));
-                        return LRESULT(1);
-                    }
-                }
-            }
-            if let Ok(c) = LoadCursorW(None, IDC_ARROW) {
-                SetCursor(Some(c));
-            }
-            LRESULT(1)
-        }
-        WM_LBUTTONDOWN if !st.recording.get() && st.allow_resize => {
-            let mut wrc = RECT::default();
-            if GetWindowRect(h, &mut wrc).is_err() {
-                return LRESULT(0);
-            }
-            let local = POINT {
-                x: lp.0 as i16 as i32,
-                y: (lp.0 >> 16) as i16 as i32,
-            };
-            if let Some(idx) = hit_handle(wrc.right - wrc.left, wrc.bottom - wrc.top, local) {
-                SetCapture(h);
-                if GetCapture() != h {
-                    return LRESULT(0);
-                }
-                st.drag.set(Some((
-                    idx,
-                    POINT {
-                        x: wrc.left + local.x,
-                        y: wrc.top + local.y,
-                    },
-                    st.rect.get(),
-                )));
-            }
-            LRESULT(0)
-        }
-        WM_MOUSEMOVE if !st.recording.get() && GetCapture() == h => {
-            if let Some((idx, start_pt, start_rc)) = st.drag.get() {
-                let mut wrc = RECT::default();
-                if GetWindowRect(h, &mut wrc).is_err() {
-                    return LRESULT(0);
-                }
-                let cur = POINT {
-                    x: wrc.left + (lp.0 as i16 as i32),
-                    y: wrc.top + ((lp.0 >> 16) as i16 as i32),
-                };
-                let next = apply_resize(
-                    start_rc,
-                    st.monitor,
-                    idx,
-                    cur.x - start_pt.x,
-                    cur.y - start_pt.y,
-                );
-                if next != st.rect.get() {
-                    st.rect.set(next);
-                    let ob = outer_bounds(next);
-                    let _ = SetWindowPos(
-                        h,
-                        Some(HWND_TOPMOST),
-                        ob.left,
-                        ob.top,
-                        ob.right - ob.left,
-                        ob.bottom - ob.top,
-                        SWP_NOACTIVATE,
-                    );
-                    let _ = InvalidateRect(Some(h), None, false);
-                    let _ = SendMessageW(st.hud_hwnd, MSG_FRAME_RESIZED, None, None);
-                }
-            }
-            LRESULT(0)
-        }
-        WM_LBUTTONUP | WM_CANCELMODE => {
-            st.end_drag(h);
-            LRESULT(0)
-        }
-        WM_CAPTURECHANGED => {
-            st.drag.set(None);
-            LRESULT(0)
-        }
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let screen_dc = BeginPaint(h, &mut ps);
-            let mut rc = RECT::default();
-            if !screen_dc.is_invalid()
-                && GetClientRect(h, &mut rc).is_ok()
-                && rc.right > 0
-                && rc.bottom > 0
-            {
-                let w = rc.right;
-                let hgt = rc.bottom;
-                let mem = CreateCompatibleDC(Some(screen_dc));
-                let bmp = if !mem.is_invalid() {
-                    CreateCompatibleBitmap(screen_dc, w, hgt)
-                } else {
-                    HBITMAP::default()
-                };
-                let (dc, old) = if !mem.is_invalid() && !bmp.is_invalid() {
-                    (mem, Some(SelectObject(mem, HGDIOBJ(bmp.0))))
-                } else {
-                    (screen_dc, None)
-                };
-                let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-                SetDCBrushColor(dc, bgr(KEY_RGB));
-                FillRect(dc, &rc, brush);
-
-                let color = if !st.recording.get() {
-                    0xD9FF38
-                } else if st.paused.get() {
-                    0xF59E0B
-                } else {
-                    0xEF4444
-                };
-                SetDCBrushColor(dc, bgr(color));
-                // Paint crisp 2px right-angle frame strictly outside the captured interior `[PAD..w-PAD, PAD..h-PAD]`.
-                for band in [
-                    RECT {
-                        left: PAD - 2,
-                        top: PAD - 2,
-                        right: w - PAD + 2,
-                        bottom: PAD,
-                    },
-                    RECT {
-                        left: PAD - 2,
-                        top: hgt - PAD,
-                        right: w - PAD + 2,
-                        bottom: hgt - PAD + 2,
-                    },
-                    RECT {
-                        left: PAD - 2,
-                        top: PAD,
-                        right: PAD,
-                        bottom: hgt - PAD,
-                    },
-                    RECT {
-                        left: w - PAD,
-                        top: PAD,
-                        right: w - PAD + 2,
-                        bottom: hgt - PAD,
-                    },
-                ] {
-                    FillRect(dc, &band, brush);
-                }
-                if !st.recording.get() && st.allow_resize {
-                    for hr in handle_rects(w, hgt) {
-                        SetDCBrushColor(dc, bgr(0x12161D));
-                        FillRect(dc, &hr, brush);
-                        let inner = RECT {
-                            left: hr.left + 1,
-                            top: hr.top + 1,
-                            right: hr.right - 1,
-                            bottom: hr.bottom - 1,
-                        };
-                        SetDCBrushColor(dc, bgr(0xD9FF38));
-                        FillRect(dc, &inner, brush);
-                    }
-                }
-                if let Some(prev) = old {
-                    let _ = BitBlt(screen_dc, 0, 0, w, hgt, Some(mem), 0, 0, SRCCOPY);
-                    let _ = SelectObject(mem, prev);
-                    let _ = DeleteObject(HGDIOBJ(bmp.0));
-                }
-                if !mem.is_invalid() {
-                    let _ = DeleteDC(mem);
-                }
-            }
-            let _ = EndPaint(h, &ps);
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(h, msg, wp, lp),
+    let _ = InvalidateRect(Some(h), None, false);
+    if notify_hud {
+        let _ = SendMessageW(st.hud_hwnd, MSG_FRAME_RESIZED, None, None);
     }
 }
 
@@ -340,19 +128,31 @@ impl FrameOverlay {
         monitor: RECT,
         allow_resize: bool,
     ) -> Result<Self> {
-        ensure_class()?;
+        static REG: OnceLock<bool> = OnceLock::new();
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
-        let ob = outer_bounds(rect);
+        if REG.get().is_none() {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(frame_proc),
+                hInstance: instance,
+                lpszClassName: w!("Otter.Record.FrameOverlay"),
+                ..Default::default()
+            });
+            let _ = REG.set(true);
+        }
+        let ob = presets::outer_bounds(to_b(rect), metrics(hud_hwnd).0);
         let raw = Box::into_raw(Box::new(FrameState {
             hud_hwnd,
             rect: Cell::new(rect),
             monitor,
             allow_resize,
+            preset: Cell::new(FramePreset::Free),
             recording: Cell::new(false),
             paused: Cell::new(false),
+            follow_guide: Cell::new(false),
             drag: Cell::new(None),
+            header: RefCell::new(None),
         }));
-        let hwnd = match CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             w!("Otter.Record.FrameOverlay"),
             w!("Otter Record Frame"),
@@ -365,13 +165,8 @@ impl FrameOverlay {
             None,
             Some(instance),
             Some(raw.cast()),
-        ) {
-            Ok(h) => h,
-            Err(e) => {
-                drop(Box::from_raw(raw));
-                return Err(e);
-            }
-        };
+        )
+        .inspect_err(|_| drop(Box::from_raw(raw)))?;
         let overlay = Self { hwnd, raw };
         let _ = SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1usize as _)));
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
@@ -381,37 +176,58 @@ impl FrameOverlay {
         {
             return Err(Error::from(E_ACCESSDENIED));
         }
-        SetLayeredWindowAttributes(hwnd, bgr(KEY_RGB), 0, LWA_COLORKEY)?;
+        SetLayeredWindowAttributes(hwnd, modal_shell::bgr(KEY_RGB), 0, LWA_COLORKEY)?;
+        if allow_resize {
+            (*raw).header.replace(Some(header::FrameHeader::spawn(
+                hwnd, hud_hwnd, rect, monitor,
+            )?));
+        }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(hwnd), None, false);
         Ok(overlay)
     }
 
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+    pub fn header_hwnd(&self) -> Option<HWND> {
+        unsafe {
+            (*self.raw)
+                .header
+                .borrow()
+                .as_ref()
+                .map(header::FrameHeader::hwnd)
+        }
+    }
     pub fn current_rect(&self) -> RECT {
         unsafe { (*self.raw).rect.get() }
     }
-
     pub unsafe fn set_rect(&self, next: RECT) {
-        if (*self.raw).rect.replace(next) != next {
-            let ob = outer_bounds(next);
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                ob.left,
-                ob.top,
-                (ob.right - ob.left).max(1),
-                (ob.bottom - ob.top).max(1),
-                SWP_NOACTIVATE,
-            );
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        apply_new_rect(self.hwnd, &*self.raw, next, false);
+    }
+    pub unsafe fn sync_header(&self) {
+        let st = &*self.raw;
+        if let Some(hdr) = st.header.borrow().as_ref() {
+            hdr.sync_rect(st.rect.get());
         }
     }
-
+    #[cfg(test)]
+    pub unsafe fn apply_preset(&self, preset: FramePreset) {
+        let st = &*self.raw;
+        st.preset.set(preset);
+        let next = from_b(presets::apply_preset(
+            to_b(st.rect.get()),
+            to_b(st.monitor),
+            preset,
+        ));
+        apply_new_rect(self.hwnd, st, next, true);
+    }
     pub unsafe fn set_recording_state(&self, recording: bool, paused: bool) {
         let changed_rec = (*self.raw).recording.replace(recording) != recording;
         let changed_pause = (*self.raw).paused.replace(paused) != paused;
         if changed_rec && recording {
             (*self.raw).end_drag(self.hwnd);
+            (*self.raw).header.borrow_mut().take();
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | (WS_EX_TRANSPARENT.0 as isize));
         }
@@ -419,11 +235,21 @@ impl FrameOverlay {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
+    pub unsafe fn set_follow_guide(&self, show: bool) {
+        if (*self.raw).follow_guide.replace(show) != show {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+    #[cfg(test)]
+    pub fn has_follow_guide(&self) -> bool {
+        unsafe { (*self.raw).follow_guide.get() }
+    }
 }
 
 impl Drop for FrameOverlay {
     fn drop(&mut self) {
         unsafe {
+            (*self.raw).header.borrow_mut().take();
             if IsWindow(Some(self.hwnd)).as_bool() {
                 SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 let _ = DestroyWindow(self.hwnd);

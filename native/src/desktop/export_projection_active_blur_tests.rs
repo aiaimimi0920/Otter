@@ -45,6 +45,43 @@ fn weight(offset: i32, sigma: f64) -> f64 {
 }
 
 #[test]
+fn projection_active_blur_attaches_spotlight_against_final_coverage() {
+    let mut editor = blur_editor();
+    editor
+        .begin(Tool::SpotRect, Point { x: 8., y: 8. })
+        .unwrap();
+    editor.extend(Point { x: 20., y: 20. }).unwrap();
+    assert!(editor.commit());
+    let placeholder = BlurImage::new(31, 31, vec![255; 31 * 31 * 4].into(), 6).unwrap();
+    assert!(editor.set_spotlight_blur(6, Some(placeholder)).unwrap());
+    let stamp = editor.document_stamp();
+    let mut pixels = vec![255; 62 * 62 * 4];
+    pixels[0..4].fill(0);
+    let selected = Image {
+        width: 62,
+        height: 62,
+        pixels: pixels.into(),
+    };
+    let geometry = source_resolution::Frame::from(Size {
+        width: 31.,
+        height: 31.,
+    });
+    let snapshot = source_resolution::source_blur::attach_spotlight(
+        &selected,
+        &editor,
+        &geometry,
+        editor.export_snapshot(),
+        &false.into(),
+    )
+    .unwrap();
+    let blurred = snapshot.spotlight_blur_image().unwrap();
+    assert_eq!((blurred.width(), blurred.height()), (62, 62));
+    assert_eq!(&blurred.pixels()[..8], &[0, 0, 0, 0, 255, 255, 255, 255]);
+    assert!(stamp.matches(&editor));
+    assert_eq!(editor.spotlight_blur_image().unwrap().pixels()[3], 255);
+}
+
+#[test]
 fn projection_active_blur_recomputes_natural_density_with_crop_neighborhood_and_exact_strength() {
     let image = impulse();
     let mut editor = blur_editor();

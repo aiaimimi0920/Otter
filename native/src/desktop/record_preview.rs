@@ -4,11 +4,16 @@ use super::*;
 use crate::{desktop::image::Image, pixels};
 use std::io::{BufReader, Seek};
 
+const MAX_PREVIEW_SAMPLES: usize = 48;
+const MAX_THUMB_SIDE: u32 = 480;
+
 pub(super) struct Preview {
     pub audio: bool,
+    pub waveform: Option<[u8; 64]>,
     pub duration: u32,
     pub bytes: u64,
     pub dimensions: (u32, u32),
+    pub idle_spans: Vec<[u32; 2]>,
     frames: Vec<(u32, Image)>,
 }
 
@@ -27,9 +32,9 @@ fn check(stop: &AtomicBool) -> io::Result<()> {
 }
 
 fn thumbnail(rgb: &[u8], w: u32, h: u32, stride: usize) -> io::Result<Image> {
-    let scale = w.max(h).max(256);
-    let width = (w * 256 / scale).max(1);
-    let height = (h * 256 / scale).max(1);
+    let scale = w.max(h).max(MAX_THUMB_SIDE);
+    let width = (w * MAX_THUMB_SIDE / scale).max(1);
+    let height = (h * MAX_THUMB_SIDE / scale).max(1);
     let len = (width * height * 4) as usize;
     let lease = pixels::reserve(len).ok_or_else(|| io::Error::other("preview thumbnail budget"))?;
     let mut data = Vec::with_capacity(len);
@@ -70,15 +75,29 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
         return Err(io::Error::other("invalid preview extent"));
     }
     let duration = total as u32;
+    let target_samples = (decoder.num_frames() as usize)
+        .clamp(1, MAX_PREVIEW_SAMPLES)
+        .min(duration as usize)
+        .max(1);
     let stride = if decoder.has_alpha() { 4 } else { 3 };
     let count = (w * h) as usize;
-    let _working = pixels::reserve(count * (stride + 4))
+    let _working = pixels::reserve(count * (2 * stride + 4))
         .ok_or_else(|| io::Error::other("preview decoding budget"))?;
     decoder.set_memory_limit(256 << 20);
     let mut rgb = vec![0; count * stride];
-    let mut frames = Vec::new();
+    let mut previous = vec![0; rgb.len()];
+    let mut frames = Vec::with_capacity(target_samples);
+    let mut idle_spans = Vec::new();
+    let mut run_start = 0u32;
     let mut start = 0u32;
-    let mut point = 0;
+    let mut point = 0usize;
+    let sample_at = |i: usize| -> u32 {
+        if target_samples <= 1 {
+            0
+        } else {
+            ((u64::from(i as u32) * u64::from(duration - 1)) / (target_samples as u64 - 1)) as u32
+        }
+    };
     for _ in 0..decoder.num_frames() {
         check(stop)?;
         let ms = decoder.read_frame(&mut rgb).map_err(io::Error::other)?;
@@ -86,29 +105,41 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
             .checked_add(ms)
             .filter(|&t| ms > 0 && t <= duration)
             .ok_or_else(|| io::Error::other("invalid preview timeline"))?;
-        let sample = |i| i * (duration - 1) / 7;
-        if point < 8 && sample(point) < end {
+        if start != 0 && rgb != previous {
+            if start - run_start >= otter_core::record_timeline_edits::IDLE_MIN_MS {
+                idle_spans.push([run_start, start]);
+            }
+            run_start = start;
+        }
+        if point < target_samples && sample_at(point) < end {
             frames.push((start, thumbnail(&rgb, w, h, stride)?));
-            while point < 8 && sample(point) < end {
+            while point < target_samples && sample_at(point) < end {
                 point += 1;
             }
         }
+        std::mem::swap(&mut rgb, &mut previous);
         start = end;
     }
     if start != duration || frames.is_empty() {
         return Err(io::Error::other("incomplete preview timeline"));
     }
+    if duration - run_start >= otter_core::record_timeline_edits::IDLE_MIN_MS {
+        idle_spans.push([run_start, duration]);
+    }
     drop(decoder);
     check(stop)?;
     movie.rewind()?;
     let audio = movie.has_audio();
+    let waveform = movie.audio_waveform();
     Ok((
         movie,
         Preview {
             audio,
+            waveform,
             duration,
             bytes,
             dimensions: (w, h),
+            idle_spans,
             frames,
         },
     ))

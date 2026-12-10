@@ -4,6 +4,8 @@ use desktop::{
     node_menu::art_picker::{model::Snapshot, tests as fixture},
     Apartment,
 };
+#[path = "application_add_art_autosave_tests.rs"]
+mod autosave;
 unsafe fn app() -> Application {
     let (instance, doc) = fixture::document();
     let app = Application::new(instance, doc);
@@ -16,11 +18,26 @@ unsafe fn request(app: &Application) -> Request {
         .request(0, &doc.state)
         .unwrap()
 }
+unsafe fn window_rect(hwnd: HWND) -> RECT {
+    let mut rect = RECT::default();
+    GetWindowRect(hwnd, &mut rect).unwrap();
+    rect
+}
+
+fn size(rect: RECT) -> (i32, i32) {
+    (rect.right - rect.left, rect.bottom - rect.top)
+}
+
 #[test]
-fn new_shader_art_inherits_source_pin_size_without_changing_other_art_defaults() {
+fn new_backend_art_copies_each_source_window_axis_with_a_minimum() {
     unsafe {
         let _apartment = Apartment::new().unwrap();
-        for (shader, expected) in [(true, (760, 420)), (false, (320, 240))] {
+        for (shader, (width, height), expected) in [
+            (false, (100, 80), (320, 240)),
+            (true, (760, 80), (760, 240)),
+            (false, (100, 420), (320, 420)),
+            (true, (760, 420), (760, 420)),
+        ] {
             let instance = desktop::workspace_window_fixture::register();
             let state = State::new(
                 Some(crate::image_decode::Image {
@@ -38,18 +55,14 @@ fn new_shader_art_inherits_source_pin_size_without_changing_other_art_defaults()
                 crate::pin_geometry::PinRect {
                     x: 100,
                     y: 120,
-                    width: 760,
-                    height: 420,
+                    width,
+                    height,
                 },
             )
             .unwrap();
-            let size = |hwnd| {
-                let mut rect = RECT::default();
-                GetWindowRect(hwnd, &mut rect).unwrap();
-                (rect.right - rect.left, rect.bottom - rect.top)
-            };
             let hwnd = doc.window.0;
-            assert_eq!(size(hwnd), (760, 420));
+            let original = window_rect(hwnd);
+            assert_eq!(size(original), (width as i32, height as i32));
             let mut app = Application::new(instance, doc);
             app.catalog.borrow_mut().loaded = Some(fixture::catalog(|raw| {
                 if shader {
@@ -59,8 +72,14 @@ fn new_shader_art_inherits_source_pin_size_without_changing_other_art_defaults()
             let pending = request(&app);
             app.add_connected_art(&source, pending).unwrap();
             let child = &app.documents[1];
-            assert_eq!(size(child.window.0), expected, "shader={shader}");
-            assert_eq!(size(hwnd), (760, 420));
+            let frame = window_rect(child.window.0);
+            assert_eq!(
+                size(frame),
+                expected,
+                "shader={shader}, source={width}x{height}"
+            );
+            assert_eq!((frame.left, frame.top), (original.right + 50, original.top));
+            assert_eq!(window_rect(hwnd), original);
             let link = &app.workspace.links()[0];
             assert_eq!(link.from_unit, source);
             assert_eq!(link.to_unit, child.state.unit_id);
@@ -69,14 +88,14 @@ fn new_shader_art_inherits_source_pin_size_without_changing_other_art_defaults()
     }
 }
 #[test]
-fn shader_child_frame_stays_within_native_bounds() {
+fn child_frame_stays_within_native_bounds() {
     let edge = RECT {
         left: i32::MAX - 600,
         top: -240,
         right: i32::MAX - 1,
         bottom: 40,
     };
-    let child = child_frame(edge, true);
+    let child = child_frame(edge, edge.right.saturating_add(50), edge.top);
     assert_eq!((child.x, child.y), (i32::MAX - 599, edge.top));
     assert_eq!((child.width, child.height), (599, 280));
 
@@ -95,10 +114,9 @@ fn shader_child_frame_stays_within_native_bounds() {
             ..Default::default()
         },
     ] {
-        assert_eq!(child_frame(rect, true), child_frame(rect, false));
-        assert!(DocumentWindow::valid_physical_frame(child_frame(
-            rect, true
-        )));
+        let frame = child_frame(rect, i32::MAX, i32::MAX);
+        assert_eq!((frame.width, frame.height), (320, 240));
+        assert!(DocumentWindow::valid_physical_frame(frame));
     }
 }
 #[test]
@@ -421,6 +439,19 @@ fn adding_same_local_art_forces_an_independent_child_instead_of_restarting_sourc
         let _apartment = Apartment::new().unwrap();
         let mut app = app();
         local(&mut app);
+        let hwnd = app.documents[0].window.0;
+        SetWindowPos(
+            hwnd,
+            None,
+            100,
+            120,
+            760,
+            180,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        let original = window_rect(hwnd);
+        assert_eq!(size(original), (760, 180));
         let art = app
             .catalog
             .borrow()
@@ -437,6 +468,13 @@ fn adding_same_local_art_forces_an_independent_child_instead_of_restarting_sourc
         let pending = request(&app);
         add_local_child_for_test(&mut app, &source, pending).unwrap();
         assert_eq!(app.documents.len(), 2);
+        let child = window_rect(app.documents[1].window.0);
+        assert_eq!(size(child), (760, 240));
+        assert_eq!(
+            (child.left, child.top),
+            (original.left + 32, original.top + 32)
+        );
+        assert_eq!(window_rect(hwnd), original);
         assert_eq!(app.documents[0].state.unit_id, source);
         assert_eq!(
             app.documents[0].state.local_art_id.as_deref(),

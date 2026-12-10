@@ -178,7 +178,7 @@ fn direct_loopback_muxes_sixty_five_seconds_with_pause_without_pcm_sidecar() {
     }
 }
 #[test]
-fn protected_audio_choice_reads_trimmed_aac_tone_and_rejects_image_formats_and_cancel() {
+fn protected_audio_choice_reads_trimmed_aac_and_requires_explicit_silent_export() {
     unsafe {
         let _runtime = Runtime::new();
         let d = Dir::new();
@@ -187,8 +187,12 @@ fn protected_audio_choice_reads_trimmed_aac_tone_and_rejects_image_formats_and_c
         let dir = dirs.last().unwrap();
         let source = || movie(&d, &stop).with_audio(Some(tones()));
         for (id, fmt) in FORMATS.into_iter().take(2) {
-            assert!(click_with(id, &d, None, true).is_none());
+            let choice = click_with(id, &d, None, true).unwrap();
+            assert_eq!(choice.format, fmt);
+            assert!(choice.strip_audio);
+            // Only an explicit UI confirmation may opt into stripping audio.
             assert!(Staged::prepare_recording(dir, source(), Choice::full(fmt), &stop).is_err());
+            drop(Staged::prepare_recording(dir, source(), choice, &stop).unwrap());
         }
         let c = click_with(22, &d, Some(["100", "250"]), true).unwrap();
         assert_eq!(c.range, Some([100, 250]));

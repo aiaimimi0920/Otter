@@ -182,6 +182,9 @@ fn render(
         selected
     };
     let (geometry, (width, height)) = geometry.for_projection(&selected, editor)?;
+    let prepared = source_resolution::source_blur::attach_spotlight(
+        &selected, editor, &geometry, prepared, cancel,
+    )?;
     let layout = geometry.edit_layout(&selected, editor)?;
     let png = source_resolution::png_source_resolution(
         &selected,

@@ -138,11 +138,7 @@ fn encode_impl(
     }
     root.insert("elements".into(), elements.into());
     root.insert("serialCounter".into(), json!(editor.serial_count()));
-    if editor.elements().iter().any(|s| s.tool.spotlight()) || editor.spotlight_percent() != 60 {
-        root.insert("spotlightPercent".into(), json!(editor.spotlight_percent()));
-    } else {
-        root.remove("spotlightPercent");
-    }
+    frame::write_spotlight(root, editor);
     let mut output = Bounded(Vec::new());
     let mut sink = Cancellable {
         output: &mut output,

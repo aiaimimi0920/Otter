@@ -12,8 +12,11 @@ use windows::Win32::Storage::FileSystem::{
 /// Hash-read limit for one cleanup pass; cache_policy determines disk quota.
 pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 4096;
+#[path = "clipboard_cache_animation.rs"]
+mod animation;
 #[path = "clipboard_cache_cleanup.rs"]
 mod cleanup;
+pub(crate) use animation::stage as stage_animation;
 #[path = "clipboard_cache_eviction.rs"]
 mod eviction;
 #[path = "clipboard_cache_hdr.rs"]
@@ -21,9 +24,38 @@ mod hdr;
 #[path = "clipboard_cache_receipt.rs"]
 mod receipt;
 pub use hdr::stage as stage_hdr;
+pub struct PreparedBatch {
+    entries: Vec<(crate::session_file_write::Staged, String, receipt::Draft)>,
+    _lock: File,
+}
+impl PreparedBatch {
+    /// Commit every staged PNG in selection order while retaining the shared cache lock until Shell finishes.
+    pub(crate) fn commit_drag(self, cancel: &AtomicBool) -> io::Result<(Vec<PathBuf>, File)> {
+        let lock = self._lock.try_clone()?;
+        let mut paths = Vec::with_capacity(self.entries.len());
+        for (staged, stem, receipt) in self.entries {
+            let path = staged.commit_incremented(&stem, Some("png"), cancel)?;
+            let file = receipt::open_published(&path).map_err(|error| {
+                io::Error::other(format!(
+                    "Clipboard PNG retained at {}; ownership receipt failed: {error}",
+                    path.display()
+                ))
+            })?;
+            receipt.publish(&path, &file).map_err(|error| {
+                io::Error::other(format!(
+                    "Clipboard PNG retained at {}; ownership receipt failed: {error}",
+                    path.display()
+                ))
+            })?;
+            paths.push(ordinary_path(path)?);
+        }
+        Ok((paths, lock))
+    }
+}
 pub struct Prepared {
     staged: crate::session_file_write::Staged,
     stem: String,
+    extension: &'static str,
     receipt: receipt::Draft,
     // The exclusive file handle spans admission, staging, and publication; processes cannot simultaneously consume the same remaining capacity.
     _lock: File,
@@ -50,7 +82,7 @@ impl Prepared {
     fn publish(self, cancel: &AtomicBool, leased: bool) -> io::Result<(PathBuf, Option<File>)> {
         let path = self
             .staged
-            .commit_incremented(&self.stem, Some("png"), cancel)?;
+            .commit_incremented(&self.stem, Some(self.extension), cancel)?;
         let file = receipt::open_published(&path).map_err(|error| {
             let step = if leased {
                 "original lease"
@@ -124,17 +156,75 @@ pub fn stage_with_policy(
             "Invalid clipboard PNG signature",
         ));
     }
-    let (directory, lock) = admit_staging(profile, stem, png.len() as u64, cancel, policy)?;
-    let receipt = receipt::Draft::new(&png)?;
+    stage_encoded(profile, stem, png, "png", cancel, policy)
+}
+
+fn stage_encoded(
+    profile: &Path,
+    stem: &str,
+    bytes: crate::pixels::Pixels,
+    extension: &'static str,
+    cancel: &AtomicBool,
+    policy: crate::cache_policy::Policy,
+) -> io::Result<Prepared> {
+    let (directory, lock) = admit_staging(profile, stem, bytes.len() as u64, cancel, policy)?;
+    let receipt = receipt::Draft::new(&bytes)?;
     let staged = crate::session_file_write::Staged::prepare_bytes(
-        &directory.join("pending.png"),
-        png,
+        &directory.join(format!("pending.{extension}")),
+        bytes,
         cancel,
     )?;
     Ok(Prepared {
         staged,
         stem: stem.into(),
+        extension,
         receipt,
+        _lock: lock,
+    })
+}
+pub fn stage_batch_with_policy(
+    profile: &Path,
+    items: Vec<(String, crate::pixels::Pixels)>,
+    cancel: &AtomicBool,
+    policy: crate::cache_policy::Policy,
+) -> io::Result<PreparedBatch> {
+    check(cancel)?;
+    if items.is_empty() || items.len() > 32 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid clipboard batch size",
+        ));
+    }
+    let mut total_incoming = 0u64;
+    for (stem, png) in &items {
+        if stem.len() > crate::file_naming::MAX_CONTEXT_BYTES
+            || png.len() as u64 > 257 * 1024 * 1024
+            || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid clipboard PNG input",
+            ));
+        }
+        let item_total = (png.len() as u64)
+            .checked_add(receipt::MAX_BYTES as u64)
+            .ok_or_else(full)?;
+        total_incoming = total_incoming.checked_add(item_total).ok_or_else(full)?;
+    }
+    let (directory, lock) = admit_staging_total(profile, total_incoming, cancel, policy)?;
+    let mut entries = Vec::with_capacity(items.len());
+    for (index, (stem, png)) in items.into_iter().enumerate() {
+        check(cancel)?;
+        let receipt = receipt::Draft::new(&png)?;
+        let staged = crate::session_file_write::Staged::prepare_bytes(
+            &directory.join(format!("pending-{index}.png")),
+            png,
+            cancel,
+        )?;
+        entries.push((staged, stem, receipt));
+    }
+    Ok(PreparedBatch {
+        entries,
         _lock: lock,
     })
 }
@@ -145,23 +235,37 @@ fn admit_staging(
     cancel: &AtomicBool,
     policy: crate::cache_policy::Policy,
 ) -> io::Result<(PathBuf, File)> {
+    if stem.len() > crate::file_naming::MAX_CONTEXT_BYTES || incoming > 257 * 1024 * 1024 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid clipboard cache input",
+        ));
+    }
+    admit_staging_total(
+        profile,
+        incoming + receipt::MAX_BYTES as u64,
+        cancel,
+        policy,
+    )
+}
+fn admit_staging_total(
+    profile: &Path,
+    incoming_total: u64,
+    cancel: &AtomicBool,
+    policy: crate::cache_policy::Policy,
+) -> io::Result<(PathBuf, File)> {
     let policy = policy
         .validate()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     check(cancel)?;
-    if !profile.is_absolute()
-        || stem.len() > crate::file_naming::MAX_CONTEXT_BYTES
-        || incoming > 257 * 1024 * 1024
-    {
+    if !profile.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Invalid clipboard cache input",
         ));
     }
     // Validate only the owning PNG encoder's container here; do not treat arbitrary external input as a fully decoded PNG.
-    if policy.temp_cache_max_bytes != 0
-        && incoming + receipt::MAX_BYTES as u64 > policy.temp_cache_max_bytes
-    {
+    if policy.temp_cache_max_bytes != 0 && incoming_total > policy.temp_cache_max_bytes {
         return Err(full());
     }
     let directory = profile.join("clipboard_cache");
@@ -180,7 +284,6 @@ fn admit_staging(
             "Invalid clipboard cache lock",
         ));
     }
-    let incoming_total = incoming + receipt::MAX_BYTES as u64;
     eviction::admit_staging(&directory, incoming_total, policy, cancel)?;
     Ok((directory, lock))
 }

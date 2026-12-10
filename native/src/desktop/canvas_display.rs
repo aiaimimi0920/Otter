@@ -67,17 +67,19 @@ impl Canvas {
                         crate::desktop::frame_style_draw::Frame::new(self.frame_style, size, dpi);
                     let _rounded = frame_style.clip(target, &self.factory)?;
                     let clipped = super::super::render_frame::Clip::push(target, &clip);
-                    // Use the shared non-erasing path and retire the old eraser-geometry cache too.
-                    resources.raster.draw_interleaved(
-                        target,
-                        &base,
-                        &clip,
-                        None,
-                        (self.viewport, projection),
-                        || frame_style.border_over_clip(target, &clip),
-                    )?;
+                    let border = || frame_style.border_over_clip(target, &clip);
+                    let mut sharp = |with_border| {
+                        resources.raster.draw_interleaved(
+                            target,
+                            &base,
+                            &clip,
+                            None,
+                            (self.viewport, projection),
+                            || if with_border { border() } else { Ok(()) },
+                        )
+                    };
                     if let Some(editor) = editor {
-                        annotations::draw_layers(
+                        annotations::draw_scene(
                             target,
                             &resources.brush,
                             editor,
@@ -85,8 +87,15 @@ impl Canvas {
                             Default::default(),
                             &mut resources.effects,
                             pass,
+                            Some(annotations::RasterScene {
+                                opacity: 1.0,
+                                allow_blur: true,
+                                sharp: &mut sharp,
+                                border: &mut || border(),
+                            }),
                         )?;
                     } else {
+                        sharp(true)?;
                         resources.effects.retain_tools(false, false);
                         resources.effects.annotations = Default::default();
                     }
@@ -106,6 +115,7 @@ impl Canvas {
                     if self.show_lock_marks {
                         crate::desktop::group_lock::pin::marks(target, &resources.brush);
                     }
+                    self.pixel_hover.paint(target)?;
                     Ok(())
                 },
             )

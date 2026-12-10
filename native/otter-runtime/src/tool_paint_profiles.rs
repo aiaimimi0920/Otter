@@ -78,6 +78,22 @@ impl Profiles {
     }
 }
 
+impl super::ToolProfiles {
+    pub fn serial_preset_style(&self) -> StrokeStyle {
+        self.serial_style
+    }
+    pub fn remember_serial_preset_paint(&mut self, paint: otter_core::tool_style_presets::Paint) {
+        self.serial_style = paint.apply(self.serial_style);
+    }
+    pub fn redact_preset_color(&self) -> Color {
+        self.solid_redact_color
+    }
+    pub fn remember_redact_preset(&mut self, preset: otter_core::tool_style_presets::Redact) {
+        self.solid_redact_width = preset.width;
+        self.solid_redact_color = preset.solid_color;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

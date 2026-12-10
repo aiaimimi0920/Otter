@@ -42,6 +42,7 @@ pub(super) fn state(state: &crate::desktop::State) -> bool {
         || state.crop_job.borrow().is_some()
         || state.rasterize_job.borrow().is_some()
         || state.blur_job.borrow().is_busy()
+        || state.spotlight_blur_job.borrow().is_busy()
         || state.erase_job.borrow().is_busy()
         || state.resize_job.borrow().is_busy()
         || state.flip_job.borrow().is_busy()

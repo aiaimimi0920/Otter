@@ -20,6 +20,7 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
         )?;
     }
     super::super::reference_ui::append_menu(menu.0, state)?;
+    super::super::pin_anim_extract::menu(menu.0, state)?;
     if state.canvas.borrow().pinned {
         super::super::extension_structured_input::append(menu.0, state)?;
         if super::super::ai_clipboard_handoff::eligible(state) {

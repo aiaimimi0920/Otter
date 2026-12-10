@@ -46,7 +46,10 @@ pub(super) fn allows(command: usize) -> bool {
                 | super::capture_input::LONG_RECORDING
                 | super::capture_input::LONG_VERTICAL
                 | super::capture_input::LONG_HORIZONTAL
+                | super::capture_input::SILENT_OCR
+                | super::capture_input::QUICK_SAVE
                 | super::tray::COMMAND
+                | super::capture_history_ui::COMMAND
                 | super::global_capture::COMMAND
                 | super::capture_protection::COMMAND
         )

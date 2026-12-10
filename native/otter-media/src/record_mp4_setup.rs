@@ -51,17 +51,18 @@ impl Mp4 {
         file: &std::fs::File,
         limit: u64,
         size: [u32; 2],
+        fps: u32,
         stop: &AtomicBool,
-        loopback: bool,
+        with_audio: bool,
     ) -> Result<Self> {
         running(stop)?;
         let _runtime = Runtime::start()?;
         Self::configure(
             &disk::stream(file, limit)?,
             size,
-            60,
+            fps,
             stop,
-            loopback,
+            with_audio,
             3_000_000,
         )
     }

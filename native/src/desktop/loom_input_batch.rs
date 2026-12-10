@@ -215,6 +215,7 @@ struct Resource {
     image: Inline,
 }
 pub struct PreparedBatch {
+    pub(crate) wipe_ports: Option<[String; 2]>,
     dependencies: Vec<(UnitId, SourceStamp)>,
     pub target: UnitId,
     target_stamp: DocumentStamp,
@@ -232,6 +233,28 @@ impl Freshness {
     }
 }
 impl PreparedBatch {
+    pub(crate) fn decode_wipe_inputs(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Result<Option<[crate::desktop::image::Image; 2]>, ()> {
+        let Some([a, b]) = &self.wipe_ports else {
+            return Ok(None);
+        };
+        let _apartment = crate::desktop::Apartment::new().map_err(|_| ())?;
+        let decode = |port: &str| {
+            let resource = self
+                .resources
+                .iter()
+                .find(|resource| resource.port == port)
+                .ok_or(())?;
+            crate::desktop::image::Image::from_encoded_with_cancel(&resource.image.png(), &|| {
+                cancel.load(Ordering::Acquire)
+            })
+            .map_err(|_| ())
+        };
+        Ok(Some([decode(a)?, decode(b)?]))
+    }
+
     pub(crate) fn pngs(&self) -> impl ExactSizeIterator<Item = crate::pixels::Pixels> + '_ {
         self.resources.iter().map(|resource| resource.image.png())
     }
@@ -283,6 +306,7 @@ impl PreparedBatch {
     #[cfg(test)]
     pub(crate) fn empty_for_test(target: UnitId, editor: &Editor) -> Self {
         Self {
+            wipe_ports: None,
             dependencies: Vec::new(),
             target,
             target_stamp: editor.document_stamp(),
@@ -376,6 +400,7 @@ pub(super) fn prepare(
         return Err(Error::Cancelled);
     }
     Ok(PreparedBatch {
+        wipe_ports: None,
         dependencies: Vec::new(),
         target,
         target_stamp,

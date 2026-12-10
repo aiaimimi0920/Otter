@@ -24,6 +24,7 @@ fn pin_tree_matches_main_order_and_only_adds_clipboard() {
         reference::append_menu(menu.0, &state).unwrap();
         let tree = contents(&state, menu.0, false).unwrap().tree;
         let labels: Vec<_> = tree.iter().map(|item| item.label.as_str()).collect();
+        let history_label = format!("{}\tCtrl+H", crate::ui_text::text("capture-history-menu"));
         assert_eq!(
             labels,
             [
@@ -36,12 +37,19 @@ fn pin_tree_matches_main_order_and_only_adds_clipboard() {
                 crate::ui_text::text("library-favorites"),
                 crate::ui_text::text("library-empty-favorites"),
                 "",
-                crate::ui_text::text("clipboard-history")
+                crate::ui_text::text("clipboard-history"),
+                history_label.as_str(),
             ]
         );
         for i in [2, 6, 9] {
             assert!(tree[i].children.is_some());
         }
+        assert!(tree[10].children.is_none());
+        assert!(tree[10].enabled);
+        assert_eq!(
+            tree[10].command,
+            crate::desktop::capture_history_ui::COMMAND
+        );
         for i in [4, 8] {
             assert!(tree[i].separator);
         }

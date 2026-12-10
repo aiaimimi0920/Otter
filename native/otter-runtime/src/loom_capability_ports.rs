@@ -63,7 +63,7 @@ impl Capability<'_> {
     pub fn has_input_definitions(&self) -> bool {
         self.raw.get("inputs").is_some_and(Value::is_array)
     }
-    pub fn inputs(&self) -> impl Iterator<Item = Port<'_>> {
+    pub fn inputs(&self) -> impl Iterator<Item = Port<'_>> + Clone {
         self.raw
             .get("inputs")
             .and_then(Value::as_array)
@@ -71,7 +71,7 @@ impl Capability<'_> {
             .flatten()
             .filter_map(port)
     }
-    pub fn outputs(&self) -> impl Iterator<Item = Port<'_>> {
+    pub fn outputs(&self) -> impl Iterator<Item = Port<'_>> + Clone {
         self.raw
             .get("outputs")
             .and_then(Value::as_array)

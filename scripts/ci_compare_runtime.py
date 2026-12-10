@@ -24,6 +24,11 @@ def coverage(receipt):
                                        or row["workspaceUnwritten"] is not True))
                 or (row["label"] == "pinned-session-check" and row["sourceUnchanged"] is not True)):
             raise ValueError(f"Unverified startup probe: {row['label']}")
+    resident = receipt.get("residentStartup", {})
+    if (resident.get("status") != "cancelled" or resident.get("exitCode") != 1460
+            or resident.get("timeoutSeconds") != 30 or resident.get("workspaceReady") is not True
+            or resident.get("privateDesktop") is not True):
+        raise ValueError("Unverified startup probe: resident-startup")
     keys = ("label", "timeoutSeconds", "expectedExitCode", "status", "exitCode",
             "markerFound", "missingMarkers", "sessionFixtureResidues",
             "workspaceUnwritten", "sourceUnchanged")
@@ -45,4 +50,4 @@ def compare(direct, archive):
 if __name__ == "__main__":
     direct, archive = (json.loads(Path(path).read_text(encoding="utf-8")) for path in sys.argv[1:])
     compare(direct, archive)
-    print(f"Identical Release EXE/DLL and all {len(CASES)} startup contracts verified in both launch modes.")
+    print(f"Identical Release EXE/DLL and all {len(CASES) + 1} startup contracts verified in both launch modes.")

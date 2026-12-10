@@ -19,6 +19,10 @@ pub const MAX_RIFF_WEBP_BYTES: u64 = u32::MAX as u64;
 /// arbitrary pixels opaque and have the RGB encoder discard their alpha.
 pub struct OpaqueFrame(Pixels);
 impl OpaqueFrame {
+    pub(crate) fn into_pixels(self) -> Pixels {
+        self.0
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }

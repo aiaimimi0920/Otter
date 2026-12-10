@@ -9,13 +9,28 @@ pub(super) unsafe fn complete(hwnd: HWND, state: &State, id: usize) -> bool {
         desktop::export_job::EXPORT_TIMER => desktop::export_job::finish(hwnd, state),
         desktop::open_job::OPEN_TIMER => desktop::open_job::finish(hwnd, state, false),
         desktop::blur_input::TIMER => desktop::blur_input::poll(hwnd, state),
+        desktop::spotlight_blur_input::TIMER => desktop::spotlight_blur_input::poll(hwnd, state),
         desktop::erase_input::TIMER => desktop::erase_input::poll(hwnd, state),
         desktop::resize_input::TIMER => desktop::resize_input::poll(hwnd, state),
         desktop::flip_input::TIMER => desktop::flip_input::poll(hwnd, state),
         desktop::rotate_input::TIMER => desktop::rotate_input::poll(hwnd, state),
         desktop::crop_apply::TIMER => desktop::crop_apply::poll(hwnd, state),
         desktop::rasterize_input::TIMER => desktop::rasterize_input::poll(hwnd, state),
+        desktop::silent_ocr_job::TIMER => desktop::silent_ocr_job::poll(hwnd, state),
+        desktop::silent_quick_save::TIMER => desktop::silent_quick_save::poll(hwnd, state),
         _ => return false,
     }
     true
+}
+
+pub(super) unsafe fn cancel_all(hwnd: HWND, state: &State) {
+    desktop::copy_job::cancel(state);
+    state.blur_job.borrow_mut().cancel();
+    desktop::spotlight_blur_input::cancel(hwnd, state);
+    state.erase_job.borrow_mut().cancel();
+    desktop::rasterize_input::cancel(state);
+    state.resize_job.borrow().cancel();
+    state.flip_job.borrow().cancel();
+    desktop::crop_apply::cancel(state);
+    desktop::open_job::cancel(state);
 }

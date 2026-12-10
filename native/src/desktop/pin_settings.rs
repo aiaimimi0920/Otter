@@ -40,6 +40,8 @@ pub(super) const RADIUS: u16 = 108;
 pub(super) const OPACITY_LOCK: u16 = 111;
 pub(super) const ROTATE_CCW: u16 = 112;
 pub(super) const ROTATE_CW: u16 = 113;
+pub(super) const PIXEL_CRISP: u16 = 114;
+pub(super) const PIXEL_GRID: u16 = 115;
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -54,11 +56,12 @@ pub(super) struct Session {
     mini: bool,
     display: Option<std::sync::Arc<()>>,
     style: crate::pin_frame_style::Style,
+    pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
     text_stamp: Option<super::extension_document::Stamp>,
     text_feedback: Option<text::Feedback>,
     connections: connections::Session,
 }
-fn ready(state: &State) -> bool {
+pub(super) fn ready(state: &State) -> bool {
     ready_with(state, Availability::capture(state))
 }
 fn ready_with(state: &State, available: Option<Availability>) -> bool {
@@ -214,6 +217,7 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         || s.mini != mini
         || !same_display
         || s.style != c.frame_style
+        || s.pixel_view != state.pixel_view.get()
     {
         s.context = s.context.wrapping_add(1);
         s.target = Some(MenuTarget::capture(&c));
@@ -221,6 +225,7 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         s.mini = mini;
         s.display = identity;
         s.style = c.frame_style;
+        s.pixel_view = state.pixel_view.get();
     }
     // Translation does not change field semantics or retire drafts; commits still validate the latest screen rectangle, and size changes still advance generation.
     s.frame = Some(frame);
@@ -232,10 +237,17 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         .unwrap_or(&c.editor)
         .mirror_state();
     let mut sections = vec![
-        fields::fields(frame, dpi, c.window_opacity, c.frame_style, mirror)
-            .into_iter()
-            .map(|f| (f, true))
-            .collect(),
+        fields::with_pixel_view(
+            frame,
+            dpi,
+            c.window_opacity,
+            c.frame_style,
+            mirror,
+            state.pixel_view.get(),
+        )
+        .into_iter()
+        .map(|f| (f, true))
+        .collect(),
         text::fields(s.text_feedback.as_ref())
             .into_iter()
             .map(|f| (f, true))
@@ -359,6 +371,7 @@ pub(in crate::desktop) unsafe fn execute_with(
             || s.mini != c.minified.is_some()
             || !same_display
             || s.style != c.frame_style
+            || s.pixel_view != state.pixel_view.get()
             || !s.target.as_ref().is_some_and(|t| t.matches(&c))
             || !s
                 .text_stamp
@@ -372,114 +385,8 @@ pub(in crate::desktop) unsafe fn execute_with(
         super::tool_panel::refresh(owner);
         return Ok(());
     }
-    match id {
-        text::OCR | text::TRANSLATION => copy(owner, state, id)?,
-        BORDER => {
-            let active = state.edit_palette.borrow().active;
-            let next = state
-                .canvas
-                .borrow()
-                .frame_style
-                .toggle(crate::surface_color::Color([
-                    f32::from(active.r) / 255.0,
-                    f32::from(active.g) / 255.0,
-                    f32::from(active.b) / 255.0,
-                    f32::from(active.a) / 255.0,
-                ]));
-            super::pin_settings_history::style(owner, state, next)?;
-        }
-        RADIUS => {
-            let value = edit
-                .value
-                .as_deref()
-                .and_then(|s| s.parse::<u8>().ok())
-                .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid frame corner radius"))?;
-            let next = state
-                .canvas
-                .borrow()
-                .frame_style
-                .with_radius(value)
-                .map_err(|message| Error::new(E_INVALIDARG, message))?;
-            super::pin_settings_history::style(owner, state, next)?;
-        }
-        WIDTH if state.canvas.borrow().minified.is_none() => {
-            let value = edit
-                .value
-                .as_deref()
-                .and_then(|v| v.parse::<i32>().ok())
-                .filter(|v| (32..=8192).contains(v))
-                .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid pin settings width"))?;
-            let current_width = (f64::from(current.width) * 96.0
-                / f64::from(GetDpiForWindow(owner).max(96)))
-            .round() as i32;
-            if value == current_width.max(32) {
-                return Ok(());
-            }
-            let next =
-                super::pin_settings_geometry::width(current, value, GetDpiForWindow(owner).max(96))
-                    .ok_or_else(|| {
-                        Error::new(E_BOUNDS, "Pin settings width exceeds renderer budget")
-                    })?;
-            super::pin_settings_history::resize(owner, state, next)?;
-        }
-        OPACITY => {
-            let value = edit
-                .value
-                .as_deref()
-                .and_then(|v| v.parse::<u32>().ok())
-                .filter(|v| *v <= 100)
-                .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid pin settings opacity"))?;
-            if value == (state.canvas.borrow().window_opacity * 100.0).round() as u32 {
-                return Ok(());
-            }
-            super::pin_settings_history::opacity(owner, state, value as f32 / 100.0)?;
-        }
-        FIT if state.canvas.borrow().minified.is_none() => {
-            let size = {
-                let c = state.canvas.borrow();
-                fields::image_size(state, &c)
-            };
-            if let Some(size) = size {
-                let next = super::pin_settings_geometry::fit(
-                    current,
-                    size,
-                    GetDpiForWindow(owner).max(96),
-                )
-                .ok_or_else(|| Error::new(E_BOUNDS, "Invalid fitted pin settings frame"))?;
-                super::pin_settings_history::resize(owner, state, next)?;
-            }
-        }
-        FLIP_X | FLIP_Y | ROTATE_CCW | ROTATE_CW => {
-            super::rotate_input::execute_setting(owner, state, id);
-        }
-        _ => {}
-    }
-    super::tool_panel::refresh(owner);
-    Ok(())
+    commands::apply(owner, state, id, current, edit.value, copy)
 }
-pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
-    let panel = state.pin_settings.borrow().panel.clone();
-    let Some(panel) = panel.filter(|p| p.contains(message.hwnd)) else {
-        return false;
-    };
-    if let Some(owner) = neuro_mini_ui::owner(state.tool_panel.get()) {
-        if super::clipboard_input::translate(owner, message) {
-            return true;
-        }
-    }
-    if message.message == WM_KEYDOWN
-        && message.wParam.0 == 0x45
-        && windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0
-    {
-        if let Some(owner) = neuro_mini_ui::owner(state.tool_panel.get()) {
-            SendMessageW(
-                owner,
-                message.message,
-                Some(message.wParam),
-                Some(message.lParam),
-            );
-            return true;
-        }
-    }
-    panel.translate(message)
-}
+#[path = "pin_settings_commands.rs"]
+mod commands;
+pub(super) use commands::translate;

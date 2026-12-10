@@ -29,7 +29,7 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
         .unwrap();
         let tid = windows::Win32::System::Threading::GetCurrentThreadId();
         let owner_raw = owner.0 as isize;
-        for pass in 0..3 {
+        for pass in 0..4 {
             let worker = std::thread::spawn(move || {
                 unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
                     let slot = &mut *(lp.0 as *mut (isize, HWND));
@@ -70,6 +70,23 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 }
                 let guard = CloseOnDrop(dialog);
                 let visible = |id| IsWindowVisible(GetDlgItem(Some(dialog), id).unwrap()).as_bool();
+                if pass == 3 {
+                    assert!(visible(zoom::ORIGINAL));
+                    assert!(visible(zoom::CURRENT));
+                    assert!(!visible(zoom::GRID));
+                    SendDlgItemMessageW(dialog, zoom::CURRENT, BM_CLICK, WPARAM(0), LPARAM(0));
+                    assert!(visible(zoom::GRID));
+                    assert_eq!(read_field(dialog, layout::PREVIEW_EXTENT), "64 × 64");
+                    SendDlgItemMessageW(dialog, zoom::ORIGINAL, BM_CLICK, WPARAM(0), LPARAM(0));
+                    assert!(!visible(zoom::GRID));
+                    assert_eq!(read_field(dialog, layout::PREVIEW_EXTENT), "8 × 8");
+                    SendDlgItemMessageW(dialog, zoom::CURRENT, BM_CLICK, WPARAM(0), LPARAM(0));
+                    let _ =
+                        PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
+                    std::mem::forget(guard);
+                    return;
+                }
+                assert!(GetDlgItem(Some(dialog), zoom::ORIGINAL).is_err());
 
                 // Default PNG + Beautify OFF: quality slider & inner frame controls stay hidden.
                 assert!(!visible(layout::QUALITY_ID), "PNG hides quality slider");
@@ -107,7 +124,7 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 assert!(!visible(beautify::FIRST_COLOR));
                 SendDlgItemMessageW(
                     dialog,
-                    beautify::BG_BASE + 8,
+                    beautify::BG_BASE + 9,
                     BM_CLICK,
                     WPARAM(0),
                     LPARAM(0),
@@ -267,13 +284,21 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 opacity: 1.0,
             };
             let preference = preference::Preference::load(Some(&profile)).unwrap();
-            let picked = choose(
+            let picked = choose_zoom(
                 owner,
                 source,
                 "Otter_unit".into(),
                 temp_dir.clone(),
                 &preference,
                 &|| None,
+                (pass == 3).then_some(otter_core::export_zoom_policy::PinZoomSnapshot {
+                    natural_size: (8, 8),
+                    display_size: (64, 64),
+                    pixel_view: otter_core::pin_pixel_view::PixelViewConfig {
+                        crisp_upscale: true,
+                        show_grid: true,
+                    },
+                }),
             )
             .unwrap();
             worker.join().unwrap();
@@ -282,6 +307,13 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                 continue;
             }
             let choice = picked.unwrap();
+            if pass == 3 {
+                let png = choice.draft.encode(&false.into()).unwrap();
+                let image = crate::desktop::export::decode_png(png.to_vec());
+                assert_eq!((image.width, image.height), (64, 64));
+                assert!(choice.draft.source.style.zoom.unwrap().bake_grid);
+                continue;
+            }
             if pass == 2 {
                 let saved = preference.mark.clone();
                 std::fs::write(&choice.path, b"synthetic conflict").unwrap();

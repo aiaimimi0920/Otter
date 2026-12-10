@@ -31,6 +31,7 @@ fn region_key_invalidates_for_view_changes_without_document_or_window_changes() 
         source: 1,
         revision: 2,
         pan: true,
+        wipe: false,
         client: (640, 480),
         dpi: 144,
         viewport: crate::viewport::Viewport {

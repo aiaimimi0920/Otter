@@ -15,10 +15,15 @@ impl History {
                     .as_ref()
                     .is_some_and(|layers| compatible(layers, source))
                     && doc.elements.iter().all(safe)
+                    && doc.spotlight.blur_image.is_none()
             }) && entry
-                .raster
+                .spotlight
                 .as_ref()
-                .is_none_or(|layers| compatible(layers, source))
+                .is_none_or(|spot| spot.blur_image.is_none())
+                && entry
+                    .raster
+                    .as_ref()
+                    .is_none_or(|layers| compatible(layers, source))
                 && entry
                     .annotations
                     .as_ref()

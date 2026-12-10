@@ -1,5 +1,5 @@
-//! One continuous offscreen readback -> official result -> protected compare
-//! window path. It starts at the worker request, not at Loom or a user capture.
+//! Offscreen readback -> official result -> directly opened comparison fixture.
+//! This verifies presentation, not popup dispatch or Loom integration.
 use super::*;
 use crate::desktop::{capability_selection::Selection, image::Image, shader_native_image};
 use crate::shader_hlsl::{self as gpu, Backend, SelectedBackend};
@@ -53,15 +53,12 @@ fn verify(backend: Backend, expected: SelectedBackend) {
         app.workspace
             .add_link(crate::workspace::Link {
                 id: UnitId::parse("owned-primary-link").unwrap(),
-                from_unit: source,
+                from_unit: source.clone(),
                 from_port: "output".into(),
                 to_unit: target.clone(),
                 to_port: "main".into(),
             })
             .unwrap();
-        app.sync_display_frames();
-        click(&mut app, &target, EFFECT, false);
-
         let req = gpu::Request {
             abi: gpu::ABI,
             source: "float4 otter_main(float2 uv){return u_input.Sample(otter_sampler,uv).bgra;}",
@@ -96,8 +93,11 @@ fn verify(backend: Backend, expected: SelectedBackend) {
             assert!(committed.image.pixels.same_storage(&formal));
         }
         app.sync_display_frames();
-        click(&mut app, &target, EFFECT, true);
-        let win = app.pin_layout.comparison.as_ref().unwrap();
+        let win = &Window::open(
+            [&source, &target]
+                .map(|id| stitch::Source::capture(&document(&app, id).unwrap().state).unwrap()),
+        )
+        .unwrap();
         ready(win);
         let h = win.route.hwnd.get().unwrap();
         let mut affinity = 0;

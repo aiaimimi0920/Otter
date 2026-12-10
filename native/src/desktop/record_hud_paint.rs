@@ -1,10 +1,42 @@
-//! Right-angle dark-glass owner-draw renderer for Region Recording 2.0 (`Hud`):
-//! - Prepare Panel (`#12161D` + `#282D37` crisp right-angle border, segment tracks, `W × H` readout,
-//!   explicit `[🔇 不录音 | 🔊 录系统音]` audio segments, clear mode description, `#D9FF38` CTA)
-//! - Active Recording Capsule (pulsing dot + `MM:SS.d` + live `🔊/🔇` audio badge + `MB` + `✎ 标注` + `■ 完成`)
+//! Pin-Strip-aligned (`#090C11` + `#D9FF38` + Direct2D vector icons) owner-draw renderer
+//! for Region Recording 2.0 (`Hud`), matching Otter's Pin Editing Bar (`钉图编辑栏`).
+#[path = "record_hud_buttons.rs"]
+mod hud_buttons;
+#[path = "record_hud_icons.rs"]
+mod icons;
+use icons::{draw_icon, HudIcon};
+
 use super::{layout::*, *};
-use crate::desktop::modal_shell::{self, aa, controls::Style};
+use crate::desktop::modal_shell::{self, aa};
+use hud_buttons::{
+    draw_close_btn, draw_fps_chip, draw_grip, draw_icon_btn, draw_icon_btn_tone, draw_label,
+    draw_mic_btn, draw_record_cta, draw_stop_cta,
+};
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_HOTLIGHT, ODS_SELECTED};
+
+unsafe fn draw_rec_dot(h: HWND, dc: HDC, left: i32, cy: i32, ms: u64, paused: bool) -> i32 {
+    let dot_rgb = if paused {
+        0xF59E0B
+    } else if (ms / 500) % 2 == 0 {
+        theme::REC_RED
+    } else {
+        0x6E1D27
+    };
+    let d = modal_shell::px(h, 7).max(5);
+    aa::rounded(
+        dc,
+        RECT {
+            left,
+            top: cy - d / 2,
+            right: left + d,
+            bottom: cy + (d + 1) / 2,
+        },
+        d / 2,
+        dot_rgb,
+        dot_rgb,
+    );
+    d
+}
 
 pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, s: &Hud) {
     let mut rc = RECT::default();
@@ -12,468 +44,214 @@ pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, s: &Hud) {
         return;
     }
     if s.ui.collapsed.get() {
-        let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-            aa::fill(mem, rc, 0x12161D);
-            let bar_rgb = if s.flags.pause.load(Ordering::Acquire) {
-                0xF59E0B
-            } else {
-                0xEF4444
-            };
-            let inset = RECT {
-                left: rc.left + 2,
-                top: rc.top + 2,
-                right: (rc.right - 2).max(rc.left + 3),
-                bottom: (rc.bottom - 2).max(rc.top + 3),
-            };
-            aa::fill(mem, inset, bar_rgb);
-            Ok(())
-        });
+        paint_collapsed_pill(h, dc, rc, s);
         return;
     }
-    modal_shell::paint_surface(h, dc, &[], None);
-    if s.job.borrow().is_none() {
-        let dy = modal_shell::px(h, DIVIDER_Y_DIP);
-        let pad = modal_shell::px(h, 10);
-        aa::fill(
-            dc,
-            RECT {
-                left: pad,
-                top: dy,
-                right: (rc.right - pad).max(pad + 1),
-                bottom: dy + 1,
-            },
-            modal_shell::BORDER_CARD,
+    let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
+        aa::rounded(
+            mem,
+            rc,
+            modal_shell::px(h, 9),
+            theme::BG_DOCK,
+            theme::BORDER_DOCK,
         );
-    }
+        let divs: &[i32] = if s.job.borrow().is_none() {
+            &PREPARE_DIVIDERS
+        } else {
+            &ACTIVE_DIVIDERS
+        };
+        for &dx in divs {
+            let cx = modal_shell::px(h, dx);
+            let y0 = modal_shell::px(h, 11);
+            aa::fill(
+                mem,
+                RECT {
+                    left: cx,
+                    top: y0,
+                    right: cx + 1,
+                    bottom: (rc.bottom - y0).max(y0 + 2),
+                },
+                theme::DIVIDER,
+            );
+        }
+        Ok(())
+    });
 }
 
-fn item_hot(item: &DRAWITEMSTRUCT) -> bool {
-    let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-    !disabled
-        && (item.itemState.0 & ODS_HOTLIGHT.0 != 0
-            || unsafe { !GetPropW(item.hwndItem, w!("NeuroMini.Button.Hover")).is_invalid() })
+unsafe fn draw_collapsed_mic(mem: HDC, cx: i32, cy: i32, sz: i32, on: bool, ink: u32) {
+    let ibox = RECT {
+        left: cx - sz / 2,
+        top: cy - sz / 2,
+        right: cx + (sz + 1) / 2,
+        bottom: cy + (sz + 1) / 2,
+    };
+    let _ = draw_icon(mem, ibox, HudIcon::Mic { on }, ink, theme::BG_DOCK);
+}
+
+unsafe fn paint_collapsed_pill(h: HWND, dc: HDC, rc: RECT, s: &Hud) {
+    let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
+        let paused = s.flags.pause.load(Ordering::Acquire);
+        let border = if paused {
+            0xF59E0B
+        } else {
+            theme::ACTIVE_BORDER
+        };
+        aa::rounded(mem, rc, modal_shell::px(h, 9), theme::BG_DOCK, border);
+        let ms = s.flags.elapsed.load(Ordering::Acquire);
+        let time_str = format!("{:02}:{:02}", ms / 60_000, (ms / 1000) % 60);
+        let has_mic = s.flags.effective_audio_sources().microphone;
+        let mic_on = has_mic && !s.flags.live_mix.is_mic_muted();
+        let mic_ink = if mic_on {
+            theme::ACTIVE_BORDER
+        } else {
+            theme::TEXT_MUTED
+        };
+        let vertical = (rc.bottom - rc.top) > modal_shell::px(h, 30);
+        let old = s.ui.theme.select_mono(mem, h);
+        if vertical && has_mic {
+            let mid = (rc.top + rc.bottom) / 2 + modal_shell::px(h, 2);
+            let pad = modal_shell::px(h, 7);
+            let d = draw_rec_dot(h, mem, pad, (rc.top + mid) / 2, ms, paused);
+            let trc = RECT {
+                left: pad + d + modal_shell::px(h, 4),
+                right: rc.right - modal_shell::px(h, 4),
+                bottom: mid,
+                ..rc
+            };
+            draw_label(mem, trc, &time_str, theme::TEXT_MAIN, DT_LEFT);
+            draw_collapsed_mic(
+                mem,
+                (rc.left + rc.right) / 2,
+                (mid + rc.bottom) / 2,
+                modal_shell::px(h, 15),
+                mic_on,
+                mic_ink,
+            );
+        } else {
+            let (pad, cy) = (modal_shell::px(h, 8), (rc.top + rc.bottom) / 2);
+            let d = draw_rec_dot(h, mem, pad, cy, ms, paused);
+            let r_pad = modal_shell::px(h, if has_mic { 22 } else { 6 });
+            let trc = RECT {
+                left: pad + d + modal_shell::px(h, 5),
+                right: (rc.right - r_pad).max(pad + d + 8),
+                ..rc
+            };
+            draw_label(mem, trc, &time_str, theme::TEXT_MAIN, DT_LEFT);
+            if has_mic {
+                let sz = modal_shell::px(h, 16);
+                draw_collapsed_mic(mem, rc.right - pad - sz / 2, cy, sz, mic_on, mic_ink);
+            }
+        }
+        let _ = SelectObject(mem, old);
+        Ok(())
+    });
 }
 
 pub(super) unsafe fn draw_item(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) -> bool {
-    let id = item.CtlID as i32;
-    let bg = modal_shell::bg_modal();
-    let loopback = s
-        .flags
-        .audio
-        .lock()
-        .map(|a| *a == otter_runtime::record_session::audio::Source::Loopback)
-        .unwrap_or(false);
+    let (id, active_rec) = (item.CtlID as i32, s.job.borrow().is_some());
+    let sources = s.flags.effective_audio_sources();
+    let direct = s.flags.direct_mp4.load(Ordering::Acquire);
     match id {
-        ID_GRIP => {
-            draw_grip(h, item);
-            true
-        }
-        ID_DIM_READOUT => {
-            draw_dim_readout(h, s, item);
-            true
-        }
-        ID_FULLSCREEN => {
-            modal_shell::controls::draw(item, Style::Ghost, bg);
-            true
-        }
-        ID_FPS_15 | ID_FPS_30 | ID_FPS_60 => {
-            let target = match id {
-                ID_FPS_15 => 15,
-                ID_FPS_30 => 30,
-                _ => 60,
+        ID_GRIP => draw_grip(h, item),
+        ID_ACTIVE_READOUT => draw_active_readout(h, s, item),
+        ID_MODE_TRIM => draw_icon_btn(h, item, HudIcon::Trim, !direct),
+        ID_MODE_DIRECT => draw_icon_btn(h, item, HudIcon::DirectMp4, direct),
+        ID_FPS_15 => draw_fps_chip(h, s, item, s.fps.get() == 15),
+        ID_FPS_30 => draw_fps_chip(h, s, item, s.fps.get() == 30),
+        ID_FPS_60 => draw_fps_chip(h, s, item, s.fps.get() == 60),
+        ID_FULLSCREEN => draw_icon_btn(h, item, HudIcon::Fullscreen, false),
+        ID_FOLLOW_CURSOR => {
+            let enabled = s.flags.follow_enabled.load(Ordering::Acquire);
+            let locked = enabled && s.flags.follow_locked.load(Ordering::Acquire);
+            let tone = match (enabled, locked) {
+                (_, true) => Some((0x3A2A14, 0xF59E0B)),
+                (true, false) => Some((theme::ACTIVE_BG, theme::ACTIVE_BORDER)),
+                _ => None,
             };
-            modal_shell::controls::draw(
-                item,
-                Style::Segment {
-                    active: s.fps.get() == target,
-                },
-                bg,
-            );
-            true
+            draw_icon_btn_tone(h, item, HudIcon::FollowCursor { locked }, tone);
         }
-        ID_MODE_TRIM | ID_MODE_DIRECT => {
-            let direct = s.flags.direct_mp4.load(Ordering::Acquire);
-            let active = if id == ID_MODE_DIRECT {
-                direct
-            } else {
-                !direct
-            };
-            modal_shell::controls::draw(item, Style::Segment { active }, bg);
-            true
+        ID_AUDIO_SYS => draw_icon_btn(
+            h,
+            item,
+            HudIcon::Speaker {
+                on: sources.loopback,
+            },
+            sources.loopback,
+        ),
+        ID_AUDIO_MIC => {
+            let muted = s.flags.live_mix.is_mic_muted();
+            draw_mic_btn(h, s, item, sources.microphone, muted);
         }
-        ID_AUDIO_MUTE => {
-            draw_toggle_card(h, item, !loopback);
-            true
+        ID_WEBCAM_PIP => {
+            let on = s.flags.webcam_frame.is_active();
+            draw_icon_btn(h, item, HudIcon::Webcam { on }, on);
         }
-        ID_AUDIO_SYS => {
-            draw_toggle_card(h, item, loopback);
-            true
-        }
-        ID_DELAY_3S => {
-            draw_toggle_card(h, item, s.ui.countdown_enabled.get());
-            true
-        }
-        ID_HINT_SUMMARY => {
-            draw_prepare_summary(h, s, loopback, item);
-            true
-        }
-        ID_ACTIVE_READOUT => {
-            draw_active_readout(h, s, loopback, item);
-            true
-        }
-        ID_REC_BOARD => {
-            let on =
-                s.ui.board_session
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|b| !b.is_closed());
-            draw_toggle_card(h, item, on);
-            true
-        }
+        ID_BURNIN_RIPPLE => draw_icon_btn(
+            h,
+            item,
+            HudIcon::Ripple,
+            s.flags.burnin.ripples_enabled.load(Ordering::Acquire),
+        ),
+        ID_BURNIN_KEYS => draw_icon_btn(
+            h,
+            item,
+            HudIcon::Keycap,
+            s.flags.burnin.keycast_enabled.load(Ordering::Acquire),
+        ),
+        ID_DELAY_3S => draw_icon_btn(h, item, HudIcon::Timer3s, s.ui.countdown_enabled.get()),
+        ID_REC_BOARD => draw_icon_btn(
+            h,
+            item,
+            HudIcon::BoardPen,
+            s.ui.board_session
+                .borrow()
+                .as_ref()
+                .is_some_and(|b| !b.is_closed()),
+        ),
+        12 if !active_rec => draw_record_cta(h, s, item, s.ui.countdown_overlay.borrow().is_some()),
         12 => {
-            if s.job.borrow().is_none() {
-                if let Some(rem) = s.remaining_countdown_secs() {
-                    draw_primary_override(h, item, &format!("⏱ {rem}s…"));
-                } else {
-                    draw_primary_override(h, item, ui_text::text("record-start-cta"));
-                }
+            let paused = s.flags.pause.load(Ordering::Acquire);
+            let icon = if paused {
+                HudIcon::Play
             } else {
-                modal_shell::controls::draw(item, Style::Ghost, bg);
-            }
-            true
+                HudIcon::Pause
+            };
+            draw_icon_btn(h, item, icon, paused);
         }
-        13 => {
-            draw_primary_override(h, item, ui_text::text("record-finish-cta"));
-            true
-        }
-        2 => {
-            draw_close_glyph(h, item, s.job.borrow().is_some());
-            true
-        }
-        _ => false,
+        13 => draw_stop_cta(h, s, item),
+        2 => draw_close_btn(h, item, active_rec),
+        _ => return false,
     }
+    true
 }
 
-unsafe fn select_font(dc: HDC, h: HWND, bold_weight: bool) -> (HGDIOBJ, Option<HFONT>) {
-    let base = SendMessageW(h, WM_GETFONT, None, None);
-    let f = if base.0 != 0 {
-        HGDIOBJ(base.0 as _)
-    } else {
-        GetStockObject(DEFAULT_GUI_FONT)
-    };
-    let old = SelectObject(dc, f);
-    if bold_weight {
-        let mut lf = LOGFONTW::default();
-        if GetObjectW(
-            f,
-            std::mem::size_of::<LOGFONTW>() as i32,
-            Some((&mut lf as *mut LOGFONTW).cast()),
-        ) != 0
-        {
-            lf.lfWeight = 600;
-            let hf = CreateFontIndirectW(&lf);
-            if !hf.is_invalid() {
-                SelectObject(dc, HGDIOBJ(hf.0));
-                return (old, Some(hf));
-            }
-        }
-    }
-    (old, None)
-}
-
-unsafe fn restore_font(dc: HDC, pair: (HGDIOBJ, Option<HFONT>)) {
-    let _ = SelectObject(dc, pair.0);
-    if let Some(hf) = pair.1 {
-        let _ = DeleteObject(HGDIOBJ(hf.0));
-    }
-}
-
-unsafe fn draw_grip(h: HWND, item: &DRAWITEMSTRUCT) {
+unsafe fn draw_active_readout(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, modal_shell::bg_modal());
-        let dot = modal_shell::px(h, 2).max(2);
-        let gap = modal_shell::px(h, 4).max(3);
-        let cx = (item.rcItem.left + item.rcItem.right) / 2;
-        let cy = (item.rcItem.top + item.rcItem.bottom) / 2;
-        for row in -1..=1 {
-            for col in 0..=1 {
-                let x = cx - gap / 2 + col * gap - dot / 2;
-                let y = cy + row * gap - dot / 2;
-                aa::fill(
-                    dc,
-                    RECT {
-                        left: x,
-                        top: y,
-                        right: x + dot,
-                        bottom: y + dot,
-                    },
-                    0x64748B,
-                );
-            }
-        }
-        Ok(())
-    });
-}
-
-unsafe fn draw_dim_readout(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, modal_shell::bg_modal());
-        let r = s.active_rect();
-        let (w, hgt) = ((r.right - r.left).max(0), (r.bottom - r.top).max(0));
-        let txt = if s.window.is_some() {
-            format!("⧉ {w}×{hgt}")
-        } else {
-            format!("{w} × {hgt}")
-        };
-        let f = select_font(dc, h, true);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::accent()));
-        let mut wide: Vec<u16> = txt.encode_utf16().collect();
-        let mut rc = item.rcItem;
-        DrawTextW(dc, &mut wide, &mut rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        restore_font(dc, f);
-        Ok(())
-    });
-}
-
-unsafe fn draw_prepare_summary(h: HWND, s: &Hud, loopback: bool, item: &DRAWITEMSTRUCT) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, modal_shell::bg_modal());
-        let valid_direct = otter_runtime::capture_target::dimensions(s.active_rect())
-            .ok()
-            .is_some_and(|(w, hgt)| Session::supports_direct_size([w, hgt]));
-        let direct = s.flags.direct_mp4.load(Ordering::Acquire);
-        let key = if !valid_direct {
-            "record-hint-undersized"
-        } else if direct {
-            "record-hint-direct"
-        } else if loopback {
-            "record-hint-trim-audio"
-        } else {
-            "record-hint-trim-silent"
-        };
-        let f = select_font(dc, h, false);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let fg = if loopback && !direct {
-            0x38BDF8
-        } else {
-            modal_shell::text_muted()
-        };
-        let _ = SetTextColor(dc, modal_shell::bgr(fg));
-        let mut wide: Vec<u16> = ui_text::text(key).encode_utf16().collect();
-        let mut rc = item.rcItem;
-        DrawTextW(dc, &mut wide, &mut rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        restore_font(dc, f);
-        Ok(())
-    });
-}
-
-unsafe fn draw_active_readout(h: HWND, s: &Hud, loopback: bool, item: &DRAWITEMSTRUCT) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, modal_shell::bg_modal());
+        aa::fill(dc, item.rcItem, theme::BG_DOCK);
         let rc = item.rcItem;
-        let paused = s.flags.pause.load(Ordering::Acquire);
         let ms = s.flags.elapsed.load(Ordering::Acquire);
-        let dot_rgb = if paused {
-            0xF59E0B
-        } else if (ms / 500) % 2 == 0 {
-            0xEF4444
-        } else {
-            0x7F1D1D
-        };
-        let d = modal_shell::px(h, 8).max(6);
-        let cy = (rc.top + rc.bottom) / 2;
-        aa::rounded(
+        let d = draw_rec_dot(
+            h,
             dc,
-            RECT {
-                left: rc.left + 2,
-                top: cy - d / 2,
-                right: rc.left + 2 + d,
-                bottom: cy + (d + 1) / 2,
-            },
-            d / 2,
-            dot_rgb,
-            dot_rgb,
+            rc.left + 2,
+            (rc.top + rc.bottom) / 2,
+            ms,
+            s.flags.pause.load(Ordering::Acquire),
         );
-        let mins = ms / 60_000;
-        let secs = (ms / 1000) % 60;
-        let tenths = (ms / 100) % 10;
         let mb = (s.flags.staged.load(Ordering::Relaxed) as f64) / (1024.0 * 1024.0);
-        let aud = if loopback { "🔊" } else { "🔇" };
-        let label = format!("{mins:02}:{secs:02}.{tenths}  {aud}  {mb:.1}M");
-        let f = select_font(dc, h, true);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::text_main()));
-        let mut wide: Vec<u16> = label.encode_utf16().collect();
-        let mut trc = RECT {
-            left: rc.left + d + modal_shell::px(h, 7),
-            ..rc
-        };
-        DrawTextW(
-            dc,
-            &mut wide,
-            &mut trc,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-        );
-        restore_font(dc, f);
-        Ok(())
-    });
-}
-
-unsafe fn draw_toggle_card(h: HWND, item: &DRAWITEMSTRUCT, on: bool) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, modal_shell::bg_modal());
-        let rc = item.rcItem;
-        let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-        let hot = item_hot(item);
-        let pressed = !disabled && item.itemState.0 & ODS_SELECTED.0 != 0;
-        let (card_fill, card_border) = if on && !disabled {
-            (0x1E261B, 0x4A5E28)
-        } else if hot || pressed {
-            (0x232B38, 0x3D485C)
-        } else {
-            (0x181D26, modal_shell::BORDER_FIELD)
-        };
-        aa::rounded(dc, rc, modal_shell::px(h, 3), card_fill, card_border);
-
-        let sw_w = modal_shell::px(h, 30);
-        let sw_h = modal_shell::px(h, 16);
-        let pad_x = modal_shell::px(h, 7);
-        let cy = (rc.top + rc.bottom) / 2;
-        let track = RECT {
-            left: rc.right - pad_x - sw_w,
-            top: cy - sw_h / 2,
-            right: rc.right - pad_x,
-            bottom: cy + (sw_h + 1) / 2,
-        };
-        let (t_fill, t_border, knob_rgb) = if disabled {
-            (
-                0x222833,
-                modal_shell::BORDER_FIELD,
-                modal_shell::text_muted(),
-            )
-        } else if on {
-            (0x354226, modal_shell::accent(), modal_shell::accent())
-        } else if hot {
-            (0x2D3543, 0x4A5568, modal_shell::text_main())
-        } else {
-            (0x262D39, 0x384252, 0x9AA3B2)
-        };
-        aa::rounded(dc, track, sw_h / 2, t_fill, t_border);
-        let inset = modal_shell::px(h, 2).max(2);
-        let d = (track.bottom - track.top) - inset * 2;
-        let kx = if on {
-            track.right - inset - d
-        } else {
-            track.left + inset
-        };
-        aa::rounded(
+        let label = format!("{:02}:{:02} · {mb:.1} MB", ms / 60_000, (ms / 1000) % 60);
+        let old = s.ui.theme.select_mono(dc, h);
+        draw_label(
             dc,
             RECT {
-                left: kx,
-                top: track.top + inset,
-                right: kx + d,
-                bottom: track.top + inset + d,
+                left: rc.left + d + modal_shell::px(h, 6),
+                ..rc
             },
-            d / 2,
-            knob_rgb,
-            knob_rgb,
+            &label,
+            theme::TEXT_MAIN,
+            DT_LEFT,
         );
-
-        let f = select_font(dc, h, on && !disabled);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let fg = if disabled {
-            modal_shell::text_muted()
-        } else if on {
-            modal_shell::text_main()
-        } else {
-            0xCBD5E1
-        };
-        let _ = SetTextColor(dc, modal_shell::bgr(fg));
-        let mut buf = [0u16; 96];
-        let len = GetWindowTextW(item.hwndItem, &mut buf) as usize;
-        let mut trc = RECT {
-            left: rc.left + pad_x,
-            right: (track.left - modal_shell::px(h, 5)).max(rc.left + pad_x),
-            ..rc
-        };
-        DrawTextW(
-            dc,
-            &mut buf[..len],
-            &mut trc,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
-        restore_font(dc, f);
-        Ok(())
-    });
-}
-
-unsafe fn draw_primary_override(h: HWND, item: &DRAWITEMSTRUCT, label: &str) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, modal_shell::bg_modal());
-        let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-        let pressed = !disabled && item.itemState.0 & ODS_SELECTED.0 != 0;
-        let hot = item_hot(item);
-        let (fill, fg) = if disabled {
-            (0x2A313D, modal_shell::text_muted())
-        } else if pressed {
-            (0xBFD92B, 0x11150C)
-        } else if hot {
-            (0xE6FF66, 0x11150C)
-        } else {
-            (modal_shell::accent(), 0x11150C)
-        };
-        aa::rounded(dc, item.rcItem, modal_shell::px(h, 4), fill, fill);
-        let f = select_font(dc, h, true);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(dc, modal_shell::bgr(fg));
-        let mut wide: Vec<u16> = label.encode_utf16().collect();
-        let mut rc = item.rcItem;
-        DrawTextW(
-            dc,
-            &mut wide,
-            &mut rc,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-        restore_font(dc, f);
-        Ok(())
-    });
-}
-
-unsafe fn draw_close_glyph(h: HWND, item: &DRAWITEMSTRUCT, danger: bool) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, modal_shell::bg_modal());
-        let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-        let pressed = !disabled && item.itemState.0 & ODS_SELECTED.0 != 0;
-        let hot = item_hot(item);
-        let (fill, border, fg) = if danger {
-            if pressed || hot {
-                (0x3D1F26, 0xEF4444, 0xFCA5A5)
-            } else {
-                (0x2B191E, 0x5C2831, 0xFCA5A5)
-            }
-        } else if pressed || hot {
-            (0x283140, 0x4A5568, modal_shell::text_main())
-        } else {
-            (
-                0x1D232D,
-                modal_shell::BORDER_FIELD,
-                modal_shell::text_muted(),
-            )
-        };
-        aa::rounded(dc, item.rcItem, modal_shell::px(h, 4), fill, border);
-        let f = select_font(dc, h, false);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(dc, modal_shell::bgr(fg));
-        let mut wide = [0x2715u16]; // '✕'
-        let mut rc = item.rcItem;
-        DrawTextW(
-            dc,
-            &mut wide,
-            &mut rc,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-        restore_font(dc, f);
+        let _ = SelectObject(dc, old);
         Ok(())
     });
 }

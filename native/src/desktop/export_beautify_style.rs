@@ -5,6 +5,7 @@ pub(in crate::desktop) struct Settings {
     pub ratio: otter_core::beautify_layout::Ratio,
     pub header: Header,
     pub transparent: bool,
+    pub adaptive: bool,
     pub strength: f64,
     pub padding: u32,
     pub radius: f64,
@@ -27,11 +28,13 @@ impl Settings {
                 "Beautify padding exceeds output limits",
             ));
         }
-        let colors = Self::preset_colors(value["backgroundId"].as_str().unwrap_or("sunset"));
+        let id = value["backgroundId"].as_str().unwrap_or("sunset");
+        let colors = Self::preset_colors(id);
         Ok(Some(Self {
             ratio: Default::default(),
             header: Header::None,
             transparent: false,
+            adaptive: id == "adaptive",
             strength: 0.35,
             padding: padding as u32,
             radius: value["cornerRadius"].as_f64().unwrap_or(0.0).max(0.0),

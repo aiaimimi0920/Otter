@@ -27,6 +27,7 @@ impl Application {
             self.enable_local_loom();
             self.locale_remote.enable();
             self.shortcut_remote.enabled = true;
+            self.pin_interaction_remote.enabled = true;
             self.watermark_remote.enabled = true;
         } else {
             let mut view = self.authorization.borrow_mut();
@@ -42,6 +43,7 @@ impl Application {
             doc.show_content(SW_SHOWNOACTIVATE);
         }
         initial.show_content(SW_SHOWNORMAL);
+        self.refresh_appearance_context();
         // Finish initial window activation/hotkey registration before freezing restore sources, or normal startup would invalidate its own credentials.
         if let Some(startup) = startup {
             self.request_restore_input(
@@ -156,6 +158,7 @@ impl Application {
             self.pending_naming_import();
             self.pending_naming_save();
             self.process_display_language();
+            self.refresh_appearance_context();
             self.sync_frozen_menu();
             if transfer
                 && !self
@@ -194,6 +197,10 @@ impl Application {
                     .documents
                     .iter()
                     .any(|d| desktop::tool_panel::ruler_key(&d.state, message)))
+            && !self
+                .documents
+                .iter()
+                .any(|d| desktop::edit_properties::presets::key(d.window.0, &d.state, message))
             && !self.translate_extension_shortcuts(message)
             && !self.translate_workspace_chrome(message)
             && !confirmation_key

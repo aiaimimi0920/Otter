@@ -15,6 +15,11 @@ pub(super) const NEW_FULL_PIN: usize = 0x104f;
 pub(super) const LONG_VERTICAL: usize = 0x1066;
 pub(super) const LONG_HORIZONTAL: usize = 0x1067;
 pub(super) const LONG_RECORDING: usize = 0x10BE;
+pub(super) const SILENT_OCR: usize = 0x10BF;
+pub(super) const QUICK_SAVE: usize = 0x231F;
+pub(super) fn is_silent(command: usize) -> bool {
+    matches!(command, SILENT_OCR | QUICK_SAVE)
+}
 #[path = "capture_input_dynamic.rs"]
 mod dynamic;
 #[path = "long_capture_finish_route.rs"]
@@ -119,18 +124,39 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
         return;
     }
     super::capture_countdown::cancel();
+    if is_silent(command) {
+        super::silent_capture_job::supersede();
+    }
+    let intent = std::cell::Cell::new(route.preset_intent);
     let result = run_delivery(hwnd, state, route.new_pin, |owner| {
         // Ordinary region captures preserve the current desktop; specialized Live/scrolling captures retain their own visibility policies.
         let _hidden = (!route.quick_region).then(|| Hidden::for_state(hwnd, state));
         DwmFlush()?;
         if route.quick_region {
-            let last = state.capture_history.borrow().last_region.clone();
+            let regions = state.capture_history.borrow().recent_regions_snapshot();
             return dynamic::acquire_with(
                 route.new_pin,
-                || super::capture_region::select_with_intent(last),
+                || {
+                    let selected = super::capture_region::select_with_intent(
+                        regions,
+                        None,
+                        route.preset_intent,
+                    )?;
+                    if let Some(selected) = &selected {
+                        intent.set(Some(selected.intent));
+                    }
+                    Ok(selected)
+                },
                 owner,
                 || super::open_image::confirm_replace(hwnd, state),
-                |screen, intent| dynamic::prepare(hwnd, state, screen, intent),
+                |selected| {
+                    if !is_silent(command)
+                        && matches!(selected.intent, Intent::SilentOcr | Intent::QuickSave)
+                    {
+                        super::silent_capture_job::supersede();
+                    }
+                    dynamic::prepare(hwnd, state, selected)
+                },
             );
         }
         if command == LONG_RECORDING {
@@ -167,8 +193,48 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
             Ok(acquired.map(|(image, origin)| Delivery::Image(image, origin)))
         }
     });
+    report_failure(hwnd, intent.get(), result);
+}
+pub(super) unsafe fn recapture(hwnd: HWND, state: &State, last: crate::capture_last_region::Last) {
+    if !exclusive_available(state) {
+        return;
+    }
+    let Some(_capture) = super::file_dialog::Guard::begin(&state.capture_active) else {
+        return;
+    };
+    let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
+        return;
+    };
+    super::capture_countdown::cancel();
+    let regions = state.capture_history.borrow().recent_regions_snapshot();
+    let intent = std::cell::Cell::new(None);
+    let result = run_delivery(hwnd, state, true, |owner| {
+        DwmFlush()?;
+        dynamic::acquire_with(
+            true,
+            || {
+                let selected =
+                    super::capture_region::select_with_intent(regions, Some(last), None)?;
+                intent.set(selected.as_ref().map(|selection| selection.intent));
+                Ok(selected)
+            },
+            owner,
+            || true,
+            |selected| {
+                if matches!(selected.intent, Intent::SilentOcr | Intent::QuickSave) {
+                    super::silent_capture_job::supersede();
+                }
+                dynamic::prepare(hwnd, state, selected)
+            },
+        )
+    });
+    report_failure(hwnd, intent.get(), result);
+}
+unsafe fn report_failure(hwnd: HWND, intent: Option<Intent>, result: Result<()>) {
     if let Err(error) = result {
-        if IsWindow(Some(hwnd)).as_bool() {
+        if matches!(intent, Some(Intent::SilentOcr | Intent::QuickSave)) {
+            super::silent_capture_toast::report_capture_failure(hwnd, &error);
+        } else if IsWindow(Some(hwnd)).as_bool() {
             crate::desktop::modal_message::show(
                 Some(hwnd),
                 &HSTRING::from(crate::ui_text::format(
@@ -309,11 +375,20 @@ unsafe fn run_delivery(
             super::clipboard::copy_region(hwnd, &image, rect, origin, Some(&state.image_archive))
         }
         Delivery::Export(image) => super::export_job::capture_dialog(hwnd, state, image),
+        Delivery::SilentOcr(image, origin) => {
+            super::silent_ocr_job::start(hwnd, state, image, origin);
+            Ok(())
+        }
+        Delivery::QuickSave(image, origin) => {
+            super::silent_quick_save::start(hwnd, state, image, origin);
+            Ok(())
+        }
         Delivery::Prepared {
             prepared,
             origin,
             meta,
             edit,
+            remember_rect,
         } => {
             super::open_job::start_capture_destination(hwnd, state, new_pin || edit, || {
                 let captured = super::smoke_timing::run("capture-commit", || {
@@ -323,11 +398,15 @@ unsafe fn run_delivery(
                     })
                 })
                 .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
-                let last = super::capture_monitors::remember(
-                    origin,
-                    captured.preview.width,
-                    captured.preview.height,
-                );
+                let last = remember_rect
+                    .then(|| {
+                        super::capture_monitors::remember(
+                            origin,
+                            captured.preview.width,
+                            captured.preview.height,
+                        )
+                    })
+                    .flatten();
                 Ok(super::open_job::Input::Ordinary(
                     captured, origin, last, meta,
                 ))

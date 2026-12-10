@@ -147,5 +147,6 @@ tool-spot-rect = Rectangular spotlight
 tool-spot-round = Rounded spotlight
 tool-spot-ellipse = Elliptical spotlight
 tool-spot-density = Spotlight dimming
+tool-spot-blur = Background blur
 tool-magnifier = Detail magnifier
 tool-lens-zoom = Magnification

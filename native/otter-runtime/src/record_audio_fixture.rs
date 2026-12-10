@@ -111,6 +111,72 @@ pub fn streaming_tone() -> (Input, Rc<Cell<u64>>) {
         now,
     )
 }
+/// Dual-track 500 Hz system + 1000 Hz mic streaming fixture without opening any device.
+pub fn streaming_dual_tones(live: LiveMix) -> (Input, Rc<Cell<u64>>) {
+    struct DualTone {
+        now: Rc<Cell<u64>>,
+        pos: u64,
+        period: u64,
+        amp: i16,
+    }
+    impl Device for DualTone {
+        fn start(&mut self) -> io::Result<()> {
+            self.pos = self.now.get();
+            Ok(())
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn reset(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn drain(
+            &mut self,
+            packet: &mut dyn FnMut(u64, &[u8]) -> io::Result<()>,
+            _: &AtomicBool,
+        ) -> io::Result<()> {
+            let end = self.now.get();
+            let count = (end - self.pos) * 48;
+            if count > 0 {
+                let p = self.period;
+                let a = self.amp;
+                let bytes: Vec<_> = (self.pos * 48..end * 48)
+                    .flat_map(|i| (if i % p < p / 2 { a } else { -a }).to_le_bytes())
+                    .collect();
+                packet(self.pos * 10_000, &bytes)?;
+                self.pos = end;
+            }
+            Ok(())
+        }
+    }
+    let now = Rc::new(Cell::new(0));
+    let n1 = now.clone();
+    let n2 = now.clone();
+    let input = Input::with_sources(
+        AudioSources {
+            loopback: true,
+            microphone: true,
+        },
+        true,
+        live,
+        move |s| {
+            let (period, amp, clock) = match s {
+                Source::Loopback => (96, 14_000, n1.clone()),
+                Source::Microphone => (48, 12_000, n2.clone()),
+                Source::Silent => unreachable!(),
+            };
+            Ok(Box::new(DualTone {
+                now: clock,
+                pos: 0,
+                period,
+                amp,
+            }))
+        },
+    )
+    .unwrap()
+    .unwrap();
+    (input, now)
+}
 /// 100ms at 500 Hz, a 600ms wall-clock pause, then 200ms at 1500 Hz.
 pub fn tones() -> Track {
     let stop = AtomicBool::new(false);
@@ -131,200 +197,54 @@ pub fn tones() -> Track {
     c.update(10_000_000, 300, false, &stop).unwrap();
     c.finish(300).unwrap()
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn silent_grant_never_opens_and_selected_device_failure_never_falls_back() {
-        assert!(
-            Input::with_device(Source::Silent, true, |_| panic!("silent direct activation"))
-                .unwrap()
-                .is_none()
-        );
-        assert!(Input::with_device(Source::Microphone, true, |_| panic!(
-            "microphone activation"
-        ))
-        .is_err());
-        assert_eq!(
-            Input::with_device(Source::Loopback, true, |s| {
-                assert_eq!(s, Source::Loopback);
-                Err(io::Error::from(io::ErrorKind::PermissionDenied))
-            })
-            .err()
-            .unwrap()
-            .kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        assert!(
-            open_with(Source::default(), |_| panic!("silent activation"))
-                .unwrap()
-                .is_none()
-        );
-        for selected in [Source::Microphone, Source::Loopback] {
-            let n = Cell::new(0);
-            assert!(open_with(selected, |s| {
-                assert_eq!(s, selected);
-                n.set(n.get() + 1);
-                Err(io::Error::other("synthetic denial"))
-            })
-            .is_err());
-            assert_eq!(n.get(), 1);
+
+pub fn sine_track(segments: &[(u32, f32)]) -> Track {
+    struct Sine(Vec<u8>, bool);
+    impl Device for Sine {
+        fn start(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn reset(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn drain(
+            &mut self,
+            packet: &mut dyn FnMut(u64, &[u8]) -> io::Result<()>,
+            _: &AtomicBool,
+        ) -> io::Result<()> {
+            if !std::mem::replace(&mut self.1, true) {
+                packet(1_000_000, &self.0)?;
+            }
+            Ok(())
         }
     }
-    #[test]
-    fn paused_packet_tail_is_erased_and_cancel_drops_fake_device() {
-        let t = tones();
-        let at = |ms: u32, index: usize| {
-            i16::from_le_bytes(
-                t.slice(ms, ms + 1).unwrap()[index * 2..index * 2 + 2]
-                    .try_into()
-                    .unwrap(),
-            )
-        };
-        assert_eq!((at(0, 18usize), at(100, 18usize)), (10_000, -10_000));
-        assert_eq!((at(0, 0), at(100, 0)), (10_000, 10_000));
-        assert!(t.slice(299, 301).is_err());
-        let live = Rc::new(Cell::new(false));
-        let stop = AtomicBool::new(false);
-        let mut c = open_with(Source::Microphone, |s| {
-            assert_eq!(s, Source::Microphone);
-            synth(live.clone())
-        })
+    let total_ms: u32 = segments.iter().map(|&(ms, _)| ms).sum();
+    let mut pcm = Vec::with_capacity(total_ms as usize * BYTES_MS);
+    for &(ms, hz) in segments {
+        for i in 0..(ms as usize * 48) {
+            let s = ((2.0 * std::f32::consts::PI * hz * i as f32 / 48_000.0).sin() * 16_000.0)
+                .round() as i16;
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+    }
+    let stop = AtomicBool::new(false);
+    let mut c = open_with(Source::Loopback, |_| Ok(Box::new(Sine(pcm, false))))
         .unwrap()
         .unwrap();
-        c.update(0, 0, true, &stop).unwrap();
-        assert!(live.get());
-        stop.store(true, Ordering::Release);
-        assert!(c.update(5, 0, false, &stop).is_err());
-        drop(c);
-        assert!(!live.get());
-    }
-    #[test]
-    fn direct_loopback_pause_erases_straddling_tail_rejects_late_drift_and_device_failure_without_fallback(
-    ) {
-        use std::cell::RefCell;
-        #[derive(Default)]
-        struct Log {
-            live: bool,
-            dropped: bool,
-            resets: u32,
-            packets: Vec<(u64, Vec<u8>)>,
-            fail_drain: Option<io::ErrorKind>,
-        }
-        struct Dev(Rc<RefCell<Log>>);
-        impl Drop for Dev {
-            fn drop(&mut self) {
-                let mut l = self.0.borrow_mut();
-                l.live = false;
-                l.dropped = true;
-            }
-        }
-        impl Device for Dev {
-            fn start(&mut self) -> io::Result<()> {
-                let mut l = self.0.borrow_mut();
-                assert!(!l.live);
-                l.live = true;
-                Ok(())
-            }
-            fn stop(&mut self) -> io::Result<()> {
-                let mut l = self.0.borrow_mut();
-                assert!(l.live);
-                l.live = false;
-                Ok(())
-            }
-            fn reset(&mut self) -> io::Result<()> {
-                let mut l = self.0.borrow_mut();
-                assert!(!l.live);
-                l.resets += 1;
-                Ok(())
-            }
-            fn drain(
-                &mut self,
-                packet: &mut dyn FnMut(u64, &[u8]) -> io::Result<()>,
-                _: &AtomicBool,
-            ) -> io::Result<()> {
-                let (fail, packets) = {
-                    let mut l = self.0.borrow_mut();
-                    (l.fail_drain.take(), std::mem::take(&mut l.packets))
-                };
-                if let Some(kind) = fail {
-                    return Err(io::Error::new(kind, "synthetic device invalidated"));
-                }
-                for (stamp, bytes) in packets {
-                    packet(stamp, &bytes)?;
-                }
-                Ok(())
-            }
-        }
-        let stop = AtomicBool::new(false);
-        let log = Rc::new(RefCell::new(Log::default()));
-        let mut lb = streaming::Loopback::new(Box::new(Dev(log.clone()))).unwrap();
-        lb.first_frame(0);
-        lb.update(1_000_000, 0, true, &stop, |_| Ok(())).unwrap();
-        let tail = 10_000i16.to_le_bytes().repeat(150 * 48);
-        // Packet begins one QPC unit before the segment. Its first sample
-        // is not authorized even though the offset is < one PCM period.
-        let mut straddling = (-12_345i16).to_le_bytes().to_vec();
-        straddling.extend(tail);
-        log.borrow_mut().packets.push((999_999, straddling));
-        let mut flushed = Vec::new();
-        lb.update(2_000_000, 100, false, &stop, |pcm| {
-            flushed.extend_from_slice(pcm);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(flushed.len(), 100 * BYTES_MS);
-        assert!(flushed
-            .chunks_exact(2)
-            .all(|b| i16::from_le_bytes([b[0], b[1]]) == 10_000));
-        lb.update(8_000_000, 100, true, &stop, |_| Ok(())).unwrap();
-        let mut resumed = Vec::new();
-        lb.update(14_000_000, 700, false, &stop, |pcm| {
-            resumed.extend_from_slice(pcm);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(resumed.len(), 600 * BYTES_MS);
-        assert!(
-            resumed.iter().all(|&b| b == 0),
-            "straddling pre-pause audio tail must be zeroed"
-        );
-        assert_eq!(log.borrow().resets, 2);
-
-        // Late packet drifting behind the already-flushed base fails closed.
-        lb.update(20_000_000, 700, true, &stop, |_| Ok(())).unwrap();
-        lb.update(25_000_000, 1_200, true, &stop, |_| Ok(()))
-            .unwrap();
-        log.borrow_mut().packets.push((21_000_000, vec![0; 192]));
-        assert!(lb
-            .update(26_000_000, 1_300, true, &stop, |_| Ok(()))
-            .is_err());
-
-        // Window/backlog bound and mid-stream device failure fail closed without fallback.
-        let calls = Cell::new(0);
-        let fail_log = Rc::new(RefCell::new(Log::default()));
-        let Some(Input::Direct(mut dev)) = Input::with_device(Source::Loopback, true, |s| {
-            calls.set(calls.get() + 1);
-            assert_eq!(s, Source::Loopback);
-            Ok(Box::new(Dev(fail_log.clone())))
-        })
-        .unwrap() else {
-            panic!("expected direct loopback");
-        };
-        assert_eq!(calls.get(), 1);
-        dev.update(0, 0, true, &stop, |_| Ok(())).unwrap();
-        assert!(dev
-            .update(25_000_000, 2_500, true, &stop, |_| Ok(()))
-            .is_err());
-        fail_log.borrow_mut().fail_drain = Some(io::ErrorKind::BrokenPipe);
-        assert_eq!(
-            dev.update(100_000, 10, true, &stop, |_| Ok(()))
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::BrokenPipe
-        );
-        assert_eq!(calls.get(), 1);
-        drop(dev);
-        assert!(fail_log.borrow().dropped);
-    }
+    c.update(1_000_000, 0, true, &stop).unwrap();
+    c.first_frame(0);
+    c.update(
+        1_000_000 + u64::from(total_ms) * 10_000,
+        u64::from(total_ms),
+        false,
+        &stop,
+    )
+    .unwrap();
+    c.finish(u64::from(total_ms)).unwrap()
 }
+#[cfg(test)]
+#[path = "record_audio_fixture_tests.rs"]
+mod tests;

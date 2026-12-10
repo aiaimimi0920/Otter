@@ -35,12 +35,10 @@ pub(in crate::desktop) unsafe fn hole(
         _ => unreachable!("not a spotlight"),
     }
 }
-pub(super) unsafe fn draw<'a>(
+unsafe fn masks<'a>(
     target: &ID2D1RenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    percent: u8,
     strokes: impl Iterator<Item = (&'a Stroke, Viewport)>,
-) -> Result<()> {
+) -> Result<Option<(D2D_RECT_F, ID2D1GeometryGroup, ID2D1PathGeometry)>> {
     let f = target.GetFactory()?;
     let mut holes = Vec::new();
     for (s, v) in strokes {
@@ -75,24 +73,129 @@ pub(super) unsafe fn draw<'a>(
         holes.push(Some(geometry));
     }
     if holes.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let group = f.CreateGeometryGroup(D2D1_FILL_MODE_WINDING, &holes)?;
     let (left, top, right, bottom) = super::super::annotation_rotation::visible_bounds(target, 0.)?;
-    let outer = f.CreateRectangleGeometry(&D2D_RECT_F {
+    let outer_rect = D2D_RECT_F {
         left,
         top,
         right,
         bottom,
-    })?;
+    };
+    let outer = f.CreateRectangleGeometry(&outer_rect)?;
     let mask = f.CreatePathGeometry()?;
     let sink = mask.Open()?;
     outer.CombineWithGeometry(&group, D2D1_COMBINE_MODE_EXCLUDE, None, 0.25, &sink)?;
     sink.Close()?;
-    brush.SetColor(&D2D1_COLOR_F {
-        a: f32::from(percent) / 100.,
-        ..Default::default()
-    });
-    target.FillGeometry(&mask, brush, None);
+    Ok(Some((outer_rect, group, mask)))
+}
+
+pub(super) unsafe fn draw_raster<'a>(
+    target: &ID2D1RenderTarget,
+    image: &crate::blur_image::BlurImage,
+    viewport: Viewport,
+    cache: &mut Cache,
+    strokes: impl Iterator<Item = (&'a Stroke, Viewport)>,
+    opacity: f32,
+    sharp: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let Some((bounds, holes, outside)) = masks(target, strokes)? else {
+        return sharp();
+    };
+    // Disjoint pixel ownership prevents double alpha and sharp detail leaking
+    // through blurred semitransparent pixels. Two source-over AA masks would
+    // leave a seam where both receive fractional coverage.
+    {
+        let _layer = super::super::annotation_opacity::push_mask_mode(
+            target,
+            bounds,
+            holes.cast()?,
+            D2D1_ANTIALIAS_MODE_ALIASED,
+        );
+        sharp()?;
+    }
+    draw_blur(
+        target,
+        image,
+        viewport,
+        bounds,
+        outside.cast()?,
+        cache,
+        opacity,
+        D2D1_ANTIALIAS_MODE_ALIASED,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_blur(
+    target: &ID2D1RenderTarget,
+    image: &crate::blur_image::BlurImage,
+    viewport: Viewport,
+    bounds: D2D_RECT_F,
+    mask: ID2D1Geometry,
+    cache: &mut Cache,
+    opacity: f32,
+    mode: D2D1_ANTIALIAS_MODE,
+) -> Result<()> {
+    let _layer =
+        super::super::annotation_opacity::push_mask_mode(target, bounds, mask.clone(), mode);
+    if image.width() > 2048 || image.height() > 2048 {
+        super::super::annotation_blur::tiles_draw(
+            target, image, viewport, bounds, &mask, cache, opacity,
+        )?;
+    } else {
+        let bitmap = cache.blur(target, image)?;
+        let frame = image.frame();
+        target.DrawBitmap(
+            &bitmap,
+            Some(&D2D_RECT_F {
+                left: viewport.origin.x + frame.x as f32 * viewport.scale,
+                top: viewport.origin.y + frame.y as f32 * viewport.scale,
+                right: viewport.origin.x + (frame.x + frame.width) as f32 * viewport.scale,
+                bottom: viewport.origin.y + (frame.y + frame.height) as f32 * viewport.scale,
+            }),
+            opacity,
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            None,
+        );
+    }
+    Ok(())
+}
+
+pub(super) unsafe fn draw<'a>(
+    target: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    percent: u8,
+    blur_image: Option<&crate::blur_image::BlurImage>,
+    viewport: Viewport,
+    cache: &mut Cache,
+    strokes: impl Iterator<Item = (&'a Stroke, Viewport)>,
+) -> Result<()> {
+    if percent == 0 && blur_image.is_none() {
+        return Ok(());
+    }
+    let Some((bounds, _, mask)) = masks(target, strokes)? else {
+        return Ok(());
+    };
+    if let Some(image) = blur_image {
+        draw_blur(
+            target,
+            image,
+            viewport,
+            bounds,
+            mask.cast()?,
+            cache,
+            1.0,
+            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        )?;
+    }
+    if percent > 0 {
+        brush.SetColor(&D2D1_COLOR_F {
+            a: f32::from(percent) / 100.,
+            ..Default::default()
+        });
+        target.FillGeometry(&mask, brush, None);
+    }
     Ok(())
 }

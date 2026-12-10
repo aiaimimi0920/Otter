@@ -48,7 +48,12 @@ impl StripPlan {
             vec_op,
         )
         .map_err(|_| BlurError::InvalidInput)?;
-        recompute_blurs(&new_layers, &mut next_elements, &cancelled)?;
+        self.result_spotlight_blur = recompute_blurs(
+            &new_layers,
+            &mut next_elements,
+            self.spotlight_blur_px,
+            &cancelled,
+        )?;
         if cancelled() {
             return Err(BlurError::Cancelled);
         }
@@ -204,10 +209,11 @@ fn apply_layers(
 pub(in crate::editor) fn recompute_blurs(
     new_layers: &Layers,
     elements: &mut [Stroke],
+    spotlight_blur_px: u8,
     cancelled: &impl Fn() -> bool,
-) -> Result<(), BlurError> {
-    if !elements.iter().any(|s| s.tool == Tool::Blur) {
-        return Ok(());
+) -> Result<Option<BlurImage>, BlurError> {
+    if !elements.iter().any(|s| s.tool == Tool::Blur) && spotlight_blur_px == 0 {
+        return Ok(None);
     }
     let composed = crate::raster_source::compose(new_layers, cancelled)?;
     let size = new_layers.size;
@@ -237,7 +243,18 @@ pub(in crate::editor) fn recompute_blurs(
         };
         stroke.blur = Some(image);
     }
-    Ok(())
+    let spotlight_blur = if spotlight_blur_px > 0 {
+        Some(BlurImage::prepare_spotlight(
+            &composed,
+            size,
+            f32::from(spotlight_blur_px),
+            None,
+            cancelled,
+        )?)
+    } else {
+        None
+    };
+    Ok(spotlight_blur)
 }
 
 fn is_point_geometry(s: &Stroke) -> bool {

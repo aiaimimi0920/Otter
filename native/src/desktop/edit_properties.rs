@@ -22,6 +22,14 @@ pub(in crate::desktop) mod fields;
 pub(in crate::desktop) mod font_picker;
 #[path = "edit_property_menus.rs"]
 mod menus;
+#[path = "edit_property_preset_capture.rs"]
+mod preset_capture;
+#[path = "edit_property_preset_selection.rs"]
+pub(super) mod preset_selection;
+#[path = "edit_property_preset_values.rs"]
+mod preset_values;
+#[path = "edit_property_presets.rs"]
+pub(super) mod presets;
 #[path = "pixel_ruler_properties.rs"]
 pub(super) mod rulers;
 #[path = "edit_property_split.rs"]
@@ -73,6 +81,7 @@ pub(in crate::desktop) const TEXT_ALIGN_H: u16 = 39;
 pub(in crate::desktop) const TEXT_ALIGN_V: u16 = 40;
 pub(in crate::desktop) const CROP_SEAM_HINT: u16 = 44;
 pub(in crate::desktop) const CROP_FILL_MODE: u16 = 45;
+pub(in crate::desktop) const SPOT_BLUR: u16 = 46;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,
@@ -93,7 +102,8 @@ pub(super) unsafe fn refresh(state: &State) {
         session.context = session.context.wrapping_add(1);
         session.target = Some(MenuTarget::capture(&c));
     }
-    let fields = fields::fields_for(&c, panel);
+    let mut fields = fields::fields_for(&c, panel);
+    let previews = presets::append(state, &c, &mut fields);
     let context = session.context;
     let enabled = ready_with(
         state,
@@ -105,6 +115,7 @@ pub(super) unsafe fn refresh(state: &State) {
     let captions = super::property_panel_captions::Captions::new(fields.iter());
     let result = (|| -> Result<()> {
         neuro_mini_ui::set_properties(panel, context, fields, enabled)?;
+        presets::sync(panel, previews);
         split::sync_buttons(
             panel,
             &[
@@ -142,6 +153,7 @@ fn ready(state: &State, c: &Canvas) -> bool {
 }
 fn ready_with(state: &State, c: &Canvas, available: Option<Availability>) -> bool {
     !state.session_end.paused()
+        && !state.pin_locked.get()
         && !state.group_locked.get()
         && !state.group_hidden.get()
         && !c.blocks_wheel()
@@ -165,13 +177,19 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         {
             return Ok(());
         }
-        if !fields::fields_for(&c, panel).iter().any(|f| f.id == id) {
+        if if presets::index(id).is_some() {
+            preset_capture::target(&c).is_none()
+        } else {
+            !fields::fields_for(&c, panel).iter().any(|f| f.id == id)
+        } {
             return Ok(());
         }
         MenuTarget::capture(&c)
     };
     let menu_req = split::take_menu_request(panel, id);
-    if id == CROP_FILL_MODE && menu_req {
+    if let Some(i) = presets::index(id) {
+        presets::apply(owner, state, i)?;
+    } else if id == CROP_FILL_MODE && menu_req {
         let _expanded = split::ExpandedGuard::enter(panel, CROP_FILL_MODE);
         refresh(state);
         super::tool_panel::popup::preserve(state, || {
@@ -205,6 +223,10 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         STROKE | FILL | SOLID_COLOR | LEADER_COLOR | DASH | FONT | SHAPE
     ) {
         super::tool_panel::popup::preserve(state, || menus::execute(owner, state, id, &target))?;
+    } else if id == SPOT_BLUR {
+        if super::spotlight_blur_input::apply(owner, state, edit.value.as_deref())? {
+            return Ok(());
+        }
     } else {
         let mut canvas = state.canvas.borrow_mut();
         apply::value(&mut canvas, id, edit.value.as_deref())?;
@@ -214,6 +236,10 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
             }
         }
     }
+    finish(owner, state, id)
+}
+
+unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
     if state.lifetime.owns(owner) {
         if id == STRENGTH {
             super::blur_input::start(owner, state);

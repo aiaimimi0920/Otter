@@ -2,8 +2,13 @@
 use super::State;
 
 pub(super) fn allows(state: &State) -> bool {
-    if state.group_locked.get()
-        || state.group_hidden.get()
+    !state.group_locked.get() && allows_restore(state)
+}
+
+pub(super) fn allows_restore(state: &State) -> bool {
+    if state.group_hidden.get()
+        || state.session_end.paused()
+        || state.modals.blocked()
         || state.file_dialog.get()
         || state.capture_active.get()
         || state.exit_requested.get()

@@ -1,5 +1,7 @@
 //! Editing transactions in image coordinates; drafts stay outside history, and commits copy neither pixels nor existing annotations.
 use crate::edit_history::{Entry, History};
+#[path = "editor_style_preset_batch.rs"]
+mod style_preset_batch;
 use crate::stroke_style::{Color, StrokeStyle};
 use crate::viewport::Point;
 
@@ -78,6 +80,7 @@ pub mod rotation_preview;
 #[path = "editor_spotlight.rs"]
 mod spotlight;
 pub use magnifier::{Lens, LensShape};
+pub use spotlight::SpotlightState;
 #[path = "editor_stroke_style.rs"]
 pub mod stroke_style;
 #[path = "editor_visibility.rs"]
@@ -170,7 +173,7 @@ pub struct Editor {
     revision: u64,
     presentation_revision: u64,
     serial_count: u32,
-    spotlight_percent: Option<u8>,
+    spotlight: SpotlightState,
     elements: Vec<Stroke>,
     history: History,
     retained_points: usize,
@@ -370,7 +373,7 @@ impl Editor {
             logical_size: &mut self.logical_size,
             mirror: &mut self.mirror,
             pending_pin: &mut self.pending_pin,
-            spotlight: &mut self.spotlight_percent,
+            spotlight: &mut self.spotlight,
         }) {
             return false;
         }
@@ -389,7 +392,7 @@ impl Editor {
                 logical_size: &mut self.logical_size,
                 mirror: &mut self.mirror,
                 pending_pin: &mut self.pending_pin,
-                spotlight: &mut self.spotlight_percent,
+                spotlight: &mut self.spotlight,
             })
         {
             return false;
@@ -517,15 +520,11 @@ pub mod text;
 pub mod brush_motion;
 
 fn validate(point: Point) -> Result<(), EditError> {
-    if !point.x.is_finite()
-        || !point.y.is_finite()
-        || point.x.abs() > 1_000_000.0
-        || point.y.abs() > 1_000_000.0
-    {
-        Err(EditError::InvalidPoint)
-    } else {
-        Ok(())
-    }
+    let ok = point.x.is_finite()
+        && point.y.is_finite()
+        && point.x.abs() <= 1_000_000.0
+        && point.y.abs() <= 1_000_000.0;
+    ok.then_some(()).ok_or(EditError::InvalidPoint)
 }
 
 #[cfg(test)]

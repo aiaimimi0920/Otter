@@ -89,6 +89,7 @@ pub mod loom_locale_protocol;
 pub(crate) mod loom_locale_runtime;
 pub mod loom_media_target;
 pub mod loom_output_leases;
+pub mod loom_pin_interaction_protocol;
 #[cfg(windows)]
 mod loom_remote_connection;
 mod loom_selected_connection;

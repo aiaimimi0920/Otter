@@ -11,6 +11,7 @@ import struct
 import subprocess
 import zipfile
 import zlib
+from time import monotonic
 
 
 def fixture_png():
@@ -68,6 +69,55 @@ def stage_candidate(candidate, unpacked, repo):
     return digests["payload/otter-native.exe"], None
 
 
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_resident(exe, root, job):
+    """Run the no-argument entry in a private desktop, not the hidden check path."""
+    win = load_module("resident_win32", Path(__file__).with_name("measure-native-runtime-win32.py"))
+    work = root / "resident-startup"
+    temp, profile, local, roaming = (work / name for name in ("temp", "profile", "local", "roaming"))
+    for path in (temp, profile, local, roaming):
+        path.mkdir(parents=True)
+    (profile / "loom-autoconnect-paused.json").write_text(
+        '{"paused":true,"origin":"https://127.0.0.1"}\n', encoding="utf-8")
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("OTTER_", "LOOM_"))}
+    env.update(TEMP=str(temp), TMP=str(temp), USERPROFILE=str(work), LOCALAPPDATA=str(local),
+               APPDATA=str(roaming), OTTER_NATIVE_PROFILE_DIR=str(profile), OTTER_ENABLE_LOOM_OTTER="0")
+    ready_since = None
+    ready = False
+
+    def observe(pid):
+        nonlocal ready_since, ready
+        classes = win.root_classes(desktop, pid)
+        if "Otter.Native.Workspace" not in classes or "#32770" in classes:
+            ready_since = None
+            return True
+        now = monotonic()
+        if ready_since is None:
+            ready_since = now
+        # Finding a window once does not prove that the normal message loop survives.
+        ready = now - ready_since >= 1
+        return not ready
+
+    timeout = 30
+    with win.private_desktop() as (desktop, identity):
+        with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
+            result = job.run_job([str(exe)], work, env, out, err, timeout=timeout,
+                                 desktop=identity["station"] + "\\" + identity["desktop"],
+                                 on_poll=observe)
+    row = dict(**result, timeoutSeconds=timeout, workspaceReady=ready, privateDesktop=True)
+    print(json.dumps(dict(label="resident-startup", **row)), flush=True)
+    if not ready or result["status"] != "cancelled" or result["exitCode"] != 1460:
+        raise RuntimeError(f"resident-startup failed; see {work}")
+    return row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -88,9 +138,7 @@ def main():
     else:
         digest, archive_digest = unpack_verified(args.package_dir.resolve(strict=True), unpacked, args.public_release)
     exe = unpacked / "otter-native.exe"
-    spec = importlib.util.spec_from_file_location("build_job", repo / "scripts/native-angle/build_job.py")
-    job = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(job)
+    job = load_module("build_job", repo / "scripts/native-angle/build_job.py")
     checks = []
     assets_dir = root / "assets"
     assets_dir.mkdir()
@@ -161,10 +209,12 @@ def main():
                 or not row.get("workspaceUnwritten", True)
                 or not row.get("sourceUnchanged", True)):
             raise RuntimeError(f"{label} failed; see {work}")
+    resident = check_resident(exe, root, job)
     receipt = dict(executableSha256=digest, archiveSha256=archive_digest,
                    hoverDllSha256=hash_file(unpacked / "otter_live_hover_hook.dll"),
                    inputKind="verified-archive" if args.package_dir else "verified-candidate",
-                   unpackedProduct=str(exe), checks=checks, visibleMenuTested=False)
+                   unpackedProduct=str(exe), checks=checks, residentStartup=resident,
+                   visibleMenuTested=False)
     (root / "runtime.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
 

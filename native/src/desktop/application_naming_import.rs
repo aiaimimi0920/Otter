@@ -65,6 +65,12 @@ impl Application {
             )
             .map_err(|error| Error::new(E_INVALIDARG, error))?;
         self.naming_document = source.document().clone();
+        self.pin_interaction.set(
+            self.naming_document
+                .pin_interaction()
+                .expect("validated profile")
+                .policy,
+        );
         self.ruler_options.set(
             source
                 .document()
@@ -261,6 +267,13 @@ impl Application {
             self.naming_source = Some(next);
             self.locale_remote.reset_profile();
             self.shortcut_remote.reset();
+            self.pin_interaction_remote.reset();
+            self.pin_interaction.set(
+                self.naming_document
+                    .pin_interaction()
+                    .expect("validated profile")
+                    .policy,
+            );
             self.refresh_display_language();
             self.schedule_recycle_maintenance();
         }

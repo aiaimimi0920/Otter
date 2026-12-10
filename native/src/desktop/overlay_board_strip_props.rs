@@ -7,7 +7,8 @@ use crate::{
         color_dialog::{self, Options as ColorOptions},
         edit_properties::{
             align, apply, badge, fields, font_picker, split, DASH, FILL, FONT, LEADER_COLOR,
-            ONLY_MARKS, RATIO, REVIEW_MARK, SHAPE, SOLID_COLOR, STROKE, TEXT_ALIGN_H, TEXT_ALIGN_V,
+            ONLY_MARKS, RATIO, REVIEW_MARK, SHAPE, SOLID_COLOR, SPOT_BLUR, STROKE, TEXT_ALIGN_H,
+            TEXT_ALIGN_V,
         },
         installed_fonts,
         overlay_board::{BoardOutcome, OverlayBoard, OverlaySpecial},
@@ -38,8 +39,8 @@ pub(super) unsafe fn refresh_properties(panel: HWND, context: u64, board: &Overl
     } else {
         fields::fields_for(&board.canvas, panel)
     };
-    // On transparent/live overlays, Eraser always erases annotations only; omit the static-bitmap toggle.
-    list.retain(|f| f.id != ONLY_MARKS);
+    // On transparent/live overlays, omit static-bitmap controls (Eraser marks-only and Spotlight background blur).
+    list.retain(|f| f.id != ONLY_MARKS && f.id != SPOT_BLUR);
 
     let captions = property_panel_captions::Captions::new(list.iter());
     if neuro_mini_ui::set_properties(panel, context, list, true).is_ok() {
@@ -82,7 +83,7 @@ pub(super) unsafe fn execute_property(
         let b = board.borrow();
         if edit.context != strip.prop_context.get()
             || b.special != OverlaySpecial::None
-            || id == ONLY_MARKS
+            || matches!(id, ONLY_MARKS | SPOT_BLUR)
             || !fields::fields_for(&b.canvas, panel)
                 .iter()
                 .any(|f| f.id == id)

@@ -51,6 +51,21 @@ impl From<Size> for Frame {
     }
 }
 impl Frame {
+    pub(in crate::desktop::export) fn for_zoom(layout: &Layout) -> Self {
+        Self {
+            logical: Size {
+                width: layout.visible.x + layout.visible.width,
+                height: layout.visible.y + layout.visible.height,
+            },
+            output: Some(layout.output),
+            base: Some(layout.base),
+            base_clip: layout.base_clip,
+            sampling: layout.sampling,
+            beautify: None,
+            projection: false,
+            rasterized_source: true,
+        }
+    }
     /// Send-specific admission must finish before composition; reuse identical layout calculations for final dimensions, never infer from PNG headers.
     pub(in crate::desktop) fn for_projection(
         mut self,
@@ -136,6 +151,7 @@ impl Frame {
 pub(in crate::desktop) mod source_erase;
 
 pub(super) struct Layout {
+    pub pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
     pub output: (u32, u32),
     pub visible: Rect,
     pub base: D2D_RECT_F,
@@ -204,6 +220,7 @@ impl Layout {
         let y = (logical.height - height) / 2.0;
         Ok(Self {
             output,
+            pixel_view: Default::default(),
             visible,
             border: None,
             radius: 0.0,

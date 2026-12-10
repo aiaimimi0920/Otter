@@ -149,6 +149,9 @@ impl Application {
                 doc.show_content(SW_SHOWNOACTIVATE);
             }
         }
+        for doc in &self.documents {
+            crate::desktop::spotlight_blur_input::ensure_hydrated(doc.window.0, &doc.state);
+        }
         drop(previous);
         // coordinator has not installed coordinate context yet; do not reuse the old workspace's save credentials.
         self.saved_state = None;

@@ -19,6 +19,8 @@ pub struct RasterRefreshPlan {
     full_logical_frame: Option<crate::crop_geometry::Rect>,
     crop_change: Option<Option<CropView>>,
     mirror_change: Option<MirrorState>,
+    spotlight_blur_px: u8,
+    spotlight_blur: Option<BlurImage>,
 }
 
 impl RasterRefreshPlan {
@@ -27,9 +29,11 @@ impl RasterRefreshPlan {
         self
     }
     pub fn requires_effect_compute(&self) -> bool {
-        self.replacements
+        (self
+            .replacements
             .iter()
             .any(|(_, stroke)| stroke.tool == Tool::Blur)
+            || self.spotlight_blur_px > 0)
             && (!self.candidate.same_storage(&self.source)
                 || self.base_mapping_changed
                 || (self.crop_change.is_some() && self.candidate.annotations.is_some()))
@@ -82,6 +86,8 @@ impl RasterRefreshPlan {
             full_logical_frame: editor.full_logical_frame(),
             crop_change: None,
             mirror_change: None,
+            spotlight_blur_px: editor.spotlight.blur_px,
+            spotlight_blur: None,
         })
     }
     pub fn matches_source(&self, source: &Layers, revision: u64) -> bool {
@@ -144,6 +150,15 @@ impl RasterRefreshPlan {
                     image
                 };
                 stroke.blur = Some(image);
+            }
+            if self.spotlight_blur_px > 0 {
+                self.spotlight_blur = Some(BlurImage::prepare_spotlight(
+                    &source,
+                    (width, height),
+                    f32::from(self.spotlight_blur_px),
+                    self.base_projection,
+                    &cancelled,
+                )?);
             }
         }
         if cancelled() {
@@ -220,6 +235,8 @@ impl Editor {
             full_logical_frame: self.full_logical_frame(),
             crop_change: None,
             mirror_change: None,
+            spotlight_blur_px: self.spotlight.blur_px,
+            spotlight_blur: None,
         }))
     }
 
@@ -259,6 +276,11 @@ impl Editor {
         }
         if let Some(next) = plan.mirror_change {
             entry = entry.with_mirror(std::mem::replace(&mut self.mirror, next));
+        }
+        if let Some(image) = plan.spotlight_blur {
+            let previous_spotlight = self.spotlight.clone();
+            self.spotlight.blur_image = Some(image);
+            entry = entry.with_spotlight(previous_spotlight);
         }
         self.retained_points -= self.history.record(entry);
         self.revision = self.revision.wrapping_add(1);

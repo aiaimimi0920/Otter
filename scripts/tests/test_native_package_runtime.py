@@ -1,5 +1,5 @@
 """Isolated regressions for package-probe decisions; simulated process results do not replace actual EXE runtime gates."""
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 import hashlib
 import importlib.util
 import io
@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
@@ -62,7 +62,7 @@ class PackageRuntimeTests(unittest.TestCase):
                 self.assertNotEqual(evidence_arg, evidence)
             calls = []
 
-            def run_job(command, work, env, out, err, timeout):
+            def run_job(command, work, env, out, err, timeout, **options):
                 label = work.name
                 calls.append(label)
                 self.assertEqual(Path(command[0]), evidence / "unpacked/otter-native.exe")
@@ -75,12 +75,30 @@ class PackageRuntimeTests(unittest.TestCase):
                     "smoke-disabled": ["--smoke-test"],
                     "pin-missing-image": ["--pin"],
                     "unknown-option": ["--unknown-option"],
+                    "resident-startup": [],
                 }
                 self.assertEqual(command[1:], arguments[label])
                 self.assertEqual(Path(env["OTTER_NATIVE_PROFILE_DIR"]), work / "profile")
                 self.assertEqual(Path(env["TEMP"]), work / "temp")
                 self.assertNotIn("OTTER_RUNTIME_TEST_SENTINEL", env)
                 self.assertNotIn("LOOM_RUNTIME_TEST_SENTINEL", env)
+                if label == "resident-startup":
+                    self.assertEqual(timeout, 30)
+                    self.assertEqual(options["desktop"], "private\\probe")
+                    self.assertEqual(Path(env["APPDATA"]), work / "roaming")
+                    self.assertEqual(Path(env["LOCALAPPDATA"]), work / "local")
+                    self.assertTrue(json.loads(
+                        (work / "profile/loom-autoconnect-paused.json").read_text(encoding="utf-8"))["paused"])
+                    if fault == "resident-crash":
+                        return {"status": "exited", "exitCode": 101}
+                    observe = options["on_poll"]
+                    self.assertTrue(observe(2468))  # No workspace yet.
+                    self.assertTrue(observe(2468))  # First sighting.
+                    self.assertTrue(observe(2468))  # Workspace obscured by a modal.
+                    self.assertTrue(observe(2468))  # Stability restarts.
+                    self.assertFalse(observe(2468))
+                    return {"status": "cancelled", "exitCode": 1460}
+                self.assertFalse(options)
                 success = label in ("workspace-check", "pinned-session-check")
                 self.assertEqual(timeout, 60 if success else 15)
                 markers = {
@@ -111,8 +129,13 @@ class PackageRuntimeTests(unittest.TestCase):
                     code = 0
                 return {"status": "timeout" if fault == "non-exited" else "exited", "exitCode": code}
 
-            spec = SimpleNamespace(loader=SimpleNamespace(exec_module=lambda module: None))
             job = SimpleNamespace(run_job=run_job)
+            win = SimpleNamespace(
+                private_desktop=lambda: nullcontext((1, {"station": "private", "desktop": "probe"})),
+                root_classes=Mock(side_effect=[
+                    [], ["Otter.Native.Workspace"], ["Otter.Native.Workspace", "#32770"],
+                    ["Otter.Native.Workspace"], ["Otter.Native.Workspace"],
+                ]))
             argv = ["probe", "--candidate-dir" if direct else "--package-dir",
                     str(package), "--evidence-dir", str(evidence_arg)]
             if public:
@@ -120,8 +143,8 @@ class PackageRuntimeTests(unittest.TestCase):
             with patch("sys.argv", argv), redirect_stdout(io.StringIO()), \
                     patch.dict("os.environ", OTTER_RUNTIME_TEST_SENTINEL="1",
                                LOOM_RUNTIME_TEST_SENTINEL="1"), \
-                    patch.object(RUNTIME.importlib.util, "spec_from_file_location", return_value=spec), \
-                    patch.object(RUNTIME.importlib.util, "module_from_spec", return_value=job), \
+                    patch.object(RUNTIME, "load_module", side_effect=[job, win]), \
+                    patch.object(RUNTIME, "monotonic", side_effect=[1.0, 3.0, 4.0]), \
                     patch.object(RUNTIME.subprocess, "run") as verify:
                 if fault:
                     with self.assertRaises(RuntimeError):
@@ -141,9 +164,11 @@ class PackageRuntimeTests(unittest.TestCase):
             self.assertEqual(receipt["archiveSha256"], None if direct else RUNTIME.hash_file(bundle))
             self.assertFalse(receipt["visibleMenuTested"])
             self.assertEqual(calls, ["workspace-check", "pinned-session-check",
-                                    "smoke-disabled", "pin-missing-image", "unknown-option"])
+                                    "smoke-disabled", "pin-missing-image", "unknown-option",
+                                    "resident-startup"])
             self.assertTrue(receipt["checks"][0]["workspaceUnwritten"])
             self.assertTrue(receipt["checks"][1]["sourceUnchanged"])
+            self.assertTrue(receipt["residentStartup"]["workspaceReady"])
             return receipt
 
     def test_isolated_release_probes_accept_only_expected_results(self):
@@ -161,6 +186,9 @@ class PackageRuntimeTests(unittest.TestCase):
         for key in ("executableSha256", "hoverDllSha256"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 COMPARE.compare(direct, {**archive, key: "0" * 64})
+        for resident in ({}, {**archive["residentStartup"], "workspaceReady": False}):
+            with self.assertRaisesRegex(ValueError, "Unverified startup probe: resident-startup"):
+                COMPARE.compare(direct, {**archive, "residentStartup": resident})
         for changed in (archive["checks"][:-1],
                         [{**archive["checks"][0], "timeoutSeconds": 59}, *archive["checks"][1:]]):
             with self.assertRaises(ValueError):
@@ -178,7 +206,7 @@ class PackageRuntimeTests(unittest.TestCase):
 
     def test_failed_checks_never_produce_a_success_receipt(self):
         for fault in ("missing-marker", "workspace-write", "image-write", "session-write",
-                      "wrong-exit", "fixture-residue", "non-exited"):
+                      "wrong-exit", "fixture-residue", "non-exited", "resident-crash"):
             with self.subTest(fault=fault):
                 self.run_probe(fault)
 

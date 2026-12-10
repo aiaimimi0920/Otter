@@ -102,6 +102,9 @@ impl Recording {
     pub fn take_audio(&mut self) -> Option<super::audio::Track> {
         self.2.take()
     }
+    pub fn audio_waveform(&self) -> Option<[u8; super::audio::WAVEFORM_BUCKETS]> {
+        self.2.as_ref().map(super::audio::Track::waveform)
+    }
     pub fn fps(&self) -> u32 {
         self.1
     }

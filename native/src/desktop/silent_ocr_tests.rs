@@ -1,0 +1,283 @@
+//! Silent OCR end-to-end tests: mock Loom peer, multi-band dense recognition, CRLF clipboard write, error classification, `[Pin image]` fallback, and pixel lease release.
+use super::super::{
+    capability_job::Source,
+    clipboard::capture_extension_copy,
+    document_window::DocumentWindow,
+    extension_command_route::OCR,
+    image::Image,
+    silent_capture_toast::{self, Tone},
+    State,
+};
+use super::{poll, shutdown, start_with_source, test_wait_finished};
+use crate::loom_extension_session::test_peer as peer;
+use crate::loom_extension_snapshot::Snapshot;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use windows::Win32::Foundation::POINT;
+
+const LEASE: &str = "extension-auth:01234567-89ab-4cde-8123-0123456789ab";
+
+struct Cleanup;
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        unsafe {
+            shutdown();
+            silent_capture_toast::shutdown();
+        }
+    }
+}
+
+fn ocr_catalog() -> Value {
+    let mut v = crate::extension_visual::tests::catalog_value();
+    let perms = json!([
+        "hook.unit.image.read",
+        "hook.unit.attachments.read",
+        "hook.unit.attachments.write",
+        "hook.notice.show"
+    ]);
+    v["plugins"][0]["effectivePermissions"] = perms.clone();
+    v["contributions"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": OCR,
+            "commandId": OCR,
+            "pluginId": crate::extension_visual::OCR,
+            "scopeId": "scope:ocr",
+            "when": "unit.kind == 'sticker' && unit.hasImage",
+            "payload": { "permissions": perms }
+        }));
+    v
+}
+
+fn ocr_attachment(full_text: &str) -> Value {
+    let mut value = crate::unit_attachment_store::tests::attachment();
+    value["priorRevision"] = 0.into();
+    value["payload"] = json!({
+        "fullText": full_text, "sourceWidth": 4, "sourceHeight": 2, "textBlocks": [], "visible": true
+    });
+    value
+}
+
+fn serve_ocr_bands(
+    data: Value,
+    replies: Vec<Result<&'static str, (&'static str, &'static str)>>,
+    expect_quick: bool,
+) -> (
+    crate::loom_bridge_identity::Identity,
+    std::thread::JoinHandle<()>,
+) {
+    peer::peer(move |p| {
+        let mut h = peer::handshake_data();
+        h["snapshot"] = data;
+        peer::handshake(p, h);
+        for reply in replies {
+            let auth = peer::read(p);
+            assert_eq!(auth["method"], "loom.extension.command.authorize");
+            peer::send(
+                p,
+                peer::response(
+                    &auth["params"]["requestId"],
+                    json!({ "authorizationId": LEASE }),
+                ),
+            );
+            let inv = peer::read(p);
+            assert_eq!(inv["method"], "loom.extension.command.invoke");
+            if expect_quick {
+                assert_eq!(inv["params"]["invocation"]["input"]["mode"], "quick");
+            }
+            use base64::Engine;
+            let b64 = inv["params"]["resourceUploads"][0]["dataBase64"]
+                .as_str()
+                .unwrap();
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .unwrap();
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+            let id = &inv["params"]["invocation"]["requestId"];
+            let result = match reply {
+                Ok(text) => json!({
+                    "protocol": "loom.extension.v1", "apiVersion": "1.0", "requestId": id,
+                    "status": "succeeded",
+                    "effects": [{ "type": "attachment.upsert", "payload": ocr_attachment(text) }]
+                }),
+                Err((code, msg)) => json!({
+                    "protocol": "loom.extension.v1", "apiVersion": "1.0", "requestId": id,
+                    "status": "failed", "effects": [], "error": { "code": code, "message": msg }
+                }),
+            };
+            peer::send(p, peer::response(id, result));
+        }
+    })
+}
+
+fn sample_image() -> Image {
+    Image {
+        width: 4,
+        height: 2,
+        pixels: vec![200; 4 * 2 * 4].into(),
+    }
+}
+
+fn dense_page_image() -> (Image, usize) {
+    let (w, h) = (1200u32, 320u32);
+    let mut raw = vec![248u8; (w * h * 4) as usize];
+    for px in raw.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    for y in (8..h - 8).filter(|y| y % 20 < 12) {
+        for x in (16..w - 16).step_by(3) {
+            let off = ((y * w + x) * 4) as usize;
+            raw[off..off + 4].copy_from_slice(&[18, 22, 30, 255]);
+        }
+    }
+    let bands = otter_core::silent_ocr_tiling::Plan::build(w, h, &raw)
+        .unwrap()
+        .bands()
+        .len();
+    assert!(bands >= 2);
+    (
+        Image {
+            width: w,
+            height: h,
+            pixels: raw.into(),
+        },
+        bands,
+    )
+}
+
+unsafe fn run_peer(
+    doc: &DocumentWindow,
+    image: Image,
+    origin: POINT,
+    data: Value,
+    replies: Vec<Result<&'static str, (&'static str, &'static str)>>,
+    quick: bool,
+) -> Vec<Vec<u16>> {
+    let (id, server) = serve_ocr_bands(data, replies, quick);
+    let out = capture_extension_copy(|| {
+        start_with_source(doc.window.0, &doc.state, image, origin, || {
+            Source::Fixed(id)
+        });
+        test_wait_finished();
+        poll(doc.window.0, &doc.state);
+    });
+    server.join().unwrap();
+    out
+}
+
+#[test]
+fn silent_ocr_peer_writes_crlf_clipboard_and_stitches_dense_multi_band_pages() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let _apartment = super::super::Apartment::new().unwrap();
+        let _cleanup = Cleanup;
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let data = ocr_catalog();
+        let state = State::new(None, false).unwrap();
+        state.extensions.borrow_mut().snapshot = Some(Arc::new(
+            Snapshot::parse(&serde_json::to_vec(&data).unwrap()).unwrap(),
+        ));
+        let doc = DocumentWindow::create(instance, state, false).unwrap();
+        let origin = POINT { x: 40, y: 80 };
+
+        let copied = run_peer(
+            &doc,
+            sample_image(),
+            origin,
+            data.clone(),
+            vec![Ok("ERR_UPSTREAM_502\ntrace=0x7f4a")],
+            false,
+        );
+        let expected: Vec<u16> = "ERR_UPSTREAM_502\r\ntrace=0x7f4a\0"
+            .encode_utf16()
+            .collect();
+        assert_eq!(copied, vec![expected]);
+        assert!(doc.state.new_pin.borrow().is_none());
+        assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Success);
+
+        let (dense, count) = dense_page_image();
+        let dense_copied = run_peer(
+            &doc,
+            dense,
+            origin,
+            data,
+            vec![Ok("BAND_LINE"); count],
+            true,
+        );
+        let joined: Vec<u16> = (vec!["BAND_LINE"; count].join("\r\n") + "\0")
+            .encode_utf16()
+            .collect();
+        assert_eq!(dense_copied, vec![joined]);
+        assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Success);
+    });
+}
+
+#[test]
+fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipboard_and_fallback()
+{
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let _apartment = super::super::Apartment::new().unwrap();
+        let _cleanup = Cleanup;
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let doc =
+            DocumentWindow::create(instance, State::new(None, false).unwrap(), false).unwrap();
+        let origin = POINT { x: -64, y: -96 };
+
+        assert!(capture_extension_copy(|| super::start(
+            doc.window.0,
+            &doc.state,
+            sample_image(),
+            origin
+        ))
+        .is_empty());
+        assert_eq!(
+            silent_capture_toast::test_title(),
+            crate::ui_text::text("toast-ocr-offline")
+        );
+
+        let data = ocr_catalog();
+        doc.state.extensions.borrow_mut().snapshot = Some(Arc::new(
+            Snapshot::parse(&serde_json::to_vec(&data).unwrap()).unwrap(),
+        ));
+        let err = vec![Err(("runtime_fault", "OCR inference failed"))];
+        assert!(run_peer(&doc, sample_image(), origin, data.clone(), err, false).is_empty());
+        assert_eq!(
+            silent_capture_toast::test_title(),
+            crate::ui_text::text("toast-ocr-failed")
+        );
+
+        let masked = Image {
+            pixels: [[200, 200, 200, 255], [0; 4]]
+                .repeat(4)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .into(),
+            ..sample_image()
+        };
+        let expected = masked.pixels.clone();
+        assert!(run_peer(&doc, masked, origin, data, vec![Ok("   \n  ")], false).is_empty());
+        assert_eq!(
+            silent_capture_toast::test_title(),
+            crate::ui_text::text("toast-ocr-empty")
+        );
+
+        assert!(silent_capture_toast::pin_staged(doc.window.0, &doc.state));
+        let docs = doc.state.new_pin.borrow();
+        let list = docs.as_ref().expect("fallback must enqueue one pin");
+        assert_eq!(
+            (list.len(), list[0].capture_origin, &*list[0].image.pixels),
+            (1, Some(origin), &*expected)
+        );
+        assert!(doc.state.capture_history.borrow().last_region.is_none());
+        drop(docs);
+        doc.state.new_pin.borrow_mut().take();
+
+        doc.state.extensions.borrow_mut().snapshot = None;
+        let probe = sample_image();
+        let weak = probe.pixels.downgrade();
+        super::start(doc.window.0, &doc.state, probe, origin);
+        silent_capture_toast::test_expire_now();
+        assert!(!silent_capture_toast::test_snapshot().2 && weak.upgrade().is_none());
+    });
+}

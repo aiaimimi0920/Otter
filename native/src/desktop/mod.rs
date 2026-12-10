@@ -48,6 +48,7 @@ mod capability_parameter_menu;
 mod capability_parameters;
 mod capability_selection;
 pub mod capture;
+mod capture_boolean_mask_delivery;
 mod capture_countdown;
 mod capture_crop;
 mod capture_input;
@@ -108,16 +109,23 @@ mod overlay_board_paint;
 mod overlay_board_strip;
 mod overlay_board_text;
 mod overlay_board_window;
+mod pin_export_zoom;
+mod pin_pixel_grid_paint;
+mod pin_pixel_hover;
+mod pin_pixel_view_input;
 mod pixel_ruler_hud;
 mod record_entry;
 mod ruler_surface;
+mod spotlight_blur_input;
 mod watermark_detector;
 mod whiteboard_overlay;
 use capture_input::thumbnail_display;
 mod ai_clipboard_handoff;
 mod art_bundled;
+mod drag_batch_prepare;
 pub mod drag_prepare;
 pub mod drag_preview;
+mod drag_stacked_preview;
 pub mod drag_transport;
 mod edit_extension_toolbar;
 mod edit_input;
@@ -224,8 +232,14 @@ mod parameter_view;
 mod parameter_view_values;
 mod paste_input;
 mod path_handles;
+mod pin_anim_extract;
+mod pin_anim_hud_paint;
+mod pin_anim_input;
+mod pin_anim_player;
+mod pin_anim_replay;
 pub(crate) mod pin_border_style;
 mod pin_click_through;
+mod pin_image_wipe;
 mod pin_settings;
 mod pin_settings_geometry;
 mod pin_settings_history;
@@ -280,6 +294,10 @@ pub mod shader_prepare;
 mod shader_recipe_cache;
 mod shape_dialog;
 mod shortcut_registry;
+mod silent_capture_job;
+mod silent_capture_toast;
+mod silent_ocr_job;
+mod silent_quick_save;
 mod smoke_timing;
 pub mod software_surface;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
@@ -348,140 +366,7 @@ mod modal_bitmap_fixture;
 mod preferences_dialog;
 #[path = "reference_ui.rs"]
 mod reference_ui;
+mod window_state;
 #[path = "workspace_profile.rs"]
 mod workspace_profile;
-pub(super) struct State {
-    live_pin: Cell<bool>,
-    live_resume: Cell<bool>,
-    chrome: application::chrome::Binding,
-    parameters_ui: document_window::parameter_panel::Control,
-    capture_history: capture_history_ui::Shared,
-    image_archive: export_image_autosave::Shared,
-    edit_palette: edit_palette::Shared,
-    projection_edit: RefCell<Option<projection_edit_workspace::Owner>>,
-    projection_mode: RefCell<Option<device_authorization_ui::editing::Preference>>,
-    screen_color: RefCell<Option<screen_color::Session>>,
-    drag: drag_input::Session,
-    group_catalog: std::rc::Rc<RefCell<Vec<crate::workspace::Group>>>,
-    group_id: RefCell<Option<crate::workspace_id::UnitId>>,
-    group_locked: Cell<bool>,
-    pin_locked: Cell<bool>,
-    group_hidden: Cell<bool>,
-    group_request: RefCell<Option<group_menu::Request>>,
-    unit_id: crate::workspace_id::UnitId,
-    execution_results: RefCell<loom_result_state::Results>,
-    pending_execution: RefCell<Option<loom_execution_job::Execution>>,
-    pending_preparation: RefCell<Option<loom_execution_prepare::Pending>>,
-    pending_start: RefCell<Option<execution_start::Request>>,
-    preparation_error: RefCell<Option<String>>,
-    execution_cancel: RefCell<Option<execution_cancel::Request>>,
-    execution_configuration: RefCell<Option<execution_configuration::Binding>>,
-    catalog: std::rc::Rc<RefCell<capability_catalog::Catalog>>,
-    extensions: extension_catalog::Shared,
-    extension_toolbar: RefCell<edit_extension_toolbar::Session>,
-    extension_target: extension_shortcuts::Target,
-    extension_commands: extension_commands::Shared,
-    extension_notices: RefCell<extension_notices::Notices>,
-    extension_document: RefCell<extension_document::Owner>,
-    extension_overlay: RefCell<extension_overlay::Cache>,
-    authorization: std::rc::Rc<RefCell<device_authorization_ui::View>>,
-    selected_art: RefCell<Option<capability_selection::Selection>>,
-    /// Session Art type is independent of capability availability; missing bindings must not degrade into ordinary pins.
-    restored_art: bool,
-    // Local-execution node identity is data, not execution permission; restoration/opening still requires renewed authorization.
-    local_art_id: Option<document_state::local_art::Config>,
-    restored_naming_art: naming_context::RestoredArtId,
-    parameter_view: RefCell<Option<parameter_view::View>>,
-    link_menu: RefCell<Option<std::rc::Rc<link_menu::Snapshot>>>,
-    link_request: RefCell<Option<link_menu::Request>>,
-    link_catalog: RefCell<Option<std::rc::Rc<link_catalog::Catalog>>>,
-    link_creation: RefCell<Option<link_catalog::Creation>>,
-    parameter_file_request: RefCell<Option<parameter_file_input::Request>>,
-    sticker_input: sticker_input::Control,
-    accept_upstream: Cell<bool>,
-    node_settings: Cell<crate::unit_node_settings::Settings>,
-    resolved_display: RefCell<Option<display_frame::Frame>>,
-    pending_adoption: RefCell<Option<display_edit::Pending>>,
-    new_window: Cell<bool>,
-    art_request: RefCell<Option<node_menu::art_picker::Request>>,
-    live_request: RefCell<Option<capture_input::live::Request>>,
-    save_session_requested: Cell<bool>,
-    save_existing_requested: Cell<bool>,
-    workspace_autosave: std::rc::Rc<application::workspace_autosave::Control>,
-    workflow_sync_requested: Cell<Option<bool>>,
-    open_session_requested: Cell<bool>,
-    naming: std::rc::Rc<RefCell<crate::file_naming_settings::Settings>>,
-    cache_policy: std::rc::Rc<Cell<crate::cache_policy::Policy>>,
-    frozen_library: std::rc::Rc<RefCell<frozen_library_ui::View>>,
-    copy_authority: copy_job::Authority,
-    editable_clipboard: clipboard_editable::Shared,
-    naming_import_requested: Cell<bool>,
-    naming_save_requested: Cell<bool>,
-    naming_update_requested: Cell<bool>,
-    naming_autosave: std::rc::Rc<Cell<bool>>,
-    ruler_options: std::rc::Rc<Cell<crate::app_settings_document::RulerOptions>>,
-    opacity_floor_locked: std::rc::Rc<Cell<bool>>,
-    ruler_update_requested: std::rc::Rc<Cell<bool>>,
-    display_language_request: std::rc::Rc<Cell<Option<crate::display_language::DisplayLanguage>>>,
-    open_session_assets_requested: Cell<bool>,
-    exit_requested: std::rc::Rc<Cell<bool>>,
-    session_end: std::rc::Rc<session_end::Control>,
-    session_end_reason: Cell<bool>,
-    new_pin: RefCell<Option<Vec<open_image::PreparedDocument>>>,
-    capture_origin: Option<POINT>,
-    hotkey_toggle: Cell<bool>,
-    hotkey_enabled: std::rc::Rc<Cell<bool>>,
-    long_hotkey_enabled: std::rc::Rc<Cell<bool>>,
-    live_hotkey_enabled: std::rc::Rc<Cell<bool>>,
-    capture_active: std::rc::Rc<Cell<bool>>,
-    capture_windows: std::rc::Rc<RefCell<Vec<HWND>>>,
-    lifetime: host_lifetime::Registration,
-    geometry_wake: window_geometry_wake::Wake,
-    pin_zoom: Cell<crate::pin_geometry::WheelZoom>,
-    pin_resize: pin_window::presentation::Resize,
-    pin_animation: pin_window::animation::Animation,
-    shake: pin_shake_input::Input,
-    click: pin_click_through::Mode,
-    priority_watcher: RefCell<Option<window_priority::Watcher>>,
-    global_capture: Cell<bool>,
-    shortcut_policy: std::rc::Rc<RefCell<crate::shortcut_policy::Policy>>,
-    shortcut_host: shortcut_registry::Host,
-    shortcut_display: std::rc::Rc<Cell<Option<(bool, shortcut_registry::Registered)>>>,
-    global_long_capture: Cell<bool>,
-    global_live_capture: Cell<bool>,
-    tray: tray::Tray,
-    capture_protection: Cell<[bool; 5]>,
-    capture_protection_requested: Cell<bool>,
-    tool_panel: Cell<HWND>,
-    edit_properties: RefCell<edit_properties::Session>,
-    pin_settings: RefCell<pin_settings::Session>,
-    tool_panel_tool: Cell<Option<crate::editor::Tool>>,
-    tool_panel_style: Cell<Option<crate::stroke_style::StrokeStyle>>,
-    tool_panel_enabled: Cell<u64>,
-    tool_panel_wheel: Cell<[i64; 2]>,
-    copy_job: RefCell<Option<copy_job::Job>>,
-    ai_path: RefCell<ai_clipboard_handoff::Owner>,
-    file_dialog: std::rc::Rc<Cell<bool>>,
-    inline_text: std::rc::Rc<RefCell<Option<std::rc::Rc<text_input::inline::Session>>>>,
-    modals: modal_scope::Scope,
-    canvas: std::rc::Rc<RefCell<Canvas>>,
-    error: RefCell<Option<Error>>,
-    export: RefCell<Option<export_job::ExportJob>>,
-    open_job: RefCell<Option<open_job::OpenJob>>,
-    blur_job: RefCell<crate::blur_job::Job>,
-    erase_job: RefCell<crate::erase_job::Job>,
-    resize_job: RefCell<crate::resize_job::Job>,
-    resize_wheel: RefCell<resize_input::wheel::Session>,
-    flip_job: RefCell<crate::flip_job::Job>,
-    crop_job: RefCell<Option<crop_apply::Job>>,
-    crop_preview: RefCell<Option<crop_input::preview::Preview>>,
-    crop_ghost: RefCell<Option<crop_input::ghost::Ghost>>,
-    crop_dibs: RefCell<(crop_input::Dib, crop_input::Dib)>,
-    rasterize_job: RefCell<Option<rasterize_input::Job>>,
-    render_retries: Cell<u8>,
-    render_active: Cell<bool>,
-    render_deferred: Cell<bool>,
-    hit_region: RefCell<hit_region::HitRegion>,
-    priority_anchor: Cell<isize>,
-    priority_policy: RefCell<crate::window_priority::PriorityPolicy>,
-}
+pub(super) use window_state::State;

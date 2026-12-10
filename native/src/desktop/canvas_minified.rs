@@ -171,49 +171,55 @@ impl Presentation {
                     bottom: self.size.height as f32,
                 };
                 let _clipped = super::super::render_frame::Clip::push(target, &clip);
-                resources.draw_interleaved(
-                    target,
-                    &destination(self.views.image),
-                    &destination(self.views.annotations),
-                    None,
-                    (
-                        Viewport {
-                            origin: Point::default(),
-                            scale: 1.0,
-                        },
-                        None,
-                    ),
-                    || {
-                        target.SetTransform(&original);
-                        let result = frame_style.border_over_clip(
-                            target,
-                            &D2D_RECT_F {
-                                left: 0.0,
-                                top: 0.0,
-                                right: size.width as f32 * 96.0 / dpi as f32,
-                                bottom: size.height as f32 * 96.0 / dpi as f32,
-                            },
-                        );
-                        target.SetTransform(&transform);
-                        result
-                    },
-                )?;
+                let display_transform = transform;
                 transform.M11 = (sx * mapping.scale.0) as f32;
                 transform.M22 = (sy * mapping.scale.1) as f32;
                 transform.M31 = (sx * mapping.offset.0) as f32;
                 transform.M32 = (sy * mapping.offset.1) as f32;
+                let border = || {
+                    let _restore = super::super::render_frame::save_transform(target);
+                    target.SetTransform(&original);
+                    frame_style.border_over_clip(
+                        target,
+                        &D2D_RECT_F {
+                            left: 0.0,
+                            top: 0.0,
+                            right: size.width as f32 * 96.0 / dpi as f32,
+                            bottom: size.height as f32 * 96.0 / dpi as f32,
+                        },
+                    )
+                };
+                let vp = Viewport {
+                    origin: Point::default(),
+                    scale: 1.0,
+                };
+                let mut sharp = |with_border| {
+                    let _restore = super::super::render_frame::save_transform(target);
+                    target.SetTransform(&display_transform);
+                    resources.draw_interleaved(
+                        target,
+                        &destination(self.views.image),
+                        &destination(self.views.annotations),
+                        None,
+                        (vp, None),
+                        || if with_border { border() } else { Ok(()) },
+                    )
+                };
                 target.SetTransform(&transform);
-                annotations::draw_layers(
+                annotations::draw_scene(
                     target,
                     brush,
                     editor,
-                    Viewport {
-                        origin: Point::default(),
-                        scale: 1.0,
-                    },
+                    vp,
                     Default::default(),
                     effects,
                     pass,
+                    Some(annotations::RasterScene {
+                        opacity: 1.0,
+                        allow_blur: true,
+                        sharp: &mut sharp,
+                        border: &mut || border(),
+                    }),
                 )
             },
         )
@@ -282,7 +288,8 @@ impl Canvas {
                 &mut resources.effects,
                 editor,
                 (size, dpi, self.frame_style),
-            )
+            )?;
+            self.pixel_hover.paint(target)
         })?;
         self.paints = self.paints.saturating_add(1);
         Ok(())
@@ -301,7 +308,8 @@ impl Canvas {
                 &mut resources.effects,
                 &self.editor,
                 (size, dpi, self.frame_style),
-            )
+            )?;
+            self.pixel_hover.paint(target)
         })?;
         self.paints = self.paints.saturating_add(1);
         Ok(())

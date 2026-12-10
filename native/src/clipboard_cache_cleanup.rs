@@ -135,10 +135,11 @@ pub(super) fn read_record(record_path: &Path) -> io::Result<(File, receipt::Rece
     record_file.read_exact(&mut bytes[..len as usize])?;
     let record: receipt::Receipt =
         serde_json::from_slice(&bytes[..len as usize]).map_err(|_| invalid())?;
+    // APNG originals also have a `.png` extension.
     if record.version != 1
         || record.created == 0
         || record.bytes == 0
-        || record.bytes > 257 * 1024 * 1024
+        || record.bytes > super::animation::MAX_BYTES
         || !valid_name(&record.name)
     {
         return Err(invalid());
@@ -161,10 +162,11 @@ pub(super) fn retire_matching(
         .checked_add(record_file.metadata()?.len())
         .ok_or_else(invalid)?;
     let next_total = read_bytes.checked_add(record.bytes).ok_or_else(invalid)?;
-    if next_total > MAX_BYTES {
+    // One large original can be verified on its own; don't spend multiple
+    // large-file hash reads during a pass. Cancellation is checked per chunk.
+    if next_total > MAX_BYTES && *read_bytes != 0 {
         return Ok(None);
     }
-    *read_bytes = next_total;
     let (mut png, info) = open(&directory.join(&record.name))?;
     if info.dwVolumeSerialNumber != record.volume
         || ((u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)) != record.index
@@ -172,6 +174,7 @@ pub(super) fn retire_matching(
     {
         return Err(invalid());
     }
+    *read_bytes = next_total;
     let mut hash = Sha256::new();
     let mut remaining = record.bytes;
     let mut buffer = [0u8; 64 * 1024];
@@ -196,7 +199,9 @@ fn valid_name(name: &str) -> bool {
     let mut components = Path::new(name).components();
     matches!(components.next(), Some(Component::Normal(_)))
         && components.next().is_none()
-        && name.ends_with(".png")
+        && [".png", ".gif", ".webp"]
+            .iter()
+            .any(|extension| name.ends_with(extension))
         && name.chars().count() <= 124
         && !name
             .chars()

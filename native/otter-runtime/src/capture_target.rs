@@ -47,6 +47,28 @@ impl Target {
     pub fn region(&self) -> Region {
         self.region
     }
+    pub fn monitor_bounds(&self) -> RECT {
+        self.identity.bounds
+    }
+    pub fn dynamic_region(&self, origin: [i32; 2]) -> Result<Region, Error> {
+        let bounds = self.identity.bounds;
+        let (w, h) = (self.region.width, self.region.height);
+        let right = i64::from(origin[0]) + i64::from(w);
+        let bottom = i64::from(origin[1]) + i64::from(h);
+        if origin[0] < bounds.left
+            || origin[1] < bounds.top
+            || right > i64::from(bounds.right)
+            || bottom > i64::from(bounds.bottom)
+        {
+            return Err(Error::CrossMonitor);
+        }
+        Ok(Region {
+            left: (i64::from(origin[0]) - i64::from(bounds.left)) as u32,
+            top: (i64::from(origin[1]) - i64::from(bounds.top)) as u32,
+            width: w,
+            height: h,
+        })
+    }
     /// Revalidate physical bindings before continuous-capture delivery; failures discard candidates without changing old selections.
     pub fn validate(&self) -> Result<(), Error> {
         self.validate_with(|| locate(self.screen))

@@ -9,6 +9,51 @@ pub(super) fn select_with_targets(
     purpose: Purpose,
     ready: impl FnOnce(HWND),
 ) -> Result<Option<(RECT, Intent, bool)>> {
+    select_capture_with_targets(screen, windows, targets, last, visible, purpose, ready)
+        .map(|s| s.map(|(c, whole)| (c.screen, c.intent, whole)))
+}
+pub(super) fn select_capture_with_targets(
+    screen: RECT,
+    windows: Vec<RECT>,
+    targets: Vec<crate::desktop::capture_windows::Candidate>,
+    last: Option<crate::capture_last_region::Last>,
+    visible: bool,
+    purpose: Purpose,
+    ready: impl FnOnce(HWND),
+) -> Result<
+    Option<(
+        crate::desktop::capture_boolean_mask_delivery::SelectedCapture,
+        bool,
+    )>,
+> {
+    select_capture_with_preset(
+        screen,
+        windows,
+        targets,
+        crate::capture_last_region::RecentRegions::from_single(last),
+        None,
+        visible,
+        purpose,
+        None,
+        ready,
+    )
+}
+pub(in crate::desktop) fn select_capture_with_preset(
+    screen: RECT,
+    windows: Vec<RECT>,
+    targets: Vec<crate::desktop::capture_windows::Candidate>,
+    regions: crate::capture_last_region::RecentRegions,
+    prefill: Option<crate::capture_last_region::Last>,
+    visible: bool,
+    purpose: Purpose,
+    preset_intent: Option<Intent>,
+    ready: impl FnOnce(HWND),
+) -> Result<
+    Option<(
+        crate::desktop::capture_boolean_mask_delivery::SelectedCapture,
+        bool,
+    )>,
+> {
     let width = screen
         .right
         .checked_sub(screen.left)
@@ -27,8 +72,9 @@ pub(super) fn select_with_targets(
         purpose,
         whole: Cell::new(false),
         element: std::cell::RefCell::new(element::Hover::new(targets)),
-        intent: Cell::new(Intent::Pin),
-        last,
+        intent: Cell::new(preset_intent.unwrap_or(Intent::Pin)),
+        preset_intent,
+        cycle: std::cell::RefCell::new(cycle::CycleState::new(regions, prefill)),
         adjusting: Cell::new(false),
         hud: Default::default(),
         origin,
@@ -51,6 +97,8 @@ pub(super) fn select_with_targets(
         accepted: Cell::new(false),
         failed: Cell::new(false),
         outline: Cell::new(HWND::default()),
+        dim: Cell::new(HWND::default()),
+        boolean: std::cell::RefCell::new(boolean_ctrl::Controller::new(width, height)),
     };
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -107,8 +155,14 @@ pub(super) fn select_with_targets(
                 windows::Win32::UI::Input::Ime::HIMC::default(),
             );
         }
+        let previous_foreground = GetForegroundWindow();
         if visible {
             state.hud.install(input.0)?;
+            if let Some(hud) = state.hud.get() {
+                if !cycle::apply_prefill(&state, hud.displays()) {
+                    return Ok(None);
+                }
+            }
             let _ = ShowWindow(input.0, SW_SHOW);
             let _ = ShowWindow(outline.0, SW_SHOWNOACTIVATE);
             let _ = SetForegroundWindow(input.0);
@@ -124,6 +178,11 @@ pub(super) fn select_with_targets(
             );
             if let Some(p) = state.pointer.get() {
                 element::moved(input.0, &state, p);
+            }
+        } else if state.cycle.borrow().has_prefill() {
+            let displays = crate::desktop::capture_monitors::snapshot()?;
+            if !cycle::apply_prefill(&state, &displays) {
+                return Ok(None);
             }
         }
         ready(input.0);
@@ -150,6 +209,9 @@ pub(super) fn select_with_targets(
         }
         if let Some(point) = state.color.get() {
             let _ = ShowWindow(outline.0, SW_HIDE);
+            if !state.dim.get().is_invalid() {
+                let _ = ShowWindow(state.dim.get(), SW_HIDE);
+            }
             let _ = ShowWindow(input.0, SW_HIDE);
             windows::Win32::Graphics::Dwm::DwmFlush()?;
             let sample =
@@ -161,7 +223,20 @@ pub(super) fn select_with_targets(
                 state.hud.get().map(|h| h.format()).unwrap_or_default(),
             )?;
         }
+        if visible
+            && matches!(
+                Some(state.intent.get())
+                    .filter(|_| state.accepted.get())
+                    .or(preset_intent),
+                Some(Intent::SilentOcr | Intent::QuickSave)
+            )
+            && GetForegroundWindow() == input.0
+            && IsWindow(Some(previous_foreground)).as_bool()
+        {
+            let _ = SetForegroundWindow(previous_foreground);
+        }
         drop(outline);
+        // The input owns and destroys the lazily created dim popup.
         drop(input);
         crate::desktop::capture_region::drawing::clear_cached_resources();
     }
@@ -171,13 +246,74 @@ pub(super) fn select_with_targets(
     if !state.accepted.get() {
         return Ok(None);
     }
+    if state.purpose == Purpose::Ordinary && state.boolean.borrow().active {
+        let ctrl = state.boolean.borrow();
+        let evaluated = ctrl.region.evaluate(None);
+        let Some([l, t, r, b]) = evaluated.outer_bounds else {
+            return Ok(None);
+        };
+        let screen = crate::desktop::capture_crop::screen_rectangle(
+            origin,
+            RECT {
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+            },
+        )?;
+        let boolean_mask = evaluated
+            .is_non_rectangular()
+            .then_some((evaluated, ctrl.gap));
+        return Ok(Some((
+            crate::desktop::capture_boolean_mask_delivery::SelectedCapture {
+                screen,
+                intent: state.intent.get(),
+                boolean_mask,
+            },
+            false,
+        )));
+    }
     state
         .model
         .get()
         .rect
         .map(|rect| crate::desktop::capture_crop::screen_rectangle(origin, rect))
         .transpose()
-        .map(|r| r.map(|r| (r, state.intent.get(), state.whole.get())))
+        .map(|r| {
+            r.map(|r| {
+                (
+                    crate::desktop::capture_boolean_mask_delivery::SelectedCapture::plain(
+                        r,
+                        state.intent.get(),
+                    ),
+                    state.whole.get(),
+                )
+            })
+        })
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+pub(in crate::desktop) fn select_ordinary_test_preset(
+    screen: RECT,
+    preset_intent: Option<Intent>,
+    ready: impl FnOnce(HWND),
+) -> Result<
+    Option<(
+        crate::desktop::capture_boolean_mask_delivery::SelectedCapture,
+        bool,
+    )>,
+> {
+    select_capture_with_preset(
+        screen,
+        vec![],
+        vec![],
+        crate::capture_last_region::RecentRegions::new(),
+        None,
+        false,
+        Purpose::Ordinary,
+        preset_intent,
+        ready,
+    )
 }
 
 #[cfg(test)]

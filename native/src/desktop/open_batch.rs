@@ -6,7 +6,33 @@ pub(super) fn load_inputs(
     pinned: bool,
     cancel: &AtomicBool,
 ) -> std::result::Result<Option<Vec<PreparedDocument>>, String> {
+    let input = match input {
+        Input::PreferAnimation(paths, fallback) => {
+            if pinned {
+                for path in paths {
+                    if cancel.load(Ordering::Acquire) {
+                        return Ok(None);
+                    }
+                    let Some(file) = local_clipboard_file(&path) else {
+                        continue;
+                    };
+                    if let Ok(Some(animation)) =
+                        super::decode::animation_from_file(file, &|| cancel.load(Ordering::Acquire))
+                    {
+                        return super::decode::decoded(animation, || {
+                            cancel.load(Ordering::Acquire)
+                        })
+                        .map(|pin| Some(vec![pin]))
+                        .map_err(|error| error.to_string());
+                    }
+                }
+            }
+            *fallback
+        }
+        input => input,
+    };
     let inputs = match input {
+        Input::History(batch) => return batch.prepare(cancel),
         Input::Files(paths) => {
             if paths.is_empty() || paths.len() > MAX_BATCH {
                 return Err("Image import batch exceeds limit".into());
@@ -30,6 +56,25 @@ pub(super) fn load_inputs(
     } else {
         Ok(Some(prepared))
     }
+}
+
+fn local_clipboard_file(path: &std::path::Path) -> Option<std::fs::File> {
+    use otter_media::install_file_leases::{binary, shared_directories};
+    use std::path::Component;
+    let Component::Normal(name) = path.components().next_back()? else {
+        return None;
+    };
+    if name
+        .to_str()?
+        .chars()
+        .any(|c| c.is_control() || "<>:\"|?*".contains(c))
+    {
+        return None;
+    }
+    // Implicit clipboard probing must not follow remote paths, reparse points or device names.
+    let parent = path.parent()?;
+    let _ancestors = shared_directories(parent).ok()?;
+    binary(path).ok()
 }
 
 #[cfg(test)]

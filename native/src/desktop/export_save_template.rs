@@ -40,6 +40,7 @@ pub(super) const MODAL_W: i32 = 384;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct LayoutFlags {
+    pub zoom_height: i32,
     pub lossy: bool,
     pub beautify: bool,
     pub custom_bg: bool,
@@ -57,7 +58,7 @@ pub(super) struct CardLayout {
 }
 
 pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
-    let c1_h = if flags.lossy { 68 } else { 40 };
+    let c1_h = (if flags.lossy { 68 } else { 40 }) + flags.zoom_height;
     let beautify_y = 30 + c1_h + 5;
     let c2_h = if flags.beautify { 142 } else { 30 };
     let wm_y = beautify_y + c2_h + 5;
@@ -254,6 +255,12 @@ pub(super) unsafe fn draw_button(
             modal_shell::BG_CARD,
         ),
         WM_CONFIG_BTN => (Style::Chip, modal_shell::BG_CARD),
+        super::remember::ID => (
+            Style::Pill {
+                active: panel.remember.active(),
+            },
+            modal_shell::BG_CARD,
+        ),
         _ => {
             let Some(bs) = panel.beautify.style_for(id) else {
                 return false;
@@ -269,6 +276,7 @@ pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result
     use crate::desktop::modal_shell;
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+    panel.zoom.create(hwnd)?;
     let buttons: Vec<i32> = [
         FMT_PNG,
         FMT_JPEG,
@@ -285,6 +293,16 @@ pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result
     ]
     .into_iter()
     .chain(super::beautify::Controls::button_ids())
+    .chain(std::iter::once(super::remember::ID))
+    .chain(
+        [
+            super::zoom::ORIGINAL,
+            super::zoom::CURRENT,
+            super::zoom::GRID,
+        ]
+        .into_iter()
+        .filter(|_| panel.zoom.height() != 0),
+    )
     .collect();
     let combos: &[i32] = if panel.long { &[SPLIT_COMBO_ID] } else { &[] };
     modal_shell::install(hwnd, &[DIR_EDIT_ID, FILE_EDIT_ID], combos, &buttons)?;

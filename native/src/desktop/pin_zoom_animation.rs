@@ -76,7 +76,8 @@ pub unsafe fn wheel(hwnd: HWND, state: &State, wp: WPARAM, lp: LPARAM) {
     let Some(current) = rect(hwnd) else {
         return;
     };
-    if super::stationary::active(state) && !super::preview::fresh(state) {
+    let wipe = crate::desktop::pin_image_wipe::active(state);
+    if !wipe && super::stationary::active(state) && !super::preview::fresh(state) {
         if let Err(error) = super::stationary::refresh(hwnd, state) {
             *state.error.borrow_mut() = Some(error);
             return;
@@ -146,6 +147,12 @@ pub unsafe fn wheel(hwnd: HWND, state: &State, wp: WPARAM, lp: LPARAM) {
     }
     state.pin_zoom.set(zoom);
     if target == current {
+        return;
+    }
+    if wipe {
+        if super::preview::active(state) || !super::presentation::apply(hwnd, state, target) {
+            state.pin_zoom.set(Default::default());
+        }
         return;
     }
     state.pin_animation.parked.set(false);

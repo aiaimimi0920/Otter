@@ -228,7 +228,23 @@ impl Results {
     /// Callers confirm document/graph freshness before committing in the same UI scheduling segment; release remote-result leases first.
     /// Local results neither need nor may fabricate remote leases/deliveries; this layer does not replace application provenance/configuration validation.
     /// Failure preserves old results; inputs are purely local owners and can be reclaimed safely on failure.
-    pub fn finish(&mut self, request: &Request, mut batch: Batch) -> Result<(), Error> {
+    pub fn finish(&mut self, request: &Request, batch: Batch) -> Result<(), Error> {
+        self.finish_batch(request, batch, false)
+    }
+    /// A declared single-image contract replaces obsolete ports without synthesizing aliases.
+    pub(super) fn finish_replacing(
+        &mut self,
+        request: &Request,
+        batch: Batch,
+    ) -> Result<(), Error> {
+        self.finish_batch(request, batch, true)
+    }
+    fn finish_batch(
+        &mut self,
+        request: &Request,
+        mut batch: Batch,
+        replace: bool,
+    ) -> Result<(), Error> {
         if self.active.as_ref() != Some(request) {
             return Err(Error::Stale);
         }
@@ -237,7 +253,7 @@ impl Results {
         let encoded_file = batch.encoded_file.take();
         let (mut incoming, _) = batch.into_ports();
         // Baseline final image output replaces both output and output_image, sharing pixels without copying.
-        if let Some(image) = &image {
+        if let Some(image) = image.as_ref().filter(|_| !replace) {
             incoming.try_reserve(2).map_err(|_| Error::Allocation)?;
             for name in ["output", "output_image"] {
                 if let Some(port) = incoming.iter_mut().find(|port| port.name == name) {
@@ -254,7 +270,7 @@ impl Results {
             .ports
             .iter()
             .enumerate()
-            .filter(|(_, old)| !incoming.iter().any(|new| new.name == old.name));
+            .filter(|(_, old)| !replace && !incoming.iter().any(|new| new.name == old.name));
         let count = incoming.len() + retained.clone().count();
         if count > 128 {
             return Err(Error::Capacity);
@@ -284,7 +300,7 @@ impl Results {
         merged.try_reserve(count).map_err(|_| Error::Allocation)?;
         let output_stamp = OutputStamp(Arc::new(()));
         for old in self.ports.drain(..) {
-            if !incoming.iter().any(|new| new.name == old.name) {
+            if !replace && !incoming.iter().any(|new| new.name == old.name) {
                 merged.push(old);
             }
         }

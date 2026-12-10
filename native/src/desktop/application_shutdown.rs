@@ -3,7 +3,10 @@ use super::*;
 impl Application {
     pub(super) fn shutdown(&mut self) {
         crate::desktop::capture_countdown::cancel();
+        crate::desktop::silent_ocr_job::shutdown();
+        crate::desktop::silent_quick_save::shutdown();
         unsafe {
+            crate::desktop::silent_capture_toast::shutdown();
             self.chrome.close();
         }
         self.history_window.take();
@@ -12,6 +15,7 @@ impl Application {
         self.local_loom.shutdown();
         self.locale_remote.shutdown();
         self.shortcut_remote.shutdown();
+        self.pin_interaction_remote.shutdown();
         self.watermark_remote.shutdown();
         // Do not wait for network or driver cleanup in individual-window WM_CLOSE callbacks.
         self.execution_wake.close();

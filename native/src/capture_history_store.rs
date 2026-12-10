@@ -12,12 +12,16 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 pub(crate) struct Store {
+    root: PathBuf,
     path: PathBuf,
     expected: Option<crate::pixels::Pixels>,
     _lease: File,
     _directories: Vec<File>,
 }
 impl Store {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
     /// Read only the caller-selected native profile; do not automatically probe other profiles.
     pub fn open(root: &Path) -> Result<(Self, Data), String> {
         let directories = crate::profile_directory::pin(root).map_err(|e| e.to_string())?;
@@ -39,6 +43,7 @@ impl Store {
         };
         Ok((
             Self {
+                root: root.to_path_buf(),
                 path,
                 expected,
                 _lease: lease,
@@ -47,7 +52,7 @@ impl Store {
             data,
         ))
     }
-    pub fn save(&mut self, data: &Data) -> Result<(), String> {
+    pub fn save(&mut self, data: &Data) -> Result<Vec<std::sync::Arc<()>>, String> {
         // Root extensions come from at most 8MiB input; with two 24-entry candidates, peak encoding memory remains bounded.
         let bytes = serde_json::to_vec(data).map_err(|e| e.to_string())?;
         if bytes.len() > MAX_BYTES {
@@ -56,6 +61,17 @@ impl Store {
         let lease =
             crate::pixels::reserve(bytes.capacity()).ok_or("History storage budget exhausted")?;
         let bytes = crate::pixels::Pixels::from_reserved(bytes, lease);
+        let mut flushed = Vec::new();
+        for entry in &data.screenshots {
+            if let Some(png) = &entry.pending_original {
+                let digest = entry
+                    .original_digest
+                    .as_deref()
+                    .ok_or("Missing history original digest")?;
+                super::originals::write(&self.root, digest, png)?;
+                flushed.push(entry.key.clone());
+            }
+        }
         let cancel = AtomicBool::new(false);
         if let Some(expected) = &self.expected {
             let published = crate::session_file_replace::Replacement::prepare_bytes(
@@ -81,7 +97,8 @@ impl Store {
                 .map_err(|e| e.to_string())?;
             self.expected = Some(bytes);
         }
-        Ok(())
+        super::originals::prune(&self.root, &data.screenshots);
+        Ok(flushed)
     }
 }
 fn regular(file: &File) -> io::Result<u64> {
@@ -139,6 +156,13 @@ pub(crate) mod fixture {
         fn drop(&mut self) {
             // Only retire expected files in the directory created by this fixture.
             // Unexpected recovery files remain available for diagnosis.
+            let images = crate::capture_history::originals::dir(&self.0);
+            if let Ok(entries) = std::fs::read_dir(&images) {
+                for entry in entries.flatten() {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+            let _ = std::fs::remove_dir(&images);
             for name in ["history.json", "history.lock"] {
                 let _ = std::fs::remove_file(self.0.join(name));
             }

@@ -24,6 +24,7 @@ impl Target {
             identity: std::rc::Rc::new(()),
             effects: Default::default(),
             raster: Default::default(),
+            image_wipe: Default::default(),
             brush,
             surface,
         })

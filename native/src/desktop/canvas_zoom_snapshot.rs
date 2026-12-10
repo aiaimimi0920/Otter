@@ -19,6 +19,7 @@ impl Canvas {
         copy.pinned = true;
         copy.software_renderer = true;
         copy.viewport = self.viewport;
+        copy.pixel_view = self.pixel_view;
         copy.window_opacity = self.window_opacity;
         copy.frame_style = self.frame_style;
         copy.crop_mode = self.crop_mode;

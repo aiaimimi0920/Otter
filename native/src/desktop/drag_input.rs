@@ -15,28 +15,42 @@ use windows::Win32::{
 
 #[path = "drag_input_finish.rs"]
 mod finish;
+pub(super) use finish::CopyHook;
 const TIMER: usize = 0x4F62;
 #[derive(Default)]
 pub(super) struct Session {
     origin: Cell<Option<(i32, i32)>>,
     pending: RefCell<Option<Pending>>,
+    pending_batch: RefCell<Option<PendingBatch>>,
     active: RefCell<Option<Arc<AtomicBool>>>,
     copy_requested: Cell<bool>,
 }
 struct Pending {
     job: drag_prepare::Job,
     stamp: super::display_snapshot::Stamp,
+    original: bool,
+}
+struct PendingBatch {
+    job: super::drag_batch_prepare::Job,
+    stamps: Vec<(HWND, isize, super::display_snapshot::Stamp)>,
 }
 impl Session {
     pub(super) fn is_busy(&self) -> bool {
         // A cancelled preparation still owns its worker until the timer reaps it.
         self.origin.get().is_some()
             || self.pending.borrow().is_some()
+            || self.pending_batch.borrow().is_some()
             || self.active.borrow().is_some()
     }
 
     pub(super) fn retire_preparation(&self) -> Option<drag_prepare::Job> {
         let pending = self.pending.borrow_mut().take()?;
+        pending.job.cancel();
+        Some(pending.job)
+    }
+
+    pub(super) fn retire_batch_preparation(&self) -> Option<super::drag_batch_prepare::Job> {
+        let pending = self.pending_batch.borrow_mut().take()?;
         pending.job.cancel();
         Some(pending.job)
     }
@@ -58,6 +72,7 @@ pub(super) fn install_gated(
         Ok(None)
     });
     *state.drag.pending.borrow_mut() = Some(Pending {
+        original: false,
         job: drag_prepare::Job::from_test_worker(worker, cancel),
         stamp: super::display_snapshot::Stamp::capture(&state.canvas.borrow(), None),
     });
@@ -128,6 +143,12 @@ pub(super) unsafe fn dispatch(
             .pending
             .borrow()
             .as_ref()
+            .is_some_and(|pending| !pending.job.is_cancelled())
+        || state
+            .drag
+            .pending_batch
+            .borrow()
+            .as_ref()
             .is_some_and(|pending| !pending.job.is_cancelled());
     match msg {
         WM_TIMER if wp.0 == TIMER => {
@@ -158,7 +179,10 @@ pub(super) unsafe fn dispatch(
             {
                 return Some(LRESULT(0));
             }
-            if engaged || state.drag.pending.borrow().is_some() {
+            if engaged
+                || state.drag.pending.borrow().is_some()
+                || state.drag.pending_batch.borrow().is_some()
+            {
                 return Some(LRESULT(0));
             }
             state.drag.origin.set(Some(point(lp)));
@@ -169,6 +193,7 @@ pub(super) unsafe fn dispatch(
                 cancel(hwnd, state);
             } else if let Some(origin) = state.drag.origin.get() {
                 if state.drag.pending.borrow().is_none()
+                    && state.drag.pending_batch.borrow().is_none()
                     && crossed(
                         origin,
                         point(lp),
@@ -196,18 +221,85 @@ pub(super) fn profile() -> Result<PathBuf, String> {
 }
 unsafe fn start(hwnd: HWND, state: &State, root: Result<PathBuf, String>) -> Result<(), String> {
     // Cancelled tasks still encoding occupy the sole slot; prohibit owner replacement or accumulating background tasks.
-    if state.drag.pending.borrow().is_some() {
+    if state.drag.pending.borrow().is_some() || state.drag.pending_batch.borrow().is_some() {
         return Err("Native drag preparation is still active".into());
     }
     if !super::display_snapshot::ready(state) {
         return Err(crate::ui_text::text("display-output-edit-pending").into());
     }
     let root = root?;
+    let selected = super::application::chrome::selected_hosts(&state.chrome, hwnd);
+    if selected.len() >= 2 {
+        let mut inputs = Vec::new();
+        let mut stamps = Vec::new();
+        let mut includes_self = false;
+        for (target_hwnd, marker) in selected
+            .into_iter()
+            .take(crate::desktop::open_job::MAX_BATCH)
+        {
+            let target = &*(marker as *const State);
+            if target.live_pin.get()
+                || target.is_art()
+                || target.group_locked.get()
+                || target.file_dialog.get()
+                || !super::display_snapshot::ready(target)
+            {
+                continue;
+            }
+            let Some(name) = super::export_naming::suggested_drag(target) else {
+                continue;
+            };
+            let Some(stem) = name.strip_suffix(".png").map(str::to_owned) else {
+                continue;
+            };
+            let Ok(canvas) = target.canvas.try_borrow() else {
+                continue;
+            };
+            let Ok(frame) = target.resolved_display.try_borrow() else {
+                continue;
+            };
+            let Some(input) = drag_prepare::Input::capture(
+                &canvas,
+                frame.as_ref(),
+                root.clone(),
+                stem,
+                target.cache_policy.get(),
+            ) else {
+                continue;
+            };
+            if target_hwnd == hwnd {
+                includes_self = true;
+            }
+            stamps.push((
+                target_hwnd,
+                marker,
+                super::display_snapshot::Stamp::capture(&canvas, frame.as_ref()),
+            ));
+            inputs.push(input);
+        }
+        if includes_self && inputs.len() >= 2 {
+            if SetTimer(Some(hwnd), TIMER, 50, None) == 0 {
+                return Err("Cannot schedule native drag preparation".into());
+            }
+            match super::drag_batch_prepare::Job::start(inputs) {
+                Ok(job) => {
+                    *state.drag.pending_batch.borrow_mut() = Some(PendingBatch { job, stamps });
+                    return Ok(());
+                }
+                Err(error) => {
+                    let _ = KillTimer(Some(hwnd), TIMER);
+                    return Err(error);
+                }
+            }
+        }
+    }
     let name = super::export_naming::suggested_drag(state).ok_or("Cannot render drag filename")?;
     let stem = name
         .strip_suffix(".png")
         .ok_or("Invalid drag filename")?
         .to_owned();
+    let original = super::pin_anim_extract::untouched(state);
+    let original_output = original.is_some();
     let canvas = state.canvas.borrow();
     let frame = state.resolved_display.borrow();
     let input = drag_prepare::Input::capture(
@@ -217,7 +309,8 @@ unsafe fn start(hwnd: HWND, state: &State, root: Result<PathBuf, String>) -> Res
         stem,
         state.cache_policy.get(),
     )
-    .ok_or("Missing drag image")?;
+    .ok_or("Missing drag image")?
+    .with_animation(original);
     let stamp = super::display_snapshot::Stamp::capture(&canvas, frame.as_ref());
     drop(frame);
     drop(canvas);
@@ -225,7 +318,13 @@ unsafe fn start(hwnd: HWND, state: &State, root: Result<PathBuf, String>) -> Res
         return Err("Cannot schedule native drag preparation".into());
     }
     match drag_prepare::Job::start(input) {
-        Ok(job) => *state.drag.pending.borrow_mut() = Some(Pending { job, stamp }),
+        Ok(job) => {
+            *state.drag.pending.borrow_mut() = Some(Pending {
+                job,
+                stamp,
+                original: original_output,
+            })
+        }
         Err(error) => {
             let _ = KillTimer(Some(hwnd), TIMER);
             return Err(error);
@@ -238,15 +337,22 @@ unsafe fn cancel(hwnd: HWND, state: &State) {
     let owned_capture = state.drag.origin.take().is_some();
     let finished = {
         let pending = state.drag.pending.borrow();
-        pending.as_ref().is_none_or(|pending| {
+        let batch = state.drag.pending_batch.borrow();
+        let single_done = pending.as_ref().is_none_or(|pending| {
             pending.job.cancel();
             pending.job.is_finished()
-        })
+        });
+        let batch_done = batch.as_ref().is_none_or(|pending| {
+            pending.job.cancel();
+            pending.job.is_finished()
+        });
+        single_done && batch_done
     };
     if finished {
         let pending = state.drag.pending.borrow_mut().take();
+        let batch = state.drag.pending_batch.borrow_mut().take();
         let _ = KillTimer(Some(hwnd), TIMER);
-        drop(pending);
+        drop((pending, batch));
     }
     // Ordinary cancellation does not join threads inside WIC encoding; the existing active timer reclaims them after completion.
     // If later edits acquired capture, reclaiming old tasks must not release the new gesture's mouse capture.

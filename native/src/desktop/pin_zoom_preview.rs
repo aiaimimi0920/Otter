@@ -106,7 +106,8 @@ pub(in crate::desktop) fn fresh(state: &State) -> bool {
         .borrow()
         .as_ref()
         .is_none_or(|p| {
-            p.locked.get() == state.pin_locked.get()
+            !crate::desktop::pin_image_wipe::active(state)
+                && p.locked.get() == state.pin_locked.get()
                 && p.stamp.borrow().matches(
                     &state.canvas.borrow(),
                     state.resolved_display.borrow().as_ref(),

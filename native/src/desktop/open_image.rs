@@ -13,6 +13,8 @@ use windows::{
 };
 
 pub(super) struct PreparedDocument {
+    pub(super) animation: Option<otter_media::anim_sequence::Sequence>,
+    pub(super) frame_name: Option<String>,
     pub(super) edit_on_open: bool,
     pub(super) ordinary_region: Option<crate::capture_last_region::Last>,
     pub(super) ordinary_capture: bool,
@@ -106,6 +108,8 @@ impl PreparedDocument {
         }
         let region = region?;
         Ok(Self {
+            animation: None,
+            frame_name: None,
             edit_on_open: false,
             ordinary_region: None,
             ordinary_capture: false,

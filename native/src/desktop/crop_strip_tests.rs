@@ -64,7 +64,7 @@ unsafe fn start_preview(doc: &DocumentWindow, message: u32) -> HWND {
 
 fn enter_strip_cut(state: &State) {
     let mut c = state.canvas.borrow_mut();
-    c.select_tool(Tool::Select);
+    c.select_tool(crate::editor::Tool::Select);
     c.crop_mode = true;
     c.crop_strip.mode = Mode::StripCut;
 }

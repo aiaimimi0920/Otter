@@ -371,6 +371,15 @@ pub(super) unsafe fn dispatch(
                 if let Err(e) = super::edit_properties::execute(hwnd, state, wp.0 as u16) {
                     eprintln!("native-edit-properties: {e}");
                 }
+            } else if matches!(
+                lp.0,
+                super::edit_properties::presets::MENU | super::edit_properties::presets::OVERWRITE
+            ) {
+                if let Err(e) =
+                    super::edit_properties::presets::gesture(hwnd, state, HWND(wp.0 as _), lp.0)
+                {
+                    eprintln!("native-style-preset-gesture: {e}");
+                }
             } else if wp.0 == 0 && lp.0 == neuro_mini_ui::PREPARED {
                 strip::refresh(state);
             } else if wp.0 == 0 && lp.0 == neuro_mini_ui::CLOSE {

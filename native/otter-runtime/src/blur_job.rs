@@ -51,7 +51,7 @@ struct Running {
 #[derive(Default)]
 pub struct Job {
     running: Option<Running>,
-    pending: Option<Request>,
+    pending: Option<(Request, bool)>,
 }
 
 impl Job {
@@ -80,30 +80,44 @@ impl Job {
     pub fn current_request(&self) -> Option<&Request> {
         self.pending
             .as_ref()
-            .or_else(|| self.running.as_ref().map(|r| &r.request))
+            .map(|(request, _)| request)
+            .or_else(|| {
+                self.running
+                    .as_ref()
+                    .filter(|r| !r.cancel.load(Ordering::Acquire))
+                    .map(|r| &r.request)
+            })
     }
     pub fn is_current(&self, source: &Layers, revision: u64) -> bool {
-        self.pending
-            .as_ref()
-            .or_else(|| self.running.as_ref().map(|running| &running.request))
-            .is_some_and(|request| {
-                request.revision == revision && request.source.same_storage(source)
-            })
+        self.current_request().is_some_and(|request| {
+            request.revision == revision && request.source.same_storage(source)
+        })
     }
     pub fn is_busy(&self) -> bool {
         self.running.is_some() || self.pending.is_some()
     }
     /// Requests do not copy source pixels; replacing pending immediately releases its snapshot references.
     pub fn request(&mut self, request: Request) -> Result<(), JobError> {
+        self.enqueue(request, false)
+    }
+    pub fn request_spotlight(&mut self, request: Request) -> Result<(), JobError> {
+        self.enqueue(request, true)
+    }
+    fn enqueue(&mut self, request: Request, spotlight: bool) -> Result<(), JobError> {
         if let Some(running) = &self.running {
             running.cancel.store(true, Ordering::Release);
-            self.pending = Some(request);
+            self.pending = Some((request, spotlight));
             Ok(())
         } else {
-            self.start(request, Permit::acquire().ok_or(JobError::Busy)?)
+            self.start(request, spotlight, Permit::acquire().ok_or(JobError::Busy)?)
         }
     }
-    fn start(&mut self, request: Request, permit: Permit<'static>) -> Result<(), JobError> {
+    fn start(
+        &mut self,
+        request: Request,
+        spotlight: bool,
+        permit: Permit<'static>,
+    ) -> Result<(), JobError> {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         let work = request.clone();
@@ -123,14 +137,25 @@ impl Job {
                         cancelled,
                     )
                     .and_then(|source| {
-                        crate::blur_image::BlurImage::prepare(
-                            &source,
-                            work.size,
-                            work.area,
-                            work.sigma,
-                            work.base_projection,
-                            cancelled,
-                        )
+                        use crate::blur_image::BlurImage;
+                        if spotlight {
+                            BlurImage::prepare_spotlight(
+                                &source,
+                                work.size,
+                                work.sigma,
+                                work.base_projection,
+                                cancelled,
+                            )
+                        } else {
+                            BlurImage::prepare(
+                                &source,
+                                work.size,
+                                work.area,
+                                work.sigma,
+                                work.base_projection,
+                                cancelled,
+                            )
+                        }
                         .map(|image| image.pixels().clone())
                     })
                 };
@@ -168,12 +193,12 @@ impl Job {
             (Ok(()), Ok(result)) => result.map_err(JobError::Compute),
             _ => Err(JobError::WorkerFailed),
         };
-        if let Some(next) = self.pending.take() {
+        if let Some((next, spotlight)) = self.pending.take() {
             // Release old results/source images before starting, preventing useless snapshots from consuming new requests' pixel budgets.
             drop(result);
             drop(running.request);
             let request = next.clone();
-            if let Err(error) = self.start(next, running.permit) {
+            if let Err(error) = self.start(next, spotlight, running.permit) {
                 return Some(Completed {
                     request,
                     result: Err(error),

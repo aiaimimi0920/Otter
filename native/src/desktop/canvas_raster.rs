@@ -7,6 +7,9 @@ use windows::{
 };
 #[path = "canvas_raster_projection.rs"]
 mod projection;
+#[path = "canvas_raster_sync.rs"]
+mod sync;
+pub(super) use sync::{matches, upload};
 
 pub(super) fn editor(image: Option<&Image>) -> Result<Editor> {
     image
@@ -105,122 +108,21 @@ impl Geometry {
     }
 }
 
-struct Bitmap {
+pub(super) struct Bitmap {
     pixels: Pixels,
     size: (u32, u32),
-    bitmap: ID2D1Bitmap,
+    pub(super) bitmap: ID2D1Bitmap,
 }
 #[derive(Default)]
 pub(super) struct Resources {
+    pub(super) pixel_geometry: Option<crate::desktop::pin_pixel_grid_paint::Geometry>,
+    pub(super) pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
     base: Option<Bitmap>,
     annotations: Option<Bitmap>,
     preview: crate::desktop::erase_preview::Cache,
 }
 
-fn matches(stored: &Option<Bitmap>, pixels: Option<&Pixels>, size: (u32, u32)) -> bool {
-    match (stored, pixels) {
-        (None, None) => true,
-        (Some(stored), Some(pixels)) => stored.size == size && stored.pixels.same_storage(pixels),
-        _ => false,
-    }
-}
-unsafe fn upload(
-    target: &ID2D1RenderTarget,
-    pixels: Option<&Pixels>,
-    size: (u32, u32),
-) -> Result<Option<Bitmap>> {
-    pixels
-        .map(|pixels| {
-            if crate::viewport::checked_image_bytes(size.0, size.1) != Some(pixels.len()) {
-                return Err(Error::new(
-                    E_INVALIDARG,
-                    "Invalid raster texture dimensions",
-                ));
-            }
-            let bitmap = target.CreateBitmap(
-                D2D_SIZE_U {
-                    width: size.0,
-                    height: size.1,
-                },
-                Some(pixels.as_ptr().cast()),
-                size.0 * 4,
-                &D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                },
-            )?;
-            Ok(Bitmap {
-                pixels: pixels.clone(),
-                size,
-                bitmap,
-            })
-        })
-        .transpose()
-}
 impl Resources {
-    pub(super) unsafe fn sync_frame(
-        &mut self,
-        target: &ID2D1RenderTarget,
-        image: Option<&Image>,
-        editor: Option<&Editor>,
-    ) -> Result<()> {
-        let layers = editor.and_then(Editor::layers);
-        self.sync_sized(
-            target,
-            image,
-            layers.and_then(|layers| layers.annotations.as_ref()),
-            layers.map_or((0, 0), Layers::annotation_dimensions),
-        )
-    }
-
-    #[cfg(test)]
-    pub(super) unsafe fn sync(
-        &mut self,
-        target: &ID2D1RenderTarget,
-        image: Option<&Image>,
-        annotations: Option<&Pixels>,
-    ) -> Result<()> {
-        self.sync_sized(
-            target,
-            image,
-            annotations,
-            image.map_or((0, 0), |image| (image.width, image.height)),
-        )
-    }
-    pub(super) unsafe fn sync_sized(
-        &mut self,
-        target: &ID2D1RenderTarget,
-        image: Option<&Image>,
-        annotations: Option<&Pixels>,
-        annotation_size: (u32, u32),
-    ) -> Result<()> {
-        let size = image.map_or((0, 0), |image| (image.width, image.height));
-        let base = image.map(|image| &image.pixels);
-        let base_changed = !matches(&self.base, base, size);
-        let annotations_changed = !matches(&self.annotations, annotations, annotation_size);
-        // Swap only after both layer uploads succeed; retain old frame resources on failure, without a partially replaced intermediate state.
-        let new_base = if base_changed {
-            upload(target, base, size)?
-        } else {
-            None
-        };
-        let new_annotations = if annotations_changed {
-            upload(target, annotations, annotation_size)?
-        } else {
-            None
-        };
-        if base_changed {
-            self.base = new_base;
-        }
-        if annotations_changed {
-            self.annotations = new_annotations;
-        }
-        Ok(())
-    }
     #[cfg(test)]
     pub(super) unsafe fn draw(
         &self,
@@ -284,11 +186,19 @@ impl Resources {
         let Some(request) = request else {
             self.preview.clear();
             if let Some(base) = &self.base {
-                projection::draw(target, base, rect, mapping, viewport);
+                self.pixel_geometry =
+                    projection::draw(target, base, rect, mapping, viewport, self.pixel_view)?;
             }
             between()?;
             if let Some(layer) = &self.annotations {
-                projection::draw(target, layer, annotation_rect, None, viewport);
+                projection::draw(
+                    target,
+                    layer,
+                    annotation_rect,
+                    None,
+                    viewport,
+                    Default::default(),
+                )?;
             }
             return Ok(());
         };
@@ -322,12 +232,37 @@ impl Resources {
             let _layer = erase.then(|| {
                 crate::desktop::annotation_opacity::push_mask(target, bounds, mask.clone())
             });
-            projection::draw(target, bitmap, destination, projection, viewport);
+            let geometry = projection::draw(
+                target,
+                bitmap,
+                destination,
+                projection,
+                viewport,
+                if i == 0 {
+                    self.pixel_view
+                } else {
+                    Default::default()
+                },
+            )?;
+            if i == 0 {
+                self.pixel_geometry = geometry;
+            }
         }
         Ok(())
     }
 }
 
+impl Canvas {
+    pub(in crate::desktop) fn pixel_geometry(
+        &self,
+    ) -> Option<crate::desktop::pin_pixel_grid_paint::Geometry> {
+        self.target.as_ref()?.raster.pixel_geometry
+    }
+}
+
+#[cfg(test)]
+#[path = "canvas_crisp_pixel_tests.rs"]
+mod crisp_pixel_tests;
 #[cfg(test)]
 #[path = "canvas_raster_tests.rs"]
 mod tests;

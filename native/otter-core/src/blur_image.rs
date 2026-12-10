@@ -12,6 +12,33 @@ pub struct BlurImage {
 }
 
 impl BlurImage {
+    pub fn prepare_spotlight(
+        source: &Pixels,
+        size: (u32, u32),
+        strength: f32,
+        projection: Option<crate::image_projection::Projection>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self, crate::blur::BlurError> {
+        let (sx, sy) = projection
+            .and_then(|p| p.density_for(size))
+            .unwrap_or((1., 1.));
+        let pixels = crate::blur::spotlight_scaled(
+            source,
+            size,
+            strength,
+            (sx as f32, sy as f32),
+            cancelled,
+        )?;
+        let area = crate::blur::Region {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        Self::from_working_raster(size, area, pixels, strength, projection)
+            .ok_or(crate::blur::BlurError::InvalidInput)
+    }
+
     pub fn prepare(
         source: &Pixels,
         size: (u32, u32),

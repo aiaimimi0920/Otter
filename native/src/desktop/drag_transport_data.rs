@@ -14,7 +14,7 @@ use windows::{
     },
 };
 
-pub(super) struct Payload {
+pub(in crate::desktop) struct Payload {
     pub object: IDataObject,
     // Release local COM references before returning preparation budgets; the system manages COM data retained by receivers.
     _lease: crate::byte_budget::Lease,
@@ -81,7 +81,7 @@ impl Drop for Locked {
     }
 }
 
-pub(super) fn format() -> FORMATETC {
+pub(in crate::desktop) fn format() -> FORMATETC {
     FORMATETC {
         cfFormat: 15, // CF_HDROP is predefined; do not call RegisterClipboardFormat.
         dwAspect: DVASPECT_CONTENT.0,
@@ -91,7 +91,7 @@ pub(super) fn format() -> FORMATETC {
     }
 }
 
-pub(super) fn prepare(paths: &[PathBuf]) -> Result<Payload> {
+pub(in crate::desktop) fn prepare(paths: &[PathBuf]) -> Result<Payload> {
     let bytes = super::super::paste_input::file::encode(paths)?;
     // Both encoding Vec and HGLOBAL delivered to Shell are bounded; the encoder caps total packet size at 128 KiB.
     let mut lease = crate::pixels::reserve(bytes.len() * 2)

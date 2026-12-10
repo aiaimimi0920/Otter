@@ -68,6 +68,20 @@ fn finish(path: &Path, pins: Vec<File>) -> io::Result<Arc<Target>> {
 }
 
 impl Target {
+    pub(in crate::desktop) fn path(&self) -> &Path {
+        &self.path
+    }
+    pub(in crate::desktop) fn pin_directories(&self) -> io::Result<Vec<File>> {
+        let pins = crate::install_file_leases::directories(&self.path, |_, _| Ok(()))?;
+        let leaf = pins.last().expect("directory leases include the leaf");
+        if directory_id(leaf)? != self.id {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Archive directory no longer matches the selection",
+            ));
+        }
+        Ok(pins)
+    }
     pub(in crate::desktop) fn structured_text(
         &self,
         text: &str,
@@ -113,7 +127,7 @@ pub(in crate::desktop) fn grant(path: &Path) -> Result<Arc<Target>, String> {
 
 /// Only after affirmative consent may the fixed `saved` child be created.
 /// The leased profile must already exist; never create or rediscover it here.
-pub(super) fn grant_default(profile: &Path) -> Result<Arc<Target>, String> {
+pub(in crate::desktop) fn grant_default(profile: &Path) -> Result<Arc<Target>, String> {
     let mut pins =
         crate::install_file_leases::shared_directories(profile).map_err(|e| e.to_string())?;
     let path = profile.join("saved");

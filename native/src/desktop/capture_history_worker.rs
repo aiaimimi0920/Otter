@@ -1,13 +1,13 @@
 //! One application-history background slot; serialize loading/thumbnails/saving, keep no idle thread, and join all tasks on exit.
 use crate::capture_history::{self as history, store::Store, Data};
 use crate::desktop::capture_history_ui::{previews, Shared, View};
-use std::{path::PathBuf, thread::JoinHandle};
+use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
 enum Output {
     Failed,
     Loaded(Result<(Store, Data), String>),
     Captured(Result<history::Screenshot, String>),
     Previews(previews::Decoded),
-    Saved(Store, Result<(), String>),
+    Saved(Store, Result<Vec<Arc<()>>, String>),
 }
 pub(in crate::desktop::application) struct Owner {
     pub view: Shared,
@@ -99,6 +99,7 @@ impl Owner {
                 Ok((store, mut loaded)) => {
                     let mut view = self.view.borrow_mut();
                     let revision = view.revision;
+                    view.profile_root = Some(store.root().to_path_buf());
                     loaded.merge_recent(std::sync::Arc::unwrap_or_clone(std::mem::take(
                         &mut view.data,
                     )));
@@ -126,7 +127,10 @@ impl Owner {
             Output::Saved(store, result) => {
                 self.store = Some(store);
                 match result {
-                    Ok(()) => self.saved = self.saving,
+                    Ok(flushed) => {
+                        self.saved = self.saving;
+                        self.view.borrow_mut().clear_flushed_originals(&flushed);
+                    }
                     Err(error) => self.error(error),
                 }
             }
@@ -142,10 +146,13 @@ impl Owner {
         let capture = self.view.borrow_mut().captures.pop_front();
         if let Some(capture) = capture {
             self.start(move || {
-                Output::Captured(history::image::capture(
+                Output::Captured(history::image::capture_entry(
                     capture.id,
                     &capture.image,
                     capture.at,
+                    capture.origin,
+                    capture.region,
+                    capture.monitors,
                 ))
             });
         } else if let Some(batch) = {

@@ -2,10 +2,11 @@
 #[path = "stroke_paint_alpha.rs"]
 pub mod paint_alpha;
 pub use paint_alpha::PaintAlpha;
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Color(pub u8, pub u8, pub u8);
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum DashPattern {
     #[default]
     Solid,

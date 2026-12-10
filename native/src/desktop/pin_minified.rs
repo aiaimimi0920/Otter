@@ -4,7 +4,7 @@ use windows::core::{Error, Result};
 use windows::Win32::Graphics::Gdi::SetWindowRgn;
 
 pub(in crate::desktop) unsafe fn restore(hwnd: HWND, state: &State) -> Result<bool> {
-    if !super::toggle_guard::allows(state) {
+    if !super::toggle_guard::allows_restore(state) {
         return Ok(false);
     }
     let transition = {

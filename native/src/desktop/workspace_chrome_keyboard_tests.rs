@@ -122,7 +122,10 @@ unsafe fn queue_first_output_to_second_input(app: &Application) {
     assert_eq!(app.chrome.ui.keyboard.focused(), Some(at(1, Side::Input)));
     assert!(key(app, VK_RETURN, &[VK_CONTROL], false));
     let pending = app.chrome.ui.pending.borrow();
-    let link = &pending.as_ref().expect("Chrome must queue a link").link;
+    let Some(LinkChange::Connect(request)) = pending.as_ref() else {
+        panic!("Chrome must queue a link");
+    };
+    let link = &request.link;
     assert_eq!(link.from_unit, app.documents[0].state.unit_id);
     assert_eq!(link.to_unit, app.documents[1].state.unit_id);
     assert!(app.chrome.ui.keyboard.source().is_none());

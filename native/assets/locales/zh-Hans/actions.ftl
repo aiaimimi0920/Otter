@@ -145,6 +145,7 @@ tool-spot-rect = 矩形聚光灯
 tool-spot-round = 圆角聚光灯
 tool-spot-ellipse = 椭圆聚光灯
 tool-spot-density = 聚光灯遮罩浓度
+tool-spot-blur = 背景虚化
 tool-magnifier = 局部放大镜
 tool-lens-zoom = 放大倍率
 pin-image-copy-confirmed = 钉图已复制

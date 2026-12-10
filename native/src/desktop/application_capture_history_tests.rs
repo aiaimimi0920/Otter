@@ -273,11 +273,14 @@ fn committed_capture_records_original_size_and_reuse_creates_only_240_thumbnail_
             entry.preview.is_none(),
             "a retained save snapshot never pins decoded buffers"
         );
-        app.apply_history(&origin, click, false).unwrap();
+        app.apply_history(&origin, click).unwrap();
+        let source = &app.documents[0];
+        crate::desktop::open_job::finish(source.window.0, &source.state, true);
+        app.pending_windows(false).unwrap();
         assert_eq!(app.documents.len(), 3);
         let last = app.documents.last().unwrap().state.canvas.borrow();
         let image = last.image.as_ref().unwrap();
-        assert_eq!((image.width, image.height), (240, 120));
+        assert_eq!((image.width, image.height), (480, 240));
         assert_eq!(&image.pixels[..4], &[10, 20, 30, 255]);
         assert!(last.capture_source().is_none());
         drop(last);
@@ -311,7 +314,6 @@ fn failed_staging_ordinary_import_and_stale_origin_never_add_history_or_windows(
         app.apply_history(
             &origin,
             Action::Reuse(Default::default(), prepared(false).image),
-            false,
         )
         .unwrap();
         assert_eq!(app.documents.len(), 2);
@@ -394,7 +396,6 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_s
         let result = app.apply_history_with(
             &origin,
             Action::Color(color, "#010203".into()),
-            false,
             |_, hex, current| {
                 assert_eq!(hex, "#010203");
                 assert!(current());
@@ -420,7 +421,6 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_s
         app.apply_history_with(
             &origin,
             Action::Delete(original_key.clone()),
-            false,
             |_, _, _| unreachable!(),
             |_| {
                 // Even identical ID, timestamp and encoded pixels identify a different capture.
@@ -435,7 +435,6 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_s
         app.apply_history_with(
             &origin,
             Action::Delete(original_key),
-            false,
             |_, _, _| unreachable!(),
             |_| panic!("must not confirm a click queued before replacement"),
         )
@@ -444,7 +443,6 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_s
             app.apply_history_with(
                 &origin,
                 Action::Delete(key.clone()),
-                false,
                 |_, _, _| panic!("delete must not copy"),
                 |_| approved,
             )
@@ -466,6 +464,31 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_s
                 480
             );
         }
+        app.shutdown();
+    }
+}
+#[test]
+fn open_or_focus_keeps_open_window_alive_while_toggle_closes_it() {
+    unsafe {
+        let environment = Environment::new();
+        let mut app = environment.app();
+        crate::desktop::capture_history_ui::open_or_focus(&app.documents[0].state);
+        app.process_capture_history(false);
+        let first = app
+            .history_window
+            .as_ref()
+            .and_then(|w| w.handle())
+            .unwrap();
+        let _ = ShowWindow(first, SW_SHOWNOACTIVATE);
+        crate::desktop::capture_history_ui::open_or_focus(&app.documents[0].state);
+        app.process_capture_history(false);
+        assert_eq!(
+            app.history_window.as_ref().and_then(|w| w.handle()),
+            Some(first)
+        );
+        crate::desktop::capture_history_ui::toggle(&app.documents[0].state);
+        app.process_capture_history(false);
+        assert!(app.history_window.is_none());
         app.shutdown();
     }
 }

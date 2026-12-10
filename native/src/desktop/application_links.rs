@@ -1,5 +1,5 @@
 //! Sole UI owner of workspace link changes; never mutate topology in popup menus' reentrant message loops.
-use super::Application;
+use super::{chrome::LinkChange, Application};
 #[path = "application_live_links.rs"]
 mod live;
 #[path = "application_live_unlink.rs"]
@@ -67,6 +67,11 @@ impl Application {
             {
                 continue;
             }
+            document
+                .state
+                .execution_results
+                .borrow_mut()
+                .retire_rewired_wipe(self.workspace.links());
             *menu = Some(crate::desktop::link_menu::Snapshot::capture(
                 &self.workspace,
                 &document.state.unit_id,
@@ -98,10 +103,17 @@ impl Application {
                     .take()
                     .filter(|request| request.link.to_unit == document.state.unit_id)
             })
-            .chain(self.chrome.take())
             .collect();
+        let chrome = self.chrome.take();
         for request in requests {
             self.apply_link_creation(request);
+        }
+        match chrome {
+            Some(LinkChange::Connect(request)) => self.apply_link_creation(request),
+            Some(LinkChange::Disconnect { catalog, from, to }) => {
+                self.apply_link_disconnection(&catalog, from, to);
+            }
+            None => (),
         }
         // Subsequent cancel_requested_executions retires old executions by topology credentials; do not create a separate cancellation policy.
         unsafe {
@@ -126,6 +138,38 @@ impl Application {
         }
         if let Err(error) = self.connect_user_link(request.link) {
             eprintln!("Link creation rejected: {error:?}");
+        }
+    }
+    fn apply_link_disconnection(
+        &mut self,
+        catalog: &crate::desktop::link_catalog::Catalog,
+        (source, output): (usize, usize),
+        (target, input): (usize, usize),
+    ) {
+        if !catalog.matches(&self.documents, &self.live_sessions, &self.workspace) {
+            return;
+        }
+        let (Some(source), Some(target)) =
+            (catalog.endpoints.get(source), catalog.endpoints.get(target))
+        else {
+            return;
+        };
+        let (Some(output), Some(input)) = (source.outputs.get(output), target.inputs.get(input))
+        else {
+            return;
+        };
+        if self.link_owner_blocked(&source.unit) || self.link_owner_blocked(&target.unit) {
+            return;
+        }
+        // Resolve against the same topology that rendered the dragged edge.
+        if let Some(link) = self.workspace.links().iter().find(|link| {
+            link.from_unit == source.unit
+                && link.from_port == *output
+                && link.to_unit == target.unit
+                && link.to_port == *input
+        }) {
+            let id = link.id.clone();
+            self.workspace.remove_link(&id);
         }
     }
     fn connect_user_link(

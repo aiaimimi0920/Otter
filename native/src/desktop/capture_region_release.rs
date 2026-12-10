@@ -3,6 +3,14 @@ use super::*;
 use otter_core::capture_commit_intent::Intent;
 #[path = "capture_action_bar.rs"]
 pub(in crate::desktop) mod bar;
+#[path = "capture_boolean_controller.rs"]
+mod boolean_ctrl;
+#[path = "capture_boolean_dim.rs"]
+mod boolean_dim;
+#[path = "capture_boolean_paint.rs"]
+mod boolean_paint;
+#[path = "capture_region_cycle.rs"]
+mod cycle;
 #[path = "capture_element_hover.rs"]
 mod element;
 #[path = "capture_region_release_paint.rs"]
@@ -21,7 +29,8 @@ struct Selection {
     whole: Cell<bool>,
     element: std::cell::RefCell<element::Hover>,
     intent: Cell<Intent>,
-    last: Option<crate::capture_last_region::Last>,
+    preset_intent: Option<Intent>,
+    cycle: std::cell::RefCell<cycle::CycleState>,
     adjusting: Cell<bool>,
     hud: crate::desktop::capture_loupe_window::Selector,
     origin: POINT,
@@ -36,6 +45,8 @@ struct Selection {
     accepted: Cell<bool>,
     failed: Cell<bool>,
     outline: Cell<HWND>,
+    dim: Cell<HWND>,
+    boolean: std::cell::RefCell<boolean_ctrl::Controller>,
 }
 impl Selection {
     fn preview(&self) -> Option<RECT> {
@@ -65,9 +76,23 @@ impl Drop for Class {
 pub(in crate::desktop) fn select(
     windows: Vec<RECT>,
     targets: Vec<super::super::capture_windows::Candidate>,
-    last: Option<crate::capture_last_region::Last>,
-) -> Result<Option<(RECT, Intent)>> {
-    select_mode(windows, targets, last, Purpose::Ordinary).map(|s| s.map(|(r, i, _)| (r, i)))
+    regions: crate::capture_last_region::RecentRegions,
+    prefill: Option<crate::capture_last_region::Last>,
+    preset_intent: Option<Intent>,
+) -> Result<Option<super::super::capture_boolean_mask_delivery::SelectedCapture>> {
+    let screen = virtual_screen()?;
+    window::select_capture_with_preset(
+        screen,
+        windows,
+        targets,
+        regions,
+        prefill,
+        true,
+        Purpose::Ordinary,
+        preset_intent,
+        |_| {},
+    )
+    .map(|s| s.map(|(selected, _)| selected))
 }
 pub(in crate::desktop) fn delayed(
     windows: Vec<RECT>,
@@ -79,25 +104,35 @@ pub(in crate::desktop) fn record(windows: Vec<RECT>) -> Result<Option<(RECT, boo
     select_mode(windows, vec![], None, Purpose::Recording)
         .map(|s| s.map(|(r, _, whole)| (r, whole)))
 }
+fn virtual_screen() -> Result<RECT> {
+    unsafe {
+        let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let right = left.checked_add(GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        let bottom = top.checked_add(GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        Ok(RECT {
+            left,
+            top,
+            right: right.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop width overflow"))?,
+            bottom: bottom.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop height overflow"))?,
+        })
+    }
+}
 fn select_mode(
     windows: Vec<RECT>,
     targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
     purpose: Purpose,
 ) -> Result<Option<(RECT, Intent, bool)>> {
-    let screen = unsafe {
-        let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let right = left.checked_add(GetSystemMetrics(SM_CXVIRTUALSCREEN));
-        let bottom = top.checked_add(GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        RECT {
-            left,
-            top,
-            right: right.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop width overflow"))?,
-            bottom: bottom.ok_or_else(|| Error::new(E_INVALIDARG, "Desktop height overflow"))?,
-        }
-    };
-    select_with_targets(screen, windows, targets, last, true, purpose, |_| {})
+    select_with_targets(
+        virtual_screen()?,
+        windows,
+        targets,
+        last,
+        true,
+        purpose,
+        |_| {},
+    )
 }
 #[cfg(test)]
 fn select_with(
@@ -139,6 +174,8 @@ fn select_intent(
 }
 #[path = "capture_region_release_window.rs"]
 mod window;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+pub(in crate::desktop) use window::select_ordinary_test_preset as test_select_ordinary_with_preset;
 use window::select_with_targets;
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if message == WM_NCCREATE {
@@ -166,7 +203,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         return DefWindowProcW(hwnd, message, wp, lp);
     }
-    if hwnd == state.outline.get() {
+    if hwnd == state.outline.get() || hwnd == state.dim.get() {
         return DefWindowProcW(hwnd, message, wp, lp);
     }
     if state.done.get() {
@@ -179,17 +216,33 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     if element::dispatch(hwnd, state, message, wp) {
         return LRESULT(0);
     }
-    if state.hud.dispatch(
-        hwnd,
-        message,
-        wp,
-        lp,
-        state.pointer.get(),
-        state.model.get().rect,
-        state.origin,
-        None,
-    ) {
+    if state.purpose == Purpose::Ordinary
+        && (boolean_ctrl::handle_sys_alt(state, message, wp)
+            || boolean_ctrl::intercept_tab(hwnd, state, message, wp, lp))
+    {
         return LRESULT(0);
+    }
+    let boolean_active = state.purpose == Purpose::Ordinary && state.boolean.borrow().active;
+    let forward_hud = !boolean_active
+        || message == crate::desktop::capture_loupe_window::UPDATE
+        || (message == WM_KEYDOWN && wp.0 == 0x5a && GetKeyState(VK_CONTROL.0 as i32) >= 0);
+    if forward_hud
+        && state.hud.dispatch(
+            hwnd,
+            message,
+            wp,
+            lp,
+            state.pointer.get(),
+            state.model.get().rect,
+            state.origin,
+            None,
+        )
+    {
+        return LRESULT(0);
+    }
+    if boolean_active {
+        return boolean_ctrl::dispatch(hwnd, state, message, wp, lp)
+            .unwrap_or_else(|| DefWindowProcW(hwnd, message, wp, lp));
     }
     let mut model = state.model.get();
     if model.modifier(message, wp, state.pointer.get()) {
@@ -209,8 +262,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
         }
         WM_KEYDOWN if state.purpose != Purpose::Recording && bar::nudge(hwnd, state, wp) => {}
-        WM_KEYDOWN if region_keys(state, wp) => {}
+        WM_KEYDOWN if cycle::handle_key(state, wp) => {}
         WM_LBUTTONDOWN => {
+            state.cycle.borrow_mut().clear_badge();
             state.pointer.set(Some(point));
             state.last_motion.set(Some(std::time::Instant::now()));
             let mut model = state.model.get();
@@ -273,11 +327,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             state.model.set(model);
             if model.rect.is_some() && !state.adjusting.get() {
                 if state.purpose == Purpose::Ordinary {
-                    state.intent.set(Intent::release(
+                    let released = Intent::release(
                         wp.0 & 8 != 0,
                         GetKeyState(VK_MENU.0 as i32) < 0,
                         wp.0 & 4 != 0,
-                    ));
+                    );
+                    state.intent.set(match (released, state.preset_intent) {
+                        (Intent::Pin, Some(preset)) => preset,
+                        _ => released,
+                    });
                 }
                 state.accepted.set(true);
                 state.done.set(true);
@@ -298,7 +356,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => state.done.set(true),
         WM_KEYDOWN
             if state.purpose == Purpose::Ordinary
-                && wp.0 == 0x43
+                && matches!(wp.0, 0x43 | 0x53 | 0x54)
                 && GetKeyState(VK_CONTROL.0 as i32) < 0
                 && GetKeyState(VK_SHIFT.0 as i32) >= 0
                 && GetKeyState(VK_MENU.0 as i32) >= 0 =>
@@ -322,7 +380,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 model.rect = Some(rect);
                 state.model.set(model);
                 state.press.set(None);
-                state.intent.set(Intent::CopyOnly);
+                state.intent.set(match wp.0 {
+                    0x54 => Intent::SilentOcr,
+                    0x53 => Intent::QuickSave,
+                    _ => Intent::CopyOnly,
+                });
                 state.accepted.set(true);
                 state.done.set(true);
                 if GetCapture() == hwnd {
@@ -351,75 +413,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     }
     LRESULT(0)
 }
-unsafe fn region_keys(state: &Selection, wp: WPARAM) -> bool {
-    let mut model = state.model.get();
-    if model.is_dragging() {
-        return false;
-    }
-    if wp.0 == b'R' as usize && !state.adjusting.get() {
-        let Some(hud) = state.hud.get() else {
-            return false;
-        };
-        if let Some([l, t, r, b]) = state
-            .last
-            .as_ref()
-            .and_then(|last| last.restore(hud.displays()))
-        {
-            let (x, y) = (state.origin.x, state.origin.y);
-            model.rect = Some(RECT {
-                left: l - x,
-                top: t - y,
-                right: r - x,
-                bottom: b - y,
-            });
-            state.model.set(model);
-            state.adjusting.set(true);
-            state.redraw();
-        }
-        return true;
-    }
-    if !state.adjusting.get() {
-        return false;
-    }
-    let step = if GetKeyState(VK_SHIFT.0 as i32) < 0 {
-        10
-    } else {
-        1
-    };
-    let before = model.rect;
-    match wp.0 as u16 {
-        0x25 => model.nudge(-step, 0),
-        0x26 => model.nudge(0, -step),
-        0x27 => model.nudge(step, 0),
-        0x28 => model.nudge(0, step),
-        0x0d => {
-            let Some(hud) = state.hud.get() else {
-                return false;
-            };
-            if model
-                .rect
-                .and_then(|r| super::super::capture_crop::screen_rectangle(state.origin, r).ok())
-                .is_some_and(|r| {
-                    crate::capture_last_region::covered(
-                        [r.left, r.top, r.right, r.bottom],
-                        hud.displays(),
-                    )
-                })
-            {
-                state.accepted.set(true);
-                state.done.set(true);
-            }
-            return true;
-        }
-        _ => return false,
-    }
-    state.model.set(model);
-    if before != model.rect {
-        state.redraw_change(before, model.rect);
-    }
-    true
-}
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[path = "capture_boolean_delivery_tests.rs"]
+mod boolean_delivery_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[path = "capture_boolean_region_tests.rs"]
+mod boolean_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_region_release_tests.rs"]
 mod tests;

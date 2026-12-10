@@ -14,6 +14,7 @@ const ENTRIES: &[(usize, &str)] = &[
         crate::desktop::whiteboard_overlay::COMMAND,
         "tray-whiteboard",
     ),
+    (capture_input::SILENT_OCR, "tray-silent-ocr"),
     (context_menu::OPEN, "tray-open-image"),
 ];
 fn known(command: usize) -> bool {
@@ -90,6 +91,7 @@ pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
         capture_input::LONG_RECORDING if slots[2] => Some("capture.scroll"),
         crate::desktop::record_entry::COMMAND if slots[6] => Some("capture.record"),
         crate::desktop::whiteboard_overlay::COMMAND if slots[7] => Some("canvas.whiteboard"),
+        capture_input::SILENT_OCR if slots[8] => Some("capture.ocr"),
         crate::desktop::capture_countdown::THREE if slots[3] => Some("capture.delay"),
         _ => None,
     };
@@ -109,7 +111,9 @@ pub(in crate::desktop) fn execute_with(
     if !known(command) || !ready() {
         return false;
     }
-    restore();
+    if !capture_input::is_silent(command) {
+        restore();
+    }
     // Window restoration may reenter the message loop; never reuse pre-popup task/modal state.
     if ready() {
         run();
@@ -155,6 +159,10 @@ mod tests {
                 || calls.borrow_mut().push("restore"),
                 || calls.borrow_mut().push("run")
             ));
+            if capture_input::is_silent(command) {
+                assert_eq!(*calls.borrow(), ["run"]);
+                continue;
+            }
             assert_eq!(*calls.borrow(), ["restore", "run"]);
             let ready = Cell::new(true);
             assert!(execute_with(

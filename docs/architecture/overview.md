@@ -11,13 +11,21 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- Pixel-view and scaled-export policy lives in `otter-core`, without HWNDs,
+  codecs or publication authority. Desktop presentation samples only the base
+  with nearest-neighbor when physically enlarged; grid precedes vector annotations.
+  Hover reads submitted redacted pixels and never enters ordinary snapshots.
+  Explicit scaled output clips and resamples the base before target-density vector
+  painting, then applies framing/watermarks. The modal defaults to original size;
+  scaled copy reuses the existing cancellable copy worker and publication boundary.
+
 - The language catalogs ship inside the binary. Independent literal labels in both languages share a read-only index; messages with variables, references or missing translations retain Fluent resolution and English fallback. The application does not open translation files at startup.
 
 - Secondary dialogs retain native HWND focus, editing and IME behind shared dark
   field frames and segment tracks. Preferences from naming, cache, and recycle
   entry points share one validated draft and use the existing settings save path.
 
-- A confirmed two-pin comparison resolves the compiled-in `otter.bundled.pixel-compare.v1` Art definition. Its `before` and `after` inputs are flattened independently, and only its committed `output_image` heat map is paired with `before` for presentation. The protected comparison window is also used for existing external Art results; it has no fallback comparison algorithm.
+- A confirmed two-pin comparison resolves the compiled-in `otter.bundled.pixel-compare.v1` Art definition. Its `before` and `after` inputs are flattened independently, and only its committed `output_image` heat map is paired with `before` in a protected comparison window. The separate A/B Art preview shows its divider within the result pin, not in that window.
 
 - The whiteboard Live **candidate** has only a memory receiver. It binds an explicit short-lived physical selection to the direct publication's source lease, session/epoch, sole viewer, board generation and editor revision. A mask decision for every pixel must belong to the same selected frame; it is applied before drawing and again before delivery. Missing/changed observations retire the candidate. Membership in `viewerDevices` is not proof of a connected receiver. No capture producer, raw/H264 transport, or remote input capability is connected here.
 
@@ -77,6 +85,28 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   resume on its timer. It must still own the document and clipboard sequence.
   Partial transfers are never replayed; only a post-close receipt binds the
   in-process editable cache.
+
+- Animated GIF, WebP and APNG pins decode on bounded workers. A disk source
+  keeps a read-only lease on the selected file identity and never allocates a
+  whole-file byte buffer. In-memory clipboard input retains its encoded budget.
+  Small animations keep a direct table. Larger disk animations open after
+  indexing and decoding the first frame; replay advances a rolling post-disposal
+  checkpoint and adds sparse checkpoints as it visits frames. A cold seek to
+  dependent frames can still need to decode from an earlier checkpoint or the
+  start. Codec scratch, checkpoints, live display clones and returned windows
+  share the 64 MiB decoded-raster budget. Original-file copy and drag stage
+  verified stream copies under the clipboard disk-cache policy.
+  WebP lossless admission currently requires one main Huffman group and
+  constant transform subimages (also for compressed alpha). Other valid
+  lossless encodings are rejected before the codec: its metadata limit is not
+  a bound on arbitrary Huffman allocations. This is a compatibility restriction,
+  not full WebP coverage or a total-process RSS claim.
+  Frame advancement replaces the editor's source without
+  changing its undo cursor; destructive edits retire the player. The
+  playback controls belong to presentation, not any output snapshot.
+  An unedited, playing pin can attach the original file to copy and drag;
+  paused or edited pins export a still. Pending original-file copy and drag
+  recheck this authorization before publication.
 
 - The hover ruler reads one horizontal and one vertical strip of the confirmed local pin presentation. It retains scalar distances only, never an original raster, and draws its HUD outside the magnifier's lower pass.
 - Manual [pin rulers](../features/PIN_RULERS.md) retain a bounded per-pin list of source-coordinate lines/angles, independently of hover sampling. Their shared vector recipe enters detached image/Art snapshots only after explicit export opt-in; clipboard/source documents and ordinary auxiliary display remain separate.

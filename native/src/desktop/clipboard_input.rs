@@ -59,6 +59,15 @@ pub(super) unsafe fn dispatch(
         }
         WM_TIMER if wp.0 == super::copy_job::TIMER => super::copy_job::poll(hwnd, state),
         MOVE_COPY => start_copy_shortcut(hwnd, state, lp, true),
+        WM_KEYDOWN
+            if wp.0 == 0x43
+                && GetKeyState(VK_CONTROL.0 as i32) < 0
+                && GetKeyState(VK_SHIFT.0 as i32) < 0 =>
+        {
+            if lp.0 & (1 << 30) == 0 {
+                super::pin_export_zoom::command(hwnd, state);
+            }
+        }
         WM_KEYDOWN if wp.0 == 0x43 && GetKeyState(VK_CONTROL.0 as i32) < 0 => {
             start_copy_shortcut(hwnd, state, lp, false)
         }

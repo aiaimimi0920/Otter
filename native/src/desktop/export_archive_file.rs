@@ -70,11 +70,29 @@ impl Staged {
         staged.recording = Some(choice.format);
         Ok(staged)
     }
+    #[cfg(test)]
     pub(in crate::desktop) fn commit_recording(self) -> io::Result<()> {
-        self.commit_recording_with(|stage, name| stage.publish_name(name, true))
+        self.commit_recording_named("Recording").map(drop)
+    }
+    pub(in crate::desktop) fn commit_recording_named(
+        mut self,
+        stem: &str,
+    ) -> io::Result<std::path::PathBuf> {
+        let name = self
+            .link_recording_named_with(stem, |name| self.publish_name(name, true))
+            .map_err(|err| match err.raw_os_error() {
+                Some(1 | 50) => io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    crate::ui_text::text("record-link-unsupported"),
+                ),
+                _ => err,
+            })?;
+        self.published = true;
+        Ok(name)
     }
     // The native link is the only publication boundary. A collision retries;
     // any other failure must reach the caller with the temporary name retired.
+    #[cfg(test)]
     fn commit_recording_with(
         mut self,
         mut link: impl FnMut(&Self, &Path) -> io::Result<()>,
@@ -90,10 +108,18 @@ impl Staged {
         self.published = true;
         Ok(())
     }
+    #[cfg(test)]
     fn link_recording_with(&self, link: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-        crate::file_naming::allocate::allocate_with(
+        self.link_recording_named_with("Recording", link).map(drop)
+    }
+    fn link_recording_named_with(
+        &self,
+        stem: &str,
+        link: impl FnMut(&Path) -> io::Result<()>,
+    ) -> io::Result<std::path::PathBuf> {
+        let (_, name) = crate::file_naming::allocate::allocate_with(
             Path::new(""),
-            "Recording",
+            stem,
             Some(
                 self.recording
                     .ok_or_else(|| io::Error::other("not a completed recording"))?
@@ -102,7 +128,7 @@ impl Staged {
             &AtomicBool::new(false),
             link,
         )?;
-        Ok(())
+        Ok(name)
     }
     fn recording_file(directory: &File) -> io::Result<Self> {
         // This creation option belongs to the temporary NAME for its entire
@@ -114,7 +140,7 @@ impl Staged {
             FILE_DELETE_ON_CLOSE,
         )
     }
-    pub(super) fn new(directory: &File) -> io::Result<Self> {
+    pub(in crate::desktop) fn new(directory: &File) -> io::Result<Self> {
         Self::open(
             directory,
             FILE_GENERIC_WRITE | DELETE,
@@ -174,15 +200,49 @@ impl Staged {
         self.publish_bytes(bytes, stem, "png", cancel)
     }
     pub(super) fn publish_bytes(
-        mut self,
+        self,
         bytes: &[u8],
         stem: &str,
         extension: &str,
         cancel: &AtomicBool,
     ) -> io::Result<()> {
-        self.file.write_all(bytes)?;
+        self.publish_incremented(bytes, stem, extension, cancel)
+            .map(drop)
+    }
+
+    pub(in crate::desktop) fn publish_incremented(
+        self,
+        bytes: &[u8],
+        stem: &str,
+        extension: &str,
+        cancel: &AtomicBool,
+    ) -> io::Result<std::path::PathBuf> {
+        self.publish_stream(&mut &*bytes, stem, extension, cancel)
+    }
+
+    pub(in crate::desktop) fn publish_stream(
+        mut self,
+        source: &mut impl io::Read,
+        stem: &str,
+        extension: &str,
+        cancel: &AtomicBool,
+    ) -> io::Result<std::path::PathBuf> {
+        let mut chunk = [0; 64 * 1024];
+        loop {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "archive copy cancelled",
+                ));
+            }
+            let n = source.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            self.file.write_all(&chunk[..n])?;
+        }
         self.file.sync_all()?;
-        crate::file_naming::allocate::allocate_with(
+        let (_, name) = crate::file_naming::allocate::allocate_with(
             Path::new(""),
             stem,
             Some(extension),
@@ -190,7 +250,7 @@ impl Staged {
             |name| self.publish_name(name, false),
         )?;
         self.published = true;
-        Ok(())
+        Ok(name)
     }
 
     fn publish_name(&self, name: &Path, link: bool) -> io::Result<()> {

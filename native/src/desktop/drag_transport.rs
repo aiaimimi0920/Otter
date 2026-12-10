@@ -15,7 +15,7 @@ use windows::{
 };
 
 #[path = "drag_transport_data.rs"]
-mod data;
+pub(super) mod data;
 #[path = "drag_transport_preview.rs"]
 mod preview;
 
@@ -79,8 +79,16 @@ pub(super) fn drag_export_snapshot(
     cancel: Arc<AtomicBool>,
     image: &super::drag_preview::Preview,
 ) -> Result<Outcome> {
+    drag_export_snapshots(&[path], cancel, image)
+}
+/// Multi-file export snapshots generated exclusively for this drag operation.
+pub(super) fn drag_export_snapshots(
+    paths: &[PathBuf],
+    cancel: Arc<AtomicBool>,
+    image: &super::drag_preview::Preview,
+) -> Result<Outcome> {
     drag_files_with_preview(
-        &[path],
+        paths,
         cancel,
         Some(image),
         DROPEFFECT_COPY | DROPEFFECT_MOVE,

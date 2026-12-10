@@ -179,10 +179,11 @@ unsafe fn link(ui: &Ui, focus: &Focus) {
                 Ok(Some(link))
                     if PostMessageW(Some(scene.wake), WM_NULL, WPARAM(0), LPARAM(0)).is_ok() =>
                 {
-                    *ui.pending.borrow_mut() = Some(desktop::link_catalog::Creation {
-                        catalog: focus.catalog.clone(),
-                        link,
-                    });
+                    *ui.pending.borrow_mut() =
+                        Some(LinkChange::Connect(desktop::link_catalog::Creation {
+                            catalog: focus.catalog.clone(),
+                            link,
+                        }));
                     ui.keyboard.cancel_link();
                 }
                 Err(error) => eprintln!("native-workspace-link: {error}"),

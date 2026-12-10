@@ -38,13 +38,27 @@ pub(super) unsafe fn append(root: HMENU, count: usize) -> Result<()> {
 pub(super) fn handles(cmd: usize) -> bool {
     (BASE..=BASE + ACTIONS.len()).contains(&cmd)
 }
-pub(super) struct Source {
+pub(in crate::desktop) struct Source {
     image: Image,
     editor: Editor,
     style: export::style::Snapshot,
     opacity: f32,
 }
 impl Source {
+    pub(in crate::desktop) fn from_snapshot(
+        image: Image,
+        editor: Editor,
+        style: export::style::Snapshot,
+        opacity: f32,
+    ) -> Self {
+        Self {
+            image,
+            editor,
+            style,
+            opacity,
+        }
+    }
+
     pub(super) fn capture(s: &State) -> Result<Self> {
         if !display_snapshot::ready(s) || s.pending_adoption.borrow().is_some() {
             return Err(stale());
@@ -155,7 +169,11 @@ pub(super) unsafe fn start(
     open_job::start_destination(d.window.0, &d.state, open_job::Input::Stitch(job), true)
 }
 impl Source {
-    pub(super) fn flatten(self, cancel: &AtomicBool, wic: &IWICImagingFactory) -> Result<Flat> {
+    pub(in crate::desktop) fn flatten(
+        self,
+        cancel: &AtomicBool,
+        wic: &IWICImagingFactory,
+    ) -> Result<Flat> {
         let stopped = || cancel.load(Ordering::Acquire);
         let source = self;
         if stopped() {

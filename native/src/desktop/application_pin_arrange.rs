@@ -55,17 +55,6 @@ impl Default for Owner {
     }
 }
 impl Owner {
-    #[cfg(test)]
-    pub(super) unsafe fn foreground_wipe_split(
-        &self,
-        images: &[crate::desktop::image::Image; 2],
-    ) -> std::result::Result<Option<(HWND, f64)>, String> {
-        match &self.comparison {
-            Some(window) => window.foreground_wipe_split(images),
-            None => Ok(None),
-        }
-    }
-
     /// Suspend only this palette's modal gate during synchronous non-pumping layout transactions.
     pub(in crate::desktop::application) fn suspend_palette_gate(
         &self,

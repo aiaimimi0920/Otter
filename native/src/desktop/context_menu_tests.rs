@@ -122,3 +122,31 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
         assert!(lock.enabled && !lock.checked);
     }
 }
+#[test]
+fn capture_history_menu_command_avoids_authorization_range_and_opens_history() {
+    unsafe {
+        assert!(!app::handles(super::super::capture_history_ui::COMMAND));
+        assert!(!app::handles(super::super::capture_input::QUICK_SAVE));
+        assert!(!app::handles(super::super::capture_input::SILENT_OCR));
+        let state = State::new(None, true).unwrap();
+        let host = super::super::Window(
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("pin host"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                80,
+                80,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        execute(host.0, &state, super::super::capture_history_ui::COMMAND).unwrap();
+        assert!(state.capture_history.borrow().open.is_some());
+    }
+}

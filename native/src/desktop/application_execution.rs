@@ -93,6 +93,8 @@ impl Application {
             }
             // If the registration token has been replaced, cancel the old worker first; an owner still cleaning up continues occupying the slot.
             self.execution_jobs.retire_stale(&self.executions);
+            execution.inputs.wipe_ports =
+                crate::desktop::loom_result_state::image_wipe::input_ports(&document.state);
             self.shader_cache.bind(&document.state, &mut execution);
             if self
                 .execution_jobs
@@ -103,6 +105,9 @@ impl Application {
                 self.executions.finish(&unit, &request);
                 super::super::execution_configuration::clear(&document.state, &request);
             }
+        }
+        for doc in &self.documents {
+            unsafe { super::super::pin_image_wipe::sync(doc.window.0, &doc.state) };
         }
     }
     pub(super) fn collect_execution_updates(&self) {
@@ -162,7 +167,7 @@ impl Application {
                 &mut self.executions,
                 &mut results,
                 |_, _| current,
-                |batch| wipe.and_then(|plan| plan.prepare(batch)),
+                |batch, frames| wipe.and_then(|plan| plan.prepare(batch, frames)),
             );
             let committed = result.is_ok();
             if committed {
@@ -170,7 +175,7 @@ impl Application {
                     super::super::configuration_stamp::Stamp::capture(&document.state),
                 );
             }
-            let result = result.map(|wipe| results.bind_image_wipe(wipe));
+            let result = result.map(|wipe| results.bind_image_wipe(wipe, self.workspace.links()));
             if let Err(error) = result {
                 // Do not put raw service responses/authentication information into UI state; types distinguish detailed causes.
                 let message = match error {
@@ -184,6 +189,9 @@ impl Application {
                         crate::ui_text::text("app-execution-cleanup-unconfirmed")
                     }
                     crate::desktop::loom_execution_tasks::CommitError::Output(_) => {
+                        crate::ui_text::text("app-execution-result-unreadable")
+                    }
+                    crate::desktop::loom_execution_tasks::CommitError::CompareOutput => {
                         crate::ui_text::text("app-execution-result-unreadable")
                     }
                     crate::desktop::loom_execution_tasks::CommitError::State(_) => {

@@ -1,6 +1,36 @@
 //! Sole entry point for attaching new windows to shared application state; register modal lifetime before creating HWND.
 use super::*;
 impl Application {
+    pub(super) unsafe fn add_window(&mut self, visible: bool) -> Result<()> {
+        self.add_state(State::new(None, false)?, visible)
+    }
+    pub(super) unsafe fn add_state(&mut self, state: State, visible: bool) -> Result<()> {
+        if self.documents.len() >= crate::workspace::MAX_UNITS {
+            return Err(Error::new(
+                E_OUTOFMEMORY,
+                "Native document window budget exhausted",
+            ));
+        }
+        self.documents
+            .try_reserve(1)
+            .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot allocate document owner"))?;
+        let document = self.prepare_window(state, visible)?;
+        self.workspace
+            .add_units([document.state.unit_id.clone()])
+            .map_err(|error| {
+                Error::new(E_FAIL, format!("Cannot register workspace unit: {error:?}"))
+            })?;
+        let hwnd = document.window.0;
+        let panel = document.panel.0;
+        self.documents.push(document);
+        self.sync_capture_windows();
+        if visible {
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+        }
+        Ok(())
+    }
+
     pub(super) fn sync_capture_windows(&self) {
         let mut windows = self.capture_windows.borrow_mut();
         windows.clear();
@@ -81,6 +111,8 @@ impl Application {
         state.group_catalog = self.group_catalog.clone();
         state.hotkey_enabled = self.hotkey_enabled.clone();
         state.shortcut_policy = self.shortcut_policy.clone();
+        state.pin_interaction = self.pin_interaction.clone();
+        state.appearance = self.appearance.clone();
         state.shortcut_display = self.shortcut_display.clone();
         state.tray.recovery = self.tray_recovery.clone();
         state.long_hotkey_enabled = self.long_hotkey_enabled.clone();

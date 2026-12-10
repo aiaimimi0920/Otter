@@ -14,7 +14,7 @@ pub struct Document {
     pub crop: Option<crate::editor::CropView>,
     pub logical_size: Option<crate::crop_geometry::Size>,
     pub mirror: crate::editor::MirrorState,
-    pub spotlight: Option<u8>,
+    pub spotlight: crate::editor::SpotlightState,
 }
 
 /// Mutable target borrow for the same document, owning no additional history/pixels.
@@ -26,7 +26,7 @@ pub struct Target<'a> {
     pub logical_size: &'a mut Option<crate::crop_geometry::Size>,
     pub mirror: &'a mut crate::editor::MirrorState,
     pub pending_pin: &'a mut Option<crate::editor::PinValue>,
-    pub spotlight: &'a mut Option<u8>,
+    pub spotlight: &'a mut crate::editor::SpotlightState,
 }
 
 pub struct Annotations {
@@ -50,15 +50,19 @@ pub struct Entry {
     styles: Option<Vec<(usize, StrokeStyle)>>,
     crop: Option<Option<crate::editor::CropView>>,
     mirror: Option<crate::editor::MirrorState>,
-    spotlight: Option<u8>,
+    spotlight: Option<crate::editor::SpotlightState>,
 }
 
 impl Entry {
-    pub fn spotlight(percent: u8) -> Self {
+    pub fn spotlight(previous: crate::editor::SpotlightState) -> Self {
         Self {
-            spotlight: Some(percent),
+            spotlight: Some(previous),
             ..Self::added(0)
         }
+    }
+    pub fn with_spotlight(mut self, previous: crate::editor::SpotlightState) -> Self {
+        self.spotlight = Some(previous);
+        self
     }
     pub fn pin(change: crate::editor::PinChange) -> Self {
         Self {
@@ -242,8 +246,10 @@ impl Entry {
             spotlight,
         } = target;
         if let Some(previous) = &mut self.spotlight {
-            *previous = spotlight.replace(*previous).unwrap_or(60);
-            return;
+            std::mem::swap(previous, spotlight);
+            if self.raster.is_none() {
+                return;
+            }
         }
         if let Some(change) = &mut self.pin {
             *pending_pin = Some(change.toggle());

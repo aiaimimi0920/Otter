@@ -14,6 +14,7 @@ pub(super) struct Retired {
 
 struct Jobs {
     blur: blur_job::Job,
+    spotlight_blur: blur_job::Job,
     erase: erase_job::Job,
     flip: flip_job::Job,
     resize: resize_job::Job,
@@ -40,6 +41,7 @@ impl Application {
 impl Jobs {
     fn busy(&self) -> bool {
         self.blur.is_busy()
+            || self.spotlight_blur.is_busy()
             || self.erase.is_busy()
             || self.flip.is_busy()
             || self.resize.is_busy()
@@ -51,6 +53,7 @@ impl Jobs {
         // A cancelled blur or erase can return None even after joining.
         // Capacity is released by actual owner state, not by a result.
         let _ = self.blur.poll();
+        let _ = self.spotlight_blur.poll();
         let _ = self.erase.poll();
         let _ = self.flip.poll();
         let _ = self.resize.poll();
@@ -84,6 +87,7 @@ impl Retired {
         }
         let mut jobs = Jobs {
             blur: state.blur_job.take(),
+            spotlight_blur: state.spotlight_blur_job.take(),
             erase: state.erase_job.take(),
             flip: state.flip_job.take(),
             resize: state.resize_job.take(),
@@ -91,6 +95,7 @@ impl Retired {
             crop: state.crop_job.take(),
         };
         jobs.blur.cancel(); // Also drops the pending replacement.
+        jobs.spotlight_blur.cancel();
         jobs.erase.cancel();
         jobs.flip.cancel();
         jobs.resize.cancel();

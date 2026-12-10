@@ -73,6 +73,33 @@ pub(in crate::desktop) unsafe fn observe(binding: &Binding, hwnd: HWND, msg: u32
     drop(selected);
     let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
 }
+pub(in crate::desktop) unsafe fn selected_hosts(
+    binding: &Binding,
+    current: HWND,
+) -> Vec<(HWND, isize)> {
+    let Some(ui) = binding.borrow().upgrade() else {
+        return Vec::new();
+    };
+    let marker = GetWindowLongPtrW(current, GWLP_USERDATA);
+    let selected = ui.selected.borrow();
+    if selected.len() < 2 || !selected.contains(&(current.0 as isize, marker)) {
+        return Vec::new();
+    }
+    let nodes = ui.nodes.borrow();
+    selected
+        .iter()
+        .filter_map(|&(raw, m)| {
+            let hwnd = HWND(raw as *mut _);
+            let live = nodes
+                .iter()
+                .any(|n| n.hwnd == raw && n.marker == m && n.interactive)
+                && IsWindow(Some(hwnd)).as_bool()
+                && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == m
+                && crate::desktop::host_lifetime::owns(hwnd);
+            live.then_some((hwnd, m))
+        })
+        .collect()
+}
 pub(super) fn reconcile(ui: &Ui) {
     let nodes = ui.nodes.borrow();
     ui.selected

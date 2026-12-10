@@ -19,44 +19,14 @@ pub(in super::super) struct Window {
     route: Box<Route>,
 }
 impl Window {
-    pub(super) unsafe fn open(sources: [stitch::Source; 2]) -> Result<Self> {
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+    unsafe fn open(sources: [stitch::Source; 2]) -> Result<Self> {
         Self::open_with(sources, None)
     }
     pub(super) unsafe fn open_with(
         sources: [stitch::Source; 2],
         node: Option<&'static crate::desktop::art_bundled::Definition>,
     ) -> Result<Self> {
-        Self::open_view(|| view::View::new(sources, node))
-    }
-    pub(super) unsafe fn open_images(images: [crate::desktop::image::Image; 2]) -> Result<Self> {
-        Self::open_view(|| Ok(view::View::from_images(images)))
-    }
-    #[cfg(test)]
-    pub(in super::super) unsafe fn foreground_wipe_split(
-        &self,
-        images: &[crate::desktop::image::Image; 2],
-    ) -> std::result::Result<Option<(HWND, f64)>, String> {
-        let Some(hwnd) = self.route.hwnd.get() else {
-            return Err("comparison window closed before both drags".into());
-        };
-        let view = self.route.view.borrow();
-        let view = view.as_ref().ok_or("comparison view missing")?;
-        let frames = view.frames.as_ref().ok_or("comparison frames missing")?;
-        if !frames.iter().zip(images).all(|(frame, image)| {
-            (frame.width, frame.height) == (image.width, image.height)
-                && frame.pixels.same_storage(&image.pixels)
-        }) {
-            return Err("comparison did not retain both formal pixel buffers".into());
-        }
-        Ok((GetForegroundWindow() == hwnd
-            && IsWindowVisible(hwnd).as_bool()
-            && view.drag.is_none()
-            && GetCapture() != hwnd
-            && !view.horizontal
-            && view.blink.is_none())
-        .then_some((hwnd, view.split)))
-    }
-    unsafe fn open_view(build: impl FnOnce() -> Result<view::View>) -> Result<Self> {
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = w!("Otter.Native.PixelCompare");
         static CLASS: std::sync::OnceLock<std::result::Result<(), windows::core::HRESULT>> =
@@ -104,15 +74,9 @@ impl Window {
             (&*window.route as *const Route) as isize,
         );
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
-        let view = build()?;
-        let ready = view.frames.is_some();
-        let title = ready.then(|| view.title());
-        *window.route.view.borrow_mut() = Some(view);
-        if !ready && SetTimer(Some(hwnd), 1, 32, None) == 0 {
+        *window.route.view.borrow_mut() = Some(view::View::new(sources, node)?);
+        if SetTimer(Some(hwnd), 1, 32, None) == 0 {
             return Err(Error::from_win32());
-        }
-        if let Some(title) = title {
-            let _ = SetWindowTextW(hwnd, &HSTRING::from(title));
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
         Ok(window)

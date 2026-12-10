@@ -29,8 +29,12 @@ mod beautify;
 mod destination;
 #[path = "export_save_template.rs"]
 mod layout;
+#[path = "beautify_remember_button.rs"]
+mod remember;
 #[path = "export_panel_template.rs"]
 mod template;
+#[path = "export_zoom_controls.rs"]
+mod zoom;
 use destination::{swap_extension, unique_filename};
 #[path = "export_beautify_preference.rs"]
 pub(super) mod preference;
@@ -59,11 +63,13 @@ pub(super) struct Choice {
 }
 
 struct Panel<'a> {
+    zoom: zoom::Controls,
     long: bool,
     before: bool,
     mark: Mark,
     resolve: &'a dyn Fn() -> Option<String>,
     beautify: beautify::Controls,
+    remember: remember::Button<'a>,
     preview: worker::Preview,
     slider: Option<RangeSlider>,
     quality: u8,
@@ -89,6 +95,7 @@ impl Panel<'_> {
         let lsb_hint =
             lossy && self.mark.invisible.enabled && self.mark.invisible.algorithm == Algorithm::Lsb;
         layout::LayoutFlags {
+            zoom_height: self.zoom.height(),
             lossy,
             beautify: self.beautify.enabled,
             custom_bg: self.beautify.is_custom_bg(),
@@ -98,6 +105,7 @@ impl Panel<'_> {
     }
 }
 
+#[cfg(test)]
 pub(super) unsafe fn choose(
     hwnd: HWND,
     source: Source,
@@ -105,6 +113,40 @@ pub(super) unsafe fn choose(
     default_dir: PathBuf,
     preference: &preference::Preference,
     resolve: &dyn Fn() -> Option<String>,
+) -> Result<Option<Choice>> {
+    choose_zoom(hwnd, source, stem, default_dir, preference, resolve, None)
+}
+#[cfg(test)]
+pub(super) unsafe fn choose_zoom(
+    hwnd: HWND,
+    source: Source,
+    stem: String,
+    default_dir: PathBuf,
+    preference: &preference::Preference,
+    resolve: &dyn Fn() -> Option<String>,
+    snapshot: Option<otter_core::export_zoom_policy::PinZoomSnapshot>,
+) -> Result<Option<Choice>> {
+    choose_remembered(
+        hwnd,
+        source,
+        stem,
+        default_dir,
+        preference,
+        resolve,
+        snapshot,
+        None,
+    )
+}
+
+pub(super) unsafe fn choose_remembered(
+    hwnd: HWND,
+    source: Source,
+    stem: String,
+    default_dir: PathBuf,
+    preference: &preference::Preference,
+    resolve: &dyn Fn() -> Option<String>,
+    snapshot: Option<otter_core::export_zoom_policy::PinZoomSnapshot>,
+    profile: Option<&crate::desktop::application::appearance::Shared>,
 ) -> Result<Option<Choice>> {
     let initial_dir = LAST_DIR
         .with_borrow(|d| d.clone())
@@ -120,11 +162,15 @@ pub(super) unsafe fn choose(
         ..Default::default()
     });
     let mut panel = Panel {
+        zoom: zoom::Controls::new(snapshot),
         long,
         before: false,
         mark: preference.mark.clone(),
         resolve: &resolve,
-        beautify: Default::default(),
+        beautify: remember::initial(
+            profile.and_then(crate::desktop::application::appearance::Shared::saved_template),
+        ),
+        remember: remember::Button::new(profile),
         preview: worker::Preview::new(source),
         slider: None,
         quality: 85,
@@ -169,125 +215,6 @@ unsafe fn read_field(hwnd: HWND, id: i32) -> String {
 
 unsafe fn label(hwnd: HWND, id: i32, s: &str) -> Result<()> {
     SetDlgItemTextW(hwnd, id, &HSTRING::from(s))
-}
-
-unsafe fn sync_invisible_label(hwnd: HWND, mark: &Mark) -> Result<()> {
-    let base = crate::ui_text::text("export-invisible-wm");
-    let text = format!("{base} · {}", mark.invisible.algorithm.code());
-    label(hwnd, layout::WM_INV_SWITCH, &text)
-}
-
-unsafe fn sync_layout(hwnd: HWND, p: &mut Panel) -> Result<bool> {
-    let flags = p.layout_flags();
-    if p.applied_flags != Some(flags) {
-        let geom = layout::apply_accordion(hwnd, flags, p.slider.as_ref(), &p.beautify)?;
-        p.cards = geom.cards;
-        p.footer_y = geom.footer_y;
-        p.applied_flags = Some(flags);
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<bool> {
-    let relaid_out = sync_layout(hwnd, p)?;
-    let previous_image = p.preview.thumbnail.is_some();
-    let active = p.preview.poll();
-    if previous_image != p.preview.thumbnail.is_some() {
-        let _ = InvalidateRect(
-            Some(GetDlgItem(Some(hwnd), layout::PREVIEW_ID)?),
-            None,
-            false,
-        );
-    }
-    let fmt = p.preview.desired;
-    let prev_id = p.shown_format.map(layout::active_format_id);
-    let next_id = layout::active_format_id(fmt);
-    if prev_id != Some(next_id) {
-        p.shown_format = Some(fmt);
-        label(
-            hwnd,
-            layout::FORMAT_TAG,
-            crate::ui_text::text(match fmt {
-                Format::Jpeg(_) => "export-format-jpeg-hint",
-                Format::WebpLossy(_) => "export-format-webp-hint",
-                _ => "export-format-lossless-hint",
-            }),
-        )?;
-        for id in prev_id.into_iter().chain(std::iter::once(next_id)) {
-            if let Ok(btn) = GetDlgItem(Some(hwnd), id) {
-                let _ = InvalidateRect(Some(btn), None, false);
-            }
-        }
-    }
-    if let Some(Ok(())) = &p.preview.result {
-        p.settled_size_text = Some(crate::ui_text::text("export-preview-ready").into());
-        p.pending_since = None;
-        if let Some((w, h)) = p.preview.extent() {
-            label(hwnd, layout::PREVIEW_EXTENT, &format!("{w} × {h}"))?;
-        }
-    }
-    let msg = if let Some(err) = p.custom_status.as_ref() {
-        err.clone()
-    } else {
-        match &p.preview.result {
-            Some(Err(e)) => {
-                crate::ui_text::format("export-size-failed", &[("error", e.clone().into())])
-            }
-            Some(Ok(_)) => p.settled_size_text.clone().unwrap_or_default(),
-            None => {
-                let debounce = p
-                    .pending_since
-                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250));
-                if debounce {
-                    p.settled_size_text
-                        .clone()
-                        .unwrap_or_else(|| crate::ui_text::text("export-size-pending").into())
-                } else {
-                    crate::ui_text::text("export-size-pending").into()
-                }
-            }
-        }
-    };
-    // Keep Export enabled across quick format/quality switches so IDOK never flashes disabled/enabled.
-    let ok = p.beautify.valid_numbers(hwnd) && !matches!(p.preview.result, Some(Err(_)));
-    if p.shown_ok_enabled != Some(ok) {
-        p.shown_ok_enabled = Some(ok);
-        if let Ok(btn) = GetDlgItem(Some(hwnd), IDOK.0) {
-            let _ = EnableWindow(btn, ok);
-            let _ = InvalidateRect(Some(btn), None, false);
-        }
-    }
-    if p.shown_status_label != msg {
-        p.shown_status_label = msg.clone();
-        label(hwnd, layout::STATUS_LABEL_ID, &msg)?;
-    }
-    if active {
-        if SetTimer(Some(hwnd), TIMER, 16, None) == 0 {
-            return Err(windows::core::Error::from_win32());
-        }
-    } else {
-        let _ = KillTimer(Some(hwnd), TIMER);
-    }
-    Ok(relaid_out)
-}
-
-unsafe fn refresh_mark(hwnd: HWND, panel: &mut Panel) -> Result<()> {
-    sync_invisible_label(hwnd, &panel.mark)?;
-    panel.preview.mark(&panel.mark, panel.resolve);
-    panel.custom_status = None;
-    panel.settled_size_text = None;
-    panel.pending_since = Some(std::time::Instant::now());
-    for ctl in [
-        layout::WM_VIS_SWITCH,
-        layout::WM_INV_SWITCH,
-        layout::PREVIEW_ID,
-    ] {
-        if let Ok(w) = GetDlgItem(Some(hwnd), ctl) {
-            let _ = InvalidateRect(Some(w), None, false);
-        }
-    }
-    Ok(())
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
@@ -339,7 +266,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             );
             return 1;
         }
-        if layout::draw_button(item, panel) {
+        if panel.zoom.draw(item) || layout::draw_button(item, panel) {
             return 1;
         }
     }
@@ -352,7 +279,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     let result = (|| -> Result<bool> {
         let mut atomic = false;
         match msg {
+            WM_COMMAND if notify == BN_CLICKED as u16 && panel.zoom.event(id) => {
+                panel.preview.zoom(panel.zoom.request());
+                panel.settled_size_text = None;
+                panel.custom_status = None;
+                panel.pending_since = Some(std::time::Instant::now());
+                atomic = true;
+            }
             WM_INITDIALOG => layout::init_dialog(hwnd, panel)?,
+            WM_COMMAND if id == remember::ID && notify == BN_CLICKED as u16 => {
+                remember::event(panel, false);
+                atomic = true;
+            }
+            WM_CONTEXTMENU
+                if GetDlgItem(Some(hwnd), remember::ID).is_ok_and(|h| h.0 as usize == wp.0) =>
+            {
+                remember::event(panel, true);
+                atomic = true;
+            }
             WM_COMMAND
                 if matches!(id, layout::PREVIEW_BEFORE | layout::PREVIEW_AFTER)
                     && notify == BN_CLICKED as u16 =>
@@ -482,9 +426,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+#[path = "beautify_explicit_memory_tests.rs"]
+mod explicit_memory_tests;
 #[cfg(test)]
 #[path = "export_save_dialog_tests.rs"]
 mod tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "watermark_window_tests.rs"]
 mod watermark_window_tests;
+
+#[path = "export_panel_status.rs"]
+mod status;
+use status::{refresh_mark, sync_invisible_label, sync_layout, update};

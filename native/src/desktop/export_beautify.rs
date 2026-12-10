@@ -186,23 +186,55 @@ pub(in crate::desktop) fn compose_scaled(
         header,
         cancel,
     )?;
+    let backdrop = if settings.adaptive && !settings.transparent {
+        Some(
+            crate::beautify_backdrop::Backdrop::prepare(
+                &inner.pixels,
+                (inner.width, inner.height),
+                (width, height),
+                || cancel.load(Ordering::Acquire),
+            )
+            .map_err(|error| {
+                Error::new(
+                    match error {
+                        crate::blur::BlurError::Cancelled => windows::Win32::Foundation::E_ABORT,
+                        crate::blur::BlurError::BudgetExceeded => {
+                            windows::Win32::Foundation::E_OUTOFMEMORY
+                        }
+                        _ => E_INVALIDARG,
+                    },
+                    "Cannot prepare adaptive beautify backdrop",
+                )
+            })?,
+        )
+    } else {
+        None
+    };
     let denominator = (width as f64).powi(2) + (height as f64).powi(2);
     for y in 0..height {
         check(cancel)?;
         for x in 0..width {
             let at = ((y * width + x) * 4) as usize;
-            let t = (((x as f64 + 0.5) * width as f64 + (y as f64 + 0.5) * height as f64)
-                / denominator)
-                .clamp(0.0, 1.0);
             let shade = shadow.as_ref().map_or(1.0, |pixels| {
                 1.0 - pixels[at + 3] as f64 / 255.0 * settings.strength
             });
-            for channel in 0..3 {
-                let index = 2 - channel; // CSS RGB to premultiplied BGRA; the background is always opaque.
-                bytes[at + channel] = ((settings.colors.0[index] as f64 * (1.0 - t)
-                    + settings.colors.1[index] as f64 * t)
-                    * shade)
-                    .round() as u8;
+            if let Some(backdrop) = &backdrop {
+                let rgb = backdrop.sample_rgb(x, y, (width, height));
+                for channel in 0..3 {
+                    let index = 2 - channel;
+                    bytes[at + channel] = (f64::from(rgb[index]) * shade).round() as u8;
+                }
+            } else {
+                let t = (((x as f64 + 0.5) * width as f64 + (y as f64 + 0.5) * height as f64)
+                    / denominator)
+                    .clamp(0.0, 1.0);
+                for channel in 0..3 {
+                    let index = 2 - channel; // CSS RGB to premultiplied BGRA; the background is always opaque.
+                    bytes[at + channel] = ((settings.colors.0[index] as f64 * (1.0 - t)
+                        + settings.colors.1[index] as f64 * t)
+                        * shade)
+                        .round() as u8;
+                }
             }
             if settings.transparent {
                 bytes[at..at + 3].fill(0);

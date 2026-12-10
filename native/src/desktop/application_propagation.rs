@@ -134,7 +134,7 @@ impl Application {
         // Adding the second image has no source-result event. Schedule only the
         // wired preview, and let normal preparation wait until both images exist.
         queue_upstream(target, |cap| {
-            cap.image_wipe_outputs().is_some()
+            cap.image_wipe()
                 && cap
                     .inputs()
                     .any(|port| port.name == link.to_port && port.is_image_like())

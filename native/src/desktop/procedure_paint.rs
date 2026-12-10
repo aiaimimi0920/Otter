@@ -34,21 +34,49 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         |next| (next.width, next.height),
     );
     let dpi = GetDpiForWindow(hwnd);
+    let wipe = state
+        .execution_results
+        .borrow()
+        .current_wipe_frames(state)
+        .cloned();
     let display = state.resolved_display.borrow();
     let mut canvas = state.canvas.borrow_mut();
+    let wipe = wipe
+        .as_ref()
+        .filter(|_| super::super::pin_image_wipe::canvas_eligible(&canvas))
+        .map(|pair| (pair, state.pin_image_wipe.divider()));
     canvas.show_lock_marks = state.pin_locked.get();
-    let normal = display.is_none() && canvas.minified.is_none();
+    super::super::pin_pixel_hover::prepare(
+        &mut canvas,
+        display.as_ref(),
+        wipe.is_none() && state.inline_text.borrow().is_none(),
+        [width, height, dpi],
+    );
+    let normal = wipe.is_none() && display.is_none() && canvas.minified.is_none();
     super::super::pixel_ruler_hud::prepare(
         &mut canvas,
         normal && state.inline_text.borrow().is_none(),
         [width, height],
         dpi,
     );
-    if display.is_some() {
-        canvas.paint_display(hwnd, width, height, dpi, display.as_ref())?;
-    } else {
-        canvas.paint(hwnd, width, height, dpi)?;
-    }
+    let hud = (normal && !canvas.crop_mode && state.inline_text.borrow().is_none())
+        .then(|| {
+            state
+                .anim_pin
+                .borrow()
+                .as_ref()
+                .map(super::super::pin_anim_hud_paint::Hud::from_session)
+        })
+        .flatten();
+    canvas.paint_presentation(
+        hwnd,
+        width,
+        height,
+        dpi,
+        display.as_ref(),
+        wipe,
+        hud.as_ref(),
+    )?;
     Ok(if width > 0 && height > 0 {
         canvas.take_submission(normal)
     } else {
@@ -116,7 +144,10 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
     if state.render_active.get() {
         return defer_nested(hwnd, state, validate);
     }
-    if super::super::pin_window::preview::needs_handoff(state) {
+    if super::super::pin_window::preview::needs_handoff(state)
+        || super::super::pin_window::preview::active(state)
+            && super::super::pin_image_wipe::active(state)
+    {
         // A later real paint retries a failed masked handoff, without a timer
         // or showing the retired proxy. Consume this invalidation first.
         drop(validate.then(|| PaintScope::begin(hwnd)));
@@ -182,6 +213,7 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
         Ok(false) => {}
         Ok(true) => {
             super::super::pixel_ruler_hud::submitted(hwnd, state);
+            super::super::pin_pixel_hover::submitted(hwnd, state);
             if state.pin_resize.rect.get().is_some() {
                 state.pin_resize.prepared.set(true);
             }

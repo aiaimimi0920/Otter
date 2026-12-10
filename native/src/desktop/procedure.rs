@@ -12,7 +12,7 @@ mod paint;
 pub(super) use paint::resize_frame;
 #[path = "procedure_geometry.rs"]
 mod geometry;
-pub(super) use geometry::logical_point;
+pub(super) use geometry::{focus_host, logical_point};
 #[path = "paint_scope.rs"]
 mod paint_scope;
 #[path = "procedure_render_recovery.rs"]
@@ -26,10 +26,9 @@ mod wheel;
 
 pub unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match std::panic::catch_unwind(|| {
-        let result = dispatch(hwnd, msg, wp, lp);
-        if geometry::should_refresh_tool_panel(hwnd, msg, lp) {
-            super::tool_panel::refresh(hwnd);
-        }
+        let mut animated = false;
+        let result = dispatch(hwnd, msg, wp, lp, &mut animated);
+        geometry::after_dispatch(hwnd, msg, lp, animated);
         result
     }) {
         Ok(value) => value,
@@ -40,7 +39,7 @@ pub unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     }
 }
 
-unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut bool) -> LRESULT {
     if msg == WM_NCCREATE {
         #[cfg(test)]
         super::workspace_window_fixture::on_create(hwnd);
@@ -55,16 +54,24 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     let state = &*pointer;
+    *animated = state.anim_active.get();
+    super::pin_image_wipe::observe(hwnd, state, msg, wp);
     if let Some(result) = super::pin_click_through::input_result(state, msg, wp) {
         return result;
     }
     if super::capture_countdown::dispatch(hwnd, state, msg, wp) {
         return LRESULT(0);
     }
+    if super::silent_capture_toast::dispatch(hwnd, state, msg, wp) {
+        return LRESULT(0);
+    }
     if msg == WM_PAINT && state.render_active.get() {
         // Native presentation can synchronously reenter while Canvas is mutably borrowed.
         // Consume nested paint before even the input observers inspect document state.
         return paint::defer_nested(hwnd, state, true);
+    }
+    if *animated && super::pin_anim_player::dispatch(hwnd, state, msg, wp) {
+        return LRESULT(0);
     }
     if msg == super::window_geometry_wake::MESSAGE {
         // Queued wakes only acknowledge geometry notifications; the application loop still settles without reentering field refresh.
@@ -76,11 +83,24 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     super::extension_shortcuts::observe(state, msg, wp);
     super::pixel_ruler_hud::observe(hwnd, state, msg, lp);
+    super::pin_pixel_hover::observe(hwnd, state, msg, lp);
     super::application::chrome::select_node(&state.chrome, hwnd, msg);
     if msg != WM_WINDOWPOSCHANGED {
         super::application::chrome::geometry(&state.chrome, hwnd, msg);
     }
+    // A small pin's double click is a restore gesture, not an edit or close.
+    // Keep read-only pins recoverable before the lock dispatcher consumes it.
+    if matches!(msg, WM_LBUTTONDBLCLK | WM_NCLBUTTONDBLCLK)
+        && state.canvas.borrow().minified.is_some()
+    {
+        if let Some(result) = super::pin_window::dispatch_minified(hwnd, state, msg, lp) {
+            return result;
+        }
+    }
     if let Some(result) = super::group_lock::pin::dispatch(hwnd, state, msg, wp, lp) {
+        return result;
+    }
+    if let Some(result) = super::pin_image_wipe::dispatch(hwnd, state, msg, wp, lp) {
         return result;
     }
     // The local measurement owns its drag before cached proxy/caption
@@ -89,6 +109,11 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         && super::pixel_ruler_hud::gesture(hwnd, state, msg, wp, lp)
     {
         return LRESULT(0);
+    }
+    if *animated {
+        if let Some(result) = super::pin_anim_input::dispatch(hwnd, state, msg, wp, lp) {
+            return result;
+        }
     }
     if let Some(result) = geometry::before_dispatch(hwnd, state, msg, wp, lp) {
         return result;
@@ -166,18 +191,12 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             LRESULT(0)
         }
-        WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN => {
+        WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN | WM_RBUTTONDOWN => {
             if !focus_host(hwnd, state) {
                 return LRESULT(0);
             }
             if msg == WM_NCLBUTTONDOWN {
                 let _ = super::priority_input::refresh(hwnd, state, true);
-            }
-            DefWindowProcW(hwnd, msg, wp, lp)
-        }
-        WM_RBUTTONDOWN => {
-            if !focus_host(hwnd, state) {
-                return LRESULT(0);
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
@@ -250,22 +269,21 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             LRESULT(0)
         }
+        WM_SYSKEYDOWN if super::pin_pixel_view_input::shortcut(hwnd, state, wp, lp) => LRESULT(0),
         WM_SYSKEYDOWN if super::pixel_ruler_hud::shortcut(hwnd, state, wp, lp) => LRESULT(0),
         WM_KEYDOWN if wp.0 == VK_F2.0 as usize => {
             super::text_input::edit_selected(hwnd, state);
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {
-            if state.canvas.borrow().crop_mode {
-                return dispatch(hwnd, WM_LBUTTONDOWN, wp, lp);
-            }
-            let tool = state.canvas.borrow().tool;
-            if matches!(tool, Tool::Select | Tool::Text) {
-                super::text_input::edit_at(hwnd, state, logical_point(hwnd, lp));
-            } else {
+            if {
+                let canvas = state.canvas.borrow();
+                canvas.crop_mode || !matches!(canvas.tool, Tool::Select | Tool::Text)
+            } {
                 // CS_DBLCLKS turns the second press into a double-click message; other drawing tools must still start gestures normally.
-                return dispatch(hwnd, WM_LBUTTONDOWN, wp, lp);
+                return dispatch(hwnd, WM_LBUTTONDOWN, wp, lp, animated);
             }
+            super::text_input::edit_at(hwnd, state, logical_point(hwnd, lp));
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -425,16 +443,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     (true, 0x44) => canvas.duplicate_selected(),
                     (true, 0x0D) => canvas.restyle_target(),
                     (_, 0x1B) => {
-                        super::copy_job::cancel(state);
-                        state.blur_job.borrow_mut().cancel();
-                        state.erase_job.borrow_mut().cancel();
-                        super::rasterize_input::cancel(state);
-                        state.resize_job.borrow().cancel();
-                        state.flip_job.borrow().cancel();
-                        super::crop_apply::cancel(state);
+                        tasks::cancel_all(hwnd, state);
                         canvas.crop_pending = None;
                         canvas.clear_scale_display();
-                        super::open_job::cancel(state);
                         if neuro_mini_ui::is_toolbar(state.tool_panel.get())
                             && IsWindowVisible(state.tool_panel.get()).as_bool()
                         {
@@ -503,14 +514,4 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_TIMER if tasks::complete(hwnd, state, wp.0) => LRESULT(0),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
-}
-
-pub(super) unsafe fn focus_host(hwnd: HWND, state: &State) -> bool {
-    if state.inline_text.borrow().is_none() {
-        let focus = GetFocus();
-        if focus != hwnd && (!focus.is_invalid() || GetActiveWindow() == hwnd) {
-            let _ = SetFocus(Some(hwnd));
-        }
-    }
-    state.lifetime.owns(hwnd)
 }

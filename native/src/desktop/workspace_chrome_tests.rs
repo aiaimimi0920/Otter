@@ -13,6 +13,8 @@ pub(in crate::desktop) unsafe fn catalog() -> Rc<Catalog> {
 }
 #[path = "workspace_chrome_window_tests.rs"]
 mod window_tests;
+#[path = "workspace_chrome_wipe_tests.rs"]
+pub(in crate::desktop) mod wipe;
 #[test]
 fn hidden_runtime_does_not_create_any_chrome_or_retain_application_through_a_cycle() {
     unsafe {

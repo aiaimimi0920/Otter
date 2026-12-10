@@ -132,7 +132,7 @@ fn geometry(
         },
     ))
 }
-/// Inline bodies are not connection points; only anchors start expansion/link gestures, while eye actions have separate hit slots.
+/// Only anchors start expansion/link gestures; eye actions have separate hit slots.
 pub(super) fn anchor_hit(ui: &Ui, port: Port, point: Point) -> bool {
     let Some(node) = ui.node(port.node) else {
         return false;
@@ -157,6 +157,21 @@ pub(super) fn action_hit(ui: &Ui, port: Port, point: Point) -> bool {
     let side = SideGeometry::new(ui, &node, port.side);
     side.layout(port.index, true)
         .is_some_and(|layout| side.action_contains(port.index, &layout, point))
+}
+
+pub(super) fn label_hit(ui: &Ui, port: Port, point: Point) -> bool {
+    let Some(node) = ui.node(port.node) else {
+        return false;
+    };
+    let side = SideGeometry::new(ui, &node, port.side);
+    side.layout(port.index, true).is_some_and(|layout| {
+        let body = layout.body;
+        layout.expanded
+            && Rect::from(side.rect(port.index, &layout)).contains(point)
+            && (body.x..body.x + body.width).contains(&point.x)
+            && (body.y..body.y + body.height).contains(&point.y)
+            && !side.action_contains(port.index, &layout, point)
+    })
 }
 pub(super) unsafe fn paint(hwnd: HWND, ui: &Ui, dc: HDC, origin: POINT) -> Result<()> {
     let binding = ui

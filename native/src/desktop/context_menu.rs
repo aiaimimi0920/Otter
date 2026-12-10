@@ -105,6 +105,7 @@ pub(super) unsafe fn show(hwnd: HWND, state: &State, position: LPARAM) -> Result
 
 pub(super) unsafe fn build(state: &State) -> Result<Menu> {
     let menu = pin::build(state)?;
+    super::pin_export_zoom::append(menu.0, state)?;
     super::group_lock::restrict_menu(menu.0, state);
     Ok(menu)
 }
@@ -135,6 +136,13 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         return Ok(());
     }
     if state.group_locked.get() && !super::group_lock::allows(command) {
+        return Ok(());
+    }
+    if super::pin_anim_extract::command(hwnd, state, command) {
+        return Ok(());
+    }
+    if command == super::pin_export_zoom::COPY_SCALED_VIEW {
+        super::pin_export_zoom::command(hwnd, state);
         return Ok(());
     }
     if command == super::extension_structured_input::COMMAND {
@@ -173,6 +181,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         super::blur_numeric::COMMAND => super::blur_numeric::show(hwnd, state),
         super::global_capture::COMMAND => super::global_capture::toggle(hwnd, state),
         super::tray::COMMAND => super::tray::hide(hwnd, state)?,
+        super::capture_history_ui::COMMAND => super::capture_history_ui::open_or_focus(state),
         super::capture_protection::COMMAND => super::capture_protection::toggle(hwnd, state),
         super::capture_input::info::COMMAND => super::capture_input::info::show(hwnd, state),
         super::export_job::original::COMMAND => super::export_job::original::start(hwnd, state),

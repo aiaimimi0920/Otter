@@ -1,5 +1,7 @@
 //! Decode one admitted input on the open worker. Carry transient region provenance until UI commit.
 use super::*;
+use crate::desktop::image::Image;
+use otter_media::{anim_container_sniff::sniff_animated, anim_sequence::Sequence};
 pub(super) fn load_input(
     input: Input,
     pinned: bool,
@@ -10,7 +12,6 @@ pub(super) fn load_input(
         return Ok(None);
     }
     let _apartment = Apartment::new().map_err(|e| e.to_string())?;
-    use crate::desktop::image::Image;
     let prepare = |image| PreparedDocument::from_image_with_cancel(image, pinned, stopped);
     let prepared = match input {
         Input::Stitch(job) => job.render(cancel).and_then(prepare),
@@ -43,7 +44,9 @@ pub(super) fn load_input(
                 stopped,
             )
         }
-        Input::Files(_) => return Err("Batch input requires batch preparation".into()),
+        Input::Files(_) | Input::History(_) | Input::PreferAnimation(..) => {
+            return Err("Batch input requires batch preparation".into())
+        }
         Input::Image(image) => prepare(image),
         Input::Editable(content, placement) => content.prepare(stopped).map(|mut p| {
             p.placement = placement;
@@ -52,8 +55,24 @@ pub(super) fn load_input(
         Input::Captured(captured, origin) => {
             PreparedDocument::from_capture_with_cancel(captured, pinned, origin, None, stopped)
         }
-        Input::File(path) => Image::open_with_cancel(&path, &stopped).and_then(prepare),
+        Input::AnimationFrame(input) => input.prepare(cancel),
+        Input::File(path) => {
+            if pinned {
+                if let Some(animation) = animation_file(&path, &stopped)? {
+                    return decoded(animation, stopped)
+                        .map(Some)
+                        .map_err(|e| e.to_string());
+                }
+            }
+            Image::open_with_cancel(&path, &stopped).and_then(prepare)
+        }
         Input::Encoded(bytes) => {
+            if pinned && sniff_animated(&bytes).is_some() {
+                let result = Sequence::decode(bytes, &stopped).map_err(|e| e.to_string())?;
+                return result
+                    .map(|seq| decoded(seq, stopped).map_err(|e| e.to_string()))
+                    .transpose();
+            }
             Image::from_encoded_with_cancel(&bytes, &stopped).and_then(prepare)
         }
         Input::Dib(bytes) => {
@@ -65,4 +84,35 @@ pub(super) fn load_input(
     } else {
         prepared.map(Some).map_err(|e| e.to_string())
     }
+}
+
+pub(super) fn decoded(sequence: Sequence, stop: impl Fn() -> bool) -> Result<PreparedDocument> {
+    let [width, height] = sequence.size();
+    let image = Image {
+        width,
+        height,
+        pixels: sequence.first().pixels,
+    };
+    if stop() {
+        return Err(Error::new(E_ABORT, "Animation open cancelled"));
+    }
+    // The animation's stable HWND region is independent of changes in frame alpha.
+    let mut document = PreparedDocument::from_image_with_cancel(image, false, stop)?;
+    document.animation = Some(sequence);
+    Ok(document)
+}
+
+pub(super) fn animation_file(
+    path: &std::path::Path,
+    stop: &dyn Fn() -> bool,
+) -> std::result::Result<Option<Sequence>, String> {
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    animation_from_file(file, stop)
+}
+
+pub(super) fn animation_from_file(
+    file: std::fs::File,
+    stop: &dyn Fn() -> bool,
+) -> std::result::Result<Option<Sequence>, String> {
+    Sequence::decode_file(file, stop).map_err(|e| e.to_string())
 }

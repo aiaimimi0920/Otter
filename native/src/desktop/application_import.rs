@@ -62,11 +62,12 @@ impl Application {
                 )
             })
             .collect();
-        let mut recent_region = None;
+        let mut regions = Vec::new();
+        regions
+            .try_reserve_exact(pins.len())
+            .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot reserve capture regions"))?;
         for mut pin in pins {
-            if let Some(region) = pin.ordinary_region.take() {
-                recent_region = Some(region);
-            }
+            regions.push(pin.ordinary_region.take());
             let request = pin
                 .placement
                 .take()
@@ -108,21 +109,29 @@ impl Application {
                 )
             })?;
         self.documents.extend(staged);
-        if let Some(region) = recent_region {
-            self.documents[start]
-                .state
-                .capture_history
-                .borrow_mut()
-                .last_region = Some(region);
-        }
-        for (document, (captured, _, ordinary, _)) in
-            self.documents[start..].iter().zip(&presentation)
+        for (document, ((captured, _, ordinary, _), region)) in self.documents[start..]
+            .iter()
+            .zip(presentation.iter().zip(regions))
         {
+            if let Some(region) = region.as_ref() {
+                document
+                    .state
+                    .capture_history
+                    .borrow_mut()
+                    .record_region(region.clone());
+            }
+            crate::desktop::spotlight_blur_input::ensure_hydrated(
+                document.window.0,
+                &document.state,
+            );
             if *ordinary {
                 crate::desktop::export_image_autosave::pinned(&document.state);
             }
             if *captured {
-                crate::desktop::capture_history_ui::record(&document.state);
+                crate::desktop::capture_history_ui::record_with_region(
+                    &document.state,
+                    region.as_ref(),
+                );
             }
         }
         // Only committed units advance the anchor; cancelled/failed staging is invisible.

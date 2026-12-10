@@ -13,31 +13,32 @@ pub(super) mod source;
 #[path = "application_add_art_tests.rs"]
 mod tests;
 
-fn child_frame(rect: RECT, shader: bool) -> PinRect {
+pub(super) fn child_frame(rect: RECT, x: i32, y: i32) -> PinRect {
+    const MIN_WIDTH: i32 = 320;
+    const MIN_HEIGHT: i32 = 240;
     let place = |width: i32, height: i32| PinRect {
-        x: rect.right.saturating_add(50).min(i32::MAX - width),
-        y: rect.top.min(i32::MAX - height),
+        x: x.min(i32::MAX - width),
+        y: y.min(i32::MAX - height),
         width: width as u32,
         height: height as u32,
     };
-    if shader {
-        // A Shader preview uses the source image. Match the source HWND once,
-        // in physical pixels, without resetting geometry on subsequent runs.
-        let width = rect.right.saturating_sub(rect.left);
-        let height = rect.bottom.saturating_sub(rect.top);
-        if width > 0 && height > 0 {
-            let frame = place(width, height);
-            if DocumentWindow::valid_physical_frame(frame) {
-                return frame;
-            }
-        }
+    // Inherit each physical axis once, without changing source pixels or resizing after a run.
+    let frame = place(
+        rect.right.saturating_sub(rect.left).max(MIN_WIDTH),
+        rect.bottom.saturating_sub(rect.top).max(MIN_HEIGHT),
+    );
+    if DocumentWindow::valid_physical_frame(frame) {
+        frame
+    } else {
+        place(MIN_WIDTH, MIN_HEIGHT)
     }
-    place(320, 240)
 }
 
 impl Application {
     pub(super) unsafe fn process_art_requests(&mut self, visible: bool) -> Result<()> {
-        if self.modals.blocked() || self.session_end.paused() {
+        // Check before taking either mailbox. The automatic save owner wakes this loop
+        // when it reaps the slot; the original window and picker ticket stay authoritative.
+        if self.modals.blocked() || self.session_end.paused() || self.automatic_save_pending() {
             return Ok(());
         }
         self.process_live_art_requests(visible)?;
@@ -174,7 +175,7 @@ impl Application {
         let execution = art.execution_config(None);
         let guard = restore_batch::guard::Guard::capture(self)?;
         let (rect, visible) = source.geometry()?;
-        let frame = child_frame(rect, art.runtime().shader);
+        let frame = child_frame(rect, rect.right.saturating_add(50), rect.top);
         let state = State::new(None, true)?;
         let child = state.unit_id.clone();
         *state.selected_art.borrow_mut() = Some(desktop::capability_selection::Selection {

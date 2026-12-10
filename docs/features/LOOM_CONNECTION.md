@@ -58,15 +58,31 @@ the current package and consent. Revocation or a failed refresh stops the
 panel. The refresh does not extend an existing Live attachment or carry the
 panel over to a replacement Device session.
 
-An Art may declare `metadata.capabilities.preview = "image-wipe"` and an ordered
-`imageWipeOutputs` pair of distinct declared image ports. For Image A/B Compare,
-connecting the second image starts a run when upstream execution and source
-notifications are enabled. When one completed execution delivers both formal
-images, right-click the Art node and choose
-**Compare A/B result**. The protected modeless window shares the decoded frames.
-Dragging never executes the Art again. Failed runs, old menu snapshots and
-partial results do not pair a new image with a retained old port. This does not
-give the Art permission to open a window or read images by path.
+When a pin creates a connected Art pin, each axis of the new window starts at
+the larger of the source window's physical size and the minimum (`320 × 240`).
+This does not resize the source, resample its image, or change existing Art pins.
+The host's physical window limits still apply.
+If an automatic workspace save is in flight, Otter keeps the Add Art request
+and resumes it after the save completes, provided the original pin and catalog
+are still current.
+
+To disconnect a wire, drag its connected input anchor away from the pin and
+release on empty workspace space. Starting from the output does not detach
+existing wires. Releasing over a non-port control or cancelling the drag leaves
+the wire intact.
+
+Image A/B Compare declares `metadata.capabilities.preview = "image-wipe"` and an
+ordered `imageWipeInputs` pair of declared image inputs. Connecting the second
+image starts a run when upstream execution and source notifications are enabled.
+After success, the Art pin previews those exact inputs and exposes a single
+`output` port: a fixed left/right 50/50 composite. The pin shows both a vertical
+and a horizontal guide. Drag the vertical guide for left/right comparison or
+the horizontal guide for top/bottom comparison. Only the dragged axis controls
+the preview; the other guide parks at the right or bottom edge, ready to drag
+without opening a menu. Dragging does not change the formal composite or rerun
+the Art. Starting another run or rewiring an input retires the preview. Editing or
+minifying uses the ordinary display. Legacy `imageWipeOutputs` packages can
+still preview their two frames but do not expose them as new connection ports.
 
 When a Loom Art delivers an original PNG or JPEG as a formal encoded-file output, right-click
 the node and choose **Save Art result as-is…**. This saves the exact returned bytes to a new

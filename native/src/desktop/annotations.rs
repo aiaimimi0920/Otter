@@ -20,6 +20,12 @@ pub(super) struct Preview<'a> {
     pub group: &'a [(usize, Stroke)],
     pub hidden: Option<usize>,
 }
+pub(super) struct RasterScene<'a> {
+    pub opacity: f32,
+    pub allow_blur: bool,
+    pub sharp: &'a mut dyn FnMut(bool) -> windows::core::Result<()>,
+    pub border: &'a mut dyn FnMut() -> windows::core::Result<()>,
+}
 
 #[cfg(test)]
 pub unsafe fn draw_preview(
@@ -130,6 +136,29 @@ pub(super) unsafe fn draw_layers(
     cache: &mut Cache,
     pass: Pass<'_>,
 ) -> windows::core::Result<()> {
+    draw_scene(
+        target,
+        brush,
+        editor,
+        viewport,
+        preview_state,
+        cache,
+        pass,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn draw_scene(
+    target: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    editor: &Editor,
+    viewport: Viewport,
+    preview_state: Preview<'_>,
+    cache: &mut Cache,
+    pass: Pass<'_>,
+    raster: Option<RasterScene<'_>>,
+) -> windows::core::Result<()> {
     let Preview {
         offset: preview,
         draft: include_draft,
@@ -172,12 +201,49 @@ pub(super) unsafe fn draw_layers(
     }
     // Previews retain official IDs but must not replace committed geometry caches; committed entries also survive hiding/transforms.
     active_ids.extend(editor.elements().iter().map(Stroke::annotation_id));
+    let spot_blur = editor
+        .has_spotlight()
+        .then(|| editor.spotlight_blur_image())
+        .flatten();
+    let spot_strokes = || {
+        strokes()
+            .filter(|(_, s, _)| s.tool.spotlight())
+            .map(|(index, stroke, _)| {
+                let mut vp = viewport;
+                if let Some((_, offset)) = preview.filter(|(i, _)| *i == index) {
+                    vp.origin.x += offset.x * vp.scale;
+                    vp.origin.y += offset.y * vp.scale;
+                }
+                (stroke, vp)
+            })
+    };
     // After undoing/deleting the last effect, release its cache on the next frame rather than waiting for window destruction.
-    cache.retain_tools(blur, mosaic);
-    if blur {
-        cache.retain_blurs(strokes().filter_map(|(_, stroke, _)| stroke.blur.as_ref()));
+    cache.retain_tools(blur || spot_blur.is_some(), mosaic);
+    if blur || spot_blur.is_some() {
+        cache.retain_blurs(
+            strokes()
+                .filter_map(|(_, stroke, _)| stroke.blur.as_ref())
+                .chain(spot_blur),
+        );
     }
     cache.annotations.retain_active(&active_ids);
+    let scene_owns_raster = raster.is_some();
+    if let Some(raster) = raster {
+        if let Some(image) = spot_blur.filter(|_| raster.allow_blur) {
+            spotlight::draw_raster(
+                target,
+                image,
+                viewport,
+                cache,
+                spot_strokes(),
+                raster.opacity,
+                || (raster.sharp)(false),
+            )?;
+            (raster.border)()?;
+        } else {
+            (raster.sharp)(true)?;
+        }
+    }
     // Baseline highlighters all sit below other annotations; overpainting within the layer never exceeds the overall 35% cap.
     for rank in 0..=5 {
         if pass.lower() && rank > 2 {
@@ -191,16 +257,10 @@ pub(super) unsafe fn draw_layers(
                 target,
                 brush,
                 editor.spotlight_percent(),
-                strokes()
-                    .filter(|(_, s, _)| s.tool.spotlight())
-                    .map(|(index, stroke, _)| {
-                        let mut vp = viewport;
-                        if let Some((_, offset)) = preview.filter(|(i, _)| *i == index) {
-                            vp.origin.x += offset.x * vp.scale;
-                            vp.origin.y += offset.y * vp.scale;
-                        }
-                        (stroke, vp)
-                    }),
+                if scene_owns_raster { None } else { spot_blur },
+                viewport,
+                cache,
+                spot_strokes(),
             )?;
             continue;
         }

@@ -6,7 +6,7 @@ use crate::{
 };
 #[path = "blur_scaled.rs"]
 pub mod scaled;
-pub use scaled::region_scaled;
+pub use scaled::{region_scaled, spotlight_scaled};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Region {
@@ -22,7 +22,7 @@ pub enum BlurError {
     Cancelled,
 }
 
-fn allocate<T: Default + Clone>(
+pub(crate) fn allocate<T: Default + Clone>(
     count: usize,
 ) -> Result<(Vec<T>, crate::byte_budget::Lease), BlurError> {
     let bytes = count
@@ -66,7 +66,7 @@ pub fn region_precise(
     if !sigma.is_finite() || !(1.0..=64.0).contains(&sigma) {
         return Err(BlurError::InvalidInput);
     }
-    region_axes(source, size, area, (sigma, sigma), cancelled)
+    region_axes(source, size, area, (sigma, sigma), false, cancelled)
 }
 
 fn region_axes(
@@ -74,6 +74,7 @@ fn region_axes(
     size: (u32, u32),
     area: Region,
     sigma: (f32, f32),
+    spotlight: bool,
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixels, BlurError> {
     let (width, height) = size;
@@ -104,6 +105,30 @@ fn region_axes(
     let (mut output, lease) = allocate::<u8>(count)?;
     // Reusable per-output-row offset table: hoists `(source_y % rows) * row_size` modulo divisions out of the per-pixel tap loop.
     let mut tap_rows: Vec<(f32, usize)> = Vec::with_capacity(vertical_kernel.weights.len());
+    // Unlike local redaction, the background kernel must not fade at image edges.
+    // Renormalize only the truncated taps; the interior loops are unchanged.
+    let normalize = |weights: &[f32], start: usize, end: usize| {
+        if spotlight && end - start != weights.len() {
+            weights[start..end].iter().sum::<f32>().recip()
+        } else {
+            1.0
+        }
+    };
+    let (mut edge_x, _edge_lease) = if spotlight {
+        let (values, lease) = allocate::<f32>(area.width as usize)?;
+        (values, Some(lease))
+    } else {
+        (Vec::new(), None)
+    };
+    for (x, factor) in edge_x.iter_mut().enumerate() {
+        let base = area.x as i32 + x as i32 - horizontal_kernel.radius;
+        let len = horizontal_kernel.weights.len() as i32;
+        *factor = normalize(
+            &horizontal_kernel.weights,
+            (-base).clamp(0, len) as usize,
+            (width as i32 - base).clamp(0, len) as usize,
+        );
+    }
     for y in 0..area.height as usize {
         if cancelled() {
             return Err(BlurError::Cancelled);
@@ -148,6 +173,9 @@ fn region_axes(
                             }
                         }
                     }
+                    if let Some(&factor) = edge_x.get(x) {
+                        sum.iter_mut().for_each(|c| *c *= factor);
+                    }
                     dst.copy_from_slice(&sum);
                 }
             };
@@ -189,6 +217,7 @@ fn region_axes(
         let vk_len = vertical_kernel.weights.len() as i32;
         let vk_start = (top - base_y).max(0).min(vk_len) as usize;
         let vk_end = (bottom - base_y).clamp(0, vk_len) as usize;
+        let row_factor = normalize(&vertical_kernel.weights, vk_start, vk_end);
         // Performance audit optimization:
         // Pre-bind row slices once per output row `y` (eliminating ~800M 64-bit `% rows` divisions on 4K) and
         // accumulate 16 pixels (`[f32; 64]`) per strip so `sum` stays in registers/L1 cache while streaming
@@ -212,7 +241,7 @@ fn region_axes(
                 }
             }
             for i in 0..64 {
-                dst64[i] = sum[i].round().clamp(0.0, 255.0) as u8;
+                dst64[i] = (sum[i] * row_factor).round().clamp(0.0, 255.0) as u8;
             }
             col += 64;
         }
@@ -227,14 +256,38 @@ fn region_axes(
                 }
             }
             for i in 0..len {
-                rem[i] = sum[i].round().clamp(0.0, 255.0) as u8;
+                rem[i] = (sum[i] * row_factor).round().clamp(0.0, 255.0) as u8;
             }
+        }
+        if spotlight {
+            let first = ((area.y as usize + y) * width as usize + area.x as usize) * 4;
+            preserve_coverage(&source[first..first + row_size], out_row);
         }
     }
     if cancelled() {
         return Err(BlurError::Cancelled);
     }
     Ok(Pixels::from_reserved(output, lease))
+}
+
+// Blur color, not the document's coverage. Transparent erasures and padding
+// must not grow blurred color back into pixels that the user removed.
+fn preserve_coverage(source: &[u8], row: &mut [u8]) {
+    for (original, blurred) in source.chunks_exact(4).zip(row.chunks_exact_mut(4)) {
+        let alpha = u32::from(original[3]);
+        let weight = u32::from(blurred[3]);
+        if weight == alpha {
+            continue;
+        }
+        if alpha == 0 || weight == 0 {
+            blurred.copy_from_slice(original);
+        } else {
+            for channel in &mut blurred[..3] {
+                *channel = ((u32::from(*channel) * alpha + weight / 2) / weight).min(alpha) as u8;
+            }
+            blurred[3] = original[3];
+        }
+    }
 }
 
 #[cfg(test)]

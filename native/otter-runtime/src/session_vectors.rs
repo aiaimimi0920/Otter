@@ -159,6 +159,15 @@ pub fn restore_with_resources(
             .restore_spotlight_percent(value)
             .map_err(|_| Error::Style)?;
     }
+    if let Some(v) = value.get("spotlightBlurPx") {
+        let value = v
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or(Error::Style)?;
+        editor
+            .restore_spotlight_blur_px(value)
+            .map_err(|_| Error::Style)?;
+    }
     let mut ids = Vec::with_capacity(ordered.len());
     for (_, id, element) in ordered {
         let kind = element["type"].as_str().ok_or(Error::Shape)?;

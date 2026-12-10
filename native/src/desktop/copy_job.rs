@@ -17,7 +17,7 @@ pub(super) const COMMAND: usize = 0x1040;
 pub(super) type Authority = std::rc::Rc<std::cell::RefCell<Arc<AtomicBool>>>;
 #[cfg(test)]
 #[path = "copy_contention_tests.rs"]
-mod contention_tests;
+pub(super) mod contention_tests;
 #[path = "copy_file_plan.rs"]
 mod file_plan;
 #[path = "copy_publication.rs"]
@@ -29,6 +29,7 @@ struct Ready {
     editable: Option<Arc<super::clipboard_editable::Content>>,
 }
 pub(super) struct Job {
+    zoom: Option<super::export::zoom::Request>,
     ready_to_join: Arc<AtomicBool>,
     pending: Option<publication::Pending>,
     permit: Option<crate::edit_worker_budget::Permit<'static>>,
@@ -37,6 +38,8 @@ pub(super) struct Job {
     stamp: super::display_snapshot::Stamp,
     sequence: Option<u32>,
     preserve_edits: bool,
+    close_after_confirmation: bool,
+    original: bool,
     origin: Option<super::clipboard_placement::Origin>,
     next: Option<Next>,
 }
@@ -62,6 +65,7 @@ pub(super) fn install_gated(
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
     *state.copy_job.borrow_mut() = Some(Job {
+        zoom: None,
         ready_to_join: Default::default(),
         pending: None,
         permit: Some(crate::edit_worker_budget::Permit::acquire_output().unwrap()),
@@ -76,6 +80,8 @@ pub(super) fn install_gated(
         stamp: super::display_snapshot::Stamp::capture(&state.canvas.borrow(), None),
         sequence: None,
         preserve_edits: false,
+        close_after_confirmation: false,
+        original: false,
         origin: None,
         next: None,
     });
@@ -117,8 +123,13 @@ fn prepare_with_plan(
         .ok_or("Native output worker limit reached")?;
     let stamp = super::display_snapshot::Stamp::capture(canvas, frame);
     let opacity = canvas.normal_opacity;
-    let style = super::export::style::Snapshot::capture_with_frame(canvas, frame);
-    let preserve_edits = canvas.minified.is_none();
+    let mut style = super::export::style::Snapshot::capture_with_frame(canvas, frame);
+    let zoom = plan.as_ref().and_then(|p| p.zoom);
+    style.zoom = zoom;
+    let preserve_edits = zoom.is_none()
+        && canvas.minified.is_none()
+        && plan.as_ref().is_none_or(|plan| plan.original.is_none());
+    let original = plan.as_ref().is_some_and(|plan| plan.original.is_some());
     // Resolved pixels belong to their display source, not this canvas's old capture.
     let capture_source = (preserve_edits && frame.is_none())
         .then(|| canvas.capture_source().cloned())
@@ -141,7 +152,7 @@ fn prepare_with_plan(
                     return Ok(None);
                 }
                 let result = style
-                    .clipboard(&image, &editor, opacity)
+                    .clipboard_cancellable(&image, &editor, opacity, &signal)
                     .map_err(|error| error.to_string());
                 if signal.load(Ordering::Acquire) {
                     Ok(None)
@@ -190,6 +201,7 @@ fn prepare_with_plan(
         })
         .map_err(|error| error.to_string())?;
     Ok(Some(Job {
+        zoom,
         ready_to_join,
         pending: None,
         permit: Some(permit),
@@ -198,6 +210,8 @@ fn prepare_with_plan(
         stamp,
         sequence: None,
         preserve_edits,
+        close_after_confirmation: false,
+        original,
         origin: None,
         next: None,
     }))
@@ -206,6 +220,32 @@ fn eligible(canvas: &Canvas, frame: Option<&super::display_frame::Frame>, job: &
     !job.cancel.load(Ordering::Acquire) && job.stamp.matches(canvas, frame)
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
+    start_kind(hwnd, state, false, false);
+}
+pub(super) unsafe fn start_close_on_confirmation(hwnd: HWND, state: &State) {
+    if state.copy_job.borrow().is_some() {
+        return;
+    }
+    start_kind(hwnd, state, true, true);
+}
+pub(super) unsafe fn start_static_frame(hwnd: HWND, state: &State) {
+    start_kind(hwnd, state, true, false);
+}
+pub(super) unsafe fn start_scaled(
+    hwnd: HWND,
+    state: &State,
+    request: super::export::zoom::Request,
+) {
+    match file_plan::Plan::from_state(state) {
+        Ok(mut plan) => {
+            plan.zoom = Some(request);
+            let sequence = windows::Win32::System::DataExchange::GetClipboardSequenceNumber();
+            start_guarded(hwnd, state, Some(plan), Some(sequence));
+        }
+        Err(error) => report(hwnd, &error),
+    }
+}
+unsafe fn start_kind(hwnd: HWND, state: &State, static_frame: bool, close_on_confirmation: bool) {
     if state.modals.blocked()
         || state.file_dialog.get()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
@@ -214,12 +254,25 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
     }
     super::extension_notices::clear_image_receipt(state);
     #[cfg(test)]
-    if contention_tests::start_private(hwnd, state) {
+    if contention_tests::start_private(hwnd, state, static_frame, close_on_confirmation) {
         return;
     }
     let sequence = windows::Win32::System::DataExchange::GetClipboardSequenceNumber();
     match file_plan::Plan::from_state(state) {
-        Ok(plan) => start_guarded(hwnd, state, Some(plan), Some(sequence)),
+        Ok(mut plan) => {
+            if !static_frame {
+                plan.original = super::pin_anim_extract::untouched(state);
+            }
+            let origin = super::clipboard_placement::Origin::capture(hwnd, state);
+            start_guarded_with_intent(
+                hwnd,
+                state,
+                Some(plan),
+                Some(sequence),
+                origin,
+                close_on_confirmation,
+            );
+        }
         Err(error) => report(hwnd, &error),
     }
 }
@@ -243,6 +296,16 @@ pub(super) unsafe fn start_guarded_at(
     sequence: Option<u32>,
     origin: Option<super::clipboard_placement::Origin>,
 ) {
+    start_guarded_with_intent(hwnd, state, plan, sequence, origin, false);
+}
+unsafe fn start_guarded_with_intent(
+    hwnd: HWND,
+    state: &State,
+    plan: Option<file_plan::Plan>,
+    sequence: Option<u32>,
+    origin: Option<super::clipboard_placement::Origin>,
+    close_on_confirmation: bool,
+) {
     if state.file_dialog.get() {
         return;
     }
@@ -251,7 +314,12 @@ pub(super) unsafe fn start_guarded_at(
         return;
     }
     if let Some(job) = state.copy_job.borrow_mut().as_mut() {
-        if job.sequence == sequence
+        if close_on_confirmation {
+            return;
+        }
+        if state.anim_pin.borrow().is_none()
+            && job.zoom == plan.as_ref().and_then(|p| p.zoom)
+            && job.sequence == sequence
             && eligible(
                 &state.canvas.borrow(),
                 state.resolved_display.borrow().as_ref(),
@@ -259,6 +327,7 @@ pub(super) unsafe fn start_guarded_at(
             )
         {
             job.origin = origin;
+            job.close_after_confirmation = false;
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
@@ -295,6 +364,7 @@ pub(super) unsafe fn start_guarded_at(
                 job.sequence = sequence;
                 job.preserve_edits &= !state.is_art();
                 job.origin = origin;
+                job.close_after_confirmation = close_on_confirmation;
                 // Cancel old workers across windows; original windows still reclaim old results, without HWND/State transfer.
                 state
                     .copy_authority

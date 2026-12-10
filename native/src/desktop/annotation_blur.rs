@@ -14,6 +14,7 @@ mod geometry;
 mod local_tile_tests;
 #[path = "annotation_blur_tiles.rs"]
 mod tiles;
+pub(in crate::desktop) use tiles::draw as tiles_draw;
 pub(super) unsafe fn draw(
     target: &ID2D1RenderTarget,
     stroke: &Stroke,
@@ -56,7 +57,7 @@ unsafe fn draw_impl(
             .map(|rect| clip(target, rect, viewport))
             .transpose()?;
         if tiled.unwrap_or(image.width() > 2048 || image.height() > 2048) {
-            tiles::draw(target, image, viewport, bounds, &mask, cache)?;
+            tiles::draw(target, image, viewport, bounds, &mask, cache, 1.0)?;
         } else {
             let bitmap = cache.blur(target, image)?;
             let frame = image.frame();

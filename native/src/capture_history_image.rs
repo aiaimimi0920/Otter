@@ -113,15 +113,44 @@ fn decode_image(url: &str) -> Result<(Image, bool), String> {
         .map_err(|_| "Invalid history base64")?;
     Image::from_capture_history(&bytes, kind == PNG_KIND).map_err(|e| e.to_string())
 }
+#[cfg(test)]
 pub(crate) fn capture(id: String, image: &Image, at: u64) -> Result<super::Screenshot, String> {
+    capture_with_region(id, image, at, None, Vec::new())
+}
+#[cfg(test)]
+pub(crate) fn capture_with_region(
+    id: String,
+    image: &Image,
+    at: u64,
+    region: Option<[i32; 4]>,
+    monitors: Vec<[i32; 4]>,
+) -> Result<super::Screenshot, String> {
+    let origin = region.map(|r| [r[0], r[1]]);
+    capture_entry(id, image, at, origin, region, monitors)
+}
+pub(crate) fn capture_entry(
+    id: String,
+    image: &Image,
+    at: u64,
+    origin: Option<[i32; 2]>,
+    region: Option<[i32; 4]>,
+    monitors: Vec<[i32; 4]>,
+) -> Result<super::Screenshot, String> {
     let preview = prepare(image)?;
+    let full = super::originals::encode_png(image)?;
+    let original_digest = Some(super::originals::digest(&full));
     Ok(super::Screenshot {
         id,
         thumbnail: encode(&preview.image)?,
         width: image.width,
         height: image.height,
         at,
+        origin: origin.or_else(|| region.map(|r| [r[0], r[1]])),
+        region,
+        monitors,
         preview: Some(preview),
+        original_digest,
+        pending_original: Some(full),
         key: Default::default(),
     })
 }

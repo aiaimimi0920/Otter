@@ -100,8 +100,10 @@ impl Catalog {
                         add(&mut public, parameter.id);
                     }
                     inputs.extend(public);
-                    for port in capability.outputs() {
-                        add(&mut outputs, port.name);
+                    if !capability.image_wipe() || capability.image_wipe_inputs().is_some() {
+                        for port in capability.outputs() {
+                            add(&mut outputs, port.name);
+                        }
                     }
                     capability.label.to_owned()
                 } else if let Some(id) = &doc.state.local_art_id {
@@ -116,8 +118,11 @@ impl Catalog {
                     String::new()
                 };
                 let results = doc.state.execution_results.borrow();
-                for port in results.ports() {
-                    add(&mut outputs, &port.name);
+                // Do not turn display aliases or legacy preview frames into new graph outputs.
+                if capability.as_ref().is_none_or(|cap| !cap.image_wipe()) {
+                    for port in results.ports() {
+                        add(&mut outputs, &port.name);
+                    }
                 }
                 let input_defaults: Vec<_> = inputs
                     .iter()

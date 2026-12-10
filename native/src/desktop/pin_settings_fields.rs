@@ -7,6 +7,8 @@ fn icon(name: &str) -> neuro_mini_ui::Icon {
         "RotateLeft" => include_str!("../../assets/edit-strip/SettingsRotateLeft.svg"),
         "RotateRight" => include_str!("../../assets/edit-strip/SettingsRotateRight.svg"),
         "Fit" => include_str!("../../assets/edit-strip/SettingsFit.svg"),
+        "PixelCrisp" => include_str!("../../assets/edit-strip/SettingsPixelCrisp.svg"),
+        "PixelGrid" => include_str!("../../assets/edit-strip/SettingsPixelGrid.svg"),
         "Width" => include_str!("../../assets/edit-strip/SettingsWidth.svg"),
         "Height" => include_str!("../../assets/edit-strip/SettingsHeight.svg"),
         "Border" => include_str!("../../assets/edit-strip/SettingsBorder.svg"),
@@ -14,12 +16,23 @@ fn icon(name: &str) -> neuro_mini_ui::Icon {
         _ => include_str!("../../assets/edit-strip/SettingsOpacity.svg"),
     })
 }
-pub(super) fn fields(
+#[cfg(test)]
+fn fields(
     frame: PinRect,
     dpi: u32,
     opacity: f32,
     style: crate::pin_frame_style::Style,
     mirror: crate::editor::MirrorState,
+) -> Vec<Field> {
+    with_pixel_view(frame, dpi, opacity, style, mirror, Default::default())
+}
+pub(super) fn with_pixel_view(
+    frame: PinRect,
+    dpi: u32,
+    opacity: f32,
+    style: crate::pin_frame_style::Style,
+    mirror: crate::editor::MirrorState,
+    pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
 ) -> Vec<Field> {
     let logical = |v: u32| (f64::from(v) * 96.0 / f64::from(dpi)).round() as i32;
     let action = |id, label, name| Field {
@@ -32,6 +45,8 @@ pub(super) fn fields(
                 FLIP_X => mirror.x,
                 FLIP_Y => mirror.y,
                 BORDER => style.border().is_some(),
+                PIXEL_CRISP => pixel_view.crisp_upscale,
+                PIXEL_GRID => pixel_view.show_grid,
                 _ => false,
             },
             width: 28,
@@ -44,6 +59,8 @@ pub(super) fn fields(
         action(ROTATE_CW, "pin-rotate-right", "RotateRight"),
         action(BORDER, "pin-border", "Border"),
         action(FIT, "pin-fit-frame", "Fit"),
+        action(PIXEL_CRISP, "pin-pixel-crisp", "PixelCrisp"),
+        action(PIXEL_GRID, "pin-pixel-grid", "PixelGrid"),
         Field {
             id: WIDTH,
             label: crate::ui_text::text("common-width"),
@@ -146,14 +163,30 @@ mod tests {
                 (ROTATE_CW, false),
                 (BORDER, false),
                 (FIT, false),
+                (PIXEL_CRISP, false),
+                (PIXEL_GRID, false),
             ] {
                 let field = values.iter().find(|f| f.id == id).unwrap();
                 field.icon.as_ref().unwrap().validate().unwrap();
                 assert!(matches!(field.kind, Kind::Action { active, .. } if active == expected));
             }
             assert_eq!(
-                &values.iter().map(|f| f.id).collect::<Vec<_>>()[..4],
-                &[FLIP_X, FLIP_Y, ROTATE_CCW, ROTATE_CW]
+                values.iter().map(|f| f.id).collect::<Vec<_>>(),
+                [
+                    FLIP_X,
+                    FLIP_Y,
+                    ROTATE_CCW,
+                    ROTATE_CW,
+                    BORDER,
+                    FIT,
+                    PIXEL_CRISP,
+                    PIXEL_GRID,
+                    WIDTH,
+                    HEIGHT,
+                    OPACITY,
+                    RADIUS,
+                ],
+                "Loom-managed pin interaction must not add a local setting"
             );
         }
     }

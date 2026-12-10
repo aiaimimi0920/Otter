@@ -6,6 +6,8 @@ pub enum Intent {
     CopyOnly,
     PinAndEdit,
     ExportDialog,
+    SilentOcr,
+    QuickSave,
 }
 impl Intent {
     pub fn release(ctrl: bool, alt: bool, shift: bool) -> Self {

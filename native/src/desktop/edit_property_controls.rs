@@ -39,7 +39,7 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
         SIZE => svg!("PropertyTextSize"),
         FONT => svg!("TextTool"),
         CELL => svg!("PropertyCellSize"),
-        STRENGTH => svg!("PropertyBlurStrength"),
+        STRENGTH | SPOT_BLUR => svg!("PropertyBlurStrength"),
         SMOOTH => svg!("PropertySmoothing"),
         CONSTRAIN => svg!("PropertyConstrain"),
         RATIO => svg!("PropertyAspectRatio"),
@@ -161,10 +161,10 @@ pub(super) fn number(id: u16, label: &'static str, value: f32, min: i32, max: i3
             value: (value.round() as i32).clamp(min, max),
             min,
             max,
-            suffix: if matches!(id, OPACITY | SPOT_DENSITY | LENS_ZOOM) {
-                "%"
-            } else {
-                ""
+            suffix: match id {
+                OPACITY | SPOT_DENSITY | LENS_ZOOM => "%",
+                SPOT_BLUR => "px",
+                _ => "",
             },
         },
     )

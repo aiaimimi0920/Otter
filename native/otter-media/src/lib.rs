@@ -1,6 +1,24 @@
 //! Otter image capture, Surface layout/drawing, and foundational Live runtime.
 pub use otter_core::*;
 
+mod anim_apng_index;
+mod anim_composite;
+pub mod anim_container_sniff;
+mod anim_decode_apng_webp;
+#[cfg(windows)]
+mod anim_decode_gif;
+mod anim_decode_webp;
+mod anim_disk_checkpoints;
+mod anim_encoded;
+mod anim_frame_store;
+mod anim_frame_stream;
+#[cfg(windows)]
+mod anim_gif_index;
+mod anim_png_crc;
+pub mod anim_sequence;
+pub mod anim_stream_probe;
+mod anim_webp_admission;
+mod anim_webp_lossless_gate;
 pub mod art_source_cache;
 pub mod art_source_cache_file;
 #[cfg(windows)]
@@ -83,8 +101,14 @@ pub mod pin_frame_style;
 #[cfg(windows)]
 pub mod profile_directory;
 pub mod record_anim_encode;
+pub mod record_apng_chunks;
+pub mod record_apng_encode;
+pub mod record_frame_scale;
 #[cfg(windows)]
 pub mod record_mf_mp4;
+#[cfg(windows)]
+pub mod record_webcam_capture;
+pub mod record_webcam_convert;
 pub mod record_webp;
 #[cfg(windows)]
 pub mod session_file_recovery;

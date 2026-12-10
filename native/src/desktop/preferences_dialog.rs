@@ -398,6 +398,27 @@ mod tests {
             )
             .unwrap();
             let _window = crate::desktop::Window(hwnd);
+            let mut ids = Vec::new();
+            let mut child = GetWindow(hwnd, GW_CHILD);
+            while let Ok(control) = child {
+                ids.push(GetDlgCtrlID(control));
+                child = GetWindow(control, GW_HWNDNEXT);
+            }
+            ids.sort_unstable();
+            let mut expected = vec![
+                1,
+                2,
+                207,
+                modal_shell::TITLE_ID as i32,
+                modal_shell::CLOSE_ID as i32,
+            ];
+            expected.extend(layout::TABS);
+            expected.extend(layout::PAGES.iter().flat_map(|ids| ids.iter().copied()));
+            expected.sort_unstable();
+            assert_eq!(
+                ids, expected,
+                "Loom-managed pin interaction is not a local preference"
+            );
             assert_eq!(
                 read(hwnd, 1),
                 format!("{} ↵", crate::ui_text::text("common-apply"))

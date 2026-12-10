@@ -33,6 +33,7 @@ pub(super) fn prepare(
     };
     let sampling = projection(image, parent, effect, coordinates)?;
     let layout = Layout {
+        pixel_view: Default::default(),
         output,
         visible,
         sampling,

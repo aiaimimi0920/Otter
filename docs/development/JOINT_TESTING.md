@@ -3,14 +3,26 @@
 | Path to verify | Procedure |
 | --- | --- |
 | Single Loom, device/group catalog visibility, and actual presentation after automatic acceptance | [Two-machine acceptance](#two-machine-acceptance) |
+| Loom-managed pin double-click policy: authenticated HTTPS, publication, receipt, and restart | [Pin interaction joint testing](#pin-interaction-joint-testing) |
 | QR/link v2: account invitations, PNG sync between two Loom instances on one machine, reopening and unlinking | [Account PNG joint testing](#account-png-joint-testing) |
 | Single-Loom LAN Live: WGC, H.264, reconnection, revocation and input release | [Live joint testing](../features/LIVE_JOINT_TESTING.md) |
 | Signed color-transfer Art: Loom Bridge to native D3D11 PNG output | [Color-transfer Art joint testing](#color-transfer-art-joint-testing) |
-| Signed A/B compare Art: two formal ports bound to the native wipe | [A/B compare Art joint testing](#ab-compare-art-joint-testing) |
+| Signed A/B compare Art: one formal output and a native wipe of the two inputs | [A/B compare Art joint testing](#ab-compare-art-joint-testing) |
 | Signed Image Compress Art: exact PNG and JPEG files from native formal output | [Image compression Art joint testing](#image-compression-art-joint-testing) |
 | Image Search: reordered and missing candidates against a loopback provider | [Image Search Art joint testing](#image-search-art-joint-testing) |
 | Background removal: transparent PNG on the formal output port, retained after rejection | [Background removal Art joint testing](#background-removal-art-joint-testing) |
 | Internal archive and startup after extraction | [Internal ZIP and runtime startup](WINDOWS_NATIVE_BUILD.md#internal-zip-and-runtime-startup) |
+
+## Pin interaction joint testing
+
+On Windows, run `cargo nextest list --locked --offline --workspace --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile ci` from Otter. Locate the native library test binary containing the ignored test `desktop::application::pin_interaction_joint::loom_pin_interaction_receiver_joint`. Use that checkout's absolute test EXE path in Loom:
+
+```powershell
+$env:OTTER_NATIVE_TEST_EXE = '<absolute path to the Otter library test EXE>'
+cargo test --locked --offline -p loom-daemon --lib tests::live_media_device_auth::otter_pin_interaction_native_joint_real_https -- --exact --ignored --nocapture
+```
+
+The fixture pairs a synthetic device over loopback HTTPS, applies `copy-and-close`, reads the profile and checks the matched receipt, then starts another receiver with the same profile. It also checks that a different device and an earlier receiver generation cannot be used to queue a write. No product credentials, real clipboard or physical desktop are used. Loom's `pin-interaction` Chromium suite separately checks the settings card and its pending, expiry and applied states.
 
 ## Two-machine acceptance
 
@@ -113,20 +125,24 @@ python -B scripts/tests/loom_color_transfer_joint.py --case ab-compare <daemon> 
 ```
 
 The test executable must include the ignored `installed_loom_image_compare_binds_native_wipe`
-test. The runner installs both trial-signed ZIPs, links two synthetic inputs of different sizes
-and alpha through the ordinary Application execution path, and checks that one successful
-`loom_hook_v1` run commits both formal ports. Otter must bind the native wipe to those exact
-two pixel buffers. This is not a foreground test of opening the compare menu or dragging.
+test. The runner installs both trial-signed ZIPs. On a private desktop it adds the Art
+from A, then sends B's drag to the expanded second input label through the real port
+windows. It checks that one successful `loom_hook_v1` run commits the single formal output.
+Otter must bind those exact pixel buffers on the original Art pin and accept divider
+drag messages without changing the execution result. This uses synthetic input,
+not a physical foreground drag.
 
 For the opt-in desktop check, run the same command with `--case ab-compare-foreground`
-from an interactive Windows session, using a current Otter test executable. When the synthetic
-magenta pin appears, activate it, right-click, and select **Compare A/B result** (查看 A/B 对比). Confirm that
-the native window shows both magenta and cyan. Drag the divider to the left quarter and
-release, then to the right quarter and release. The comparison window uses normal capture
-protection; observe it directly rather than inspecting a screenshot.
+from an interactive Windows session, using a current Otter test executable.
+Confirm the Art pin itself shows both magenta and cyan without opening a menu.
+Drag the bottom guide inward and verify that the preview switches to top/bottom
+and the vertical guide parks at the right edge. Then drag that vertical guide to
+the left quarter and release, then to the right quarter and release. Verify that
+the horizontal guide parks at the bottom, and observe the pin directly.
 
-The fixture does not inject input or grant itself foreground. It exits after observing the
-menu selection, both releases, and reuse of the two formal buffers (or times out).
+The fixture does not inject input or grant itself foreground. It observes split
+changes on the original pin and reuse of both input buffers (or times out); verify
+axis changes and guide placement visually.
 `receipt.json` must show `foregroundWipeObserved: true`, one successful `loom_hook_v1`
 run, and `bridgeStopped: true`. Record the operator's visual result separately; this
 fixture is not a substitute for installing an official package from the online store.

@@ -38,19 +38,29 @@ impl Drop for Scratch {
         let base = Path::new(env!("CARGO_MANIFEST_DIR"))
             .canonicalize()
             .unwrap();
-        assert_eq!(
-            self.0.canonicalize().unwrap().parent(),
-            Some(base.as_path())
-        );
+        let root = self.0.canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(base.as_path()));
         for name in ["history.json", "history.lock", "session.json"] {
             let path = self.0.join(name);
             if path.exists() {
-                assert_eq!(
-                    path.canonicalize().unwrap().parent(),
-                    self.0.canonicalize().ok().as_deref()
-                );
+                assert_eq!(path.canonicalize().unwrap().parent(), Some(root.as_path()));
                 fs::remove_file(path).unwrap();
             }
+        }
+        let originals = history::originals::dir(&self.0);
+        if originals.exists() {
+            let original_root = originals.canonicalize().unwrap();
+            assert_eq!(original_root, root.join("history-images"));
+            for entry in fs::read_dir(&originals).unwrap() {
+                let entry = entry.unwrap();
+                assert!(entry.file_type().unwrap().is_file());
+                assert_eq!(
+                    entry.path().canonicalize().unwrap().parent(),
+                    Some(&*original_root)
+                );
+                fs::remove_file(entry.path()).unwrap();
+            }
+            fs::remove_dir(originals).unwrap();
         }
         fs::remove_dir(&self.0).unwrap();
     }

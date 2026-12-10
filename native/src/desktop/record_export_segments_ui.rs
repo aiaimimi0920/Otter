@@ -1,0 +1,259 @@
+//! Timeline segment selection, idle auto-detection, button commands,
+//! plan summary formatting, and pointer hit-testing/drag editing.
+use super::*;
+use layout::{
+    ID_FORMAT_APNG, ID_SEG_2X, ID_SEG_4X, ID_SEG_8X, ID_SEG_AUTO_IDLE, ID_SEG_CUT, ID_SEG_RESET,
+};
+use otter_core::record_timeline_edits::{SegmentOp, TimelinePlan, MIN_SEG_MS};
+use player::{set_scrub_ms, ScrubFocus};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TimelineDrag {
+    Trim(bool),
+    SegEdge(usize, bool, u32),
+    NewSeg(i32, u32, u32, bool),
+    SegClick(usize, i32, bool),
+}
+
+pub(super) const UI_FORMATS: [(u16, Format); 4] = [
+    (22, Format::Mp4),
+    (ID_FORMAT_APNG, Format::Apng),
+    (20, Format::Webp),
+    (21, Format::Gif),
+];
+pub(super) const SEG_OPS: [(u16, SegmentOp); 4] = [
+    (ID_SEG_2X, SegmentOp::Speed2x),
+    (ID_SEG_4X, SegmentOp::Speed4x),
+    (ID_SEG_8X, SegmentOp::Speed8x),
+    (ID_SEG_CUT, SegmentOp::Cut),
+];
+
+pub(super) fn sync_plan_trim(s: &State, span: Option<[u32; 2]>) {
+    let Some([a, b]) = span else { return };
+    s.plan.borrow_mut().set_trim(a, b);
+}
+
+pub(super) unsafe fn handle_segment_command(h: HWND, s: &State, id: u16) -> bool {
+    if id == ID_SEG_AUTO_IDLE {
+        let span = range(h, s).unwrap_or([0, s.preview.duration]);
+        let detected = TimelinePlan::auto_detect_idle(&s.preview.idle_spans, span);
+        s.selected_seg.set((!detected.is_empty()).then_some(0));
+        *s.plan.borrow_mut() = detected;
+        return true;
+    }
+    if let Some(&(_, op)) = SEG_OPS.iter().find(|&&(bid, _)| bid == id) {
+        if let Some(idx) = s.selected_seg.get() {
+            s.plan.borrow_mut().set_op(idx, op);
+        }
+        return true;
+    }
+    if id != ID_SEG_RESET {
+        return false;
+    }
+    if let Some(idx) = s.selected_seg.get() {
+        let mut plan = s.plan.borrow_mut();
+        plan.remove(idx);
+        s.selected_seg
+            .set(plan.len().checked_sub(1).map(|last| idx.min(last)));
+    }
+    true
+}
+
+pub(super) unsafe fn update_segment_controls(h: HWND, s: &State) {
+    let len = s.plan.borrow().len();
+    let selected = s.selected_seg.get().filter(|&i| i < len);
+    s.selected_seg.set(selected);
+    for id in [ID_SEG_2X, ID_SEG_4X, ID_SEG_8X, ID_SEG_CUT, ID_SEG_RESET] {
+        if let Ok(btn) = GetDlgItem(Some(h), i32::from(id)) {
+            let _ = EnableWindow(btn, selected.is_some());
+            let _ = InvalidateRect(Some(btn), None, false);
+        }
+    }
+}
+
+pub(super) fn summary_info_text(s: &State, span: Option<[u32; 2]>, valid_stem: bool) -> String {
+    if !valid_stem {
+        return ui_text::text("record-export-name-invalid").to_owned();
+    }
+    let Some([a, b]) = span else {
+        return ui_text::text("record-trim-invalid").to_owned();
+    };
+    let plan = s.plan.borrow();
+    if plan.is_empty() {
+        let est = (s.preview.bytes * u64::from(b - a)).div_ceil(u64::from(s.preview.duration));
+        return ui_text::format(
+            "record-trim-info",
+            &[
+                ("selected", (b - a).to_string().into()),
+                ("total", s.preview.duration.to_string().into()),
+                ("bytes", s.preview.bytes.to_string().into()),
+                ("estimate", est.to_string().into()),
+            ],
+        );
+    }
+    if !plan.is_valid_export() {
+        return ui_text::text("record-trim-all-cut-invalid").to_owned();
+    }
+    let raw = format!("{:.1}", f64::from(plan.raw_duration_ms()) / 1000.0);
+    let out = format!("{:.1}", f64::from(plan.output_duration_ms()) / 1000.0);
+    ui_text::format(
+        "record-trim-plan-summary",
+        &[
+            ("raw", raw.into()),
+            ("out", out.into()),
+            ("saved", plan.saved_percent().to_string().into()),
+        ],
+    )
+}
+
+pub(super) fn style_for_segment_button(s: &State, id: u16) -> Option<(Style, u32)> {
+    if id == ID_SEG_AUTO_IDLE {
+        return Some((Style::Pill { active: false }, modal_shell::bg_modal()));
+    }
+    if let Some(&(_, op)) = SEG_OPS.iter().find(|&&(bid, _)| bid == id) {
+        let active = s
+            .selected_seg
+            .get()
+            .and_then(|i| s.plan.borrow().segments().get(i).map(|seg| seg.op == op))
+            .unwrap_or(false);
+        return Some((Style::Segment { active }, modal_shell::bg_modal()));
+    }
+    (id == ID_SEG_RESET).then(|| (Style::Ghost, modal_shell::bg_modal()))
+}
+
+unsafe fn bar_metrics(bar: HWND, duration: u32) -> (RECT, i32, i64, i64) {
+    let mut rc = RECT::default();
+    let _ = GetClientRect(bar, &mut rc);
+    let pad = modal_shell::px(bar, 6);
+    let span = (rc.right - rc.left - pad * 2).max(1) as i64;
+    (rc, pad, span, duration.max(1) as i64)
+}
+
+pub(super) unsafe fn px_to_ms(bar: HWND, x: i32, duration: u32) -> u32 {
+    let (rc, pad, span_px, _) = bar_metrics(bar, duration);
+    let rel = (x - rc.left - pad) as f64 / span_px as f64;
+    (rel.clamp(0.0, 1.0) * f64::from(duration)).round() as u32
+}
+
+pub(super) unsafe fn begin_timeline_drag(
+    bar: HWND,
+    dialog: HWND,
+    s: &State,
+    x: i32,
+) -> TimelineDrag {
+    let (rc, pad, span_px, dur) = bar_metrics(bar, s.preview.duration);
+    let px_at = |ms: u32| rc.left + pad + ((i64::from(ms) * span_px) / dur) as i32;
+    let [a, b] = range(dialog, s).unwrap_or([0, s.preview.duration]);
+    let (xa, xb) = (px_at(a), px_at(b));
+    let trim_hot = modal_shell::px(bar, 7);
+    if x < xa || (x - xa).abs() <= trim_hot && (x - xa).abs() <= (x - xb).abs() {
+        return TimelineDrag::Trim(false);
+    }
+    if x > xb || (x - xb).abs() <= trim_hot {
+        return TimelineDrag::Trim(true);
+    }
+    let ear_hot = modal_shell::px(bar, 5);
+    let ms = px_to_ms(bar, x, s.preview.duration);
+    let plan = s.plan.borrow();
+    for (index, seg) in plan.segments().iter().enumerate() {
+        let (xs, xe) = (px_at(seg.start_ms), px_at(seg.end_ms));
+        if (x - xs).abs() <= ear_hot && (x - xs).abs() <= (x - xe).abs() {
+            s.selected_seg.set(Some(index));
+            return TimelineDrag::SegEdge(index, false, seg.start_ms);
+        }
+        if (x - xe).abs() <= ear_hot {
+            s.selected_seg.set(Some(index));
+            return TimelineDrag::SegEdge(index, true, seg.end_ms);
+        }
+    }
+    if let Some(index) = plan.hit_segment(ms) {
+        let was_selected = s.selected_seg.replace(Some(index)) == Some(index);
+        return TimelineDrag::SegClick(index, x, was_selected);
+    }
+    let clamped = ms.clamp(a, b);
+    TimelineDrag::NewSeg(x, clamped, clamped, false)
+}
+
+pub(super) unsafe fn update_timeline_drag(
+    bar: HWND,
+    dialog: HWND,
+    s: &State,
+    x: i32,
+    drag: TimelineDrag,
+) -> TimelineDrag {
+    match drag {
+        TimelineDrag::Trim(end) => {
+            set_scrub_ms(bar, dialog, s, x, end);
+            drag
+        }
+        TimelineDrag::SegEdge(index, is_end, _) => {
+            // Only commit at release; sweeping over another segment and back
+            // must not delete it, and losing capture must leave the plan intact.
+            let _ = InvalidateRect(Some(bar), None, false);
+            TimelineDrag::SegEdge(index, is_end, px_to_ms(bar, x, s.preview.duration))
+        }
+        TimelineDrag::NewSeg(ax, ams, _, moved) => {
+            let moved = moved || (x - ax).abs() >= modal_shell::px(bar, 4);
+            let [a, b] = range(dialog, s).unwrap_or([0, s.preview.duration]);
+            let cur = px_to_ms(bar, x, s.preview.duration).clamp(a, b);
+            let _ = InvalidateRect(Some(bar), None, false);
+            TimelineDrag::NewSeg(ax, ams, cur, moved)
+        }
+        TimelineDrag::SegClick(index, anchor, cycle) => TimelineDrag::SegClick(
+            index,
+            anchor,
+            cycle && (x - anchor).abs() < modal_shell::px(bar, 4),
+        ),
+    }
+}
+
+pub(super) unsafe fn finish_timeline_drag(
+    bar: HWND,
+    dialog: HWND,
+    s: &State,
+    x: i32,
+    drag: TimelineDrag,
+) {
+    match drag {
+        TimelineDrag::Trim(end) => return set_scrub_ms(bar, dialog, s, x, end),
+        TimelineDrag::SegEdge(index, is_end, _) => {
+            let ms = px_to_ms(bar, x, s.preview.duration);
+            let mut plan = s.plan.borrow_mut();
+            if let Some(seg) = plan.segments().get(index).copied() {
+                let [a, b] = if is_end {
+                    [seg.start_ms, ms]
+                } else {
+                    [ms, seg.end_ms]
+                };
+                if let Some(i) = plan.resize_segment(index, a, b) {
+                    s.selected_seg.set(Some(i));
+                }
+            }
+        }
+        TimelineDrag::SegClick(index, anchor, cycle) => {
+            if cycle && (x - anchor).abs() < modal_shell::px(bar, 4) {
+                let mut plan = s.plan.borrow_mut();
+                if let Some(seg) = plan.segments().get(index).copied() {
+                    plan.set_op(index, seg.op.cycle());
+                }
+            }
+        }
+        TimelineDrag::NewSeg(ax, ams, ..) => {
+            let [a, b] = range(dialog, s).unwrap_or([0, s.preview.duration]);
+            let end_ms = px_to_ms(bar, x, s.preview.duration).clamp(a, b);
+            let (lo, hi) = (ams.min(end_ms), ams.max(end_ms));
+            if (x - ax).abs() >= modal_shell::px(bar, 4) && hi - lo >= MIN_SEG_MS {
+                let idx = s
+                    .plan
+                    .borrow_mut()
+                    .upsert_segment(lo, hi, SegmentOp::Speed4x);
+                s.selected_seg.set(idx.or(s.selected_seg.get()));
+            } else {
+                s.selected_seg.set(None);
+                s.focus
+                    .set(ScrubFocus::Playhead(end_ms.min(b.saturating_sub(1).max(a))));
+            }
+        }
+    }
+    update(dialog, s);
+}

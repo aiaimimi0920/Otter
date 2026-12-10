@@ -18,6 +18,8 @@ mod raw;
 pub(super) mod style;
 #[path = "export_watermark.rs"]
 pub(super) mod watermark;
+#[path = "export_zoom_render.rs"]
+pub(super) mod zoom;
 use crate::{
     editor::Editor,
     viewport::{checked_image_bytes, Point, Viewport},
@@ -189,6 +191,10 @@ fn compose_frame(
             pixels: layers.base.clone(),
         });
     let image = current.as_ref().unwrap_or(image);
+    let hydrated = (layout.is_none() && source_resolution::source_blur::needs_hydration(editor))
+        .then(|| source_resolution::source_blur::hydrate_for_export(image, editor, || false))
+        .transpose()?;
+    let editor = hydrated.as_ref().unwrap_or(editor);
     if checked_image_bytes(image.width, image.height) != Some(image.pixels.len()) {
         return Err(Error::new(E_INVALIDARG, "Invalid export pixel dimensions"));
     }
@@ -301,43 +307,6 @@ fn compose_frame(
     }
 }
 
-#[cfg(test)]
-fn encode_stream(image: &Image, editor: &Editor) -> Result<(IStream, u64)> {
-    unsafe {
-        let wic: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let bitmap = compose(image, editor, &wic)?;
-        encode_bitmap(&wic, &bitmap.bitmap)
-    }
-}
-
-fn encode_bitmap(wic: &IWICImagingFactory, bitmap: &IWICBitmap) -> Result<(IStream, u64)> {
-    unsafe {
-        let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-        let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-        let mut frame = None;
-        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
-        let frame = frame.ok_or_else(|| Error::new(E_FAIL, "PNG frame missing"))?;
-        frame.Initialize(None)?;
-        let (mut width, mut height) = (0, 0);
-        bitmap.GetSize(&mut width, &mut height)?;
-        frame.SetSize(width, height)?;
-        let mut format = GUID_WICPixelFormat32bppBGRA;
-        frame.SetPixelFormat(&mut format)?;
-        frame.WriteSource(bitmap, std::ptr::null())?;
-        frame.Commit()?;
-        encoder.Commit()?;
-        let mut stat = STATSTG::default();
-        stream.Stat(&mut stat, STATFLAG_NONAME)?;
-        if stat.cbSize == 0 || stat.cbSize > 257 * 1024 * 1024 {
-            return Err(Error::new(E_FAIL, "PNG output exceeds export budget"));
-        }
-        stream.Seek(0, STREAM_SEEK_SET, None)?;
-        Ok((stream, stat.cbSize))
-    }
-}
-
 /// Both formats share one composited snapshot without redrawing; no file writes or system-clipboard access.
 #[cfg(test)]
 pub(super) fn clipboard_payload(
@@ -354,31 +323,6 @@ pub(super) fn clipboard_payload_with_opacity(
     opacity: f32,
 ) -> Result<super::clipboard_bitmap::Payload> {
     style::Snapshot::default().clipboard(image, editor, opacity)
-}
-
-fn stream_pixels(stream: IStream, size: u64) -> Result<crate::pixels::Pixels> {
-    let size = usize::try_from(size).map_err(|_| Error::new(E_FAIL, "PNG size overflow"))?;
-    let mut lease = crate::pixels::reserve(size).ok_or_else(|| {
-        Error::new(
-            windows::Win32::Foundation::E_OUTOFMEMORY,
-            "PNG clipboard budget exhausted",
-        )
-    })?;
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(size).map_err(|_| {
-        Error::new(
-            windows::Win32::Foundation::E_OUTOFMEMORY,
-            "Cannot allocate PNG clipboard buffer",
-        )
-    })?;
-    if !lease.grow_to(bytes.capacity()) {
-        return Err(Error::new(
-            windows::Win32::Foundation::E_OUTOFMEMORY,
-            "PNG capacity exceeds budget",
-        ));
-    }
-    copy_stream(&stream, size as u64, &mut bytes).map_err(|error| Error::new(E_FAIL, error))?;
-    Ok(crate::pixels::Pixels::from_reserved(bytes, lease))
 }
 
 /// Loom inline resources reuse committed-snapshot composition without extra clipboard DIBs; return actual cropped output dimensions.
@@ -399,41 +343,6 @@ pub(super) fn png_payload(
     }
     drop(bitmap);
     Ok((stream_pixels(stream, size)?, width, height))
-}
-
-fn copy_stream(
-    stream: &IStream,
-    mut remaining: u64,
-    output: &mut impl Write,
-) -> std::result::Result<(), String> {
-    // Retain only a fixed write buffer, without recopying the entire PNG; encoders/composition bitmaps are already released.
-    let mut buffer = [0u8; 64 * 1024];
-    while remaining != 0 {
-        let requested = remaining.min(buffer.len() as u64) as u32;
-        let mut read = 0;
-        unsafe {
-            stream
-                .Read(buffer.as_mut_ptr().cast(), requested, Some(&mut read))
-                .ok()
-        }
-        .map_err(|error| error.to_string())?;
-        if read == 0 || read > requested {
-            return Err("Incomplete PNG stream".into());
-        }
-        output
-            .write_all(&buffer[..read as usize])
-            .map_err(|error| error.to_string())?;
-        remaining -= u64::from(read);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn encode(image: &Image, editor: &Editor) -> Result<Vec<u8>> {
-    let (stream, size) = encode_stream(image, editor)?;
-    let mut bytes = Vec::new();
-    copy_stream(&stream, size, &mut bytes).map_err(|error| Error::new(E_FAIL, error))?;
-    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -484,3 +393,10 @@ mod raster_export_tests;
 mod base_opacity_tests;
 #[path = "export_preview_surface.rs"]
 pub(super) mod preview_surface;
+
+#[path = "export_stream.rs"]
+mod stream;
+use stream::{copy_stream, encode_bitmap, stream_pixels};
+
+#[cfg(test)]
+use stream::{encode, encode_stream};

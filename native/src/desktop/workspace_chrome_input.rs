@@ -1,6 +1,10 @@
-//! Left-button threshold of 5 CSS px; retain old edges until valid drop commit, with blank/cancel/capture-loss leaving topology intact.
+//! Port drags queue a graph edit only on release; cancellation never changes topology.
 use super::*;
-use windows::Win32::{Graphics::Gdi::ClientToScreen, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::{
+    Graphics::Gdi::{ClientToScreen, MonitorFromPoint, MONITOR_DEFAULTTONULL},
+    System::Threading::GetCurrentThreadId,
+    UI::Input::KeyboardAndMouse::*,
+};
 pub(super) struct Press {
     port: Port,
     start: Point,
@@ -43,8 +47,8 @@ impl From<RECT> for Rect {
         }
     }
 }
-unsafe fn current(ui: &Ui, port: Port) -> bool {
-    ui.node(port.node).is_some_and(|node| {
+pub(super) unsafe fn current(ui: &Ui, endpoint: usize) -> bool {
+    ui.node(endpoint).is_some_and(|node| {
         node.interactive && {
             let hwnd = HWND(node.hwnd as *mut _);
             IsWindow(Some(hwnd)).as_bool()
@@ -52,6 +56,23 @@ unsafe fn current(ui: &Ui, port: Port) -> bool {
                 && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == node.marker
         }
     })
+}
+unsafe fn blank_drop(ui: &Ui, hwnd: HWND, point: Point) -> bool {
+    // Other Otter controls and transparent parts of pins are not the workspace background.
+    GetWindowThreadProcessId(hwnd, None) != GetCurrentThreadId()
+        && !ui
+            .nodes
+            .borrow()
+            .iter()
+            .any(|node| node.rect.contains(point))
+        && !MonitorFromPoint(
+            POINT {
+                x: point.x,
+                y: point.y,
+            },
+            MONITOR_DEFAULTTONULL,
+        )
+        .is_invalid()
 }
 pub(super) unsafe fn mouse(hwnd: HWND, ui: &Ui, msg: u32, lp: LPARAM) {
     if ui.blocked() {
@@ -74,7 +95,7 @@ pub(super) unsafe fn mouse(hwnd: HWND, ui: &Ui, msg: u32, lp: LPARAM) {
         if ui.press.borrow().is_some() || ui.pending.borrow().is_some() {
             return;
         }
-        let Some(port) = hit(ui, hwnd, point).filter(|port| current(ui, *port)) else {
+        let Some(port) = hit(ui, hwnd, point).filter(|port| current(ui, port.node)) else {
             return;
         };
         let action = port_visual::action_hit(ui, port, point).then_some(port);
@@ -136,22 +157,25 @@ pub(super) unsafe fn mouse(hwnd: HWND, ui: &Ui, msg: u32, lp: LPARAM) {
         }
     } else if msg == WM_LBUTTONUP {
         let press = ui.press.borrow_mut().take();
-        if GetCapture() == hwnd {
-            let _ = ReleaseCapture();
+        if GetCapture() != hwnd {
+            ui.repaint();
+            return;
         }
+        let _ = ReleaseCapture();
         let Some(mut press) = press else {
             return;
         };
         press.dragged |= model::moved(press.start, point, press.dpi);
         if let Some(port) = press.action {
-            if !press.dragged && current(ui, port) && port_visual::action_hit(ui, port, point) {
+            if !press.dragged && current(ui, port.node) && port_visual::action_hit(ui, port, point)
+            {
                 ports::visibility::request(ui, port);
             }
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
             return;
         }
         if !press.dragged {
-            if current(ui, press.port)
+            if current(ui, press.port.node)
                 && hit(ui, hwnd, point) == Some(press.port)
                 && port_visual::anchor_hit(ui, press.port, point)
             {
@@ -165,25 +189,15 @@ pub(super) unsafe fn mouse(hwnd: HWND, ui: &Ui, msg: u32, lp: LPARAM) {
             }
             return;
         }
-        let Some(source) = press.source.filter(|source| current(ui, *source)) else {
+        let Some(source) = press.source.filter(|source| current(ui, source.node)) else {
             ui.repaint();
             return;
         };
-        // Captured coordinates may lie outside any window; accept only actual hits on currently owned endpoint strips, without target clicking/injection.
+        // Resolve the release at its screen position, not at the strip holding capture.
         let target_hwnd = WindowFromPoint(POINT {
             x: point.x,
             y: point.y,
         });
-        let Some(target) = hit(ui, target_hwnd, point).filter(|p| {
-            p.side == Side::Input && current(ui, *p) && port_visual::anchor_hit(ui, *p, point)
-        }) else {
-            ui.repaint();
-            return;
-        };
-        if source.node == target.node {
-            ui.repaint();
-            return;
-        }
         let Some(scene) = ui
             .scene
             .borrow()
@@ -193,21 +207,49 @@ pub(super) unsafe fn mouse(hwnd: HWND, ui: &Ui, msg: u32, lp: LPARAM) {
             ui.repaint();
             return;
         };
-        match scene
-            .catalog
-            .make_link(source.node, target.node, source.index, target.index)
-        {
-            Ok(Some(link))
-                if ui.pending.borrow().is_none()
-                    && PostMessageW(Some(scene.wake), WM_NULL, WPARAM(0), LPARAM(0)).is_ok() =>
+        let target = hit(ui, target_hwnd, point).filter(|p| {
+            p.side == Side::Input
+                && p.node != source.node
+                && current(ui, p.node)
+                && (port_visual::anchor_hit(ui, *p, point)
+                    || scene
+                        .catalog
+                        .endpoints
+                        .get(p.node)
+                        .and_then(|endpoint| endpoint.input_presentation.get(p.index))
+                        .is_some_and(|port| port.accepts_label_drop)
+                        && port_visual::label_hit(ui, *p, point))
+        });
+        let change = if let Some(target) = target {
+            match scene
+                .catalog
+                .make_link(source.node, target.node, source.index, target.index)
             {
-                *ui.pending.borrow_mut() = Some(desktop::link_catalog::Creation {
-                    catalog: scene.catalog.clone(),
-                    link,
-                });
+                Ok(link) => link.map(|link| {
+                    LinkChange::Connect(desktop::link_catalog::Creation {
+                        catalog: scene.catalog.clone(),
+                        link,
+                    })
+                }),
+                Err(error) => {
+                    eprintln!("native-workspace-link: {error}");
+                    None
+                }
             }
-            Err(error) => eprintln!("native-workspace-link: {error}"),
-            _ => (),
+        } else if press.port.side == Side::Input && blank_drop(ui, target_hwnd, point) {
+            Some(LinkChange::Disconnect {
+                catalog: scene.catalog.clone(),
+                from: (source.node, source.index),
+                to: (press.port.node, press.port.index),
+            })
+        } else {
+            None
+        };
+        if change.is_some()
+            && ui.pending.borrow().is_none()
+            && PostMessageW(Some(scene.wake), WM_NULL, WPARAM(0), LPARAM(0)).is_ok()
+        {
+            *ui.pending.borrow_mut() = change;
         }
         ui.repaint();
     }

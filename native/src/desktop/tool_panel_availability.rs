@@ -75,6 +75,8 @@ impl Availability {
                     | super::capture_input::LONG_RECORDING
                     | super::capture_input::LONG_VERTICAL
                     | super::capture_input::LONG_HORIZONTAL
+                    | super::capture_input::SILENT_OCR
+                    | super::capture_input::QUICK_SAVE
             )
         {
             return false;
@@ -105,7 +107,9 @@ impl Availability {
             | super::capture_input::NEW_FULL_PIN
             | super::capture_input::LONG_RECORDING
             | super::capture_input::LONG_VERTICAL
-            | super::capture_input::LONG_HORIZONTAL => !self.capture_blocked,
+            | super::capture_input::LONG_HORIZONTAL
+            | super::capture_input::SILENT_OCR
+            | super::capture_input::QUICK_SAVE => !self.capture_blocked,
             menu::EXPORT => self.image && !self.exporting,
             super::copy_job::COMMAND => self.image && !self.copying,
             menu::APPLY_STYLE => self.image && self.target,
@@ -199,6 +203,8 @@ mod tests {
             super::super::capture_input::LONG_RECORDING,
             super::super::capture_input::LONG_VERTICAL,
             super::super::capture_input::LONG_HORIZONTAL,
+            super::super::capture_input::SILENT_OCR,
+            super::super::capture_input::QUICK_SAVE,
         ] {
             assert!(ready.allows(command));
             assert!(!Availability {
@@ -242,6 +248,8 @@ mod tests {
             super::super::capture_input::LONG_RECORDING,
             super::super::capture_input::LONG_VERTICAL,
             super::super::capture_input::LONG_HORIZONTAL,
+            super::super::capture_input::SILENT_OCR,
+            super::super::capture_input::QUICK_SAVE,
         ] {
             assert!(!state.allows(command));
         }

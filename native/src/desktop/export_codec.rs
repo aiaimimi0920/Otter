@@ -65,13 +65,9 @@ impl Source {
         let _apt = Apartment::new()?;
         let wic: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-        let composed = self.style.compose(
-            &self.image,
-            &self.editor,
-            &wic,
-            self.opacity,
-            crate::pixels::reserve,
-        )?;
+        let composed =
+            self.style
+                .compose_cancellable(&self.image, &self.editor, &wic, self.opacity, stop)?;
         let composed = if let Some(settings) = wrapper {
             let wrapped = source_resolution::beautify::apply(&composed.bitmap, settings, stop)?;
             drop(composed);

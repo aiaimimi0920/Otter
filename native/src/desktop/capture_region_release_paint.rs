@@ -35,13 +35,34 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
     }
     let mut bounds = RECT::default();
     GetClientRect(hwnd, &mut bounds)?;
-    super::super::drawing::decorations(
-        frame.dc,
-        state.preview(),
-        windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).clamp(96, 768),
-        state.adjusting.get(),
-        true,
-        (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some(bounds),
-    )?;
+    let preset = (state.purpose == Purpose::Ordinary)
+        .then(|| match state.preset_intent {
+            Some(Intent::SilentOcr) => Some(crate::ui_text::text("capture-badge-silent-ocr")),
+            Some(Intent::QuickSave) => Some(crate::ui_text::text("capture-badge-quick-save")),
+            _ => None,
+        })
+        .flatten();
+    let cycle_tag = (state.purpose == Purpose::Ordinary)
+        .then(|| state.cycle.borrow().badge_text())
+        .flatten();
+    let suffix = match (preset, cycle_tag) {
+        (Some(p), Some(c)) => Some(format!("{p} · {c}")),
+        (Some(p), None) => Some(p.to_string()),
+        (None, Some(c)) => Some(c),
+        (None, None) => None,
+    };
+    if state.purpose == Purpose::Ordinary && state.boolean.borrow().active {
+        super::boolean_paint::render(hwnd, state, frame.dc, bounds, preset)?;
+    } else {
+        super::super::drawing::decorations_with_suffix(
+            frame.dc,
+            state.preview(),
+            windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).clamp(96, 768),
+            state.adjusting.get(),
+            true,
+            (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some(bounds),
+            suffix.as_deref(),
+        )?;
+    }
     frame.commit()
 }

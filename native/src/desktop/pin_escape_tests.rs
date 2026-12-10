@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
+#[path = "animated_pin_window_tests.rs"]
+mod animated_pin_window_tests;
+
 thread_local! {
     static MOVE_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static EXIT_ON_MOVE_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -58,6 +61,15 @@ struct Fixture {
 }
 impl Fixture {
     unsafe fn new(pinned: bool) -> Self {
+        let image = crate::image_decode::Image {
+            width: 4,
+            height: 4,
+            pixels: [10, 20, 30, 255].repeat(16).into(),
+        };
+        Self::with_state(State::new(Some(image), pinned).unwrap())
+    }
+
+    unsafe fn with_state(state: State) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let instance = HINSTANCE(GetModuleHandleW(None).unwrap().0);
         let class = HSTRING::from(format!(
@@ -73,12 +85,7 @@ impl Fixture {
             }),
             0
         );
-        let image = crate::image_decode::Image {
-            width: 4,
-            height: 4,
-            pixels: [10, 20, 30, 255].repeat(16).into(),
-        };
-        let state = Box::new(State::new(Some(image), pinned).unwrap());
+        let state = Box::new(state);
         let owner = Window(
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),

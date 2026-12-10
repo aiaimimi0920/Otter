@@ -17,6 +17,35 @@ pub(in crate::desktop) struct Draft {
     pub clock: Arc<watermark::Clock>,
 }
 impl Draft {
+    /// Approximate file size from the bounded composed thumbnail, never encode full output on the UI thread.
+    pub fn estimate(&self, image: &Image, stop: &AtomicBool) -> Result<Option<u64>> {
+        let Some(request) = self.source.style.zoom else {
+            return Ok(None);
+        };
+        let mut full = request.snapshot.display_size;
+        if let Some(s) = &self.wrapper {
+            let c = otter_core::beautify_layout::Canvas::fit(
+                full,
+                s.padding,
+                s.header.height(),
+                s.ratio,
+            )
+            .ok_or_else(|| Error::from(E_INVALIDARG))?;
+            full = (c.width, c.height);
+        }
+        let thumbnail = codec::Source {
+            image: image.clone(),
+            editor: Default::default(),
+            style: Default::default(),
+            opacity: 1.,
+        };
+        let encoded = thumbnail.encode_wrapped(self.format, None, None, stop, |_, _| Ok(()))?;
+        let area = u64::from(full.0) * u64::from(full.1);
+        let small = u64::from(image.width) * u64::from(image.height);
+        Ok(Some(
+            (encoded.len() as u64).saturating_mul(area) / small.max(1),
+        ))
+    }
     fn watermark(&self) -> Option<watermark::Layer<'_>> {
         self.mark.as_ref().map(|(settings, app)| watermark::Layer {
             settings,
@@ -61,12 +90,12 @@ impl Cache {
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             if self.0.get().is_none() {
                 let src = &draft.source;
-                let composed = src.style.compose(
+                let composed = src.style.compose_cancellable(
                     &src.image,
                     &src.editor,
                     &wic,
                     src.opacity,
-                    crate::pixels::reserve,
+                    stop,
                 )?;
                 let (mut w, mut h) = (0, 0);
                 composed.bitmap.GetSize(&mut w, &mut h)?;

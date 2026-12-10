@@ -126,7 +126,17 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
         Some(frame) => frame.naming.as_ref().map(|n| n.app.clone()),
         None => state.canvas.borrow().source_naming().map(|n| n.app.clone()),
     };
-    let choice = match options_panel::choose(hwnd, source, stem, default_dir, &preference, &app) {
+    let zoom = super::pin_export_zoom::snapshot(state);
+    let choice = match options_panel::choose_remembered(
+        hwnd,
+        source,
+        stem,
+        default_dir,
+        &preference,
+        &app,
+        zoom,
+        Some(&state.appearance),
+    ) {
         Ok(Some(choice)) => choice,
         Ok(None) => return,
         Err(e) => {
@@ -196,13 +206,15 @@ pub(super) unsafe fn capture_dialog(
         opacity: 1.0,
         style: Default::default(),
     };
-    if let Some(choice) = options_panel::choose(
+    if let Some(choice) = options_panel::choose_remembered(
         hwnd,
         source,
         "Otter_capture".into(),
         default_export_directory(),
         &preference,
         &|| None,
+        None,
+        Some(&state.appearance),
     )? {
         if IsWindow(Some(hwnd)).as_bool() {
             spawn(hwnd, state, move || choice.commit());

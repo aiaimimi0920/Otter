@@ -144,6 +144,25 @@ pub(super) unsafe fn decorations(
     opaque_label: bool,
     release_hint: Option<RECT>,
 ) -> Result<()> {
+    decorations_with_suffix(
+        dc,
+        selection,
+        dpi,
+        handles,
+        opaque_label,
+        release_hint,
+        None,
+    )
+}
+pub(super) unsafe fn decorations_with_suffix(
+    dc: HDC,
+    selection: Option<RECT>,
+    dpi: u32,
+    handles: bool,
+    opaque_label: bool,
+    release_hint: Option<RECT>,
+    badge_suffix: Option<&str>,
+) -> Result<()> {
     if let Some(rect) = selection {
         let scale = |value: i32| (value * dpi as i32 + 48) / 96;
         let width = scale(2);
@@ -165,7 +184,7 @@ pub(super) unsafe fn decorations(
                 }
             }
         }
-        label(dc, rect, dpi, opaque_label, release_hint)?;
+        label(dc, rect, dpi, opaque_label, release_hint, badge_suffix)?;
     }
     Ok(())
 }
@@ -234,12 +253,16 @@ pub(super) fn clear_cached_resources() {
     });
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn label_text(rect: RECT) -> String {
+    label_text_with(rect, None)
+}
+fn label_text_with(rect: RECT, suffix: Option<&str>) -> String {
     format!(
         "{} x {}  {}",
         rect.right - rect.left,
         rect.bottom - rect.top,
-        crate::ui_text::text("capture-size-more")
+        suffix.unwrap_or_else(|| crate::ui_text::text("capture-size-more"))
     )
 }
 unsafe fn label(
@@ -248,6 +271,7 @@ unsafe fn label(
     dpi: u32,
     opaque: bool,
     release_hint: Option<RECT>,
+    badge_suffix: Option<&str>,
 ) -> Result<()> {
     let scale = |value: i32| (value * dpi as i32 + 48) / 96;
     // Reuse the DPI-matched UI HFONT and 1x1 tint DIB across WM_PAINT frames during a capture session
@@ -291,7 +315,7 @@ unsafe fn label(
     if SelectObject(dc, font_handle.into()).is_invalid() {
         return Err(Error::from_win32());
     }
-    let mut text: Vec<u16> = label_text(rect).encode_utf16().collect();
+    let mut text: Vec<u16> = label_text_with(rect, badge_suffix).encode_utf16().collect();
     let mut measured = RECT::default();
     if DrawTextW(
         dc,

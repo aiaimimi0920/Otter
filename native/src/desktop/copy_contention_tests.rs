@@ -12,9 +12,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 mod board;
 #[path = "copy_receipt_timing_tests.rs"]
 pub(super) mod receipt_tests;
+pub(in crate::desktop) use board::{expect_animation_formats, isolated_board_guard};
 use board::{expect_board, BOARD};
 pub(super) use board::{poll_private, start_private};
-unsafe fn finish_preparation(s: &State) {
+pub(in crate::desktop) use receipt_tests::hold_next;
+pub(in crate::desktop) unsafe fn finish_preparation(s: &State) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !s
         .copy_job

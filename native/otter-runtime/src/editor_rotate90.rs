@@ -20,6 +20,8 @@ pub struct Rotate90Plan {
     turn: Turn90,
     result_elements: Vec<Stroke>,
     result_layers: Option<Layers>,
+    spotlight_blur_px: u8,
+    result_spotlight_blur: Option<crate::blur_image::BlurImage>,
     prepared: bool,
 }
 
@@ -27,7 +29,9 @@ impl Rotate90Plan {
     pub fn requires_effect_compute(&self) -> bool {
         let px = u64::from(self.view.size.0) * u64::from(self.view.size.1);
         let layers = 1 + u64::from(self.source.annotations.is_some());
-        self.result_elements.iter().any(|s| s.tool == Tool::Blur) || px * 2 * layers > 8_388_608
+        self.result_elements.iter().any(|s| s.tool == Tool::Blur)
+            || self.spotlight_blur_px > 0
+            || px * 2 * layers > 8_388_608
     }
 
     pub fn compute(mut self, cancelled: impl Fn() -> bool) -> Result<Self, FlipError> {
@@ -48,8 +52,13 @@ impl Rotate90Plan {
         };
         let rotated = raster_rotate90::layers(&visible_layers, self.turn, &cancelled)
             .map_err(map_rotate_err)?;
-        recompute_blurs(&rotated, &mut self.result_elements, &cancelled)
-            .map_err(FlipError::Blur)?;
+        self.result_spotlight_blur = recompute_blurs(
+            &rotated,
+            &mut self.result_elements,
+            self.spotlight_blur_px,
+            &cancelled,
+        )
+        .map_err(FlipError::Blur)?;
         if cancelled() {
             return Err(FlipError::Blur(crate::blur::BlurError::Cancelled));
         }
@@ -125,6 +134,8 @@ impl Editor {
             turn,
             result_elements,
             result_layers: None,
+            spotlight_blur_px: self.spotlight.blur_px,
+            result_spotlight_blur: None,
             prepared: false,
         }))
     }
@@ -154,6 +165,10 @@ impl Editor {
         {
             return Err(EditError::BudgetExceeded);
         }
+        let next_spotlight = SpotlightState {
+            blur_image: plan.result_spotlight_blur,
+            ..self.spotlight.clone()
+        };
         let previous = Document {
             elements: std::mem::replace(&mut self.elements, plan.result_elements),
             serial: self.serial_count,
@@ -161,7 +176,7 @@ impl Editor {
             crop: self.crop.take(),
             logical_size: self.logical_size.take(),
             mirror: self.mirror,
-            spotlight: self.spotlight_percent,
+            spotlight: std::mem::replace(&mut self.spotlight, next_spotlight),
         };
         self.retained_points += next_points;
         self.retained_points -= self.history.record(Entry::document(previous));

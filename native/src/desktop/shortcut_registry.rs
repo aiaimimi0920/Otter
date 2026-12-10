@@ -77,6 +77,8 @@ fn command(i: usize) -> usize {
         super::global_capture::COMMAND,
         super::record_entry::COMMAND,
         super::whiteboard_overlay::COMMAND,
+        super::capture_input::SILENT_OCR,
+        super::capture_input::QUICK_SAVE,
     ][i]
 }
 pub(super) fn route(state: &State, wp: WPARAM, lp: LPARAM) -> Option<usize> {

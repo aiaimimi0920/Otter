@@ -1,5 +1,6 @@
 //! Range sliders, dynamic visibility, and click/drag event dispatch for Collapsible Beautify Frame.
 use super::*;
+use crate::app_settings_document::{MAX_PADDING, MAX_RADIUS, MAX_STRENGTH};
 use crate::desktop::{
     modal_shell::BG_CARD,
     modal_slider::{RangeSlider, SLIDER_CHANGED},
@@ -21,7 +22,7 @@ impl Controls {
                 [16, 184, 58, 11],
                 PADDING,
                 0,
-                96,
+                MAX_PADDING,
                 self.padding as i32,
                 BG_CARD,
             )?,
@@ -30,7 +31,7 @@ impl Controls {
                 [81, 184, 58, 11],
                 RADIUS,
                 0,
-                48,
+                MAX_RADIUS,
                 self.radius as i32,
                 BG_CARD,
             )?,
@@ -39,7 +40,7 @@ impl Controls {
                 [146, 184, 58, 11],
                 SHADOW_SLIDER,
                 0,
-                60,
+                MAX_STRENGTH,
                 i32::from(self.strength),
                 BG_CARD,
             )?,
@@ -85,16 +86,17 @@ impl Controls {
         custom_bg: bool,
     ) {
         use super::super::layout::{place_dlu, place_hwnd_dlu};
-        place_dlu(h, TOGGLE, 16, card_y + 3, 188, 24, true);
+        place_dlu(h, TOGGLE, 16, card_y + 3, 116, 24, true);
+        place_dlu(h, super::super::remember::ID, 136, card_y + 5, 68, 20, true);
         place_dlu(h, NOTE, 0, 0, 0, 0, false);
 
         let sy = card_y + 34;
         place_dlu(h, BACKGROUND_LABEL, 16, sy + 2, 72, 11, on);
         place_dlu(h, FIRST_COLOR, 120, sy, 16, 14, on && custom_bg);
         place_dlu(h, LAST_COLOR, 139, sy, 16, 14, on && custom_bg);
-        place_dlu(h, BG_BASE + 8, 160, sy, 44, 14, on);
-        for i in 0..8 {
-            place_dlu(h, BG_BASE + i, 16 + i * 24, sy + 16, 20, 15, on);
+        place_dlu(h, BG_BASE + 9, 160, sy, 44, 14, on);
+        for i in 0..9 {
+            place_dlu(h, BG_BASE + i, 16 + i * 21, sy + 16, 19, 15, on);
         }
 
         let ry = card_y + 67;
@@ -129,9 +131,9 @@ impl Controls {
                 return false;
             };
             match id {
-                PADDING => self.padding = sl.padding.value().clamp(0, 96) as u32,
-                RADIUS => self.radius = sl.radius.value().clamp(0, 48) as u32,
-                SHADOW_SLIDER => self.strength = sl.shadow.value().clamp(0, 60) as u8,
+                PADDING => self.padding = sl.padding.value().clamp(0, MAX_PADDING) as u32,
+                RADIUS => self.radius = sl.radius.value().clamp(0, MAX_RADIUS) as u32,
+                SHADOW_SLIDER => self.strength = sl.shadow.value().clamp(0, MAX_STRENGTH) as u8,
                 _ => return false,
             }
             self.enabled = true;
@@ -146,7 +148,7 @@ impl Controls {
                 self.enabled = !self.enabled;
                 true
             }
-            id if (BG_BASE..BG_BASE + 9).contains(&id) => {
+            id if (BG_BASE..BG_BASE + 10).contains(&id) => {
                 self.background = (id - BG_BASE) as usize;
                 self.enabled = true;
                 true

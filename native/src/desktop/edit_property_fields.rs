@@ -155,8 +155,15 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                     SPOT_DENSITY,
                     "tool-spot-density",
                     f32::from(c.editor.spotlight_percent()),
-                    20,
+                    0,
                     90,
+                ),
+                number(
+                    SPOT_BLUR,
+                    "tool-spot-blur",
+                    f32::from(c.editor.spotlight_blur_px()),
+                    0,
+                    48,
                 ),
             ];
             if t == Tool::SpotRounded {

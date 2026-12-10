@@ -25,11 +25,11 @@ fn wiring_an_image_wipe_respects_auto_run_and_source_notification_settings() {
                     {"name":"input","type":"image"}, {"name":"reference","type":"image"}
                 ]);
                 art["outputs"] = serde_json::json!([
-                    {"name":"output","type":"image"}, {"name":"comparison_image","type":"image"}
+                    {"name":"output","type":"image"}
                 ]);
                 if wipe {
                     art["metadata"] = serde_json::json!({"capabilities":{
-                        "preview":"image-wipe", "imageWipeOutputs":["output","comparison_image"]
+                        "preview":"image-wipe", "imageWipeInputs":["input","reference"]
                     }});
                 }
             });

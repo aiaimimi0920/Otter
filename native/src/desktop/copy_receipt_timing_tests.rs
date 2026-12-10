@@ -21,7 +21,7 @@ thread_local! {
 pub(in crate::desktop::copy_job) fn take_encoder_gate() -> Option<Gate> {
     NEXT.take()
 }
-fn hold_next() -> (Receiver<()>, Sender<()>) {
+pub(in crate::desktop) fn hold_next() -> (Receiver<()>, Sender<()>) {
     let (entered, at_gate) = channel();
     let (release, wait) = channel();
     NEXT.with_borrow_mut(|slot| {
@@ -137,5 +137,65 @@ fn pin_receipt_follows_flat_publication_not_command_return_or_encoder_completion
         assert!(s.copy_job.borrow().is_none() && receipt().is_none());
         expect_board(2, [31, 77, 95, 255], true);
         board::mark(clock, "new-owner-rejected-no-receipt", 103);
+    });
+}
+
+#[test]
+fn pin_dblclick_copy_closes_only_after_confirmed_publication() {
+    use otter_core::pin_interaction_policy::{PinDoubleClickAction, PinInteractionPolicy};
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        for outcome in ["sequence-changed", "locked-after-copy", "confirmed"] {
+            let _board = IsolatedBoard(board::initialize());
+            let color = [203, 7, 41, 255];
+            let state = State::new(
+                Some(desktop::image::Image {
+                    width: 64,
+                    height: 64,
+                    pixels: color.repeat(4096).into(),
+                }),
+                true,
+            )
+            .unwrap();
+            state.canvas.borrow_mut().software_renderer = true;
+            state.pin_interaction.set(PinInteractionPolicy {
+                double_click_action: PinDoubleClickAction::CopyAndClose,
+            });
+            let pin = desktop::document_window::DocumentWindow::create(
+                desktop::workspace_window_fixture::register(),
+                state,
+                false,
+            )
+            .unwrap();
+            let h = pin.window.0;
+            let s = &*pin.state;
+            let (at_gate, release) = hold_next();
+            SendMessageW(h, WM_LBUTTONDBLCLK, None, Some(LPARAM(8 | (8 << 16))));
+            at_gate.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(IsWindow(Some(h)).as_bool(), "{outcome}");
+            poll(h, s);
+            assert!(IsWindow(Some(h)).as_bool(), "{outcome}");
+            release.send(()).unwrap();
+            finish_preparation(s);
+            assert!(IsWindow(Some(h)).as_bool(), "{outcome}");
+            if outcome == "sequence-changed" {
+                BOARD.with_borrow_mut(|b| b.as_mut().unwrap().sequence += 1);
+            } else {
+                BOARD.with_borrow_mut(|b| b.as_mut().unwrap().busy = true);
+                poll(h, s);
+                assert!(IsWindow(Some(h)).as_bool(), "busy: {outcome}");
+                BOARD.with_borrow_mut(|b| b.as_mut().unwrap().busy = false);
+                s.pin_locked.set(outcome == "locked-after-copy");
+            }
+            poll(h, s);
+            assert_eq!(
+                IsWindow(Some(h)).as_bool(),
+                outcome != "confirmed",
+                "{outcome}"
+            );
+            if outcome != "sequence-changed" {
+                expect_board(1, color, false);
+            }
+        }
     });
 }

@@ -9,6 +9,42 @@ pub fn region_scaled(
     scale: (f32, f32),
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixels, BlurError> {
+    scaled(source, size, area, strength, scale, false, cancelled)
+}
+
+/// Full-frame spotlight blur uses a normalized edge kernel and retains raster coverage.
+pub fn spotlight_scaled(
+    source: &Pixels,
+    size: (u32, u32),
+    strength: f32,
+    scale: (f32, f32),
+    cancelled: impl Fn() -> bool,
+) -> Result<Pixels, BlurError> {
+    scaled(
+        source,
+        size,
+        Region {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        },
+        strength,
+        scale,
+        true,
+        cancelled,
+    )
+}
+
+fn scaled(
+    source: &Pixels,
+    size: (u32, u32),
+    area: Region,
+    strength: f32,
+    scale: (f32, f32),
+    spotlight: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<Pixels, BlurError> {
     if !strength.is_finite()
         || !(1.0..=64.0).contains(&strength)
         || ![scale.0, scale.1].iter().all(|n| n.is_finite() && *n > 0.0)
@@ -20,6 +56,7 @@ pub fn region_scaled(
         size,
         area,
         (strength * scale.0, strength * scale.1),
+        spotlight,
         cancelled,
     )
 }
@@ -64,6 +101,31 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spotlight_renormalizes_all_edges_without_growing_coverage() {
+        for size in [(1, 200), (200, 1), (12, 9)] {
+            let count = checked_image_bytes(size.0, size.1).unwrap();
+            let solid: Pixels = [16, 72, 179, 255].repeat(count / 4).into();
+            assert_eq!(
+                spotlight_scaled(&solid, size, 48., (0.75, 2.), || false).unwrap(),
+                solid
+            );
+            let mut erased = solid.to_vec();
+            erased[..4].fill(0);
+            erased[4..8].copy_from_slice(&[0, 0, 0, 3]);
+            let erased: Pixels = erased.into();
+            let blurred = spotlight_scaled(&erased, size, 12., (1., 1.), || false).unwrap();
+            assert_eq!(&blurred[..4], &[0; 4]);
+            for (p, original) in blurred.chunks_exact(4).zip(erased.chunks_exact(4)) {
+                assert_eq!(p[3], original[3]);
+                assert!(p[..3].iter().all(|&c| c <= p[3]));
+            }
+            assert_eq!(
+                spotlight_scaled(&solid, size, 1., (1., 1.), || true),
+                Err(BlurError::Cancelled)
+            );
+        }
+    }
     #[test]
     fn anisotropic_impulse_matches_independent_two_axis_reference() {
         let mut bytes = vec![0; 31 * 31 * 4];

@@ -12,6 +12,42 @@ mod ruler_arrow;
 mod ruler_menu;
 
 #[test]
+fn edit_property_preset_click_updates_multi_selection_in_one_undo_step() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        use crate::viewport::Point;
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(true);
+        {
+            let mut c = f.state.canvas.borrow_mut();
+            for x in [5., 30.] {
+                c.editor.begin(Tool::Rectangle, Point { x, y: 8. }).unwrap();
+                c.editor.extend(Point { x: x + 12., y: 22. }).unwrap();
+                assert!(c.editor.commit());
+            }
+            c.select_tool(Tool::Select);
+            let revision = c.editor.revision();
+            c.selected = Some((0, revision));
+            c.multi_selection = Some((vec![0, 1], revision));
+        }
+        refresh(&f.state);
+        let first = edit_properties::presets::FIRST;
+        let bounds = |id| neuro_mini_ui::property_anchor(f.panel.0, id);
+        assert!((first..first + 4).all(|id| bounds(id).is_some()));
+        let before = f.state.canvas.borrow().editor.elements()[0].style();
+        SendMessageW(property(&f, first + 2), BM_CLICK, None, None);
+        dispatch_property(&f);
+        let mut c = f.state.canvas.borrow_mut();
+        let after = c.editor.elements()[0].style();
+        assert_eq!(after.color(), crate::stroke_style::Color(0x38, 0xbd, 0xf8));
+        assert_eq!(after.width(), 2.);
+        assert_eq!(c.editor.elements()[1].style(), after);
+        assert_eq!(c.selected_indices_ref(), [0, 1]);
+        assert!(c.editor.undo());
+        assert!(c.editor.elements().iter().all(|s| s.style() == before));
+    });
+}
+
+#[test]
 fn ruler_compact_selectors_paint_five_states_and_route_menu_notifications() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         use otter_core::pixel_rulers::{Kind, Visibility};

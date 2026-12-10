@@ -31,7 +31,7 @@ impl Drop for Slot {
 }
 
 type Image = crate::desktop::image::Image;
-type Candidate = (Image, Option<lens::Outcome>);
+type Candidate = (Image, Option<lens::Outcome>, Option<u64>);
 pub(super) struct Preview {
     source: Arc<Source>,
     cache: Arc<Cache>,
@@ -46,16 +46,41 @@ pub(super) struct Preview {
     )>,
     pub result: Option<Result<(), String>>,
     pub thumbnail: Option<Image>,
+    pub estimated_bytes: Option<u64>,
     diagnostic_enabled: bool,
     pub diagnostic: Option<lens::Outcome>,
 }
 impl Preview {
+    pub fn zoom(&mut self, request: Option<crate::desktop::export::zoom::Request>) {
+        if self.source.style.zoom == request {
+            return;
+        }
+        self.invalidate();
+        let mut style = self.source.style;
+        style.zoom = request;
+        self.source = Arc::new(Source {
+            image: self.source.image.clone(),
+            editor: self.source.editor.export_snapshot(),
+            style,
+            opacity: self.source.opacity,
+        });
+        self.cache = Default::default();
+    }
     pub fn before(&self) -> Option<&Image> {
         self.cache.before()
     }
 
     pub fn extent(&self) -> Option<(u32, u32)> {
-        let full = self.cache.extent()?;
+        let full = self
+            .source
+            .style
+            .zoom
+            .map(|r| r.snapshot.display_size)
+            .or_else(|| self.cache.extent())
+            .or_else(|| {
+                crate::desktop::export::dimensions(&self.source.image, Some(&self.source.editor))
+                    .ok()
+            })?;
         match self.wrapper {
             Some(wrapper) => otter_core::beautify_layout::Canvas::fit(
                 full,
@@ -80,6 +105,7 @@ impl Preview {
             job: None,
             result: None,
             thumbnail: None,
+            estimated_bytes: None,
             diagnostic_enabled: false,
             diagnostic: None,
         }
@@ -95,6 +121,7 @@ impl Preview {
             job: None,
             result: None,
             thumbnail: None,
+            estimated_bytes: None,
             diagnostic_enabled: false,
             diagnostic: None,
         }
@@ -109,7 +136,8 @@ impl Preview {
         if self.desired != next {
             // The thumbnail is an effects proxy. Only JPEG's white matte
             // changes its pixels; quality still belongs to the final encoder.
-            if self.diagnostic_enabled
+            if self.source.style.zoom.is_some()
+                || self.diagnostic_enabled
                 || self.desired.white_matte() != next.white_matte()
                 || matches!(self.result, Some(Err(_)))
             {
@@ -128,6 +156,7 @@ impl Preview {
         }
     }
     fn invalidate(&mut self) {
+        self.estimated_bytes = None;
         self.result = None;
         self.thumbnail = None;
         self.diagnostic = None;
@@ -161,9 +190,10 @@ impl Preview {
                 .join()
                 .unwrap_or_else(|_| Err("Image encoder stopped".into()));
             if self.desired.white_matte() == fmt.white_matte() && !stop.load(Ordering::Acquire) {
-                self.result = Some(value.map(|(image, diagnostic)| {
+                self.result = Some(value.map(|(image, diagnostic, estimated_bytes)| {
                     self.thumbnail = Some(image);
                     self.diagnostic = diagnostic;
+                    self.estimated_bytes = estimated_bytes;
                 }));
             }
         }
@@ -187,9 +217,11 @@ impl Preview {
                 .spawn(move || {
                     let _slot = slot;
                     let _permit = permit;
-                    cache
+                    let (image, diagnostic) = cache
                         .render(&draft, diagnostic, &flag)
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    let estimate = draft.estimate(&image, &flag).map_err(|e| e.to_string())?;
+                    Ok((image, diagnostic, estimate))
                 }) {
                 Ok(job) => self.job = Some((fmt, stop, job)),
                 Err(e) => self.result = Some(Err(e.to_string())),

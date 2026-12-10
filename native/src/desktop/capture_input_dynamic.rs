@@ -1,8 +1,11 @@
 //! Final capture after release selection; ordinary selections do not pre-capture pixels, preserving original dynamic range and delivery transactions.
 use super::*;
+use crate::desktop::capture_boolean_mask_delivery::{self, SelectedCapture};
 pub(super) enum Delivery {
     Copy(Image, POINT),
     Export(Image),
+    SilentOcr(Image, POINT),
+    QuickSave(Image, POINT),
     Delayed(Image, POINT),
     Recording(super::long_capture_dialog::Output),
     Image(Image, Option<POINT>),
@@ -12,6 +15,7 @@ pub(super) enum Delivery {
         origin: POINT,
         meta: Option<crate::desktop::capture_window_meta::Meta>,
         edit: bool,
+        remember_rect: bool,
     },
 }
 pub(super) fn recording_context(
@@ -60,12 +64,12 @@ fn screen(origin: POINT, width: u32, height: u32) -> Result<RECT> {
 }
 pub(super) fn acquire_with<T>(
     new_pin: bool,
-    select: impl FnOnce() -> Result<Option<(RECT, Intent)>>,
+    select: impl FnOnce() -> Result<Option<SelectedCapture>>,
     owner: impl Fn() -> Result<bool>,
     confirm_replace: impl FnOnce() -> bool,
-    capture: impl FnOnce(RECT, Intent) -> Result<Option<T>>,
+    capture: impl FnOnce(SelectedCapture) -> Result<Option<T>>,
 ) -> Result<Option<T>> {
-    let Some((screen, intent)) = select()? else {
+    let Some(selected) = select()? else {
         return Ok(None);
     };
     if !owner()? {
@@ -73,28 +77,30 @@ pub(super) fn acquire_with<T>(
     }
     // Both the selector and the discard prompt pump messages. Never prompt for
     // another document or acquire pixels on an expired confirmation.
-    if !new_pin && intent == Intent::Pin && (!confirm_replace() || !owner()?) {
+    if !new_pin && selected.intent == Intent::Pin && (!confirm_replace() || !owner()?) {
         return Ok(None);
     }
-    capture(screen, intent)
+    capture(selected)
 }
 pub(super) unsafe fn prepare(
     hwnd: HWND,
     state: &State,
-    screen: RECT,
-    intent: Intent,
+    selected: SelectedCapture,
 ) -> Result<Option<Delivery>> {
+    let (screen, intent) = (selected.screen, selected.intent);
+    let remember_rect = selected.boolean_mask.is_none();
+    let mask = std::cell::Cell::new(selected.boolean_mask);
     let mode = crate::capture_dynamic::Mode::parse(
         std::env::var("OTTER_CAPTURE_DYNAMIC_RANGE").ok().as_deref(),
     );
     // The selector (and any replacement confirmation) must leave the compositor before sampling.
     crate::desktop::smoke_timing::run("capture-release-flush", || DwmFlush())?;
-    prepare_with(
+    let mut delivery = prepare_with(
         screen,
         intent,
         || {
             crate::desktop::smoke_timing::run("capture-acquire-preview", || {
-                crate::desktop::capture::wait_quick(hwnd, screen, mode)
+                capture_boolean_mask_delivery::wait_quick_masked(hwnd, screen, mode, mask.take())
             })
             .map_err(|error| Error::new(E_FAIL, error))
         },
@@ -113,7 +119,7 @@ pub(super) unsafe fn prepare(
                 screen.bottom.abs_diff(screen.top),
             );
             crate::desktop::smoke_timing::run("capture-acquire-and-stage", || {
-                crate::desktop::capture::wait_cached(
+                capture_boolean_mask_delivery::wait_cached_masked(
                     hwnd,
                     crate::desktop::capture::CachedRequest {
                         screen,
@@ -124,12 +130,21 @@ pub(super) unsafe fn prepare(
                         stem: "Otter_hdr_capture".into(),
                         policy: state.cache_policy.get(),
                     },
+                    mask.take(),
                 )
             })
             .map(|result| result.map(|prepared| (prepared, meta)))
             .map_err(|error| Error::new(E_FAIL, error))
         },
-    )
+    )?;
+    if let Some(Delivery::Prepared {
+        remember_rect: remember,
+        ..
+    }) = &mut delivery
+    {
+        *remember = remember_rect;
+    }
+    Ok(delivery)
 }
 fn prepare_with(
     screen: RECT,
@@ -156,27 +171,32 @@ fn prepare_with(
                     origin,
                     meta,
                     edit: intent == Intent::PinAndEdit,
+                    remember_rect: true,
                 }),
             )
         }
-        Intent::CopyOnly | Intent::ExportDialog => direct()?
-            .map(|outcome| {
-                let frame = outcome
-                    .frame
-                    .into_checked_preview(screen)
-                    .map_err(|_| Error::new(E_INVALIDARG, "Invalid capture preview"))?;
-                let image = Image {
-                    width: frame.width,
-                    height: frame.height,
-                    pixels: frame.pixels,
-                };
-                Ok(if intent == Intent::CopyOnly {
-                    Delivery::Copy(image, origin)
-                } else {
-                    Delivery::Export(image)
+        Intent::CopyOnly | Intent::ExportDialog | Intent::SilentOcr | Intent::QuickSave => {
+            direct()?
+                .map(|outcome| {
+                    let frame = outcome
+                        .frame
+                        .into_checked_preview(screen)
+                        .map_err(|_| Error::new(E_INVALIDARG, "Invalid capture preview"))?;
+                    let image = Image {
+                        width: frame.width,
+                        height: frame.height,
+                        pixels: frame.pixels,
+                    };
+                    Ok(match intent {
+                        Intent::CopyOnly => Delivery::Copy(image, origin),
+                        Intent::ExportDialog => Delivery::Export(image),
+                        Intent::SilentOcr => Delivery::SilentOcr(image, origin),
+                        Intent::QuickSave => Delivery::QuickSave(image, origin),
+                        _ => unreachable!(),
+                    })
                 })
-            })
-            .transpose(),
+                .transpose()
+        }
     }
 }
 #[cfg(test)]
@@ -185,6 +205,7 @@ mod release_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::capture_boolean_mask_delivery::SelectedCapture;
     #[test]
     fn recording_delivery_retains_unknown_axis_and_source_rectangle() {
         unsafe {
@@ -255,6 +276,7 @@ mod tests {
                     origin: POINT::default(),
                     meta: None,
                     edit: false,
+                    remember_rect: true,
                 }))
             })
             .unwrap();
@@ -300,6 +322,7 @@ mod tests {
                     origin: POINT { x: -30, y: 10 },
                     meta: None,
                     edit: false,
+                    remember_rect: true,
                 }))
             })
             .unwrap();
@@ -330,13 +353,13 @@ mod tests {
             run_delivery(window.0, &state, false, |owner| {
                 acquire_with(
                     false,
-                    || Ok(Some((region, Intent::PinAndEdit))),
+                    || Ok(Some(SelectedCapture::plain(region, Intent::PinAndEdit))),
                     owner,
                     || panic!("editing a new pin must not request discard"),
-                    |region, intent| {
+                    |selected| {
                         prepare_with(
-                            region,
-                            intent,
+                            selected.screen,
+                            selected.intent,
                             || panic!("not a flat output"),
                             |_| Ok(Some((prepared(), None))),
                         )
@@ -444,6 +467,7 @@ mod tests {
                     origin: POINT::default(),
                     meta: None,
                     edit: false,
+                    remember_rect: true,
                 }))
             });
             assert!(result.is_err());

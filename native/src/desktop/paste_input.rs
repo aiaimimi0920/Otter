@@ -38,6 +38,7 @@ pub(super) enum Snapshot {
     Png(Pixels),
     Dib(Pixels),
     Files(Vec<std::path::PathBuf>),
+    PreferAnimation(Vec<std::path::PathBuf>, Box<Snapshot>),
 }
 pub(super) unsafe fn read_image(hwnd: HWND, state: &State, new_pin: bool) -> Result<Snapshot> {
     let format = RegisterClipboardFormatW(w!("PNG"));
@@ -86,8 +87,6 @@ pub(super) unsafe fn read_image(hwnd: HWND, state: &State, new_pin: bool) -> Res
             "Clipboard image exceeds input budget",
         ));
     }
-    let mut lease = crate::pixels::reserve(size)
-        .ok_or_else(|| Error::new(E_OUTOFMEMORY, "Clipboard read budget exhausted"))?;
     let pointer = GlobalLock(memory);
     if pointer.is_null() {
         return Err(Error::from_win32());
@@ -100,6 +99,13 @@ pub(super) unsafe fn read_image(hwnd: HWND, state: &State, new_pin: bool) -> Res
     if !dib && !source.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(Error::new(E_INVALIDARG, "Invalid clipboard PNG signature"));
     }
+    let animated = !dib && otter_media::anim_container_sniff::sniff_animated(source).is_some();
+    if animated {
+        otter_media::anim_sequence::check_encoded_size(size as u64)
+            .map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?;
+    }
+    let mut lease = crate::pixels::reserve(size)
+        .ok_or_else(|| Error::new(E_OUTOFMEMORY, "Clipboard read budget exhausted"))?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(size)
@@ -112,11 +118,43 @@ pub(super) unsafe fn read_image(hwnd: HWND, state: &State, new_pin: bool) -> Res
     }
     bytes.extend_from_slice(source);
     let bytes = Pixels::from_reserved(bytes, lease);
-    Ok(if dib {
+    let snapshot = if dib {
         Snapshot::Dib(bytes)
     } else {
         Snapshot::Png(bytes)
-    })
+    };
+    if animated {
+        return Ok(snapshot);
+    }
+    if let Some(paths) = new_pin.then(|| animation_candidates()).flatten() {
+        return Ok(Snapshot::PreferAnimation(paths, Box::new(snapshot)));
+    }
+    Ok(snapshot)
+}
+
+unsafe fn animation_candidates() -> Option<Vec<std::path::PathBuf>> {
+    let handle = GetClipboardData(15).ok()?;
+    let memory = HGLOBAL(handle.0);
+    let size = GlobalSize(memory);
+    if !(8..=file::MAX_BYTES).contains(&size) {
+        return None;
+    }
+    let pointer = GlobalLock(memory);
+    if pointer.is_null() {
+        return None;
+    }
+    let _lock = Lock(memory);
+    let mut paths = file::parse(std::slice::from_raw_parts(pointer.cast(), size)).ok()?;
+    paths.retain(|p| {
+        p.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                ["gif", "webp", "png"]
+                    .iter()
+                    .any(|format| ext.eq_ignore_ascii_case(format))
+            })
+    });
+    (!paths.is_empty()).then_some(paths)
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
     start_with(hwnd, state, true);
@@ -202,6 +240,14 @@ pub(super) unsafe fn deliver_at(
         }
         Snapshot::Png(bytes) => Input::Encoded(bytes),
         Snapshot::Dib(bytes) => Input::Dib(bytes),
+        Snapshot::PreferAnimation(paths, fallback) => Input::PreferAnimation(
+            paths,
+            Box::new(match *fallback {
+                Snapshot::Png(bytes) => Input::Encoded(bytes),
+                Snapshot::Dib(bytes) => Input::Dib(bytes),
+                _ => return Err(Error::from(E_INVALIDARG)),
+            }),
+        ),
         Snapshot::Files(mut paths) => {
             if new_pin {
                 Input::Files(paths)

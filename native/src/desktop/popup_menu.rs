@@ -124,6 +124,19 @@ pub(super) fn contents(state: &State, menu: HMENU, tray: bool) -> Result<Content
     });
     let history = (!tray).then(|| {
         let index = history::History::attach(&mut tree);
+        tree.push(crate::native_menu::Item {
+            command: super::capture_history_ui::COMMAND,
+            label: format!("{}\tCtrl+H", crate::ui_text::text("capture-history-menu")),
+            enabled: !state.modals.blocked() && !state.session_end.paused(),
+            checked: false,
+            radio: false,
+            default: false,
+            separator: false,
+            children: None,
+            delete: None,
+            preview: None,
+            thumbnail: None,
+        });
         history::History::new(index)
     });
     Ok(Contents {

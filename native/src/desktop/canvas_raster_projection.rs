@@ -7,22 +7,36 @@ pub(super) unsafe fn draw(
     fallback: &D2D_RECT_F,
     mapping: Option<crate::image_projection::Projection>,
     viewport: Viewport,
-) {
+    view: otter_core::pin_pixel_view::PixelViewConfig,
+) -> Result<Option<crate::desktop::pin_pixel_grid_paint::Geometry>> {
     use crate::image_projection::{Projection, Sampling};
     let Some(mapping) = mapping else {
+        let source = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: bitmap.size.0 as f32,
+            bottom: bitmap.size.1 as f32,
+        };
+        let geometry = super::super::super::pin_pixel_grid_paint::Geometry::new(
+            target,
+            *fallback,
+            source,
+            bitmap.size,
+        );
         target.DrawBitmap(
             &bitmap.bitmap,
             Some(fallback),
             1.0,
-            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            interpolation(view, geometry.step.0),
             None,
         );
-        return;
+        super::super::super::pin_pixel_grid_paint::draw_grid(target, geometry, view)?;
+        return Ok(Some(geometry));
     };
     let Some(Sampling::Region(mapping)) =
         Projection::clipped(mapping.source, mapping.target, bitmap.size)
     else {
-        return;
+        return Ok(None);
     };
     let source = rect(mapping.source);
     let r = mapping.target;
@@ -32,13 +46,31 @@ pub(super) unsafe fn draw(
         width: r.width * viewport.scale as f64,
         height: r.height * viewport.scale as f64,
     });
+    let geometry = super::super::super::pin_pixel_grid_paint::Geometry::new(
+        target,
+        destination,
+        source,
+        bitmap.size,
+    );
     target.DrawBitmap(
         &bitmap.bitmap,
         Some(&destination),
         1.0,
-        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        interpolation(view, geometry.step.0),
         Some(&source),
     );
+    super::super::super::pin_pixel_grid_paint::draw_grid(target, geometry, view)?;
+    Ok(Some(geometry))
+}
+fn interpolation(
+    view: otter_core::pin_pixel_view::PixelViewConfig,
+    zoom: f32,
+) -> D2D1_BITMAP_INTERPOLATION_MODE {
+    if view.use_nearest_neighbor(zoom) {
+        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+    } else {
+        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
+    }
 }
 fn rect(r: crate::crop_geometry::Rect) -> D2D_RECT_F {
     D2D_RECT_F {

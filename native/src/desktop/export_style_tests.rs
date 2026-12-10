@@ -10,6 +10,7 @@ fn image() -> Image {
 }
 fn styled() -> Snapshot {
     Snapshot {
+        zoom: None,
         style: Style::read(&json!({"borderWidth":2,"borderColor":"red","cornerRadius":4})).unwrap(),
         logical: (20., 10.),
     }

@@ -69,6 +69,20 @@ impl<'a> Session<'a> {
         let cap = u64::from(crate::record_webp::MAX_DURATION_MS);
         Self::open(directory, size, 60, cap, quota, now, stop, true, true)
     }
+    pub fn direct_mp4_with_fps(
+        directory: &Path,
+        size: [u16; 2],
+        fps: u32,
+        quota: u64,
+        now: u64,
+        stop: &'a AtomicBool,
+        with_audio: bool,
+    ) -> io::Result<Self> {
+        let cap = u64::from(crate::record_webp::MAX_DURATION_MS);
+        Self::open(
+            directory, size, fps, cap, quota, now, stop, true, with_audio,
+        )
+    }
     fn pcm(&mut self, bytes: &[u8]) -> io::Result<()> {
         let stream::Stream::Direct { encoder, .. } = &mut self.stream else {
             return Err(io::Error::other("PCM requires direct MP4"));
@@ -99,6 +113,7 @@ impl<'a> Session<'a> {
                 &disk.file,
                 disk_bytes,
                 size.map(u32::from),
+                fps,
                 stop,
                 loopback,
             )
@@ -248,6 +263,9 @@ impl<'a> Session<'a> {
         Ok(preview)
     }
 }
+#[cfg(test)]
+#[path = "record_direct_mp4_fps_tests.rs"]
+mod direct_mp4_fps_tests;
 #[cfg(test)]
 #[path = "record_session_tests.rs"]
 mod tests;

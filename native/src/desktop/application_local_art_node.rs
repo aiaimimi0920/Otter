@@ -127,12 +127,11 @@ impl Application {
         let document = self.prepare_window_at(
             state,
             visible,
-            crate::pin_geometry::PinRect {
-                x: rect.left.saturating_add(32).min(i32::MAX - 320),
-                y: rect.top.saturating_add(32).min(i32::MAX - 240),
-                width: 320,
-                height: 240,
-            },
+            super::add_art::child_frame(
+                rect,
+                rect.left.saturating_add(32),
+                rect.top.saturating_add(32),
+            ),
         )?;
         // Window creation/listener installation may reenter. No reentrant Win32 calls occur between final validation and publication.
         if !guard.matches(self)

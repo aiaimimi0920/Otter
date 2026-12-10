@@ -4,6 +4,7 @@ use windows::{
     Win32::{Foundation::*, Graphics::Imaging::*},
 };
 pub const MAX_EDGE: u32 = 256;
+#[derive(Clone)]
 pub struct Preview {
     pub width: u32,
     pub height: u32,

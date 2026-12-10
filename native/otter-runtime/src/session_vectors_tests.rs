@@ -257,3 +257,47 @@ fn blur_restore_preserves_two_paths_using_the_supplied_prepared_resource() {
         Err(Error::Style)
     ));
 }
+#[test]
+fn session_spotlight_blur_restores_valid_ranges_and_rejects_out_of_range() {
+    let valid = RawValue::from_string(
+        serde_json::json!({
+            "elements": [{
+                "id": "spot-1",
+                "type": "spotlight-round",
+                "zIndex": 0,
+                "x": 10,
+                "y": 10,
+                "w": 40,
+                "h": 30,
+                "style": {"width": 1, "color": "#000", "cornerRadius": 12}
+            }],
+            "serialCounter": 0,
+            "spotlightPercent": 0,
+            "spotlightBlurPx": 18
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let restored = restore(Some(&valid)).unwrap();
+    assert_eq!(restored.editor.spotlight_percent(), 0);
+    assert_eq!(restored.editor.spotlight_blur_px(), 18);
+    assert!(restored.editor.spotlight_blur_image().is_none());
+
+    let legacy = RawValue::from_string(
+        serde_json::json!({"elements": [], "serialCounter": 0, "spotlightPercent": 45}).to_string(),
+    )
+    .unwrap();
+    let legacy_restored = restore(Some(&legacy)).unwrap();
+    assert_eq!(legacy_restored.editor.spotlight_percent(), 45);
+    assert_eq!(legacy_restored.editor.spotlight_blur_px(), 0);
+
+    for bad in [
+        serde_json::json!({"elements": [], "serialCounter": 0, "spotlightPercent": 91}),
+        serde_json::json!({"elements": [], "serialCounter": 0, "spotlightBlurPx": 49}),
+        serde_json::json!({"elements": [], "serialCounter": 0, "spotlightBlurPx": -1}),
+        serde_json::json!({"elements": [], "serialCounter": 0, "spotlightBlurPx": "12"}),
+    ] {
+        let raw = RawValue::from_string(bad.to_string()).unwrap();
+        assert!(matches!(restore(Some(&raw)), Err(Error::Style)), "{bad}");
+    }
+}

@@ -1,6 +1,30 @@
 //! Prepare wheel frames before HWND geometry commits; afterward retain default size notifications for viewport/shared-chrome adaptation.
 use super::State;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus};
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+
+/// Focus restoration must recheck lifetime after synchronous native notifications.
+pub(in crate::desktop) unsafe fn focus_host(hwnd: HWND, state: &State) -> bool {
+    if state.inline_text.borrow().is_none() {
+        let focus = GetFocus();
+        if focus != hwnd && (!focus.is_invalid() || GetActiveWindow() == hwnd) {
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
+    state.lifetime.owns(hwnd)
+}
+
+pub(super) unsafe fn after_dispatch(hwnd: HWND, msg: u32, lp: LPARAM, animated: bool) {
+    if animated && !matches!(msg, WM_DESTROY | WM_NCDESTROY | WM_NCCREATE) {
+        let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+        if let Some(state) = state.as_ref().filter(|s| s.lifetime.owns(hwnd)) {
+            super::super::pin_anim_player::reconcile(hwnd, state);
+        }
+    }
+    if should_refresh_tool_panel(hwnd, msg, lp) {
+        super::super::tool_panel::refresh(hwnd);
+    }
+}
 
 pub(in crate::desktop) unsafe fn logical_point(hwnd: HWND, lp: LPARAM) -> crate::viewport::Point {
     let scale = 96.0 / windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(1) as f32;
@@ -32,10 +56,11 @@ pub(super) unsafe fn should_refresh_tool_panel(hwnd: HWND, msg: u32, lp: LPARAM)
     }
     let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State);
     if matches!(msg, WM_MOUSEMOVE | WM_PAINT)
-        && state
-            .canvas
-            .try_borrow()
-            .is_ok_and(|c| c.crop_drag.is_some())
+        && (state.pin_image_wipe.dragging()
+            || state
+                .canvas
+                .try_borrow()
+                .is_ok_and(|c| c.crop_drag.is_some()))
     {
         return false;
     }

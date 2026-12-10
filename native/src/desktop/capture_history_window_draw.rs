@@ -1,235 +1,216 @@
-//! Right-angle dark (`#12161D` + `#D9FF38`) history-panel rendering; thumbnails reuse the original 64 display primitive without degrading reused 240 images.
-use super::*;
-use crate::desktop::modal_shell;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+//! Offscreen double-buffered CaptureHistory painting with strict IntersectClipRect viewport clipping.
+use super::{
+    card_paint, chrome, grid,
+    layout::{rect, Metrics},
+    *,
+};
+use crate::desktop::{buffered_paint, modal_shell};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
 
-unsafe fn fill_rgb(dc: HDC, rect: RECT, rgb: u32) {
-    SetDCBrushColor(dc, modal_shell::bgr(rgb));
-    FillRect(dc, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
+#[derive(Default)]
+pub(super) struct PaintCache {
+    dpi: u32,
+    ui_font: Option<HFONT>,
+    badge_font: Option<HFONT>,
+    fallback: Option<crate::software_dib::Bitmap>,
 }
 
-unsafe fn frame_rgb(dc: HDC, rect: RECT, rgb: u32) {
-    SetDCBrushColor(dc, modal_shell::bgr(rgb));
-    FrameRect(dc, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
+impl PaintCache {
+    unsafe fn ensure_fonts(&mut self, dpi: u32) -> (HFONT, HFONT) {
+        let dpi = dpi.max(96);
+        if self.dpi != dpi || self.ui_font.is_none() || self.badge_font.is_none() {
+            self.release_fonts();
+            self.dpi = dpi;
+            self.ui_font = Some(make_font(layout::scaled(dpi, 12), 400));
+            self.badge_font = Some(make_font(layout::scaled(dpi, 11), 600));
+        }
+        (self.ui_font.unwrap(), self.badge_font.unwrap())
+    }
+
+    fn ensure_fallback(&mut self, width: u32, height: u32) -> Option<&crate::software_dib::Bitmap> {
+        let reuse = self
+            .fallback
+            .as_ref()
+            .is_some_and(|b| b.size.width == width && b.size.height == height);
+        if !reuse {
+            self.fallback = crate::software_dib::Bitmap::new(D2D_SIZE_U { width, height }).ok();
+        }
+        self.fallback.as_ref()
+    }
+
+    unsafe fn release_fonts(&mut self) {
+        let stock = GetStockObject(DEFAULT_GUI_FONT);
+        for font in [self.ui_font.take(), self.badge_font.take()]
+            .into_iter()
+            .flatten()
+        {
+            if font.0 != stock.0 {
+                let _ = DeleteObject(font.into());
+            }
+        }
+    }
 }
 
-unsafe fn text_rgb(dc: HDC, mut rect: RECT, text: &str, rgb: u32, align: DRAW_TEXT_FORMAT) {
-    let _ = SetBkMode(dc, TRANSPARENT);
-    let _ = SetTextColor(dc, modal_shell::bgr(rgb));
-    SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-    let mut units: Vec<u16> = text.encode_utf16().collect();
-    DrawTextW(
-        dc,
-        &mut units,
-        &mut rect,
-        align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+impl Drop for PaintCache {
+    fn drop(&mut self) {
+        unsafe {
+            self.release_fonts();
+        }
+    }
+}
+
+unsafe fn make_font(height: i32, weight: i32) -> HFONT {
+    let font = CreateFontW(
+        -height.max(8),
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        (VARIABLE_PITCH.0 | FF_SWISS.0) as u32,
+        w!("Microsoft YaHei UI"),
     );
+    if font.is_invalid() {
+        HFONT(GetStockObject(DEFAULT_GUI_FONT).0)
+    } else {
+        font
+    }
 }
 
-pub(super) unsafe fn item(state: &State, item: &DRAWITEMSTRUCT) {
-    let dc = item.hDC;
-    let saved = SaveDC(dc);
-    if saved == 0 {
-        return;
-    }
-    let rect = item.rcItem;
-    let id = item.CtlID as usize;
-    let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-    let selected = !disabled && item.itemState.0 & ODS_SELECTED.0 != 0;
-    let focused = !disabled && item.itemState.0 & ODS_FOCUS.0 != 0;
-    let hot = !disabled && !GetPropW(item.hwndItem, w!("NeuroMini.Button.Hover")).is_invalid();
-    let is_delete = id >= 300;
-    let card_rgb = if is_delete {
-        if selected {
-            0x381D22
-        } else if hot {
-            0x43242A
-        } else {
-            0x2D1A1E
-        }
-    } else if selected {
-        0x1A2029
-    } else if hot {
-        0x232A36
-    } else {
-        modal_shell::BG_CARD
-    };
-    fill_rgb(dc, rect, card_rgb);
-    let (label, thumbnail, swatch_bgr) = {
-        let data = state.data.borrow();
-        match id {
-            100..=123 => data.colors.get(id - 100).map(|entry| {
-                (
-                    entry.hex.clone(),
-                    None,
-                    Some(
-                        u32::from(entry.rgb.r)
-                            | u32::from(entry.rgb.g) << 8
-                            | u32::from(entry.rgb.b) << 16,
-                    ),
-                )
-            }),
-            200..=223 => data.screenshots.get(id - 200).map(|entry| {
-                (
-                    format!("{}×{}", entry.width, entry.height),
-                    state
-                        .view
-                        .borrow()
-                        .previews
-                        .get(entry)
-                        .map(|p| p.small.clone()),
-                    None,
-                )
-            }),
-            300..=323 => Some((
-                crate::ui_text::text_for(state.language.get(), "common-delete").into(),
-                None,
-                None,
-            )),
-            _ => None,
-        }
-        .unwrap_or_default()
-    };
-    if let Some(bgr) = swatch_bgr {
-        let swatch = RECT {
-            left: rect.left + 5,
-            top: rect.top + 5,
-            right: rect.left + 17,
-            bottom: rect.bottom - 5,
-        };
-        SetDCBrushColor(dc, COLORREF(bgr));
-        FillRect(dc, &swatch, HBRUSH(GetStockObject(DC_BRUSH).0));
-        frame_rgb(dc, swatch, modal_shell::BORDER_FIELD);
-    }
-    if let Some(thumbnail) = thumbnail {
-        let image_rect = RECT {
-            left: rect.left + 2,
-            top: rect.top + 2,
-            right: rect.right - 2,
-            bottom: rect.bottom - 20,
-        };
-        let _ = crate::image_thumbnail::draw::draw(
-            dc,
-            image_rect,
-            &thumbnail,
-            modal_shell::bgr(card_rgb).0,
-        );
-        text_rgb(
-            dc,
-            RECT {
-                top: image_rect.bottom,
-                ..rect
-            },
-            &label,
-            if disabled {
-                modal_shell::text_muted()
-            } else {
-                modal_shell::text_main()
-            },
-            DT_CENTER,
-        );
-    } else {
-        text_rgb(
-            dc,
-            RECT {
-                left: rect.left + if swatch_bgr.is_some() { 18 } else { 0 },
-                ..rect
-            },
-            &label,
-            if is_delete {
-                0xF87171
-            } else if disabled {
-                modal_shell::text_muted()
-            } else {
-                modal_shell::text_main()
-            },
-            DT_CENTER,
+pub(super) unsafe fn apply_search_font(hwnd: HWND, state: &State) {
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96);
+    let (ui_font, _) = state.paint.borrow_mut().ensure_fonts(dpi);
+    if let Ok(edit) = GetDlgItem(Some(hwnd), search::ID as i32) {
+        SendMessageW(
+            edit,
+            WM_SETFONT,
+            Some(WPARAM(ui_font.0 as usize)),
+            Some(LPARAM(1)),
         );
     }
-    let border_rgb = if focused {
-        modal_shell::accent()
-    } else if is_delete {
-        0x5C2B33
-    } else if hot {
-        0x455064
-    } else {
-        modal_shell::BORDER_CARD
-    };
-    frame_rgb(dc, rect, border_rgb);
-    let _ = RestoreDC(dc, saved);
 }
 
 pub(super) unsafe fn paint(hwnd: HWND, state: &State) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
+    render_to_dc(hwnd, state, dc);
+    let _ = EndPaint(hwnd, &ps);
+}
+
+pub(super) unsafe fn render_to_dc(hwnd: HWND, state: &State, target_dc: HDC) {
+    let Ok(metrics) = Metrics::compute(hwnd, state) else {
+        return;
+    };
+    let (w, h) = (
+        metrics.client.right - metrics.client.left,
+        metrics.client.bottom - metrics.client.top,
+    );
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let (ui_font, badge_font) = state.paint.borrow_mut().ensure_fonts(metrics.dpi);
+    if let Ok(Some(frame)) = buffered_paint::Frame::begin(target_dc, &metrics.client) {
+        render_scene(state, frame.dc, &metrics, ui_font, badge_font);
+        if frame.commit().is_ok() {
+            return;
+        }
+    }
+    let mut cache = state.paint.borrow_mut();
+    if let Some(dib) = cache.ensure_fallback(w as u32, h as u32) {
+        render_scene(state, dib.dc(), &metrics, ui_font, badge_font);
+        let _ = BitBlt(target_dc, 0, 0, w, h, Some(dib.dc()), 0, 0, SRCCOPY);
+    }
+}
+
+#[cfg(test)]
+pub(super) unsafe fn render_offscreen(hwnd: HWND, state: &State) -> crate::software_dib::Bitmap {
+    let m = Metrics::compute(hwnd, state).unwrap();
+    let size = D2D_SIZE_U {
+        width: m.client.right.max(1) as u32,
+        height: m.client.bottom.max(1) as u32,
+    };
+    let bitmap = crate::software_dib::Bitmap::new(size).unwrap();
+    render_to_dc(hwnd, state, bitmap.dc());
+    let _ = GdiFlush();
+    bitmap
+}
+
+unsafe fn render_scene(state: &State, dc: HDC, m: &Metrics, ui_font: HFONT, badge_font: HFONT) {
+    modal_shell::aa::fill(dc, m.client, modal_shell::bg_modal());
+    let grid = state.grid.borrow();
+    let (hover, focus, selected) = (grid.hover, grid.focus, &grid.selected);
+    chrome::draw_header(dc, m, focus == grid::Focus::Search);
+    let scroll = state.scroll.get();
+    let data = state.data.borrow();
+    let filter = state.filter.borrow();
+    let (colors, shots) = (&filter.colors, &filter.shots);
+    let mut color_tip = None;
+    let mut recap_tip = None;
     let saved = SaveDC(dc);
     if saved != 0 {
-        let mut rect = RECT::default();
-        let _ = GetClientRect(hwnd, &mut rect);
-        fill_rgb(dc, rect, modal_shell::bg_modal());
-        let scale = |v: i32| (i64::from(v) * GetDpiForWindow(hwnd).max(96) as i64 / 96) as i32;
-        let scroll = state.scroll.get();
-        let (empty_colors, empty_shots) = {
-            let data = state.data.borrow();
-            (data.colors.is_empty(), data.screenshots.is_empty())
-        };
-        let pad = scale(8);
-        text_rgb(
-            dc,
-            RECT {
-                left: rect.left + pad,
-                right: rect.right - pad,
-                top: scale(36) - scroll,
-                bottom: scale(64) - scroll,
-            },
-            if empty_colors {
-                crate::ui_text::text_for(state.language.get(), "capture-history-colors-empty")
-            } else {
-                crate::ui_text::text_for(state.language.get(), "capture-history-colors")
-            },
-            if empty_colors {
-                modal_shell::text_muted()
-            } else {
-                modal_shell::text_main()
-            },
-            DT_LEFT,
-        );
-        text_rgb(
-            dc,
-            RECT {
-                left: rect.left + pad,
-                right: rect.right - pad,
-                top: scale(212) - scroll,
-                bottom: scale(244) - scroll,
-            },
-            if empty_shots {
-                crate::ui_text::text_for(state.language.get(), "capture-history-images-empty")
-            } else {
-                crate::ui_text::text_for(state.language.get(), "capture-history-images")
-            },
-            if empty_shots {
-                modal_shell::text_muted()
-            } else {
-                modal_shell::text_main()
-            },
-            DT_LEFT,
-        );
-        let status = state.status.borrow().clone();
-        if !status.is_empty() {
-            text_rgb(
-                dc,
-                RECT {
-                    left: rect.left + pad,
-                    right: rect.right - pad,
-                    top: rect.bottom - scale(28),
-                    ..rect
-                },
-                &status,
-                0xF87171,
-                DT_CENTER,
-            );
+        if IntersectClipRect(dc, 0, m.header_bottom, m.client.right, m.footer_top)
+            != GDI_REGION_TYPE(0)
+        {
+            let ctx = card_paint::CardContext {
+                metrics: m,
+                font: ui_font,
+                badge_font,
+                hover,
+                focus,
+                selected,
+            };
+            color_tip = chrome::draw_colors(dc, &data, colors, &ctx, scroll);
+            let view = state.view.borrow();
+            for row in m.visible_shot_rows(shots.len(), scroll) {
+                for col in 0..m.columns as usize {
+                    let rank = row * m.columns as usize + col;
+                    let Some(&slot) = shots.get(rank) else { break };
+                    if let Some(shot) = data.screenshots.get(slot) {
+                        if let Some(rec) = card_paint::draw_shot_card(
+                            dc,
+                            rank,
+                            shot,
+                            view.previews.get(shot),
+                            &ctx,
+                            scroll,
+                        ) {
+                            recap_tip = Some(rec);
+                        }
+                    }
+                }
+            }
+            drop(view);
+            if shots.is_empty() {
+                let y = m.header_bottom + m.shots_top + m.scale(24);
+                let empty_rc = rect(m.margin, y, m.client.right - m.margin, y + m.scale(32));
+                let msg =
+                    crate::ui_text::text_for(state.language.get(), "capture-history-images-empty");
+                card_paint::draw_text(
+                    dc,
+                    ui_font,
+                    empty_rc,
+                    msg,
+                    modal_shell::text_muted(),
+                    DT_CENTER,
+                );
+            }
+            chrome::draw_scrollbar(dc, m, scroll);
         }
         let _ = RestoreDC(dc, saved);
     }
-    let _ = EndPaint(hwnd, &ps);
+    chrome::draw_footer(dc, state, m, ui_font, badge_font, selected.len(), hover);
+    chrome::draw_hover_overlay(
+        dc,
+        m,
+        badge_font,
+        state.language.get(),
+        color_tip,
+        recap_tip,
+    );
 }

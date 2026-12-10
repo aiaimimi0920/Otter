@@ -91,6 +91,8 @@ pub const GLOBAL: &[(&str, u8)] = &[
     ("shortcuts.toggle", 0),
     ("capture.record", 0),
     ("canvas.whiteboard", 0),
+    ("capture.ocr", 0),
+    ("capture.quick-save", 0),
 ];
 pub const CANVAS: &[(&str, u8)] = &[
     ("tool.pan", b'V'),
@@ -252,5 +254,52 @@ mod tests {
             };
             assert!(p.validate().is_err());
         }
+    }
+    #[test]
+    fn silent_ocr_and_quick_save_defaults_custom_conflicts_and_legacy_json() {
+        let mut p = Policy::default();
+        assert_eq!(p.chord("capture.ocr"), None);
+        assert_eq!(p.chord("capture.quick-save"), None);
+        assert!(p.validate().is_ok());
+
+        p.bindings.push(binding("capture.ocr", b'T', CTRL | ALT));
+        p.bindings
+            .push(binding("capture.quick-save", b'S', CTRL | ALT));
+        assert!(p.validate().is_ok());
+        assert_eq!(
+            p.chord("capture.ocr"),
+            Some(Chord {
+                key: b'T',
+                modifiers: CTRL | ALT,
+            })
+        );
+        assert_eq!(
+            p.chord("capture.quick-save"),
+            Some(Chord {
+                key: b'S',
+                modifiers: CTRL | ALT,
+            })
+        );
+
+        let mut conflict_primary = Policy::default();
+        conflict_primary
+            .bindings
+            .push(binding("capture.ocr", b'1', CTRL));
+        assert_eq!(conflict_primary.validate(), Err("shortcut_conflict"));
+
+        let mut conflict_pair = Policy::default();
+        conflict_pair
+            .bindings
+            .push(binding("capture.ocr", b'9', CTRL | SHIFT));
+        conflict_pair
+            .bindings
+            .push(binding("capture.quick-save", b'9', CTRL | SHIFT));
+        assert_eq!(conflict_pair.validate(), Err("shortcut_conflict"));
+
+        let legacy_json = r#"{"bindings":[{"action":"capture.region","chord":{"key":49,"modifiers":2}}],"fullscreen":{"enabled":false,"scope":"games_only"}}"#;
+        let legacy: Policy = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.validate().is_ok());
+        assert_eq!(legacy.chord("capture.ocr"), None);
+        assert_eq!(legacy.chord("capture.quick-save"), None);
     }
 }

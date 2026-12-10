@@ -63,6 +63,10 @@ pub mod loom_handshake;
 pub mod loom_parameter_state;
 pub mod parameter_file;
 #[cfg(windows)]
+pub use capture_wgc::recording::follow_region as record_follow_region;
+#[cfg(windows)]
+pub mod record_audio_edit;
+#[cfg(windows)]
 pub mod record_session;
 pub mod resize_job;
 pub mod session_parameters;
