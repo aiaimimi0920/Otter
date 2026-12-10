@@ -82,6 +82,7 @@ pub(crate) fn encode_selected(
         "outputs",
         "executionConfig",
         "stickerEditPropagation",
+        "translationUserEdits",
     ] {
         fields.remove(key);
     }

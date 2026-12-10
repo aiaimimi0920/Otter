@@ -61,6 +61,27 @@ pub(super) struct Pending {
     pub point: POINT,
 }
 
+pub(super) unsafe fn caption_right_up(
+    hwnd: HWND,
+    state: &State,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    // DefWindowProc does not generate a context menu for a borderless HTCAPTION.
+    let pinned = state.canvas.borrow().pinned;
+    if pinned && wp.0 == HTCAPTION as usize {
+        // Reenter the existing menu admission with screen coordinates and no Canvas borrow.
+        SendMessageW(
+            hwnd,
+            WM_CONTEXTMENU,
+            Some(WPARAM(hwnd.0 as usize)),
+            Some(lp),
+        )
+    } else {
+        DefWindowProcW(hwnd, WM_NCRBUTTONUP, wp, lp)
+    }
+}
+
 pub(super) unsafe fn show(hwnd: HWND, state: &State, position: LPARAM) -> Result<()> {
     if !super::display_snapshot::ready(state)
         || (state.canvas.borrow().pinned && super::pin_click_through::drafting(state))

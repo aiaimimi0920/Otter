@@ -1,0 +1,200 @@
+use super::*;
+use crate::translation_block_layout::{self as layout, Alignment, Metrics};
+
+const SIZE: (u32, u32) = (200, 60);
+const BLOCK: PixelRect = PixelRect {
+    x: 64,
+    y: 20,
+    width: 72,
+    height: 22,
+};
+
+fn fixture(mut rgb: impl FnMut(usize, usize) -> Rgb, alpha: u8) -> Vec<u8> {
+    let mut pixels = Vec::new();
+    for y in 0..SIZE.1 as usize {
+        for x in 0..SIZE.0 as usize {
+            let [r, g, b] = rgb(x, y).map(|v| ((v as u16 * alpha as u16 + 127) / 255) as u8);
+            pixels.extend([b, g, r, alpha]);
+        }
+    }
+    pixels
+}
+
+fn stroke(pixels: &mut [u8], ink: Rgb) -> Vec<(usize, usize)> {
+    let mut points = Vec::new();
+    for (dx, dy) in [(0, 0), (22, 2), (41, 0)] {
+        for y in (23 + dy)..(36 + dy) {
+            for x in (72 + dx)..(81 + dx) {
+                if x == 72 + dx || x == 80 + dx || y == 29 + dy {
+                    let i = (y * SIZE.0 as usize + x) * 4;
+                    let alpha = pixels[i + 3] as u16;
+                    for (channel, v) in pixels[i..i + 3].iter_mut().zip(ink.into_iter().rev()) {
+                        *channel = ((v as u16 * alpha + 127) / 255) as u8;
+                    }
+                    points.push((x, y));
+                }
+            }
+        }
+    }
+    points
+}
+
+fn channel_error(a: &[u8], b: &[u8]) -> u8 {
+    a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+}
+
+#[test]
+fn translation_inpaint_preserves_linear_and_bilinear_fields() {
+    for (name, gradient, alpha, ink) in [
+        ("horizontal", (1, 0, 0), 255, [255; 3]),
+        ("diagonal", (1, 3, 0), 255, [255; 3]),
+        ("bilinear", (1, 2, 1), 255, [255; 3]),
+        ("light card", (0, 0, 0), 251, [15, 23, 42]),
+    ] {
+        let baseline = fixture(
+            |x, y| {
+                if name == "light card" {
+                    return [226, 232, 240];
+                }
+                let d = (gradient.0 * x + gradient.1 * y) / 9 + gradient.2 * x * y / 1700;
+                [25 + d as u8, 35 + d as u8, 96 + d as u8]
+            },
+            alpha,
+        );
+        let mut drawn = baseline.clone();
+        let points = stroke(&mut drawn, ink);
+        let source = Pixels::from(drawn);
+        let patch = inpaint_block(&source, SIZE, BLOCK, false).unwrap();
+        assert_eq!(patch.kind, BackdropKind::Inpaint, "{name}");
+        assert!(
+            channel_error(&patch.ink, &ink) <= 2,
+            "{name}: {:?}",
+            patch.ink
+        );
+        assert!(
+            color::contrast(patch.ink, patch.background) >= 4.5,
+            "{name}"
+        );
+        let mut max_error = 0;
+        for y in patch.rect.y..patch.rect.bottom() {
+            for x in patch.rect.x..patch.rect.right() {
+                let src = (y * SIZE.0 as usize + x) * 4;
+                let dst = ((y - patch.rect.y) * patch.rect.width + x - patch.rect.x) * 4;
+                let p = &patch.pixels[dst..dst + 4];
+                max_error = max_error.max(channel_error(p, &baseline[src..src + 4]));
+                assert_eq!(p[3], alpha);
+                assert!(p[..3].iter().all(|&c| c <= alpha));
+            }
+        }
+        assert!(max_error <= 3, "{name}: channel error {max_error}");
+        let (x, y) = points[0];
+        let native = (y * SIZE.0 as usize + x) * 4;
+        assert_ne!(&source[native..native + 4], &baseline[native..native + 4]);
+    }
+}
+
+#[test]
+fn translation_inpaint_frosts_high_frequency_photos_and_user_selected_overlays() {
+    let checker = Pixels::from(fixture(
+        |x, y| {
+            if (x + y) % 2 == 0 {
+                [20, 24, 35]
+            } else {
+                [240, 230, 220]
+            }
+        },
+        181,
+    ));
+    let photo = inpaint_block(&checker, SIZE, BLOCK, false).unwrap();
+    assert!(photo
+        .pixels
+        .chunks_exact(4)
+        .all(|p| { p[3] == 181 && p[..3].iter().all(|&channel| channel <= p[3]) }));
+    let uniform = Pixels::from(fixture(|_, _| [73, 105, 120], 255));
+    let forced = inpaint_block(&uniform, SIZE, BLOCK, true).unwrap();
+    for patch in [&photo, &forced] {
+        assert_eq!(patch.kind, BackdropKind::FrostedScrim);
+        assert!(color::contrast(patch.ink, patch.background) >= 4.5);
+    }
+    let left_top = (photo.rect.y * SIZE.0 as usize + photo.rect.x) * 4;
+    assert_eq!(&photo.pixels[..4], &checker[left_top..left_top + 4]);
+    let interior = (5 * photo.rect.width + 6) * 4;
+    let original = ((photo.rect.y + 5) * SIZE.0 as usize + photo.rect.x + 6) * 4;
+    assert_ne!(
+        &photo.pixels[interior..interior + 4],
+        &checker[original..original + 4]
+    );
+}
+
+#[test]
+fn translation_color_fit_calibrates_weak_or_missing_ink() {
+    for shade in 0..=255u8 {
+        let bg = [shade; 3];
+        let initial = [shade.saturating_sub(5); 3];
+        let rgb = color::calibrate(initial, bg);
+        assert!(color::contrast(rgb, bg) >= 4.5, "shade {shade}: {rgb:?}");
+    }
+    for color in [
+        [11, 42, 92],
+        [23, 181, 190],
+        [139, 112, 104],
+        [216, 112, 12],
+    ] {
+        assert!(super::color::contrast(super::color::calibrate(color, color), color) >= 4.5);
+    }
+}
+
+#[test]
+fn translation_layout_shrinks_and_wraps_chinese_but_centers_short_button_text() {
+    let estimate = |s: &str| {
+        let chars = s
+            .chars()
+            .map(|c| if c.is_ascii() { 0.54 } else { 1. })
+            .sum::<f32>();
+        move |em: f32, width: f32| {
+            let lines = (chars * em / width).ceil().max(1.);
+            Metrics {
+                width: (chars * em).min(width),
+                height: lines * em * 1.1,
+                lines: lines as u32,
+            }
+        }
+    };
+    let box_ = PixelRect {
+        x: 0,
+        y: 0,
+        width: 63,
+        height: 42,
+    };
+    let size = layout::text_extent(box_);
+    let short_measure = estimate("Run");
+    let short = layout::fit(box_, 1, short_measure);
+    let long_measure = estimate("请确认已经同步文件");
+    let long = layout::fit(box_, 1, long_measure);
+    assert!(short.fully_visible);
+    assert_eq!(short.alignment, Alignment::Center);
+    assert_eq!(long.alignment, Alignment::Paragraph);
+    assert!(long.fully_visible && long.em < short.em);
+    let measured = long_measure(long.em, size[0]);
+    assert!(measured.lines > 1 && measured.width <= size[0] && measured.height <= size[1]);
+}
+
+#[test]
+fn translation_layout_clips_at_physical_canvas_and_inpaint_admits_exact_stride() {
+    assert_eq!(
+        PixelRect::clipped([-1.2, 19.6, 12.9, 100.], SIZE),
+        Some(PixelRect {
+            x: 0,
+            y: 19,
+            width: 12,
+            height: 41,
+        })
+    );
+    assert!(PixelRect::clipped([0., f64::NAN, 10., 10.], SIZE).is_none());
+    assert!(PixelRect::clipped([-3., 0., 2., 1.], SIZE).is_none());
+    let malformed = Pixels::from(vec![0; 4]);
+    assert_eq!(
+        inpaint_block(&malformed, SIZE, BLOCK, false).unwrap_err(),
+        Error::Geometry
+    );
+}

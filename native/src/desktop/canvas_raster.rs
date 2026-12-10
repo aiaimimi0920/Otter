@@ -122,6 +122,128 @@ pub(super) struct Resources {
     preview: crate::desktop::erase_preview::Cache,
 }
 
+use crate::desktop::{
+    annotations::{self, magnifier::Pass},
+    effect_cache, frame_style_draw,
+    translation_export_bake::Frozen,
+};
+
+impl super::Target {
+    pub(super) unsafe fn sync_local(
+        &mut self,
+        editor: &Editor,
+        base: Option<&Image>,
+        translation: Option<&Frozen>,
+        keep_translated_effects: bool,
+        animated: bool,
+    ) -> Result<()> {
+        if let Some(translation) = translation {
+            if !self
+                .translation_effects
+                .as_ref()
+                .is_some_and(|(key, stamp, _)| key == translation && stamp.matches(editor))
+            {
+                self.translation_effects = None;
+                let effects =
+                    crate::desktop::export::source_resolution::source_blur::prepare_translation(
+                        translation,
+                        editor,
+                        None,
+                        &false.into(),
+                    )?;
+                self.translation_effects =
+                    Some((translation.clone(), editor.document_stamp(), effects));
+            }
+        } else if !keep_translated_effects {
+            self.translation_effects = None;
+        }
+        self.raster.sync_animation(
+            self.surface.resource_target(),
+            translation.map(|t| &t.0.base).or(base),
+            editor,
+            animated,
+        )
+    }
+}
+
+pub(super) struct Local<'a> {
+    pub target: &'a ID2D1RenderTarget,
+    pub brush: &'a ID2D1SolidColorBrush,
+    pub editor: &'a Editor,
+    pub viewport: Viewport,
+    pub translation: Option<&'a Frozen>,
+    pub editing: Option<usize>,
+}
+
+impl Local<'_> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) unsafe fn draw(
+        self,
+        image: &Image,
+        erasing: Option<&crate::erase_job::Request>,
+        frame: &frame_style_draw::Frame,
+        raster: &mut Resources,
+        effects: &mut effect_cache::Cache,
+        preview: annotations::Preview<'_>,
+        pass: Pass<'_>,
+    ) -> Result<()> {
+        let Self {
+            target,
+            brush,
+            editor,
+            viewport,
+            translation,
+            editing,
+        } = self;
+        let Geometry {
+            base,
+            clip,
+            projection,
+        } = Geometry::new(image, Some(editor), viewport);
+        let erasing = erasing.filter(|request| {
+            request.revision == editor.revision()
+                && editor
+                    .layers()
+                    .is_some_and(|layers| layers.same_storage(&request.source))
+        });
+        let _clipped = crate::desktop::render_frame::Clip::push(target, &clip);
+        let border = || frame.border_over_clip(target, &clip);
+        annotations::draw_scene(
+            target,
+            brush,
+            editor,
+            viewport,
+            preview,
+            effects,
+            pass,
+            Some(annotations::RasterScene {
+                opacity: 1.0,
+                allow_blur: erasing.is_none(),
+                sharp: &mut |with_border| {
+                    raster.draw_interleaved(
+                        target,
+                        &base,
+                        &clip,
+                        erasing,
+                        (viewport, projection),
+                        || {
+                            if let Some(t) = translation {
+                                t.0.draw(target, brush, viewport, 1., editing)?;
+                            }
+                            if with_border {
+                                border()
+                            } else {
+                                Ok(())
+                            }
+                        },
+                    )
+                },
+                border: &mut || border(),
+            }),
+        )
+    }
+}
+
 impl Resources {
     #[cfg(test)]
     pub(super) unsafe fn draw(

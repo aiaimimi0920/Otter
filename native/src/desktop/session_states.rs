@@ -77,9 +77,10 @@ impl Parts {
             let mut state = State::new(None, true)?;
             state.unit_id = unit.clone();
             *state.extension_document.borrow_mut() =
-                crate::desktop::extension_document::Owner::restore(
+                crate::desktop::extension_document::Owner::restore_with_translations(
                     placement.extension_state.clone(),
                     placement.extension_propagation.as_deref(),
+                    placement.translation_user_edits.as_deref(),
                 );
             state.extension_document.borrow_mut().legacy_text = placement.legacy_text.clone();
             state.sticker_input.restore(images.sticker.clone());

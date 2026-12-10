@@ -38,6 +38,12 @@ pub(super) fn prepare(
             node_settings: crate::unit_node_settings::Settings::read(window)
                 .map_err(|message| Error::new(E_INVALIDARG, message))?,
             extension_state: crate::unit_attachment_store::Store::restore(window.extension_state),
+            translation_user_edits: window
+                .translation_user_edits
+                .filter(|raw| {
+                    raw.get().len() <= super::super::translation_overrides::MAX_SAVED_BYTES
+                })
+                .map(|raw| std::sync::Arc::from(raw.to_owned())),
             legacy_text: crate::sticker_extra_text::Legacy::restore(
                 window.ocr_result,
                 window.translation_result,

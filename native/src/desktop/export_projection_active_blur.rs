@@ -7,6 +7,16 @@ pub(in crate::desktop) fn prepare_active(
     geometry: &Frame,
     cancel: &AtomicBool,
 ) -> Result<Editor> {
+    prepare_active_with_translation(image, editor, geometry, None, cancel)
+}
+
+pub(super) fn prepare_active_with_translation(
+    image: &Image,
+    editor: &Editor,
+    geometry: &Frame,
+    translation: Option<&style::Snapshot>,
+    cancel: &AtomicBool,
+) -> Result<Editor> {
     check(cancel)?;
     // Local blur uses its historical pre-erasure sampling contract.
     // Spotlight is attached separately, against the final raster.
@@ -49,6 +59,7 @@ pub(in crate::desktop) fn prepare_active(
             clip,
             mask,
             false,
+            translation,
             cancel,
         )?;
         cache.try_reserve(1).map_err(|_| {
@@ -66,6 +77,7 @@ pub(super) fn prepare_spotlight(
     image: &Image,
     editor: &Editor,
     geometry: &Frame,
+    translation: Option<&style::Snapshot>,
     cancel: &AtomicBool,
 ) -> Result<BlurImage> {
     let parent = geometry.layout(image, editor)?;
@@ -90,6 +102,7 @@ pub(super) fn prepare_spotlight(
         None,
         (1.0, 1.0),
         true,
+        translation,
         cancel,
     )
 }
@@ -105,6 +118,7 @@ fn prepare_spec(
     effect_clip: Option<Rect>,
     effect_mask_scale: (f32, f32),
     spotlight: bool,
+    translation: Option<&style::Snapshot>,
     cancel: &AtomicBool,
 ) -> Result<BlurImage> {
     let output = (
@@ -146,7 +160,7 @@ fn prepare_spec(
     if !has_overlay {
         layout.base_clip = intersection(layout.base_clip, clip);
     }
-    let sampled = source_sample::readback(image, &layout, cancel)?;
+    let sampled = source_sample::readback_with_translation(image, &layout, translation, cancel)?;
     let sx = output.0 as f64 / frame.width;
     let sy = output.1 as f64 / frame.height;
     let layers = editor.layers();

@@ -69,6 +69,7 @@ fn matches_snapshot(snapshot: &str, instance: &str) -> Result<bool, String> {
         "outputs",
         "executionConfig",
         "stickerEditPropagation",
+        "translationUserEdits",
     ] {
         expected.remove(key);
     }

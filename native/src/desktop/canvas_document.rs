@@ -89,6 +89,7 @@ impl Canvas {
             show_lock_marks: false,
             frame_style: Default::default(),
             extension_views: None,
+            translation: None,
             minified: None,
             minified_source: None,
             minified_opacity: 0.9,

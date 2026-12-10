@@ -19,6 +19,7 @@ pub(super) struct Preview<'a> {
     pub replacement: Option<(usize, &'a Stroke)>,
     pub group: &'a [(usize, Stroke)],
     pub hidden: Option<usize>,
+    pub translation_effects: Option<&'a Editor>,
 }
 pub(super) struct RasterScene<'a> {
     pub opacity: f32,
@@ -71,6 +72,7 @@ pub(super) unsafe fn draw_preview_excluding(
             replacement,
             group: &[],
             hidden,
+            translation_effects: None,
         },
         cache,
         Pass::Plain,
@@ -97,6 +99,7 @@ pub unsafe fn draw_group_preview(
             replacement: None,
             group,
             hidden: None,
+            translation_effects: None,
         },
         cache,
         Pass::Plain,
@@ -121,6 +124,7 @@ pub unsafe fn draw_committed(
             replacement: None,
             group: &[],
             hidden: None,
+            translation_effects: None,
         },
         cache,
         Pass::Plain,
@@ -165,6 +169,7 @@ pub(super) unsafe fn draw_scene(
         replacement,
         group,
         hidden,
+        translation_effects,
     } = preview_state;
     let strokes = || {
         // All group producers build previews in sorted selection order; merge in one pass per rank.
@@ -201,10 +206,12 @@ pub(super) unsafe fn draw_scene(
     }
     // Previews retain official IDs but must not replace committed geometry caches; committed entries also survive hiding/transforms.
     active_ids.extend(editor.elements().iter().map(Stroke::annotation_id));
-    let spot_blur = editor
+    let spot_editor = translation_effects.unwrap_or(editor);
+    let spot_blur = spot_editor
         .has_spotlight()
-        .then(|| editor.spotlight_blur_image())
+        .then(|| spot_editor.spotlight_blur_image())
         .flatten();
+    let translated_blur = |index: usize| translation_effects?.elements().get(index)?.blur.as_ref();
     let spot_strokes = || {
         strokes()
             .filter(|(_, s, _)| s.tool.spotlight())
@@ -222,7 +229,7 @@ pub(super) unsafe fn draw_scene(
     if blur || spot_blur.is_some() {
         cache.retain_blurs(
             strokes()
-                .filter_map(|(_, stroke, _)| stroke.blur.as_ref())
+                .filter_map(|(index, stroke, _)| translated_blur(index).or(stroke.blur.as_ref()))
                 .chain(spot_blur),
         );
     }
@@ -298,6 +305,11 @@ pub(super) unsafe fn draw_scene(
             }
             if rank == 4 {
                 magnifier::draw(target, pass, stroke, position)?;
+            } else if let Some(texture) =
+                translated_blur(index).filter(|_| stroke.tool == Tool::Blur)
+            {
+                let _rotation = super::annotation_rotation::apply(target, stroke, position);
+                super::annotation_blur::draw_with_image(target, stroke, position, cache, texture)?;
             } else {
                 draw_stroke(target, brush, stroke, position, cacheable, cache)?;
             }

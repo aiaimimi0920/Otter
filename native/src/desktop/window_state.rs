@@ -38,6 +38,7 @@ pub(crate) struct State {
     pub(super) extension_notices: RefCell<extension_notices::Notices>,
     pub(super) extension_document: RefCell<extension_document::Owner>,
     pub(super) extension_overlay: RefCell<extension_overlay::Cache>,
+    pub(super) translation_input: translation_gesture::Input,
     pub(super) authorization: std::rc::Rc<RefCell<device_authorization_ui::View>>,
     pub(super) selected_art: RefCell<Option<capability_selection::Selection>>,
     /// Session Art type is independent of capability availability; missing bindings must not degrade into ordinary pins.

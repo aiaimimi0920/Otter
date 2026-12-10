@@ -10,9 +10,9 @@ fn image() -> Image {
 }
 fn styled() -> Snapshot {
     Snapshot {
-        zoom: None,
         style: Style::read(&json!({"borderWidth":2,"borderColor":"red","cornerRadius":4})).unwrap(),
         logical: (20., 10.),
+        ..Default::default()
     }
 }
 fn pixels(s: Snapshot, image: &Image, editor: &Editor, opacity: f32) -> Image {

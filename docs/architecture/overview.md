@@ -36,6 +36,12 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 - The structured OCR reader consumes declared table/formula attachments for the current static pin. Its protected preview selects logical cells for local file export; only explicit formula activation can publish LaTeX through the checked text clipboard path. Recognition, image transfer and extension command execution are not part of this path.
 
+- Static pin translation checks the original OCR attachment binding before showing
+  local inpainting or a frosted fallback. Inline edits live in a separate
+  source-revision/digest-bound workspace record, never in the attachments.
+  Copy and export replay the replacement backdrop and DirectWrite text below
+  annotations. Peek and edit controls remain presentation-only.
+
 - `canvas.whiteboard` opens a transparent composition surface on the owner's monitor from the tray or an explicitly assigned shortcut. Only focused client input draws a laser trail or bounded local editor vectors. Holding Shift makes just this HWND pass pointer hits through; a focused release restores it, while focus loss or a missing release closes the session. Closing drops the editor, toolbar, timer and graph. No desktop pixels enter a document or an export.
   `whiteboard_handoff` owns one bounded snapshot between board retirement and a separate selector. A board can issue it once. The selector checks its target on messages and timer ticks; the first mismatch or expiry drops the vectors even if the old geometry returns. Only a fresh confirmation for the same display, physical bounds, DPI and board generation can move them out. The 15-second budget starts before retirement; the receipt lasts at most another two seconds within that budget. In private-window tests the selector paints its own opaque geometry plane, never the desktop, and a separate Enter confirms the painted selection. Only a synthetic tile is composed. There is **no production capture command**: real display identity, destination and user confirmation across modal teardown still require platform verification. The normal live chooser primes a loupe and frozen selectors already hold a frame; neither should be substituted, nor should capture protection be changed.
 

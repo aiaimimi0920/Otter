@@ -29,7 +29,10 @@ pub(super) fn locally_settled(c: &Canvas) -> bool {
 }
 
 pub(super) fn ready(s: &super::State) -> bool {
-    s.inline_text.borrow().is_none() && settled(&s.canvas.borrow())
+    let c = s.canvas.borrow();
+    s.inline_text.borrow().is_none()
+        && settled(&c)
+        && c.translation.as_ref().is_none_or(|t| t.editing.is_none())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,6 +48,17 @@ pub(super) struct Stamp {
     opacity: f32,
     style: super::export::style::Snapshot,
     rulers: Option<Rulers>,
+    translation: Option<Arc<()>>,
+}
+fn translation_id(canvas: &Canvas, frame: Option<&Frame>) -> Option<Arc<()>> {
+    super::translation_layer::visible(canvas, frame).map(|t| t.0.identity.clone())
+}
+fn same_id(a: Option<&Arc<()>>, b: Option<&Arc<()>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
 }
 impl Stamp {
     pub fn same(&self, other: &Self) -> bool {
@@ -52,6 +66,7 @@ impl Stamp {
             && self.opacity == other.opacity
             && self.style == other.style
             && self.rulers == other.rulers
+            && same_id(self.translation.as_ref(), other.translation.as_ref())
             && match (&self.display, &other.display) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -64,6 +79,7 @@ impl Stamp {
             display: frame.map(|frame| frame.identity.clone()),
             opacity: canvas.normal_opacity,
             style: super::export::style::Snapshot::capture_with_frame(canvas, frame),
+            translation: translation_id(canvas, frame),
             rulers: frame
                 .is_none()
                 .then_some(Rulers::Output(canvas.ruler.list.output_revision)),
@@ -87,6 +103,10 @@ impl Stamp {
         self.document.matches(&canvas.editor)
             && self.opacity == canvas.normal_opacity
             && self.style == super::export::style::Snapshot::capture_with_frame(canvas, frame)
+            && same_id(
+                self.translation.as_ref(),
+                translation_id(canvas, frame).as_ref(),
+            )
             && self.rulers.is_none_or(|r| match r {
                 Rulers::Output(revision) => revision == canvas.ruler.list.output_revision,
                 Rulers::Overlay(revision, enabled) => {

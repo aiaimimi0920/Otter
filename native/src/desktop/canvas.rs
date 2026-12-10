@@ -66,6 +66,11 @@ pub use capture::CaptureSource;
 struct Target {
     identity: std::rc::Rc<()>,
     effects: super::effect_cache::Cache,
+    translation_effects: Option<(
+        super::translation_export_bake::Frozen,
+        crate::editor::DocumentStamp,
+        Option<Editor>,
+    )>,
     brush: ID2D1SolidColorBrush,
     raster: raster::Resources,
     image_wipe: image_wipe::Resources,
@@ -144,6 +149,7 @@ pub struct Canvas {
     pub(super) show_lock_marks: bool,
     pub(super) frame_style: crate::pin_frame_style::Style,
     pub(super) extension_views: Option<super::extension_visuals::Bound>,
+    pub(super) translation: Option<super::translation_layer::Layer>,
     pub(super) minified: Option<minified::Presentation>,
     pub(super) minified_source: Option<minified_source::Source>,
     pub(super) minified_opacity: f32,
@@ -218,6 +224,14 @@ impl Canvas {
         unsafe {
             let size = D2D_SIZE_U { width, height };
             self.ensure_target(hwnd, size, dpi)?;
+            let translation = if animation.is_none() {
+                super::translation_layer::visible(self, None)
+            } else {
+                None
+            };
+            let translation_hud = self.translation.as_ref().is_some_and(|layer| {
+                animation.is_none() && !self.crop_mode && layer.current(self, None)
+            });
             let resources = self.target.as_mut().unwrap();
             resources.raster.pixel_view = if self.pinned {
                 self.pixel_view
@@ -258,14 +272,20 @@ impl Canvas {
             };
             let resources = self.target.as_mut().unwrap();
             resources.surface.resize(size)?;
-            let target = resources.surface.resource_target();
-            resources.raster.sync_animation(
-                target,
-                self.image.as_ref(),
+            resources.sync_local(
                 &self.editor,
+                self.image.as_ref(),
+                translation.as_ref(),
+                translation_hud,
                 animation.is_some(),
             )?;
-            target.SetDpi(dpi as f32, dpi as f32);
+            let translation_effects = translation
+                .as_ref()
+                .and_then(|_| resources.translation_effects.as_ref()?.2.as_ref());
+            resources
+                .surface
+                .resource_target()
+                .SetDpi(dpi as f32, dpi as f32);
             let mut lens = None;
             let confirmed = resources.surface.draw(|target| {
                 super::annotations::magnifier::scene(
@@ -290,23 +310,7 @@ impl Canvas {
                             super::frame_style_draw::Frame::new(self.frame_style, size, dpi);
                         let rounded = frame.clip(target, &self.factory)?;
                         if let Some(image) = &self.image {
-                            let raster::Geometry {
-                                base,
-                                clip,
-                                projection,
-                            } = raster::Geometry::new(image, Some(&self.editor), self.viewport);
-                            let erasing = self
-                                .erase_gesture
-                                .as_ref()
-                                .or(self.erase_display.as_ref())
-                                .filter(|request| {
-                                    request.revision == self.editor.revision()
-                                        && self.editor.layers().is_some_and(|layers| {
-                                            layers.same_storage(&request.source)
-                                        })
-                                });
-                            let clipped = super::render_frame::Clip::push(target, &clip);
-                            let pending = if !self.group_preview.is_empty() {
+                            let mut pending = if !self.group_preview.is_empty() {
                                 super::annotations::Preview {
                                     draft: true,
                                     group: &self.group_preview,
@@ -327,33 +331,24 @@ impl Canvas {
                                     ..Default::default()
                                 }
                             };
-                            let border = || frame.border_over_clip(target, &clip);
-                            let drawing = super::annotations::draw_scene(
+                            pending.translation_effects = translation_effects;
+                            raster::Local {
                                 target,
-                                &resources.brush,
-                                &self.editor,
-                                self.viewport,
-                                pending,
+                                brush: &resources.brush,
+                                editor: &self.editor,
+                                viewport: self.viewport,
+                                translation: translation.as_ref(),
+                                editing: self.translation.as_ref().and_then(|l| l.editing),
+                            }
+                            .draw(
+                                image,
+                                self.erase_gesture.as_ref().or(self.erase_display.as_ref()),
+                                &frame,
+                                &mut resources.raster,
                                 &mut resources.effects,
+                                pending,
                                 pass,
-                                Some(super::annotations::RasterScene {
-                                    opacity: 1.0,
-                                    allow_blur: erasing.is_none(),
-                                    sharp: &mut |with_border| {
-                                        resources.raster.draw_interleaved(
-                                            target,
-                                            &base,
-                                            &clip,
-                                            erasing,
-                                            (self.viewport, projection),
-                                            || if with_border { border() } else { Ok(()) },
-                                        )
-                                    },
-                                    border: &mut || border(),
-                                }),
-                            );
-                            drop(clipped);
-                            drawing?;
+                            )?;
                             if pass.lower() {
                                 return Ok(());
                             }
@@ -367,6 +362,15 @@ impl Canvas {
                                 )?;
                             }
                             drop(rounded);
+                            if translation_hud {
+                                super::translation_hud::draw(
+                                    self.viewport,
+                                    self.translation.as_ref().unwrap(),
+                                    self.client_size.unwrap(),
+                                    target,
+                                    &resources.brush,
+                                )?;
+                            }
                             if let Some(index) = selected {
                                 let mut viewport = self.viewport;
                                 if let Some((_, offset)) = preview {

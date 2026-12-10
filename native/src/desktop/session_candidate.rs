@@ -35,6 +35,7 @@ pub struct Placement {
     pub node_settings: crate::unit_node_settings::Settings,
     pub(crate) extension_state: crate::unit_attachment_store::Store,
     pub(crate) extension_propagation: Option<std::sync::Arc<serde_json::value::RawValue>>,
+    pub(super) translation_user_edits: Option<std::sync::Arc<serde_json::value::RawValue>>,
     pub(crate) legacy_text: crate::sticker_extra_text::Legacy,
     pub capture_meta: Option<String>,
     pub unit: UnitId,

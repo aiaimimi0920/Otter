@@ -71,7 +71,7 @@ fn prepare(state: &State, root: PathBuf) -> Result<Option<Prepared>, String> {
         image,
         editor,
         opacity,
-        style: export::style::Snapshot::capture_with_frame(
+        style: export::style::Snapshot::capture_output(
             &state.canvas.borrow(),
             state.resolved_display.borrow().as_ref(),
         ),

@@ -106,7 +106,7 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
         image,
         editor,
         opacity: state.canvas.borrow().normal_opacity,
-        style: export::style::Snapshot::capture_with_frame(
+        style: export::style::Snapshot::capture_output(
             &state.canvas.borrow(),
             state.resolved_display.borrow().as_ref(),
         ),

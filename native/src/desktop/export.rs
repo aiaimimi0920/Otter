@@ -76,8 +76,7 @@ fn save_allocated(
         unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
             .map_err(|error| error.to_string())?;
     let bitmap = decoration
-        .copied()
-        .unwrap_or_default()
+        .unwrap_or(&style::Snapshot::default())
         .compose(image, editor, &wic, opacity, crate::pixels::reserve)
         .map_err(|error| error.to_string())?;
     watermark::paint_default(
@@ -190,7 +189,13 @@ fn compose_frame(
             height: layers.size.1,
             pixels: layers.base.clone(),
         });
-    let image = current.as_ref().unwrap_or(image);
+    let translation = decoration.and_then(|s| s.translation.as_ref());
+    let decoration = decoration.filter(|s| s.style != crate::pin_frame_style::Style::default());
+    let image = if layout.is_none() {
+        translation.map_or_else(|| current.as_ref().unwrap_or(image), |t| &t.0.base)
+    } else {
+        image
+    };
     let hydrated = (layout.is_none() && source_resolution::source_blur::needs_hydration(editor))
         .then(|| source_resolution::source_blur::hydrate_for_export(image, editor, || false))
         .transpose()?;
@@ -298,6 +303,7 @@ fn compose_frame(
             annotations: annotation_bitmap.as_ref(),
             brush: &brush,
             editor,
+            translation,
         }
         .draw(opacity, layout, decoration, (width, height), &reserve)?;
         Ok(ComposedImage {

@@ -2,13 +2,23 @@
 use super::*;
 use crate::{crop_geometry::Rect, pin_frame_style::Style};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::desktop) struct Snapshot {
     pub zoom: Option<super::zoom::Request>,
     pub style: Style,
     logical: (f64, f64),
+    pub(in crate::desktop) translation: Option<super::super::translation_export_bake::Frozen>,
 }
 impl Snapshot {
+    pub(in crate::desktop::export) fn translation_only(
+        translation: super::super::translation_export_bake::Frozen,
+    ) -> Self {
+        Self {
+            translation: Some(translation),
+            ..Self::default()
+        }
+    }
+
     pub(in crate::desktop) fn capture(c: &crate::desktop::canvas::Canvas) -> Self {
         Self::capture_with_frame(c, None)
     }
@@ -49,9 +59,19 @@ impl Snapshot {
             zoom: None,
             style: c.frame_style,
             logical,
+            translation: None,
         }
     }
-    fn rect(self) -> Rect {
+    pub(in crate::desktop) fn capture_output(
+        canvas: &crate::desktop::canvas::Canvas,
+        frame: Option<&crate::desktop::display_frame::Frame>,
+    ) -> Self {
+        let mut style = Self::capture_with_frame(canvas, frame);
+        style.translation = super::super::translation_layer::visible(canvas, frame);
+        style
+    }
+
+    fn rect(&self) -> Rect {
         Rect {
             x: 0.0,
             y: 0.0,
@@ -100,11 +120,33 @@ impl Snapshot {
         opacity: f32,
         reserve: impl Fn(usize) -> Option<crate::byte_budget::Lease>,
     ) -> Result<ComposedImage> {
+        self.compose_inner(image, editor, wic, opacity, reserve, &false.into())
+    }
+    fn compose_inner(
+        &self,
+        image: &Image,
+        editor: &Editor,
+        wic: &IWICImagingFactory,
+        opacity: f32,
+        reserve: impl Fn(usize) -> Option<crate::byte_budget::Lease>,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<ComposedImage> {
+        use source_resolution::source_blur;
         if let Some(request) = self.zoom {
-            return super::zoom::compose(image, editor, self, wic, opacity, request, &false.into());
+            return super::zoom::compose(image, editor, self, wic, opacity, request, stop);
         }
+        let prepared = if let Some(translation) = &self.translation {
+            source_blur::prepare_translation(translation, editor, None, stop)?
+        } else if source_blur::needs_hydration(editor) {
+            Some(source_blur::hydrate_for_export(image, editor, || {
+                stop.load(std::sync::atomic::Ordering::Acquire)
+            })?)
+        } else {
+            None
+        };
+        let editor = prepared.as_ref().unwrap_or(editor);
         if self.style == Style::default() {
-            return compose_opacity(image, editor, wic, opacity, reserve);
+            return compose_frame(image, editor, wic, opacity, reserve, None, Some(self));
         }
         if ![self.logical.0, self.logical.1]
             .iter()
@@ -119,7 +161,7 @@ impl Snapshot {
     }
     #[cfg(test)]
     pub(in crate::desktop) fn clipboard(
-        self,
+        &self,
         image: &Image,
         editor: &Editor,
         opacity: f32,
@@ -127,7 +169,7 @@ impl Snapshot {
         self.clipboard_cancellable(image, editor, opacity, &false.into())
     }
     pub(in crate::desktop) fn clipboard_cancellable(
-        self,
+        &self,
         image: &Image,
         editor: &Editor,
         opacity: f32,
@@ -156,28 +198,13 @@ impl Snapshot {
         opacity: f32,
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<ComposedImage> {
-        use source_resolution::source_blur;
-        use std::sync::atomic::Ordering;
-        let cancelled = || stop.load(Ordering::Acquire);
-        if let Some(request) = self.zoom {
-            return super::zoom::compose(image, editor, self, wic, opacity, request, stop);
-        }
-        if cancelled() {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::from(windows::Win32::Foundation::E_ABORT));
         }
-        let prepared = source_blur::needs_hydration(editor)
-            .then(|| source_blur::hydrate_for_export(image, editor, cancelled))
-            .transpose()?;
-        self.compose(
-            image,
-            prepared.as_ref().unwrap_or(editor),
-            wic,
-            opacity,
-            crate::pixels::reserve,
-        )
+        self.compose_inner(image, editor, wic, opacity, crate::pixels::reserve, stop)
     }
     pub(in crate::desktop) fn png(
-        self,
+        &self,
         image: &Image,
         editor: &Editor,
         opacity: f32,
@@ -191,7 +218,7 @@ impl Snapshot {
         )
     }
     pub(in crate::desktop) fn drag_png(
-        self,
+        &self,
         image: &Image,
         editor: &Editor,
         opacity: f32,
@@ -204,7 +231,7 @@ impl Snapshot {
     }
 
     pub(in crate::desktop) fn drag_png_with_preview(
-        self,
+        &self,
         image: &Image,
         editor: &Editor,
         opacity: f32,
@@ -228,7 +255,7 @@ impl Snapshot {
         Ok((stream_pixels(stream, size)?, preview))
     }
     pub(in crate::desktop) fn encoded_png(
-        self,
+        &self,
         image: &Image,
         editor: &Editor,
         opacity: f32,
@@ -242,7 +269,7 @@ impl Snapshot {
         stream_pixels(stream, size)
     }
     pub(in crate::desktop) fn save_incremented(
-        self,
+        &self,
         directory: &Path,
         stem: &str,
         image: &Image,
@@ -250,7 +277,7 @@ impl Snapshot {
         opacity: f32,
         mark: &watermark::Settings,
     ) -> std::result::Result<std::path::PathBuf, String> {
-        save_allocated(image, editor, opacity, Some(&self), mark, || {
+        save_allocated(image, editor, opacity, Some(self), mark, || {
             crate::file_naming::allocate::create_unique_file(
                 directory,
                 stem,

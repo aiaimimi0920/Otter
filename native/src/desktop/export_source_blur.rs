@@ -103,13 +103,48 @@ pub(in crate::desktop) fn attach_spotlight(
     cancel: &AtomicBool,
 ) -> Result<Editor> {
     if editor.has_spotlight() && editor.spotlight_blur_px() > 0 {
-        let spot = active::prepare_spotlight(image, editor, geometry, cancel)?;
+        let spot = active::prepare_spotlight(image, editor, geometry, None, cancel)?;
         snapshot
             .with_detached_spotlight_blur(spot)
             .map_err(|_| Error::new(E_INVALIDARG, "Invalid source-resolution spotlight blur"))
     } else {
         Ok(snapshot)
     }
+}
+
+pub(in crate::desktop) fn prepare_translation(
+    translation: &super::super::super::translation_export_bake::Frozen,
+    editor: &Editor,
+    geometry: Option<&Frame>,
+    cancel: &AtomicBool,
+) -> Result<Option<Editor>> {
+    let spotlight = editor.has_spotlight() && editor.spotlight_blur_px() > 0;
+    if !spotlight && !editor.elements().iter().any(|s| s.blur.is_some()) {
+        return Ok(None);
+    }
+    let image = &translation.0.base;
+    let size = (image.width, image.height);
+    let natural = Frame {
+        sampling: editor
+            .raster_base_projection()
+            .map_or_else(Sampling::default, Sampling::Region),
+        ..Frame::from(crate::crop_geometry::Size {
+            width: f64::from(size.0),
+            height: f64::from(size.1),
+        })
+    };
+    let geometry = geometry.unwrap_or(&natural);
+    // Sample exactly the content below annotation effects, never an old Editor base or HUD.
+    let style = style::Snapshot::translation_only(translation.clone());
+    let mut prepared =
+        active::prepare_active_with_translation(image, editor, geometry, Some(&style), cancel)?;
+    if spotlight {
+        let spot = active::prepare_spotlight(image, editor, geometry, Some(&style), cancel)?;
+        prepared = prepared
+            .with_detached_spotlight_blur(spot)
+            .map_err(|_| Error::new(E_INVALIDARG, "Invalid translation spotlight blur"))?;
+    }
+    Ok(Some(prepared))
 }
 
 /// Hydrate spotlight blur on a detached export snapshot when a restored session has not hydrated yet.

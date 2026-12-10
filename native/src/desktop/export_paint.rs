@@ -7,6 +7,7 @@ pub(super) struct Paint<'a> {
     pub annotations: Option<&'a ID2D1Bitmap>,
     pub brush: &'a ID2D1SolidColorBrush,
     pub editor: &'a Editor,
+    pub translation: Option<&'a super::super::translation_export_bake::Frozen>,
 }
 impl Paint<'_> {
     pub(super) unsafe fn draw(
@@ -84,6 +85,18 @@ impl Paint<'_> {
                         source_resolution::draw(target, self.bitmap, layout, sampling, opacity);
                         if let Some(layout) = layout.filter(|l| l.pixel_view.show_grid) {
                             super::zoom::grid(target, self.bitmap, layout)?;
+                        }
+                        if let Some(t) = self.translation {
+                            t.0.draw(
+                                target,
+                                self.brush,
+                                Viewport {
+                                    origin: Point::default(),
+                                    scale: 1.,
+                                },
+                                opacity,
+                                None,
+                            )?;
                         }
                         if with_border {
                             border()?;

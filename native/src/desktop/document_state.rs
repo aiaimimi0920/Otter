@@ -107,6 +107,7 @@ impl State {
             extension_notices: Default::default(),
             extension_document: Default::default(),
             extension_overlay: Default::default(),
+            translation_input: Default::default(),
             authorization: Default::default(),
             selected_art: RefCell::new(None),
             restored_art: false,

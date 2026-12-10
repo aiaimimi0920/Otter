@@ -28,6 +28,10 @@ impl Canvas {
             .extension_views
             .as_ref()
             .and_then(|views| views.rebind(self, &copy, frame));
+        copy.translation = self
+            .translation
+            .as_ref()
+            .and_then(|layer| layer.rebind(self, &copy, frame));
         copy.tool = self.tool;
         if frame.is_none() {
             copy.ruler.list.bind(&copy.editor);

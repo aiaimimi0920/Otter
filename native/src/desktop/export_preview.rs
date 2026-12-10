@@ -56,7 +56,7 @@ impl Preview {
             return;
         }
         self.invalidate();
-        let mut style = self.source.style;
+        let mut style = self.source.style.clone();
         style.zoom = request;
         self.source = Arc::new(Source {
             image: self.source.image.clone(),

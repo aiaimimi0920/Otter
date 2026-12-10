@@ -28,6 +28,9 @@ impl Views {
     }
     pub(in crate::desktop) fn hit(&self, point: [f32; 2]) -> Option<Hit> {
         for (index, (v, p)) in self.items.iter().enumerate().rev() {
+            if self.suppressed(v) {
+                continue;
+            }
             let [x, y, w, h] = v.bounds.resolve(self.size.get());
             let local = [point[0] - x, point[1] - y];
             if local[0] < 0. || local[1] < 0. || local[0] >= w || local[1] >= h {
@@ -171,6 +174,9 @@ impl Views {
     pub(super) fn build_regions(&self) -> Vec<Rect> {
         let mut rects = Vec::new();
         for (v, p) in &self.items {
+            if self.suppressed(v) {
+                continue;
+            }
             let p = p.borrow();
             let v = v.bounds.resolve(self.size.get());
             let bounds = Rect::from_box([0., 0.], [v[2], v[3]]);

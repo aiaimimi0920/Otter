@@ -36,6 +36,27 @@ unsafe fn draw_impl(
         .blur
         .as_ref()
         .ok_or_else(|| Error::new(E_INVALIDARG, "Blur image missing"))?;
+    draw_sample(target, stroke, viewport, cache, image, tiled)
+}
+
+pub(super) unsafe fn draw_with_image(
+    target: &ID2D1RenderTarget,
+    stroke: &Stroke,
+    viewport: Viewport,
+    cache: &mut super::effect_cache::Cache,
+    image: &crate::blur_image::BlurImage,
+) -> Result<()> {
+    draw_sample(target, stroke, viewport, cache, image, None)
+}
+
+unsafe fn draw_sample(
+    target: &ID2D1RenderTarget,
+    stroke: &Stroke,
+    viewport: Viewport,
+    cache: &mut super::effect_cache::Cache,
+    image: &crate::blur_image::BlurImage,
+    tiled: Option<bool>,
+) -> Result<()> {
     let mask = geometry::mask(target, stroke, viewport, image)?;
     let mut bounds = mask.GetBounds(None)?;
     let visible = super::annotation_rotation::visible_bounds(target, 0.0)?;

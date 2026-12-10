@@ -20,6 +20,7 @@ pub(super) struct Views {
     items: Vec<(Visual, RefCell<Presentation>)>,
     target: Cell<usize>,
     valid: Cell<bool>,
+    in_image_translation: Cell<bool>,
     press: RefCell<Option<input::Press>>,
     regions: RefCell<Vec<crate::surface_clip::Rect>>,
     size: Cell<[f32; 2]>,
@@ -46,6 +47,7 @@ impl Views {
             items,
             target: Cell::new(0),
             valid: Cell::new(true),
+            in_image_translation: Cell::new(false),
             press: RefCell::new(None),
             regions: RefCell::new(Vec::new()),
             size: Cell::new(unit_size),
@@ -80,6 +82,13 @@ impl Views {
             *self.regions.borrow_mut() = self.build_regions();
         }
         Ok(())
+    }
+    pub(super) fn suppress_translation(&self) {
+        self.in_image_translation.set(true);
+        *self.regions.borrow_mut() = self.build_regions();
+    }
+    fn suppressed(&self, visual: &Visual) -> bool {
+        self.in_image_translation.get() && visual.plugin == crate::extension_visual::TRANSLATE
     }
     pub(super) fn bind(self, canvas: &Canvas, frame: Option<&Frame>) -> Bound {
         Bound {
@@ -160,6 +169,9 @@ impl Bound {
         };
         let _unit = super::render_frame::Clip::push(target, &unit);
         for (visual, presentation) in &self.views.items {
+            if self.views.suppressed(visual) {
+                continue;
+            }
             let [x, y, w, h] = visual.bounds.resolve(self.views.size.get());
             let mut transform = Default::default();
             target.GetTransform(&mut transform);

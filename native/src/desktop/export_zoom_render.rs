@@ -56,7 +56,10 @@ pub(in crate::desktop) fn compose(
         height: l.size.1,
         pixels: l.base.clone(),
     });
-    let image = current.as_ref().unwrap_or(image);
+    let image = style
+        .translation
+        .as_ref()
+        .map_or_else(|| current.as_ref().unwrap_or(image), |t| &t.0.base);
     let visible = editor.annotation_frame().unwrap_or(Rect {
         x: 0.0,
         y: 0.0,
@@ -94,9 +97,15 @@ pub(in crate::desktop) fn compose(
         _ => output.0 as f64 / visible.width,
     } as f32;
     let geometry = source_resolution::Frame::for_zoom(&layout);
-    let prepared = source_resolution::source_blur::prepare_active(image, editor, &geometry, stop)?;
-    let prepared =
-        source_resolution::source_blur::attach_spotlight(image, editor, &geometry, prepared, stop)?;
+    use source_resolution::source_blur;
+    let prepared = if let Some(translation) = &style.translation {
+        source_blur::prepare_translation(translation, editor, Some(&geometry), stop)?
+    } else {
+        let local = source_blur::prepare_active(image, editor, &geometry, stop)?;
+        Some(source_blur::attach_spotlight(
+            image, editor, &geometry, local, stop,
+        )?)
+    };
     let scaled = if !request.snapshot.pixel_view.use_nearest_neighbor(zoom) {
         layout.pixel_view.show_grid = false;
         resample::visible(wic, image, &mut layout, stop)?
@@ -106,12 +115,12 @@ pub(in crate::desktop) fn compose(
     check(stop)?;
     let result = compose_frame(
         scaled.as_ref().unwrap_or(image),
-        &prepared,
+        prepared.as_ref().unwrap_or(editor),
         wic,
         opacity,
         crate::pixels::reserve,
         Some(&layout),
-        (style.style != crate::pin_frame_style::Style::default()).then_some(style),
+        Some(style),
     )?;
     check(stop)?;
     Ok(result)

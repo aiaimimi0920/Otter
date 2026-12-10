@@ -5,6 +5,15 @@ use super::*;
 mod tests;
 
 pub(super) fn readback(image: &Image, layout: &Layout, cancel: &AtomicBool) -> Result<Image> {
+    readback_with_translation(image, layout, None, cancel)
+}
+
+pub(super) fn readback_with_translation(
+    image: &Image,
+    layout: &Layout,
+    translation: Option<&style::Snapshot>,
+    cancel: &AtomicBool,
+) -> Result<Image> {
     check(cancel)?;
     if layout.border.is_some() || layout.radius != 0.0 {
         return Err(Error::new(
@@ -15,13 +24,14 @@ pub(super) fn readback(image: &Image, layout: &Layout, cancel: &AtomicBool) -> R
     let _apartment = Apartment::new()?;
     let wic: IWICImagingFactory =
         unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-    let bitmap = compose_layout(
+    let bitmap = super::super::compose_frame(
         image,
         &Editor::default(),
         &wic,
         1.0,
         crate::pixels::reserve,
         Some(layout),
+        translation,
     )?;
     check(cancel)?;
     let count = checked_image_bytes(layout.output.0, layout.output.1)

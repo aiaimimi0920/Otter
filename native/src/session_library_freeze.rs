@@ -49,6 +49,7 @@ pub(super) fn capture<'a>(
         "outputs",
         "executionConfig",
         "stickerEditPropagation",
+        "translationUserEdits",
         "portVisibility",
         "otterNativeProjectionEdit",
     ] {

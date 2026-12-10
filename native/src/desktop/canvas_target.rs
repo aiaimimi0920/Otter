@@ -23,6 +23,7 @@ impl Target {
         Ok(Self {
             identity: std::rc::Rc::new(()),
             effects: Default::default(),
+            translation_effects: None,
             raster: Default::default(),
             image_wipe: Default::default(),
             brush,

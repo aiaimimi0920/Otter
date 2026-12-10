@@ -123,10 +123,14 @@ fn prepare_with_plan(
         .ok_or("Native output worker limit reached")?;
     let stamp = super::display_snapshot::Stamp::capture(canvas, frame);
     let opacity = canvas.normal_opacity;
-    let mut style = super::export::style::Snapshot::capture_with_frame(canvas, frame);
+    let mut style = super::export::style::Snapshot::capture_output(canvas, frame);
+    if plan.as_ref().is_some_and(|p| p.original.is_some()) {
+        style.translation = None;
+    }
     let zoom = plan.as_ref().and_then(|p| p.zoom);
     style.zoom = zoom;
     let preserve_edits = zoom.is_none()
+        && style.translation.is_none()
         && canvas.minified.is_none()
         && plan.as_ref().is_none_or(|plan| plan.original.is_none());
     let original = plan.as_ref().is_some_and(|plan| plan.original.is_some());
@@ -151,6 +155,7 @@ fn prepare_with_plan(
                 if signal.load(Ordering::Acquire) {
                     return Ok(None);
                 }
+                let frame_style = style.style;
                 let result = style
                     .clipboard_cancellable(&image, &editor, opacity, &signal)
                     .map_err(|error| error.to_string());
@@ -169,7 +174,7 @@ fn prepare_with_plan(
                                 image,
                                 editor,
                                 opacity,
-                                frame_style: style.style,
+                                frame_style,
                                 capture_source,
                                 origin: None,
                             })

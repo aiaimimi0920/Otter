@@ -104,6 +104,8 @@ pub struct Window<'a> {
     #[serde(default, borrow, deserialize_with = "present_projection_edit")]
     pub extension_state: Option<&'a serde_json::value::RawValue>,
     #[serde(default, borrow)]
+    pub translation_user_edits: Option<&'a serde_json::value::RawValue>,
+    #[serde(default, borrow)]
     pub ocr_result: Option<&'a serde_json::value::RawValue>,
     #[serde(default, borrow)]
     pub translation_result: Option<&'a serde_json::value::RawValue>,

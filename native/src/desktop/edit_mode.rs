@@ -60,7 +60,9 @@ pub(super) unsafe fn hit_test(hwnd: HWND, state: &State, lp: LPARAM) -> i32 {
         Graphics::Gdi::ScreenToClient,
         UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*},
     };
-    if super::extension_input::screen_hit(hwnd, state, lp) {
+    if super::translation_gesture::screen_hit(hwnd, state, lp)
+        || super::extension_input::screen_hit(hwnd, state, lp)
+    {
         return HTCLIENT as i32;
     }
     let c = state.canvas.borrow();

@@ -121,6 +121,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
     if let Some(result) = super::text_input::inline::dispatch(hwnd, state, msg, wp, lp) {
         return result;
     }
+    if let Some(result) = super::translation_gesture::dispatch(hwnd, state, msg, wp, lp) {
+        return result;
+    }
     if super::text_input::callout::dispatch(hwnd, state, msg, wp, lp) {
         return LRESULT(0);
     }
@@ -478,21 +481,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             }
             LRESULT(0)
         }
-        WM_NCRBUTTONUP => {
-            // Borderless pins drag via HTCAPTION; DefWindowProc does not generate WM_CONTEXTMENU for them.
-            let pinned = state.canvas.borrow().pinned;
-            if pinned && wp.0 == HTCAPTION as usize {
-                // Release the Canvas borrow before reentering the original menu entry, preserving modal/session/drag-out fences and screen coordinates.
-                SendMessageW(
-                    hwnd,
-                    WM_CONTEXTMENU,
-                    Some(WPARAM(hwnd.0 as usize)),
-                    Some(lp),
-                )
-            } else {
-                DefWindowProcW(hwnd, msg, wp, lp)
-            }
-        }
+        WM_NCRBUTTONUP => super::context_menu::caption_right_up(hwnd, state, wp, lp),
         WM_CONTEXTMENU => {
             if let Err(error) = super::context_menu::show(hwnd, state, lp) {
                 eprintln!("native-menu: {error}");

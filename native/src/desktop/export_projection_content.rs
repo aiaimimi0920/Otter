@@ -140,6 +140,7 @@ impl Target<'_> {
             image_edit_state: self.edit_state,
             sticker_edit_propagation: self.propagation,
             extension_state: None,
+            translation_user_edits: None,
             ocr_result: None,
             translation_result: None,
             annotation_state: None,

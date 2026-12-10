@@ -26,7 +26,7 @@ impl Cache {
         same && self
             .stamp
             .as_ref()
-            .is_some_and(|stamp| stamp.matches(document))
+            .is_some_and(|stamp| stamp.same_attachments(document))
     }
 }
 pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
@@ -40,6 +40,8 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
         return refresh_language(hwnd, state);
     }
     let mut canvas = state.canvas.borrow_mut();
+    let cached = canvas.translation.take();
+    let mouse_peek = cached.as_ref().is_some_and(|l| l.mouse_peek);
     // Revoke old projections first; failed preparation must not keep displaying already-revoked/invalid old scenes.
     let captured = extension_visuals::clear(&mut canvas);
     cache.catalog = snapshot.as_ref().map(Arc::downgrade).unwrap_or_default();
@@ -55,8 +57,25 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
                 )
             })
             .map(|views| {
-                canvas.extension_views =
-                    Some(views.bind(&canvas, state.resolved_display.borrow().as_ref()));
+                let frame = state.resolved_display.borrow();
+                let bound = views.bind(&canvas, frame.as_ref());
+                if frame.is_none()
+                    && canvas.pinned
+                    && !canvas.live_pin
+                    && state.anim_pin.borrow().is_none()
+                {
+                    let active = bound.active(&canvas, None, true);
+                    match super::translation_layer::Layer::prepare(
+                        &canvas, &document, revision, cached, active,
+                    ) {
+                        Ok(layer) => canvas.translation = layer,
+                        Err(error) => eprintln!("native-translation-backdrop: {error}"),
+                    }
+                    if active && canvas.translation.is_some() {
+                        bound.shared().suppress_translation();
+                    }
+                }
+                canvas.extension_views = Some(bound);
             })
     } else {
         Ok(())
@@ -64,8 +83,18 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
     drop(canvas);
     drop(document);
     drop(cache);
-    if captured && windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() == hwnd {
+    super::translation_gesture::cancel(hwnd, state, true);
+    if (captured || mouse_peek) && windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() == hwnd
+    {
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+    }
+    if state.canvas.borrow().translation.is_some() {
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+            Some(hwnd),
+            super::translation_hud::TIMER,
+            super::translation_hud::INTRO_MS,
+            None,
+        );
     }
     super::hit_region::update(hwnd, state)?;
     extension_visuals::invalidate(hwnd);
@@ -127,7 +156,7 @@ pub(super) fn current(state: &State) -> bool {
     }) && cache
         .stamp
         .as_ref()
-        .is_some_and(|s| s.matches(&state.extension_document.borrow()))
+        .is_some_and(|s| s.same_attachments(&state.extension_document.borrow()))
 }
 pub(super) fn available(state: &State, translation: bool) -> bool {
     super::extension_commands::available(state, translation)
