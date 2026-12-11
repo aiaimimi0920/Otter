@@ -71,9 +71,18 @@ fn sized_apng(w: u32, h: u32, count: u32) -> Pixels {
     encoder.set_animated(count, 0).unwrap();
     let mut writer = encoder.write_header().unwrap();
     for i in 0..count {
-        writer
-            .write_image_data(&[i as u8, 1, 2, 255].repeat((w * h) as usize))
-            .unwrap();
+        let color = [i as u8, 1, 2, 255];
+        if i == 0 {
+            writer
+                .write_image_data(&color.repeat((w * h) as usize))
+                .unwrap();
+            writer.set_frame_dimension(1, 1).unwrap();
+        } else {
+            // The budget is for full composited canvases, not compressed rectangles.
+            // Preserve real dimensions/counts without encoding and decoding 720 MiB
+            // of redundant pixels just to exercise checkpoint planning.
+            writer.write_image_data(&color).unwrap();
+        }
     }
     writer.finish().unwrap();
     bytes.into_boxed_slice().into_vec().into()
@@ -117,10 +126,12 @@ fn anim_checkpoint_high_resolution_increases_interval_or_rejects_without_overcom
     let (k, window, checkpoints) = sequence.checkpoint_plan().unwrap();
     assert!(k > 16 && window < 16 && checkpoints > 0);
     let result = sequence.replay(170, true, &|| false).unwrap();
-    assert_eq!(
-        &result.iter().find(|f| f.0 == 170).unwrap().1.pixels[..4],
-        &[2, 1, 170, 255]
-    );
+    let frame = &result.iter().find(|f| f.0 == 170).unwrap().1;
+    assert_eq!(frame.pixels.len(), 1024 * 1024 * 4);
+    assert_eq!(&frame.pixels[..4], &[2, 1, 170, 255]);
+    assert!(frame.pixels[4..]
+        .chunks_exact(4)
+        .all(|pixel| pixel == [2, 1, 0, 255]));
     assert!(sequence.budget.used() <= PIXEL_LIMIT);
     // 4K needs nearly 32 MiB per canvas; current + work + checkpoint cannot fit.
     let error = Sequence::decode(sized_apng(3840, 2160, 2), &|| false)
