@@ -6,7 +6,9 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const CHUNK: usize = 32 * 1024;
+// At 5 GiB and <= 12,000 frames, full blocks plus one tail and fcTL per
+// frame stay below the playback index's 96,000-chunk admission budget.
+pub(super) const CHUNK: usize = 128 * 1024;
 
 pub(super) fn compress(
     current: &[u8],

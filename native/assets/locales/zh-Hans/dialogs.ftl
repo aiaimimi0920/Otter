@@ -214,9 +214,9 @@ export-original-title = 另存 HDR 原图（不含编辑）
 export-original-dialog-failed = 无法打开 HDR 原图保存对话框。
 export-original-changed = 选择路径期间截图来源已改变，未写入文件。
 export-original-failed = 无法另存 HDR 原图；不会覆盖已有文件。
+    { $error }
 export-art-file = 原样保存 Art 结果…
 export-art-file-failed = 无法原样保存 Art 结果（不会覆盖已有文件）：{ $error }
-    { $error }
 export-document-changed = 选择保存路径期间文档已改变，未写入文件。请重新导出。
 display-output-edit-pending = 请先完成或取消当前编辑，再导出图像。未写入文件。
 long-capture-title = 长截图

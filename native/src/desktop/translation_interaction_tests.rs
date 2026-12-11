@@ -158,6 +158,14 @@ fn translation_hover_and_double_click_require_the_edit_strip() {
             assert_eq!(hit.0, if enabled { HTCLIENT } else { HTCAPTION } as isize);
             send_point(hwnd, WM_MOUSEMOVE, 72, 76);
             assert_eq!(target(), enabled.then_some(0));
+            send_point(hwnd, WM_MOUSEMOVE, 8, 8);
+            assert_eq!(
+                target(),
+                None,
+                "moving into empty image space must clear hover"
+            );
+            send_point(hwnd, WM_MOUSEMOVE, 72, 76);
+            assert_eq!(target(), enabled.then_some(0));
             if !enabled {
                 for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP] {
                     send_point(hwnd, msg, 72, 76);

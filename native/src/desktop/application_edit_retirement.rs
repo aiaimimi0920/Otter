@@ -69,6 +69,10 @@ impl Jobs {
 }
 
 impl Retired {
+    pub(super) fn retire_batch_drag(&mut self, job: desktop::drag_batch_prepare::Job) {
+        self.output.retire_batch_drag(job);
+    }
+
     pub(super) fn with_archive(archive: desktop::export_image_autosave::Shared) -> Self {
         let mut result = Self::default();
         result.output.archive = archive;

@@ -16,7 +16,7 @@ ARCHIVE_REF = "archive/webview-main:docs/assets/otter-workflow-demo.zip"
 
 def extract_from_git(repo_root: Path, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    score_target, score_version = ensure_studio_score(repo_root, out_dir)
+    score_target, score_version = ensure_studio_score(out_dir)
 
     manifest_path = out_dir / "manifest.json"
     if manifest_path.exists():

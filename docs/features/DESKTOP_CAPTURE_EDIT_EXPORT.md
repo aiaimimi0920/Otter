@@ -55,7 +55,7 @@ a hardware acceptance record.
   full-screen game suppression is off by default. Delay and toggle
   shortcuts have no default global binding.
 * **Region selection:** Ordinary capture still commits on mouse release. `Z` toggles
-  the pixel loupe; `Tab` selects HEX/RGB/HSL, and `C` copies the current colour.
+  the pixel loupe; `Tab` enters boolean precision mode, and `C` copies the current colour.
   Frozen selection retains `Ctrl+C` for the selected image. In the pin colour picker,
   clicking assigns a colour instead of copying. Press `R` / `Shift+R` repeatedly
   to cycle through up to 12 deduplicated recent ordinary regions from this run

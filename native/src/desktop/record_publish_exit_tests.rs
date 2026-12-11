@@ -65,7 +65,9 @@ fn child(path: &Path, role: &str) {
     match role {
         "before" => (),
         "after" => stage
-            .link_recording_with(|name| stage.publish_name(name, true))
+            .link_recording_with(&AtomicBool::new(false), |name| {
+                stage.publish_name(name, true)
+            })
             .unwrap(),
         _ => panic!("unknown test role"),
     }
@@ -158,7 +160,7 @@ fn direct_mp4_retains_the_same_sealed_bytes_after_flush_and_link_failures() {
         let stage = Staged::prepare_direct_mp4(directory, &mut source, stop).unwrap();
         assert_eq!(stage.file.metadata().unwrap().len(), expected.len() as u64);
         let err = stage
-            .commit_recording_with(|s, name| {
+            .commit_recording_with(stop, |s, name| {
                 if name == Path::new("Recording.mp4") {
                     s.publish_name(name, true)
                 } else {
@@ -171,7 +173,7 @@ fn direct_mp4_retains_the_same_sealed_bytes_after_flush_and_link_failures() {
 
         let saved = Staged::prepare_direct_mp4(directory, &mut source, stop)
             .unwrap()
-            .commit_recording_named("Recording")
+            .commit_recording_named("Recording", stop)
             .unwrap();
         assert_eq!(saved, Path::new("Recording_2.mp4"));
         assert_eq!(fs::read(dir.join(&saved)).unwrap(), expected);
@@ -191,7 +193,7 @@ fn failed_final_link_after_collision_retires_encoded_stage_and_preserves_old_fil
         assert!(stage.file.metadata().unwrap().len() > 0);
         let mut calls = 0;
         let err = stage
-            .commit_recording_with(|s, name| {
+            .commit_recording_with(stop, |s, name| {
                 calls += 1;
                 if calls == 1 {
                     assert_eq!(Some(name.as_os_str()), old.file_name());
@@ -267,6 +269,62 @@ fn post_encode_cancel_during_sync_prevents_commit_and_only_retires_own_stage() {
         assert_only_fixture(dir, old);
     });
 }
+
+#[test]
+fn cancelled_recording_commit_retires_stage_before_first_link_and_between_collisions() {
+    each_format(|dir, directory, format, old, _| {
+        for before_first_link in [true, false] {
+            let mut stage = prepared(directory);
+            stage.recording = Some(format);
+            let cancel = AtomicBool::new(before_first_link);
+            let mut calls = 0;
+            let error = stage
+                .commit_recording_with(&cancel, |stage, name| {
+                    calls += 1;
+                    assert_eq!(Some(name.as_os_str()), old.file_name());
+                    let result = stage.publish_name(name, true);
+                    assert_eq!(
+                        result.as_ref().unwrap_err().kind(),
+                        io::ErrorKind::AlreadyExists
+                    );
+                    cancel.store(true, Ordering::Release);
+                    result
+                })
+                .unwrap_err();
+            assert_eq!(calls, usize::from(!before_first_link), "{format:?}");
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+            assert_only_fixture(dir, old);
+        }
+    });
+}
+
+#[test]
+fn successful_recording_link_wins_over_late_cancellation() {
+    each_format(|dir, directory, format, old, _| {
+        let mut stage = prepared(directory);
+        stage.recording = Some(format);
+        let cancel = AtomicBool::new(false);
+        let mut calls = 0;
+        stage
+            .commit_recording_with(&cancel, |stage, name| {
+                calls += 1;
+                let result = stage.publish_name(name, true);
+                if result.is_ok() {
+                    cancel.store(true, Ordering::Release);
+                }
+                result
+            })
+            .unwrap();
+        assert_eq!(calls, 2, "{format:?}");
+        assert!(cancel.load(Ordering::Acquire));
+        let output = dir.join(format!("Recording_2.{}", format.extension()));
+        assert_eq!(fs::read(&output).unwrap(), NEW);
+        assert_eq!(fs::read(old).unwrap(), b"old recording");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+        fs::remove_file(output).unwrap();
+    });
+}
+
 fn command(id: &str, role: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["--exact", CASE, "--nocapture"])

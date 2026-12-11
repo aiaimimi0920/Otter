@@ -224,9 +224,9 @@ export-original-title = Save HDR original (without edits)
 export-original-dialog-failed = Could not open the HDR original save dialog.
 export-original-changed = The capture source changed while selecting a path. No file was written.
 export-original-failed = Could not save the HDR original. Existing files will not be overwritten.
+    { $error }
 export-art-file = Save Art result as-is…
 export-art-file-failed = Could not save the Art result as-is (existing files will not be overwritten): { $error }
-    { $error }
 export-document-changed = The document changed while selecting a save path. No file was written. Export again.
 display-output-edit-pending = Finish or cancel the current edit before exporting. No file was written.
 long-capture-title = Scrolling capture

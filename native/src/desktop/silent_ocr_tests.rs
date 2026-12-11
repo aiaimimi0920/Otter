@@ -8,7 +8,7 @@ use super::super::{
     silent_capture_toast::{self, Tone},
     State,
 };
-use super::{poll, shutdown, start_with_source, test_wait_finished};
+use super::{poll_with_sequence, shutdown, start_with_sequence, test_wait_finished};
 use crate::loom_extension_session::test_peer as peer;
 use crate::loom_extension_snapshot::Snapshot;
 use serde_json::{json, Value};
@@ -156,11 +156,11 @@ unsafe fn run_peer(
 ) -> Vec<Vec<u16>> {
     let (id, server) = serve_ocr_bands(data, replies, quick);
     let out = capture_extension_copy(|| {
-        start_with_source(doc.window.0, &doc.state, image, origin, || {
+        start_with_sequence(doc.window.0, &doc.state, image, origin, 41, || {
             Source::Fixed(id)
         });
         test_wait_finished();
-        poll(doc.window.0, &doc.state);
+        poll_with_sequence(doc.window.0, || 41);
     });
     server.join().unwrap();
     out
@@ -279,5 +279,45 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
         super::start(doc.window.0, &doc.state, probe, origin);
         silent_capture_toast::test_expire_now();
         assert!(!silent_capture_toast::test_snapshot().2 && weak.upgrade().is_none());
+    });
+}
+
+#[test]
+fn silent_ocr_rejects_later_external_copy_without_losing_pin_fallback() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let _apartment = super::super::Apartment::new().unwrap();
+        let _cleanup = Cleanup;
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let data = ocr_catalog();
+        let state = State::new(None, false).unwrap();
+        state.extensions.borrow_mut().snapshot = Some(Arc::new(
+            Snapshot::parse(&serde_json::to_vec(&data).unwrap()).unwrap(),
+        ));
+        let doc = DocumentWindow::create(instance, state, false).unwrap();
+        for (expected, actual) in [(41, 42), (0, 0)] {
+            let (id, server) = serve_ocr_bands(data.clone(), vec![Ok("old OCR result")], false);
+            let writes = capture_extension_copy(|| {
+                start_with_sequence(
+                    doc.window.0,
+                    &doc.state,
+                    sample_image(),
+                    POINT { x: 5, y: 7 },
+                    expected,
+                    || Source::Fixed(id),
+                );
+                test_wait_finished();
+                poll_with_sequence(doc.window.0, || actual);
+            });
+            server.join().unwrap();
+            assert!(
+                writes.is_empty(),
+                "clipboard sequence {expected} -> {actual}"
+            );
+            assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Warning);
+            assert!(silent_capture_toast::pin_staged(doc.window.0, &doc.state));
+            let pins = doc.state.new_pin.borrow_mut().take().unwrap();
+            assert_eq!(pins.len(), 1);
+            assert_eq!(&*pins[0].image.pixels, &*sample_image().pixels);
+        }
     });
 }

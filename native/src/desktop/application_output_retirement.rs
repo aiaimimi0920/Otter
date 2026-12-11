@@ -47,6 +47,11 @@ impl Job {
 }
 
 impl Retired {
+    pub(super) fn retire_batch_drag(&mut self, job: crate::desktop::drag_batch_prepare::Job) {
+        job.cancel();
+        self.jobs.push(Job::BatchDrag(job));
+    }
+
     pub(super) fn take_from(&mut self, state: &State) {
         // Retain only the slots, never the closing pin's State or HWND.
         // Modal drop has cancelled the jobs; a driver/network call may still

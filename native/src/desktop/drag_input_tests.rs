@@ -7,6 +7,8 @@ use std::{
 use windows::core::w;
 #[path = "drag_cancel_tests.rs"]
 mod cancel_tests;
+#[path = "drag_selection_tests.rs"]
+mod selection_tests;
 struct Fixture {
     root: PathBuf,
     hwnd: HWND,

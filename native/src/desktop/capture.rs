@@ -8,7 +8,7 @@ mod wait_dialog;
 pub(super) use wait_dialog::run_quiet;
 pub use wait_dialog::show as wait_dynamic;
 pub(super) use wait_dialog::show_quick as wait_quick;
-pub(super) use wait_dialog::stage_video_near;
+pub(super) use wait_dialog::{publish_video_near, stage_video_near};
 pub use wait_dialog::{show_cached as wait_cached, CachedRequest};
 use windows::{
     core::{Error, Result},

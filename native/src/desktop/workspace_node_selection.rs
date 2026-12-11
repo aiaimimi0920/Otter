@@ -76,19 +76,19 @@ pub(in crate::desktop) unsafe fn observe(binding: &Binding, hwnd: HWND, msg: u32
 pub(in crate::desktop) unsafe fn selected_hosts(
     binding: &Binding,
     current: HWND,
-) -> Vec<(HWND, isize)> {
+) -> std::result::Result<Vec<(HWND, isize)>, &'static str> {
     let Some(ui) = binding.borrow().upgrade() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let marker = GetWindowLongPtrW(current, GWLP_USERDATA);
     let selected = ui.selected.borrow();
     if selected.len() < 2 || !selected.contains(&(current.0 as isize, marker)) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let nodes = ui.nodes.borrow();
     selected
         .iter()
-        .filter_map(|&(raw, m)| {
+        .map(|&(raw, m)| {
             let hwnd = HWND(raw as *mut _);
             let live = nodes
                 .iter()
@@ -96,7 +96,9 @@ pub(in crate::desktop) unsafe fn selected_hosts(
                 && IsWindow(Some(hwnd)).as_bool()
                 && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == m
                 && crate::desktop::host_lifetime::owns(hwnd);
+            // A selected group is one output request, not a best-effort subset.
             live.then_some((hwnd, m))
+                .ok_or("Selected drag pin is no longer available")
         })
         .collect()
 }

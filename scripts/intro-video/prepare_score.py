@@ -1,13 +1,9 @@
 """Prepare the 104.0 s 48 kHz stereo Bösendorfer studio piano score (CC0 1.0 Public Domain)."""
-import base64
 import hashlib
-import io
 import os
 from pathlib import Path
-import re
 import subprocess
 import urllib.request
-import zipfile
 
 import numpy as np
 
@@ -21,7 +17,6 @@ COMMONS_FLAC_URL = (
 )
 COMMONS_FLAC_SHA256 = "500152e3c652943aeb7dd92c1cfd2fff33b2379c35925a15308f2f91c2d4a56c"
 COMMONS_FLAC_MAX_BYTES = 48 * 1024 * 1024
-ARCHIVE_REF = "archive/webview-main:docs/assets/otter-workflow-demo.zip"
 
 SAMPLE_RATE = 48000
 DURATION_SEC = 104.0
@@ -120,43 +115,18 @@ def _master_spliced_studio_flac(flac_path: Path, target_mp3: Path) -> None:
         raw_tmp.unlink(missing_ok=True)
 
 
-def _fallback_archive_score(repo_root: Path, target_mp3: Path) -> None:
-    raw_zip = subprocess.check_output(["git", "show", ARCHIVE_REF], cwd=repo_root, timeout=60)
-    with zipfile.ZipFile(io.BytesIO(raw_zip)) as archive:
-        html = archive.read("otter-demo.html").decode("utf-8")
-    match = re.search(r"data:audio/mpeg;base64,([A-Za-z0-9+/=]+)", html)
-    if not match:
-        raise RuntimeError(f"Offline fallback score missing in {ARCHIVE_REF}")
-    legacy_tmp = target_mp3.with_suffix(".legacy.mp3")
-    try:
-        legacy_tmp.write_bytes(base64.b64decode(match.group(1)))
-        subprocess.check_call(
-            [
-                "ffmpeg", "-y", "-i", str(legacy_tmp),
-                "-af", f"afade=t=out:st=98.0:d=2.6,apad=whole_dur={DURATION_SEC}",
-                "-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k",
-                str(target_mp3),
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=60,
-        )
-    finally:
-        legacy_tmp.unlink(missing_ok=True)
-
-
-def ensure_studio_score(repo_root: Path, out_dir: Path) -> tuple[Path, str]:
+def ensure_studio_score(out_dir: Path) -> tuple[Path, str]:
     target_mp3 = out_dir / "studio-score.mp3"
     stamp_path = out_dir / "studio-score.version"
     if target_mp3.exists() and stamp_path.exists() and stamp_path.read_text(encoding="utf-8").strip() == SCORE_VERSION:
         return target_mp3, SCORE_VERSION
 
     flac_path = _obtain_verified_flac(out_dir)
-    if flac_path is not None:
-        _master_spliced_studio_flac(flac_path, target_mp3)
-        version = SCORE_VERSION
-    else:
-        _fallback_archive_score(repo_root, target_mp3)
-        version = f"{SCORE_VERSION}-offline-fallback"
-    stamp_path.write_text(version, encoding="utf-8")
-    return target_mp3, version
+    if flac_path is None:
+        raise RuntimeError(
+            "Verified studio score unavailable; provide OTTER_INTRO_SCORE_SOURCE. "
+            "Unverified archive audio cannot be published with the studio attribution."
+        )
+    _master_spliced_studio_flac(flac_path, target_mp3)
+    stamp_path.write_text(SCORE_VERSION, encoding="utf-8")
+    return target_mp3, SCORE_VERSION

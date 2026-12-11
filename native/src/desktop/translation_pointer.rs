@@ -54,9 +54,7 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
     if motion {
         if !held {
             let target = hit(&state.canvas.borrow(), p);
-            if target.is_some() {
-                choose(hwnd, state, target);
-            }
+            choose(hwnd, state, target);
         }
         if state
             .translation_input

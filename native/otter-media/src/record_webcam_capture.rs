@@ -30,10 +30,17 @@ use windows::{
 };
 use zeroize::Zeroizing;
 
+#[derive(Clone)]
 pub struct WebcamDeviceInfo {
     pub index: usize,
     pub friendly_name: String,
     symbolic_link: Zeroizing<Vec<u16>>,
+}
+
+impl WebcamDeviceInfo {
+    pub fn same_device(&self, other: &Self) -> bool {
+        self.symbolic_link == other.symbolic_link
+    }
 }
 
 impl fmt::Debug for WebcamDeviceInfo {
@@ -44,6 +51,17 @@ impl fmt::Debug for WebcamDeviceInfo {
             .field("symbolic_link", &"<redacted>")
             .finish()
     }
+}
+
+/// Only the first opt-in may default to the first camera. Once selected, a
+/// missing identity requires a new explicit choice, never index/name fallback.
+pub fn preferred_video_device(
+    devices: Vec<WebcamDeviceInfo>,
+    previous: Option<&WebcamDeviceInfo>,
+) -> Option<WebcamDeviceInfo> {
+    devices
+        .into_iter()
+        .find(|device| previous.is_none_or(|selected| selected.same_device(device)))
 }
 
 pub fn list_video_devices() -> io::Result<Vec<WebcamDeviceInfo>> {
@@ -264,3 +282,7 @@ impl Drop for WebcamSession {
         self.thread.unpark();
     }
 }
+
+#[cfg(test)]
+#[path = "record_webcam_capture_tests.rs"]
+mod tests;

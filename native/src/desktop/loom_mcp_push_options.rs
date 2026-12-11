@@ -89,7 +89,7 @@ unsafe extern "system" fn shortcut(
     DefSubclassProc(edit, msg, wp, lp)
 }
 
-pub(super) unsafe fn ready(hwnd: HWND, targets: &[Target], digest: &str) {
+pub(super) unsafe fn ready(hwnd: HWND, targets: &[std::sync::Arc<Target>], digest: &str) {
     ui::options(
         hwnd,
         NODE,
@@ -130,7 +130,6 @@ pub(super) unsafe fn confirm(hwnd: HWND) -> (ContextLeaseTtl, Zeroizing<String>,
     let note = Zeroizing::new(String::from_utf16_lossy(&buffer[..count]));
     let lease = ContextLeaseTtl::ALL[ui::segment(hwnd, TTL).min(2)];
     let include = ui::checked(hwnd, OCR);
-    disable(hwnd);
     (lease, Zeroizing::new(clean_note(&note)), include)
 }
 

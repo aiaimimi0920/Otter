@@ -57,6 +57,21 @@ pub(super) struct Job {
     cancel: Arc<AtomicBool>,
 }
 impl Job {
+    #[cfg(test)]
+    pub(super) fn gated(gate: std::sync::mpsc::Receiver<()>) -> (Self, Arc<AtomicBool>) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job = Self {
+            _permit: crate::edit_worker_budget::Permit::acquire_output().unwrap(),
+            worker: Some(std::thread::spawn(move || {
+                gate.recv_timeout(std::time::Duration::from_secs(5))
+                    .map_err(|error| error.to_string())?;
+                Ok(None)
+            })),
+            cancel: cancel.clone(),
+        };
+        (job, cancel)
+    }
+
     pub(super) fn start(inputs: Vec<drag_prepare::Input>) -> Result<Self, String> {
         validate_inputs(&inputs)?;
         let permit = crate::edit_worker_budget::Permit::acquire_output()

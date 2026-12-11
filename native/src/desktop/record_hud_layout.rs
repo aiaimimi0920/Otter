@@ -17,12 +17,7 @@ use crate::desktop::modal_shell;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
-    SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
-    let mut affinity = 0;
-    GetWindowDisplayAffinity(h, &mut affinity)?;
-    if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
-        return Err(Error::from(E_ACCESSDENIED));
-    }
+    super::theme::exclude_from_capture(h)?;
     s.ui.theme.sync_dpi(h);
     let btns = [
         ID_FULLSCREEN,

@@ -93,14 +93,16 @@ impl Staged {
     }
     #[cfg(test)]
     pub(in crate::desktop) fn commit_recording(self) -> io::Result<()> {
-        self.commit_recording_named("Recording").map(drop)
+        self.commit_recording_named("Recording", &AtomicBool::new(false))
+            .map(drop)
     }
     pub(in crate::desktop) fn commit_recording_named(
         mut self,
         stem: &str,
+        cancel: &AtomicBool,
     ) -> io::Result<std::path::PathBuf> {
         let name = self
-            .link_recording_named_with(stem, |name| self.publish_name(name, true))
+            .link_recording_named_with(stem, cancel, |name| self.publish_name(name, true))
             .map_err(|err| match err.raw_os_error() {
                 Some(1 | 50) => io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -111,14 +113,15 @@ impl Staged {
         self.published = true;
         Ok(name)
     }
-    // The native link is the only publication boundary. A collision retries;
-    // any other failure must reach the caller with the temporary name retired.
+    // Check cancellation before every native link attempt, including collisions.
+    // A successful link commits even if cancellation arrives immediately after it.
     #[cfg(test)]
     fn commit_recording_with(
         mut self,
+        cancel: &AtomicBool,
         mut link: impl FnMut(&Self, &Path) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.link_recording_with(|name| link(&self, name))
+        self.link_recording_with(cancel, |name| link(&self, name))
             .map_err(|err| match err.raw_os_error() {
                 Some(1 | 50) => io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -130,12 +133,18 @@ impl Staged {
         Ok(())
     }
     #[cfg(test)]
-    fn link_recording_with(&self, link: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-        self.link_recording_named_with("Recording", link).map(drop)
+    fn link_recording_with(
+        &self,
+        cancel: &AtomicBool,
+        link: impl FnMut(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.link_recording_named_with("Recording", cancel, link)
+            .map(drop)
     }
     fn link_recording_named_with(
         &self,
         stem: &str,
+        cancel: &AtomicBool,
         link: impl FnMut(&Path) -> io::Result<()>,
     ) -> io::Result<std::path::PathBuf> {
         let (_, name) = crate::file_naming::allocate::allocate_with(
@@ -146,7 +155,7 @@ impl Staged {
                     .ok_or_else(|| io::Error::other("not a completed recording"))?
                     .extension(),
             ),
-            &AtomicBool::new(false),
+            cancel,
             link,
         )?;
         Ok(name)

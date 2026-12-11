@@ -8,6 +8,8 @@ use crate::{
 };
 use std::{io, ops::Range};
 
+pub(crate) const MAX_CHUNKS: usize = MAX_FRAMES * 8;
+
 pub(crate) struct Frame {
     pub area: Area,
     pub delay_ms: u32,
@@ -46,7 +48,7 @@ impl Index {
             check_cancel(stop)?;
             chunks += 1;
             // Some encoders split one frame across several IDAT/fdAT records.
-            if chunks > MAX_FRAMES * 8 || ended || input.len() - at < 12 {
+            if chunks > MAX_CHUNKS || ended || input.len() - at < 12 {
                 return Err(bad());
             }
             let header = input.read::<8>(at)?;

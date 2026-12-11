@@ -31,6 +31,7 @@ pub(super) struct UiState {
     pub frame_overlay: RefCell<Option<frame::FrameOverlay>>,
     pub webcam_preview: RefCell<Option<std::rc::Rc<webcam_preview::WebcamPreview>>>,
     pub webcam_session: RefCell<Option<otter_media::record_webcam_capture::WebcamSession>>,
+    pub webcam_device: RefCell<Option<otter_media::record_webcam_capture::WebcamDeviceInfo>>,
     pub board_session: RefCell<Option<OverlayWindowSession>>,
     pub burnin_hook: RefCell<Option<burnin_hook::BurninHook>>,
     theme: theme::FontPool,

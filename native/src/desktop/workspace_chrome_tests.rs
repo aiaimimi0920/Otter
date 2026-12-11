@@ -11,6 +11,46 @@ pub(in crate::desktop) unsafe fn catalog() -> Rc<Catalog> {
     let app = app();
     Catalog::capture(&app.documents, &app.live_sessions, &app.workspace)
 }
+/// Real host bindings and selection owner; the caller owns the isolated desktop.
+pub(in crate::desktop) unsafe fn with_selected_pins(
+    order: &[usize],
+    test: impl FnOnce(&[DocumentWindow]),
+) {
+    let mut app = app();
+    for index in 0..order.len() {
+        let image = desktop::image::Image {
+            width: 2,
+            height: 2,
+            pixels: [index as u8 + 1, 80, 120, 255].repeat(4).into(),
+        };
+        let mut state = State::new(Some(image), true).unwrap();
+        state.frame_name = Some(format!("selected-{index}"));
+        let doc = app
+            .prepare_window_at(
+                state,
+                false,
+                crate::pin_geometry::PinRect {
+                    x: 80 + index as i32 * 4,
+                    y: 70,
+                    width: 60,
+                    height: 60,
+                },
+            )
+            .unwrap();
+        app.workspace
+            .add_units([doc.state.unit_id.clone()])
+            .unwrap();
+        doc.show_content(SW_SHOWNOACTIVATE);
+        app.documents.push(doc);
+    }
+    app.sync_workspace_chrome(true);
+    for &index in order {
+        app.chrome
+            .select_for_test(app.documents[index + 1].window.0);
+    }
+    test(&app.documents[1..]);
+    app.shutdown();
+}
 #[path = "workspace_chrome_window_tests.rs"]
 mod window_tests;
 #[path = "workspace_chrome_wipe_tests.rs"]

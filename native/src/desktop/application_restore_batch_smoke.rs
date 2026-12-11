@@ -279,16 +279,7 @@ unsafe fn verify_expand(batch: &Windows) -> Result<()> {
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
     )?;
     doc.state.group_locked.set(true);
-    SendMessageW(
-        doc.window.0,
-        WM_NCLBUTTONDBLCLK,
-        Some(WPARAM(HTCAPTION as usize)),
-        Some(LPARAM(0)),
-    );
-    if doc.state.canvas.borrow().minified.is_none() {
-        return Err(Error::new(E_FAIL, "Locked minified window expanded"));
-    }
-    doc.state.group_locked.set(false);
+    // Restoring a small pin is read-only navigation and must preserve its lock.
     SendMessageW(
         doc.window.0,
         WM_NCLBUTTONDBLCLK,
@@ -306,6 +297,7 @@ unsafe fn verify_expand(batch: &Windows) -> Result<()> {
         || canvas.minified_restore.is_some()
         || canvas.window_opacity != opacity
         || !stamp.matches(&canvas.editor)
+        || !doc.state.group_locked.get()
         || IsWindowVisible(doc.window.0).as_bool()
     {
         return Err(Error::new(

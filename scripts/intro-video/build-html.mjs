@@ -4,8 +4,12 @@ import { buildStageDefsAndWorkspaceSvg } from "./stage-defs-and-scene.mjs";
 import { buildOverlaysAndReceiverSvg } from "./stage-overlays.mjs";
 import { buildCaptureAndNodesScript } from "./timeline-capture-and-nodes.mjs";
 import { buildCollabAndExportScript } from "./timeline-collab-and-export.mjs";
+import { createStateRenderer } from "./render-state.mjs";
 
-export function buildIntroHtml(dataUris) {
+export function buildIntroHtml(dataUris, scoreVersion) {
+  if (scoreVersion !== "bach-bwv846-ishizaka-cc0-v3-104s") {
+    throw new Error("Intro publishing requires the verified Ishizaka studio score.");
+  }
   const stageInnerSvg = buildStageDefsAndWorkspaceSvg(dataUris) + buildOverlaysAndReceiverSvg();
   const timelineJs = buildCaptureAndNodesScript() + buildCollabAndExportScript();
 
@@ -80,18 +84,9 @@ const $ = (id) => {
   if (!node) throw new Error("Missing animation element: " + id);
   return node;
 };
-const cache = {};
+const applyState = (${createStateRenderer.toString()})($);
 function render() {
-  for (const [id, attrs] of Object.entries(state(t))) {
-    for (const [k, v] of Object.entries(attrs)) {
-      const key = id + ":" + k;
-      if (cache[key] !== v) {
-        if (k === "text") $(id).textContent = v;
-        else $(id).setAttribute(k, v);
-        cache[key] = v;
-      }
-    }
-  }
+  applyState(state(t));
   $("seek").value = t;
   $("clock").textContent = t.toFixed(1) + " / 104.0 s";
   $("play").textContent = playing ? "Pause" : t >= playbackDuration ? "Finished" : "Play";

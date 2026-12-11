@@ -79,7 +79,6 @@ struct Controls {
     live_origin: AtomicU64,
     webcam_frame: Arc<otter_media::record_webcam_convert::LatestWebcamFrame>,
     pip_style: Mutex<otter_core::record_webcam_pip::PipStyle>,
-    webcam_device_index: AtomicU32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

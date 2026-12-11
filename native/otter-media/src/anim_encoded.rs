@@ -138,13 +138,14 @@ impl Original {
         self.0.is_disk()
     }
     pub fn write_to(&self, out: &mut impl Write, stop: &dyn Fn() -> bool) -> io::Result<[u8; 32]> {
+        const CHUNK: usize = 64 * 1024;
         let mut digest = Sha256::new();
         #[cfg(windows)]
-        let mut buffer = [0; 64 * 1024];
+        let mut buffer = [0; CHUNK];
         let mut at = 0;
         while at < self.len() {
             check_cancel(stop)?;
-            let n = (self.len() - at).min(buffer.len() as u64) as usize;
+            let n = (self.len() - at).min(CHUNK as u64) as usize;
             let chunk = match &self.0 {
                 Encoded::Memory(bytes) => &bytes[at as usize..at as usize + n],
                 #[cfg(windows)]

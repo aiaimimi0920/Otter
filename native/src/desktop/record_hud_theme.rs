@@ -41,6 +41,16 @@ pub(super) struct FontPool {
     tips: RefCell<Vec<(HWND, HSTRING)>>,
 }
 
+pub(super) unsafe fn exclude_from_capture(hwnd: HWND) -> Result<()> {
+    SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+    let mut affinity = 0;
+    GetWindowDisplayAffinity(hwnd, &mut affinity)?;
+    if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
+        return Err(Error::from(E_ACCESSDENIED));
+    }
+    Ok(())
+}
+
 unsafe fn make_font(dpi: u32, dip_h: i32, weight: i32, face: &str) -> HFONT {
     let mut lf = LOGFONTW::default();
     let _ = GetObjectW(
@@ -84,6 +94,15 @@ impl FontPool {
     }
 
     pub(super) unsafe fn bind_tooltips(&self, owner: HWND, pairs: &[(i32, &str)]) {
+        self.bind_tooltips_with(owner, pairs, |tip| exclude_from_capture(tip));
+    }
+
+    unsafe fn bind_tooltips_with(
+        &self,
+        owner: HWND,
+        pairs: &[(i32, &str)],
+        protect: impl FnOnce(HWND) -> Result<()>,
+    ) {
         if self.tooltip.get().is_invalid() {
             let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX {
                 dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -103,7 +122,12 @@ impl FontPool {
                 None,
                 None,
             ) {
-                let _ = SetWindowDisplayAffinity(tip, WDA_EXCLUDEFROMCAPTURE);
+                // This is a separate top-level HWND: the HUD's affinity does not
+                // protect it. Never register or show an unprotected tooltip.
+                if protect(tip).is_err() {
+                    let _ = DestroyWindow(tip);
+                    return;
+                }
                 SendMessageW(tip, TTM_SETTIPBKCOLOR, Some(WPARAM(0x110C09)), None);
                 SendMessageW(tip, TTM_SETTIPTEXTCOLOR, Some(WPARAM(0xEFF8F7)), None);
                 SendMessageW(tip, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(360)));
@@ -183,6 +207,53 @@ impl FontPool {
             let _ = DestroyWindow(tip);
         }
         self.tips.borrow_mut().clear();
+    }
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_protection_failure_destroys_only_the_tip_and_success_is_verified() {
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+            let owner = crate::desktop::Window(
+                CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    10,
+                    10,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            );
+            let theme = FontPool::default();
+            let failed = Cell::new(HWND::default());
+            theme.bind_tooltips_with(owner.0, &[], |tip| {
+                failed.set(tip);
+                Err(Error::from(E_ACCESSDENIED))
+            });
+            assert!(!failed.get().is_invalid());
+            assert!(!IsWindow(Some(failed.get())).as_bool());
+            assert!(theme.tooltip.get().is_invalid());
+            assert!(theme.tips.borrow().is_empty());
+            assert!(IsWindow(Some(owner.0)).as_bool());
+            theme.bind_tooltips(owner.0, &[]);
+            let tip = theme.tooltip.get();
+            assert!(!tip.is_invalid());
+            let mut affinity = 0;
+            GetWindowDisplayAffinity(tip, &mut affinity).unwrap();
+            assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+            drop(theme);
+            assert!(!IsWindow(Some(tip)).as_bool());
+        });
     }
 }
 

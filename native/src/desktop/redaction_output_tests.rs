@@ -201,3 +201,87 @@ fn solid_hidden_source_changes_do_not_change_export_drag_or_one_way_bytes() {
         [64, 64, 64, 255]
     );
 }
+
+#[test]
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-canvas",
+    feature = "test-capture"
+))]
+fn subpixel_redaction_survives_crop_and_strip_in_encoded_png_and_history() {
+    use crate::{crop_geometry::Rect, editor::Editor, erase_layers::Layers, raster_strip::Axis};
+    use otter_runtime::editor_strip::StripOp;
+    let _apt = desktop::Apartment::new().unwrap();
+    for crop in [false, true] {
+        let image = Image {
+            width: 64,
+            height: 64,
+            pixels: [31, 77, 95, 255].repeat(64 * 64).into(),
+        };
+        let mut editor = Editor::with_layers(Layers {
+            size: (64, 64),
+            base: image.pixels.clone(),
+            annotations: None,
+            annotation_size: None,
+        })
+        .unwrap();
+        editor.set_style(editor.style().with_solid_mask(Some(Color(64, 64, 64))));
+        editor.begin(Tool::Mosaic, point(9.5, 10.25)).unwrap();
+        editor.mark_effect_rect().unwrap();
+        editor.extend(point(20.0, 14.75)).unwrap();
+        assert!(editor.commit());
+        let op = if crop {
+            assert!(editor
+                .crop_to(Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 64.0
+                })
+                .unwrap());
+            StripOp::Cut {
+                axis: Axis::Horizontal,
+                start: 32,
+                end: 40,
+                seam_hint: false,
+            }
+        } else {
+            StripOp::Cut {
+                axis: Axis::Vertical,
+                start: 10,
+                end: 20,
+                seam_hint: false,
+            }
+        };
+        let style = export::style::Snapshot::default();
+        let encode = |editor: &Editor| {
+            export::decode_png(style.encoded_png(&image, editor, 1.0).unwrap().to_vec())
+        };
+        let before = encode(&editor);
+        let plan = editor
+            .prepare_strip(op)
+            .unwrap()
+            .unwrap()
+            .compute(|| false)
+            .unwrap();
+        assert!(editor.commit_strip(plan).unwrap());
+        let after = encode(&editor);
+        assert_eq!(
+            (after.width, after.height),
+            if crop { (10, 56) } else { (54, 64) }
+        );
+        for y in 10..15usize {
+            let at = (y * after.width as usize + 9) * 4;
+            assert_eq!(
+                &after.pixels[at..at + 4],
+                [64, 64, 64, 255],
+                "crop={crop}, y={y}"
+            );
+            assert_eq!(&after.pixels[at - 4..at], [31, 77, 95, 255]);
+        }
+        assert!(editor.undo());
+        assert_eq!(&encode(&editor).pixels[..], &before.pixels[..]);
+        assert!(editor.redo());
+        assert_eq!(&encode(&editor).pixels[..], &after.pixels[..]);
+    }
+}

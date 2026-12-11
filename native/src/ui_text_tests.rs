@@ -6,6 +6,21 @@ fn bundled_messages_have_complete_sources_and_valid_arguments() {
 }
 
 #[test]
+fn original_and_art_export_failures_each_include_the_error_exactly_once() {
+    for language in [DisplayLanguage::English, DisplayLanguage::SimplifiedChinese] {
+        for id in ["export-original-failed", "export-art-file-failed"] {
+            let message = super::format_for(language, id, &[("error", "fixture-error".into())]);
+            assert_eq!(
+                message.matches("fixture-error").count(),
+                1,
+                "{language:?} {id}"
+            );
+        }
+        assert!(text_for(language, "record-export-silent-note").contains("APNG"));
+    }
+}
+
+#[test]
 fn static_labels_are_cached_without_leaking_per_lookup() {
     let first = text_for(DisplayLanguage::English, "common-save");
     let second = text_for(DisplayLanguage::English, "common-save");

@@ -144,7 +144,7 @@ async function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(ASSET_DIR, "manifest.json"), "utf8"));
 
   const htmlPath = path.join(OUT_DIR, "otter-demo.html");
-  fs.writeFileSync(htmlPath, buildIntroHtml(manifest.dataUris), "utf8");
+  fs.writeFileSync(htmlPath, buildIntroHtml(manifest.dataUris, manifest.scoreVersion), "utf8");
   console.log(`[intro-video] Wrote interactive HTML stage: ${htmlPath}`);
 
   const mp4Path = path.join(DOCS_ASSETS_DIR, "otter-intro.mp4");

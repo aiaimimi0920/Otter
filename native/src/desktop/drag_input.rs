@@ -228,48 +228,53 @@ unsafe fn start(hwnd: HWND, state: &State, root: Result<PathBuf, String>) -> Res
         return Err(crate::ui_text::text("display-output-edit-pending").into());
     }
     let root = root?;
-    let selected = super::application::chrome::selected_hosts(&state.chrome, hwnd);
+    let selected = super::application::chrome::selected_hosts(&state.chrome, hwnd)?;
     if selected.len() >= 2 {
-        let mut inputs = Vec::new();
-        let mut stamps = Vec::new();
-        let mut includes_self = false;
-        for (target_hwnd, marker) in selected
-            .into_iter()
-            .take(crate::desktop::open_job::MAX_BATCH)
-        {
+        if selected.len() > super::open_job::MAX_BATCH {
+            return Err("Too many selected pins for native batch drag".into());
+        }
+        let mut inputs = Vec::with_capacity(selected.len());
+        let mut stamps = Vec::with_capacity(selected.len());
+        // Freeze the complete ordered selection before starting any worker or timer.
+        // Unsupported or busy members reject the group; never fall back to one pin.
+        for (target_hwnd, marker) in selected {
             let target = &*(marker as *const State);
-            if target.live_pin.get()
+            let canvas = target
+                .canvas
+                .try_borrow()
+                .map_err(|_| "Selected drag pin is being edited")?;
+            let frame = target
+                .resolved_display
+                .try_borrow()
+                .map_err(|_| "Selected drag display is being updated")?;
+            if !canvas.pinned
+                || canvas.minified.is_some()
+                || target.live_pin.get()
+                || target.anim_active.get()
                 || target.is_art()
                 || target.group_locked.get()
                 || target.file_dialog.get()
+                || target.modals.blocked()
+                || super::group_lock::editing_busy(target)
+                || (target_hwnd != hwnd && target.drag.is_busy())
                 || !super::display_snapshot::ready(target)
             {
-                continue;
+                return Err("Selected pin is not ready for native batch drag".into());
             }
-            let Some(name) = super::export_naming::suggested_drag(target) else {
-                continue;
-            };
-            let Some(stem) = name.strip_suffix(".png").map(str::to_owned) else {
-                continue;
-            };
-            let Ok(canvas) = target.canvas.try_borrow() else {
-                continue;
-            };
-            let Ok(frame) = target.resolved_display.try_borrow() else {
-                continue;
-            };
-            let Some(input) = drag_prepare::Input::capture(
+            let name = super::export_naming::suggested_drag(target)
+                .ok_or("Cannot render selected drag filename")?;
+            let stem = name
+                .strip_suffix(".png")
+                .ok_or("Invalid selected drag filename")?
+                .to_owned();
+            let input = drag_prepare::Input::capture(
                 &canvas,
                 frame.as_ref(),
                 root.clone(),
                 stem,
                 target.cache_policy.get(),
-            ) else {
-                continue;
-            };
-            if target_hwnd == hwnd {
-                includes_self = true;
-            }
+            )
+            .ok_or("Missing selected drag image")?;
             stamps.push((
                 target_hwnd,
                 marker,
@@ -277,21 +282,19 @@ unsafe fn start(hwnd: HWND, state: &State, root: Result<PathBuf, String>) -> Res
             ));
             inputs.push(input);
         }
-        if includes_self && inputs.len() >= 2 {
-            if SetTimer(Some(hwnd), TIMER, 50, None) == 0 {
-                return Err("Cannot schedule native drag preparation".into());
-            }
-            match super::drag_batch_prepare::Job::start(inputs) {
-                Ok(job) => {
-                    *state.drag.pending_batch.borrow_mut() = Some(PendingBatch { job, stamps });
-                    return Ok(());
-                }
-                Err(error) => {
-                    let _ = KillTimer(Some(hwnd), TIMER);
-                    return Err(error);
-                }
-            }
+        if SetTimer(Some(hwnd), TIMER, 50, None) == 0 {
+            return Err("Cannot schedule native drag preparation".into());
         }
+        return match super::drag_batch_prepare::Job::start(inputs) {
+            Ok(job) => {
+                *state.drag.pending_batch.borrow_mut() = Some(PendingBatch { job, stamps });
+                Ok(())
+            }
+            Err(error) => {
+                let _ = KillTimer(Some(hwnd), TIMER);
+                Err(error)
+            }
+        };
     }
     let name = super::export_naming::suggested_drag(state).ok_or("Cannot render drag filename")?;
     let stem = name

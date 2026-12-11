@@ -24,10 +24,21 @@ It preserves the beloved mascot artwork from `archive/webview-main:docs/assets/o
 - `stage-defs-and-scene.mjs` — SVG `<defs>`, dual-monitor studio, UI snap, pixel loupe, solid redaction, Live Pin card, Loom node graph, and A/B Pixel Compare split-wipe.
 - `stage-overlays.mjs` — Native right-angle dark edit strips, `2.5×` Detail Magnifier, `3.0×` Live Repair Loupe, callout bubble, review stamps, 60 fps Record HUD, AI PNG path toast, and HUD chrome.
 - `timeline-capture-and-nodes.mjs` & `timeline-collab-and-export.mjs` — Deterministic state functions and normalized `104.0 s` editorial curve with mathematically locked HUD/chapter cues.
+- `render-state.mjs` — Restores omitted properties to the initial SVG values, keeping replay and random seeking independent of earlier frames.
 - `build-html.mjs` & `render.mjs` — Builds `output/intro-video/otter-demo.html` and renders `docs/assets/otter-intro.mp4` (`1440 × 1000`, `24 fps`, H.264 + 48 kHz stereo AAC) plus `docs/assets/otter-workflow-demo.gif` (`< 10 MB`).
 
 ## Regenerating Outputs
 
 ```powershell
 node scripts/intro-video/render.mjs
+```
+
+Publishing requires the SHA-256-verified studio recording; unavailable downloads fail
+closed rather than substituting unverified archive audio under the studio attribution.
+For offline builds, set `OTTER_INTRO_SCORE_SOURCE` to the verified local FLAC.
+Existing generated videos are not rewritten by the regression tests:
+
+```powershell
+node --test scripts/intro-video/*.test.mjs
+python -m unittest discover -s scripts/intro-video -p test_prepare_score.py
 ```

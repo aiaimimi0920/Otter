@@ -201,6 +201,23 @@ impl Window {
         self.handle()
             .is_some_and(|hwnd| unsafe { window_proc::translate(hwnd, &self.state, message) })
     }
+
+    pub fn retire_drag(&self) -> Option<crate::desktop::drag_batch_prepare::Job> {
+        if let Some(hwnd) = self.handle() {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), drag::DRAG_TIMER);
+            }
+        }
+        self.state.drag.retire()
+    }
+
+    #[cfg(test)]
+    pub fn install_gated_drag(
+        &self,
+        gate: std::sync::mpsc::Receiver<()>,
+    ) -> Arc<std::sync::atomic::AtomicBool> {
+        self.state.drag.install_gated(gate)
+    }
 }
 
 impl Drop for Window {

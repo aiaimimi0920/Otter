@@ -67,13 +67,18 @@ impl Target {
         targets
     }
 
-    pub(crate) fn send(self, profile: &Path, push: Push, cancel: &Cancel) -> Result<String, Error> {
+    pub(crate) fn send(
+        &self,
+        profile: &Path,
+        push: Push,
+        cancel: &Cancel,
+    ) -> Result<String, Error> {
         if cancel.is_stopped() {
             return Err(Error::Stopped);
         }
         let id = protocol::request_id().map_err(|_| Error::Response)?;
         let wire = push.encode(&id).ok_or(Error::Response)?;
-        let response = match &self {
+        let response = match self {
             Self::Local { transport, loom_id } => {
                 let checked = local_transport()?;
                 if !transport.same_authority(&checked)

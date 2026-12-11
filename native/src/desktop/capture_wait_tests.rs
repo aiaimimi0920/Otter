@@ -35,6 +35,8 @@ impl Drop for ShowProbe {
 mod cached;
 #[path = "capture_wait_completion_tests.rs"]
 mod completion;
+#[path = "capture_wait_publication_tests.rs"]
+mod publication;
 fn outcome() -> Outcome {
     Outcome {
         backend: Backend::Gdi,

@@ -1,5 +1,5 @@
 //! Time-scaled and splice-declicked `48kHz` mono `PCM16` audio editor (`Zeroizing`)
-//! supporting `Cut` (`8ms` cosine crossfade), `2x`/`4x` Hann-windowed OLA time
+//! supporting `Cut` (`8ms` cosine crossfade), `2x`/`4x` waveform-aligned Hann OLA time
 //! compression (pitch-preserving), and `8x` smooth muted silence with exact MP4 alignment.
 use crate::{pixels, record_session::audio::Track, record_timeline_edits::TimelinePlan};
 use std::{
@@ -85,6 +85,56 @@ fn crossfade_cut(pcm: &mut [u8], seam: usize, half: usize) {
     pcm[(seam - half) * 2..(seam + half) * 2].copy_from_slice(&mixed[..n * 2]);
 }
 
+fn aligned_grain_start(
+    src: &[u8],
+    expected: usize,
+    previous: usize,
+    stop: &AtomicBool,
+) -> io::Result<usize> {
+    let samples = src.len() / 2;
+    if samples < OLA_WIN {
+        return Ok(expected.min(samples - 1));
+    }
+    // Search only this admitted piece, within 10 ms of the fixed analysis clock.
+    // Matching the preceding grain's tail prevents opposite-phase cancellation.
+    let last = samples - OLA_WIN;
+    let nominal = expected.min(last);
+    let lo = nominal.saturating_sub(OLA_HOP_S);
+    let hi = (nominal + OLA_HOP_S).min(last);
+    let error = |candidate, stride| {
+        (0..OLA_HOP_S)
+            .step_by(stride)
+            .map(|k| {
+                let delta =
+                    read_sample(src, previous + OLA_HOP_S + k) - read_sample(src, candidate + k);
+                delta * delta
+            })
+            .sum::<f64>()
+    };
+    // At most 121 sparse candidates and 15 full-overlap refinements per hop;
+    // no PCM copy or duration-sized scratch buffer, with bounded cancellation.
+    let mut best = nominal;
+    let mut score = error(best, 8);
+    for candidate in (lo..=hi).step_by(8) {
+        check(stop)?;
+        let next = error(candidate, 8);
+        if next < score {
+            (best, score) = (candidate, next);
+        }
+    }
+    let fine_lo = best.saturating_sub(7).max(lo);
+    let fine_hi = (best + 7).min(hi);
+    score = error(best, 1);
+    for candidate in fine_lo..=fine_hi {
+        check(stop)?;
+        let next = error(candidate, 1);
+        if next < score {
+            (best, score) = (candidate, next);
+        }
+    }
+    Ok(best)
+}
+
 fn hann_ola_compress(
     src_pcm: &[u8],
     factor: usize,
@@ -102,20 +152,26 @@ fn hann_ola_compress(
     let ramp: [f64; OLA_HOP_S] =
         std::array::from_fn(|k| 0.5 * (1.0 - (2.0 * PI * (k as f64 + 0.5) / OLA_WIN as f64).cos()));
     let h_a = OLA_HOP_S * factor;
+    let mut previous = 0;
     for (hop, out_pos) in (0..out_len).step_by(OLA_HOP_S).enumerate() {
         check(stop)?;
-        let current = hop * h_a;
+        let current = if hop == 0 {
+            0
+        } else {
+            aligned_grain_start(src_pcm, hop * h_a, previous, stop)?
+        };
         let sample = |i| read_sample(src_pcm, usize::min(i, src_samples - 1));
         for (k, &weight) in ramp.iter().take(out_len - out_pos).enumerate() {
             let next = sample(current + k);
             let mixed = if hop == 0 {
                 next
             } else {
-                let prev = sample(current - h_a + OLA_HOP_S + k);
+                let prev = sample(previous + OLA_HOP_S + k);
                 prev + (next - prev) * weight
             };
             write_sample(dst_pcm, out_start + out_pos + k, mixed);
         }
+        previous = current;
     }
     Ok(())
 }

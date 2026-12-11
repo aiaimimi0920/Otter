@@ -131,6 +131,29 @@ pub(in crate::desktop) unsafe fn stage_video_near<T: Send + 'static>(
     input.cancellable = cancellable;
     run(owner, input)
 }
+/// Unlike a prepared capture, a committed recording cannot be discarded by a late
+/// cancel/display-change message. Work must check cancellation before its commit
+/// and return success only after publication; callers still revalidate their HWND.
+pub(in crate::desktop) unsafe fn publish_video_near<T: Send + 'static>(
+    owner: HWND,
+    anchor: Option<RECT>,
+    work: impl FnOnce(&std::sync::atomic::AtomicBool) -> Result<T, String> + Send + 'static,
+) -> Result<Option<T>, String> {
+    let published = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let receipt = published.clone();
+    let result = stage_video_near(owner, anchor, true, move |cancel| {
+        let output = work(cancel)?;
+        *receipt.lock().map_err(|error| error.to_string())? = Some(output);
+        Ok(())
+    });
+    // The modal has joined the worker even on failure. Inspect its durable
+    // outcome before propagating a wait error or cancellation.
+    let committed = published.lock().map_err(|error| error.to_string())?.take();
+    match committed {
+        Some(output) => Ok(Some(output)),
+        None => result.map(|_| None),
+    }
+}
 pub(in crate::desktop) unsafe fn run_quiet<T: Send + 'static>(
     owner: HWND,
     anchor: RECT,

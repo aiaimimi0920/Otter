@@ -138,6 +138,49 @@ fn final_sequence_guard_rejects_changes_without_reading_clipboard_contents() {
     assert!(sequence_allows(Some(0), || 0));
 }
 #[test]
+fn guarded_publication_preserves_newer_copy_and_rechecks_after_clear_reentrancy() {
+    use std::cell::Cell;
+    for (name, expected, actual, revoke, accepted) in [
+        ("current", 41, 41, false, true),
+        ("newer copy", 41, 42, false, false),
+        ("unavailable sequence", 0, 0, false, false),
+        ("revoked while clearing", 41, 41, true, false),
+    ] {
+        let current = Cell::new(true);
+        let contents = Cell::new("newer user content");
+        let sequence = Cell::new(actual);
+        let cleared = Cell::new(false);
+        let result = transfer_guarded(
+            || expected != 0 && sequence_allows(Some(expected), || sequence.get()),
+            || current.get(),
+            || {
+                cleared.set(true);
+                contents.set("");
+                sequence.set(actual + 1);
+                current.set(!revoke);
+                Ok(())
+            },
+            || {
+                contents.set("authorized result");
+                Ok(())
+            },
+        );
+        assert_eq!(result.is_ok(), accepted, "{name}");
+        assert_eq!(cleared.get(), expected != 0 && expected == actual, "{name}");
+        assert_eq!(
+            contents.get(),
+            if accepted {
+                "authorized result"
+            } else if revoke {
+                "" // Windows cannot restore third-party formats after clearing.
+            } else {
+                "newer user content"
+            },
+            "{name}"
+        );
+    }
+}
+#[test]
 fn file_list_is_prepared_with_image_formats_without_opening_clipboard() {
     let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
     png.extend_from_slice(&1u32.to_be_bytes());

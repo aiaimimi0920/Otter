@@ -6,6 +6,7 @@ mod text;
 pub(super) use text::capture_extension_copy;
 pub(super) use text::copy_checked as copy_text_checked;
 pub(super) use text::copy_extension_checked as copy_extension_text_checked;
+pub(super) use text::copy_extension_guarded as copy_extension_text_guarded;
 pub(super) use text::copy_full_checked as copy_full_text_checked;
 pub(super) use text::copy_palette_checked;
 use windows::{
@@ -144,6 +145,40 @@ unsafe fn publish(
     let _clipboard = Clipboard;
     EmptyClipboard()?;
     prepared.transfer(format)
+}
+unsafe fn publish_prepared_guarded(
+    owner: HWND,
+    format: u32,
+    prepared: Prepared,
+    before: impl FnOnce() -> bool,
+    after: impl FnOnce() -> bool,
+) -> Result<()> {
+    OpenClipboard(Some(owner))?;
+    let _clipboard = Clipboard;
+    transfer_guarded(
+        before,
+        after,
+        || EmptyClipboard(),
+        || prepared.transfer(format),
+    )
+}
+pub(super) fn transfer_guarded(
+    before: impl FnOnce() -> bool,
+    after: impl FnOnce() -> bool,
+    clear: impl FnOnce() -> Result<()>,
+    transfer: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let require = |allowed: bool| {
+        allowed
+            .then_some(())
+            .ok_or_else(|| Error::new(E_ABORT, "Clipboard publication authority changed"))
+    };
+    require(before())?;
+    clear()?;
+    // EmptyClipboard may notify the former owner synchronously. Recheck
+    // request authority, not its sequence: our own clear advances that value.
+    require(after())?;
+    transfer()
 }
 pub(super) unsafe fn copy_image(owner: HWND, image: &Image, rect: RECT) -> Result<()> {
     let size = dib_size(image, rect)?;
@@ -374,6 +409,29 @@ pub(super) unsafe fn copy_files(owner: HWND, paths: &[std::path::PathBuf]) -> Re
         dst.copy_from_slice(&bytes);
         Ok(())
     })
+}
+pub(super) unsafe fn copy_files_checked(
+    owner: HWND,
+    paths: &[std::path::PathBuf],
+    expected_sequence: u32,
+    current: impl Fn() -> bool,
+) -> Result<()> {
+    let bytes = super::paste_input::file::encode(paths)?;
+    let prepared = prepare(bytes.len(), |dst| {
+        dst.copy_from_slice(&bytes);
+        Ok(())
+    })?;
+    publish_prepared_guarded(
+        owner,
+        15,
+        prepared,
+        || {
+            expected_sequence != 0
+                && sequence_allows(Some(expected_sequence), || GetClipboardSequenceNumber())
+                && current()
+        },
+        &current,
+    )
 }
 pub(super) unsafe fn copy_color(
     owner: HWND,

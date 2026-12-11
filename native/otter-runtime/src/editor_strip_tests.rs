@@ -325,3 +325,60 @@ fn rotated_redaction_cut_preserves_one_identity_across_both_sides_and_history() 
     assert!(editor.redo());
     assert_eq!(ids(&editor), first);
 }
+
+#[test]
+fn subpixel_crop_remnants_keep_every_covered_pixel_after_strip_mapping() {
+    use crate::{editor_strip_vectors::VectorStripOp, solid_redact};
+    for span in [0.5, 0.001, 0.00005] {
+        let mut editor = solid_editor(32, 32, [20, 40, 60, 255]);
+        editor.set_style(
+            editor
+                .style()
+                .with_solid_mask(Some(crate::stroke_style::Color(64, 64, 64))),
+        );
+        editor
+            .begin(Tool::Mosaic, p(10.0 - span, 12.0 - span))
+            .unwrap();
+        editor.mark_effect_rect().unwrap();
+        editor.extend(p(20.0, 24.0)).unwrap();
+        assert!(editor.commit());
+        let clipped = crate::editor_strip_clip::prepare_cropped_elements(
+            editor.elements(),
+            Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 12.0,
+            }),
+        )
+        .unwrap();
+        let mapped = crate::editor_strip_vectors::transform_elements(
+            &clipped,
+            (0.0, 0.0),
+            VectorStripOp::Cut {
+                axis: Axis::Horizontal,
+                start: 12.0,
+                end: 20.0,
+            },
+        )
+        .unwrap();
+        let mut bytes = [20, 40, 60, 255].repeat(32 * 32);
+        for stroke in mapped {
+            assert_eq!(
+                stroke.solid_mask,
+                Some(crate::stroke_style::Color(64, 64, 64))
+            );
+            solid_redact::overwrite(
+                &mut bytes,
+                (32, 32),
+                solid_redact::Mask::Quad(stroke.points.as_slice().try_into().unwrap()),
+                [64, 64, 64],
+            )
+            .unwrap();
+        }
+        let pixel = |x: usize, y: usize| &bytes[(32 * y + x) * 4..(32 * y + x + 1) * 4];
+        assert_eq!(pixel(9, 11), [64, 64, 64, 255], "span {span}");
+        assert_eq!(pixel(8, 11), [20, 40, 60, 255], "span {span}");
+        assert_eq!(pixel(9, 10), [20, 40, 60, 255], "span {span}");
+    }
+}

@@ -3,6 +3,47 @@ use super::*;
 use std::sync::mpsc;
 
 #[test]
+fn history_close_and_toggle_retire_batch_preparation_without_waiting() {
+    desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let _apartment = desktop::Apartment::new().unwrap();
+        let instance = desktop::workspace_window_fixture::register();
+        let initial =
+            DocumentWindow::create(instance, State::new(None, false).unwrap(), false).unwrap();
+        let mut app = Application::new(instance, initial);
+        for close_message in [true, false] {
+            desktop::capture_history_ui::open_or_focus(&app.documents[0].state);
+            app.process_capture_history(false);
+            let window = app.history_window.as_ref().unwrap();
+            let hwnd = window.handle().unwrap();
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let (release, gate) = mpsc::channel();
+            let cancel = window.install_gated_drag(gate);
+            if close_message {
+                SendMessageW(hwnd, WM_CLOSE, None, None);
+            } else {
+                desktop::capture_history_ui::toggle(&app.documents[0].state);
+            }
+            app.process_capture_history(false);
+            assert!(app.history_window.is_none());
+            assert!(!IsWindow(Some(hwnd)).as_bool());
+            assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
+            assert!(!app.retired_edits.outputs_settled());
+            app.reap_retired_edits();
+            assert!(!app.retired_edits.outputs_settled());
+            // Reaching this send proves closing did not join the gated worker.
+            release.send(()).unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            let pump = super::super::execution_test_pump::Pump::new();
+            while !app.retired_edits.outputs_settled() {
+                assert!(Instant::now() < end);
+                pump.step(&mut app);
+            }
+        }
+        app.shutdown();
+    });
+}
+
+#[test]
 fn pin_modal_workers_reap_after_dialog_close_and_survive_pin_close() {
     let _apartment = desktop::Apartment::new().unwrap();
     unsafe {

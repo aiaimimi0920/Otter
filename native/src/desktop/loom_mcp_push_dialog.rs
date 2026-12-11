@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 
 struct Draft {
     frame: Frozen,
-    targets: Vec<Target>,
+    targets: Vec<Arc<Target>>,
 }
 enum Work {
     Prepared(Draft),
@@ -89,7 +89,10 @@ pub(super) unsafe fn open(
                 &path,
                 selected.as_ref().map(|(o, id)| (o.as_str(), id.as_str())),
                 &worker,
-            );
+            )
+            .into_iter()
+            .map(Arc::new)
+            .collect();
             Ok(Work::Prepared(Draft { frame, targets }))
         })?;
     ui::show(
@@ -124,6 +127,7 @@ impl Panel<'_> {
             .as_ref()?
             .targets
             .get(ui::index(hwnd, options::NODE)?)
+            .map(Arc::as_ref)
     }
     unsafe fn selected(&self, hwnd: HWND) {
         let target = self.target(hwnd);
@@ -141,6 +145,21 @@ impl Panel<'_> {
     }
 
     unsafe fn submit(&mut self, hwnd: HWND) -> Result<()> {
+        self.submit_using(hwnd, |target, push, profile, cancel| {
+            target
+                .send(&profile, push, &cancel)
+                .map_err(|_| E_FAIL.into())
+        })
+    }
+
+    unsafe fn submit_using(
+        &mut self,
+        hwnd: HWND,
+        send: impl FnOnce(Arc<Target>, Push, PathBuf, Arc<Cancel>) -> Result<String> + Send + 'static,
+    ) -> Result<()> {
+        if self.attempted {
+            return Ok(());
+        }
         let Some(index) = ui::index(hwnd, options::NODE) else {
             return Ok(());
         };
@@ -151,31 +170,37 @@ impl Panel<'_> {
             self.mark_stale(hwnd);
             return Ok(());
         }
+        let sequence = GetClipboardSequenceNumber();
         let (lease, note, include) = options::confirm(hwnd);
-        let draft = self.draft.as_mut().expect("selected target");
-        let target = draft.targets.remove(index);
+        let draft = self.draft.as_ref().expect("selected target");
+        let target = draft.targets[index].clone();
         let push = Push {
             png: draft.frame.png.clone(),
             digest: draft.frame.digest.clone(),
             dimensions: draft.frame.dimensions,
             lease,
             note,
-            ocr: include.then(|| self.ocr.take()).flatten(),
+            // OCR is already bounded at capture. Keep its zeroized original
+            // until the local worker is admitted, so a failed launch is retryable.
+            ocr: include.then(|| self.ocr.clone()).flatten(),
         };
         let (profile, cancel) = (self.profile.clone(), self.cancel.clone());
         let job = self.slot.start_output("otter-mcp-visual-send", move |_| {
-            target
-                .send(&profile, push, &cancel)
-                .map(Work::Posted)
-                .map_err(|_| E_FAIL.into())
+            send(target, push, profile, cancel).map(Work::Posted)
         })?;
         self.attempted = true;
-        self.sequence = GetClipboardSequenceNumber();
+        self.sequence = sequence;
         self.job = Some(job);
+        self.ocr.take();
+        options::disable(hwnd);
         ui::value(hwnd, ui::STATUS, tr("pin-mcp-sending"));
         Ok(())
     }
 }
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+#[path = "loom_mcp_push_dialog_tests.rs"]
+mod tests;
 
 impl ui::Panel for Panel<'_> {
     unsafe fn init(&mut self, hwnd: HWND) {

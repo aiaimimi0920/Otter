@@ -82,7 +82,7 @@ pub(in crate::desktop::record_entry) fn publish_recording_to_target(
         .last()
         .ok_or_else(|| io::Error::other("Missing target directory"))?;
     let prepared = Staged::prepare_recording(leaf, movie, choice, cancel)?;
-    let basename = prepared.commit_recording_named(&safe_stem)?;
+    let basename = prepared.commit_recording_named(&safe_stem, cancel)?;
     Ok(target.path().join(basename))
 }
 
@@ -97,7 +97,7 @@ pub(in crate::desktop::record_entry) unsafe fn publish_to_default_saved(
     let chosen_stem = stem
         .map(str::to_owned)
         .unwrap_or_else(default_recording_stem);
-    let out = capture::stage_video_near(owner, anchor, true, move |cancel| {
+    let out = capture::publish_video_near(owner, anchor, move |cancel| {
         publish_recording_to_target(&target, movie, choice, &chosen_stem, cancel)
             .map_err(|e| e.to_string())
     })
@@ -131,7 +131,7 @@ impl DirectMovie {
         };
         let leaf = pins.last().ok_or("Missing target directory")?;
         let name = Staged::prepare_direct_mp4(leaf, &mut self.source, stop)
-            .and_then(|stage| stage.commit_recording_named(stem))
+            .and_then(|stage| stage.commit_recording_named(stem, stop))
             .map_err(|e| e.to_string())?;
         self.published = Some(path.join(name));
         Ok(())
@@ -208,14 +208,14 @@ pub(in crate::desktop::record_entry) unsafe fn publish_to_chosen_folder(
     let chosen_stem = validated_stem(stem).map_err(fail)?;
     let dirs = crate::install_file_leases::directories(&path, |_, _| Ok(())).map_err(fail)?;
     let folder = path.clone();
-    let out = capture::stage_video_near(owner, anchor, true, move |cancel| {
+    let out = capture::publish_video_near(owner, anchor, move |cancel| {
         Staged::prepare_recording(
             dirs.last().expect("leased directory"),
             movie,
             choice,
             cancel,
         )
-        .and_then(|stage| stage.commit_recording_named(&chosen_stem))
+        .and_then(|stage| stage.commit_recording_named(&chosen_stem, cancel))
         .map(|name| (folder.join(name), dirs))
         .map_err(|e| e.to_string())
     })

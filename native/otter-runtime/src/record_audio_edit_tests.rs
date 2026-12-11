@@ -114,6 +114,71 @@ fn hann_ola_4x_and_2x_compress_duration_while_preserving_fundamental_pitch() {
 }
 
 #[test]
+fn aligned_ola_preserves_nonintegral_period_pitch_and_signal_energy() {
+    let stop = AtomicBool::new(false);
+    for hz in [80.0, 150.0, 173.0, 440.0, 450.0] {
+        let track = sine_track(&[(2_000, hz)]);
+        for (factor, op) in [(2, SegmentOp::Speed2x), (4, SegmentOp::Speed4x)] {
+            let case = format!("{hz} Hz / {factor}x");
+            let mut plan = TimelinePlan::full(2_000);
+            plan.upsert_segment(0, 2_000, op).unwrap();
+            let out = render_edited_pcm(&track, &plan, 2_000 / factor, &stop).unwrap();
+            assert_eq!(out.len(), (2_000 / factor * 48 * 2) as usize, "{case}");
+            let samples = decode_samples(&out);
+            let mid = &samples[OLA_WIN..samples.len() - OLA_WIN];
+            let expected = (mid.len() as f64 / 48_000.0 * f64::from(hz) * 2.0).round() as usize;
+            assert!(
+                zero_crossings(mid).abs_diff(expected) <= 2,
+                "{case}: pitch changed"
+            );
+            let nominal_rms = 16_000.0 / 2.0f64.sqrt();
+            assert!(
+                (rms(mid) / nominal_rms - 1.0).abs() < 0.02,
+                "{case}: overlapping grains cancelled the waveform"
+            );
+            for block in mid.chunks_exact(OLA_WIN) {
+                assert!(
+                    (rms(block) / nominal_rms - 1.0).abs() < 0.06,
+                    "{case}: periodic amplitude loss"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn aligned_ola_never_reads_audio_outside_the_trimmed_piece() {
+    let track = sine_track(&[(200, 450.0), (2_000, 0.0), (200, 450.0)]);
+    let mut plan = TimelinePlan::new(200, 2_200);
+    plan.upsert_segment(200, 2_200, SegmentOp::Speed4x).unwrap();
+    let out = render_edited_pcm(&track, &plan, 500, &AtomicBool::new(false)).unwrap();
+    assert_eq!(out.len(), 500 * 48 * 2);
+    assert!(out.iter().all(|&byte| byte == 0));
+}
+
+#[test]
+fn aligned_ola_keeps_short_piece_bounds_silence_and_cancellation() {
+    let stop = AtomicBool::new(false);
+    for count in [1, 47, OLA_HOP_S, OLA_WIN, OLA_WIN + 1] {
+        for value in [0i16, 12_345] {
+            let source: Vec<u8> = std::iter::repeat_n(value, count)
+                .flat_map(i16::to_le_bytes)
+                .collect();
+            let mut out = vec![0x5a; (count + 2) * 2];
+            hann_ola_compress(&source, 4, &mut out, 1, count, &stop).unwrap();
+            assert_eq!(&out[..2], &[0x5a; 2]);
+            assert_eq!(&out[out.len() - 2..], &[0x5a; 2]);
+            assert!(decode_samples(&out[2..out.len() - 2])
+                .into_iter()
+                .all(|sample| sample == value));
+        }
+    }
+    stop.store(true, Ordering::Release);
+    let source = vec![0; OLA_WIN * 4];
+    assert!(aligned_grain_start(&source, OLA_WIN, 0, &stop).is_err());
+}
+
+#[test]
 fn eight_x_mutes_smoothly_and_cancel_or_all_cut_errors_cleanly() {
     let track = sine_track(&[(1_000, 400.0), (1_600, 800.0), (1_000, 1200.0)]);
     let stop = AtomicBool::new(false);

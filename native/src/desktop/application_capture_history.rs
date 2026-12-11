@@ -10,6 +10,18 @@ pub(super) mod window;
 #[path = "capture_history_worker.rs"]
 pub(super) mod worker;
 impl Application {
+    pub(super) fn close_history_window(&mut self) -> bool {
+        let Some(window) = self.history_window.take() else {
+            return false;
+        };
+        // A cancelled encoder may still be inside WIC or file I/O. Transfer its
+        // owner before dropping the HWND; only the application reaper may join it.
+        if let Some(job) = window.retire_drag() {
+            self.retired_edits.retire_batch_drag(job);
+        }
+        true
+    }
+
     pub(in crate::desktop) fn install_capture_history(&mut self) -> Result<()> {
         let selection = crate::settings_profile::select(
             None,
@@ -63,7 +75,7 @@ impl Application {
                 .handle()
                 .is_none_or(|hwnd| !IsWindowVisible(hwnd).as_bool())
         }) {
-            self.history_window.take();
+            self.close_history_window();
         }
         let open = self.capture_history.view.borrow_mut().open.take();
         if let Some(origin) = open {
@@ -77,7 +89,7 @@ impl Application {
         }
         let toggle = self.capture_history.view.borrow_mut().toggle.take();
         if let Some(origin) = toggle {
-            if self.history_window.take().is_none() {
+            if !self.close_history_window() {
                 self.open_history_window(origin, visible);
             }
         }
@@ -96,7 +108,7 @@ impl Application {
                     "app-history-view-not-updated",
                     &[("error", error.to_string().into())],
                 ));
-                self.history_window.take();
+                self.close_history_window();
             }
         }
     }
@@ -159,7 +171,7 @@ impl Application {
             }
             Action::Recapture(last) => {
                 // Close the popup first; recapture flushes DWM before opening the selector.
-                self.history_window.take();
+                self.close_history_window();
                 let Some(document) = self.history_source(origin) else {
                     return Ok(());
                 };

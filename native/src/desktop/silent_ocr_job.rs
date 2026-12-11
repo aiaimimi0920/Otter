@@ -8,7 +8,9 @@ use super::{
 };
 use crate::loom_extension_session::Target;
 use std::cell::RefCell;
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::{
+    Foundation::*, System::DataExchange::GetClipboardSequenceNumber, UI::WindowsAndMessaging::*,
+};
 
 #[path = "silent_ocr_client.rs"]
 mod client;
@@ -18,7 +20,7 @@ mod client;
 mod tests;
 
 pub(super) const TIMER: usize = 0x4F61;
-type OcrOutcome = Result<Option<String>, client::Failure>;
+type OcrOutcome = Result<Option<(u32, String)>, client::Failure>;
 
 thread_local! {
     static JOBS: RefCell<Jobs<OcrOutcome>> = const { RefCell::new(Jobs::new()) };
@@ -53,6 +55,24 @@ pub(super) unsafe fn start_with_source(
     origin: POINT,
     make_source: impl FnOnce() -> Source,
 ) {
+    start_with_sequence(
+        hwnd,
+        state,
+        image,
+        origin,
+        GetClipboardSequenceNumber(),
+        make_source,
+    );
+}
+
+unsafe fn start_with_sequence(
+    hwnd: HWND,
+    state: &State,
+    image: Image,
+    origin: POINT,
+    sequence: u32,
+    make_source: impl FnOnce() -> Source,
+) {
     let ticket = silent_capture_job::supersede();
     silent_capture_toast::stage_image(hwnd, image.clone(), origin);
     let catalog = state.extensions.borrow().snapshot.clone();
@@ -82,7 +102,8 @@ pub(super) unsafe fn start_with_source(
                 &image,
                 &stop.cancel,
                 &stop.interrupt,
-            ))
+            )
+            .map(|text| text.map(|text| (sequence, text))))
         })
     });
     if let Err(error) = launch {
@@ -92,11 +113,15 @@ pub(super) unsafe fn start_with_source(
 }
 
 pub(super) unsafe fn poll(hwnd: HWND, _state: &State) {
+    poll_with_sequence(hwnd, || GetClipboardSequenceNumber());
+}
+
+unsafe fn poll_with_sequence(hwnd: HWND, sequence: impl Fn() -> u32) {
     let Some((ticket, result)) = JOBS.with_borrow_mut(|jobs| jobs.take_result(hwnd, TIMER)) else {
         return;
     };
     match result {
-        Ok(Ok(Some(text))) => publish(hwnd, ticket, text),
+        Ok(Ok(Some((expected, text)))) => publish(hwnd, ticket, expected, text, sequence),
         Ok(Ok(None)) => warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-empty")),
         Ok(Err(client::Failure::Cancelled)) => {}
         Ok(Err(client::Failure::Offline(error))) => {
@@ -110,9 +135,20 @@ pub(super) unsafe fn poll(hwnd: HWND, _state: &State) {
     }
 }
 
-unsafe fn publish(hwnd: HWND, ticket: Ticket, text: String) {
+unsafe fn publish(
+    hwnd: HWND,
+    ticket: Ticket,
+    expected_sequence: u32,
+    text: String,
+    sequence: impl Fn() -> u32,
+) {
     let valid = || ticket.current() && IsWindow(Some(hwnd)).as_bool();
-    let result = super::clipboard::copy_extension_text_checked(hwnd, &text, valid);
+    let result = super::clipboard::copy_extension_text_guarded(
+        hwnd,
+        &text,
+        || expected_sequence != 0 && sequence() == expected_sequence && valid(),
+        valid,
+    );
     // Clipboard ownership notification is synchronous and may dispatch messages.
     if !valid() {
         return;

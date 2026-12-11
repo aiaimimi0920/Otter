@@ -216,11 +216,9 @@ fn emit_convex_quads(
     first_piece: usize,
 ) -> Result<(), EditError> {
     let poly = clean_convex(raw);
-    let ((x0, x1), (y0, y1)) = (
-        axis_bounds(&poly, Axis::Vertical),
-        axis_bounds(&poly, Axis::Horizontal),
-    );
-    if poly.len() < 3 || (x1 - x0) < 1.0 || (y1 - y0) < 1.0 || polygon_area(&poly) < 0.5 {
+    // Any nondegenerate remnant can still cover physical edge pixels. Only
+    // discard exact degeneracy, never a document-space size/area threshold.
+    if poly.len() < 3 {
         return Ok(());
     }
     for q in decompose_to_quads(&poly) {
@@ -244,14 +242,11 @@ fn emit_convex_quads(
 fn clean_convex(raw: Vec<Point>) -> Vec<Point> {
     let mut d: Vec<Point> = Vec::with_capacity(raw.len());
     for p in raw {
-        if d.last()
-            .is_none_or(|&q| (p.x - q.x).hypot(p.y - q.y) > 1e-4)
-        {
+        if d.last() != Some(&p) {
             d.push(p);
         }
     }
-    while d.len() > 1 && (d[0].x - d.last().unwrap().x).hypot(d[0].y - d.last().unwrap().y) <= 1e-4
-    {
+    while d.len() > 1 && d.first() == d.last() {
         d.pop();
     }
     while d.len() >= 3 {
@@ -260,7 +255,7 @@ fn clean_convex(raw: Vec<Point>) -> Vec<Point> {
             let (a, b, c) = (d[(i + n - 1) % n], d[i], d[(i + 1) % n]);
             let cr = (f64::from(b.x) - f64::from(a.x)) * (f64::from(c.y) - f64::from(b.y))
                 - (f64::from(b.y) - f64::from(a.y)) * (f64::from(c.x) - f64::from(b.x));
-            cr.abs() <= 1e-4
+            cr == 0.0
         }) else {
             break;
         };
@@ -296,14 +291,4 @@ fn decompose_to_quads(v: &[Point]) -> Vec<[Point; 4]> {
         _ => {}
     }
     out
-}
-
-fn polygon_area(v: &[Point]) -> f64 {
-    let sum: f64 = (0..v.len())
-        .map(|i| {
-            let (a, b) = (v[i], v[(i + 1) % v.len()]);
-            a.x as f64 * b.y as f64 - b.x as f64 * a.y as f64
-        })
-        .sum();
-    0.5 * sum.abs()
 }

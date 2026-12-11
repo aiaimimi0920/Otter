@@ -78,6 +78,14 @@ pub(in crate::desktop) unsafe fn copy_extension_checked(
     text: &str,
     current: impl FnOnce() -> bool,
 ) -> Result<()> {
+    copy_extension_guarded(owner, text, current, || true)
+}
+pub(in crate::desktop) unsafe fn copy_extension_guarded(
+    owner: HWND,
+    text: &str,
+    before: impl FnOnce() -> bool,
+    after: impl FnOnce() -> bool,
+) -> Result<()> {
     // Baseline extension copy truncates at 1 Mi UTF-16 characters; preserve complete Unicode scalars without splitting surrogate pairs.
     let mut count = 0;
     let end = text
@@ -90,13 +98,17 @@ pub(in crate::desktop) unsafe fn copy_extension_checked(
     let units = bounded_units(&text[..end], 1_048_576, 4 * 1024 * 1024, true)?;
     #[cfg(test)]
     if CAPTURE.with(|capture| capture.borrow().is_some()) {
-        if !current() {
-            return Err(Error::new(E_ABORT, "Extension copy authority changed"));
-        }
-        CAPTURE.with(|capture| capture.borrow_mut().as_mut().unwrap().push(units));
-        return Ok(());
+        return transfer_guarded(
+            before,
+            after,
+            || Ok(()),
+            || {
+                CAPTURE.with(|capture| capture.borrow_mut().as_mut().unwrap().push(units));
+                Ok(())
+            },
+        );
     }
-    publish(owner, prepare_units(units)?, current, || true)
+    publish(owner, prepare_units(units)?, before, after)
 }
 #[cfg(test)]
 thread_local! {
@@ -118,6 +130,7 @@ pub(in crate::desktop) fn capture_extension_copy(run: impl FnOnce()) -> Vec<Vec<
     run();
     CAPTURE.with(|capture| capture.borrow_mut().take().unwrap())
 }
+#[cfg(test)]
 fn require_current(current: impl FnOnce() -> bool) -> Result<()> {
     if !current() {
         return Err(Error::new(
@@ -133,18 +146,34 @@ unsafe fn publish(
     before: impl FnOnce() -> bool,
     after: impl FnOnce() -> bool,
 ) -> Result<()> {
-    OpenClipboard(Some(owner))?;
-    let _clipboard = Clipboard;
-    require_current(before)?;
-    EmptyClipboard()?;
-    // EmptyClipboard can notify the former owner synchronously. A revoked
-    // derived display must not publish after that notification returns.
-    require_current(after)?;
-    prepared.transfer(13) // CF_UNICODETEXT; system publication failure cannot restore original third-party formats.
+    // A failed system publication cannot restore original third-party formats.
+    publish_prepared_guarded(owner, 13, prepared, before, after)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guarded_extension_text_rejects_revocation_at_the_final_transfer_fence() {
+        let checks = std::cell::Cell::new(0);
+        let writes = capture_extension_copy(|| unsafe {
+            let result = copy_extension_guarded(
+                HWND::default(),
+                "stale OCR",
+                || {
+                    checks.set(checks.get() + 1);
+                    true
+                },
+                || {
+                    checks.set(checks.get() + 1);
+                    false
+                },
+            );
+            assert_eq!(result.unwrap_err().code(), E_ABORT);
+        });
+        assert_eq!(checks.get(), 2);
+        assert!(writes.is_empty());
+    }
+
     #[test]
     fn clipboard_selection_text_is_crlf_utf16_and_null_terminated_without_clipboard_access() {
         let text = "中文😀\nsecond\r\nthird\rlast";

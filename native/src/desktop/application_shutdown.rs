@@ -9,7 +9,7 @@ impl Application {
             crate::desktop::silent_capture_toast::shutdown();
             self.chrome.close();
         }
-        self.history_window.take();
+        self.close_history_window();
         crate::desktop::device_authorization_ui::share::shutdown(&self.authorization);
         self.capture_history.shutdown();
         self.local_loom.shutdown();

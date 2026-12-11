@@ -203,6 +203,23 @@ fn wide_entropy_stream_uses_multiple_chunks_and_surfaces_output_quota() {
     let chunks = parse_chunks(&data);
     assert!(chunks.iter().filter(|c| &c.kind == b"IDAT").count() > 1);
     assert!(chunks.iter().filter(|c| &c.kind == b"fdAT").count() > 1);
+    for (kind, prefix) in [(b"IDAT", 0), (b"fdAT", 4)] {
+        let sizes: Vec<_> = chunks
+            .iter()
+            .filter(|chunk| &chunk.kind == kind)
+            .map(|chunk| chunk.data.len() - prefix)
+            .collect();
+        assert!(sizes.iter().all(|&size| size > 0 && size <= stream::CHUNK));
+        assert!(sizes[..sizes.len() - 1]
+            .iter()
+            .all(|&size| size == stream::CHUNK));
+    }
+    // Prove the actual exported chunks pass Otter's stricter playback index,
+    // not only the external PNG decoder.
+    let encoded = crate::anim_encoded::Encoded::Memory(data.clone().into());
+    let index = crate::anim_apng_index::Index::new(&encoded, &|| false).unwrap();
+    assert_eq!(index.size, [w as u32, h as u32]);
+    assert_eq!(index.frames.len(), 2);
     let mut reader = png::Decoder::new(Cursor::new(data)).read_info().unwrap();
     let mut output = vec![0; w * h * 3];
     for expected in frames {
@@ -211,6 +228,13 @@ fn wide_entropy_stream_uses_multiple_chunks_and_surfaces_output_quota() {
             assert_eq!(actual, &[bgra[2], bgra[1], bgra[0]]);
         }
     }
+}
+
+#[test]
+fn recording_chunk_size_fits_playback_index_at_full_output_budget() {
+    let full_blocks = (5u64 << 30) / stream::CHUNK as u64;
+    let controls_and_tails = 2 * crate::anim_sequence::MAX_FRAMES as u64 + 3;
+    assert!(full_blocks + controls_and_tails <= crate::anim_apng_index::MAX_CHUNKS as u64);
 }
 
 #[test]

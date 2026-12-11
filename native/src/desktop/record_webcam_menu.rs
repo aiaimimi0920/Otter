@@ -3,7 +3,9 @@
 use super::*;
 use crate::desktop::modal_shell;
 use otter_core::record_webcam_pip::{PipShape, PipSize};
-use otter_media::record_webcam_capture::{list_video_devices, WebcamDeviceInfo, WebcamSession};
+use otter_media::record_webcam_capture::{
+    list_video_devices, preferred_video_device, WebcamDeviceInfo, WebcamSession,
+};
 
 const CMD_CIRCLE: usize = 1;
 const CMD_SQUIRCLE: usize = 2;
@@ -64,9 +66,9 @@ unsafe fn start_webcam(h: HWND, s: &Hud, device: WebcamDeviceInfo) -> Result<()>
     else {
         return Ok(());
     };
-    let index = device.index as u32;
+    let remembered = device.clone();
     if let Ok(session) = WebcamSession::start(device, s.flags.webcam_frame.clone()) {
-        s.flags.webcam_device_index.store(index, Ordering::Release);
+        s.ui.webcam_device.replace(Some(remembered));
         s.ui.webcam_session.replace(Some(session));
         s.ui.webcam_preview.replace(Some(std::rc::Rc::new(preview)));
         sync_excluded_hwnds(h, s);
@@ -91,12 +93,11 @@ pub(in crate::desktop::record_entry::hud) unsafe fn toggle_webcam(h: HWND, s: &H
         stop_webcam(h, s);
         Ok(())
     } else {
-        let idx = s.flags.webcam_device_index.load(Ordering::Acquire) as usize;
-        if let Some(device) = list_video_devices()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|d| d.index == idx)
-        {
+        let device = preferred_video_device(
+            list_video_devices().unwrap_or_default(),
+            s.ui.webcam_device.borrow().as_ref(),
+        );
+        if let Some(device) = device {
             start_webcam(h, s, device)
         } else {
             show_at_btn(h, s)
@@ -169,7 +170,6 @@ unsafe fn show_webcam_menu(h: HWND, s: &Hud, pt: POINT) -> Result<()> {
     hints::protected(h)?;
     let style = s.flags.pip_style.lock().map(|st| *st).unwrap_or_default();
     let devices = list_video_devices().unwrap_or_default();
-    let active_idx = s.flags.webcam_device_index.load(Ordering::Acquire) as usize;
     let active = s.flags.webcam_frame.is_active() || s.ui.webcam_session.borrow().is_some();
 
     let radio = |id, label: &str, checked| menu_item(id, label.to_owned(), true, checked, true);
@@ -204,7 +204,12 @@ unsafe fn show_webcam_menu(h: HWND, s: &Hud, pt: POINT) -> Result<()> {
                 CMD_DEV_BASE + dev.index,
                 dev.friendly_name.clone(),
                 true,
-                active && dev.index == active_idx,
+                active
+                    && s.ui
+                        .webcam_device
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|selected| selected.same_device(dev)),
                 true,
             ));
         }
