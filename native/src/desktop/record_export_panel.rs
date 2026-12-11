@@ -166,13 +166,13 @@ pub(super) unsafe fn draw_item(h: HWND, s: &State, lp: LPARAM) -> isize {
                     .iter()
                     .any(|(i, f)| *i == item.CtlID as u16 && *f == s.selected.get()),
             },
-            modal_shell::bg_modal(),
+            modal_shell::BG_CARD,
         ),
         x if SCALES.iter().any(|p| p.0 == x) => (
             Style::Segment {
                 active: SCALES.iter().any(|(i, sc)| *i == x && *sc == s.scale.get()),
             },
-            modal_shell::bg_modal(),
+            modal_shell::BG_CARD,
         ),
         x if segments_ui::style_for_segment_button(s, x).is_some() => {
             segments_ui::style_for_segment_button(s, x).unwrap()
@@ -181,7 +181,7 @@ pub(super) unsafe fn draw_item(h: HWND, s: &State, lp: LPARAM) -> isize {
             Style::Pill {
                 active: s.playing.get(),
             },
-            modal_shell::bg_modal(),
+            modal_shell::BG_CARD,
         ),
         2 | ID_SAVE_AS => (Style::Ghost, modal_shell::BG_FOOTER),
         _ => return 0,

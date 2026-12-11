@@ -15,14 +15,22 @@ use windows::Win32::{
     },
 };
 
-pub(super) unsafe fn hover(owner: HWND, entry: &Session, next: Option<usize>) {
-    if entry.hovered.replace(next) == next {
+pub(super) unsafe fn hover(owner: HWND, entry: &Session, next_hit: Option<Hit>) {
+    let hit_changed = entry.hovered_hit.replace(next_hit) != next_hit;
+    let next_color = match next_hit {
+        Some(Hit::Color(i)) => Some(i),
+        _ => None,
+    };
+    let color_changed = entry.hovered.replace(next_color) != next_color;
+    if !hit_changed && !color_changed {
         return;
     }
-    entry.mask.take();
-    entry.worker.request(next);
+    if color_changed {
+        entry.mask.take();
+        entry.worker.request(next_color);
+        let _ = InvalidateRect(Some(owner), None, false);
+    }
     entry.popup.invalidate();
-    let _ = InvalidateRect(Some(owner), None, false);
 }
 
 pub(super) unsafe fn under_pointer(entry: &Session) -> bool {
@@ -93,14 +101,10 @@ pub(super) unsafe fn pointer(
         entry.tracking.set(TrackMouseEvent(&mut track).is_ok());
     }
     if msg == WM_MOUSEMOVE {
-        hover(
-            owner,
-            entry,
-            hit.and_then(|hit| match hit {
-                Hit::Color(i) => Some(i),
-                _ => None,
-            }),
-        );
+        hover(owner, entry, hit);
+        if let Ok(cur) = LoadCursorW(None, if hit.is_some() { IDC_HAND } else { IDC_ARROW }) {
+            SetCursor(Some(cur));
+        }
         return true;
     }
     let button = u32::from(matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONUP));

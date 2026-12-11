@@ -195,11 +195,8 @@ impl Drop for FontPool {
 }
 
 pub(super) unsafe fn apply_strip_region(hwnd: HWND, w: i32, h: i32) {
-    let r = modal_shell::px(hwnd, 9).max(6);
-    let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r * 2, r * 2);
-    if !rgn.is_invalid() && SetWindowRgn(hwnd, Some(rgn), false) == 0 {
-        let _ = DeleteObject(HGDIOBJ(rgn.0));
-    }
+    let _ = (w, h);
+    modal_shell::apply_dark_frame(hwnd);
 }
 
 pub(super) unsafe fn draw_vu_bars(

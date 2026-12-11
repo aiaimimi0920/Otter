@@ -211,19 +211,39 @@ pub(in crate::desktop) fn compose_scaled(
         None
     };
     let denominator = (width as f64).powi(2) + (height as f64).powi(2);
+    let bar_top = canvas.top - header;
+    let card_h = inner.height + header;
     for y in 0..height {
         check(cancel)?;
+        let in_inner_y = y >= canvas.top && y - canvas.top < inner.height;
+        let in_bar_y = (bar_top..canvas.top).contains(&y);
         for x in 0..width {
             let at = ((y * width + x) * 4) as usize;
+            let in_card_x = x >= canvas.left && x - canvas.left < inner.width;
+            if in_card_x && in_inner_y {
+                let (ix, iy) = (x - canvas.left, y - canvas.top);
+                let from = ((iy * inner.width + ix) * 4) as usize;
+                let cover = coverage(ix, iy + header, inner.width, card_h, settings.radius);
+                // Fast path: interior pixels fully covered by an opaque screenshot pixel completely
+                // occlude the backdrop, gradient, and drop shadow — skip all background sampling.
+                if cover == 1.0 && inner.pixels[from + 3] == 255 {
+                    bytes[at..at + 4].copy_from_slice(&inner.pixels[from..from + 4]);
+                    continue;
+                }
+            }
             let shade = shadow.as_ref().map_or(1.0, |pixels| {
                 1.0 - pixels[at + 3] as f64 / 255.0 * settings.strength
             });
-            if let Some(backdrop) = &backdrop {
+            if settings.transparent {
+                bytes[at..at + 3].fill(0);
+                bytes[at + 3] = (255. * (1. - shade)).round() as u8;
+            } else if let Some(backdrop) = &backdrop {
                 let rgb = backdrop.sample_rgb(x, y, (width, height));
                 for channel in 0..3 {
                     let index = 2 - channel;
                     bytes[at + channel] = (f64::from(rgb[index]) * shade).round() as u8;
                 }
+                bytes[at + 3] = 255;
             } else {
                 let t = (((x as f64 + 0.5) * width as f64 + (y as f64 + 0.5) * height as f64)
                     / denominator)
@@ -235,20 +255,11 @@ pub(in crate::desktop) fn compose_scaled(
                         * shade)
                         .round() as u8;
                 }
-            }
-            if settings.transparent {
-                bytes[at..at + 3].fill(0);
-                bytes[at + 3] = (255. * (1. - shade)).round() as u8;
-            } else {
                 bytes[at + 3] = 255;
             }
-            let bar_top = canvas.top - header;
-            if x >= canvas.left
-                && x - canvas.left < inner.width
-                && (bar_top..canvas.top).contains(&y)
-            {
+            if in_card_x && in_bar_y {
                 let (hx, hy) = (x - canvas.left, y - bar_top);
-                let cover = coverage(hx, hy, inner.width, inner.height + header, settings.radius);
+                let cover = coverage(hx, hy, inner.width, card_h, settings.radius);
                 let color = settings.header.pixel(
                     (inner.width as f64 / scale).round() as u32,
                     (hx as f64 / scale) as u32,
@@ -261,21 +272,11 @@ pub(in crate::desktop) fn compose_scaled(
                         .round() as u8;
                 }
             }
-            if x >= canvas.left
-                && y >= canvas.top
-                && x - canvas.left < inner.width
-                && y - canvas.top < inner.height
-            {
+            if in_card_x && in_inner_y {
                 let ix = x - canvas.left;
                 let iy = y - canvas.top;
                 let from = ((iy * inner.width + ix) * 4) as usize;
-                let cover = coverage(
-                    ix,
-                    iy + header,
-                    inner.width,
-                    inner.height + header,
-                    settings.radius,
-                );
+                let cover = coverage(ix, iy + header, inner.width, card_h, settings.radius);
                 if settings.transparent {
                     for channel in 0..4 {
                         let background = f64::from(bytes[at + channel]);

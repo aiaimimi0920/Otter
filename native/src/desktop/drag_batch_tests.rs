@@ -45,7 +45,7 @@ fn wait_ready(job: &mut Job) -> Output {
 }
 
 #[test]
-fn stacked_preview_preserves_single_and_renders_blue_badge_for_multi() {
+fn stacked_preview_preserves_single_and_renders_signal_badge_for_multi() {
     let p1 = solid_preview(80, 60, [0, 0, 255, 255]);
     let single = drag_stacked_preview::compose(std::slice::from_ref(&p1), 1).unwrap();
     assert_eq!((single.width, single.height), (80, 60));
@@ -60,13 +60,13 @@ fn stacked_preview_preserves_single_and_renders_blue_badge_for_multi() {
         stacked.pixels.len(),
         (stacked.width * stacked.height * 4) as usize
     );
-    let has_blue_badge = stacked
+    let has_signal_badge = stacked
         .pixels
         .chunks_exact(4)
-        .any(|px| px[0] > 200 && px[1] > 70 && px[1] < 130 && px[2] < 70 && px[3] == 255);
+        .any(|px| px[0] < 80 && px[1] > 235 && px[2] > 195 && px[3] == 255);
     assert!(
-        has_blue_badge,
-        "stacked preview must render #2563EB count badge"
+        has_signal_badge,
+        "stacked preview must render #D9FF38 signal count badge"
     );
 }
 

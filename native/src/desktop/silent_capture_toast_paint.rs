@@ -59,7 +59,7 @@ unsafe fn text_layout(
         DWRITE_FONT_STYLE_NORMAL,
         DWRITE_FONT_STRETCH_NORMAL,
         size,
-        w!("zh-CN"),
+        w!(""),
     )?;
     format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
     format.SetTextAlignment(if center {
@@ -85,9 +85,8 @@ pub(super) unsafe fn draw(
     let s = |v: f32| v * dpi as f32 / 96.0;
     let (w, h) = (size.cx as f32, size.cy as f32);
     let accent = match spec.tone {
-        Tone::Loading => 0x38BDF8,
-        Tone::Success => 0x34D399,
-        Tone::Warning => 0xF59E0B,
+        Tone::Loading | Tone::Success => 0xD9FF38,
+        Tone::Warning => 0xF5C451,
     };
     let mut btn_rc = RECT::default();
     let btn_layout = spec
@@ -126,7 +125,7 @@ pub(super) unsafe fn draw(
             text_layout(&dw, spec.subtitle, s(11.0), 400, (text_w, s(16.0)), false).map(|(l, _)| l)
         })
         .transpose()?;
-    let brush = target.CreateSolidColorBrush(&rgba(0x141820, 0.94), None)?;
+    let brush = target.CreateSolidColorBrush(&rgba(0x090C11, 0.96), None)?;
     let draw_text = |l: &IDWriteTextLayout, x: f32, y: f32, hex: u32, a: f32| {
         brush.SetColor(&rgba(hex, a));
         target.DrawTextLayout(
@@ -138,34 +137,34 @@ pub(super) unsafe fn draw(
     };
     super::super::render_frame::draw(target, || {
         target.Clear(Some(&D2D1_COLOR_F::default()));
-        let card = rrect(0.5, 0.5, w - 0.5, h - 0.5, s(10.0));
-        brush.SetColor(&rgba(0x141820, 0.94));
+        let card = rrect(0.5, 0.5, w - 0.5, h - 0.5, s(6.0));
+        brush.SetColor(&rgba(0x090C11, 0.96));
         target.FillRoundedRectangle(&card, &brush);
-        brush.SetColor(&rgba(0x2A3242, 0.95));
+        brush.SetColor(&rgba(0x282D37, 0.98));
         target.DrawRoundedRectangle(&card, &brush, s(1.0).max(1.0), None);
-        brush.SetColor(&rgba(accent, 0.95));
+        brush.SetColor(&rgba(accent, 0.96));
         target.FillRoundedRectangle(
-            &rrect(s(10.0), s(11.0), s(13.0), h - s(11.0), s(1.5)),
+            &rrect(s(10.0), s(11.0), s(12.5), h - s(11.0), s(1.0)),
             &brush,
         );
         if spec.tone == Tone::Loading {
-            let (l, r) = (s(18.0), w - s(18.0));
+            let (l, r) = (s(16.0), w - s(16.0));
             let seg = (r - l).max(s(40.0)) * 0.34;
             let x = l + ((r - l).max(s(40.0)) - seg) * spec.phase.clamp(0.0, 1.0);
-            brush.SetColor(&rgba(accent, 0.85));
+            brush.SetColor(&rgba(accent, 0.9));
             target.FillRectangle(
                 &D2D_RECT_F {
                     left: x,
-                    top: h - s(3.0),
+                    top: h - s(2.5),
                     right: x + seg,
-                    bottom: h - s(1.2),
+                    bottom: h - s(1.0),
                 },
                 &brush,
             );
         }
-        draw_text(&title_layout, text_left, title_y, 0xF3F6FC, 0.98);
+        draw_text(&title_layout, text_left, title_y, 0xF7F8EF, 0.98);
         if let Some(sub) = &sub_layout {
-            draw_text(sub, text_left, s(28.0), 0x9AA6BA, 0.95);
+            draw_text(sub, text_left, s(28.0), 0x8E98A8, 0.95);
         }
         if let Some(btn) = &btn_layout {
             let pill = rrect(
@@ -173,25 +172,25 @@ pub(super) unsafe fn draw(
                 btn_rc.top as f32 + 0.5,
                 btn_rc.right as f32 - 0.5,
                 btn_rc.bottom as f32 - 0.5,
-                s(7.0),
+                s(5.0),
             );
             brush.SetColor(&rgba(
                 if spec.hover_button {
-                    0x313C52
+                    0x2B313A
                 } else {
-                    0x232B3B
+                    0x1F242C
                 },
                 0.98,
             ));
             target.FillRoundedRectangle(&pill, &brush);
             let (stroke, sa) = if spec.hover_button {
-                (accent, 0.85)
+                (accent, 0.95)
             } else {
-                (0x3E495E, 0.9)
+                (0x2D3440, 0.95)
             };
             brush.SetColor(&rgba(stroke, sa));
             target.DrawRoundedRectangle(&pill, &brush, 1.0, None);
-            draw_text(btn, btn_rc.left as f32, btn_rc.top as f32, 0xF8FAFC, 1.0);
+            draw_text(btn, btn_rc.left as f32, btn_rc.top as f32, 0xF7F8EF, 1.0);
         }
         Ok(())
     })?;

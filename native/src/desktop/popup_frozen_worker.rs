@@ -1,4 +1,4 @@
-//! One slot per frozen-gallery worker kind, shared by all menus in an application.
+//! Bounded modal workers; their owner retains cancelled tasks until thread exit.
 use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify};
 use std::{
     cell::RefCell,
@@ -12,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-pub(super) struct Slot<T>(Rc<RefCell<State<T>>>);
+pub(super) struct Slot<T>(Rc<RefCell<State<T>>>, Option<Notify>);
 enum State<T> {
     Idle,
     Active,
@@ -30,15 +30,19 @@ pub(super) struct Job<T> {
 
 impl<T> Default for Slot<T> {
     fn default() -> Self {
-        Self(Rc::new(RefCell::new(State::Idle)))
+        Self(Rc::new(RefCell::new(State::Idle)), None)
     }
 }
 impl<T> Clone for Slot<T> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self(self.0.clone(), self.1.clone())
     }
 }
 impl<T> Slot<T> {
+    pub(super) fn bind_notify(&mut self, notify: Notify) {
+        self.1 = Some(notify);
+    }
+
     pub(super) fn is_idle(&self) -> bool {
         matches!(*self.0.borrow(), State::Idle)
     }
@@ -100,7 +104,7 @@ impl<T: Send + 'static> Slot<windows::core::Result<T>> {
         use windows::{core::Error, Win32::Foundation::E_FAIL};
         let permit = crate::edit_worker_budget::Permit::acquire_output()
             .ok_or_else(|| Error::from(E_FAIL))?;
-        self.start(name, None, move |stop| {
+        self.start(name, self.1.clone(), move |stop| {
             let _permit = permit;
             work(stop)
         })
@@ -144,10 +148,72 @@ impl<T> Drop for Thread<T> {
     }
 }
 
+#[cfg(test)]
+impl<T: Send + 'static> Slot<T> {
+    pub(super) fn retire_gated(
+        &self,
+        result: T,
+        gate: std::sync::mpsc::Receiver<()>,
+    ) -> Arc<AtomicBool> {
+        let job = self
+            .start("test-retired-modal", self.1.clone(), move |stop| {
+                gate.recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                assert!(stop.load(Ordering::Acquire));
+                result
+            })
+            .unwrap()
+            .unwrap();
+        let cancel = job.cancel.clone();
+        drop(job);
+        cancel
+    }
+}
+
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 mod tests {
     use super::*;
     use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    fn retired_output_notifies_and_releases_unconsumed_result() {
+        struct Payload(Arc<AtomicBool>);
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let mut slot = Slot::default();
+        let (notify, noticed) = mpsc::channel();
+        slot.bind_notify(Arc::new(move || {
+            let _ = notify.send(());
+        }));
+        let (release, gate) = mpsc::channel();
+        let released = Arc::new(AtomicBool::new(false));
+        let payload = Payload(released.clone());
+        let job = slot
+            .start_output("test-retired-output", move |stop| {
+                gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(stop.load(Ordering::Acquire));
+                Ok(payload)
+            })
+            .unwrap();
+        drop(job);
+        assert!(!slot.is_idle());
+        assert!(slot.deadline().is_none());
+        assert!(!released.load(Ordering::Acquire));
+        release.send(()).unwrap();
+        noticed.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(slot.deadline().is_some());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !slot.is_idle() {
+            assert!(Instant::now() < end);
+            slot.reap();
+            std::thread::yield_now();
+        }
+        assert!(released.load(Ordering::Acquire));
+        assert!(slot.deadline().is_none());
+    }
 
     #[test]
     fn menu_close_cancels_without_joining_and_reopen_keeps_the_same_capacity() {

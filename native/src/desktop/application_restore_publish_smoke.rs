@@ -4,6 +4,55 @@ use super::*;
 mod empty;
 use crate::desktop::application::restore_batch::smoke::{catalog, prepared};
 
+#[cfg(test)]
+#[test]
+fn workspace_restore_retires_pin_modal_workers_without_joining() {
+    use crate::desktop::{self, application::execution_test_pump::Pump};
+    use std::sync::mpsc;
+    let _apartment = desktop::Apartment::new().unwrap();
+    unsafe {
+        let instance = desktop::workspace_window_fixture::register();
+        let first =
+            DocumentWindow::create(instance, State::new(None, false).unwrap(), false).unwrap();
+        let mut app = Application::new(instance, first);
+        let catalog = catalog().unwrap();
+        app.catalog.borrow_mut().loaded = Some(catalog.clone());
+        let old = app.documents[0].window.0;
+        let unit = app.documents[0].state.unit_id.clone();
+        let (release_print, gate_print) = mpsc::channel();
+        let (release_mcp, gate_mcp) = mpsc::channel();
+        app.documents[0]
+            .state
+            .pin_print_worker
+            .retire_gated(gate_print);
+        app.documents[0]
+            .state
+            .loom_mcp_worker
+            .retire_gated(gate_mcp);
+        let batch = app
+            .prepare_restored_batch(prepared(&catalog).unwrap(), &AtomicBool::new(false), |_| {
+                Ok(crate::pin_geometry::PinRect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                })
+            })
+            .unwrap();
+        app.publish_restored_batch(batch, false).unwrap();
+        assert!(!IsWindow(Some(old)).as_bool());
+        assert!(!app.workspace.contains(&unit));
+        assert!(!app.retired_edits.outputs_settled());
+        release_print.send(()).unwrap();
+        release_mcp.send(()).unwrap();
+        let pump = Pump::new();
+        while !app.retired_edits.outputs_settled() {
+            pump.step(&mut app);
+        }
+        assert!(app.error.is_none());
+    }
+}
+
 pub(in crate::desktop::application::restore_batch) unsafe fn run(
     instance: HINSTANCE,
 ) -> Result<()> {

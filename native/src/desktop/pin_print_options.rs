@@ -17,21 +17,21 @@ pub(super) const MARGINS: u16 = 118;
 
 pub(super) fn layout() -> [Item; 15] {
     [
-        Item::label(201, [274, 32, 140, 10], tr("pin-print-device")),
-        Item::combo(PRINTER, [274, 43, 140, 90]),
-        Item::label(202, [274, 59, 67, 10], tr("pin-print-paper")),
-        Item::label(203, [347, 59, 67, 10], tr("pin-print-orientation")),
-        Item::combo(PAPER, [274, 70, 66, 54]),
-        Item::combo(ORIENT, [347, 70, 67, 54]),
-        Item::label(204, [274, 86, 140, 10], tr("pin-print-paging")),
-        Item::combo(MODE, [274, 97, 140, 70]),
-        Item::label(205, [274, 113, 66, 10], tr("pin-print-margins")),
-        Item::combo(MARGINS, [345, 111, 69, 60]),
-        Item::check(INK, [274, 130, 140, 12], tr("pin-print-ink")),
-        Item::check(FOOTER, [274, 145, 140, 12], tr("pin-print-footer")),
-        Item::button(PREV, [274, 169, 66, 16], tr("pin-print-prev")),
-        Item::button(NEXT, [348, 169, 66, 16], tr("pin-print-next")),
-        Item::label(206, [13, 215, 220, 12], tr("pin-print-cancel-note")),
+        Item::label(201, [274, 33, 140, 10], tr("pin-print-device")),
+        Item::combo(PRINTER, [274, 44, 140, 90]),
+        Item::label(202, [274, 61, 66, 10], tr("pin-print-paper")),
+        Item::label(203, [347, 61, 67, 10], tr("pin-print-orientation")),
+        Item::combo(PAPER, [274, 72, 66, 54]),
+        Item::combo(ORIENT, [347, 72, 67, 54]),
+        Item::label(204, [274, 89, 76, 10], tr("pin-print-paging")),
+        Item::label(205, [355, 89, 59, 10], tr("pin-print-margins")),
+        Item::combo(MODE, [274, 100, 76, 70]),
+        Item::combo(MARGINS, [355, 100, 59, 60]),
+        Item::check(INK, [274, 121, 140, 13], tr("pin-print-ink")),
+        Item::check(FOOTER, [274, 138, 140, 13], tr("pin-print-footer")),
+        Item::button(PREV, [274, 166, 66, 17], tr("pin-print-prev")),
+        Item::button(NEXT, [348, 166, 66, 17], tr("pin-print-next")),
+        Item::label(206, [12, 214, 224, 12], tr("pin-print-cancel-note")),
     ]
 }
 

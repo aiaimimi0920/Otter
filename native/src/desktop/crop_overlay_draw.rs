@@ -10,7 +10,39 @@ use crate::{
     raster_strip_sample::{sample_edge_color_in_view, StripView},
     viewport::{checked_image_bytes, Viewport},
 };
-use windows::Win32::Graphics::Direct2D::{Common::*, *};
+use std::cell::RefCell;
+use windows::{
+    core::Interface,
+    Win32::Graphics::Direct2D::{Common::*, *},
+};
+
+thread_local! {
+    static DASH_CACHE: RefCell<Option<(usize, ID2D1StrokeStyle)>> = const { RefCell::new(None) };
+}
+
+unsafe fn cached_dash_style(target: &ID2D1RenderTarget) -> Option<ID2D1StrokeStyle> {
+    let factory = target.GetFactory().ok()?;
+    let key = factory.as_raw() as usize;
+    DASH_CACHE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if let Some((cached_key, style)) = guard.as_ref() {
+            if *cached_key == key {
+                return Some(style.clone());
+            }
+        }
+        let style = factory
+            .CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    dashStyle: D2D1_DASH_STYLE_DASH,
+                    ..Default::default()
+                },
+                None,
+            )
+            .ok()?;
+        *guard = Some((key, style.clone()));
+        Some(style)
+    })
+}
 
 pub(super) fn preview_spec(canvas: &Canvas) -> Option<(StripView, PreviewOp, (u32, u32))> {
     if !canvas.crop_mode {
@@ -173,16 +205,7 @@ pub(in crate::desktop) unsafe fn draw(
         return;
     };
     let axis = drag.axis();
-    let dash_style = target.GetFactory().ok().and_then(|f| {
-        f.CreateStrokeStyle(
-            &D2D1_STROKE_STYLE_PROPERTIES {
-                dashStyle: D2D1_DASH_STYLE_DASH,
-                ..Default::default()
-            },
-            None,
-        )
-        .ok()
-    });
+    let dash_style = cached_dash_style(target);
     let (vx0, vy0) = (to_x(vis.x as f32), to_y(vis.y as f32));
     let (vx1, vy1) = (
         to_x((vis.x + vis.width) as f32),
@@ -207,9 +230,9 @@ pub(in crate::desktop) unsafe fn draw(
         }
     };
     let (r, g, b, fa, la) = if effective == Mode::StripCut {
-        (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, 0.24, 0.92)
+        (248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.20, 0.92)
     } else {
-        (2.0 / 255.0, 132.0 / 255.0, 199.0 / 255.0, 0.22, 0.95)
+        (217.0 / 255.0, 1.0, 56.0 / 255.0, 0.16, 0.92)
     };
     brush.SetColor(&rgba(r, g, b, fa));
     target.FillRectangle(&band, brush);

@@ -15,10 +15,13 @@ use windows::{
 };
 
 pub(super) struct Surface {
+    // Release the render target before the DC it is bound to.
+    target: ID2D1DCRenderTarget,
     bitmap: Bitmap,
     size: SIZE,
     dpi: u32,
     action: RECT,
+    painted: bool,
 }
 
 fn monitor(anchor: POINT) -> HMONITOR {
@@ -54,7 +57,7 @@ unsafe fn bounds(anchor: POINT, dpi: u32) -> (POINT, SIZE) {
 }
 
 impl Surface {
-    unsafe fn draw(size: SIZE, dpi: u32, spec: &super::paint::DrawSpec<'_>) -> Result<Self> {
+    unsafe fn allocate(size: SIZE, dpi: u32) -> Result<Self> {
         let bitmap = Bitmap::new(D2D_SIZE_U {
             width: size.cx as u32,
             height: size.cy as u32,
@@ -79,15 +82,21 @@ impl Surface {
             },
         )?;
         target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        let action = super::paint::draw(&target, size, dpi, spec)?;
-        drop(target);
-        GdiFlush().ok()?;
         Ok(Self {
             bitmap,
+            target,
             size,
             dpi,
-            action,
+            action: RECT::default(),
+            painted: false,
         })
+    }
+
+    unsafe fn repaint(&mut self, spec: &super::paint::DrawSpec<'_>) -> Result<()> {
+        self.action = super::paint::draw(&self.target, self.size, self.dpi, spec)?;
+        GdiFlush().ok()?;
+        self.painted = true;
+        Ok(())
     }
 
     unsafe fn submit(&self, hwnd: HWND, pos: POINT, alpha: u8) -> Result<()> {
@@ -120,15 +129,17 @@ unsafe fn present(
     let mut dpi = GetDpiForWindow(hwnd).clamp(96, 768);
     for pass in 0..2 {
         let (pos, size) = bounds(anchor, dpi);
-        // The animation's global alpha lives in ULW. Reuse the DIB during
-        // fade-out instead of reshaping/rasterizing both text lines at 30 Hz.
+        // Reuse the DIB and D2D render target across 30 Hz loading ticks and fade-out ticks.
         if !cached
             .as_ref()
             .is_some_and(|s| s.dpi == dpi && (s.size.cx, s.size.cy) == (size.cx, size.cy))
         {
-            *cached = Some(Surface::draw(size, dpi, spec)?);
+            *cached = Some(Surface::allocate(size, dpi)?);
         }
-        let surface = cached.as_ref().expect("offscreen surface");
+        let surface = cached.as_mut().expect("offscreen surface");
+        if !surface.painted || spec.tone == Tone::Loading {
+            surface.repaint(spec)?;
+        }
         surface.submit(hwnd, pos, spec.alpha)?;
         let next_dpi = GetDpiForWindow(hwnd).clamp(96, 768);
         if next_dpi == dpi || pass == 1 {
@@ -153,7 +164,7 @@ pub(super) unsafe fn paint_current(hwnd: HWND) -> Result<()> {
     // Keep ownership of the cached DIB locally and release the RefCell first.
     let (tone, title, subtitle, action_label, hover_button, alpha, phase, anchor, mut cached) =
         TOAST.with_borrow_mut(|c| {
-            let cached = c.cached.take().filter(|_| c.tone != Tone::Loading);
+            let cached = c.cached.take();
             (
                 c.tone,
                 c.title.clone(),

@@ -76,7 +76,8 @@ unsafe fn paint(h: HWND, dc: HDC, st: &HeaderState) {
             right: r,
             bottom: b,
         };
-        modal_shell::aa::rounded(mem, rc, modal_shell::px(h, 6), BG_PILL, border);
+        modal_shell::aa::fill(mem, rc, border);
+        modal_shell::aa::fill(mem, modal_shell::aa::inset(rc, 1), BG_PILL);
         let (cy, dot, step, gx) = (
             (rc.top + rc.bottom) / 2,
             modal_shell::px(h, 2).max(2),
@@ -116,12 +117,7 @@ unsafe fn paint(h: HWND, dc: HDC, st: &HeaderState) {
             (r.bottom - r.top).max(0)
         );
         let mut wide: Vec<u16> = label.encode_utf16().collect();
-        let font = super::header_font(h);
-        let old = if !font.is_invalid() {
-            SelectObject(mem, HGDIOBJ(font.0))
-        } else {
-            SelectObject(mem, GetStockObject(DEFAULT_GUI_FONT))
-        };
+        let old = st.select_font(mem, h);
         let _ = SetBkMode(mem, TRANSPARENT);
         let _ = SetTextColor(mem, modal_shell::bgr(TEXT_WARM));
         let mut trc = RECT {
@@ -136,9 +132,6 @@ unsafe fn paint(h: HWND, dc: HDC, st: &HeaderState) {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
         let _ = SelectObject(mem, old);
-        if !font.is_invalid() {
-            let _ = DeleteObject(HGDIOBJ(font.0));
-        }
         Ok(())
     });
 }

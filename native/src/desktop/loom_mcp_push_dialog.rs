@@ -30,10 +30,34 @@ enum Work {
     Prepared(Draft),
     Posted(String),
 }
-thread_local! { static WORKER: Slot<Result<Work>> = Slot::default(); }
+#[derive(Clone, Default)]
+pub(super) struct WorkerSlot(Slot<Result<Work>>);
+
+impl WorkerSlot {
+    pub(super) fn bind_notify(&mut self, notify: super::loom_execution_signal::Notify) {
+        self.0.bind_notify(notify);
+    }
+    pub(super) fn reap(&self) {
+        self.0.reap();
+    }
+    pub(super) fn is_idle(&self) -> bool {
+        self.0.is_idle()
+    }
+    pub(super) fn deadline(&self) -> Option<std::time::Instant> {
+        self.0.deadline()
+    }
+    #[cfg(test)]
+    pub(super) fn retire_gated(
+        &self,
+        gate: std::sync::mpsc::Receiver<()>,
+    ) -> Arc<std::sync::atomic::AtomicBool> {
+        self.0.retire_gated(Ok(Work::Posted(String::new())), gate)
+    }
+}
 
 struct Panel<'a> {
     owner: HWND,
+    slot: Slot<Result<Work>>,
     current: &'a dyn Fn(Option<&Target>) -> bool,
     profile: PathBuf,
     draft: Option<Draft>,
@@ -46,6 +70,7 @@ struct Panel<'a> {
 
 pub(super) unsafe fn open(
     hwnd: HWND,
+    slot: &WorkerSlot,
     source: Source,
     ocr: Option<Zeroizing<String>>,
     profile: PathBuf,
@@ -55,21 +80,23 @@ pub(super) unsafe fn open(
     let cancel = Arc::new(Cancel::new());
     let worker = cancel.clone();
     let path = profile.clone();
-    let job = WORKER.with(|slot| {
-        slot.start_output("otter-mcp-visual-prepare", move |stop| {
+    let job = slot
+        .0
+        .start_output("otter-mcp-visual-prepare", move |stop| {
             let frame = Frozen::capture(source, stop)?;
+            super::pin_palette_source::cancelled(stop)?;
             let targets = Target::list(
                 &path,
                 selected.as_ref().map(|(o, id)| (o.as_str(), id.as_str())),
                 &worker,
             );
             Ok(Work::Prepared(Draft { frame, targets }))
-        })
-    })?;
+        })?;
     ui::show(
         hwnd,
         Panel {
             owner: hwnd,
+            slot: slot.0.clone(),
             current,
             profile,
             draft: None,
@@ -136,13 +163,11 @@ impl Panel<'_> {
             ocr: include.then(|| self.ocr.take()).flatten(),
         };
         let (profile, cancel) = (self.profile.clone(), self.cancel.clone());
-        let job = WORKER.with(|slot| {
-            slot.start_output("otter-mcp-visual-send", move |_| {
-                target
-                    .send(&profile, push, &cancel)
-                    .map(Work::Posted)
-                    .map_err(|_| E_FAIL.into())
-            })
+        let job = self.slot.start_output("otter-mcp-visual-send", move |_| {
+            target
+                .send(&profile, push, &cancel)
+                .map(Work::Posted)
+                .map_err(|_| E_FAIL.into())
         })?;
         self.attempted = true;
         self.sequence = GetClipboardSequenceNumber();
@@ -167,6 +192,7 @@ impl ui::Panel for Panel<'_> {
         }
     }
     unsafe fn tick(&mut self, hwnd: HWND) {
+        self.slot.reap();
         if !(self.current)(None) {
             self.mark_stale(hwnd);
             return;

@@ -11,15 +11,11 @@ fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     }
 }
 
-pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
-    let elapsed = (st.started.elapsed().as_millis() as u64).min(TOTAL_MS);
-    let rem_ms = TOTAL_MS - elapsed;
-    let digit = rem_ms.div_ceil(1000).clamp(1, 3);
-    let progress = rem_ms as f32 / TOTAL_MS as f32;
-    let side = st.side as u32;
+unsafe fn create_canvas(side: i32) -> Result<(ID2D1DCRenderTarget, Bitmap, IDWriteTextFormat)> {
+    let sz = side as u32;
     let bitmap = Bitmap::new(D2D_SIZE_U {
-        width: side,
-        height: side,
+        width: sz,
+        height: sz,
     })?;
     let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
     let target = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
@@ -35,8 +31,8 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
     target.BindDC(
         bitmap.dc(),
         &RECT {
-            right: st.side,
-            bottom: st.side,
+            right: side,
+            bottom: side,
             ..Default::default()
         },
     )?;
@@ -48,21 +44,37 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
         DWRITE_FONT_WEIGHT_BOLD,
         DWRITE_FONT_STYLE_NORMAL,
         DWRITE_FONT_STRETCH_NORMAL,
-        st.side as f32 * 0.42,
-        w!("en-US"),
+        side as f32 * 0.42,
+        w!(""),
     )?;
     font.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
     font.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+    Ok((target, bitmap, font))
+}
+
+pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
+    let elapsed = (st.started.elapsed().as_millis() as u64).min(TOTAL_MS);
+    let rem_ms = TOTAL_MS - elapsed;
+    let digit = rem_ms.div_ceil(1000).clamp(1, 3);
+    let progress = rem_ms as f32 / TOTAL_MS as f32;
+    // Failed drawing/submission invalidates the cache; never keep a failed target.
+    // Release the RefCell borrow before UpdateLayeredWindow can deliver messages.
+    let canvas = match st.canvas.take() {
+        Some(canvas) => canvas,
+        None => create_canvas(st.side)?,
+    };
+    let (target, bitmap, font) = &canvas;
+    let dw = crate::desktop::annotation_text::shared_factory()?;
     let units: Vec<u16> = digit.to_string().encode_utf16().collect();
-    let layout = dw.CreateTextLayout(&units, &font, st.side as f32, st.side as f32)?;
-    let brush = target.CreateSolidColorBrush(&rgba(0x0F172A, 0.88), None)?;
+    let layout = dw.CreateTextLayout(&units, font, st.side as f32, st.side as f32)?;
+    let brush = target.CreateSolidColorBrush(&rgba(0x090C11, 0.88), None)?;
     let c = D2D_POINT_2F {
         x: st.side as f32 * 0.5,
         y: st.side as f32 * 0.5,
     };
     let (disc_r, arc_r) = (st.side as f32 * 0.44, st.side as f32 * 0.37);
     let stroke_w = (st.side as f32 * 0.045).max(3.0);
-    crate::desktop::render_frame::draw(&target, || {
+    crate::desktop::render_frame::draw(target, || {
         target.Clear(Some(&D2D1_COLOR_F::default()));
         let ell = D2D1_ELLIPSE {
             point: c,
@@ -71,7 +83,7 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
         };
         brush.SetColor(&rgba(0x090C11, 0.88));
         target.FillEllipse(&ell, &brush);
-        brush.SetColor(&rgba(0x292C31, 0.92));
+        brush.SetColor(&rgba(0x282D37, 0.94));
         target.DrawEllipse(&ell, &brush, 1.5, None);
         let track = D2D1_ELLIPSE {
             point: c,
@@ -106,7 +118,6 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
         );
         Ok(())
     })?;
-    drop(target);
     GdiFlush().ok()?;
     let sz = SIZE {
         cx: st.side,
@@ -128,5 +139,31 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
         COLORREF(0),
         Some(&blend),
         ULW_ALPHA,
-    )
+    )?;
+    *st.canvas.borrow_mut() = Some(canvas);
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn countdown_discards_failed_target_and_recreates_on_next_frame() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let overlay = CountdownOverlay::spawn(
+            HWND::default(),
+            RECT {
+                left: 100,
+                top: 100,
+                right: 500,
+                bottom: 400,
+            },
+        )
+        .unwrap();
+        let state = &*overlay.raw;
+        // A second BeginDraw places a real D2D target in an error state.
+        state.canvas.borrow().as_ref().unwrap().0.BeginDraw();
+        assert!(paint(overlay.hwnd(), state).is_err());
+        assert!(state.canvas.borrow().is_none());
+        paint(overlay.hwnd(), state).unwrap();
+        assert!(state.canvas.borrow().is_some());
+    });
 }

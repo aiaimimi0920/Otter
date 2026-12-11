@@ -29,10 +29,44 @@ struct HeaderState {
     monitor: RECT,
     drag: Cell<Option<POINT>>,
     hot: Cell<bool>,
+    font_dpi: Cell<u32>,
+    font: Cell<HFONT>,
 }
 
-pub(super) unsafe fn header_font(hwnd: HWND) -> HFONT {
-    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+impl HeaderState {
+    pub(super) unsafe fn select_font(&self, dc: HDC, hwnd: HWND) -> HGDIOBJ {
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        if self.font_dpi.get() != dpi || self.font.get().is_invalid() {
+            let old_hf = self.font.replace(HFONT::default());
+            if !old_hf.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(old_hf.0));
+            }
+            self.font_dpi.set(dpi);
+            self.font.set(make_header_font(dpi));
+        }
+        let hf = self.font.get();
+        let obj = if !hf.is_invalid() {
+            HGDIOBJ(hf.0)
+        } else {
+            GetStockObject(DEFAULT_GUI_FONT)
+        };
+        SelectObject(dc, obj)
+    }
+}
+
+impl Drop for HeaderState {
+    fn drop(&mut self) {
+        let hf = self.font.replace(HFONT::default());
+        if !hf.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(hf.0));
+            }
+        }
+    }
+}
+
+unsafe fn make_header_font(dpi: u32) -> HFONT {
+    let dpi = dpi as i32;
     let mut lf = LOGFONTW::default();
     let _ = GetObjectW(
         GetStockObject(DEFAULT_GUI_FONT),
@@ -46,6 +80,10 @@ pub(super) unsafe fn header_font(hwnd: HWND) -> HFONT {
         *dst = src;
     }
     CreateFontIndirectW(&lf)
+}
+
+pub(super) unsafe fn header_font(hwnd: HWND) -> HFONT {
+    make_header_font(GetDpiForWindow(hwnd).max(96))
 }
 
 unsafe fn measure_pill_size(hwnd: HWND, r: RECT) -> (i32, i32) {
@@ -192,6 +230,8 @@ impl FrameHeader {
             monitor,
             drag: Cell::new(None),
             hot: Cell::new(false),
+            font_dpi: Cell::new(0),
+            font: Cell::new(HFONT::default()),
         }));
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let hwnd = CreateWindowExW(
@@ -210,6 +250,7 @@ impl FrameHeader {
         )
         .inspect_err(|_| drop(Box::from_raw(raw)))?;
         let header = Self { hwnd, raw };
+        modal_shell::apply_dark_frame(hwnd);
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
         let mut aff = 0;
         if GetWindowDisplayAffinity(hwnd, &mut aff).is_err() || aff != WDA_EXCLUDEFROMCAPTURE.0 {

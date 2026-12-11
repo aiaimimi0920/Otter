@@ -23,6 +23,43 @@ fn asymmetric_webcam(side: u32) -> Vec<u8> {
 }
 
 #[test]
+fn record_webcam_pip_odd_diameter_preserves_nearest_neighbor_midpoint() {
+    let (w, h) = (480, 307);
+    for side in [64u32, 320] {
+        let src: Vec<u8> = (0..side)
+            .flat_map(|y| (0..side).flat_map(move |x| [x as u8, y as u8, 0, 255]))
+            .collect();
+        for mirror in [false, true] {
+            let style = PipStyle {
+                size: PipSize::Medium,
+                mirror,
+                ..PipStyle::default()
+            };
+            let [rx, ry, d, _] = pip_rect_on_canvas(w, h, 1.0, style, style.corner.target_uv());
+            assert_eq!(d, 83);
+            let mut frame = [0, 0, 0, 255].repeat((w * h) as usize);
+            composite_webcam_pip(
+                &mut frame,
+                w,
+                h,
+                1.0,
+                &src,
+                side,
+                style,
+                style.corner.target_uv(),
+                0,
+            );
+            let center = (((ry + d / 2) as u32 * w + (rx + d / 2) as u32) * 4) as usize;
+            assert_eq!(
+                &frame[center..center + 4],
+                &[(side / 2) as u8, (side / 2) as u8, 0, 255],
+                "side={side}, mirror={mirror}"
+            );
+        }
+    }
+}
+
+#[test]
 fn record_webcam_pip_circle_squircle_mirror_vu_and_opaque_alpha() {
     let (w, h, side) = (480u32, 320u32, 64u32);
     let src = asymmetric_webcam(side);
@@ -74,7 +111,7 @@ fn record_webcam_pip_circle_squircle_mirror_vu_and_opaque_alpha() {
         assert!(mirrored[off_mr + 2] > 180);
     }
 
-    // Ring transitions from sky-blue (#38BDF8) to emerald (#34D399) when mic VU > 180.
+    // Ring transitions from muted slate (#586375) to Otter signal lime (#D9FF38) when mic VU > 180.
     let style = PipStyle::default();
     let [rx, ry, d, _] = pip_rect_on_canvas(w, h, 1.0, style, style.corner.target_uv());
     let mut quiet = [0u8, 0, 0, 255].repeat((w * h) as usize);
@@ -105,12 +142,12 @@ fn record_webcam_pip_circle_squircle_mirror_vu_and_opaque_alpha() {
     let ring_y = (ry + 1) as u32;
     let off = ((ring_y * w + ring_x) * 4) as usize;
     assert!(
-        quiet[off] > quiet[off + 1],
-        "quiet ring should favor blue channel"
+        quiet[off] > quiet[off + 1] && quiet[off] > loud[off] && quiet[off + 1] < 120,
+        "quiet slate ring should stay muted cool slate (B > G, subdued luminance)"
     );
     assert!(
-        loud[off + 1] > loud[off],
-        "active VU ring should favor emerald green channel"
+        loud[off + 1] > 200 && loud[off + 2] > 190 && loud[off] < 80,
+        "active VU ring should light up Otter #D9FF38 signal lime (G, R >> B)"
     );
 
     // 0.22 anchor smoothing converges monotonically across corners.

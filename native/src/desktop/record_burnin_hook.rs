@@ -98,39 +98,33 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             let msg = wp.0 as u32;
             BUS.with(|b| {
-                let Some(bus) = b.borrow().as_ref().cloned() else {
+                let borrow = b.borrow();
+                let Some(bus) = borrow.as_ref() else {
                     return;
                 };
-                if bus.paused.load(Ordering::Acquire) {
+                if bus.paused.load(Ordering::Relaxed) {
                     return;
                 }
-                let Some((wx, wy)) = bus.gesture_coords(data.pt) else {
+                // High-frequency WM_MOUSEMOVE path: zero Mutex locks, zero Arc clones, zero syscalls.
+                if msg == WM_MOUSEMOVE {
+                    bus.record_cursor_screen(data.pt);
                     return;
-                };
-                let now = GetTickCount64();
+                }
                 let btn = match msg {
-                    WM_LBUTTONDOWN | WM_LBUTTONUP => Some(RippleButton::Left),
-                    WM_RBUTTONDOWN | WM_RBUTTONUP => Some(RippleButton::Right),
-                    WM_MBUTTONDOWN | WM_MBUTTONUP => Some(RippleButton::Middle),
-                    _ => None,
+                    WM_LBUTTONDOWN | WM_LBUTTONUP => RippleButton::Left,
+                    WM_RBUTTONDOWN | WM_RBUTTONUP => RippleButton::Right,
+                    WM_MBUTTONDOWN | WM_MBUTTONUP => RippleButton::Middle,
+                    _ => return,
                 };
                 if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
                     if bus.ripples_enabled.load(Ordering::Acquire)
                         && bus.contains(data.pt)
                         && !bus.is_excluded_point(data.pt)
                     {
-                        if let (Some(btn), Ok(mut st)) = (btn, bus.state.lock()) {
-                            st.push_click(wx, wy, btn, now);
-                        }
+                        bus.record_button(data.pt, btn, true, GetTickCount64());
                     }
-                } else if matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP) {
-                    if let (Some(btn), Ok(mut st)) = (btn, bus.state.lock()) {
-                        st.release_button(btn, now);
-                    }
-                } else if msg == WM_MOUSEMOVE {
-                    if let Ok(mut st) = bus.state.lock() {
-                        st.update_cursor(wx, wy);
-                    }
+                } else {
+                    bus.record_button(data.pt, btn, false, GetTickCount64());
                 }
             });
         }));

@@ -1,4 +1,4 @@
-//! D2D pin-interior region crop overlay (inward `rgba(15, 23, 42, 0.48)` dark mask + 8 blue handles)
+//! D2D pin-interior region crop overlay (inward `rgba(9, 12, 17, 0.56)` dark mask + 8 signal handles)
 //! and once-per-gesture four-edge sampled background color cache.
 use super::region_box::{compute_box, is_float_inward, to_int_rect, Handle};
 use crate::{
@@ -96,7 +96,7 @@ pub(in crate::desktop) fn active_reframe(canvas: &Canvas) -> Option<(IntRect, Ed
     Some((rect, colors))
 }
 
-/// Draw D2D excluded-region dark mask `rgba(15, 23, 42, 0.48)`, blue border, and 8 blue control handles.
+/// Draw D2D excluded-region dark mask `rgba(9, 12, 17, 0.56)`, `#D9FF38` signal border, and 8 control handles.
 /// Snaps the 4-part exterior mask to physical device pixels under `ALIASED` mode so no fractional
 /// anti-aliasing seam line splits the darkened area outside the crop box at non-100% DPI or zoom.
 pub(in crate::desktop) unsafe fn draw_region_overlay(
@@ -139,10 +139,10 @@ pub(in crate::desktop) unsafe fn draw_region_overlay(
     let prev_aa = target.GetAntialiasMode();
     target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     brush.SetColor(&D2D1_COLOR_F {
-        r: 15.0 / 255.0,
-        g: 23.0 / 255.0,
-        b: 42.0 / 255.0,
-        a: 0.48,
+        r: 9.0 / 255.0,
+        g: 12.0 / 255.0,
+        b: 17.0 / 255.0,
+        a: 0.56,
     });
     for (l, t, r, b) in [
         (vx0, vy0, vx1, iy0),
@@ -157,29 +157,29 @@ pub(in crate::desktop) unsafe fn draw_region_overlay(
     target.SetAntialiasMode(prev_aa);
 
     let box_rc = d2d_rect(bx0, by0, bx1, by1);
-    let white = D2D1_COLOR_F {
-        r: 1.0,
-        g: 1.0,
-        b: 1.0,
-        a: 0.95,
+    let obsidian = D2D1_COLOR_F {
+        r: 9.0 / 255.0,
+        g: 12.0 / 255.0,
+        b: 17.0 / 255.0,
+        a: 0.92,
     };
-    let blue = D2D1_COLOR_F {
-        r: 2.0 / 255.0,
-        g: 132.0 / 255.0,
-        b: 199.0 / 255.0,
+    let signal = D2D1_COLOR_F {
+        r: 217.0 / 255.0,
+        g: 1.0,
+        b: 56.0 / 255.0,
         a: 1.0,
     };
-    brush.SetColor(&white);
+    brush.SetColor(&obsidian);
     target.DrawRectangle(&box_rc, brush, 2.5, None);
-    brush.SetColor(&blue);
+    brush.SetColor(&signal);
     target.DrawRectangle(&box_rc, brush, 1.5, None);
 
     for h in Handle::ALL {
         let (hx, hy) = h.position((bx0, by0, bx1, by1));
         let hrc = d2d_rect(hx - 3.5, hy - 3.5, hx + 3.5, hy + 3.5);
-        brush.SetColor(&white);
+        brush.SetColor(&signal);
         target.FillRectangle(&hrc, brush);
-        brush.SetColor(&blue);
+        brush.SetColor(&obsidian);
         target.DrawRectangle(&hrc, brush, 1.5, None);
     }
     brush.SetColor(&prev);

@@ -7,12 +7,14 @@ use super::{
 };
 use crate::desktop::modal_shell;
 
-const HEADER_BG: u32 = 0x161D2B;
-const DIVIDER: u32 = 0x263144;
-const SLOT_BORDER: u32 = 0x2D394E;
-const SCROLL_THUMB: u32 = 0x3B475C;
-const PIN_BTN_BG: u32 = 0x2563EB;
-const PIN_BTN_HOVER: u32 = 0x3B82F6;
+const HEADER_BG: u32 = modal_shell::BG_HEADER;
+const DIVIDER: u32 = modal_shell::BORDER_CARD;
+const SLOT_BORDER: u32 = modal_shell::BORDER_FIELD;
+const SCROLL_THUMB: u32 = 0x363F4E;
+const COPY_BTN_BG: u32 = 0x1D232D;
+const COPY_BTN_HOVER: u32 = 0x262E3B;
+const PIN_BTN_HOVER: u32 = 0xE3FF63;
+const PIN_BTN_INK: u32 = 0x10140C;
 
 pub(super) unsafe fn draw_colors(
     dc: HDC,
@@ -169,19 +171,29 @@ pub(super) unsafe fn draw_footer(
             (false, grid::Hit::FooterPin, "capture-action-pin"),
         ] {
             let button = m.footer_button(copy);
-            let bg = if hover == Some(hit) {
-                PIN_BTN_HOVER
+            let hot = hover == Some(hit);
+            let (bg, border, ink) = if copy {
+                (
+                    if hot { COPY_BTN_HOVER } else { COPY_BTN_BG },
+                    if hot { 0x455064 } else { SLOT_BORDER },
+                    modal_shell::text_main(),
+                )
             } else {
-                PIN_BTN_BG
+                let fill = if hot {
+                    PIN_BTN_HOVER
+                } else {
+                    modal_shell::accent()
+                };
+                (fill, fill, PIN_BTN_INK)
             };
             if button.left < button.right {
-                modal_shell::aa::rounded(dc, button, m.scale(5), bg, bg);
+                modal_shell::aa::rounded(dc, button, m.scale(4), bg, border);
                 draw_text(
                     dc,
                     badge_font,
                     button,
                     crate::ui_text::text_for(lang, key),
-                    0xFFFFFF,
+                    ink,
                     DT_CENTER,
                 );
             }

@@ -99,7 +99,7 @@ fn alt_sys_messages_keep_capture_and_ctrl_c_commits_copy_intent_and_paints() {
                 paint::render(s.outline.get(), s, bmp.dc(), &area).unwrap();
                 GdiFlush().ok().unwrap();
                 assert_eq!(GetPixel(bmp.dc(), 100, 80), paint::KEY);
-                assert_eq!(GetPixel(bmp.dc(), 40, 20), COLORREF(0x00F8BD38));
+                assert_eq!(GetPixel(bmp.dc(), 40, 20), COLORREF(0x0038FFD9));
                 let hit = s.boolean.borrow().gap_hit.get().unwrap();
                 let center = at(
                     ((hit.left + hit.right) / 2) as isize,

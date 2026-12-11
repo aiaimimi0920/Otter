@@ -85,6 +85,12 @@ impl Application {
         state.click.signals = self.pin_layout.click.clone();
         state.capture_history = self.capture_history.view.clone();
         state.image_archive = self.retired_edits.archive().clone();
+        state
+            .pin_print_worker
+            .bind_notify(self.execution_wake.callback());
+        state
+            .loom_mcp_worker
+            .bind_notify(self.execution_wake.callback());
         state.edit_palette = self.edit_palette.clone();
         state.naming = self.naming.clone();
         state.cache_policy = self.cache_policy.clone();

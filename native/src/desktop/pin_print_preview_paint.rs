@@ -45,7 +45,18 @@ impl Sheets {
                 let x = (rc.left + i as i32 * slot + (slot - w as i32) / 2).max(0) as u32;
                 let y = (rc.top + (rc.bottom - rc.top - h as i32) / 2).max(0) as u32;
                 let sheet = Rect { x, y, w, h };
-                modal_shell::aa::fill(dc, winrect(sheet), 0xffffff);
+                let paper_rc = winrect(sheet);
+                modal_shell::aa::fill(
+                    dc,
+                    RECT {
+                        left: paper_rc.left - 1,
+                        top: paper_rc.top - 1,
+                        right: paper_rc.right + 1,
+                        bottom: paper_rc.bottom + 1,
+                    },
+                    modal_shell::BORDER_FIELD,
+                );
+                modal_shell::aa::fill(dc, paper_rc, 0xfafbfc);
                 let saved = SaveDC(dc);
                 let _ = IntersectClipRect(
                     dc,

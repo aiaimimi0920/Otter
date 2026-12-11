@@ -67,7 +67,9 @@ impl Item {
         Self {
             id,
             class: 0x85,
-            style: WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWNLIST as u32,
+            style: WS_TABSTOP.0
+                | WS_VSCROLL.0
+                | (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32,
             rect,
             text: "",
             kind: Kind::Combo,

@@ -27,21 +27,21 @@ unsafe fn draw_segment_block(
 ) {
     let (fill, border, text_rgb) = if op == SegmentOp::Cut {
         (
-            0x3B121E,
-            if selected { 0xF8FAFC } else { 0xF43F5E },
-            0xFDA4AF,
+            0x2D1A1E,
+            if selected { 0xF7F8EF } else { 0xF87171 },
+            0xFCA5A5,
         )
     } else {
         (
-            0x3D2B0D,
-            if selected { 0xF8FAFC } else { 0xF59E0B },
-            0xFCD34D,
+            0x252E20,
+            if selected { 0xF7F8EF } else { 0xD9FF38 },
+            0xD9FF38,
         )
     };
     modal_shell::aa::rounded(dc, rc, modal_shell::px(bar, 3), fill, border);
     if selected {
         let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        SetDCBrushColor(dc, modal_shell::bgr(0xF8FAFC));
+        SetDCBrushColor(dc, modal_shell::bgr(0xF7F8EF));
         let ew = modal_shell::px(bar, 2).max(2);
         for ex in [rc.left, (rc.right - ew).max(rc.left)] {
             let ear = RECT {

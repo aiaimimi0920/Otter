@@ -322,6 +322,8 @@ impl Application {
         self.reap_retired_edits();
         self.frozen_library.borrow().workers.reap();
         for doc in &self.documents {
+            doc.state.pin_print_worker.reap();
+            doc.state.loom_mcp_worker.reap();
             if doc.state.live_pin.get() && !doc.is_alive() {
                 if let Some(session) = self
                     .live_sessions

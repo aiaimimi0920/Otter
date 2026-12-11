@@ -6,14 +6,15 @@ use super::{
 };
 use crate::desktop::modal_shell;
 
-const CARD_HOVER: u32 = 0x202736;
-const CARD_SELECTED_BORDER: u32 = 0x2563EB;
-const CARD_HOVER_BORDER: u32 = 0x45536B;
-const BTN_DARK: u32 = 0x161D2B;
-const BTN_DELETE_HOVER: u32 = 0xDC2626;
-const BTN_RECAP_HOVER: u32 = 0x2563EB;
-pub(super) const BTN_BORDER: u32 = 0x334155;
-pub(super) const CAPSULE_BG: u32 = 0x0F172A;
+const CARD_HOVER: u32 = 0x202631;
+const CARD_SELECTED_BG: u32 = 0x1F261D;
+const CARD_HOVER_BORDER: u32 = 0x3E485B;
+const BTN_DARK: u32 = 0x141820;
+const BTN_DELETE_HOVER: u32 = 0x381D22;
+const BTN_DELETE_BORDER: u32 = 0x7A3A45;
+const BTN_RECAP_HOVER: u32 = 0x2F3925;
+pub(super) const BTN_BORDER: u32 = 0x2D3440;
+pub(super) const CAPSULE_BG: u32 = 0x090C11;
 
 pub(super) struct CardContext<'a> {
     pub metrics: &'a Metrics,
@@ -68,21 +69,22 @@ pub(super) unsafe fn draw_shot_card(
         Some(grid::Hit::Card(r) | grid::Hit::CardDelete(r) | grid::Hit::CardRecapture(r)) if r == rank
     );
     let focused = ctx.focus == grid::Focus::Card(rank);
-    let body = if hot || order.is_some() {
+    let ac = modal_shell::accent();
+    let body = if order.is_some() {
+        CARD_SELECTED_BG
+    } else if hot {
         CARD_HOVER
     } else {
         modal_shell::BG_CARD
     };
-    let border = if order.is_some() {
-        CARD_SELECTED_BORDER
-    } else if focused {
-        modal_shell::accent()
+    let border = if order.is_some() || focused {
+        ac
     } else if hot {
         CARD_HOVER_BORDER
     } else {
         modal_shell::BORDER_CARD
     };
-    modal_shell::aa::rounded(dc, card, m.scale(8), body, border);
+    modal_shell::aa::rounded(dc, card, m.scale(6), body, border);
     let pad = m.scale(5);
     let thumb = rect(
         card.left + pad,
@@ -113,20 +115,20 @@ pub(super) unsafe fn draw_shot_card(
         DT_CENTER,
     );
     if let Some(num) = order {
-        let badge = m.scale(19);
+        let badge = m.scale(18);
         let pill = rect(
             card.left + pad,
             card.top + pad,
             card.left + pad + badge,
             card.top + pad + badge,
         );
-        modal_shell::aa::rounded(dc, pill, badge / 2, CARD_SELECTED_BORDER, 0x93C5FD);
+        modal_shell::aa::rounded(dc, pill, badge / 2, ac, ac);
         draw_text(
             dc,
             ctx.badge_font,
             pill,
             &num.to_string(),
-            0xFFFFFF,
+            0x10140C,
             DT_CENTER,
         );
     }
@@ -134,15 +136,23 @@ pub(super) unsafe fn draw_shot_card(
     if hot || focused {
         let del = m.delete_rect(card);
         let del_hot = ctx.hover == Some(grid::Hit::CardDelete(rank));
-        let del_bg = if del_hot { BTN_DELETE_HOVER } else { BTN_DARK };
-        modal_shell::aa::rounded(dc, del, m.scale(5), del_bg, BTN_BORDER);
-        draw_cross(dc, del, if del_hot { 0xFFFFFF } else { 0xF87171 });
+        let (del_bg, del_bd) = if del_hot {
+            (BTN_DELETE_HOVER, BTN_DELETE_BORDER)
+        } else {
+            (BTN_DARK, BTN_BORDER)
+        };
+        modal_shell::aa::rounded(dc, del, m.scale(4), del_bg, del_bd);
+        draw_cross(dc, del, if del_hot { 0xFCA5A5 } else { 0xF87171 });
         if shot.region.is_some() {
             let rec = m.recapture_rect(card);
             let rec_hot = ctx.hover == Some(grid::Hit::CardRecapture(rank));
-            let rec_bg = if rec_hot { BTN_RECAP_HOVER } else { BTN_DARK };
-            modal_shell::aa::rounded(dc, rec, m.scale(5), rec_bg, BTN_BORDER);
-            draw_crosshair(dc, rec, if rec_hot { 0xFFFFFF } else { 0x60A5FA });
+            let (rec_bg, rec_bd) = if rec_hot {
+                (BTN_RECAP_HOVER, ac)
+            } else {
+                (BTN_DARK, BTN_BORDER)
+            };
+            modal_shell::aa::rounded(dc, rec, m.scale(4), rec_bg, rec_bd);
+            draw_crosshair(dc, rec, if rec_hot { ac } else { 0xC3C8CE });
             if rec_hot {
                 recap_tip = Some(rec);
             }
@@ -152,21 +162,21 @@ pub(super) unsafe fn draw_shot_card(
 }
 
 unsafe fn draw_cross(dc: HDC, rc: RECT, rgb: u32) {
-    let pen = CreatePen(PS_SOLID, 1, modal_shell::bgr(rgb));
-    let old = SelectObject(dc, pen.into());
+    let old = SelectObject(dc, GetStockObject(DC_PEN));
+    let prev = SetDCPenColor(dc, modal_shell::bgr(rgb));
     let (cx, cy) = ((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2);
     let d = ((rc.right - rc.left) / 4).max(3);
     let _ = MoveToEx(dc, cx - d, cy - d, None);
     let _ = LineTo(dc, cx + d + 1, cy + d + 1);
     let _ = MoveToEx(dc, cx + d, cy - d, None);
     let _ = LineTo(dc, cx - d - 1, cy + d + 1);
+    let _ = SetDCPenColor(dc, prev);
     let _ = SelectObject(dc, old);
-    let _ = DeleteObject(pen.into());
 }
 
 unsafe fn draw_crosshair(dc: HDC, rc: RECT, rgb: u32) {
-    let pen = CreatePen(PS_SOLID, 1, modal_shell::bgr(rgb));
-    let old_pen = SelectObject(dc, pen.into());
+    let old_pen = SelectObject(dc, GetStockObject(DC_PEN));
+    let prev = SetDCPenColor(dc, modal_shell::bgr(rgb));
     let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     let (cx, cy) = ((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2);
     let r = ((rc.right - rc.left) / 4).max(3);
@@ -182,6 +192,6 @@ unsafe fn draw_crosshair(dc: HDC, rc: RECT, rgb: u32) {
         let _ = LineTo(dc, x1, y1);
     }
     let _ = SelectObject(dc, old_brush);
+    let _ = SetDCPenColor(dc, prev);
     let _ = SelectObject(dc, old_pen);
-    let _ = DeleteObject(pen.into());
 }

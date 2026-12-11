@@ -1,6 +1,61 @@
-//! Boolean selector labels, localized gap control and shared GDI text state.
+//! Boolean selector labels, localized gap control and DPI-cached GDI font state.
 use super::*;
 use otter_core::capture_boolean_region::GapFill;
+use std::cell::RefCell;
+
+struct CachedHudFont {
+    dpi: u32,
+    font: HFONT,
+}
+
+impl Drop for CachedHudFont {
+    fn drop(&mut self) {
+        if !self.font.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(self.font.0));
+            }
+        }
+    }
+}
+
+thread_local! {
+    static HUD_FONT: RefCell<CachedHudFont> = const {
+        RefCell::new(CachedHudFont {
+            dpi: 0,
+            font: HFONT(std::ptr::null_mut()),
+        })
+    };
+}
+
+unsafe fn hud_font(dpi: u32) -> HGDIOBJ {
+    let s = |v: i32| (v * dpi as i32 + 48) / 96;
+    HUD_FONT.with(|slot| {
+        let mut entry = slot.borrow_mut();
+        if entry.dpi != dpi || entry.font.is_invalid() {
+            if !entry.font.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(entry.font.0));
+            }
+            entry.dpi = dpi;
+            entry.font = CreateFontW(
+                -s(11),
+                0,
+                0,
+                0,
+                600,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                (VARIABLE_PITCH.0 | FF_SWISS.0) as u32,
+                w!("Microsoft YaHei UI"),
+            );
+        }
+        HGDIOBJ(entry.font.0)
+    })
+}
 
 struct DcGuard(HDC, i32);
 impl Drop for DcGuard {
@@ -56,32 +111,14 @@ pub(super) unsafe fn labels(
 ) -> Result<RECT> {
     let s = |v: i32| (v * dpi as i32 + 48) / 96;
     use otter_core::capture_boolean_region::BooleanOp;
-    let font = OwnedGdi(
-        CreateFontW(
-            -s(11),
-            0,
-            0,
-            0,
-            600,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
-            (VARIABLE_PITCH.0 | FF_SWISS.0) as u32,
-            w!("Microsoft YaHei UI"),
-        )
-        .into(),
-    );
+    let font = hud_font(dpi);
     let saved = SaveDC(dc);
     if saved == 0 {
         return Err(Error::from_win32());
     }
     let _dc_guard = DcGuard(dc, saved);
-    if !font.0.is_invalid() {
-        let _ = SelectObject(dc, font.0);
+    if !font.is_invalid() {
+        let _ = SelectObject(dc, font);
     }
     SetBkMode(dc, TRANSPARENT);
     if let Some([l, t, r, b]) = bounds {
@@ -107,7 +144,7 @@ pub(super) unsafe fn labels(
             right: bx + bw,
             bottom: by + s(24),
         };
-        badge(dc, rc, &txt, Some((PANEL, CYAN, CYAN)));
+        badge(dc, rc, &txt, Some((PANEL, SIGNAL, SIGNAL)));
     }
     if let Some((op, r, color)) = alt_preview {
         let tag = match op {
@@ -177,7 +214,7 @@ pub(super) unsafe fn labels(
         right: cx + cw,
         bottom: cy + ch,
     };
-    badge(dc, cap, &hud, Some((PANEL, CYAN_SOFT, INK)));
+    badge(dc, cap, &hud, Some((PANEL, BORDER_CAPSULE, INK)));
     if compact {
         return Ok(cap);
     }

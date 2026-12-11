@@ -152,6 +152,9 @@ impl Application {
         for doc in &self.documents {
             crate::desktop::spotlight_blur_input::ensure_hydrated(doc.window.0, &doc.state);
         }
+        for doc in &previous {
+            self.retired_edits.take_from(&doc.state);
+        }
         drop(previous);
         // coordinator has not installed coordinate context yet; do not reuse the old workspace's save credentials.
         self.saved_state = None;

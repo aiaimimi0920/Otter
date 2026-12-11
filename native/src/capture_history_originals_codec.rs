@@ -60,6 +60,7 @@ pub(crate) fn encode_png(image: &Image) -> Result<crate::pixels::Pixels, String>
         let mut encoder = png::Encoder::new(&mut out, image.width, image.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
         let mut stream = writer.stream_writer().map_err(|e| e.to_string())?;
         for src_row in image.pixels.chunks_exact(row_len) {

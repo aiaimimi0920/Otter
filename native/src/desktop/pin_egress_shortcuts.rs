@@ -91,7 +91,7 @@ unsafe fn open(hwnd: HWND, state: &State, id: usize) -> Result<()> {
     };
     let visible = || current(hwnd, state, &evidence);
     if id == PRINT {
-        return pin_print_dialog::open(hwnd, source, &visible);
+        return pin_print_dialog::open(hwnd, &state.pin_print_worker, source, &visible);
     }
     let ocr = pin_egress_ocr::Proof::text(state);
     let profile = super::drag_input::profile().map_err(|_| Error::from(E_FAIL))?;
@@ -118,7 +118,15 @@ unsafe fn open(hwnd: HWND, state: &State, id: usize) -> Result<()> {
                         .is_some_and(|(origin, id)| origin == t.origin() && id == t.loom_id())
             })
     };
-    loom_mcp_push_dialog::open(hwnd, source, ocr, profile, initial.clone(), &current)
+    loom_mcp_push_dialog::open(
+        hwnd,
+        &state.loom_mcp_worker,
+        source,
+        ocr,
+        profile,
+        initial.clone(),
+        &current,
+    )
 }
 
 pub(super) unsafe fn key(hwnd: HWND, state: &State, key: u32, lp: LPARAM) -> bool {

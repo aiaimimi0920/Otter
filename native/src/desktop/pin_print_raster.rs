@@ -58,19 +58,25 @@ pub(super) fn sample(
     if !budget.grow_to(data.capacity()) {
         return Err(E_OUTOFMEMORY.into());
     }
+    data.resize(size, 0);
+    let mut col_offsets = Vec::with_capacity(w as usize);
+    for x in 0..w {
+        let col =
+            source.x + u32::try_from(u64::from(x) * u64::from(source.w) / u64::from(w)).unwrap();
+        col_offsets.push(col as usize * 4);
+    }
     let mut saver = InkSaver::new();
-    for y in 0..h {
+    let dst_stride = w as usize * 4;
+    for (y, dst_row) in data.chunks_exact_mut(dst_stride).enumerate() {
         check(stop)?;
         let row = (source.y
-            + u32::try_from(u64::from(y) * u64::from(source.h) / u64::from(h)).unwrap())
+            + u32::try_from(u64::from(y as u32) * u64::from(source.h) / u64::from(h)).unwrap())
             as usize
             * image.width as usize
             * 4;
-        for x in 0..w {
-            let col = source.x
-                + u32::try_from(u64::from(x) * u64::from(source.w) / u64::from(w)).unwrap();
-            let at = row + col as usize * 4;
-            data.extend(saver.paper(image.pixels[at..at + 4].try_into().unwrap(), ink));
+        for (&col_off, dst) in col_offsets.iter().zip(dst_row.chunks_exact_mut(4)) {
+            let at = row + col_off;
+            dst.copy_from_slice(&saver.paper(image.pixels[at..at + 4].try_into().unwrap(), ink));
         }
     }
     check(stop)?;

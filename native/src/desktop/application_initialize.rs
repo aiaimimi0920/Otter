@@ -20,6 +20,14 @@ impl Application {
         let workspace_autosave = initial.state.workspace_autosave.clone();
         *capture_windows.borrow_mut() = vec![initial.window.0, initial.panel.0];
         let execution_wake = wake::Wake::new();
+        initial
+            .state
+            .pin_print_worker
+            .bind_notify(execution_wake.callback());
+        initial
+            .state
+            .loom_mcp_worker
+            .bind_notify(execution_wake.callback());
         let execution_jobs = loom_execution_tasks::Tasks::with_notify(execution_wake.callback());
         let extensions = super::super::extension_catalog::Owner::new(
             initial.state.extensions.clone(),

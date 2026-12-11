@@ -178,12 +178,14 @@ unsafe extern "system" fn paint(
 
 unsafe fn accent(draw: &DRAWITEMSTRUCT, preview: Preview) {
     let Color(r, g, b) = preview.color;
-    let brush = CreateSolidBrush(COLORREF(
-        u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16,
-    ));
+    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
     if brush.is_invalid() {
         return;
     }
+    SetDCBrushColor(
+        draw.hDC,
+        COLORREF(u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16),
+    );
     let rect = draw.rcItem;
     let x = (rect.left + rect.right) / 2;
     let y = (rect.top + rect.bottom) / 2;
@@ -207,5 +209,4 @@ unsafe fn accent(draw: &DRAWITEMSTRUCT, preview: Preview) {
             brush,
         );
     }
-    let _ = DeleteObject(HGDIOBJ(brush.0));
 }

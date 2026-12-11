@@ -174,6 +174,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   retirement owners; it does not block the UI waiting for threads. Already admitted file exports
   may finish under their separate output budget. Drawing caches belong to the window or operation,
   not a global cross-window resource pool.
+  Printing and MCP output slots belong to each pin. Modal timers reap stale tasks;
+  completion wakes the application after the modal closes. Closing a pin or replacing
+  the workspace transfers unfinished slots to output retirement without retaining HWNDs.
   Ordinary canvases use shared D3D11 devices with window-private surfaces; Tile
   retains D3D12-first selection. Hardware fallback still requires confirmed retirement.
   Capture history keeps compact encodings in save snapshots. Its single worker decodes

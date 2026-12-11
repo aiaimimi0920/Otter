@@ -20,6 +20,7 @@ use windows::{
 };
 
 struct Panel<'a> {
+    slot: work::WorkerSlot,
     job: Option<Job<Result<Work>>>,
     document: Option<Document>,
     sheets: Option<Sheets>,
@@ -32,11 +33,17 @@ struct Panel<'a> {
     when: String,
 }
 
-pub(super) unsafe fn open(hwnd: HWND, source: Source, current: &dyn Fn() -> bool) -> Result<()> {
-    let job = work::freeze(source)?;
+pub(super) unsafe fn open(
+    hwnd: HWND,
+    slot: &work::WorkerSlot,
+    source: Source,
+    current: &dyn Fn() -> bool,
+) -> Result<()> {
+    let job = work::freeze(slot, source)?;
     ui::show(
         hwnd,
         Panel {
+            slot: slot.clone(),
             job: Some(job),
             document: None,
             sheets: None,
@@ -78,9 +85,15 @@ impl Panel<'_> {
         let doc = self.document.as_ref().expect("loaded document");
         let (settings, ink) = options::settings(hwnd);
         let job = if let Some((device, plan, smart)) = &self.cached {
-            doc.turn(*device, plan.clone(), *smart, ink, first)?
+            doc.turn(&self.slot, *device, plan.clone(), *smart, ink, first)?
         } else {
-            doc.preview(ui::index(hwnd, options::PRINTER), settings, ink, first)?
+            doc.preview(
+                &self.slot,
+                ui::index(hwnd, options::PRINTER),
+                settings,
+                ink,
+                first,
+            )?
         };
         self.job = Some(job);
         Ok(())
@@ -107,7 +120,15 @@ impl Panel<'_> {
             return Ok(());
         };
         let (settings, ink) = options::settings(hwnd);
-        self.job = Some(doc.spool(printer, sheets, settings, ink, output, self.when.clone())?);
+        self.job = Some(doc.spool(
+            &self.slot,
+            printer,
+            sheets,
+            settings,
+            ink,
+            output,
+            self.when.clone(),
+        )?);
         self.printing = true;
         options::lock_for_spool(hwnd);
         Ok(())
@@ -169,6 +190,7 @@ impl ui::Panel for Panel<'_> {
     }
 
     unsafe fn tick(&mut self, hwnd: HWND) {
+        self.slot.reap();
         if !(self.current)() && !self.printing {
             self.mark_stale(hwnd);
             return;

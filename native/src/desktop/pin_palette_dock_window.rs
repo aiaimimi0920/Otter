@@ -1,6 +1,6 @@
-//! Owned rounded popup. The owner is looked up only for a synchronous message.
+//! Owned borderless dark-glass popup (`#12161D` + `#D9FF38`). The owner is looked up only for a synchronous message.
 use super::{input, session};
-use crate::desktop::{buffered_paint, pin_palette_dock_paint, State};
+use crate::desktop::{buffered_paint, modal_shell, pin_palette_dock_paint, State};
 use otter_core::{capture_loupe_layout::scale, pin_palette_layout::place_dock};
 use std::{cell::Cell, rc::Rc};
 use windows::{
@@ -16,6 +16,28 @@ const ID: usize = 0x2d60;
 pub(super) struct Window {
     pub hwnd: Cell<HWND>,
     placed: Cell<Option<([i32; 4], u32)>>,
+    font_dpi: Cell<u32>,
+    ui_font: Cell<HFONT>,
+    mono_font: Cell<HFONT>,
+}
+
+unsafe fn make_dock_font(dpi: u32, dip: i32, weight: i32, face: windows::core::PCWSTR) -> HFONT {
+    CreateFontW(
+        -scale(dip, dpi).max(8),
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        (VARIABLE_PITCH.0 | FF_SWISS.0) as u32,
+        face,
+    )
 }
 
 impl Window {
@@ -37,9 +59,13 @@ impl Window {
         let mut affinity = 0;
         GetWindowDisplayAffinity(owner, &mut affinity)?;
         SetWindowDisplayAffinity(hwnd.0, WINDOW_DISPLAY_AFFINITY(affinity))?;
+        modal_shell::apply_dark_frame(hwnd.0);
         let window = Rc::new(Self {
             hwnd: Cell::new(HWND::default()),
             placed: Cell::default(),
+            font_dpi: Cell::new(0),
+            ui_font: Cell::default(),
+            mono_font: Cell::default(),
         });
         let pointer = Rc::into_raw(window.clone());
         if !SetWindowSubclass(hwnd.0, Some(procedure), ID, pointer as usize).as_bool() {
@@ -51,11 +77,39 @@ impl Window {
         Ok(window)
     }
 
+    unsafe fn fonts(&self, dpi: u32) -> (HFONT, HFONT) {
+        let dpi = dpi.max(96);
+        if self.font_dpi.get() != dpi {
+            self.clear_fonts();
+            self.font_dpi.set(dpi);
+        }
+        if self.ui_font.get().is_invalid() {
+            self.ui_font
+                .set(make_dock_font(dpi, 11, 500, w!("Microsoft YaHei UI")));
+        }
+        if self.mono_font.get().is_invalid() {
+            self.mono_font
+                .set(make_dock_font(dpi, 11, 600, w!("Consolas")));
+        }
+        (self.ui_font.get(), self.mono_font.get())
+    }
+
+    unsafe fn clear_fonts(&self) {
+        self.font_dpi.set(0);
+        for slot in [&self.ui_font, &self.mono_font] {
+            let hf = slot.replace(HFONT::default());
+            if !hf.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(hf.0));
+            }
+        }
+    }
+
     pub(super) unsafe fn destroy(&self) {
         let hwnd = self.hwnd.get();
         if !hwnd.is_invalid() {
             let _ = DestroyWindow(hwnd);
         }
+        self.clear_fonts();
     }
 
     pub(super) unsafe fn invalidate(&self) {
@@ -81,21 +135,6 @@ impl Window {
         if self.placed.get() == Some((position, dpi)) && IsWindowVisible(hwnd).as_bool() {
             return Ok(false);
         }
-        if self
-            .placed
-            .get()
-            .is_none_or(|(a, d)| (a[2] - a[0], a[3] - a[1], d) != (r - l, b - t, dpi))
-        {
-            let radius = scale(16, dpi);
-            let region = CreateRoundRectRgn(0, 0, r - l + 1, b - t + 1, radius, radius);
-            if region.is_invalid() {
-                return Err(Error::from_win32());
-            }
-            if SetWindowRgn(hwnd, Some(region), false) == 0 {
-                let _ = DeleteObject(region.into());
-                return Err(Error::from_win32());
-            }
-        }
         SetWindowPos(
             hwnd,
             None,
@@ -111,6 +150,14 @@ impl Window {
     }
 }
 
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            self.clear_fonts();
+        }
+    }
+}
+
 unsafe extern "system" fn procedure(
     hwnd: HWND,
     msg: u32,
@@ -121,9 +168,9 @@ unsafe extern "system" fn procedure(
 ) -> LRESULT {
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(procedure), ID);
-        Rc::from_raw(data as *const Window)
-            .hwnd
-            .set(HWND::default());
+        let win = Rc::from_raw(data as *const Window);
+        win.hwnd.set(HWND::default());
+        win.clear_fonts();
         return DefSubclassProc(hwnd, msg, wp, lp);
     }
     if msg == WM_MOUSEACTIVATE {
@@ -157,16 +204,18 @@ unsafe extern "system" fn procedure(
         if let Some(ready) = ready {
             let mut client = RECT::default();
             if !dc.is_invalid() && GetClientRect(hwnd, &mut client).is_ok() {
+                let dpi = GetDpiForWindow(owner);
+                let fonts = entry.popup.fonts(dpi);
                 let paint = |dc| {
                     pin_palette_dock_paint::paint(
                         dc,
                         client,
-                        GetDpiForWindow(owner),
+                        dpi,
+                        fonts,
                         &ready.palette,
                         entry.format.get(),
                         entry.base.get(),
-                        entry.hovered.get(),
-                        true,
+                        entry.hovered_hit.get(),
                     )
                 };
                 if let Ok(Some(frame)) = buffered_paint::Frame::begin(dc, &client) {
@@ -184,6 +233,26 @@ unsafe extern "system" fn procedure(
         return LRESULT(0);
     }
     DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+#[cfg(test)]
+#[test]
+fn pin_palette_font_cache_retries_only_the_missing_font() {
+    unsafe {
+        let window = Window {
+            hwnd: Cell::default(),
+            placed: Cell::default(),
+            font_dpi: Cell::new(96),
+            ui_font: Cell::new(make_dock_font(96, 11, 500, w!("Microsoft YaHei UI"))),
+            mono_font: Cell::default(),
+        };
+        let ui = window.ui_font.get();
+        assert!(!ui.is_invalid());
+        let (kept, mono) = window.fonts(96);
+        assert_eq!(kept, ui);
+        assert!(!mono.is_invalid());
+        assert_eq!(window.fonts(96), (ui, mono));
+    }
 }
 
 #[cfg(test)]

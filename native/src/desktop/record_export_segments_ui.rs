@@ -114,7 +114,7 @@ pub(super) fn summary_info_text(s: &State, span: Option<[u32; 2]>, valid_stem: b
 
 pub(super) fn style_for_segment_button(s: &State, id: u16) -> Option<(Style, u32)> {
     if id == ID_SEG_AUTO_IDLE {
-        return Some((Style::Pill { active: false }, modal_shell::bg_modal()));
+        return Some((Style::Pill { active: false }, modal_shell::BG_CARD));
     }
     if let Some(&(_, op)) = SEG_OPS.iter().find(|&&(bid, _)| bid == id) {
         let active = s
@@ -122,9 +122,9 @@ pub(super) fn style_for_segment_button(s: &State, id: u16) -> Option<(Style, u32
             .get()
             .and_then(|i| s.plan.borrow().segments().get(i).map(|seg| seg.op == op))
             .unwrap_or(false);
-        return Some((Style::Segment { active }, modal_shell::bg_modal()));
+        return Some((Style::Segment { active }, modal_shell::BG_CARD));
     }
-    (id == ID_SEG_RESET).then(|| (Style::Ghost, modal_shell::bg_modal()))
+    (id == ID_SEG_RESET).then(|| (Style::Ghost, modal_shell::BG_CARD))
 }
 
 unsafe fn bar_metrics(bar: HWND, duration: u32) -> (RECT, i32, i64, i64) {

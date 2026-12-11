@@ -1,14 +1,14 @@
-//! Three-layer boolean selection visuals: dim_hwnd RGN_DIFF cutout, merged cyan contour, 8 outer handles, and HUD capsule.
+//! Three-layer boolean selection visuals: dim_hwnd RGN_DIFF cutout, merged signal contour, 8 outer handles, and HUD capsule.
 use super::{boolean_ctrl::Drag, *};
 use otter_core::capture_boolean_region::BooleanOp;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
-const CYAN: COLORREF = COLORREF(0x00F8BD38);
-const CYAN_SOFT: COLORREF = COLORREF(0x00FCD37D);
-const CORAL: COLORREF = COLORREF(0x008571FB);
-const EMERALD: COLORREF = COLORREF(0x0099D334);
-const PANEL: COLORREF = COLORREF(0x0018120E);
-const INK: COLORREF = COLORREF(0x00FFFFFF);
+const SIGNAL: COLORREF = COLORREF(0x0038FFD9);
+const BBOX_DASH: COLORREF = COLORREF(0x00756358);
+const BORDER_CAPSULE: COLORREF = COLORREF(0x00372D28);
+const CORAL: COLORREF = COLORREF(0x007171F8);
+const PANEL: COLORREF = COLORREF(0x00110C09);
+const INK: COLORREF = COLORREF(0x00EFF8F7);
 #[path = "capture_boolean_hud.rs"]
 mod hud;
 pub(super) struct OwnedGdi(pub(super) HGDIOBJ);
@@ -124,7 +124,7 @@ pub(super) unsafe fn render(
             right: x2 + stroke - half,
             bottom: y2 + stroke - half,
         };
-        fill(dc, rc, CYAN)?;
+        fill(dc, rc, SIGNAL)?;
     }
     if let Some([l, t, r, b]) = eval.outer_bounds {
         let bbox = RECT {
@@ -134,7 +134,7 @@ pub(super) unsafe fn render(
             bottom: b,
         };
         if eval.is_non_rectangular() {
-            draw_box(dc, bbox, CYAN_SOFT, s(1).max(1), s(6).max(4), s(4).max(3))?;
+            draw_box(dc, bbox, BBOX_DASH, s(1).max(1), s(6).max(4), s(4).max(3))?;
         }
         let hh = s(3).max(3);
         for p in crate::desktop::capture_selection::handles(bbox) {
@@ -153,7 +153,7 @@ pub(super) unsafe fn render(
         let (color, g) = if op == BooleanOp::Subtract {
             (CORAL, s(4).max(3))
         } else {
-            (EMERALD, 0)
+            (SIGNAL, 0)
         };
         let dash = if g > 0 {
             s(6).max(4)

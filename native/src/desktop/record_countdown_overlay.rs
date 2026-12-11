@@ -37,6 +37,8 @@ struct State {
     started: Instant,
     done_sent: Cell<bool>,
     ticket: usize,
+    // Release the render target before its bound DC/bitmap.
+    canvas: RefCell<Option<(ID2D1DCRenderTarget, Bitmap, IDWriteTextFormat)>>,
 }
 
 fn ensure_class() -> Result<()> {
@@ -118,6 +120,7 @@ impl CountdownOverlay {
             started: Instant::now(),
             done_sent: Cell::new(false),
             ticket: NEXT.fetch_add(1, Ordering::Relaxed),
+            canvas: RefCell::new(None),
         }));
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,

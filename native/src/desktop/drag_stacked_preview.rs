@@ -1,4 +1,4 @@
-//! Straight-alpha stacked card drag preview with blue item-count badge (<= 256x256).
+//! Straight-alpha stacked card drag preview with Otter signal item-count badge (<= 256x256).
 use crate::{
     desktop::drag_preview::{Preview, MAX_EDGE},
     pixels::{reserve, Pixels},
@@ -11,11 +11,12 @@ use windows::{
 const OFFSET_X: i32 = 8;
 const OFFSET_Y: i32 = -8;
 const MAX_LAYERS: usize = 3;
-const BADGE_BG: [u8; 4] = [0xEB, 0x63, 0x25, 255]; // #2563EB in BGRA
-const CARD_FRAME: [u8; 4] = [255, 255, 255, 245];
-const CARD_BACKDROP: [u8; 4] = [0x27, 0x1E, 0x19, 255]; // #191E27 in BGRA
-const SHADOW_COLOR: [u8; 4] = [0, 0, 0, 72];
-const WHITE: [u8; 4] = [255, 255, 255, 255];
+const BADGE_BG: [u8; 4] = [0x38, 0xFF, 0xD9, 255]; // #D9FF38 in BGRA
+const BADGE_RIM: [u8; 4] = [0x11, 0x0C, 0x09, 245]; // #090C11 in BGRA
+const BADGE_INK: [u8; 4] = [0x0C, 0x14, 0x10, 255]; // #10140C in BGRA
+const CARD_FRAME: [u8; 4] = [0x44, 0x3B, 0x33, 245]; // #333B44 in BGRA
+const CARD_BACKDROP: [u8; 4] = [0x1D, 0x16, 0x12, 255]; // #12161D in BGRA
+const SHADOW_COLOR: [u8; 4] = [0, 0, 0, 88];
 
 const DIGITS: [[u8; 7]; 10] = [
     [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
@@ -185,7 +186,7 @@ fn draw_badge(buf: &mut [u8], cw: i32, ch: i32, anchor_x: i32, anchor_y: i32, co
         ch,
         [bx - 1, by - 1, badge_w + 2, badge_h + 2],
         14,
-        CARD_FRAME,
+        BADGE_RIM,
     );
     fill_rounded(buf, cw, ch, [bx, by, badge_w, badge_h], 13, BADGE_BG);
     let (mut pen_x, pen_y) = (bx + (badge_w - text_w) / 2, by + (badge_h - 14) / 2);
@@ -196,7 +197,7 @@ fn draw_badge(buf: &mut [u8], cw: i32, ch: i32, anchor_x: i32, anchor_y: i32, co
                     if mask & (1 << (4 - rx)) != 0 {
                         let px = pen_x + rx * 2;
                         let py = pen_y + ry as i32 * 2;
-                        fill_rounded(buf, cw, ch, [px, py, 2, 2], 0, WHITE);
+                        fill_rounded(buf, cw, ch, [px, py, 2, 2], 0, BADGE_INK);
                     }
                 }
             }

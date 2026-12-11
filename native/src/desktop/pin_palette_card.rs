@@ -26,7 +26,12 @@ use windows::{
 
 const WIDTH: i32 = 768;
 const BANNER: [i32; 4] = [24, 64, WIDTH - 24, 196];
-const PAPER: [u8; 3] = [15, 23, 42];
+const PAPER: [u8; 3] = [0x12, 0x16, 0x1D];
+const CARD_BG: [u8; 3] = [0x19, 0x1E, 0x27];
+const CARD_BORDER: [u8; 3] = [0x26, 0x2C, 0x36];
+const OUTER_BORDER: [u8; 3] = [0x28, 0x2D, 0x37];
+const SIGNAL: [u8; 3] = [0xD9, 0xFF, 0x38];
+const MUTED: [u8; 3] = [0x8E, 0x98, 0xA8];
 
 struct Font(HDC, HFONT, HGDIOBJ);
 impl Font {
@@ -79,34 +84,39 @@ pub(super) fn render(source: &Image, palette: &Palette) -> Result<Image> {
     unsafe {
         let _font = Font::new(dib.dc())?;
         ink.fill([0, 0, WIDTH, height], PAPER);
+        ink.fill([24, 28, 28, 46], SIGNAL);
         ink.text(
-            [24, 16, WIDTH - 24, 58],
+            [38, 16, WIDTH - 24, 58],
             &crate::ui_text::text("pin-palette-card-title"),
             WHITE,
             DT_LEFT,
         );
-        ink.fill(BANNER, [28, 39, 61]);
+        ink.fill(BANNER, CARD_BG);
+        ink.stroke(BANNER, CARD_BORDER);
         ink.spectrum([24, 205, WIDTH - 24, 215], palette);
+        ink.stroke([24, 205, WIDTH - 24, 215], CARD_BORDER);
         for (i, s) in palette.swatches.iter().enumerate() {
             let y = 228 + i as i32 * 50;
-            ink.fill([24, y, WIDTH - 24, y + 45], [29, 42, 63]);
+            ink.fill([24, y, WIDTH - 24, y + 45], CARD_BG);
+            ink.stroke([24, y, WIDTH - 24, y + 45], CARD_BORDER);
             ink.fill([30, y + 6, 112, y + 39], s.rgb);
+            ink.stroke([30, y + 6, 112, y + 39], CARD_BORDER);
             ink.text(
-                [124, y, 220, y + 45],
+                [126, y, 224, y + 45],
                 &Format::Hex.describe(s.rgb),
                 WHITE,
                 DT_LEFT,
             );
             ink.text(
-                [230, y, 432, y + 45],
+                [232, y, 432, y + 45],
                 &Format::Rgb.describe(s.rgb),
-                WHITE,
+                MUTED,
                 DT_LEFT,
             );
             ink.text(
                 [444, y, 504, y + 45],
                 &format!("{}%", s.percent),
-                WHITE,
+                SIGNAL,
                 DT_LEFT,
             );
             let dark = contrast_ratio(s.rgb, BLACK);
@@ -117,8 +127,9 @@ pub(super) fn render(source: &Image, palette: &Palette) -> Result<Image> {
                 "pin-palette-card-white"
             };
             let label = format!("{} {:.2}:1", crate::ui_text::text(key), dark.max(light));
-            ink.text([512, y, WIDTH - 35, y + 45], &label, WHITE, DT_RIGHT);
+            ink.text([512, y, WIDTH - 35, y + 45], &label, MUTED, DT_RIGHT);
         }
+        ink.stroke([0, 0, WIDTH, height], OUTER_BORDER);
         dib.copy_into(&mut output)?;
     }
     for pixel in output.chunks_exact_mut(4) {

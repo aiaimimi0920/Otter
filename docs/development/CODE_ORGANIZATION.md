@@ -35,7 +35,7 @@ status, template sections and bounded PNG transfer respectively.
 
 | Responsibility | Owning entry points |
 | --- | --- |
-| Editing budgets and cleanup after closing | Runtime `edit_worker_budget`; desktop `application_edit_retirement` and `application_output_retirement`. |
+| Editing budgets and cleanup after closing | Runtime `edit_worker_budget`; desktop `application_edit_retirement` and `application_output_retirement`. Per-pin `pin_print_work` / `loom_mcp_push_dialog` slots use `popup_frozen_worker`; modal timers and application completion wakes reap cancelled results, and pin close / workspace replacement transfer unfinished slots to output retirement without HWND ownership. |
 | Saving, recovery and workspace switching | Host `session_*`; desktop `application_save_*`, `application_restore_*` and `application_workflow_retirement`. |
 | Restart checkpoint verification | `workspace_profile` owns the exclusive lease; `workspace_restart_checkpoint` pins the exact existing checkpoint. Hidden startup restores the verified buffer, checks its revision and never enters the resident desktop loop. |
 | Loom connection and execution | Host `loom_local_connection_owner`, `loom_connection_task` and `loom_execution_tasks`; extension catalogs and commands retain separate owners. |

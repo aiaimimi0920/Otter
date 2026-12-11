@@ -70,51 +70,81 @@ pub fn scale_into(
     [dw, dh]: [u32; 2],
     stop: &AtomicBool,
 ) -> io::Result<()> {
-    let (swu, _, dwu, dhu) = validate_buffers(src, [sw, sh], dst, [dw, dh])?;
+    let (swu, shu, dwu, dhu) = validate_buffers(src, [sw, sh], dst, [dw, dh])?;
+    cancelled(stop)?;
+    if !src.chunks_exact(4).all(|px| px[3] == 255) {
+        return Err(io::Error::other("unexpected translucent recording"));
+    }
     if [sw, sh] == [dw, dh] {
-        cancelled(stop)?;
-        for (spx, dpx) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-            if spx[3] != 255 {
-                return Err(io::Error::other("unexpected translucent recording"));
-            }
-            dpx[0] = spx[0];
-            dpx[1] = spx[1];
-            dpx[2] = spx[2];
-            dpx[3] = 255;
-        }
+        dst.copy_from_slice(src);
         return Ok(());
     }
     let src_stride = swu * 4;
-    // Integer overlap in target-pixel units: a boundary pixel only contributes its covered fraction.
+    // Fast path for the 50% export preset (exact 2x2 box filter): zero divisions, auto-vectorized shifts.
+    if swu == dwu * 2 && shu == dhu * 2 {
+        for dy in 0..dhu {
+            cancelled(stop)?;
+            let r0 = &src[(dy * 2) * src_stride..(dy * 2 + 1) * src_stride];
+            let r1 = &src[(dy * 2 + 1) * src_stride..(dy * 2 + 2) * src_stride];
+            let dst_row = &mut dst[dy * dwu * 4..(dy + 1) * dwu * 4];
+            for ((top, bot), out) in r0
+                .chunks_exact(8)
+                .zip(r1.chunks_exact(8))
+                .zip(dst_row.chunks_exact_mut(4))
+            {
+                for c in 0..3 {
+                    let sum = u32::from(top[c])
+                        + u32::from(top[c + 4])
+                        + u32::from(bot[c])
+                        + u32::from(bot[c + 4]);
+                    out[c] = ((sum + 2) >> 2) as u8;
+                }
+                out[3] = 255;
+            }
+        }
+        return Ok(());
+    }
+    // Integer overlap in target-pixel units: precompute X intervals and weights once per frame
+    // and use u64 division (avoiding software 128-bit division on millions of pixels).
     let overlap =
         |pos: u64, step: u64, lo: u64, hi: u64| ((pos + 1) * step).min(hi) - (pos * step).max(lo);
-    let total = u128::from(sw) * u128::from(sh);
-    let [sw, sh, dw, dh] = [sw, sh, dw, dh].map(u64::from);
+    let [sw64, sh64, dw64, dh64] = [sw, sh, dw, dh].map(u64::from);
+    let total = sw64 * sh64;
+    let half = total / 2;
+    let mut x_ranges = Vec::with_capacity(dwu);
+    let mut x_weights = Vec::with_capacity(swu + dwu);
+    for dx in 0..dwu {
+        let (lo_x, hi_x) = (dx as u64 * sw64, (dx as u64 + 1) * sw64);
+        let sx_start = (lo_x / dw64) as usize;
+        let sx_end = hi_x.div_ceil(dw64) as usize;
+        let w_start = x_weights.len();
+        for sx in sx_start..sx_end {
+            x_weights.push(overlap(sx as u64, dw64, lo_x, hi_x));
+        }
+        x_ranges.push((sx_start, w_start, sx_end - sx_start));
+    }
     for dy in 0..dhu {
         cancelled(stop)?;
-        let (lo_y, hi_y) = (dy as u64 * sh, (dy as u64 + 1) * sh);
+        let (lo_y, hi_y) = (dy as u64 * sh64, (dy as u64 + 1) * sh64);
+        let sy_start = lo_y / dh64;
+        let sy_end = hi_y.div_ceil(dh64);
         let dst_row = &mut dst[dy * dwu * 4..(dy + 1) * dwu * 4];
-        for (dx, out) in dst_row.chunks_exact_mut(4).enumerate() {
-            let (lo_x, hi_x) = (dx as u64 * sw, (dx as u64 + 1) * sw);
-            let mut sum = [0u128; 3];
-            for sy in lo_y / dh..hi_y.div_ceil(dh) {
-                let offset = sy as usize * src_stride;
-                let row = &src[offset..offset + src_stride];
-                let wy = overlap(sy, dh, lo_y, hi_y);
-                for sx in lo_x / dw..hi_x.div_ceil(dw) {
-                    let off = sx as usize * 4;
-                    if row[off + 3] != 255 {
-                        return Err(io::Error::other("unexpected translucent recording"));
-                    }
-                    let weight = u128::from(overlap(sx, dw, lo_x, hi_x)) * u128::from(wy);
-                    for c in 0..3 {
-                        sum[c] += u128::from(row[off + c]) * weight;
-                    }
+        for (&(sx_start, w_start, count), out) in x_ranges.iter().zip(dst_row.chunks_exact_mut(4)) {
+            let wx_slice = &x_weights[w_start..w_start + count];
+            let mut sum = [0u64; 3];
+            for sy in sy_start..sy_end {
+                let row = &src[sy as usize * src_stride + sx_start * 4..][..count * 4];
+                let wy = overlap(sy, dh64, lo_y, hi_y);
+                for (px, &wx) in row.chunks_exact(4).zip(wx_slice) {
+                    let weight = wx * wy;
+                    sum[0] += u64::from(px[0]) * weight;
+                    sum[1] += u64::from(px[1]) * weight;
+                    sum[2] += u64::from(px[2]) * weight;
                 }
             }
-            for c in 0..3 {
-                out[c] = ((sum[c] + total / 2) / total) as u8;
-            }
+            out[0] = ((sum[0] + half) / total) as u8;
+            out[1] = ((sum[1] + half) / total) as u8;
+            out[2] = ((sum[2] + half) / total) as u8;
             out[3] = 255;
         }
     }

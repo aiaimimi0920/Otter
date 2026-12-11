@@ -42,19 +42,22 @@ impl Frozen {
             for input in image.pixels.chunks_exact(row_bytes) {
                 super::pin_palette_source::cancelled(stop)?;
                 for (out, px) in row.chunks_exact_mut(4).zip(input.chunks_exact(4)) {
-                    let a = u32::from(px[3]);
-                    let unpremultiply =
-                        |p| ((u32::from(p) * 255 + a / 2) / a.max(1)).min(255) as u8;
-                    out.copy_from_slice(&if a == 0 {
-                        [0; 4]
+                    let a = px[3];
+                    if a == 255 {
+                        out.copy_from_slice(&[px[2], px[1], px[0], 255]);
+                    } else if a == 0 {
+                        out.fill(0);
                     } else {
-                        [
+                        let a32 = u32::from(a);
+                        let unpremultiply =
+                            |p| ((u32::from(p) * 255 + a32 / 2) / a32).min(255) as u8;
+                        out.copy_from_slice(&[
                             unpremultiply(px[2]),
                             unpremultiply(px[1]),
                             unpremultiply(px[0]),
-                            px[3],
-                        ]
-                    });
+                            a,
+                        ]);
+                    }
                 }
                 stream.write_all(&row).map_err(|_| Error::from(E_FAIL))?;
             }

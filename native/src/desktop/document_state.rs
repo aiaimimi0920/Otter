@@ -106,6 +106,8 @@ impl State {
             extension_commands: Default::default(),
             pin_palette: Default::default(),
             pin_palette_empty: Default::default(),
+            pin_print_worker: Default::default(),
+            loom_mcp_worker: Default::default(),
             extension_notices: Default::default(),
             extension_document: Default::default(),
             extension_overlay: Default::default(),

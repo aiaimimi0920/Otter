@@ -2,9 +2,9 @@
 use super::{canvas::Canvas, translation_inline_edit as edit, translation_layer as layer, State};
 use crate::viewport::Viewport;
 use neuro_mini_ui::{Icon, PropertyField, PropertyKind};
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 use windows::{
-    core::Result,
+    core::{Interface, Result},
     Win32::{
         Foundation::HWND,
         Graphics::Direct2D::{Common::*, *},
@@ -12,8 +12,34 @@ use windows::{
     },
 };
 
-const ACCENT: [u8; 3] = [56, 189, 248];
-const GREEN: [u8; 3] = [74, 222, 128];
+const ACCENT: [u8; 3] = [0xD9, 0xFF, 0x38];
+const EDITED_DOT: [u8; 3] = [0xD9, 0xFF, 0x38];
+
+thread_local! {
+    static HOVER_DASH: RefCell<Option<(usize, ID2D1StrokeStyle)>> = const { RefCell::new(None) };
+}
+
+unsafe fn hover_dash_style(target: &ID2D1RenderTarget) -> Result<ID2D1StrokeStyle> {
+    let factory = target.GetFactory()?;
+    let key = factory.as_raw() as usize;
+    HOVER_DASH.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if let Some((cached_key, style)) = guard.as_ref() {
+            if *cached_key == key {
+                return Ok(style.clone());
+            }
+        }
+        let style = factory.CreateStrokeStyle(
+            &D2D1_STROKE_STYLE_PROPERTIES {
+                dashStyle: D2D1_DASH_STYLE_DASH,
+                ..Default::default()
+            },
+            None,
+        )?;
+        *guard = Some((key, style.clone()));
+        Ok(style)
+    })
+}
 pub(super) const MODE: u16 = 51;
 pub(super) const PEEK: u16 = 52;
 
@@ -155,17 +181,11 @@ pub(super) unsafe fn draw(
         brush.SetColor(&rgba(ACCENT, 1.));
         target.DrawRectangle(&rect(l.rect(viewport, position)), brush, 1.5, None);
     } else if let Some(position) = l.target.filter(|_| interactive) {
-        let dash = target.GetFactory()?.CreateStrokeStyle(
-            &D2D1_STROKE_STYLE_PROPERTIES {
-                dashStyle: D2D1_DASH_STYLE_DASH,
-                ..Default::default()
-            },
-            None,
-        )?;
-        brush.SetColor(&rgba(ACCENT, 1.));
+        let dash = hover_dash_style(target)?;
+        brush.SetColor(&rgba(ACCENT, 0.92));
         target.DrawRectangle(&rect(l.rect(viewport, position)), brush, 1., &dash);
     }
-    brush.SetColor(&rgba(GREEN, 1.));
+    brush.SetColor(&rgba(EDITED_DOT, 1.));
     for (position, rendered) in l.render.0.blocks.iter().enumerate() {
         if rendered.text != l.blocks.items[position].machine {
             let r = rect(l.rect(viewport, position));

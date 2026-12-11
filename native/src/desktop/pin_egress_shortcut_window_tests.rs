@@ -21,6 +21,7 @@ thread_local! {
     static OWNER: Cell<HWND> = Cell::new(HWND::default());
     static FIELD: Cell<u16> = const { Cell::new(0) };
     static OPENED: Cell<bool> = const { Cell::new(false) };
+    static CLOSED: Cell<bool> = const { Cell::new(false) };
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
@@ -34,6 +35,7 @@ unsafe extern "system" fn close_dialog(hwnd: HWND, _: LPARAM) -> BOOL {
         IsWindowVisible(hwnd).as_bool() && GetDlgItem(Some(hwnd), FIELD.get().into()).is_ok();
     if visible || DEADLINE.get().is_some_and(|end| Instant::now() >= end) {
         OPENED.set(visible);
+        CLOSED.set(true);
         let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         return false.into();
     }
@@ -42,7 +44,7 @@ unsafe extern "system" fn close_dialog(hwnd: HWND, _: LPARAM) -> BOOL {
 
 unsafe extern "system" fn inspect_dialog(_: HWND, _: u32, timer: usize, _: u32) {
     let _ = EnumThreadWindows(GetCurrentThreadId(), Some(close_dialog), LPARAM(0));
-    if OPENED.get() {
+    if CLOSED.get() {
         let _ = KillTimer(None, timer);
     }
 }
@@ -89,6 +91,8 @@ fn pin_dialog(key: VIRTUAL_KEY, shift: bool, field: u16, from_button: bool) {
         assert_eq!(GetFocus(), focus);
         OWNER.set(hwnd);
         FIELD.set(field);
+        OPENED.set(false);
+        CLOSED.set(false);
         DEADLINE.set(Some(Instant::now() + Duration::from_secs(2)));
         let timer = SetTimer(None, 0, 10, Some(inspect_dialog));
         assert_ne!(timer, 0);

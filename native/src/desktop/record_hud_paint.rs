@@ -48,13 +48,8 @@ pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, s: &Hud) {
         return;
     }
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        aa::rounded(
-            mem,
-            rc,
-            modal_shell::px(h, 9),
-            theme::BG_DOCK,
-            theme::BORDER_DOCK,
-        );
+        aa::fill(mem, rc, theme::BORDER_DOCK);
+        aa::fill(mem, aa::inset(rc, 1), theme::BG_DOCK);
         let divs: &[i32] = if s.job.borrow().is_none() {
             &PREPARE_DIVIDERS
         } else {
@@ -96,7 +91,8 @@ unsafe fn paint_collapsed_pill(h: HWND, dc: HDC, rc: RECT, s: &Hud) {
         } else {
             theme::ACTIVE_BORDER
         };
-        aa::rounded(mem, rc, modal_shell::px(h, 9), theme::BG_DOCK, border);
+        aa::fill(mem, rc, border);
+        aa::fill(mem, aa::inset(rc, 1), theme::BG_DOCK);
         let ms = s.flags.elapsed.load(Ordering::Acquire);
         let time_str = format!("{:02}:{:02}", ms / 60_000, (ms / 1000) % 60);
         let has_mic = s.flags.effective_audio_sources().microphone;

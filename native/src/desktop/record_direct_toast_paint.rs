@@ -38,8 +38,8 @@ pub(super) unsafe fn compute_bounds(
     )
 }
 
-unsafe fn make_toast_font(hwnd: HWND, weight: i32) -> HFONT {
-    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+unsafe fn make_toast_font(dpi: u32, weight: i32) -> HFONT {
+    let dpi = dpi as i32;
     let mut lf = LOGFONTW::default();
     let _ = GetObjectW(
         GetStockObject(DEFAULT_GUI_FONT),
@@ -57,6 +57,23 @@ unsafe fn make_toast_font(hwnd: HWND, weight: i32) -> HFONT {
         *dst = src;
     }
     CreateFontIndirectW(&lf)
+}
+
+unsafe fn select_toast_font(st: &mut ToastState, dc: HDC, hwnd: HWND) -> HGDIOBJ {
+    let dpi = GetDpiForWindow(hwnd).max(96);
+    if st.font_dpi != dpi || st.font.is_invalid() {
+        if !st.font.is_invalid() {
+            let _ = DeleteObject(HGDIOBJ(st.font.0));
+        }
+        st.font_dpi = dpi;
+        st.font = make_toast_font(dpi, 500);
+    }
+    let obj = if !st.font.is_invalid() {
+        HGDIOBJ(st.font.0)
+    } else {
+        GetStockObject(DEFAULT_GUI_FONT)
+    };
+    SelectObject(dc, obj)
 }
 
 unsafe fn layout_buttons(h: HWND, rc: RECT, animation: bool) -> [RECT; 4] {
@@ -105,13 +122,9 @@ pub(super) unsafe fn paint(h: HWND, dc: HDC, st: &mut ToastState) {
     }
     st.btns = layout_buttons(h, rc, st.animation);
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        aa::rounded(mem, rc, modal_shell::px(h, 8), 0x090C11, 0x292C31);
-        let font = make_toast_font(h, 500);
-        let old = if !font.is_invalid() {
-            SelectObject(mem, HGDIOBJ(font.0))
-        } else {
-            SelectObject(mem, GetStockObject(DEFAULT_GUI_FONT))
-        };
+        aa::fill(mem, rc, 0x282D37);
+        aa::fill(mem, aa::inset(rc, 1), 0x090C11);
+        let old = select_toast_font(st, mem, h);
         let pad = modal_shell::px(h, 12);
         let name = st
             .path
@@ -170,9 +183,6 @@ pub(super) unsafe fn paint(h: HWND, dc: HDC, st: &mut ToastState) {
             draw_txt(mem, *brc, lbl, fg, DT_CENTER);
         }
         let _ = SelectObject(mem, old);
-        if !font.is_invalid() {
-            let _ = DeleteObject(HGDIOBJ(font.0));
-        }
         Ok(())
     });
 }

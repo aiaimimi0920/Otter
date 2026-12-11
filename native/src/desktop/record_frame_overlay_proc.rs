@@ -26,7 +26,7 @@ unsafe fn draw_follow_guide(h: HWND, dc: HDC, brush: HBRUSH, w: i32, hgt: i32, p
         hgt - pad - (ih as f32 * m).round() as i32,
     );
     let (dash, gap) = (modal_shell::px(h, 6).max(4), modal_shell::px(h, 5).max(3));
-    SetDCBrushColor(dc, modal_shell::bgr(0x38BDF8));
+    SetDCBrushColor(dc, modal_shell::bgr(0x6E7A8D));
     let mut x = l;
     while x < r {
         let xr = (x + dash).min(r);

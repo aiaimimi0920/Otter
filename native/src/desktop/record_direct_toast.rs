@@ -44,6 +44,18 @@ struct ToastState {
     btns: [RECT; 4],
     animation: bool,
     hover: Option<usize>,
+    font_dpi: u32,
+    font: HFONT,
+}
+
+impl Drop for ToastState {
+    fn drop(&mut self) {
+        if !self.font.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(self.font.0));
+            }
+        }
+    }
 }
 
 thread_local! {
@@ -222,6 +234,7 @@ pub(super) unsafe fn show(owner: HWND, path: PathBuf, anchor: RECT) -> Result<()
         Some(instance),
         None,
     )?;
+    modal_shell::apply_dark_frame(hwnd);
     if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
         let _ = DestroyWindow(hwnd);
         return Err(e);
@@ -243,6 +256,8 @@ pub(super) unsafe fn show(owner: HWND, path: PathBuf, anchor: RECT) -> Result<()
             btns: [RECT::default(); 4],
             animation,
             hover: None,
+            font_dpi: 0,
+            font: HFONT::default(),
         }))
     });
     if SetTimer(Some(hwnd), TIMER, 100, None) == 0 {

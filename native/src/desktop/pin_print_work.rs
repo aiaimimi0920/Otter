@@ -28,33 +28,54 @@ pub(super) enum Work {
     Preview(Sheets),
     Printed,
 }
-thread_local! { static WORKER: Slot<Result<Work>> = Slot::default(); }
+#[derive(Clone, Default)]
+pub(super) struct WorkerSlot(Slot<Result<Work>>);
 
-pub(super) fn freeze(source: Source) -> Result<Job<Result<Work>>> {
-    WORKER.with(|slot| {
-        slot.start_output("otter-print-prepare", move |stop| {
-            let image = source.compose(stop)?;
-            let [w, h] = fit([image.width, image.height], [256; 2]);
-            let sample = pin_print_raster::sample(
-                &image,
-                Rect {
-                    x: 0,
-                    y: 0,
-                    w: image.width,
-                    h: image.height,
-                },
-                w,
-                h,
-                false,
-                stop,
-            )?;
-            let ink = print_ink_saver::detect_dark_dominant(&sample.pixels, w, h);
-            Ok(Work::Frozen(Document {
-                image,
-                ink,
-                printers: pin_print_device::enumerate()?,
-            }))
-        })
+impl WorkerSlot {
+    pub(super) fn bind_notify(&mut self, notify: super::loom_execution_signal::Notify) {
+        self.0.bind_notify(notify);
+    }
+    pub(super) fn reap(&self) {
+        self.0.reap();
+    }
+    pub(super) fn is_idle(&self) -> bool {
+        self.0.is_idle()
+    }
+    pub(super) fn deadline(&self) -> Option<std::time::Instant> {
+        self.0.deadline()
+    }
+    #[cfg(test)]
+    pub(super) fn retire_gated(
+        &self,
+        gate: std::sync::mpsc::Receiver<()>,
+    ) -> std::sync::Arc<AtomicBool> {
+        self.0.retire_gated(Ok(Work::Printed), gate)
+    }
+}
+
+pub(super) fn freeze(slot: &WorkerSlot, source: Source) -> Result<Job<Result<Work>>> {
+    slot.0.start_output("otter-print-prepare", move |stop| {
+        let image = source.compose(stop)?;
+        let [w, h] = fit([image.width, image.height], [256; 2]);
+        let sample = pin_print_raster::sample(
+            &image,
+            Rect {
+                x: 0,
+                y: 0,
+                w: image.width,
+                h: image.height,
+            },
+            w,
+            h,
+            false,
+            stop,
+        )?;
+        let ink = print_ink_saver::detect_dark_dominant(&sample.pixels, w, h);
+        Ok(Work::Frozen(Document {
+            image,
+            ink,
+            printers: pin_print_device::enumerate()?,
+        }))
     })
 }
 
@@ -118,6 +139,7 @@ pub(super) fn render_sheets(
 impl Document {
     pub(super) fn preview(
         &self,
+        slot: &WorkerSlot,
         printer: Option<usize>,
         settings: Settings,
         ink: bool,
@@ -125,16 +147,14 @@ impl Document {
     ) -> Result<Job<Result<Work>>> {
         let printer = printer.and_then(|i| self.printers.get(i)).cloned();
         let image = self.image.clone();
-        WORKER.with(|slot| {
-            slot.start_output("otter-print-preview", move |stop| {
-                build_sheets(&image, printer.as_ref(), settings, ink, first, stop)
-                    .map(Work::Preview)
-            })
+        slot.0.start_output("otter-print-preview", move |stop| {
+            build_sheets(&image, printer.as_ref(), settings, ink, first, stop).map(Work::Preview)
         })
     }
 
     pub(super) fn turn(
         &self,
+        slot: &WorkerSlot,
         device: Device,
         plan: Plan,
         smart: bool,
@@ -142,15 +162,14 @@ impl Document {
         first: usize,
     ) -> Result<Job<Result<Work>>> {
         let image = self.image.clone();
-        WORKER.with(|slot| {
-            slot.start_output("otter-print-turn", move |stop| {
-                render_sheets(&image, device, plan, smart, ink, first, stop).map(Work::Preview)
-            })
+        slot.0.start_output("otter-print-turn", move |stop| {
+            render_sheets(&image, device, plan, smart, ink, first, stop).map(Work::Preview)
         })
     }
 
     pub(super) fn spool(
         &self,
+        slot: &WorkerSlot,
         printer: Printer,
         sheets: &Sheets,
         settings: Settings,
@@ -159,13 +178,11 @@ impl Document {
         when: String,
     ) -> Result<Job<Result<Work>>> {
         let (image, plan, device) = (self.image.clone(), sheets.plan.clone(), sheets.device);
-        WORKER.with(|slot| {
-            slot.start_output("otter-print-spool", move |stop| {
-                pin_print_spooler::output(
-                    &printer, settings, &image, ink, output, stop, device, plan, &when,
-                )?;
-                Ok(Work::Printed)
-            })
+        slot.0.start_output("otter-print-spool", move |stop| {
+            pin_print_spooler::output(
+                &printer, settings, &image, ink, output, stop, device, plan, &when,
+            )?;
+            Ok(Work::Printed)
         })
     }
 }

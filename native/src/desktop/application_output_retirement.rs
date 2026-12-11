@@ -14,6 +14,8 @@ enum Job {
     Drag(drag_prepare::Job),
     BatchDrag(crate::desktop::drag_batch_prepare::Job),
     Export(export_job::ExportJob),
+    Print(crate::desktop::pin_print_work::WorkerSlot),
+    Mcp(crate::desktop::loom_mcp_push_dialog::WorkerSlot),
 }
 
 impl Job {
@@ -24,6 +26,14 @@ impl Job {
             Self::Drag(job) => job.is_finished(),
             Self::BatchDrag(job) => job.is_finished(),
             Self::Export(job) => job.is_finished(),
+            Self::Print(slot) => {
+                slot.reap();
+                slot.is_idle()
+            }
+            Self::Mcp(slot) => {
+                slot.reap();
+                slot.is_idle()
+            }
         }
     }
 
@@ -38,6 +48,15 @@ impl Job {
 
 impl Retired {
     pub(super) fn take_from(&mut self, state: &State) {
+        // Retain only the slots, never the closing pin's State or HWND.
+        // Modal drop has cancelled the jobs; a driver/network call may still
+        // be returning, so joining is reserved for reaping or final shutdown.
+        if !state.pin_print_worker.is_idle() {
+            self.jobs.push(Job::Print(state.pin_print_worker.clone()));
+        }
+        if !state.loom_mcp_worker.is_idle() {
+            self.jobs.push(Job::Mcp(state.loom_mcp_worker.clone()));
+        }
         if let Some(job) = state.ai_path.take().job {
             job.cancel();
             self.jobs.push(Job::AiPath(job));

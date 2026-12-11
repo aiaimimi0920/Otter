@@ -1,5 +1,6 @@
 //! Readings contain only a pixel from the fully composed presentation, never source-image bytes.
 use crate::desktop::pin_pixel_grid_paint::Geometry;
+use std::sync::OnceLock;
 use windows::{
     core::{w, Result},
     Win32::Graphics::{
@@ -7,6 +8,28 @@ use windows::{
         DirectWrite::*,
     },
 };
+
+fn hover_text_format() -> Result<&'static IDWriteTextFormat> {
+    static FORMAT: OnceLock<IDWriteTextFormat> = OnceLock::new();
+    if let Some(fmt) = FORMAT.get() {
+        return Ok(fmt);
+    }
+    unsafe {
+        let factory = crate::desktop::annotation_text::shared_factory()?;
+        let fmt = factory.CreateTextFormat(
+            w!("Consolas"),
+            None,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            11.5,
+            w!(""),
+        )?;
+        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let _ = FORMAT.set(fmt);
+    }
+    Ok(FORMAT.get().expect("initialized"))
+}
 
 pub(super) struct Reading {
     pub cell: D2D_RECT_F,
@@ -38,24 +61,15 @@ impl Reading {
     }
     pub unsafe fn paint(&self, target: &ID2D1RenderTarget) -> Result<()> {
         let factory = crate::desktop::annotation_text::shared_factory()?;
-        let format = factory.CreateTextFormat(
-            w!("Segoe UI"),
-            None,
-            DWRITE_FONT_WEIGHT_MEDIUM,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            12.0,
-            w!("en-US"),
-        )?;
-        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let format = hover_text_format()?;
         let text: Vec<u16> = self.caption().encode_utf16().collect();
-        let layout = factory.CreateTextLayout(&text, &format, 300.0, 30.0)?;
+        let layout = factory.CreateTextLayout(&text, format, 300.0, 30.0)?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut metrics)?;
         let (mut dx, mut dy) = (0.0, 0.0);
         target.GetDpi(&mut dx, &mut dy);
-        let sx = 96.0 / dx;
-        let sy = 96.0 / dy;
+        let sx = 96.0 / dx.max(24.0);
+        let sy = 96.0 / dy.max(24.0);
         let cell = D2D_RECT_F {
             left: self.cell.left * sx,
             top: self.cell.top * sy,
@@ -90,29 +104,69 @@ impl Reading {
         let size = target.GetSize();
         let right = (size.width - 8.0).max(0.0);
         let bottom = (size.height - 8.0).max(0.0);
+        let swatch = 10.0f32;
+        let pill_w = swatch + 6.0 + metrics.widthIncludingTrailingWhitespace + 14.0;
+        let pill_h = metrics.height.max(swatch) + 8.0;
         let rect = D2D_RECT_F {
-            left: (right - metrics.widthIncludingTrailingWhitespace - 12.0).max(0.0),
-            top: (bottom - metrics.height - 8.0).max(0.0),
+            left: (right - pill_w).max(0.0),
+            top: (bottom - pill_h).max(0.0),
             right,
             bottom,
         };
+        let pill = D2D1_ROUNDED_RECT {
+            rect,
+            radiusX: 5.0,
+            radiusY: 5.0,
+        };
         brush.SetColor(&D2D1_COLOR_F {
-            r: 0.04,
-            g: 0.05,
-            b: 0.07,
-            a: 0.92,
+            r: 9.0 / 255.0,
+            g: 12.0 / 255.0,
+            b: 17.0 / 255.0,
+            a: 0.94,
         });
-        target.FillRectangle(&rect, &brush);
+        target.FillRoundedRectangle(&pill, &brush);
         brush.SetColor(&D2D1_COLOR_F {
-            r: 0.95,
-            g: 0.96,
-            b: 0.98,
+            r: 40.0 / 255.0,
+            g: 45.0 / 255.0,
+            b: 55.0 / 255.0,
+            a: 1.0,
+        });
+        target.DrawRoundedRectangle(&pill, &brush, 1.0, None);
+        let sw_top = rect.top + (pill_h - swatch) * 0.5;
+        let sw = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: rect.left + 7.0,
+                top: sw_top,
+                right: rect.left + 7.0 + swatch,
+                bottom: sw_top + swatch,
+            },
+            radiusX: 2.0,
+            radiusY: 2.0,
+        };
+        brush.SetColor(&D2D1_COLOR_F {
+            r: f32::from(self.rgb[0]) / 255.0,
+            g: f32::from(self.rgb[1]) / 255.0,
+            b: f32::from(self.rgb[2]) / 255.0,
+            a: 1.0,
+        });
+        target.FillRoundedRectangle(&sw, &brush);
+        brush.SetColor(&D2D1_COLOR_F {
+            r: 58.0 / 255.0,
+            g: 66.0 / 255.0,
+            b: 80.0 / 255.0,
+            a: 1.0,
+        });
+        target.DrawRoundedRectangle(&sw, &brush, 1.0, None);
+        brush.SetColor(&D2D1_COLOR_F {
+            r: 247.0 / 255.0,
+            g: 248.0 / 255.0,
+            b: 239.0 / 255.0,
             a: 1.0,
         });
         target.DrawTextLayout(
             D2D_POINT_2F {
-                x: rect.left + 6.0,
-                y: rect.top + 4.0,
+                x: rect.left + 7.0 + swatch + 6.0,
+                y: rect.top + (pill_h - metrics.height) * 0.5,
             },
             &layout,
             &brush,

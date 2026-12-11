@@ -216,27 +216,49 @@ pub fn convert_square(
     let mut bytes = Zeroizing::new(vec![0u8; byte_len]);
     let denom = (out_side - 1).max(1) as f32;
     let span = crop.saturating_sub(1) as f32;
+    // Precompute Q8 fixed-point bilinear taps once per frame (<= 320 entries)
+    // so the 102,400-pixel inner loop runs purely on integer arithmetic.
+    let build_tap = |idx: u32, origin: u32, limit: u32| {
+        let f = origin as f32 + (idx as f32 * span / denom);
+        let p0 = (f.floor() as u32).min(limit - 1);
+        let p1 = (p0 + 1).min(limit - 1);
+        let w1 = ((f - p0 as f32) * 256.0).round().clamp(0.0, 256.0) as u32;
+        (p0, p1, 256 - w1, w1)
+    };
+    let mut x_taps = [(0u32, 0u32, 256u32, 0u32); MAX_WEBCAM_SIDE as usize];
+    for (ox, slot) in x_taps[..out_side as usize].iter_mut().enumerate() {
+        *slot = build_tap(ox as u32, crop_x, width);
+    }
     for oy in 0..out_side {
-        let fy = crop_y as f32 + (oy as f32 * span / denom);
-        let y0 = (fy.floor() as u32).min(height - 1);
-        let y1 = (y0 + 1).min(height - 1);
-        let ty = fy - y0 as f32;
-        for ox in 0..out_side {
-            let fx = crop_x as f32 + (ox as f32 * span / denom);
-            let x0 = (fx.floor() as u32).min(width - 1);
-            let x1 = (x0 + 1).min(width - 1);
-            let tx = fx - x0 as f32;
+        let (y0, y1, wy0, wy1) = build_tap(oy, crop_y, height);
+        let row_dst = &mut bytes[(oy * out_side) as usize * 4..((oy + 1) * out_side) as usize * 4];
+        for (&(x0, x1, wx0, wx1), dst) in x_taps[..out_side as usize]
+            .iter()
+            .zip(row_dst.chunks_exact_mut(4))
+        {
             let p00 = sample_bgr(format, src, height, abs_stride, bottom_up, x0, y0);
-            let p10 = sample_bgr(format, src, height, abs_stride, bottom_up, x1, y0);
-            let p01 = sample_bgr(format, src, height, abs_stride, bottom_up, x0, y1);
-            let p11 = sample_bgr(format, src, height, abs_stride, bottom_up, x1, y1);
-            let off = (oy * out_side + ox) as usize * 4;
+            let p10 = if wx1 == 0 {
+                p00
+            } else {
+                sample_bgr(format, src, height, abs_stride, bottom_up, x1, y0)
+            };
+            let (p01, p11) = if wy1 == 0 {
+                (p00, p10)
+            } else {
+                let a = sample_bgr(format, src, height, abs_stride, bottom_up, x0, y1);
+                let b = if wx1 == 0 {
+                    a
+                } else {
+                    sample_bgr(format, src, height, abs_stride, bottom_up, x1, y1)
+                };
+                (a, b)
+            };
             for c in 0..3 {
-                let top = f32::from(p00[c]) * (1.0 - tx) + f32::from(p10[c]) * tx;
-                let bot = f32::from(p01[c]) * (1.0 - tx) + f32::from(p11[c]) * tx;
-                bytes[off + c] = (top * (1.0 - ty) + bot * ty).round().clamp(0.0, 255.0) as u8;
+                let top = u32::from(p00[c]) * wx0 + u32::from(p10[c]) * wx1;
+                let bot = u32::from(p01[c]) * wx0 + u32::from(p11[c]) * wx1;
+                dst[c] = ((top * wy0 + bot * wy1 + 32_768) >> 16).min(255) as u8;
             }
-            bytes[off + 3] = 255;
+            dst[3] = 255;
         }
     }
     Ok(WebcamFrame {

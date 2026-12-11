@@ -27,12 +27,16 @@ fn rasterize_pip(
         0.0
     };
     let bgr = [
-        lerp_u8(0xF8, 0x99, t),
-        lerp_u8(0xBD, 0xD3, t),
-        lerp_u8(0x38, 0x34, t),
+        lerp_u8(0x75, 0x38, t),
+        lerp_u8(0x63, 0xFF, t),
+        lerp_u8(0x58, 0xD9, t),
     ];
-    let (ring_alpha, ring_w) = (0.65 + 0.35 * t, 2.0 * dpi);
+    let (ring_alpha, ring_w) = (0.88 + 0.12 * t, 2.0 * dpi);
+    let inner_solid = -(ring_w + 0.5 * FEATHER);
     let ([w, h], [rx, ry, d, _]) = (dim, rect);
+    // Keep division: a rounded reciprocal can move an exact half-pixel below
+    // the nearest-neighbor midpoint (for example diameter 83).
+    let diameter = d.max(1) as f32;
     let (r, cx, cy) = (
         d as f32 * 0.5,
         rx as f32 + d as f32 * 0.5,
@@ -54,33 +58,49 @@ fn rasterize_pip(
     } else {
         (ry + d + pad).min(h as i32) as u32
     };
+    let sample_cam = |x: u32, sy_off: Option<usize>| -> [u8; 3] {
+        match (src, sy_off) {
+            (Some((b, side)), Some(row_base)) => {
+                let fx = (x as f32 + 0.5 - rx as f32) / diameter;
+                let u = if style.mirror { 1.0 - fx } else { fx }.clamp(0.0, 1.0);
+                let sx = ((u * (side as f32 - 1.0)).round() as u32).min(side - 1) as usize;
+                let so = row_base + sx * 4;
+                [b[so], b[so + 1], b[so + 2]]
+            }
+            _ => [0x1E, 0x16, 0x11],
+        }
+    };
     let stride = w as usize * 4;
     for y in y0..y1 {
-        let (dy, fy) = (y as f32 + 0.5 - cy, (y as f32 + 0.5 - ry as f32) / d as f32);
+        let (dy, fy) = (y as f32 + 0.5 - cy, (y as f32 + 0.5 - ry as f32) / diameter);
+        let sy_off = src.map(|(_, side)| {
+            let sy = ((fy.clamp(0.0, 1.0) * (side as f32 - 1.0)).round() as u32).min(side - 1);
+            (sy * side) as usize * 4
+        });
         let row = &mut buf[y as usize * stride..y as usize * stride + stride];
         for x in x0..x1 {
             let dist = pip_sdf(x as f32 + 0.5 - cx, dy, r, style.shape);
             let off = x as usize * 4;
-            let sh = if dist > 0.0 && dist < shadow_r {
+            if dist >= shadow_r {
+                if clear {
+                    row[off..off + 4].fill(0);
+                }
+                continue;
+            }
+            if dist <= inner_solid {
+                let cam = sample_cam(x, sy_off);
+                row[off..off + 4].copy_from_slice(&[cam[0], cam[1], cam[2], 255]);
+                continue;
+            }
+            let sh = if dist > 0.0 {
                 ((1.0 - dist / shadow_r).powi(2) * 0.36).clamp(0.0, 1.0)
             } else {
                 0.0
             };
             let cov = ((0.5 * FEATHER - dist) / FEATHER).clamp(0.0, 1.0);
             let fg = if cov > 0.0 {
-                let fx = (x as f32 + 0.5 - rx as f32) / d as f32;
-                let cam = match src {
-                    Some((b, side)) => {
-                        let u = if style.mirror { 1.0 - fx } else { fx }.clamp(0.0, 1.0);
-                        let s = side as f32 - 1.0;
-                        let sx = ((u * s).round() as u32).min(side - 1);
-                        let sy = ((fy.clamp(0.0, 1.0) * s).round() as u32).min(side - 1);
-                        let so = (sy * side + sx) as usize * 4;
-                        [b[so], b[so + 1], b[so + 2]]
-                    }
-                    None => [0x1E, 0x16, 0x11],
-                };
-                let rc = ((dist + ring_w) / FEATHER).clamp(0.0, 1.0) * ring_alpha;
+                let cam = sample_cam(x, sy_off);
+                let rc = ((0.5 * FEATHER + dist + ring_w) / FEATHER).clamp(0.0, 1.0) * ring_alpha;
                 let m = |i: usize| lerp_u8(cam[i], bgr[i], rc);
                 [m(0), m(1), m(2)]
             } else {
