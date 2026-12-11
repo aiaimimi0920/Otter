@@ -170,17 +170,21 @@ fn stale_queued_buttons_cannot_rebind_to_a_new_catalog_or_changed_image() {
                 }
                 _ => {
                     let mut c = f.state.canvas.borrow_mut();
-                    c.editor
-                        .begin(crate::editor::Tool::Line, crate::viewport::Point::default())
-                        .unwrap();
-                    c.editor
-                        .extend(crate::viewport::Point { x: 20.0, y: 20.0 })
-                        .unwrap();
-                    c.editor.commit();
+                    let source = c.editor.document_stamp();
+                    assert!(c
+                        .editor
+                        .crop_to(crate::crop_geometry::Rect {
+                            x: 1.,
+                            y: 0.,
+                            width: 32.,
+                            height: 16.,
+                        })
+                        .unwrap());
+                    assert!(!source.matches_recognition_source(&c.editor));
                 }
             }
             DispatchMessageW(&message);
-            assert!(!extension_commands::busy(&f.state));
+            assert!(!extension_commands::busy(&f.state), "case: {case}");
         }
     }
 }

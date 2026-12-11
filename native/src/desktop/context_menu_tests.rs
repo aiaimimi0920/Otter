@@ -93,7 +93,7 @@ fn native_menu_owns_items_and_releases_handle() {
 }
 #[test]
 fn actual_pin_builder_excludes_migration_and_editing_commands() {
-    use crate::desktop::{group_lock, reference_ui as reference};
+    use crate::desktop::{group_lock, pin_palette_dock, reference_ui as reference};
 
     unsafe {
         let state = State::new(None, true).unwrap();
@@ -112,11 +112,15 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
                 Some(reference::SET),
                 Some(reference::REFERENCE_ROOT),
                 Some(reference::CLEAR_REFERENCE),
+                Some(pin_palette_dock::COMMAND),
                 Some(group_lock::pin::COMMAND),
             ]
         );
         assert_eq!(tree[0].label, crate::ui_text::text("common-save"));
         assert!(!tree[0].enabled);
+        let palette = &tree[8];
+        assert_eq!(palette.label, crate::ui_text::text("pin-palette-open"));
+        assert!(!palette.enabled && !palette.checked);
         let lock = tree.last().unwrap();
         assert_eq!(lock.label, crate::ui_text::text("pin-lock-position"));
         assert!(lock.enabled && !lock.checked);

@@ -338,14 +338,7 @@ fn revoked_catalog_and_changed_source_cannot_reuse_a_previous_cancel_target() {
             request_translation(&f);
             let flag = signal(&f);
             if change_source {
-                let mut c = f.state().canvas.borrow_mut();
-                c.editor
-                    .begin(
-                        crate::editor::Tool::Brush,
-                        crate::viewport::Point { x: 1., y: 1. },
-                    )
-                    .unwrap();
-                c.editor.commit();
+                f.crop_source();
             } else {
                 let catalog = f.state().extensions.borrow().snapshot.clone().unwrap();
                 f.state().extensions.borrow_mut().snapshot = Some(Arc::new(
@@ -356,7 +349,10 @@ fn revoked_catalog_and_changed_source_cannot_reuse_a_previous_cancel_target() {
                 );
             }
             request_translation(&f);
-            assert!(!flag.load(Ordering::Acquire));
+            assert!(
+                !flag.load(Ordering::Acquire),
+                "source changed: {change_source}"
+            );
             f.tick();
             assert!(!busy(f.state()));
         }

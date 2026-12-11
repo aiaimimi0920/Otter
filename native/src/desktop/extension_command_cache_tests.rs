@@ -116,16 +116,7 @@ fn remote_denial_and_source_change_while_checking_never_toggle_the_cached_result
             f.begin_button(false, identity);
             if change {
                 wait.recv_timeout(Duration::from_secs(5)).unwrap();
-                {
-                    let mut c = f.state().canvas.borrow_mut();
-                    c.editor
-                        .begin(
-                            crate::editor::Tool::Brush,
-                            crate::viewport::Point { x: 1., y: 1. },
-                        )
-                        .unwrap();
-                    assert!(c.editor.commit());
-                }
+                f.crop_source();
                 allow.send(()).unwrap();
                 wait.recv_timeout(Duration::from_secs(5)).unwrap();
             }
@@ -136,5 +127,36 @@ fn remote_denial_and_source_change_while_checking_never_toggle_the_cached_result
             assert_eq!(owner.revision(), Some(if change { 5 } else { 4 }));
             assert_eq!(visibility(&f), [!change, false], "source changed: {change}");
         }
+    }
+}
+
+#[test]
+fn ordinary_drawing_preserves_cached_recognition_but_crop_revokes_it() {
+    unsafe {
+        let f = cached();
+        let store = f.state().extension_document.borrow().store.stamp();
+        {
+            let mut c = f.state().canvas.borrow_mut();
+            let source = c.editor.document_stamp();
+            c.editor
+                .begin(
+                    crate::editor::Tool::Brush,
+                    crate::viewport::Point { x: 1., y: 1. },
+                )
+                .unwrap();
+            assert!(c.editor.commit());
+            assert!(!source.matches_content(&c.editor));
+            assert!(source.matches_recognition_source(&c.editor));
+        }
+        extension_document::observe(f.state());
+        assert_eq!(f.state().extension_document.borrow().revision(), Some(4));
+        assert_eq!(visibility(&f), [true, false]);
+        assert!(store.matches(&f.state().extension_document.borrow().store));
+
+        f.crop_source();
+        extension_document::observe(f.state());
+        assert_eq!(f.state().extension_document.borrow().revision(), Some(5));
+        assert_eq!(visibility(&f), [false, false]);
+        assert!(store.matches(&f.state().extension_document.borrow().store));
     }
 }

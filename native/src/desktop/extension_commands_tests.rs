@@ -66,6 +66,21 @@ impl Fixture {
     fn state(&self) -> &State {
         &self.documents[0].state
     }
+    fn crop_source(&self) {
+        let mut c = self.state().canvas.borrow_mut();
+        let source = c.editor.document_stamp();
+        // Ordinary drawing preserves recognition; a crop must revoke the source.
+        assert!(c
+            .editor
+            .crop_to(crate::crop_geometry::Rect {
+                x: 1.,
+                y: 0.,
+                width: 32.,
+                height: 16.,
+            })
+            .unwrap());
+        assert!(!source.matches_recognition_source(&c.editor));
+    }
     unsafe fn begin(&mut self, translation: bool, identity: crate::loom_bridge_identity::Identity) {
         request_command(
             self.documents[0].window.0,
@@ -400,14 +415,7 @@ fn changing_source_or_revoking_catalog_during_authorization_cancels_without_writ
             if revoke {
                 f.state().extensions.borrow_mut().snapshot = None;
             } else {
-                let mut c = f.state().canvas.borrow_mut();
-                c.editor
-                    .begin(
-                        crate::editor::Tool::Brush,
-                        crate::viewport::Point { x: 1., y: 1. },
-                    )
-                    .unwrap();
-                c.editor.commit();
+                f.crop_source();
             }
             f.finish();
             server.join().unwrap();
