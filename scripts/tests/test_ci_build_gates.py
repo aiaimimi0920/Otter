@@ -266,6 +266,9 @@ class BuildGateTests(unittest.TestCase):
             for scope in ("native_protocol::tests::layer_transfer",
                           "device_session_client::tests::live_control::source_runtime::reconnect"):
                 self.assertIn(f"test(/^{scope}::/)", groups[0]["filter"])
+            nested_topmost = ("native_protocol::tests::nested::"
+                              "nested_completion_keeps_parent_menu_topmost_until_parent_returns")
+            self.assertIn(f"test(={nested_topmost})", groups[0]["filter"])
 
 
 if __name__ == "__main__":
