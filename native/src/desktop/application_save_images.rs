@@ -7,7 +7,7 @@ use windows::core::{Error, Result};
 use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG};
 
 pub struct Png {
-    pub bytes: Pixels,
+    pub bytes: cache::PngBytes,
     pub width: u32,
     pub height: u32,
 }

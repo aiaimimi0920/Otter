@@ -1,6 +1,55 @@
 //! Restored base images and annotations share logical coordinates; preserve separate layers and independent erasing.
 use super::*;
-use crate::{crop_geometry::Size, erase_layers::Layers};
+use crate::{crop_geometry::Size, erase_layers::Layers, pixels::Pixels};
+
+#[derive(Hash, PartialEq, Eq)]
+struct Fit {
+    owner: usize,
+    source: (u32, u32),
+    frame: (u64, u64),
+}
+
+// Ordinary contain-fit only. Crops and already rasterized working grids have
+// different sampling rules. Keep the input owner alive for each address key.
+#[derive(Default)]
+pub(in crate::desktop) struct ProjectedBases(HashMap<Fit, (Pixels, Pixels)>);
+
+impl ProjectedBases {
+    pub(in crate::desktop) fn prepare(
+        &mut self,
+        images: &Images,
+        frame: Size,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Layers>> {
+        check(cancel)?;
+        let Some(source) = images.source.as_ref() else {
+            return images.prepare_editor_layers(frame, cancel);
+        };
+        if frame.width == f64::from(source.width) && frame.height == f64::from(source.height) {
+            return images.prepare_editor_layers(frame, cancel);
+        }
+        // Fractional frame sizes can round to the same grid but give different coverage.
+        let key = Fit {
+            owner: source.pixels.as_ptr() as usize,
+            source: (source.width, source.height),
+            frame: (frame.width.to_bits(), frame.height.to_bits()),
+        };
+        if let Some((_, base)) = self.0.get(&key) {
+            let size = (frame.width.ceil() as u32, frame.height.ceil() as u32);
+            return images.assemble_layers(size, base.clone(), cancel);
+        }
+        let layers = images.prepare_editor_layers(frame, cancel)?;
+        if let Some(layers) = &layers {
+            self.0
+                .try_reserve(1)
+                .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot cache restored base"))?;
+            self.0
+                .insert(key, (source.pixels.clone(), layers.base.clone()));
+        }
+        Ok(layers)
+    }
+}
+
 impl Images {
     pub fn prepare_editor_layers(
         &self,
@@ -137,6 +186,15 @@ impl Images {
                 "Cannot prepare restored editor base",
             )
         })?;
+        self.assemble_layers(size, base, cancel)
+    }
+
+    fn assemble_layers(
+        &self,
+        size: (u32, u32),
+        base: Pixels,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Layers>> {
         let layers = Layers {
             size,
             base,
@@ -165,9 +223,8 @@ mod tests {
     use super::*;
     use crate::crop_geometry::{Crop, Rect};
 
-    #[test]
-    fn crop_keeps_full_base_and_independent_visible_overlay() {
-        let images = Images {
+    fn fixture() -> Images {
+        Images {
             pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
@@ -189,7 +246,51 @@ mod tests {
                 pixels: vec![128; 16].into(),
             }),
             restored_preview_locked: false,
+        }
+    }
+
+    #[test]
+    fn projected_base_reuse_requires_exact_fit_and_owner_and_releases_after_batch() {
+        let cancel = AtomicBool::new(false);
+        let images = fixture();
+        let mut cache = ProjectedBases::default();
+        let frame = Size {
+            width: 12.25,
+            height: 8.0,
         };
+        let first = cache.prepare(&images, frame, &cancel).unwrap().unwrap();
+        let same = cache.prepare(&images, frame, &cancel).unwrap().unwrap();
+        assert!(first.base.same_storage(&same.base));
+        let other = cache.prepare(&fixture(), frame, &cancel).unwrap().unwrap();
+        assert!(!first.base.same_storage(&other.base));
+        let different = Size {
+            width: 12.75,
+            ..frame
+        };
+        let second = cache.prepare(&images, different, &cancel).unwrap().unwrap();
+        assert_eq!(first.size, second.size);
+        assert_ne!(first.base, second.base);
+        assert_eq!(
+            second.base,
+            images
+                .prepare_editor_layers(different, &cancel)
+                .unwrap()
+                .unwrap()
+                .base
+        );
+        cancel.store(true, Ordering::Release);
+        assert_eq!(
+            cache.prepare(&images, frame, &cancel).err().unwrap().code(),
+            E_ABORT
+        );
+        let owner = first.base.downgrade();
+        drop((first, same, cache));
+        assert!(owner.upgrade().is_none());
+    }
+
+    #[test]
+    fn crop_keeps_full_base_and_independent_visible_overlay() {
+        let images = fixture();
         let crop = Crop {
             rect: Rect {
                 x: 3.0,

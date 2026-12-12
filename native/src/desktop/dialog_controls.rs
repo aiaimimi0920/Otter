@@ -16,12 +16,6 @@ pub(super) fn color(rgb: u32) -> COLORREF {
 pub(super) unsafe fn button(hwnd: HWND) -> Result<()> {
     neuro_mini_ui::prepare_button(hwnd)
 }
-pub(super) unsafe fn edit(hwnd: HWND) -> Result<()> {
-    SetWindowSubclass(hwnd, Some(edit_proc), 0x4f74, 0).ok()
-}
-pub(super) unsafe fn background(message: u32, wp: WPARAM, lp: LPARAM) -> Option<isize> {
-    background_for(HWND(lp.0 as *mut _), message, wp, lp)
-}
 pub(super) unsafe fn background_for(
     owner: HWND,
     message: u32,
@@ -52,13 +46,7 @@ pub(super) unsafe fn background_for(
     SetDCBrushColor(dc, bg);
     Some(GetStockObject(DC_BRUSH).0 as isize)
 }
-pub(super) unsafe fn draw_button(item: &DRAWITEMSTRUCT, active: bool) {
-    paint_button(item, active, true);
-}
 pub(super) unsafe fn draw_action_button(item: &DRAWITEMSTRUCT) {
-    paint_button(item, false, false);
-}
-unsafe fn paint_button(item: &DRAWITEMSTRUCT, active: bool, outline: bool) {
     let w = (item.rcItem.right - item.rcItem.left).max(1);
     let h = (item.rcItem.bottom - item.rcItem.top).max(1);
     let mem_dc = CreateCompatibleDC(Some(item.hDC));
@@ -96,28 +84,16 @@ unsafe fn paint_button(item: &DRAWITEMSTRUCT, active: bool, outline: bool) {
     let focus = item.itemState.0 & ODS_FOCUS.0 != 0;
     SetDCBrushColor(
         dc,
-        color(
-            if hot || active || (!outline && focus) || item.itemState.0 & ODS_SELECTED.0 != 0 {
-                p.control
-            } else {
-                p.surface
-            },
-        ),
+        color(if hot || focus || item.itemState.0 & ODS_SELECTED.0 != 0 {
+            p.control
+        } else {
+            p.surface
+        }),
     );
     FillRect(dc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
-    let ink = color(if disabled {
-        p.muted
-    } else if outline && (active || focus) {
-        p.signal
-    } else {
-        p.text
-    });
+    let ink = color(if disabled { p.muted } else { p.text });
     let _ = SetTextColor(dc, ink);
     let _ = SetBkMode(dc, TRANSPARENT);
-    if outline && (focus || active) {
-        SetDCBrushColor(dc, ink);
-        FrameRect(dc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
-    }
     let font_msg = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
     let font = if font_msg.0 != 0 {
         HGDIOBJ(font_msg.0 as *mut _)
@@ -153,49 +129,4 @@ unsafe fn paint_button(item: &DRAWITEMSTRUCT, active: bool, outline: bool) {
     if !mem_dc.is_invalid() {
         let _ = DeleteDC(mem_dc);
     }
-}
-unsafe fn frame(hwnd: HWND) {
-    let dc = GetWindowDC(Some(hwnd));
-    if dc.is_invalid() {
-        return;
-    }
-    let mut rect = RECT::default();
-    if GetWindowRect(hwnd, &mut rect).is_ok() {
-        rect.right -= rect.left;
-        rect.bottom -= rect.top;
-        rect.left = 0;
-        rect.top = 0;
-        let p = skin::palette(hwnd);
-        SetDCBrushColor(
-            dc,
-            color(if IsWindowEnabled(hwnd).as_bool() && GetFocus() == hwnd {
-                p.signal
-            } else {
-                p.muted
-            }),
-        );
-        FrameRect(dc, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
-    }
-    ReleaseDC(Some(hwnd), dc);
-}
-unsafe extern "system" fn edit_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    id: usize,
-    _: usize,
-) -> LRESULT {
-    if msg == WM_NCPAINT {
-        frame(hwnd);
-        return LRESULT(0);
-    }
-    let result = DefSubclassProc(hwnd, msg, wp, lp);
-    if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS | WM_ENABLE) && IsWindow(Some(hwnd)).as_bool() {
-        frame(hwnd);
-    }
-    if msg == WM_NCDESTROY {
-        let _ = RemoveWindowSubclass(hwnd, Some(edit_proc), id);
-    }
-    result
 }

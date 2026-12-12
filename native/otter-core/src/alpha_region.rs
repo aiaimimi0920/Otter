@@ -42,22 +42,27 @@ pub fn build_layers_cancellable(
     {
         return None;
     }
-    let exact = scan(width, height, pixels, annotations, false, &cancelled);
-    if cancelled() {
-        return None;
+    scan(width, height, pixels, annotations, MAX_RUNS, &cancelled)
+}
+
+// Only paid at the fragmentation limit. Expand the already dilated intervals
+// into row bounds, not pixels. The current (partially scanned) row is excluded.
+fn compact_completed_rows(exact: &[Rect], completed: u32) -> Vec<Rect> {
+    let mut spans = vec![(u32::MAX, 0); completed as usize];
+    for rect in exact {
+        let end = rect.bottom.min(completed as i32) as usize;
+        for (left, right) in &mut spans[rect.top as usize..end] {
+            *left = (*left).min(rect.left as u32);
+            *right = (*right).max(rect.right as u32);
+        }
     }
-    if let Some(rectangles) = exact {
-        Some(AlphaRegion {
-            rectangles,
-            conservative: false,
-        })
-    } else {
-        // Extremely fragmented alpha conservatively falls back to per-row bounding spans; preserve empty-row passthrough without unbounded GDI regions.
-        Some(AlphaRegion {
-            rectangles: scan(width, height, pixels, annotations, true, &cancelled)?,
-            conservative: true,
-        })
+    let mut compact = Vec::new();
+    for (y, (left, right)) in spans.into_iter().enumerate() {
+        if left < right {
+            push_run(&mut compact, left, y as u32, right);
+        }
     }
+    compact
 }
 
 // A row is fully hittable even at alpha 1. Check only the alpha lanes;
@@ -87,12 +92,13 @@ fn scan(
     height: u32,
     pixels: &[u8],
     annotations: Option<&[u8]>,
-    coarse: bool,
+    limit: usize,
     cancelled: &impl Fn() -> bool,
-) -> Option<Vec<Rect>> {
+) -> Option<AlphaRegion> {
     let w = width as usize;
     let stride = w * 4;
     let mut rectangles: Vec<Rect> = Vec::new();
+    let mut coarse = false;
     // 3x3 dilation is separable: lazily cache three horizontally dilated bit rows; merge opaque rows directly without neighborhood reads.
     let mut rows = [Vec::<u8>::new(), Vec::<u8>::new(), Vec::<u8>::new()];
     let mut cached_y = [u32::MAX; 3];
@@ -136,8 +142,12 @@ fn scan(
             if !coarse && (!filled || xu + 1 == width) {
                 if let Some(left) = start.take() {
                     push_run(&mut rectangles, left, y, if filled { xu + 1 } else { xu });
-                    if rectangles.len() > MAX_RUNS {
-                        return None;
+                    if rectangles.len() > limit {
+                        if cancelled() {
+                            return None;
+                        }
+                        rectangles = compact_completed_rows(&rectangles, y);
+                        coarse = true;
                     }
                 }
             }
@@ -151,7 +161,10 @@ fn scan(
     if cancelled() {
         None
     } else {
-        Some(rectangles)
+        Some(AlphaRegion {
+            rectangles,
+            conservative: coarse,
+        })
     }
 }
 
@@ -317,6 +330,59 @@ mod tests {
                 bottom: 8
             }]
         );
+    }
+
+    #[test]
+    fn fragmentation_keeps_completed_rows_and_finishes_the_current_row_once() {
+        let (w, h) = (24, 12);
+        let mut base = vec![0; w * h * 4];
+        let mut overlay = base.clone();
+        base[..w * 4].fill(255);
+        for (x, y) in [(3, 4), (12, 4), (4, 9)] {
+            base[(y * w + x) * 4 + 3] = 1;
+        }
+        overlay[(4 * w + 22) * 4 + 3] = 1;
+        let expected = [
+            Rect {
+                left: 0,
+                top: 0,
+                right: 24,
+                bottom: 2,
+            },
+            Rect {
+                left: 2,
+                top: 3,
+                right: 24,
+                bottom: 6,
+            },
+            Rect {
+                left: 3,
+                top: 8,
+                right: 6,
+                bottom: 11,
+            },
+        ];
+        for limit in [1, 2, 4, 7] {
+            let checks = std::cell::Cell::new(0);
+            let mask = scan(w as u32, h as u32, &base, Some(&overlay), limit, &|| {
+                checks.set(checks.get() + 1);
+                false
+            })
+            .unwrap();
+            assert!(mask.conservative);
+            assert_eq!(mask.rectangles, expected, "limit={limit}");
+            assert_eq!(
+                checks.get(),
+                h + 2,
+                "one check per row plus transition and completion"
+            );
+        }
+        let checks = std::cell::Cell::new(0);
+        assert!(scan(w as u32, h as u32, &base, Some(&overlay), 2, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() == 6
+        })
+        .is_none());
     }
 
     #[test]

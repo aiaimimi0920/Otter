@@ -20,7 +20,6 @@ struct DecoderBuffers {
     out_count: usize,
     stride: usize,
     rgb: Vec<u8>,
-    full_scratch: Vec<u8>,
     _lease: crate::byte_budget::Lease,
 }
 
@@ -34,14 +33,9 @@ impl DecoderBuffers {
         let count = (w * h) as usize;
         let out_count = (out_dim[0] * out_dim[1]) as usize;
         let stride = if dec.has_alpha() { 4 } else { 3 };
-        let lease = pixels::reserve(count * stride + if out_dim != [w, h] { count * 4 } else { 0 })
+        let lease = pixels::reserve(count * stride)
             .ok_or_else(|| io::Error::other("recording decoder budget"))?;
         dec.set_memory_limit(DECODER_MEMORY_LIMIT);
-        let full_scratch = if out_dim != [w, h] {
-            vec![0u8; count * 4]
-        } else {
-            Vec::new()
-        };
         Ok(Self {
             w,
             h,
@@ -49,7 +43,6 @@ impl DecoderBuffers {
             out_count,
             stride,
             rgb: vec![0; count * stride],
-            full_scratch,
             _lease: lease,
         })
     }
@@ -63,7 +56,6 @@ impl DecoderBuffers {
             [self.w, self.h],
             self.stride,
             self.out_dim,
-            &mut self.full_scratch,
             &mut bgra,
             stop,
         )?;
@@ -112,7 +104,6 @@ pub(super) fn encode_trimmed(
                         [bufs.w, bufs.h],
                         bufs.stride,
                         bufs.out_dim,
-                        &mut bufs.full_scratch,
                         buf,
                         stop,
                     )?;

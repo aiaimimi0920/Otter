@@ -14,6 +14,9 @@ pub struct Session {
     axis: Axis,
     options: MatchOptions,
     frames: Vec<Positioned>,
+    // Historical frames with no new coverage still count against logical input limits.
+    retired: usize,
+    last_growth: i64,
     edges: Option<(u32, u32)>,
     confirmations: u8,
     total: u64,
@@ -40,6 +43,8 @@ impl Session {
                 frame: first,
                 origin: 0,
             }],
+            retired: 0,
+            last_growth: 0,
             edges: None,
             confirmations: 0,
             total,
@@ -65,7 +70,7 @@ impl Session {
         }
     }
     pub fn frame_count(&self) -> usize {
-        self.frames.len()
+        self.frames.len() + self.retired
     }
     pub(super) fn first_frame(&self) -> Frame {
         self.frames[0].frame.clone()
@@ -79,7 +84,7 @@ impl Session {
     }
     // Check known frame-count/logical-input limits before scrolling, not after altering external apps and discovering the next frame cannot fit.
     pub(super) fn admit_next(&self) -> Result<(), Error> {
-        if self.frames.len() >= MAX_FRAMES {
+        if self.frame_count() >= MAX_FRAMES {
             return Err(Error::FrameLimit);
         }
         let first = &self.frames[0].frame;
@@ -185,7 +190,7 @@ impl Session {
                 ..
             } => ((leading, trailing), delta),
         };
-        if self.frames.len() >= MAX_FRAMES {
+        if self.frame_count() >= MAX_FRAMES {
             return Err(Error::FrameLimit);
         }
         let total = self.total + u64::from(frame.width) * u64::from(frame.height);
@@ -214,6 +219,12 @@ impl Session {
         let _output_headroom = reserve(output_bytes(width, height)?).ok_or(Error::Budget)?;
         check(cancel)?;
         self.frames.try_reserve(1).map_err(|_| Error::Budget)?;
+        // Fixed edges only narrow. Until both are zero, verification of a later
+        // edge release still needs every historical pair at full resolution.
+        if self.edges == Some((0, 0)) {
+            self.retire_reference(cancel)?;
+        }
+        self.last_growth = (maximum - self.maximum) - (self.minimum - minimum);
         self.frames.push(Positioned { frame, origin });
         self.edges = Some(edges);
         self.confirmations = self.confirmations.saturating_add(1);
@@ -223,10 +234,66 @@ impl Session {
         self.motion = Some(delta);
         Ok(Append::Added { origin })
     }
+
+    // The incoming frame becomes the next full matching reference. Earlier
+    // coverage always wins, so its predecessor owns at most one new end strip.
+    // Do not change the history until all fallible work for the append is done.
+    fn retire_reference(&mut self, cancel: &AtomicBool) -> Result<(), Error> {
+        use crate::raster_strip::{extract_subrect, StripError, SubRect};
+        if self.last_growth == 0 {
+            self.frames.pop();
+            self.retired += 1;
+            return Ok(());
+        }
+        let last = self
+            .frames
+            .last_mut()
+            .expect("committed matching reference");
+        let size = last.frame.dimensions();
+        // Capture-only frames can be wider than the document raster API permits.
+        if crate::viewport::checked_image_bytes(size.0, size.1).is_none() {
+            return Ok(());
+        }
+        let length = self.last_growth.unsigned_abs() as u32;
+        let offset = if self.last_growth < 0 {
+            0
+        } else {
+            axis_length(self.axis, &last.frame) - length
+        };
+        let rect = match self.axis {
+            Axis::Vertical => SubRect {
+                x: 0,
+                y: offset,
+                width: size.0,
+                height: length,
+            },
+            Axis::Horizontal => SubRect {
+                x: offset,
+                y: 0,
+                width: length,
+                height: size.1,
+            },
+        };
+        let pixels = match extract_subrect(last.frame.bytes(), size, rect, || {
+            cancel.load(Ordering::Acquire)
+        }) {
+            Ok(pixels) => pixels,
+            // Compaction is optional; do not borrow the reserved output budget.
+            Err(StripError::BudgetExceeded) => return check(cancel),
+            Err(StripError::Cancelled) => return Err(Error::Cancelled),
+            Err(_) => return Err(Error::Dimensions),
+        };
+        let strip = Frame::new(rect.width, rect.height, pixels)?;
+        check(cancel)?;
+        last.origin += i64::from(offset);
+        last.frame = strip;
+        Ok(())
+    }
+
     /// Do not consume sessions: output-budget failure/cancellation allows retry; Drop releases all input-frame references.
     pub fn compose(&self, cancel: &AtomicBool) -> Result<Composite, Error> {
         check(cancel)?;
-        if self.frames.len() == 1 {
+        if self.frames.len() == 1 || self.edges == Some((0, 0)) {
             return stitch(self.axis, &self.frames, cancel);
         }
         let edges = self.confirmed_edges().ok_or(Error::UnconfirmedEdges)?;
@@ -264,7 +331,7 @@ impl Session {
             aggregate,
             last.frame.clone(),
             cursor,
-            self.frames.len(),
+            self.frame_count(),
             self.total,
         )?;
         check(cancel)?;

@@ -108,6 +108,7 @@ impl VectorResources {
         cancel: &AtomicBool,
     ) -> Result<Self> {
         let mut vectors = Candidate::prepare_vectors_from(placements, images, document, cancel)?;
+        let mut bases = session_prepare::ProjectedBases::default();
         // Vector preparation already verified dense-batch lengths, order, and identity; later assembly does not search by ID again.
         for (((window, (_, restored)), placement), images) in document
             .windows
@@ -139,7 +140,7 @@ impl VectorResources {
             } else if placement.rasterized_full {
                 images.prepare_rasterized_full_layers(size, cancel)?
             } else {
-                images.prepare_editor_layers(size, cancel)?
+                bases.prepare(images, size, cancel)?
             };
             if let Some(layers) = layers {
                 let editor = std::mem::take(&mut restored.editor);
@@ -195,9 +196,11 @@ impl VectorResources {
                     .map_err(|_| Error::new(E_INVALIDARG, "Cannot install restored pin layers"))?;
             }
         }
+        drop(bases);
         let projection_edits =
             super::session_projection_edit::prepare(document, &mut vectors, cancel)?;
         let mut regions = Vec::with_capacity(vectors.len());
+        let mut masks = super::hit_region::RestoreMasks::default();
         for (((unit, restored), placement), images) in vectors.iter().zip(placements).zip(images) {
             check(cancel)?;
             let layers = restored.editor.layers();
@@ -212,12 +215,13 @@ impl VectorResources {
                 committed.as_ref().or(images.display())
             };
             let region = if let Some(image) = image {
-                let result = super::hit_region::HitRegion::prepare_cancellable(
+                let result = super::hit_region::HitRegion::prepare_with_cache(
                     image,
                     layers.and_then(|layers| layers.annotations.as_ref()),
                     layers.map_or((image.width, image.height), |layers| {
                         layers.annotation_dimensions()
                     }),
+                    Some(&mut masks),
                     || cancel.load(Ordering::Acquire),
                 );
                 check(cancel)?;

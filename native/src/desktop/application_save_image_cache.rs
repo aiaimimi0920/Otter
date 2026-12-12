@@ -1,5 +1,8 @@
 //! Weak-keyed compressed PNG memo cache for unchanged session rasters during checkpoints and workspace saves.
-use crate::pixels::{Pixels, Storage};
+use crate::{
+    byte_budget::Lease,
+    pixels::{Pixels, Storage},
+};
 use std::{
     collections::VecDeque,
     sync::{
@@ -12,8 +15,7 @@ use windows::{
     Win32::Foundation::{E_ABORT, E_OUTOFMEMORY},
 };
 
-/// Cap compressed PNG memoization at 32 MiB and 32 live rasters; entries hold `Weak<Storage>` keys so closed or
-/// edited pins are pruned immediately without pinning pixel lifetimes or consuming `DECODED_PIXEL_LIMIT` while idle.
+/// Weak keys are pruned on cache access; idle entries do not hold decoded pixels or their leases.
 const MAX_ENTRIES: usize = 32;
 const MAX_CACHED_BYTES: usize = 32 * 1024 * 1024;
 
@@ -26,16 +28,30 @@ struct Entry {
 static CACHE: LazyLock<Mutex<VecDeque<Entry>>> =
     LazyLock::new(|| Mutex::new(VecDeque::with_capacity(MAX_ENTRIES)));
 
-/// Performance audit optimization (Tier 1.2):
-/// Moving a single pin by 1px previously forced `encode_images` to allocate a 4K WIC bitmap, unpremultiply 8.3M
-/// pixels, and run single-threaded WIC PNG zlib compression for *every* pin in the workspace (~2.7–4.0s for 15 pins).
-/// Because `Pixels` storage is strictly immutable (`Weak::ptr_eq`), caching the compressed PNG bytes keyed by
-/// `(Weak<Storage>, width, height)` turns unchanged-pin checkpoint encoding into an `O(1)` memory copy (`< 1 ms`).
+/// Cache residency and an in-flight save have separate budgets. Keep the save
+/// lease attached to its shared bytes even if the LRU evicts the entry first.
+pub struct PngBytes(Owner);
+enum Owner {
+    Encoded(Pixels),
+    Shared { png: Arc<[u8]>, _lease: Lease },
+}
+
+impl std::ops::Deref for PngBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            Owner::Encoded(pixels) => pixels,
+            Owner::Shared { png, .. } => png,
+        }
+    }
+}
+
+/// Immutable pixel identity plus dimensions lets position-only saves reuse the same PNG.
 pub(super) fn encode_cached(
     size: (u32, u32),
     pixels: &Pixels,
     cancel: &AtomicBool,
-) -> Result<Pixels> {
+) -> Result<PngBytes> {
     if cancel.load(Ordering::Acquire) {
         return Err(Error::new(E_ABORT, "Session image encoding cancelled"));
     }
@@ -46,16 +62,13 @@ pub(super) fn encode_cached(
             .iter()
             .position(|entry| entry.size == size && Weak::ptr_eq(&entry.source, &key))
         {
+            let lease = crate::pixels::reserve(guard[pos].png.len()).ok_or_else(|| {
+                Error::new(E_OUTOFMEMORY, "Session PNG cache hit exceeded pixel budget")
+            })?;
             let hit = guard.remove(pos).unwrap();
             let png = hit.png.clone();
             guard.push_back(hit);
-            drop(guard);
-            return budgeted_copy(&png).ok_or_else(|| {
-                Error::new(
-                    E_OUTOFMEMORY,
-                    "Session PNG cache copy exceeded pixel budget",
-                )
-            });
+            return Ok(PngBytes(Owner::Shared { png, _lease: lease }));
         }
     }
     let image = crate::desktop::image::Image {
@@ -90,16 +103,36 @@ pub(super) fn encode_cached(
             }
         }
     }
-    Ok(encoded)
+    Ok(PngBytes(Owner::Encoded(encoded)))
 }
 
-fn budgeted_copy(bytes: &[u8]) -> Option<Pixels> {
-    let mut lease = crate::pixels::reserve(bytes.len())?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(bytes.len()).ok()?;
-    if !lease.grow_to(out.capacity()) {
-        return None;
-    }
-    out.extend_from_slice(bytes);
-    Some(Pixels::from_reserved(out, lease))
+#[test]
+fn checkpoint_cache_shares_png_and_keeps_save_lease_after_eviction() {
+    let _apartment = crate::desktop::Apartment::new().unwrap();
+    let source: Pixels = [5, 13, 127, 255].repeat(6).into();
+    let cancel = AtomicBool::new(false);
+    let encode = || encode_cached((3, 2), &source, &cancel);
+    let first = encode().unwrap();
+    let a = encode().unwrap();
+    let b = encode().unwrap();
+    assert_eq!(&*first, &*a);
+    assert!(std::ptr::eq(&*a, &*b));
+    cancel.store(true, Ordering::Release);
+    assert_eq!(encode().err().unwrap().code(), E_ABORT);
+
+    let key = source.downgrade();
+    CACHE
+        .lock()
+        .unwrap()
+        .retain(|entry| !Weak::ptr_eq(&entry.source, &key));
+    let Owner::Shared { png, _lease } = &a.0 else {
+        panic!("cache miss")
+    };
+    assert_eq!(_lease.bytes(), first.len());
+    let weak = Arc::downgrade(png);
+    drop(a);
+    assert_eq!(&*b, &*first);
+    assert_eq!(weak.strong_count(), 1);
+    drop(b);
+    assert_eq!(weak.strong_count(), 0);
 }

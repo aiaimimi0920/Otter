@@ -164,16 +164,51 @@ unsafe fn capture_with(
     if !lease.grow_to(bytes.capacity()) {
         return Err(Error::new(E_OUTOFMEMORY, "Capture capacity exceeds budget"));
     }
-    bytes.extend_from_slice(std::slice::from_raw_parts(data.cast::<u8>(), count));
-    // GDI does not guarantee alpha; desktop captures use opaque BGRA and therefore also satisfy PBGRA.
-    for pixel in bytes.chunks_exact_mut(4) {
-        pixel[3] = 255;
-    }
+    copy_opaque_dib(
+        std::slice::from_raw_parts(data.cast::<u8>(), count),
+        &mut bytes,
+    );
     Ok(Image {
         width: width as u32,
         height: height as u32,
         pixels: crate::pixels::Pixels::from_reserved(bytes, lease),
     })
+}
+
+// GDI leaves alpha unspecified. Normalize it while writing the final allocation,
+// rather than touching the entire capture again after a memcpy.
+fn copy_opaque_dib(src: &[u8], bytes: &mut Vec<u8>) {
+    let count = src.len();
+    assert!(count.is_multiple_of(4));
+    let new_len = bytes.len() + count;
+    let dst = &mut bytes.spare_capacity_mut()[..count];
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    let (src, dst) = {
+        use std::arch::x86_64::*;
+        let (blocks, tail) = src.as_chunks::<16>();
+        let (slots, rest) = dst.as_chunks_mut::<16>();
+        // SAFETY: the DIB and spare capacity do not alias. Each unaligned
+        // load/store is within one complete 16-byte block.
+        unsafe {
+            let mask = _mm_set1_epi32(0xff00_0000u32 as i32);
+            for (block, slot) in blocks.iter().zip(slots) {
+                let bgra = _mm_loadu_si128(block.as_ptr().cast());
+                _mm_storeu_si128(slot.as_mut_ptr().cast(), _mm_or_si128(bgra, mask));
+            }
+        }
+        (tail, rest)
+    };
+    for (p, out) in src
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<4>().0)
+    {
+        *out = [p[0], p[1], p[2], 255].map(std::mem::MaybeUninit::new);
+    }
+    // SAFETY: both slices have the same whole-pixel length. The block loop
+    // and the pixel tail initialized exactly count bytes of spare capacity.
+    unsafe { bytes.set_len(new_len) };
 }
 
 #[cfg(test)]
@@ -194,6 +229,27 @@ pub(super) fn synthetic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opaque_dib_copy_preserves_rgb_and_normalizes_unaligned_pixel_tails() {
+        let source: Vec<u8> = (0..20u8)
+            .flat_map(|v| [v, 255 - v, v * 7, [0, 1, 128, 255][v as usize % 4]])
+            .collect();
+        let original = source.clone();
+        for pixels in 1..=19 {
+            let input = &source[4..4 + pixels * 4];
+            let mut expected = input.to_vec();
+            for pixel in expected.chunks_exact_mut(4) {
+                pixel[3] = 255;
+            }
+            let mut bytes = Vec::with_capacity(input.len() + 16);
+            bytes.push(42);
+            copy_opaque_dib(input, &mut bytes);
+            assert_eq!(bytes[0], 42);
+            assert_eq!(&bytes[1..], expected, "pixels={pixels}");
+        }
+        assert_eq!(source, original);
+    }
+
     #[test]
     fn capture_validates_signed_coordinates_and_allocation_bounds() {
         assert_eq!(

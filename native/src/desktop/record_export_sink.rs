@@ -1,4 +1,4 @@
-//! Recording frame conversion and per-format encoder sink lifecycle.
+//! Per-format recording encoder sink lifecycle.
 use super::*;
 
 pub(super) enum Sink<'a> {
@@ -6,37 +6,6 @@ pub(super) enum Sink<'a> {
     Apng(Apng<'a, &'a mut File>),
     Gif(Gif<'a, &'a mut File>),
     Mp4(Mp4),
-}
-
-pub(super) fn decode_scaled_bgra(
-    rgb: &[u8],
-    [w, h]: [u32; 2],
-    stride: usize,
-    dst_size: [u32; 2],
-    scratch: &mut [u8],
-    out_buf: &mut [u8],
-    stop: &AtomicBool,
-) -> io::Result<()> {
-    let fill = |dst: &mut [u8]| -> io::Result<()> {
-        for (sr, dr) in rgb
-            .chunks_exact(w as usize * stride)
-            .zip(dst.chunks_exact_mut(w as usize * 4))
-        {
-            check(stop)?;
-            for (p, op) in sr.chunks_exact(stride).zip(dr.chunks_exact_mut(4)) {
-                if stride == 4 && p[3] != 255 {
-                    return Err(io::Error::other("unexpected translucent recording"));
-                }
-                (op[0], op[1], op[2], op[3]) = (p[2], p[1], p[0], 255);
-            }
-        }
-        Ok(())
-    };
-    if [w, h] == dst_size {
-        return fill(out_buf);
-    }
-    fill(scratch)?;
-    scale_into(scratch, [w, h], out_buf, dst_size, stop)
 }
 
 impl Sink<'_> {

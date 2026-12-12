@@ -58,6 +58,9 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub(crate) fn pin_metadata(previous: Box<crate::pin_layers::LayerStack>) -> Self {
+        Self::added(0).layered(Some(previous))
+    }
     pub(crate) fn layered(mut self, previous: Option<Box<crate::pin_layers::LayerStack>>) -> Self {
         self.pin_layers = previous;
         self
@@ -287,6 +290,14 @@ impl Entry {
             std::mem::swap(&mut document.spotlight, spotlight);
             return;
         }
+        // A metadata edit always has a stack on both sides and keeps the same composite.
+        if let Some(previous) = &mut self.pin_layers {
+            std::mem::swap(
+                previous,
+                pin_layers.as_mut().expect("missing pin metadata target"),
+            );
+            return;
+        }
         if let Some(previous) = &mut self.mirror {
             std::mem::swap(previous, mirror);
         }
@@ -416,7 +427,11 @@ impl History {
         }
         // Full composites are constant-time undo snapshots, not a second unbounded 4K cache.
         // Retire only a prefix, after a successful edit; never invalidate the just-committed undo.
-        if self.entries.back().is_some_and(|e| e.pin_layers.is_some()) {
+        if self
+            .entries
+            .back()
+            .is_some_and(|e| e.document.is_some() && e.pin_layers.is_some())
+        {
             let mut retained = 0usize;
             let mut previous: Option<&crate::pixels::Pixels> = None;
             let keep = self

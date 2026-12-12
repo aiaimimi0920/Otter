@@ -4,10 +4,10 @@
 mod export_sink;
 #[path = "record_export_plan_encode.rs"]
 mod plan_encode;
-use export_sink::{decode_scaled_bgra, Sink};
+use export_sink::Sink;
 
 use otter_core::{record_timecode::ScalePreset, record_timeline_edits::TimelinePlan};
-use otter_media::record_frame_scale::scale_into;
+use otter_media::record_frame_scale::decode_scaled_bgra;
 use otter_runtime::{
     pixels::{self, Pixels},
     record_anim_encode::Gif,

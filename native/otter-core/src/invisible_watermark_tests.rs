@@ -1,5 +1,83 @@
 use super::*;
 
+// Independent v1 reference: round trips alone cannot detect simultaneous
+// changes to the writer and reader's carrier order.
+fn v1_indices(count: usize, key: &str, domain: &[u8]) -> Vec<usize> {
+    let mut order: Vec<_> = (0..count).collect();
+    for (draw, i) in (1..count).rev().enumerate() {
+        let mut input = b"Otter.IWM.Perm.v1\0".to_vec();
+        input.extend_from_slice(domain);
+        input.push(0);
+        input.extend_from_slice(key.as_bytes());
+        input.extend_from_slice(&((draw / 4) as u32).to_le_bytes());
+        let hash = digest(&SHA256, &input);
+        let offset = draw % 4 * 8;
+        let random = u64::from_le_bytes(hash.as_ref()[offset..offset + 8].try_into().unwrap());
+        order.swap(i, (random % (i as u64 + 1)) as usize);
+    }
+    order
+}
+
+#[test]
+fn shuffled_carriers_match_v1_across_random_pool_boundaries() {
+    for domain in [b"DCT8x8", b"DWT4x4", b"LSB-G1"] {
+        for key in ["", "水印-key"] {
+            for count in [0, 1, 2, 5, 6, 9, 10, 1031] {
+                let mut slots: Vec<_> = (0..count).map(|i| 17 + 4 * i).collect();
+                shuffle(&mut slots, key, domain);
+                let expected: Vec<_> = v1_indices(count, key, domain)
+                    .into_iter()
+                    .map(|i| 17 + 4 * i)
+                    .collect();
+                assert_eq!(slots, expected, "domain={domain:?} count={count}");
+            }
+        }
+    }
+}
+
+#[test]
+fn opaque_block_offsets_ignore_partial_edges_and_preserve_alpha_cutoff() {
+    let mut pixels = [0, 0, 0, 245u8].repeat(19 * 17);
+    pixels[(19 * 7 + 7) * 4 + 3] = 244;
+    pixels[(19 * 16 + 1) * 4 + 3] = 0;
+    assert_eq!(
+        opaque_starts::<8>(&pixels, 19, 17),
+        [8 * 4, 8 * 19 * 4, (8 * 19 + 8) * 4]
+    );
+    let starts = opaque_starts::<4>(&pixels, 19, 17);
+    assert_eq!(starts.len(), 15);
+    assert_eq!(starts[5], (4 * 19 + 8) * 4);
+    assert_eq!(starts[14], (12 * 19 + 12) * 4);
+}
+
+#[test]
+fn vote_folding_preserves_partial_repetitions_ties_and_confidence() {
+    let alg = Algorithm::Dwt;
+    let key = "test-key";
+    for len in 1..=MAX_PAYLOAD_BYTES {
+        let payload = "x".repeat(len);
+        let bits = pack_bits(&payload, alg, key).unwrap();
+        let packet: Vec<_> = bits
+            .iter()
+            .map(|&b| if b == 1 { 1.0 } else { -1.0 })
+            .collect();
+        // Force one bit to depend on a partial final copy, including at the
+        // prefix/CRC split. A zero-sum vote must still decode as one.
+        for pos in [0, 31, 32, 47, 48, bits.len() - 2] {
+            let mut votes = packet.repeat(2);
+            votes[pos] *= -1.0;
+            let tied = decode_votes(&votes, alg, key);
+            assert_eq!(tied.is_some(), bits[pos] == 1, "len={len} pos={pos}");
+            votes.extend_from_slice(&packet[..=pos]);
+            let hit = decode_votes(&votes, alg, key).expect("partial copy resolves the tie");
+            assert_eq!(hit.payload, payload, "len={len} pos={pos}");
+            assert_eq!(hit.algorithm, alg);
+            let n = votes.len() as f32;
+            assert_eq!(hit.confidence, (n - 2.0) / n, "len={len} pos={pos}");
+        }
+    }
+}
+
 fn synthetic_bgra(width: u32, height: u32) -> Vec<u8> {
     let mut buf = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
@@ -184,7 +262,7 @@ fn lsb_detection_keeps_reading_older_mixed_alpha_marks() {
     let bits = pack_bits(PAYLOAD, Algorithm::Lsb, key).unwrap();
     let carriers = marked.chunks_exact(4).filter(|px| px[3] == 255).count();
     assert!(bits.len() <= carriers, "legacy writer needs a full packet");
-    let order = permute(carriers, key, b"LSB-G1");
+    let order = v1_indices(carriers, key, b"LSB-G1");
     for (index, pixel) in order.into_iter().enumerate() {
         let green = &mut marked[pixel * 4 + 1];
         *green = (*green & !1) | bits[index % bits.len()];

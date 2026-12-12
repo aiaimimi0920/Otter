@@ -12,6 +12,7 @@ use windows::{
 };
 #[path = "session_editor_layers.rs"]
 mod editor_layers;
+pub(super) use editor_layers::ProjectedBases;
 #[path = "session_effect_source.rs"]
 mod effect_source;
 #[path = "session_image_flip.rs"]

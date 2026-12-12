@@ -1,6 +1,6 @@
 //! 8×8 2D DCT-II / IDCT-III mid-frequency differential luminance watermark.
 //! Modulates symmetric pair (2,3) vs (3,2) so payload survives JPEG / lossy WebP quantization.
-use super::{permute, Error, Strength};
+use super::{opaque_starts, shuffle, Error, Strength};
 use std::f32::consts::PI;
 
 const DOMAIN: &[u8] = b"DCT8x8";
@@ -91,29 +91,6 @@ fn qim_vote(value: f32, step: f32) -> f32 {
     -(value * std::f32::consts::PI * 2.0 / step).cos()
 }
 
-fn opaque_blocks(pixels: &[u8], width: usize, height: usize) -> Vec<(usize, usize)> {
-    let (bx_count, by_count) = (width / 8, height / 8);
-    let mut blocks = Vec::with_capacity(bx_count * by_count);
-    for by in 0..by_count {
-        for bx in 0..bx_count {
-            let mut solid = true;
-            'check: for dy in 0..8 {
-                let row = ((by * 8 + dy) * width + bx * 8) * 4;
-                for dx in 0..8 {
-                    if pixels[row + dx * 4 + 3] < 245 {
-                        solid = false;
-                        break 'check;
-                    }
-                }
-            }
-            if solid {
-                blocks.push((bx * 8, by * 8));
-            }
-        }
-    }
-    blocks
-}
-
 pub(super) fn embed(
     pixels: &mut [u8],
     width: usize,
@@ -122,18 +99,17 @@ pub(super) fn embed(
     strength: Strength,
     key: &str,
 ) -> Result<(), Error> {
-    let blocks = opaque_blocks(pixels, width, height);
+    let mut blocks = opaque_starts::<8>(pixels, width, height);
     if blocks.len() < bits.len() {
         return Err(Error::ImageTooSmall);
     }
-    let order = permute(blocks.len(), key, DOMAIN);
+    shuffle(&mut blocks, key, DOMAIN);
     let t = basis();
     let step = step_size(strength);
-    for (slot, &block_idx) in order.iter().enumerate() {
-        let (x0, y0) = blocks[block_idx];
+    for (slot, start) in blocks.into_iter().enumerate() {
         let mut luma = [[0.0f32; 8]; 8];
         for dy in 0..8 {
-            let row = ((y0 + dy) * width + x0) * 4;
+            let row = start + dy * width * 4;
             for dx in 0..8 {
                 let b = f32::from(pixels[row + dx * 4]);
                 let g = f32::from(pixels[row + dx * 4 + 1]);
@@ -150,7 +126,7 @@ pub(super) fn embed(
         freq[3][2] -= adj;
         let rec = idct8x8(&freq, &t);
         for dy in 0..8 {
-            let row = ((y0 + dy) * width + x0) * 4;
+            let row = start + dy * width * 4;
             for dx in 0..8 {
                 let delta = (rec[dy][dx] - luma[dy][dx]).round() as i32;
                 let a = i32::from(pixels[row + dx * 4 + 3]);
@@ -171,19 +147,18 @@ pub(super) fn extract(
     strength: Strength,
     key: &str,
 ) -> Option<Vec<f32>> {
-    let blocks = opaque_blocks(pixels, width, height);
+    let mut blocks = opaque_starts::<8>(pixels, width, height);
     if blocks.len() < 56 {
         return None;
     }
-    let order = permute(blocks.len(), key, DOMAIN);
+    shuffle(&mut blocks, key, DOMAIN);
     let t = basis();
     let step = step_size(strength);
-    let mut votes = Vec::with_capacity(order.len());
-    for block_idx in order {
-        let (x0, y0) = blocks[block_idx];
+    let mut votes = Vec::with_capacity(blocks.len());
+    for start in blocks {
         let mut luma = [[0.0f32; 8]; 8];
         for dy in 0..8 {
-            let row = ((y0 + dy) * width + x0) * 4;
+            let row = start + dy * width * 4;
             for dx in 0..8 {
                 let b = f32::from(pixels[row + dx * 4]);
                 let g = f32::from(pixels[row + dx * 4 + 1]);

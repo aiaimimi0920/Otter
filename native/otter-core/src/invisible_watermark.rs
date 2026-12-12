@@ -174,21 +174,24 @@ fn keystream(key: &str, alg: Algorithm, len: usize) -> Vec<u8> {
     out
 }
 
-pub(super) fn permute(count: usize, key: &str, domain: &[u8]) -> Vec<usize> {
-    let mut indices: Vec<usize> = (0..count).collect();
-    if count <= 1 {
-        return indices;
+// The v1 byte stream and descending swaps are part of the on-image format.
+// Shuffle the actual carriers instead of allocating a second index table.
+fn shuffle<T>(carriers: &mut [T], key: &str, domain: &[u8]) {
+    if carriers.len() <= 1 {
+        return;
     }
+    let mut msg = Vec::with_capacity(32 + domain.len() + key.len());
+    msg.extend_from_slice(b"Otter.IWM.Perm.v1\0");
+    msg.extend_from_slice(domain);
+    msg.push(0);
+    msg.extend_from_slice(key.as_bytes());
+    let prefix = msg.len();
     let mut pool = [0u8; 32];
     let mut offset = 32usize;
     let mut block = 0u32;
-    for i in (1..count).rev() {
+    for i in (1..carriers.len()).rev() {
         if offset + 8 > 32 {
-            let mut msg = Vec::with_capacity(32 + domain.len() + key.len());
-            msg.extend_from_slice(b"Otter.IWM.Perm.v1\0");
-            msg.extend_from_slice(domain);
-            msg.push(0);
-            msg.extend_from_slice(key.as_bytes());
+            msg.truncate(prefix);
             msg.extend_from_slice(&block.to_le_bytes());
             pool.copy_from_slice(digest(&SHA256, &msg).as_ref());
             offset = 0;
@@ -197,9 +200,30 @@ pub(super) fn permute(count: usize, key: &str, domain: &[u8]) -> Vec<usize> {
         let rand = u64::from_le_bytes(pool[offset..offset + 8].try_into().unwrap());
         offset += 8;
         let j = (rand % (i as u64 + 1)) as usize;
-        indices.swap(i, j);
+        carriers.swap(i, j);
     }
-    indices
+}
+
+// DCT and DWT both use complete, row-major blocks with the same alpha floor.
+// Store one byte offset per eligible block, not a coordinate pair and an index.
+fn opaque_starts<const SIDE: usize>(pixels: &[u8], width: usize, height: usize) -> Vec<usize> {
+    if width < SIDE || height < SIDE {
+        return Vec::new();
+    }
+    let mut starts = Vec::with_capacity((width / SIDE) * (height / SIDE));
+    for by in 0..height / SIDE {
+        for bx in 0..width / SIDE {
+            let start = (by * width + bx) * SIDE * 4;
+            let solid = (0..SIDE).all(|dy| {
+                let row = start + dy * width * 4;
+                (0..SIDE).all(|dx| pixels[row + dx * 4 + 3] >= 245)
+            });
+            if solid {
+                starts.push(start);
+            }
+        }
+    }
+    starts
 }
 
 fn truncate_utf8(payload: &str) -> &[u8] {
@@ -246,47 +270,59 @@ fn pack_bits(payload: &str, alg: Algorithm, key: &str) -> Result<Vec<u8>, Error>
     Ok(bits)
 }
 
+// Sum the same contiguous part of each repetition in carrier order. A truncated
+// final copy contributes just its available votes, as in the v1 modulo fold.
+fn fold_segment(sums: &mut [f32], votes: &[f32], stride: usize) {
+    for copy in votes.chunks(stride) {
+        for (sum, &v) in sums.iter_mut().zip(copy) {
+            *sum += v;
+        }
+    }
+}
+
+fn vote_byte(bits: &[f32]) -> u8 {
+    bits.iter()
+        .fold(0, |byte, &sum| (byte << 1) | u8::from(sum >= 0.0))
+}
+
 pub(super) fn decode_votes(votes: &[f32], alg: Algorithm, key: &str) -> Option<Detection> {
     let min_bits = (HEADER_BYTES + 1) * 8;
     if votes.len() < min_bits {
         return None;
     }
-    // Try candidate payload lengths (1..=MAX_PAYLOAD_BYTES) using full-image repetition folding.
+    let abs_sum = votes.iter().map(|v| v.abs()).sum::<f32>();
+    if abs_sum <= f32::EPSILON {
+        return None;
+    }
     let mask_full = keystream(key, alg, HEADER_BYTES + MAX_PAYLOAD_BYTES);
     let mut best: Option<Detection> = None;
+    const PREFIX_BYTES: usize = HEADER_BYTES - 2; // The last two header bytes hold the CRC.
+    const PREFIX_BITS: usize = PREFIX_BYTES * 8;
     for body_len in 1..=MAX_PAYLOAD_BYTES {
         let total_bits = (HEADER_BYTES + body_len) * 8;
         if votes.len() < total_bits {
             break;
         }
-        let mut folded = vec![0.0f32; total_bits];
-        let mut abs_sum = 0.0f32;
-        for (idx, &v) in votes.iter().enumerate() {
-            folded[idx % total_bits] += v;
-            abs_sum += v.abs();
-        }
-        if abs_sum <= f32::EPSILON {
-            return None;
-        }
-        let mut bytes = vec![0u8; HEADER_BYTES + body_len];
-        let mut agree = 0.0f32;
-        for (bit_idx, &sum) in folded.iter().enumerate() {
-            if sum >= 0.0 {
-                bytes[bit_idx / 8] |= 1 << (7 - (bit_idx % 8));
-            }
-            agree += sum.abs();
-        }
-        for (b, &m) in bytes.iter_mut().zip(&mask_full) {
-            *b ^= m;
-        }
-        if bytes[0] != MAGIC_0 || bytes[1] != MAGIC_1 || bytes[2] != alg.tag() {
+        // Most lengths fail the fixed prefix. Check all its repetitions before
+        // touching the CRC or payload, without sampling or changing tie votes.
+        let mut prefix = [0.0; PREFIX_BITS];
+        fold_segment(&mut prefix, votes, total_bits);
+        if prefix
+            .chunks_exact(8)
+            .zip(&mask_full)
+            .map(|(bits, mask)| vote_byte(bits) ^ mask)
+            .ne([MAGIC_0, MAGIC_1, alg.tag(), body_len as u8])
+        {
             continue;
         }
-        if usize::from(bytes[3]) != body_len {
-            continue;
+        let mut rest = vec![0.0; total_bits - PREFIX_BITS];
+        fold_segment(&mut rest, &votes[PREFIX_BITS..], total_bits);
+        let mut bytes = [0; 2 + MAX_PAYLOAD_BYTES];
+        for (i, bits) in rest.chunks_exact(8).enumerate() {
+            bytes[i] = vote_byte(bits) ^ mask_full[PREFIX_BYTES + i];
         }
-        let expected_crc = (u16::from(bytes[4]) << 8) | u16::from(bytes[5]);
-        let body = &bytes[HEADER_BYTES..];
+        let expected_crc = u16::from_be_bytes([bytes[0], bytes[1]]);
+        let body = &bytes[2..2 + body_len];
         if crc16(body) != expected_crc {
             continue;
         }
@@ -296,6 +332,7 @@ pub(super) fn decode_votes(votes: &[f32], alg: Algorithm, key: &str) -> Option<D
         if text.is_empty() || text.chars().any(char::is_control) {
             continue;
         }
+        let agree = prefix.iter().chain(&rest).map(|v| v.abs()).sum::<f32>();
         let confidence = (agree / abs_sum).clamp(0.5, 1.0);
         if best.as_ref().is_none_or(|b| confidence > b.confidence) {
             best = Some(Detection {

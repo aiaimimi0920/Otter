@@ -250,3 +250,107 @@ fn untrimmed_session_can_compose_two_frames_and_single_frame_shares_pixels() {
     assert_eq!(session.confirmed_edges(), Some((0, 0)));
     assert_eq!(session.compose(&cancel).unwrap().height, 73);
 }
+
+#[test]
+fn ordinary_history_retains_only_new_strips_and_the_two_full_references() {
+    let cancel = AtomicBool::new(false);
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let make = |origin: i64| {
+            let (w, h) = if axis == Axis::Vertical {
+                (20, 64)
+            } else {
+                (64, 20)
+            };
+            let mut bytes = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let (line, cross) = if axis == Axis::Vertical {
+                        (y, x)
+                    } else {
+                        (x, y)
+                    };
+                    bytes.extend_from_slice(&[
+                        (origin + i64::from(line)) as u8,
+                        cross as u8,
+                        77,
+                        255,
+                    ]);
+                }
+            }
+            Frame::new(w, h, bytes.into()).unwrap()
+        };
+        let mut session = Session::new(axis, make(0), options()).unwrap();
+        let mut full = vec![Positioned {
+            frame: make(0),
+            origin: 0,
+        }];
+        let mut previous = None;
+        // Grow both ends, return through existing coverage, then resume growth.
+        for origin in [9, 18, 12, -3, -12, -6, 8, 21, 17] {
+            let next = make(origin);
+            let owner = next.pixels.downgrade();
+            assert_eq!(session.append(next, &cancel), Ok(Append::Added { origin }));
+            if let Some(old) = previous.replace(owner) {
+                assert!(old.upgrade().is_none(), "{axis:?} at {origin}");
+            }
+            full.push(Positioned {
+                frame: make(origin),
+                origin,
+            });
+            let expected = stitch(axis, &full, &cancel).unwrap();
+            for out in [
+                session.compose(&cancel).unwrap(),
+                session.preview(&cancel).unwrap(),
+            ] {
+                assert_eq!(
+                    (out.width, out.height, out.origin),
+                    (expected.width, expected.height, expected.origin)
+                );
+                assert_eq!(out.pixels, expected.pixels, "{axis:?} at {origin}");
+            }
+            assert_eq!(session.frame_count(), full.len());
+            assert_eq!(session.total, full.len() as u64 * 64 * 20);
+        }
+        let retained: usize = session.frames.iter().map(|p| p.frame.bytes().len()).sum();
+        assert_eq!(retained, (64 * 2 + 12 + 21) * 20 * 4);
+        assert_eq!(session.motion(), Some(-4));
+        let spatial = session.to_spatial(&cancel).unwrap();
+        assert_eq!(spatial.frame_count(), full.len());
+        assert_eq!(
+            spatial.position(),
+            if axis == Axis::Vertical {
+                (0, 17)
+            } else {
+                (17, 0)
+            }
+        );
+        assert_eq!(
+            spatial.compose(&cancel).unwrap().pixels,
+            session.compose(&cancel).unwrap().pixels
+        );
+    }
+}
+
+#[test]
+fn backtracking_cannot_bypass_the_logical_frame_limit() {
+    let cancel = AtomicBool::new(false);
+    let mut session = Session::new(Axis::Vertical, frame(0, false), options()).unwrap();
+    for i in 1..MAX_FRAMES {
+        let origin = 9 * (i as u32 % 2);
+        assert_eq!(
+            session.append(frame(origin, false), &cancel),
+            Ok(Append::Added {
+                origin: origin.into()
+            })
+        );
+    }
+    assert_eq!(session.frame_count(), MAX_FRAMES);
+    assert_eq!(session.admit_next(), Err(Error::FrameLimit));
+    let before = session.compose(&cancel).unwrap();
+    assert_eq!(
+        session.append(frame(0, false), &cancel),
+        Err(Error::FrameLimit)
+    );
+    assert_eq!(session.compose(&cancel).unwrap().pixels, before.pixels);
+    assert_eq!(session.frames.len(), 3);
+}

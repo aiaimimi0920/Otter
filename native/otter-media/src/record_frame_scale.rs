@@ -1,4 +1,4 @@
-//! Lease-budgeted opaque BGRA area-average downsampler for `75%` / `50%` export.
+//! Lease-budgeted recording conversion and area averaging into opaque BGRA.
 use crate::pixels::{self, Pixels};
 use std::{
     io,
@@ -44,12 +44,13 @@ pub fn scale_opaque_bgra(
 
 fn validate_buffers(
     src: &[u8],
+    channels: usize,
     [sw, sh]: [u32; 2],
     dst: &[u8],
     [dw, dh]: [u32; 2],
 ) -> io::Result<(usize, usize, usize, usize)> {
     let (swu, shu, dwu, dhu) = (sw as usize, sh as usize, dw as usize, dh as usize);
-    let expected_src = swu.checked_mul(shu).and_then(|n| n.checked_mul(4));
+    let expected_src = swu.checked_mul(shu).and_then(|n| n.checked_mul(channels));
     let expected_dst = dwu.checked_mul(dhu).and_then(|n| n.checked_mul(4));
     if swu == 0
         || shu == 0
@@ -65,21 +66,77 @@ fn validate_buffers(
 
 pub fn scale_into(
     src: &[u8],
+    src_size: [u32; 2],
+    dst: &mut [u8],
+    dst_size: [u32; 2],
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    scale::<4, false>(src, src_size, dst, dst_size, stop)
+}
+
+/// Consume a decoded WebP canvas directly. Scaling and channel reordering
+/// commute for opaque pixels, so no full-size BGRA staging buffer is needed.
+pub fn decode_scaled_bgra(
+    src: &[u8],
+    src_size: [u32; 2],
+    channels: usize,
+    dst_size: [u32; 2],
+    dst: &mut [u8],
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    match channels {
+        3 => scale::<3, true>(src, src_size, dst, dst_size, stop),
+        4 => scale::<4, true>(src, src_size, dst, dst_size, stop),
+        _ => Err(io::Error::other("invalid recording channels")),
+    }
+}
+
+fn scale<const CHANNELS: usize, const RGB: bool>(
+    src: &[u8],
     [sw, sh]: [u32; 2],
     dst: &mut [u8],
     [dw, dh]: [u32; 2],
     stop: &AtomicBool,
 ) -> io::Result<()> {
-    let (swu, shu, dwu, dhu) = validate_buffers(src, [sw, sh], dst, [dw, dh])?;
+    let (swu, shu, dwu, dhu) = validate_buffers(src, CHANNELS, [sw, sh], dst, [dw, dh])?;
     cancelled(stop)?;
-    if !src.chunks_exact(4).all(|px| px[3] == 255) {
-        return Err(io::Error::other("unexpected translucent recording"));
+    let src_stride = swu * CHANNELS;
+    let original = [sw, sh] == [dw, dh];
+    // The original-size RGB conversion checks alpha one row at a time.
+    // Scaling must validate every source pixel, including those not copied verbatim.
+    if CHANNELS == 4 && !(RGB && original) {
+        for row in src.chunks_exact(src_stride) {
+            cancelled(stop)?;
+            if !otter_core::anim_quantize::opaque_bgra(row) {
+                return Err(io::Error::other("unexpected translucent recording"));
+            }
+        }
     }
-    if [sw, sh] == [dw, dh] {
-        dst.copy_from_slice(src);
+    let channel = |c: usize| if RGB { 2 - c } else { c };
+    if original {
+        if !RGB {
+            dst.copy_from_slice(src);
+            return Ok(());
+        }
+        for (row, output) in src
+            .chunks_exact(src_stride)
+            .zip(dst.chunks_exact_mut(dwu * 4))
+        {
+            cancelled(stop)?;
+            // Accumulate alpha during the shuffle. The private row is discarded on error.
+            let mut alpha = 255;
+            for (p, out) in row.chunks_exact(CHANNELS).zip(output.chunks_exact_mut(4)) {
+                if CHANNELS == 4 {
+                    alpha &= p[3];
+                }
+                out.copy_from_slice(&[p[2], p[1], p[0], 255]);
+            }
+            if alpha != 255 {
+                return Err(io::Error::other("unexpected translucent recording"));
+            }
+        }
         return Ok(());
     }
-    let src_stride = swu * 4;
     // Fast path for the 50% export preset (exact 2x2 box filter): zero divisions, auto-vectorized shifts.
     if swu == dwu * 2 && shu == dhu * 2 {
         for dy in 0..dhu {
@@ -88,16 +145,16 @@ pub fn scale_into(
             let r1 = &src[(dy * 2 + 1) * src_stride..(dy * 2 + 2) * src_stride];
             let dst_row = &mut dst[dy * dwu * 4..(dy + 1) * dwu * 4];
             for ((top, bot), out) in r0
-                .chunks_exact(8)
-                .zip(r1.chunks_exact(8))
+                .chunks_exact(2 * CHANNELS)
+                .zip(r1.chunks_exact(2 * CHANNELS))
                 .zip(dst_row.chunks_exact_mut(4))
             {
                 for c in 0..3 {
                     let sum = u32::from(top[c])
-                        + u32::from(top[c + 4])
+                        + u32::from(top[c + CHANNELS])
                         + u32::from(bot[c])
-                        + u32::from(bot[c + 4]);
-                    out[c] = ((sum + 2) >> 2) as u8;
+                        + u32::from(bot[c + CHANNELS]);
+                    out[channel(c)] = ((sum + 2) >> 2) as u8;
                 }
                 out[3] = 255;
             }
@@ -133,18 +190,19 @@ pub fn scale_into(
             let wx_slice = &x_weights[w_start..w_start + count];
             let mut sum = [0u64; 3];
             for sy in sy_start..sy_end {
-                let row = &src[sy as usize * src_stride + sx_start * 4..][..count * 4];
+                let row =
+                    &src[sy as usize * src_stride + sx_start * CHANNELS..][..count * CHANNELS];
                 let wy = overlap(sy, dh64, lo_y, hi_y);
-                for (px, &wx) in row.chunks_exact(4).zip(wx_slice) {
+                for (px, &wx) in row.chunks_exact(CHANNELS).zip(wx_slice) {
                     let weight = wx * wy;
                     sum[0] += u64::from(px[0]) * weight;
                     sum[1] += u64::from(px[1]) * weight;
                     sum[2] += u64::from(px[2]) * weight;
                 }
             }
-            out[0] = ((sum[0] + half) / total) as u8;
+            out[channel(0)] = ((sum[0] + half) / total) as u8;
             out[1] = ((sum[1] + half) / total) as u8;
-            out[2] = ((sum[2] + half) / total) as u8;
+            out[channel(2)] = ((sum[2] + half) / total) as u8;
             out[3] = 255;
         }
     }
@@ -155,6 +213,57 @@ pub fn scale_into(
 mod tests {
     use super::*;
     use otter_core::anim_quantize::opaque_bgra;
+
+    #[test]
+    fn decoded_rgb_and_rgba_match_staged_bgra_for_original_half_and_fractional_boxes() {
+        let stop = AtomicBool::new(false);
+        for (size, target) in [
+            ([8, 4], [8, 4]),
+            ([8, 4], [4, 2]),
+            ([7, 5], [4, 2]),
+            ([1, 3], [2, 2]),
+        ] {
+            let mut bgra = Vec::new();
+            for i in 0..size[0] * size[1] {
+                bgra.extend_from_slice(&[(i * 17) as u8, (i * 41) as u8, (255 - i) as u8, 255]);
+            }
+            let expected = scale_opaque_bgra(&bgra, size, target, &stop).unwrap();
+            for channels in [3, 4] {
+                let mut raw = Vec::new();
+                for p in bgra.chunks_exact(4) {
+                    raw.extend_from_slice(&[p[2], p[1], p[0], 255][..channels]);
+                }
+                let mut out = vec![0; expected.len()];
+                decode_scaled_bgra(&raw, size, channels, target, &mut out, &stop).unwrap();
+                assert_eq!(&out[..], &*expected, "{size:?} -> {target:?}, {channels}");
+                if channels == 4 {
+                    *raw.last_mut().unwrap() = 254;
+                    assert!(
+                        decode_scaled_bgra(&raw, size, channels, target, &mut out, &stop).is_err()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decoded_frame_rejects_invalid_inputs_and_pre_cancel_without_writing() {
+        for (bytes, channels, cancel) in
+            [(12, 3, true), (11, 3, false), (17, 4, false), (8, 2, false)]
+        {
+            let mut out = [45; 4];
+            let result = decode_scaled_bgra(
+                &[255; 17][..bytes],
+                [2, 2],
+                channels,
+                [1, 1],
+                &mut out,
+                &AtomicBool::new(cancel),
+            );
+            assert!(result.is_err());
+            assert_eq!(out, [45; 4]);
+        }
+    }
 
     #[test]
     fn downsampler_averages_opaque_blocks_and_preserves_alpha_255() {

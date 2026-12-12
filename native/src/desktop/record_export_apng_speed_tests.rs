@@ -72,6 +72,33 @@ fn export_apng_and_multisegment_mp4_gif_end_to_end() {
         );
         fs::remove_file(&apng_path).unwrap();
 
+        // Exact 2x2 downsampling from the decoder must preserve channel order and time.
+        let mut half = Choice::full(Format::Apng);
+        half.scale = otter_core::record_timecode::ScalePreset::Scale50;
+        let frames = solid_movie(
+            &d.0,
+            [64, 48],
+            30,
+            &[(0, [9, 20, 71, 255]), (100, [99, 10, 41, 255])],
+            300,
+        );
+        Staged::prepare_recording(dir_file, frames, half, &stop)
+            .unwrap()
+            .commit_recording()
+            .unwrap();
+        let mut scaled = png::Decoder::new(Cursor::new(fs::read(&apng_path).unwrap()))
+            .read_info()
+            .unwrap();
+        assert_eq!(scaled.info().animation_control.unwrap().num_frames, 2);
+        for (ms, rgb) in [(100, [71, 20, 9]), (200, [41, 10, 99])] {
+            let frame = scaled.next_frame(&mut buf).unwrap();
+            assert_eq!((frame.width, frame.height), (32, 24));
+            assert!(buf[..frame.buffer_size()].chunks_exact(3).all(|p| p == rgb));
+            let control = scaled.info().frame_control.unwrap();
+            assert_eq!((control.delay_num, control.delay_den), (ms, 1000));
+        }
+        fs::remove_file(&apng_path).unwrap();
+
         // 2. Cut + 4x speed MP4 with audio verified via MFCreateSourceReaderFromURL.
         let m4 = solid_movie(
             &d.0,

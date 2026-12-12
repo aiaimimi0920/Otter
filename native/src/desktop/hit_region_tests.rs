@@ -1,4 +1,100 @@
 use super::*;
+
+#[test]
+fn restore_masks_keep_grid_and_annotation_identity_and_honor_cancelled_hits() {
+    let mut data = vec![0; 12 * 4];
+    data[5 * 4 + 3] = 1;
+    let owner: Pixels = data.clone().into();
+    let other: Pixels = data.into();
+    let image = super::super::image::Image {
+        width: 2,
+        height: 6,
+        pixels: owner.clone(),
+    };
+    let mut masks = RestoreMasks::default();
+    let mut prepare = |layer: &Pixels, size, cancel| {
+        HitRegion::prepare_with_cache(&image, Some(layer), size, Some(&mut masks), || cancel)
+    };
+    let first = prepare(&owner, (2, 6), false).unwrap();
+    let second = prepare(&owner, (3, 4), false).unwrap();
+    let third = prepare(&other, (2, 6), false).unwrap();
+    let base = &first.source.as_ref().unwrap().1;
+    assert!(Arc::ptr_eq(base, &first.annotations.as_ref().unwrap().1));
+    assert!(Arc::ptr_eq(base, &second.source.as_ref().unwrap().1));
+    assert!(!Arc::ptr_eq(base, &third.annotations.as_ref().unwrap().1));
+    assert_ne!(
+        base.rectangles,
+        second.annotations.as_ref().unwrap().1.rectangles
+    );
+    assert_eq!(prepare(&owner, (2, 6), true).err().unwrap().code(), E_ABORT);
+    assert!(prepare(&owner, (4, 4), false).is_err());
+    assert_eq!(masks.0.len(), 3);
+    unsafe {
+        let region = raster_region(&first, 2, 6, 1.0, None, None).unwrap();
+        assert!(PtInRegion(region.0, 1, 2).as_bool());
+        assert!(!PtInRegion(region.0, 1, 5).as_bool());
+    }
+}
+
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-save"))]
+#[test]
+fn restored_duplicate_pins_share_fitted_pixels_and_masks_not_window_state() {
+    use crate::desktop::{image::Image, session_binding::Bound, session_candidate, Apartment};
+    use std::sync::atomic::AtomicBool;
+    let _apartment = Apartment::new().unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut data = vec![0; 16 * 16 * 4];
+    data[4 * (3 * 16 + 2) + 3] = 255;
+    let image = Image {
+        width: 16,
+        height: 16,
+        pixels: data.into(),
+    };
+    let png = crate::desktop::export::png_raw(&image, &cancel).unwrap();
+    let url = crate::loom_base64::encode_png_data_url(&png, &cancel).unwrap();
+    let doc = serde_json::json!({"stickers":[
+        {"id":"a","x":0,"y":0,"w":16,"h":16,"src":url.as_str()},
+        {"id":"b","x":40,"y":0,"w":16,"h":16,"src":url.as_str()},
+        {"id":"c","x":80,"y":0,"w":24,"h":24,"src":url.as_str()},
+        {"id":"d","x":120,"y":0,"w":24,"h":24,"src":url.as_str(),
+            "rasterizedAnnotationLayerSrc":url.as_str()}
+    ],"links":[]});
+    let candidate =
+        session_candidate::prepare(serde_json::to_vec(&doc).unwrap(), None, &cancel).unwrap();
+    let vectors = session_candidate::VectorCandidate::prepare(candidate, &cancel).unwrap();
+    let prepared = Bound::prepare_for(vectors, None, &cancel)
+        .ok()
+        .unwrap()
+        .into_parts_for(None, &cancel)
+        .ok()
+        .unwrap()
+        .prepare_states(&cancel)
+        .unwrap();
+    let pins = &prepared.states;
+    assert_eq!(pins.len(), 4);
+    let layer = |index: usize| pins[index].hit_region.borrow().source.clone().unwrap();
+    let (a, b, c, d) = (layer(0), layer(1), layer(2), layer(3));
+    assert!(a.0.same_storage(&b.0) && Arc::ptr_eq(&a.1, &b.1));
+    assert!(c.0.same_storage(&d.0) && Arc::ptr_eq(&c.1, &d.1));
+    assert!(!a.0.same_storage(&c.0) && !Arc::ptr_eq(&a.1, &c.1));
+    assert_eq!(c.0.len(), 24 * 24 * 4);
+    assert!(pins[2].hit_region.borrow().annotations.is_none());
+    assert!(pins[3].hit_region.borrow().annotations.is_some());
+    pins[2]
+        .hit_region
+        .borrow_mut()
+        .replace_source(a.0, alpha_region::build(16, 16, &b.0).unwrap());
+    assert!(Arc::ptr_eq(&layer(3).1, &d.1));
+    assert!(pins[3]
+        .canvas
+        .borrow()
+        .editor
+        .layers()
+        .unwrap()
+        .base
+        .same_storage(&c.0));
+}
+
 #[test]
 fn worker_mask_retains_independent_layer_identity_without_gdi_handles() {
     let image = super::super::image::Image {

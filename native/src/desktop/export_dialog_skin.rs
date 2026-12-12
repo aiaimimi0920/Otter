@@ -1,6 +1,9 @@
 //! Owned chrome for the two export modals. Keep native combo/edit keyboard,
 //! IME and list semantics; customize only their presentation.
 use super::*;
+// Only the isolated button rendering fixture uses this painter. The modal
+// shell routes production buttons through neuro_mini_ui.
+#[cfg(test)]
 #[path = "export_dialog_button.rs"]
 pub(in crate::desktop) mod button;
 pub(in crate::desktop) const TITLE: u16 = 350;

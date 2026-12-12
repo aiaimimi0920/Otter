@@ -24,6 +24,110 @@ fn source() -> Source {
     }
 }
 #[test]
+fn png_invisible_mark_reuses_the_composite_and_matches_staged_pixels() {
+    use otter_core::invisible_watermark::{detect_bgra, Algorithm};
+    let _apt = Apartment::new().unwrap();
+    let s = source();
+    let original = s.image.pixels.to_vec();
+    let mut settings = watermark::Settings::default();
+    settings.invisible.enabled = true;
+    settings.invisible.algorithm = Algorithm::Lsb;
+    settings.invisible.pattern = "Otter".into();
+    let mark = watermark::Layer {
+        settings: &settings,
+        app: None,
+        clock: &watermark::Clock::default(),
+    };
+    let mut expected = vec![0; original.len()];
+    let mut observed = None;
+    let png = s
+        .encode_wrapped(
+            Format::Png,
+            None,
+            Some(mark),
+            &false.into(),
+            |wic, bitmap| {
+                // Compute the former staging path from the unmarked thumbnail input.
+                unsafe { bitmap.CopyPixels(std::ptr::null(), 48 * 4, &mut expected)? };
+                let before = expected.clone();
+                watermark::embed_invisible_bgra(&mut expected, [48, 32], mark, false)?;
+                assert!(
+                    before != expected,
+                    "fixture must have enough opaque carrier pixels"
+                );
+                let staged = unsafe {
+                    wic.CreateBitmapFromMemory(
+                        48,
+                        32,
+                        &GUID_WICPixelFormat32bppPBGRA,
+                        48 * 4,
+                        &expected,
+                    )?
+                };
+                let (stream, size) = encode_bitmap(wic, &staged)?;
+                observed = Some((bitmap.clone(), stream_pixels(stream, size)?));
+                Ok(())
+            },
+        )
+        .unwrap();
+    let (composite, reference) = observed.unwrap();
+    let mut after = vec![0; original.len()];
+    unsafe {
+        composite
+            .CopyPixels(std::ptr::null(), 48 * 4, &mut after)
+            .unwrap()
+    };
+    assert!(
+        after == expected,
+        "the original WIC composite must receive the mark"
+    );
+    assert_eq!(&*s.image.pixels, original.as_slice());
+    let result = super::super::decode_png(png.to_vec());
+    assert_eq!(
+        result.pixels,
+        super::super::decode_png(reference.to_vec()).pixels
+    );
+    assert_eq!(
+        detect_bgra(&result.pixels, 48, 32, "").unwrap().payload,
+        "Otter"
+    );
+}
+
+#[test]
+fn png_mark_falls_back_only_before_writing_and_propagates_payload_errors() {
+    let _apt = Apartment::new().unwrap();
+    let wic: IWICImagingFactory =
+        unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap() };
+    let s = source();
+    let bitmap = s
+        .style
+        .compose_cancellable(&s.image, &s.editor, &wic, 1., &false.into())
+        .unwrap();
+    let mut settings = watermark::Settings::default();
+    settings.invisible.enabled = true;
+    settings.invisible.pattern = "{sourceApp}".into();
+    let mark = watermark::Layer {
+        settings: &settings,
+        app: None,
+        clock: &watermark::Clock::default(),
+    };
+    let embed = || embed_png_in_place(&bitmap.bitmap, [48, 32], s.image.pixels.len(), mark);
+    let read = unsafe {
+        bitmap
+            .bitmap
+            .Lock(std::ptr::null(), WICBitmapLockRead.0 as u32)
+            .unwrap()
+    };
+    assert!(!embed().unwrap());
+    drop(read);
+    assert_eq!(embed().unwrap_err().code(), E_INVALIDARG);
+    assert!(
+        encode_bitmap(&wic, &bitmap.bitmap).is_ok(),
+        "error path must unlock"
+    );
+}
+
+#[test]
 fn webp_and_jpeg_decode_the_same_display_with_explicit_alpha_rules() {
     let _apt = Apartment::new().unwrap();
     let s = source();

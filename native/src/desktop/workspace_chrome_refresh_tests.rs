@@ -175,6 +175,13 @@ fn moving_one_host_does_not_reset_stationary_port_regions() {
         let mut app = visible_app();
         let (strip, _, _) = port(&app.chrome.ui, 1, Side::Output);
         let probe = Probe::new(strip, false);
+        let before = window::STRIP_REGION_CREATIONS.get();
+        window::refresh_at(&app.chrome.ui, true).unwrap();
+        assert_eq!(
+            window::STRIP_REGION_CREATIONS.get() - before,
+            2,
+            "four unchanged strips share one candidate and one scratch region"
+        );
         for x in [260, 280, 300, 320] {
             SetWindowPos(
                 app.documents[0].window.0,

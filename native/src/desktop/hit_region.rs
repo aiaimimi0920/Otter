@@ -4,7 +4,9 @@ use crate::{
     alpha_region::{self, AlphaRegion},
     editor::Tool,
     image_projection::{Projection, Sampling},
+    pixels::Pixels,
 };
+use std::{collections::HashMap, sync::Arc};
 use windows::{
     core::{Error, Result},
     Win32::{
@@ -16,10 +18,46 @@ use windows::{
 #[path = "hit_region_minified.rs"]
 mod minified;
 
+type LayerMask = (Pixels, Arc<AlphaRegion>);
+// Only immutable source-coordinate spans are shared. Retaining the owner
+// keeps its address stable until this restore batch finishes.
+#[derive(Default)]
+pub(super) struct RestoreMasks(HashMap<(usize, u32, u32), LayerMask>);
+
+fn layer_mask(
+    pixels: &Pixels,
+    size: (u32, u32),
+    cache: Option<&mut RestoreMasks>,
+    cancelled: &impl Fn() -> bool,
+    invalid: &'static str,
+) -> Result<LayerMask> {
+    let key = (pixels.as_ptr() as usize, size.0, size.1);
+    if let Some(mask) = cache.as_ref().and_then(|cache| cache.0.get(&key)) {
+        if cancelled() {
+            return Err(Error::new(E_ABORT, "Session mask preparation cancelled"));
+        }
+        return Ok(mask.clone());
+    }
+    let mask = alpha_region::build_layers_cancellable(size.0, size.1, pixels, None, cancelled)
+        .ok_or_else(|| Error::new(E_INVALIDARG, invalid))?;
+    if mask.conservative {
+        eprintln!("native-hit-region: fragmented alpha uses bounded row spans");
+    }
+    let layer = (pixels.clone(), Arc::new(mask));
+    if let Some(cache) = cache {
+        cache
+            .0
+            .try_reserve(1)
+            .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot cache restored hit mask"))?;
+        cache.0.insert(key, layer.clone());
+    }
+    Ok(layer)
+}
+
 #[derive(Default)]
 pub(super) struct HitRegion {
-    source: Option<(crate::pixels::Pixels, AlphaRegion)>,
-    annotations: Option<(crate::pixels::Pixels, AlphaRegion)>,
+    source: Option<LayerMask>,
+    annotations: Option<LayerMask>,
     annotation_size: (u32, u32),
     key: Option<Key>,
     display_identity: Option<std::sync::Arc<()>>,
@@ -37,7 +75,7 @@ impl HitRegion {
     }
     /// Network workers already prepared bounded alpha; retain independent local-annotation caches without UI rescans of new base images.
     pub(super) fn replace_source(&mut self, pixels: crate::pixels::Pixels, mask: AlphaRegion) {
-        self.source = Some((pixels, mask));
+        self.source = Some((pixels, Arc::new(mask)));
         self.key = None;
         self.display_identity = None;
     }
@@ -64,30 +102,32 @@ impl HitRegion {
         annotation_size: (u32, u32),
         cancelled: impl Fn() -> bool,
     ) -> Result<Self> {
-        let mask = alpha_region::build_layers_cancellable(
-            image.width,
-            image.height,
-            &image.pixels,
-            None,
-            &cancelled,
-        )
-        .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid pin hit mask"))?;
-        if mask.conservative {
-            eprintln!("native-hit-region: fragmented alpha uses bounded row spans");
-        }
+        Self::prepare_with_cache(image, annotations, annotation_size, None, cancelled)
+    }
+    pub(super) fn prepare_with_cache(
+        image: &super::image::Image,
+        annotations: Option<&Pixels>,
+        annotation_size: (u32, u32),
+        mut cache: Option<&mut RestoreMasks>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self> {
         Ok(Self {
-            source: Some((image.pixels.clone(), mask)),
+            source: Some(layer_mask(
+                &image.pixels,
+                (image.width, image.height),
+                cache.as_deref_mut(),
+                &cancelled,
+                "Invalid pin hit mask",
+            )?),
             annotations: annotations
                 .map(|pixels| {
-                    alpha_region::build_layers_cancellable(
-                        annotation_size.0,
-                        annotation_size.1,
+                    layer_mask(
                         pixels,
-                        None,
+                        annotation_size,
+                        cache,
                         &cancelled,
+                        "Invalid annotation hit mask",
                     )
-                    .map(|mask| (pixels.clone(), mask))
-                    .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid annotation hit mask"))
                 })
                 .transpose()?,
             key: None,

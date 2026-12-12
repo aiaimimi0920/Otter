@@ -73,7 +73,7 @@ pub(super) unsafe fn refresh(ui: &Ui, translated: bool) -> Result<()> {
             } else {
                 0
             };
-            Rect {
+            RECT {
                 left: node.rect.left.saturating_sub(padding),
                 top: node.rect.top.saturating_sub(padding),
                 right: node.rect.right.saturating_add(padding),
@@ -82,6 +82,9 @@ pub(super) unsafe fn refresh(ui: &Ui, translated: bool) -> Result<()> {
         })
         .collect();
     let mut pixels = 0i64;
+    // Local to this refresh so a nested window callback cannot reuse our handles.
+    let mut candidate = OwnedRegion::default();
+    let mut scratch = OwnedRegion::default();
     for (hwnd, endpoint, side) in handles {
         let Some(node) = ui
             .node(endpoint)
@@ -160,48 +163,26 @@ pub(super) unsafe fn refresh(ui: &Ui, translated: bool) -> Result<()> {
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
             )?;
         }
-        let region = CreateRectRgn(0, 0, 0, 0);
-        if region.is_invalid() {
-            return Err(Error::from_win32());
+        let region = candidate.empty()?;
+        let part = scratch.get()?;
+        for area in &areas {
+            combine(region, part, bounds, *area, RGN_OR)?;
         }
-        let result = (|| -> Result<bool> {
-            for area in &areas {
-                combine(region, bounds, *area, RGN_OR)?;
-            }
-            // Regions subtract both images and visible white borders, rather than relying on owned-window hierarchy to cover translucent borders.
-            for image in &images {
-                combine(
-                    region,
-                    bounds,
-                    RECT {
-                        left: image.left,
-                        top: image.top,
-                        right: image.right,
-                        bottom: image.bottom,
-                    },
-                    RGN_DIFF,
-                )?;
-            }
-            // Identical regions still generate WM_WINDOWPOSCHANGED; stationary endpoints must not repeatedly reset as other pins move.
-            let previous = CreateRectRgn(0, 0, 0, 0);
-            if previous.is_invalid() {
-                return Err(Error::from_win32());
-            }
-            let unchanged =
-                GetWindowRgn(hwnd, previous) != RGN_ERROR && EqualRgn(previous, region).as_bool();
-            let _ = DeleteObject(HGDIOBJ(previous.0));
-            if unchanged {
-                return Ok(false);
-            }
+        // Subtract both pin images and their visible white borders.
+        for image in &images {
+            combine(region, part, bounds, *image, RGN_DIFF)?;
+        }
+        // GetWindowRgn overwrites the scratch region. Avoid WM_WINDOWPOSCHANGED
+        // for stationary endpoints even when another host is moving.
+        let region_changed =
+            GetWindowRgn(hwnd, part) == RGN_ERROR || !EqualRgn(part, region).as_bool();
+        if region_changed {
             if SetWindowRgn(hwnd, Some(region), true) == 0 {
                 return Err(Error::from_win32());
             }
-            Ok(true)
-        })();
-        if !matches!(result, Ok(true)) {
-            let _ = DeleteObject(HGDIOBJ(region.0));
+            // Only successful SetWindowRgn transfers ownership to Windows.
+            candidate.0 = HRGN::default();
         }
-        let region_changed = result?;
         if !ui.blocked() && !IsWindowVisible(hwnd).as_bool() {
             SetWindowPos(
                 hwnd,
@@ -226,7 +207,47 @@ pub(super) unsafe fn refresh(ui: &Ui, translated: bool) -> Result<()> {
     parameter_rail::place(ui)
 }
 
-unsafe fn combine(region: HRGN, bounds: RECT, area: RECT, mode: RGN_COMBINE_MODE) -> Result<()> {
+#[derive(Default)]
+struct OwnedRegion(HRGN);
+
+impl OwnedRegion {
+    unsafe fn get(&mut self) -> Result<HRGN> {
+        if self.0.is_invalid() {
+            self.0 = CreateRectRgn(0, 0, 0, 0);
+            if self.0.is_invalid() {
+                return Err(Error::from_win32());
+            }
+            #[cfg(test)]
+            STRIP_REGION_CREATIONS.set(STRIP_REGION_CREATIONS.get() + 1);
+        }
+        Ok(self.0)
+    }
+
+    unsafe fn empty(&mut self) -> Result<HRGN> {
+        if !self.0.is_invalid() {
+            SetRectRgn(self.0, 0, 0, 0, 0).ok()?;
+        }
+        self.get()
+    }
+}
+
+impl Drop for OwnedRegion {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(self.0 .0));
+            }
+        }
+    }
+}
+
+unsafe fn combine(
+    region: HRGN,
+    part: HRGN,
+    bounds: RECT,
+    area: RECT,
+    mode: RGN_COMBINE_MODE,
+) -> Result<()> {
     // Find screen intersections first, skipping unrelated images and bounding window-coordinate differences by pixel budgets.
     let (left, top, right, bottom) = (
         area.left.max(bounds.left),
@@ -237,18 +258,15 @@ unsafe fn combine(region: HRGN, bounds: RECT, area: RECT, mode: RGN_COMBINE_MODE
     if left >= right || top >= bottom {
         return Ok(());
     }
-    let part = CreateRectRgn(
+    SetRectRgn(
+        part,
         left - bounds.left,
         top - bounds.top,
         right - bounds.left,
         bottom - bounds.top,
-    );
-    if part.is_invalid() {
-        return Err(Error::from_win32());
-    }
-    let combined = CombineRgn(Some(region), Some(region), Some(part), mode);
-    let _ = DeleteObject(HGDIOBJ(part.0));
-    if combined == RGN_ERROR {
+    )
+    .ok()?;
+    if CombineRgn(Some(region), Some(region), Some(part), mode) == RGN_ERROR {
         return Err(Error::from_win32());
     }
     Ok(())

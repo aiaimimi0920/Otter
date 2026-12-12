@@ -240,6 +240,28 @@ fn connection_cache_redraws_changed_endpoints_and_clears_removed_lines() {
         app.sync_workspace_chrome(true);
         let ui = &app.chrome.ui;
         assert_eq!(ui.scene.borrow().as_ref().unwrap().edges.len(), 1);
+        let edge = ui.scene.borrow().as_ref().unwrap().edges[0];
+        let visible = draw::lines(ui);
+        assert!(!visible.is_empty());
+        assert!(visible.iter().all(|&(a, b, _, _)| {
+            Some(a) == ui.point(edge.from) && Some(b) == ui.point(edge.to)
+        }));
+        let target = ui
+            .nodes
+            .borrow()
+            .iter()
+            .position(|node| node.endpoint == edge.to.node)
+            .unwrap();
+        let saved = ui.nodes.borrow()[target].clone();
+        {
+            let node = &mut ui.nodes.borrow_mut()[target];
+            node.expanded = false;
+            node.input_visibility = vec![false; node.inputs].into();
+        }
+        assert!(ui.point(edge.to).is_none());
+        assert!(draw::lines(ui).is_empty());
+        ui.nodes.borrow_mut()[target] = saved;
+        assert_eq!(draw::lines(ui), visible);
         window::refresh_drawing(ui).unwrap();
         let count = || ui.surface.borrow().as_ref().unwrap().submissions.get();
         let start = count();

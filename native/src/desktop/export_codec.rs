@@ -48,6 +48,34 @@ fn check(stop: &AtomicBool) -> Result<()> {
         Ok(())
     }
 }
+
+/// Only the final, private WIC composite may be modified. A missing lock or
+/// non-packed layout can fall back to CopyPixels, but never retry an embed.
+fn embed_png_in_place(
+    bitmap: &IWICBitmap,
+    size: [u32; 2],
+    bytes: usize,
+    mark: watermark::Layer<'_>,
+) -> Result<bool> {
+    let flags = (WICBitmapLockRead.0 | WICBitmapLockWrite.0) as u32;
+    let Ok(lock) = (unsafe { bitmap.Lock(std::ptr::null(), flags) }) else {
+        return Ok(false);
+    };
+    let (mut capacity, mut pointer) = (0, std::ptr::null_mut());
+    if unsafe { lock.GetStride() }.ok() != Some(size[0] * 4)
+        || unsafe { lock.GetDataPointer(&mut capacity, &mut pointer) }.is_err()
+        || pointer.is_null()
+        || bytes > capacity as usize
+    {
+        return Ok(false);
+    }
+    // The exclusive read/write lock covers the checked PBGRA extent. Release
+    // both the slice and lock before WriteSource reads the bitmap.
+    let pixels = unsafe { std::slice::from_raw_parts_mut(pointer, bytes) };
+    watermark::embed_invisible_bgra(pixels, size, mark, false)?;
+    Ok(true)
+}
+
 impl Source {
     #[cfg(test)]
     pub fn encode(&self, fmt: Format, stop: &AtomicBool) -> Result<Pixels> {
@@ -132,8 +160,14 @@ impl Source {
                 .ok_or_else(budget)?,
         };
         let mut encoding = crate::pixels::reserve(workspace).ok_or_else(budget)?;
-        let has_invisible = mark.is_some_and(|m| m.settings.invisible.enabled);
-        if fmt == Format::Png && !has_invisible {
+        let invisible = mark.filter(|m| m.settings.invisible.enabled);
+        if fmt == Format::Png
+            && match invisible {
+                Some(layer) => embed_png_in_place(&composed.bitmap, [w, h], n, layer)?,
+                None => true,
+            }
+        {
+            check(stop)?;
             let (stream, size) = encode_bitmap(&wic, &composed.bitmap)?;
             drop(composed);
             check(stop)?;
@@ -149,9 +183,10 @@ impl Source {
                 .CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
         }
         drop(composed);
-        if let Some(mark) = mark.filter(|m| m.settings.invisible.enabled) {
+        if let Some(mark) = invisible {
             let lossy = matches!(fmt, Format::Jpeg(_) | Format::WebpLossy(_));
             watermark::embed_invisible_bgra(&mut pixels, [w, h], mark, lossy)?;
+            check(stop)?;
         }
         if fmt == Format::Png {
             let bmp = unsafe {

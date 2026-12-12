@@ -1,6 +1,6 @@
 //! 2D Haar wavelet HL/LH subband differential blind watermark on 4×4 luminance patches.
 //! High block density supports smaller pins while keeping frequency-band spreading.
-use super::{permute, Error, Strength};
+use super::{opaque_starts, shuffle, Error, Strength};
 
 const DOMAIN: &[u8] = b"DWT4x4";
 
@@ -57,29 +57,6 @@ fn qim_vote(value: f32, step: f32) -> f32 {
     -(value * std::f32::consts::PI * 2.0 / step).cos()
 }
 
-fn opaque_patches(pixels: &[u8], width: usize, height: usize) -> Vec<(usize, usize)> {
-    let (px_count, py_count) = (width / 4, height / 4);
-    let mut patches = Vec::with_capacity(px_count * py_count);
-    for py in 0..py_count {
-        for px in 0..px_count {
-            let mut solid = true;
-            'check: for dy in 0..4 {
-                let row = ((py * 4 + dy) * width + px * 4) * 4;
-                for dx in 0..4 {
-                    if pixels[row + dx * 4 + 3] < 245 {
-                        solid = false;
-                        break 'check;
-                    }
-                }
-            }
-            if solid {
-                patches.push((px * 4, py * 4));
-            }
-        }
-    }
-    patches
-}
-
 pub(super) fn embed(
     pixels: &mut [u8],
     width: usize,
@@ -88,17 +65,16 @@ pub(super) fn embed(
     strength: Strength,
     key: &str,
 ) -> Result<(), Error> {
-    let patches = opaque_patches(pixels, width, height);
+    let mut patches = opaque_starts::<4>(pixels, width, height);
     if patches.len() < bits.len() {
         return Err(Error::ImageTooSmall);
     }
-    let order = permute(patches.len(), key, DOMAIN);
+    shuffle(&mut patches, key, DOMAIN);
     let step_q = step_size(strength);
-    for (slot, &patch_idx) in order.iter().enumerate() {
-        let (x0, y0) = patches[patch_idx];
+    for (slot, start) in patches.into_iter().enumerate() {
         let mut luma = [[0.0f32; 4]; 4];
         for dy in 0..4 {
-            let row = ((y0 + dy) * width + x0) * 4;
+            let row = start + dy * width * 4;
             for dx in 0..4 {
                 let b = f32::from(pixels[row + dx * 4]);
                 let g = f32::from(pixels[row + dx * 4 + 1]);
@@ -120,7 +96,7 @@ pub(super) fn embed(
         c[3][1] -= adj;
         let rec = haar_inverse_4x4(&c);
         for dy in 0..4 {
-            let row = ((y0 + dy) * width + x0) * 4;
+            let row = start + dy * width * 4;
             for dx in 0..4 {
                 let delta = (rec[dy][dx] - luma[dy][dx]).round() as i32;
                 let a = i32::from(pixels[row + dx * 4 + 3]);
@@ -141,18 +117,17 @@ pub(super) fn extract(
     strength: Strength,
     key: &str,
 ) -> Option<Vec<f32>> {
-    let patches = opaque_patches(pixels, width, height);
+    let mut patches = opaque_starts::<4>(pixels, width, height);
     if patches.len() < 56 {
         return None;
     }
-    let order = permute(patches.len(), key, DOMAIN);
+    shuffle(&mut patches, key, DOMAIN);
     let step = step_size(strength);
-    let mut votes = Vec::with_capacity(order.len());
-    for patch_idx in order {
-        let (x0, y0) = patches[patch_idx];
+    let mut votes = Vec::with_capacity(patches.len());
+    for start in patches {
         let mut luma = [[0.0f32; 4]; 4];
         for dy in 0..4 {
-            let row = ((y0 + dy) * width + x0) * 4;
+            let row = start + dy * width * 4;
             for dx in 0..4 {
                 let b = f32::from(pixels[row + dx * 4]);
                 let g = f32::from(pixels[row + dx * 4 + 1]);

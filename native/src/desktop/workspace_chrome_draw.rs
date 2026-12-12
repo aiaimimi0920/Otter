@@ -273,17 +273,24 @@ pub(super) fn line_bounds(lines: &Lines) -> Option<Rect> {
 pub(super) fn lines(ui: &Ui) -> Lines {
     let mut lines = Vec::new();
     if !ui.blocked() {
-        if let Some(scene) = ui.scene.borrow().clone() {
+        if let Some(scene) = ui.scene.borrow().as_ref() {
+            // Resolve each endpoint once. No node borrow survives into HWND presentation.
+            let nodes = ui.nodes.borrow();
+            let anchor = |port: Port| {
+                let node = nodes.iter().find(|node| node.endpoint == port.node)?;
+                let (x, y) = port_visual::SideGeometry::new(ui, node, port.side)
+                    .layout(port.index, true)?
+                    .connection();
+                Some((node, Point { x, y }))
+            };
             for edge in &scene.edges {
-                let (Some(from), Some(to)) = (ui.node(edge.from.node), ui.node(edge.to.node))
-                else {
+                let Some((from, a)) = anchor(edge.from) else {
                     continue;
                 };
-                // point already determines visibility from clipped port layout; do not calculate port positions again.
-                let (Some(a), Some(b)) = (ui.point(edge.from), ui.point(edge.to)) else {
+                let Some((to, b)) = anchor(edge.to) else {
                     continue;
                 };
-                let (body, dashed) = model::edge_style(ui.mode.get(), &from, &to);
+                let (body, dashed) = model::edge_style(ui.mode.get(), from, to);
                 if body {
                     lines.push((a, b, BLUE, false));
                 }

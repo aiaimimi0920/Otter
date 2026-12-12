@@ -46,21 +46,20 @@ impl Editor {
         {
             return Err(LayerError::Invalid);
         }
-        let stack = self.pin_layers.as_ref().ok_or(LayerError::Invalid)?;
-        let select = matches!(edit, Edit::Select(_));
-        let next = stack.edited(edit)?;
-        if select {
-            if next.selected != stack.selected {
-                self.pin_layers = Some(Box::new(next));
+        let stack = self.pin_layers.as_mut().ok_or(LayerError::Invalid)?;
+        if let Edit::Select(id) = edit {
+            stack.index(id)?;
+            if id != stack.selected {
+                stack.selected = id;
                 self.revision = self.revision.wrapping_add(1);
                 self.presentation_revision = self.presentation_revision.wrapping_add(1);
             }
         } else {
-            let mut candidate = self.session_snapshot();
-            candidate.pin_layers = Some(Box::new(next));
-            if self.adopt_snapshot(self.revision(), &candidate) != Ok(true) {
-                return Err(LayerError::Budget);
-            }
+            // Validate before changing history. Only a discarded branch can release points.
+            let next = stack.edited(edit)?;
+            let previous = std::mem::replace(stack, Box::new(next));
+            self.retained_points -= self.history.record(Entry::pin_metadata(previous));
+            self.revision = self.revision.wrapping_add(1);
         }
         Ok(())
     }
@@ -185,6 +184,69 @@ mod tests {
             annotation_size: None,
         })
         .unwrap()
+    }
+
+    fn annotated() -> Editor {
+        let mut editor = Prepared::compose(Editor::default().document_stamp(), stack(), || false)
+            .unwrap()
+            .into_new_document();
+        editor.begin(Tool::Brush, Point { x: 0., y: 0. }).unwrap();
+        assert!(editor.commit());
+        editor
+    }
+
+    #[test]
+    fn pin_metadata_history_never_duplicates_vectors_or_charges_for_them() {
+        let mut editor = annotated();
+        let points = editor.elements()[0].points.as_ptr();
+        let base = editor.layers().unwrap().base.clone();
+        let check = |editor: &Editor, name: &str, locked: bool| {
+            let layer = &editor.pin_layers().unwrap().layers[0];
+            assert_eq!((layer.name.as_str(), layer.locked), (name, locked));
+            assert_eq!(editor.retained_points, 1);
+            assert_eq!(editor.elements()[0].points.as_ptr(), points);
+            assert!(editor.layers().unwrap().base.same_storage(&base));
+        };
+        editor
+            .edit_pin_metadata(Edit::Rename("标记".into()))
+            .unwrap();
+        check(&editor, "标记", false);
+        editor.edit_pin_metadata(Edit::ToggleLock).unwrap();
+        let revision = editor.revision();
+        assert_eq!(
+            editor.edit_pin_metadata(Edit::Select(99)),
+            Err(LayerError::Invalid)
+        );
+        assert_eq!(editor.pin_layers().unwrap().selected, 1);
+        assert_eq!(
+            editor.edit_pin_metadata(Edit::Rename("拒绝".into())),
+            Err(LayerError::Locked)
+        );
+        assert_eq!(editor.revision(), revision);
+        check(&editor, "标记", true);
+        assert!(editor.undo() && editor.undo());
+        check(&editor, "底图", false);
+        assert!(editor.redo() && editor.redo());
+        check(&editor, "标记", true);
+        editor.begin(Tool::Brush, Point { x: 0., y: 1. }).unwrap();
+        assert!(editor.commit() && editor.undo());
+        assert_eq!(editor.retained_points, 2);
+        editor.edit_pin_metadata(Edit::ToggleLock).unwrap();
+        assert!(!editor.redo());
+        check(&editor, "标记", false);
+    }
+
+    #[test]
+    fn pin_metadata_edit_is_available_at_the_annotation_limit() {
+        let mut editor = annotated();
+        editor.retained_points = MAX_TOTAL_POINTS;
+        editor
+            .edit_pin_metadata(Edit::Rename("背景".into()))
+            .unwrap();
+        assert_eq!(editor.pin_layers().unwrap().layers[0].name, "背景");
+        assert!(editor.undo());
+        assert_eq!(editor.pin_layers().unwrap().layers[0].name, "底图");
+        assert_eq!(editor.retained_points, MAX_TOTAL_POINTS);
     }
 
     #[test]

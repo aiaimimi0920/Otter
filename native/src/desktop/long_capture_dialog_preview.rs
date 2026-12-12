@@ -18,7 +18,7 @@ fn prepare_with(
     composite(image, None, reserve)
 }
 fn composite(
-    image: Image,
+    mut image: Image,
     export_matte: Option<bool>,
     reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
 ) -> Result<Image, crate::long_capture::Error> {
@@ -33,6 +33,14 @@ fn composite(
     if image.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255) {
         return Ok(image);
     }
+    // Recording hands us a disposable thumbnail, never the session's coverage.
+    // Only overwrite a uniquely owned buffer; shared and export inputs stay intact.
+    if export_matte.is_none() {
+        if let Some(pixels) = image.pixels.as_mut_unique() {
+            apply_matte(pixels, image.width, None);
+            return Ok(image);
+        }
+    }
     let mut lease = reserve(length).ok_or(Error::Budget)?;
     let mut pixels = Vec::new();
     pixels
@@ -42,9 +50,17 @@ fn composite(
         return Err(Error::Budget);
     }
     pixels.extend_from_slice(&image.pixels);
+    apply_matte(&mut pixels, image.width, export_matte);
+    Ok(Image {
+        width: image.width,
+        height: image.height,
+        pixels: crate::pixels::Pixels::from_reserved(pixels, lease),
+    })
+}
+fn apply_matte(pixels: &mut [u8], width: u32, export_matte: Option<bool>) {
     for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
-        let x = index % image.width as usize;
-        let y = index / image.width as usize;
+        let x = index % width as usize;
+        let y = index / width as usize;
         let even = ((x / 8) + (y / 8)).is_multiple_of(2);
         let [b, g, r] = match (export_matte, even) {
             (Some(true), _) => [255; 3],
@@ -60,11 +76,6 @@ fn composite(
         }
         pixel[3] = 255;
     }
-    Ok(Image {
-        width: image.width,
-        height: image.height,
-        pixels: crate::pixels::Pixels::from_reserved(pixels, lease),
-    })
 }
 pub(in crate::desktop) unsafe fn paint(item: &DRAWITEMSTRUCT, image: Option<&Image>) {
     paint_on(item, image, GetSysColorBrush(COLOR_WINDOW));
@@ -153,6 +164,18 @@ mod tests {
         assert_eq!(&image.pixels[8..12], &[154, 154, 154, 255]);
         assert_eq!(&image.pixels[32..36], &[168, 168, 168, 255]);
         assert_eq!(source[7], 0);
+        let address = source.as_ptr();
+        let unique = prepare_with(
+            Image {
+                width: 16,
+                height: 1,
+                pixels: source,
+            },
+            |_| panic!("unique recording preview must reuse its lease"),
+        )
+        .unwrap();
+        assert_eq!(unique.pixels.as_ptr(), address);
+        assert_eq!(unique.pixels, image.pixels);
         let output = crate::desktop::capture::synthetic(16, 1, |dc| {
             let item = DRAWITEMSTRUCT {
                 hDC: dc,
@@ -186,17 +209,19 @@ mod tests {
         .unwrap();
         assert!(result.pixels.same_storage(&source));
         let budget = crate::byte_budget::Budget::new(3);
+        let shared: crate::pixels::Pixels = vec![0; 4].into();
         assert!(matches!(
             prepare_with(
                 Image {
                     width: 1,
                     height: 1,
-                    pixels: vec![0; 4].into()
+                    pixels: shared.clone()
                 },
                 |n| budget.reserve(n)
             ),
             Err(crate::long_capture::Error::Budget)
         ));
+        assert_eq!(&*shared, &[0; 4]);
         assert_eq!(budget.used(), 0);
         assert!(matches!(
             prepare(Image {

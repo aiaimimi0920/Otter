@@ -11,6 +11,10 @@ pub(super) const MAX_PIXELS: i64 = 33_554_432;
 mod order;
 #[path = "workspace_chrome_strips.rs"]
 mod strips;
+#[cfg(test)]
+thread_local! {
+    pub(super) static STRIP_REGION_CREATIONS: Cell<usize> = const { Cell::new(0) };
+}
 pub(super) use order::apply as order_drawing;
 pub(super) struct Windows {
     ui: Rc<Ui>,
