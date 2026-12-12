@@ -40,7 +40,7 @@ fn haar_inverse_4x4(coef: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     out
 }
 
-fn step_size(strength: Strength) -> f32 {
+pub(super) fn step_size(strength: Strength) -> f32 {
     match strength {
         Strength::Gentle => 8.0,
         Strength::Standard => 14.0,
@@ -51,10 +51,6 @@ fn step_size(strength: Strength) -> f32 {
 fn qim_target(value: f32, step: f32, bit: u8) -> f32 {
     let shift = if bit != 0 { step * 0.5 } else { 0.0 };
     ((value - shift) / step).round() * step + shift
-}
-
-fn qim_vote(value: f32, step: f32) -> f32 {
-    -(value * std::f32::consts::PI * 2.0 / step).cos()
 }
 
 pub(super) fn embed(
@@ -110,20 +106,13 @@ pub(super) fn embed(
     Ok(())
 }
 
-pub(super) fn extract(
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    strength: Strength,
-    key: &str,
-) -> Option<Vec<f32>> {
+pub(super) fn differences(pixels: &[u8], width: usize, height: usize, key: &str) -> Vec<f32> {
     let mut patches = opaque_starts::<4>(pixels, width, height);
     if patches.len() < 56 {
-        return None;
+        return Vec::new();
     }
     shuffle(&mut patches, key, DOMAIN);
-    let step = step_size(strength);
-    let mut votes = Vec::with_capacity(patches.len());
+    let mut diffs = Vec::with_capacity(patches.len());
     for start in patches {
         let mut luma = [[0.0f32; 4]; 4];
         for dy in 0..4 {
@@ -137,7 +126,7 @@ pub(super) fn extract(
         }
         let c = haar_forward_4x4(&luma);
         let diff = (c[0][2] + c[1][3]) - (c[2][0] + c[3][1]);
-        votes.push(qim_vote(diff, step));
+        diffs.push(diff);
     }
-    Some(votes)
+    diffs
 }

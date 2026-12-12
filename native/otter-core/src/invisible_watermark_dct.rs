@@ -72,7 +72,7 @@ fn idct8x8(freq: &[[f32; 8]; 8], t: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
     out
 }
 
-fn step_size(strength: Strength) -> f32 {
+pub(super) fn step_size(strength: Strength) -> f32 {
     match strength {
         Strength::Gentle => 12.0,
         Strength::Standard => 18.0,
@@ -84,11 +84,6 @@ fn qim_target(value: f32, step: f32, bit: u8) -> f32 {
     let shift = if bit != 0 { step * 0.5 } else { 0.0 };
     let period = step;
     ((value - shift) / period).round() * period + shift
-}
-
-fn qim_vote(value: f32, step: f32) -> f32 {
-    // Cosine phase in [-1, 1]: -1 at multiples of `step` (bit 0), +1 at half-steps (bit 1).
-    -(value * std::f32::consts::PI * 2.0 / step).cos()
 }
 
 pub(super) fn embed(
@@ -140,21 +135,14 @@ pub(super) fn embed(
     Ok(())
 }
 
-pub(super) fn extract(
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    strength: Strength,
-    key: &str,
-) -> Option<Vec<f32>> {
+pub(super) fn differences(pixels: &[u8], width: usize, height: usize, key: &str) -> Vec<f32> {
     let mut blocks = opaque_starts::<8>(pixels, width, height);
     if blocks.len() < 56 {
-        return None;
+        return Vec::new();
     }
     shuffle(&mut blocks, key, DOMAIN);
     let t = basis();
-    let step = step_size(strength);
-    let mut votes = Vec::with_capacity(blocks.len());
+    let mut diffs = Vec::with_capacity(blocks.len());
     for start in blocks {
         let mut luma = [[0.0f32; 8]; 8];
         for dy in 0..8 {
@@ -167,7 +155,7 @@ pub(super) fn extract(
             }
         }
         let freq = dct8x8(&luma, &t);
-        votes.push(qim_vote(freq[2][3] - freq[3][2], step));
+        diffs.push(freq[2][3] - freq[3][2]);
     }
-    Some(votes)
+    diffs
 }

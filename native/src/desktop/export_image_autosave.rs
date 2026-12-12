@@ -142,6 +142,7 @@ impl Owner {
     pub fn bind_profile(&mut self, profile: Option<&Path>) {
         self.profile = profile.map(Path::to_owned);
     }
+    #[cfg(test)]
     pub fn directory(&self) -> Result<PathBuf, String> {
         self.target
             .as_ref()
@@ -149,6 +150,7 @@ impl Owner {
             .or_else(|| self.profile.as_ref().map(|p| p.join("saved")))
             .ok_or_else(|| crate::ui_text::text("archive-select-directory").into())
     }
+    #[cfg(test)]
     pub fn confirm(&mut self, shown: &Path) -> Result<(), String> {
         if self.directory()? != shown {
             return Err(crate::ui_text::text("archive-select-directory").into());

@@ -78,6 +78,7 @@ pub(in crate::desktop) unsafe fn moving_positions(
     )?);
     Ok(result)
 }
+#[cfg(test)]
 pub(super) fn anchored(anchor: RECT, work: RECT, width: i32, height: i32, overhang: i32) -> RECT {
     anchored_stack(anchor, work, width, height, 0, 0, overhang)
 }

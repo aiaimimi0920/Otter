@@ -15,8 +15,7 @@ const TERMINAL: usize = 7;
 #[derive(Clone, Copy)]
 pub(in crate::desktop) enum Unit {
     Px = 2,
-    Ms,
-    Mb,
+    Mb = 4,
     Days,
     Entries,
     Deg = 8,
@@ -25,7 +24,6 @@ pub(in crate::desktop) enum Unit {
 unsafe fn unit(hwnd: HWND) -> Option<&'static str> {
     match GetPropW(hwnd, FIELD).0 as usize {
         2 => Some("px"),
-        3 => Some("ms"),
         4 => Some("MB"),
         5 => Some(crate::ui_text::text("modal-unit-days")),
         6 => Some(crate::ui_text::text("modal-unit-entries")),

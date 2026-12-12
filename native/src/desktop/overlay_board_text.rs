@@ -1,10 +1,12 @@
 //! Captionless, buttonless Pin-aligned inline `EDIT` layer (`InlineBoardEdit`) for `OverlayBoard`:
 //! attaches directly at the canvas click/box/callout coordinates, auto-grows via DirectWrite as you type,
 //! preserves full Chinese IME composition, and commits on click-outside / `Ctrl+Enter` (or cancels on `Esc`).
+#[cfg(test)]
+use crate::text_annotation::{TextAlignV, TextAnnotation, TextBox, TextFont};
 use crate::{
     desktop::overlay_board_callout::InlineDraftSpec,
     stroke_style::Color,
-    text_annotation::{TextAlignH, TextAlignV, TextAnnotation, TextBox, TextFont},
+    text_annotation::TextAlignH,
     viewport::{Point, Viewport},
 };
 use std::{cell::Cell, sync::OnceLock};
@@ -12,7 +14,7 @@ use windows::{
     core::{w, Result, HSTRING},
     Win32::{
         Foundation::*,
-        Graphics::{DirectWrite::*, Gdi::*},
+        Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{EM_SETLIMITTEXT, EM_SETRECT, EM_SETSEL},
@@ -445,6 +447,7 @@ impl Drop for InlineBoardEdit {
 }
 
 /// Measure text with the exact `TextFont`, alignment, leader color, and callout tip from Pin `ToolProfiles`.
+#[cfg(test)]
 pub(in crate::desktop) fn build_text_annotation(
     content: &str,
     font: &TextFont,
@@ -454,6 +457,7 @@ pub(in crate::desktop) fn build_text_annotation(
     callout_tip: Option<Point>,
     min_width: Option<f32>,
 ) -> Option<(TextAnnotation, Point)> {
+    use windows::Win32::Graphics::DirectWrite::*;
     let factory = unsafe { crate::desktop::annotation_text::shared_factory() }.ok()?;
     let wide_family = HSTRING::from(font.family());
     let wide_text: Vec<u16> = content.encode_utf16().collect();

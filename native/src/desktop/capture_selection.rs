@@ -119,6 +119,7 @@ impl Selection {
             self.rect = None;
         }
     }
+    #[cfg(test)]
     pub fn update(&mut self, point: POINT) {
         self.motion(point, false, false);
     }
@@ -178,6 +179,7 @@ impl Selection {
             bottom: rect.bottom + dy,
         }
     }
+    #[cfg(test)]
     pub fn finish(&mut self, point: POINT) {
         self.update(point);
         self.release();

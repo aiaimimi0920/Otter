@@ -6,6 +6,7 @@ pub(super) struct Pending {
     revision: u64,
 }
 impl Application {
+    #[cfg(test)]
     pub(in crate::desktop::application) fn checkpoint_writes_stopped(&self) -> bool {
         self.workspace_checkpoint
             .as_ref()

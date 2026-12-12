@@ -387,6 +387,52 @@ pub fn detect_bgra(pixels: &[u8], width: u32, height: u32, key: &str) -> Option<
     detect_bgra_with_cancel(pixels, width, height, key, || false)
 }
 
+// Only the quantization step depends on strength. Drop the carrier table before
+// allocating scratch votes, then release both buffers before the next algorithm.
+fn frequency_candidates(
+    alg: Algorithm,
+    key: &str,
+    stopped: &impl Fn() -> bool,
+    extract: impl FnOnce() -> Vec<f32>,
+    step_size: fn(Strength) -> f32,
+) -> Option<[Option<Detection>; 3]> {
+    if stopped() {
+        return None;
+    }
+    let diffs = extract();
+    let mut votes = Vec::with_capacity(diffs.len());
+    let mut hits = [None, None, None];
+    let strengths = [Strength::Standard, Strength::Robust, Strength::Gentle];
+    for (i, strength) in strengths.into_iter().enumerate() {
+        if i != 0 && stopped() {
+            return None;
+        }
+        let step = step_size(strength);
+        votes.clear();
+        votes.extend(
+            diffs
+                .iter()
+                .map(|&value| -(value * std::f32::consts::PI * 2.0 / step).cos()),
+        );
+        hits[i] = decode_votes(&votes, alg, key);
+    }
+    Some(hits)
+}
+
+fn best_detection(
+    dct: [Option<Detection>; 3],
+    dwt: [Option<Detection>; 3],
+    lsb: Option<Detection>,
+) -> Option<Detection> {
+    // max_by takes the last equal score. Preserve v1's interleaved tie order.
+    dct.into_iter()
+        .zip(dwt)
+        .flat_map(|(a, b)| [a, b])
+        .flatten()
+        .chain(lsb)
+        .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
+}
+
 /// Check cancellation between extraction passes without changing the carrier order.
 pub fn detect_bgra_with_cancel(
     pixels: &[u8],
@@ -405,38 +451,28 @@ pub fn detect_bgra_with_cancel(
         return None;
     }
     let (w, h) = (width as usize, height as usize);
-    let strengths = [Strength::Standard, Strength::Robust, Strength::Gentle];
-    let mut candidates = Vec::new();
-    for s in strengths {
-        if stopped() {
-            return None;
-        }
-        if let Some(d) =
-            dct::extract(pixels, w, h, s, key).and_then(|v| decode_votes(&v, Algorithm::Dct, key))
-        {
-            candidates.push(d);
-        }
-        if stopped() {
-            return None;
-        }
-        if let Some(d) =
-            dwt::extract(pixels, w, h, s, key).and_then(|v| decode_votes(&v, Algorithm::Dwt, key))
-        {
-            candidates.push(d);
-        }
-    }
+    let dct = frequency_candidates(
+        Algorithm::Dct,
+        key,
+        &stopped,
+        || dct::differences(pixels, w, h, key),
+        dct::step_size,
+    )?;
+    let dwt = frequency_candidates(
+        Algorithm::Dwt,
+        key,
+        &stopped,
+        || dwt::differences(pixels, w, h, key),
+        dwt::step_size,
+    )?;
     if stopped() {
         return None;
     }
-    if let Some(d) = lsb::detect(pixels, key) {
-        candidates.push(d);
-    }
+    let lsb = lsb::detect(pixels, key);
     if stopped() {
         return None;
     }
-    candidates
-        .into_iter()
-        .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
+    best_detection(dct, dwt, lsb)
 }
 
 /// Render a high-contrast ×`gain` carrier diagnostic map in 32bpp PBGRA for the detector lens UI.

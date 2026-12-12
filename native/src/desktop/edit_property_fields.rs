@@ -67,6 +67,7 @@ mod controls;
 pub(super) use controls::shape_button_icon;
 pub(in crate::desktop) use controls::shape_icon;
 use controls::{action, color, field, number, shape_dropdown};
+#[cfg(test)]
 pub(super) fn fields(c: &Canvas) -> Vec<Field> {
     fields_for(c, HWND::default())
 }

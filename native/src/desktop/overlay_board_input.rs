@@ -1,7 +1,7 @@
 //! Pointer gesture execution for `OverlayBoard` backed by Pin's `Canvas` (`Editor` + `ToolProfiles` + `path_handles` + `selection_hit`).
 use super::{BoardOutcome, OverlayBoard, OverlaySpecial};
 use crate::{
-    desktop::{overlay_board_text::build_text_annotation, selection_hit},
+    desktop::selection_hit,
     editor::{Stroke, Tool},
     stroke_style::Color,
     viewport::{Point, Viewport},
@@ -191,6 +191,7 @@ impl OverlayBoard {
         }
     }
 
+    #[cfg(test)]
     pub fn finish_prompt_text(
         &mut self,
         start: Point,
@@ -215,7 +216,7 @@ impl OverlayBoard {
                 self.canvas.tool_profiles.callout_style.leader_color,
                 self.canvas.tool_profiles.callout_style.leader_alpha,
             ));
-            if let Some((ann, size)) = build_text_annotation(
+            if let Some((ann, size)) = crate::desktop::overlay_board_text::build_text_annotation(
                 &content,
                 &self.canvas.tool_profiles.text_font,
                 self.canvas.tool_profiles.text_align_h,

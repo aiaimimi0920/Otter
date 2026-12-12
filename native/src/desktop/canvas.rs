@@ -179,6 +179,7 @@ pub struct Canvas {
 mod document;
 
 impl Canvas {
+    #[cfg(test)]
     pub fn paint(&mut self, hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<()> {
         self.paint_display(hwnd, width, height, dpi, None)
     }

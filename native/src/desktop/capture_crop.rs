@@ -5,6 +5,7 @@ use windows::{
     Win32::Foundation::*,
 };
 
+#[cfg(test)]
 pub(super) fn rectangle(start: POINT, end: POINT, width: u32, height: u32) -> Option<RECT> {
     let x = |v: i32| v.clamp(0, width as i32);
     let y = |v: i32| v.clamp(0, height as i32);

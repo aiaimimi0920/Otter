@@ -203,6 +203,7 @@ impl Snapshot {
         }
         self.compose_inner(image, editor, wic, opacity, crate::pixels::reserve, stop)
     }
+    #[cfg(test)]
     pub(in crate::desktop) fn png(
         &self,
         image: &Image,

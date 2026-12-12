@@ -35,6 +35,7 @@ pub(super) enum Outcome {
 pub(super) struct Receipt {
     pub request_id: String,
     pub source: String,
+    #[cfg(test)]
     pub language: DisplayLanguage,
     pub revision: u64,
     pub outcome: Outcome,
@@ -151,6 +152,7 @@ impl Application {
         self.locale.result = Some(Receipt {
             request_id: request.request_id,
             source: request.source,
+            #[cfg(test)]
             language: status.language,
             revision: status.revision,
             outcome,

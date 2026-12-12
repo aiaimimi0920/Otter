@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::fs;
 #[cfg(test)]
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read},
@@ -16,7 +16,6 @@ use std::{
     },
     path::{Component, Path},
     sync::atomic::AtomicBool,
-    time::Duration,
 };
 use windows::Win32::{
     Foundation::{GENERIC_READ, HANDLE},
@@ -25,6 +24,7 @@ use windows::Win32::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
     },
 };
+#[cfg(test)]
 #[derive(Default, Debug)]
 pub(super) struct Report {
     pub removed: usize,
@@ -108,6 +108,7 @@ fn open(path: &Path) -> io::Result<(File, BY_HANDLE_FILE_INFORMATION)> {
     }
     Ok((file, info))
 }
+#[cfg(test)]
 fn retire_one(
     directory: &Path,
     record_path: &Path,

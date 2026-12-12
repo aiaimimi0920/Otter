@@ -112,6 +112,99 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
 }
 
 #[test]
+fn grouped_frequency_detection_keeps_v1_ties_and_cancellation_boundaries() {
+    let hit = |algorithm| {
+        Some(Detection {
+            algorithm,
+            payload: "test".into(),
+            confidence: 1.0,
+        })
+    };
+    let choose = |lsb| {
+        best_detection(
+            [None, hit(Algorithm::Dct), None],
+            [hit(Algorithm::Dwt), None, None],
+            lsb,
+        )
+        .unwrap()
+        .algorithm
+    };
+    assert_eq!(choose(None), Algorithm::Dct);
+    assert_eq!(choose(hit(Algorithm::Lsb)), Algorithm::Lsb);
+    let mut pixels = synthetic_bgra(128, 128);
+    embed_bgra(
+        &mut pixels,
+        128,
+        128,
+        "test",
+        Algorithm::Dct,
+        Strength::Standard,
+        "k",
+    )
+    .unwrap();
+    for cancel_at in 1..=9 {
+        let calls = std::cell::Cell::new(0);
+        let result = detect_bgra_with_cancel(&pixels, 128, 128, "k", || {
+            calls.set(calls.get() + 1);
+            calls.get() == cancel_at
+        });
+        assert_eq!(calls.get(), cancel_at.min(8));
+        assert_eq!(
+            result.map(|d| d.payload),
+            (cancel_at == 9).then(|| "test".to_owned())
+        );
+    }
+}
+
+#[test]
+fn each_strength_reuses_the_same_transform_and_preserves_vote_confidence() {
+    let (w, h) = (257, 197);
+    let mut base = synthetic_bgra(w, h);
+    for px in base.chunks_exact_mut(4).step_by(401) {
+        px.fill(0);
+    }
+    for alg in [Algorithm::Dct, Algorithm::Dwt] {
+        for (i, strength) in [Strength::Standard, Strength::Robust, Strength::Gentle]
+            .into_iter()
+            .enumerate()
+        {
+            let mut buf = base.clone();
+            embed_bgra(&mut buf, w, h, "verify", alg, strength, "key").unwrap();
+            let (diffs, steps) = if alg == Algorithm::Dct {
+                (
+                    dct::differences(&buf, w as usize, h as usize, "key"),
+                    [18., 28., 12.],
+                )
+            } else {
+                (
+                    dwt::differences(&buf, w as usize, h as usize, "key"),
+                    [14., 22., 8.],
+                )
+            };
+            let votes: Vec<_> = diffs
+                .iter()
+                .map(|&v| -(v * std::f32::consts::PI * 2.0 / steps[i]).cos())
+                .collect();
+            let reference = decode_votes(&votes, alg, "key").unwrap();
+            let once = frequency_candidates(
+                alg,
+                "key",
+                &|| false,
+                || diffs,
+                if alg == Algorithm::Dct {
+                    dct::step_size
+                } else {
+                    dwt::step_size
+                },
+            )
+            .unwrap();
+            assert_eq!(once[i].as_ref(), Some(&reference));
+            assert_eq!(detect_bgra(&buf, w, h, "key").unwrap(), reference);
+        }
+    }
+}
+
+#[test]
 fn dct_dwt_and_lsb_roundtrip_blind_detect_and_keep_high_psnr() {
     let (w, h) = (256, 192);
     let base = synthetic_bgra(w, h);
