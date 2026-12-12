@@ -12,6 +12,10 @@ pub mod native_protocol;
 pub mod scope;
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
+pub const PACKAGE_MARKER: &[u8] = concat!(env!("OTTER_HOOK_MARKER"), "\0").as_bytes();
+#[export_name = env!("OTTER_HOOK_MARKER")]
+pub static PACKAGE_ABI: u8 = 1;
+
 /// # Safety
 /// Called only by Windows WH_GETMESSAGE; for nonnegative code, LPARAM points to a valid MSG.
 #[no_mangle]

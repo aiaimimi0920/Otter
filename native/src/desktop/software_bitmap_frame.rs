@@ -1,21 +1,57 @@
 //! Temporary interaction frames: write content and borders with independent opacity into a premultiplied DIB together, without overwriting source images.
 use super::*;
 
+// Four independent 16-bit lanes (B, R, G, A); (v + (v >> 8)) >> 8
+// for v = channel * alpha + 128 is exact rounded division by 255.
+// The largest intermediate is 65407, so there is no cross-lane carry.
+#[inline]
+fn attenuate(pixel: [u8; 4], alpha: u8) -> [u8; 4] {
+    const MASK: u64 = 0x00ff_00ff_00ff_00ff;
+    let p = u64::from(u32::from_le_bytes(pixel));
+    let lanes = (p | (p << 24)) & MASK;
+    let v = lanes * u64::from(alpha) + 0x0080_0080_0080_0080;
+    let scaled = ((v + ((v >> 8) & MASK)) >> 8) & MASK;
+    ((scaled | (scaled >> 24)) as u32).to_le_bytes()
+}
+
 impl Bitmap {
+    /// Keep the presentation limit on content, allowing only the existing 16px outer ring.
+    pub fn padded(content: D2D_SIZE_U, padding: u32) -> Result<Self> {
+        if padding > 16 {
+            return Err(Error::new(E_INVALIDARG, "Invalid border padding"));
+        }
+        byte_count(content)?;
+        let size = D2D_SIZE_U {
+            width: content.width + 2 * padding,
+            height: content.height + 2 * padding,
+        };
+        Self::allocate(size, size.width as usize * size.height as usize * 4)
+    }
+
     /// Use the same premultiplied white border as complete interaction frames; the transparent center does not overwrite host content.
     pub fn border(size: D2D_SIZE_U, padding: u32, alpha: u8) -> Result<Self> {
         if padding > 16 || size.width <= 2 * padding || size.height <= 2 * padding {
             return Err(Error::new(E_INVALIDARG, "Invalid border geometry"));
         }
-        byte_count(D2D_SIZE_U {
-            width: size.width - 2 * padding,
-            height: size.height - 2 * padding,
-        })?;
-        let result = Self::allocate(size, size.width as usize * size.height as usize * 4)?;
+        let mut result = Self::padded(
+            D2D_SIZE_U {
+                width: size.width - 2 * padding,
+                height: size.height - 2 * padding,
+            },
+            padding,
+        )?;
+        result.fill_border(padding, alpha);
+        Ok(result)
+    }
+
+    /// The caller owns a fresh DIB or has already drained GDI after EndDraw.
+    pub fn fill_border(&mut self, padding: u32, alpha: u8) {
+        let size = self.size;
+        assert!(padding <= 16 && size.width > 2 * padding && size.height > 2 * padding);
         unsafe {
             let output = std::slice::from_raw_parts_mut(
-                result._bits.as_ptr().cast::<[u8; 4]>(),
-                (size.width * size.height) as usize,
+                self._bits.as_ptr().cast::<[u8; 4]>(),
+                self._lease.bytes() / 4,
             );
             for (y, row) in output.chunks_exact_mut(size.width as usize).enumerate() {
                 if y < padding as usize || y >= (size.height - padding) as usize {
@@ -26,20 +62,13 @@ impl Bitmap {
                 }
             }
         }
-        Ok(result)
     }
     pub fn framed(&self, padding: u32, opacity: f32, border: bool) -> Result<Self> {
-        if padding > 16 || !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
             return Err(Error::new(E_INVALIDARG, "Invalid zoom frame decoration"));
         }
-        // Content retains the original 8192/16M budget; add bounded space only for an outer ring at most 16px wide.
-        byte_count(self.size)?;
-        let size = D2D_SIZE_U {
-            width: self.size.width + 2 * padding,
-            height: self.size.height + 2 * padding,
-        };
-        let bytes = size.width as usize * size.height as usize * 4;
-        let result = Self::allocate(size, bytes)?;
+        let result = Self::padded(self.size, padding)?;
+        let size = result.size;
         unsafe {
             GdiFlush().ok()?;
             let source = std::slice::from_raw_parts(
@@ -50,7 +79,7 @@ impl Bitmap {
                 result._bits.as_ptr().cast::<[u8; 4]>(),
                 (size.width * size.height) as usize,
             );
-            let alpha = (opacity * 255.0).round() as u32;
+            let alpha = (opacity * 255.0).round() as u8;
             let edge = if border {
                 [crate::desktop::pin_border_style::alpha(opacity); 4]
             } else {
@@ -68,9 +97,11 @@ impl Bitmap {
                 let content = &mut row[padding as usize..(size.width - padding) as usize];
                 if alpha == 255 {
                     content.copy_from_slice(source);
+                } else if alpha == 0 {
+                    content.fill([0; 4]);
                 } else {
                     for (pixel, src) in content.iter_mut().zip(source) {
-                        *pixel = src.map(|c| ((u32::from(c) * alpha + 127) / 255) as u8);
+                        *pixel = attenuate(*src, alpha);
                     }
                 }
             }
@@ -82,6 +113,59 @@ impl Bitmap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_opacity_matches_every_channel_at_every_alpha() {
+        for alpha in 0..=255u8 {
+            for b in 0..=255u8 {
+                let src = [b, !b, b.rotate_left(3), b.wrapping_add(127)];
+                assert_eq!(
+                    attenuate(src, alpha),
+                    src.map(|c| ((u32::from(c) * u32::from(alpha) + 127) / 255) as u8),
+                    "pixel={src:?} alpha={alpha}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual paired 4K CPU measurement; not screen latency"]
+    fn preview_opacity_4k_kernel() {
+        use std::{hint::black_box, time::Instant};
+        const LEN: usize = 3840 * 2160;
+        let _budget = crate::pixels::reserve(LEN * 12).unwrap();
+        let source = (0..LEN)
+            .map(|i| (i as u32).wrapping_mul(2654435761).to_le_bytes())
+            .collect::<Vec<_>>();
+        let mut baseline = vec![[0u8; 4]; LEN];
+        let mut candidate = baseline.clone();
+        let mut timings = [Vec::new(), Vec::new()];
+        for i in 0..6 {
+            for path in [i % 2, 1 - i % 2] {
+                let alpha = black_box(153u8);
+                let start = Instant::now();
+                if path == 0 {
+                    for (dst, src) in baseline.iter_mut().zip(&source) {
+                        *dst = src.map(|c| ((u32::from(c) * u32::from(alpha) + 127) / 255) as u8);
+                    }
+                } else {
+                    for (dst, src) in candidate.iter_mut().zip(&source) {
+                        *dst = attenuate(*src, alpha);
+                    }
+                }
+                if i != 0 {
+                    timings[path].push(start.elapsed().as_micros());
+                }
+            }
+            assert!(baseline == candidate);
+        }
+        for sample in &mut timings {
+            sample.sort_unstable();
+        }
+        println!(
+            "preview-opacity 3840x2160 alpha=153 scalar_median_us={} packed_median_us={}",
+            timings[0][2], timings[1][2]
+        );
+    }
     #[test]
     fn stationary_border_matches_preview_edges_byte_for_byte() {
         for padding in [1, 2, 3, 8, 16] {

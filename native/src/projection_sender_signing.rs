@@ -14,6 +14,7 @@ impl Envelope {
         kind: &str,
         digest: &str,
         now: u64,
+        snapshot_only: bool,
     ) -> Result<Self, Error> {
         let actor = identity
             .device_id()
@@ -32,7 +33,11 @@ impl Envelope {
             server_origin: origin.into(),
             source: Source {
                 device_id: actor.into(),
-                session_id: format!("session:{}", guid()?),
+                session_id: if snapshot_only {
+                    format!("session:otter-snapshot:{}", guid()?)
+                } else {
+                    format!("session:{}", guid()?)
+                },
                 unit_id: unit.into(),
                 revision: 1,
             },

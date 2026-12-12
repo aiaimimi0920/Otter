@@ -20,6 +20,8 @@ mod move_tests;
 mod node_settings_tests;
 #[path = "workspace_chrome_occlusion_tests.rs"]
 mod occlusion;
+#[path = "pin_lifecycle_tests.rs"]
+mod pin_lifecycle;
 #[path = "workspace_chrome_port_visual_tests.rs"]
 mod port_visual_tests;
 #[path = "workspace_chrome_refresh_tests.rs"]

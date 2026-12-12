@@ -15,6 +15,13 @@ use std::{
     time::Instant,
 };
 
+impl crate::desktop::State {
+    /// Shared by all windows. A queued Loom intent is not the applied policy.
+    pub(in crate::desktop) fn force_redaction(&self) -> bool {
+        self.pin_interaction.get().force_redaction
+    }
+}
+
 pub(super) struct Save {
     pub(super) generation: String,
     id: String,

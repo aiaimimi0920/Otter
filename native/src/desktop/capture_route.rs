@@ -4,6 +4,15 @@ use crate::desktop::capture::Frame;
 
 use otter_core::capture_commit_intent::Intent;
 
+pub(super) fn freeze(
+    capture: impl FnOnce() -> Result<Frame>,
+    snapshot: impl FnOnce() -> Result<Vec<RECT>>,
+    select: impl FnOnce(Image, POINT, Vec<RECT>) -> Result<Option<(Image, POINT)>>,
+) -> Result<Option<(Image, POINT)>> {
+    let frame = capture()?;
+    select(frame.image, frame.origin, snapshot()?)
+}
+
 pub(super) struct Route {
     pub new_pin: bool,
     pub quick_region: bool,
@@ -15,7 +24,7 @@ impl Route {
         let (new_pin, region, preset_intent) = match command {
             COMMAND => (false, true, None),
             FULL_SCREEN => (false, false, None),
-            NEW_PIN => (true, true, None),
+            NEW_PIN | FROZEN => (true, true, None),
             NEW_FULL_PIN => (true, false, None),
             SILENT_OCR => (true, true, Some(Intent::SilentOcr)),
             QUICK_SAVE => (true, true, Some(Intent::QuickSave)),
@@ -56,6 +65,7 @@ mod tests {
             (COMMAND, false, true, None),
             (FULL_SCREEN, false, false, None),
             (NEW_PIN, true, true, None),
+            (FROZEN, true, true, None),
             (NEW_FULL_PIN, true, false, None),
             (SILENT_OCR, true, true, Some(Intent::SilentOcr)),
             (QUICK_SAVE, true, true, Some(Intent::QuickSave)),
@@ -74,6 +84,38 @@ mod tests {
             );
         }
         assert!(Route::resolve(usize::MAX).is_none());
+    }
+    #[test]
+    fn frozen_pixels_precede_window_enumeration_and_cancellation_drops_the_frame() {
+        for cancel in [true, false] {
+            let pixel = std::cell::Cell::new(17);
+            let result = freeze(
+                || {
+                    Ok(Frame {
+                        image: Image {
+                            width: 1,
+                            height: 1,
+                            pixels: vec![pixel.get(), 0, 0, 255].into(),
+                        },
+                        origin: POINT { x: -40, y: 8 },
+                    })
+                },
+                || {
+                    pixel.set(200);
+                    Ok(vec![])
+                },
+                |image, origin, _| {
+                    assert_eq!(pixel.get(), 200);
+                    assert_eq!(image.pixels[0], 17);
+                    Ok((!cancel).then_some((image, origin)))
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                result.map(|(image, p)| (image.pixels[0], p.x, p.y)),
+                (!cancel).then_some((17, -40, 8))
+            );
+        }
     }
     #[test]
     fn full_capture_never_enumerates_or_selects_and_preserves_pixels_and_origin() {

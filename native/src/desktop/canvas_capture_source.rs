@@ -3,6 +3,7 @@ use super::Canvas;
 // Clones share only the read-only original-file lease, never a document owner.
 #[derive(Clone)]
 pub struct CaptureSource {
+    pub(in crate::desktop) repeat: Option<crate::desktop::capture_monitors::RepeatArea>,
     pub(in crate::desktop) naming: Option<crate::desktop::capture_window_meta::Meta>,
     pub(in crate::desktop) session_meta: Option<serde_json::Value>,
     pub(in crate::desktop) original_lease: Option<std::sync::Arc<std::fs::File>>,
@@ -28,6 +29,7 @@ impl CaptureSource {
             )
         })?;
         Ok(Self {
+            repeat: None,
             naming: None,
             session_meta: Some(session_meta),
             original_lease: None,

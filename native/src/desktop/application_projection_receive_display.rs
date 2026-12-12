@@ -72,6 +72,15 @@ impl Application {
                 "Projection saved proof changed after presentation",
             ));
         }
+        // Only a verified, checkpointed and visibly presented card can offer
+        // an explicit copy. No clipboard access occurs on the receiving path.
+        if let Some(text) = &saved.held.snapshot_text {
+            crate::desktop::device_authorization_ui::sender::card::remember(
+                &doc.state,
+                &doc.state.canvas.borrow(),
+                Some(text.clone()),
+            );
+        }
         // Untargeted sharing has no server displayed contract; after real save/visibility proof, retain the journal and release the original Hold.
         if !saved.held.ticket().invitation().requires_receipt() {
             return Ok(crate::ui_text::text("app-projection-share-presented"));

@@ -74,7 +74,7 @@ fn occupied_primary_aborts_edits_but_restore_registers_other_available_keys() {
     transition(&mut actual, want, false, apply).unwrap();
     assert_eq!(
         actual.map(|v| v.is_some()),
-        [false, true, true, false, false, false, false, false, false, false]
+        [false, true, true, false, false, false, false, false, false, false, false]
     );
 }
 
@@ -104,7 +104,7 @@ fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
         for scroll in [false, true] {
             assert_eq!(
                 wanted(&p, true, enabled, suppressed, scroll).map(|c| c.is_some()),
-                [false, false, scroll, false, true, true, false, false, false, false]
+                [false, false, scroll, false, true, true, false, false, false, false, false]
             );
             assert_eq!(
                 wanted(&p, false, enabled, suppressed, scroll),
@@ -112,6 +112,25 @@ fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
             );
         }
     }
+}
+#[test]
+fn freeze_is_a_distinct_suppressible_chord_and_rejects_stale_messages() {
+    let policy = Policy::default();
+    let chord = wanted(&policy, true, true, false, false)[10].unwrap();
+    assert_eq!(chord.label(), "Ctrl+Shift+1");
+    let mut slots = fixture_defaults();
+    slots[10] = Some((996, chord));
+    let lp = LPARAM((49 << 16) | 6);
+    assert_eq!(
+        match_binding(slots, WPARAM(996), lp),
+        Some(super::super::capture_input::FROZEN)
+    );
+    assert_eq!(match_binding(slots, WPARAM(995), lp), None);
+    assert_eq!(
+        match_binding(slots, WPARAM(996), LPARAM((49 << 16) | 2)),
+        None
+    );
+    assert_eq!(wanted(&policy, true, true, true, false)[10], None);
 }
 #[test]
 fn whiteboard_binding_is_unbound_until_explicit_registration_and_rejects_stale_delivery() {

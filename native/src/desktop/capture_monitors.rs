@@ -1,5 +1,6 @@
 //! Physical rectangles only, including anonymous monitors; never enumerate window titles or devices.
 use crate::capture_loupe_layout::Bounds;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::{
     core::{Error, Result, BOOL},
     Win32::{Foundation::*, Graphics::Gdi::*},
@@ -47,4 +48,45 @@ pub(super) unsafe fn snapshot() -> Result<Vec<Bounds>> {
     }
     displays.sort_unstable();
     Ok(displays)
+}
+
+/// Volatile evidence for immediate re-capture, never decoded from saved metadata.
+/// A monitor move, DPI change or hotplug must not retarget a capture silently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RepeatArea {
+    pub rect: Bounds,
+    topology: Vec<Bounds>,
+    monitors: Vec<(usize, u32, u32)>,
+}
+impl RepeatArea {
+    pub fn bind(last: &crate::capture_last_region::Last) -> Option<Self> {
+        let rect = last.rect();
+        let topology = last.topology();
+        if !crate::capture_last_region::covered(rect, topology) {
+            return None;
+        }
+        Some(Self {
+            rect,
+            monitors: Self::identity(topology)?,
+            topology: topology.to_vec(),
+        })
+    }
+
+    fn identity(layout: &[Bounds]) -> Option<Vec<(usize, u32, u32)>> {
+        layout
+            .iter()
+            .map(|&[x, y, _, _]| unsafe {
+                let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL);
+                let (mut dx, mut dy) = (0, 0);
+                GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).ok()?;
+                Some((monitor.0 as usize, dx, dy))
+            })
+            .collect()
+    }
+
+    pub fn current(&self) -> bool {
+        unsafe { snapshot() }.is_ok_and(|layout| {
+            layout == self.topology && Self::identity(&layout).as_ref() == Some(&self.monitors)
+        })
+    }
 }

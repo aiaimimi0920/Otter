@@ -4,6 +4,21 @@ use crate::live_input::{Button, Event, MAX_SEQUENCE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub(crate) enum LeaseChange {
+    Applied,
+    // The rejected POST did not advance either actor sequence.
+    AlreadyReleased(RequesterCursor),
+}
+
+#[derive(Deserialize)]
+struct Denied {
+    error: Denial,
+}
+#[derive(Deserialize)]
+struct Denial {
+    code: String,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Capabilities(u16);
 impl Capabilities {
@@ -111,9 +126,10 @@ impl Control<'_> {
         binding: Binding<'_>,
         sequence: u64,
         acquire: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<LeaseChange, Error> {
         valid_binding(&binding, sequence)?;
-        let bytes = self.send(
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let (status, bytes) = self.exchange_until(
             "POST",
             &path(identity.session(), Some("control"))?,
             &serde_json::to_vec(
@@ -122,9 +138,34 @@ impl Control<'_> {
                 "action":if acquire {"acquire"}else{"release"},"leaseDurationMs":30_000}),
             )
             .map_err(|_| Error::Input)?,
-            Duration::from_secs(3),
+            deadline,
+            protocol::MAX_JSON,
+            None,
         )?;
-        self.validate_controller_reply(identity, acquire, &bytes)
+        // The last viewer socket may have dropped on Loom before our release arrives.
+        // Never replay it or treat a denial alone as success. Confirm no owner, same
+        // membership and epoch, then let the serial sender verify both actor cursors.
+        if !acquire
+            && status == 403
+            && protocol::parse::<Denied>(&bytes)
+                .is_ok_and(|denied| denied.error.code == "live_controller_release_denied")
+        {
+            let current = self.send_until(
+                "GET",
+                &path(identity.session(), None)?,
+                &[],
+                deadline,
+                protocol::MAX_JSON,
+            )?;
+            self.validate_controller_reply(identity, false, &current)?;
+            let snapshot =
+                Snapshot::parse(&current, identity.session()).map_err(Error::Protocol)?;
+            let cursor = join::recovery(&current, &snapshot, self.session.device_id())?;
+            return Ok(LeaseChange::AlreadyReleased(cursor));
+        }
+        let bytes = self.validated_response(status, bytes)?;
+        self.validate_controller_reply(identity, acquire, &bytes)?;
+        Ok(LeaseChange::Applied)
     }
     pub(super) fn validate_controller_reply(
         &self,

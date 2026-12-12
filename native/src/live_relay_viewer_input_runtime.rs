@@ -2,7 +2,10 @@
 use super::*;
 use crate::{
     live_input::MAX_SEQUENCE,
-    live_relay_http::{input::Binding, Control},
+    live_relay_http::{
+        input::{Binding, LeaseChange},
+        Control,
+    },
 };
 use std::time::Instant;
 #[path = "live_relay_viewer_input_queue.rs"]
@@ -132,8 +135,11 @@ impl Sender {
             if !requested || self.queue.releasing() {
                 if self.owned {
                     let sequence = self.next()?;
-                    target.change_controller(control, identity, sequence, false)?;
-                    self.cursor.control = sequence;
+                    match target.change_controller(control, identity, sequence, false)? {
+                        LeaseChange::Applied => self.cursor.control = sequence,
+                        LeaseChange::AlreadyReleased(cursor) if cursor == self.cursor => {}
+                        LeaseChange::AlreadyReleased(_) => return Err(HttpError::Cursor),
+                    }
                     self.owned = false;
                     self.queue.acknowledge(false);
                 }
@@ -142,7 +148,12 @@ impl Sender {
             if !self.owned || Instant::now() >= self.renew {
                 let sequence = self.next()?;
                 self.queue.mark_possible();
-                target.change_controller(control, identity, sequence, true)?;
+                if !matches!(
+                    target.change_controller(control, identity, sequence, true)?,
+                    LeaseChange::Applied
+                ) {
+                    return Err(HttpError::Input);
+                }
                 self.cursor.control = sequence;
                 self.owned = true;
                 self.renew = Instant::now() + Duration::from_secs(15);
@@ -178,7 +189,7 @@ impl RequestTarget {
         identity: &Identity,
         sequence: u64,
         acquire: bool,
-    ) -> Result<(), HttpError> {
+    ) -> Result<LeaseChange, HttpError> {
         match self {
             Self::Surface(t) => control.change_viewer_controller(
                 identity,
@@ -189,9 +200,9 @@ impl RequestTarget {
                 sequence,
                 acquire,
             ),
-            Self::LocalArt(t) => {
-                control.change_local_art_controller(identity, &t.proof, sequence, acquire)
-            }
+            Self::LocalArt(t) => control
+                .change_local_art_controller(identity, &t.proof, sequence, acquire)
+                .map(|_| LeaseChange::Applied),
             Self::Direct(_) => Err(HttpError::Input),
         }
     }

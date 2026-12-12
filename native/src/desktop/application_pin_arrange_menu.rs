@@ -162,7 +162,7 @@ impl Snapshot {
             }
             return self
                 .comparison
-                .execute(app, &Self::capture(app, id).comparison);
+                .execute(app, &Self::capture(app, id).comparison, cmd);
         }
         if super::stitch::handles(cmd) {
             if !self.instance.matches(&app.workspace)

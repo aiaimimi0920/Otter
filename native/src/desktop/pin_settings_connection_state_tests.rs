@@ -7,6 +7,41 @@ use crate::projection_delivery::{
 use std::sync::Arc;
 const ORIGIN: &str = "https://loom.example";
 #[test]
+fn device_connection_does_not_supply_or_hide_local_commands() {
+    use crate::loom_extension_snapshot::Snapshot;
+    let state = State::new(None, false).unwrap();
+    let projected = || {
+        let fields = unsafe { projection_fields::fields(&state, false) }.unwrap();
+        let label = |id| {
+            let field = fields.iter().flatten().find(|(f, _)| f.id == id).unwrap();
+            let Kind::Label { value, .. } = &field.0.kind else {
+                panic!("expected status")
+            };
+            value.clone()
+        };
+        (label(217), label(230))
+    };
+    let before = projected();
+    assert_eq!(before.1, crate::ui_text::text("pin-local-bridge"));
+    {
+        let mut view = state.authorization.borrow_mut();
+        view.connected = true;
+        view.loom_name = "Paired fixture".into();
+    }
+    let paired = projected();
+    assert_eq!(paired.0, "Paired fixture");
+    assert_eq!(paired.1, before.1);
+    let catalog = crate::extension_visual::tests::catalog_value();
+    state.extensions.borrow_mut().snapshot = Some(Arc::new(
+        Snapshot::parse(&serde_json::to_vec(&catalog).unwrap()).unwrap(),
+    ));
+    let connected = projected();
+    assert_eq!(connected.0, paired.0);
+    assert_eq!(connected.1, crate::ui_text::text("pin-local-none"));
+    assert!(state.authorization.borrow().request.is_none());
+}
+
+#[test]
 fn presentation_labels_do_not_change_command_identity_but_eligibility_does() {
     let fields = |label, value, enabled, active| {
         vec![vec![(

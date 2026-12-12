@@ -153,6 +153,49 @@ fn software_pixels_text_image_alpha_resize_and_failed_frames() {
     assert!(surface.ready);
 }
 
+#[test]
+fn padded_preview_binds_only_content_and_keeps_pending_pixels_across_rebind() {
+    let _apartment = Apartment::new().unwrap();
+    let size = D2D_SIZE_U {
+        width: 65,
+        height: 57,
+    };
+    let factory = factory();
+    let mut plain = SoftwareSurface::new(&factory, size).unwrap();
+    let mut padded = SoftwareSurface::with_padding(&factory, size, 3).unwrap();
+    plain.draw(paint).unwrap();
+    padded.draw(paint).unwrap();
+    assert_eq!(unsafe { padded.resource_target().GetPixelSize() }, size);
+    assert!(padded.prepare_present(false, 1.0).is_err());
+    assert!(padded.prepare_present(true, 0.5).is_err());
+    let frame = padded
+        .prepare_present(true, 1.0)
+        .unwrap()
+        .prepare_preview(3, true)
+        .unwrap();
+    let expected = plain.bitmap.framed(3, 1.0, true).unwrap().pixels();
+    assert_eq!(frame.fixture_pixels(), expected);
+    assert_eq!(Rc::strong_count(&padded.bitmap), 2);
+    assert!(padded
+        .draw(|_| panic!("pending frame was overwritten"))
+        .is_err());
+    assert!(padded.resize_with_padding(size, 17).is_err());
+    assert_eq!(padded.content_size(), size);
+    assert_eq!(padded.padding, 3);
+    padded.resize_with_padding(size, 16).unwrap();
+    padded
+        .draw(|target| {
+            unsafe { target.Clear(Some(&D2D1_COLOR_F::default())) };
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(padded.scratch.bytes(), 65 * 57 * 8);
+    let second = padded.prepare_present(true, 1.0).unwrap();
+    assert_eq!(second.fixture_pixels()[16 * (65 + 32) + 16], [0; 4]);
+    drop(padded);
+    assert_eq!(frame.fixture_pixels(), expected);
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     DefWindowProcW(hwnd, msg, wp, lp)
 }

@@ -127,6 +127,9 @@ fn in_flight_job_is_cancelled_immediately_on_expiry_or_sequence_change() {
             s.ai_path.borrow_mut().job = Some(Job {
                 cancel: cancel.clone(),
                 stamp,
+                base: s.canvas.borrow().image.as_ref().unwrap().pixels.downgrade(),
+                private: false,
+                bundle: None,
                 sequence: 17,
                 expires,
                 worker: Some(std::thread::spawn(move || {
@@ -149,6 +152,70 @@ fn in_flight_job_is_cancelled_immediately_on_expiry_or_sequence_change() {
             let _ = tx.send(());
             s.ai_path.borrow_mut().job.take();
         }
+    });
+}
+#[test]
+fn ai_bundle_binds_flat_png_to_explicit_mode_and_refuses_a_late_policy_change() {
+    use crate::viewport::Point;
+    windows_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let root = Root::new();
+        let doc = redacted_pin();
+        let (h, s) = (doc.window.0, &*doc.state);
+        {
+            let mut canvas = s.canvas.borrow_mut();
+            canvas
+                .editor
+                .insert_serial(Point { x: 48., y: 48. }, 8., "Arial")
+                .unwrap()
+                .unwrap();
+            let metadata = serde_json::json!({"kind":"region","sourceRect":{
+                "x": -16, "y": 2, "w": 64, "h": 64, "other": "nested-secret"
+            }, "captureBackend":"gdi", "extension":"unknown-secret"});
+            canvas.attach_capture(Some(
+                desktop::canvas::CaptureSource::from_session(&metadata.to_string()).unwrap(),
+            ));
+        }
+        let copy = || {
+            let menu = desktop::context_menu::build(s).unwrap();
+            assert_ne!(GetMenuState(menu.0, BUNDLE as u32, MF_BYCOMMAND), u32::MAX);
+            let offered = desktop::clipboard::capture_extension_copy(|| {
+                launch(h, s, root.0.clone(), 42, true).unwrap();
+                wait(s);
+                finish(h, s, || 42).unwrap();
+            });
+            assert_eq!(offered.len(), 1);
+            let json = String::from_utf16(offered[0].strip_suffix(&[0]).unwrap()).unwrap();
+            let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(data["format"], "otter.ai-context.v1");
+            let png = PathBuf::from(data["pngPath"].as_str().unwrap());
+            assert!(root.pngs().contains(&png));
+            let flat = desktop::export::decode_png(fs::read(&png).unwrap());
+            assert_eq!((flat.width, flat.height), (64, 64));
+            assert_eq!(&flat.pixels[(64 * 20 + 20) * 4..][..4], &[64, 64, 64, 255]);
+            assert!(fs::OpenOptions::new().write(true).open(png).is_err());
+            data
+        };
+        let normal = copy();
+        assert_eq!(normal["details"]["annotations"][0]["text"], "1");
+        assert_eq!(normal["details"]["capture"]["sourceRect"]["x"], -16);
+        assert!(!normal.to_string().contains("secret"));
+        launch(h, s, root.0.clone(), 43, true).unwrap();
+        wait(s);
+        let mut policy = s.pin_interaction.get();
+        policy.force_redaction = true;
+        s.pin_interaction.set(policy);
+        let stale = desktop::clipboard::capture_extension_copy(|| {
+            assert_eq!(finish(h, s, || 43).unwrap_err().code(), E_ABORT);
+        });
+        assert!(stale.is_empty());
+        assert_eq!(root.pngs().len(), 1);
+        let private = copy();
+        assert_eq!(
+            private,
+            serde_json::json!({"format":"otter.ai-context.v1","pngPath":private["pngPath"],"width":64,"height":64})
+        );
+        assert_eq!(root.pngs().len(), 2);
     });
 }
 #[test]

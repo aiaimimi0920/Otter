@@ -130,18 +130,112 @@ fn finish(job: &mut Job<Result<Work>>) -> Result<Work> {
     }
 }
 
+fn prepared(hwnd: HWND, slot: Slot<Result<Work>>) -> Panel<'static> {
+    let target = Arc::new(Target::Remote(crate::loom_remote_connection::Document {
+        schema_version: 1,
+        origin: "https://fixture.invalid".into(),
+        loom_id: "fixture-node".into(),
+        certificate_pem: "fixture certificate never used".into(),
+        device_id: Some("fixture-device".into()),
+    }));
+    Panel {
+        owner: hwnd,
+        slot,
+        current: &|_| true,
+        profile: PathBuf::from("C:/unused-mcp-fixture"),
+        draft: Some(Draft {
+            frame: Frozen {
+                png: vec![13, 37, 80].into(),
+                digest: "fixture-digest".into(),
+                dimensions: [1, 1],
+                preview: Image {
+                    width: 1,
+                    height: 1,
+                    pixels: vec![255; 4].into(),
+                },
+            },
+            targets: vec![target],
+        }),
+        ocr: Some(Zeroizing::new("confirmed OCR".into())),
+        cancel: Arc::new(Cancel::new()),
+        job: None,
+        attempted: false,
+        sequence: 0,
+    }
+}
+
+#[test]
+fn cancelling_ready_mcp_dialog_never_admits_an_upload() {
+    use std::cell::Cell;
+    struct CancelReady<'a> {
+        panel: Panel<'static>,
+        ready: &'a Cell<bool>,
+        submitted: &'a Cell<bool>,
+    }
+    impl ui::Panel for CancelReady<'_> {
+        unsafe fn init(&mut self, hwnd: HWND) {
+            self.panel.init(hwnd);
+            let draft = self.panel.draft.as_ref().unwrap();
+            options::ready(hwnd, &draft.targets, &draft.frame.digest);
+            self.panel.selected(hwnd);
+            self.ready.set(
+                GetDlgItem(Some(hwnd), ui::ACCEPT.into())
+                    .is_ok_and(|button| IsWindowEnabled(button).as_bool()),
+            );
+            if PostMessageW(
+                Some(hwnd),
+                WM_COMMAND,
+                WPARAM(IDCANCEL.0 as usize),
+                LPARAM(0),
+            )
+            .is_err()
+            {
+                let _ = EndDialog(hwnd, -1);
+            }
+        }
+        unsafe fn command(&mut self, hwnd: HWND, id: u16, code: u16) {
+            if id == ui::ACCEPT {
+                self.submitted.set(true);
+            } else {
+                self.panel.command(hwnd, id, code);
+            }
+        }
+        unsafe fn tick(&mut self, hwnd: HWND) {
+            self.panel.tick(hwnd);
+        }
+        unsafe fn draw(&self, item: &DRAWITEMSTRUCT) {
+            self.panel.draw(item);
+        }
+    }
+    workspace_window_fixture::with_private_desktop(|| unsafe {
+        let controls = Controls::new();
+        let slot = Slot::default();
+        let ready = Cell::new(false);
+        let submitted = Cell::new(false);
+        let panel = prepared(controls.hwnd, slot.clone());
+        let cancel = panel.cancel.clone();
+        ui::show(
+            controls.hwnd,
+            CancelReady {
+                panel,
+                ready: &ready,
+                submitted: &submitted,
+            },
+            tr("pin-mcp-title"),
+            tr("pin-mcp-confirm"),
+            &options::layout(),
+        )
+        .unwrap();
+        assert!(ready.get() && !submitted.get());
+        assert!(slot.is_idle() && cancel.is_stopped());
+    });
+}
+
 #[test]
 fn mcp_start_failure_preserves_consent_and_explicit_retry_sends_only_once() {
     workspace_window_fixture::with_private_desktop(|| unsafe {
         let controls = Controls::new();
         let hwnd = controls.hwnd;
-        let target = Arc::new(Target::Remote(crate::loom_remote_connection::Document {
-            schema_version: 1,
-            origin: "https://fixture.invalid".into(),
-            loom_id: "fixture-node".into(),
-            certificate_pem: "fixture certificate never used".into(),
-            device_id: Some("fixture-device".into()),
-        }));
         let slot = Slot::default();
         let (release, gate) = mpsc::channel();
         let mut occupied = slot
@@ -151,30 +245,8 @@ fn mcp_start_failure_preserves_consent_and_explicit_retry_sends_only_once() {
             })
             .unwrap()
             .unwrap();
-        let mut panel = Panel {
-            owner: hwnd,
-            slot: slot.clone(),
-            current: &|_| true,
-            profile: PathBuf::from("C:/unused-mcp-fixture"),
-            draft: Some(Draft {
-                frame: Frozen {
-                    png: vec![13, 37, 80].into(),
-                    digest: "fixture-digest".into(),
-                    dimensions: [1, 1],
-                    preview: Image {
-                        width: 1,
-                        height: 1,
-                        pixels: vec![255; 4].into(),
-                    },
-                },
-                targets: vec![target.clone()],
-            }),
-            ocr: Some(Zeroizing::new("confirmed OCR".into())),
-            cancel: Arc::new(Cancel::new()),
-            job: None,
-            attempted: false,
-            sequence: 0,
-        };
+        let mut panel = prepared(hwnd, slot);
+        let target = panel.draft.as_ref().unwrap().targets[0].clone();
         options::init(hwnd, true);
         options::ready(
             hwnd,

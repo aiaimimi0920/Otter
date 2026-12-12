@@ -1,7 +1,7 @@
 //! Real send admission outside callbacks; PNG/signing/full-session validation and binding candidates all run in the original Job's single background thread.
 use super::*;
 use crate::{
-    desktop::device_authorization_ui::sender::Selection,
+    desktop::device_authorization_ui::sender::{card, Selection},
     device_authorization_config::Config,
     projection_delivery_runtime::{Error as JobError, SenderInput},
 };
@@ -19,7 +19,24 @@ impl Application {
             crate::device_authorization_config::Error,
         >,
     ) {
-        self.start_sender_choice(Choice::Invitation(selection), Vec::new(), config);
+        self.start_sender_choice(Choice::Invitation(selection), Vec::new(), None, config);
+    }
+    pub(super) unsafe fn start_projection_card(
+        &mut self,
+        transfer: card::Transfer,
+        config: &mut impl FnMut(
+            &str,
+        ) -> std::result::Result<
+            Config,
+            crate::device_authorization_config::Error,
+        >,
+    ) {
+        self.start_sender_choice(
+            Choice::Device(transfer.target),
+            Vec::new(),
+            Some(transfer.consent),
+            config,
+        );
     }
     pub(in crate::desktop) unsafe fn start_projection_sender(
         &mut self,
@@ -44,12 +61,13 @@ impl Application {
             crate::device_authorization_config::Error,
         >,
     ) -> bool {
-        self.start_sender_choice(Choice::Device(selection), admission, config)
+        self.start_sender_choice(Choice::Device(selection), admission, None, config)
     }
     unsafe fn start_sender_choice(
         &mut self,
         selection: Choice,
         admission: Vec<crate::projection_delivery::sender::Selection>,
+        consent: Option<card::Consent>,
         config: &mut impl FnMut(
             &str,
         ) -> std::result::Result<
@@ -72,6 +90,19 @@ impl Application {
                 return Err(scope::stale());
             }
             let (mut scope, snapshot) = scope::Scope::capture(self, selection.unit())?;
+            if let Some(proof) = &consent {
+                let doc = self
+                    .documents
+                    .iter()
+                    .find(|doc| doc.state.unit_id == *selection.unit())
+                    .ok_or_else(scope::stale)?;
+                if !proof.matches(&doc.state) {
+                    return Err(scope::stale());
+                }
+                scope.card_privacy = Some(doc.state.force_redaction());
+            }
+            let snapshot_only = consent.is_some();
+            let text = consent.and_then(|proof| proof.text);
             if let Choice::Invitation(selection) = &selection {
                 scope.cancel = Some(selection.cancel.clone());
             }
@@ -130,7 +161,7 @@ impl Application {
                         if !admission.is_empty() {
                             Binding::admit_batch(&source, &admission).map_err(JobError::Sender)?;
                         }
-                        let frame = if let Some(editing) = &editing {
+                        let mut frame = if let Some(editing) = &editing {
                             snapshot.frozen_send_frame(
                                 &source,
                                 unit.as_str(),
@@ -143,6 +174,10 @@ impl Application {
                                 .one_way(&source, unit.as_str(), lease.preparation_cancel())
                                 .map_err(|_| JobError::Sender(SenderError::Snapshot))?
                         };
+                        if let Some(text) = text {
+                            frame.png = crate::projection_delivery::card::attach(&frame.png, &text)
+                                .map_err(JobError::Sender)?;
+                        }
                         let intent = store
                             .prepare_tracked(
                                 crate::projection_delivery::sender::Preparation {
@@ -152,6 +187,7 @@ impl Application {
                                     device: lease.device_id(),
                                     now_ms: now().map_err(|_| JobError::Stopped)?,
                                 },
+                                snapshot_only,
                                 lease.preparation_cancel(),
                                 |intent| track(Request::new(intent, root.clone())),
                             )

@@ -235,6 +235,18 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
             crate::ui_text::text("toast-ocr-offline")
         );
 
+        let empty = crate::extension_visual::tests::catalog_value();
+        doc.state.extensions.borrow_mut().snapshot = Some(Arc::new(
+            Snapshot::parse(&serde_json::to_vec(&empty).unwrap()).unwrap(),
+        ));
+        super::start_with_sequence(doc.window.0, &doc.state, sample_image(), origin, 1, || {
+            panic!("a missing command must not start a connection")
+        });
+        assert_eq!(
+            silent_capture_toast::test_title(),
+            crate::ui_text::text("toast-ocr-missing")
+        );
+
         let data = ocr_catalog();
         doc.state.extensions.borrow_mut().snapshot = Some(Arc::new(
             Snapshot::parse(&serde_json::to_vec(&data).unwrap()).unwrap(),

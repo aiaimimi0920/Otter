@@ -1,4 +1,4 @@
-//! BGRA readback for explicit Live snapshots; no desktop capture or CPU-pixel copying on the continuous presentation path.
+//! BGRA readback for explicit Live snapshots and local alerts, never on the presentation path.
 use super::Texture;
 use crate::{capture_color::SdrFrame, live_frames::Frame};
 use std::{
@@ -15,6 +15,8 @@ use windows::{
         Dxgi::{Common::*, DXGI_ERROR_WAS_STILL_DRAWING},
     },
 };
+#[path = "live_texture_readback_grid.rs"]
+mod grid;
 
 struct CachedStaging {
     device: usize,
@@ -89,6 +91,16 @@ unsafe fn read_inner(
     reserve: impl Fn(usize) -> Option<crate::byte_budget::Lease>,
     scratch: Option<&mut Option<CachedStaging>>,
 ) -> Result<SdrFrame, Error> {
+    transfer(frame, cancel, reserve, scratch, None)
+}
+
+unsafe fn transfer(
+    frame: &Texture,
+    cancel: &AtomicBool,
+    reserve: impl Fn(usize) -> Option<crate::byte_budget::Lease>,
+    scratch: Option<&mut Option<CachedStaging>>,
+    grid: Option<grid::Grid>,
+) -> Result<SdrFrame, Error> {
     check(cancel)?;
     let texture = frame.texture();
     let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -103,6 +115,9 @@ unsafe fn read_inner(
         || desc.SampleDesc.Quality != 0
     {
         return Err(Error::Layout);
+    }
+    if let Some(grid) = grid {
+        (desc.Width, desc.Height) = grid.size();
     }
     let size =
         crate::viewport::checked_image_bytes(desc.Width, desc.Height).ok_or(Error::Layout)?;
@@ -141,7 +156,11 @@ unsafe fn read_inner(
     let result = (|| {
         let mut output_lease = reserve(size).ok_or(Error::Budget)?;
         check(cancel)?;
-        context.CopyResource(&staging.texture, texture);
+        if let Some(grid) = grid {
+            grid.copy(&context, texture, &staging.texture, cancel)?;
+        } else {
+            context.CopyResource(&staging.texture, texture);
+        }
         context.Flush();
         let mapped = wait(cancel, Duration::from_millis(250), || {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();

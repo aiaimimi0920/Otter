@@ -158,6 +158,24 @@ fn disappearing_fixed_chrome_cannot_be_reinterpreted_as_historical_content() {
             assert_eq!(session.append(changed, &cancel), Err(Error::ChangedEdges));
             assert_eq!(session.frame_count(), 3);
             assert_eq!(&*session.compose(&cancel).unwrap().pixels, &*output.pixels);
+            // A clean resample still aligns to the last accepted frame, including
+            // the content behind the disappearing bar, in all four directions.
+            assert_eq!(
+                session.append(make(27), &cancel),
+                Ok(Append::Added {
+                    origin: if reverse { -27 } else { 27 }
+                })
+            );
+            let recovered = session.compose(&cancel).unwrap();
+            assert_eq!(
+                &*recovered.pixels,
+                pixels(axis, 0, (1000, 1001), reverse, 91)
+            );
+            assert_eq!(session.frame_count(), 4);
+            assert_eq!(
+                &*session.preview(&cancel).unwrap().pixels,
+                &*recovered.pixels
+            );
         }
     }
 }

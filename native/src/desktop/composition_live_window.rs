@@ -24,6 +24,8 @@ mod placement;
 mod popup_window;
 #[path = "composition_live_publication.rs"]
 pub(in crate::desktop) mod publication;
+#[path = "composition_live_watch.rs"]
+pub(super) mod watch;
 #[path = "composition_live_wheel.rs"]
 mod wheel;
 use std::{
@@ -41,6 +43,7 @@ use windows::{
 };
 
 struct State {
+    watch: watch::Control,
     region_board: RefCell<Option<crate::live_frames::Observer<Texture>>>,
     popup: Cell<bool>,
     popup_noactivate: Cell<bool>,
@@ -93,11 +96,11 @@ impl State {
         self.drag_starting.set(false);
         self.input.borrow_mut().cancel();
         self.closed.set(true);
+        self.watch.stop(hwnd);
         unsafe {
             self.pin.board.stop(hwnd);
         }
-        let host = self.host.borrow_mut().take();
-        drop(host);
+        drop(self.host.take());
     }
 }
 
@@ -171,6 +174,7 @@ impl LiveWindow {
             register()?;
             let unit_id = crate::desktop::document_state::new_unit_id()?;
             let state = Box::new(State {
+                watch: Default::default(),
                 region_board: Default::default(),
                 popup: Cell::new(false),
                 popup_noactivate: Cell::new(false),
@@ -483,7 +487,7 @@ unsafe fn paint(hwnd: HWND, state: &State) -> Result<()> {
         }
         state.with_host(|host| {
             host.set_opacity(state.opacity.get())?;
-            host.set_chrome_flags(state.pin.chrome_flags());
+            host.set_chrome_flags(state.chrome_flags());
             host.set_live_board(Some(state.pin.board.clone()));
             host.set_chrome_visible(crate::desktop::application::chrome::live_frame(
                 &state.chrome,

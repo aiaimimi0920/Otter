@@ -87,6 +87,55 @@ impl Batch {
 mod tests {
     use super::*;
     #[test]
+    fn loom_surface_stream_v1_delivery_and_restart_contract() {
+        use serde_json::{json, Value};
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../protocol/fixtures/surface-stream.v1.json"
+        ))
+        .unwrap();
+        let after = fixture["after"].as_u64().unwrap();
+        let delivery = &fixture["delivery"];
+        let parse =
+            |value: &Value, cursor| Batch::parse(&serde_json::to_vec(value).unwrap(), cursor);
+        let verify = |batch: Batch| {
+            assert_eq!((batch.after(), batch.next(), batch.reset()), (1, 3, false));
+            assert_eq!(batch.messages().len(), 1);
+            let event: Value = serde_json::from_str(batch.messages()[0].get()).unwrap();
+            assert_eq!(
+                event,
+                json!({"method":"loom.surface.patch","params":{"deviceId":"device-a","revision":7}})
+            );
+        };
+        verify(parse(delivery, after).unwrap());
+        if let Ok(actual) = std::env::var("OTTER_JOINT_SURFACE_STREAM_V1") {
+            verify(Batch::parse(actual.as_bytes(), after).unwrap());
+            assert_eq!(serde_json::from_str::<Value>(&actual).unwrap(), *delivery);
+        }
+        for field in ["protocolVersion", "reset", "next", "messages"] {
+            let mut changed = delivery.clone();
+            changed.as_object_mut().unwrap().remove(field);
+            let result = parse(&changed, after);
+            match field {
+                "next" => assert_eq!(result.unwrap().next(), after),
+                "messages" => assert!(result.unwrap().messages().is_empty()),
+                _ => assert_eq!(
+                    result.unwrap_err(),
+                    Error::Json,
+                    "surface-stream.v1 missing {field}"
+                ),
+            }
+        }
+        let restart = &fixture["restart"];
+        assert_eq!(parse(restart, 100).unwrap_err(), Error::Cursor);
+        let fresh = parse(restart, 0).unwrap();
+        assert!(fresh.reset() && fresh.messages().is_empty() && fresh.next() == 1);
+        let mut full = delivery.clone();
+        full["messages"] = Value::Array(vec![delivery["messages"][0].clone(); 512]);
+        assert_eq!(parse(&full, after).unwrap().messages().len(), 512);
+        full["messages"].as_array_mut().unwrap().push(json!({}));
+        assert_eq!(parse(&full, after).unwrap_err(), Error::Json);
+    }
+    #[test]
     fn cursor_defaults_and_reset_are_preserved_without_applying_messages() {
         let batch = Batch::parse(br#"{"protocolVersion":"loom.surface-stream.v1","reset":true,"messages":[{"method":"future","params":{}}]}"#, 7).unwrap();
         assert_eq!(batch.next(), 7);

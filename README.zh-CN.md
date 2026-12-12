@@ -17,6 +17,8 @@
 
 Otter 是一款免费开源的 Windows 原生桌面截图与视觉创作工作台，基于 Win32、Direct2D 与 DirectComposition 构建，零 WebView 开销。独立运行即可完成快速截图、桌面钉图、精细标注、像素测量与屏幕录制；接入 Loom 后，还能在桌面上直接串联 OCR、翻译、可视化 Art 节点流程与跨设备双向投射。
 
+开发版：[冻结截图与原位对比、敏感信息预检、AI 批注包、实时提醒和定向投送](./docs/features/CAPTURE_REVIEW_HANDOFF.md)。普通截图仍用 `Ctrl+1`，先冻结再选区用 `Ctrl+Shift+1`。快捷键设置界面仍在 Loom。
+
 <details open>
 <summary><strong>桌面工作流预览</strong> · 展开 / 收起动画</summary>
 

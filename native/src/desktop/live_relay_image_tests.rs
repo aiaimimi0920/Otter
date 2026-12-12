@@ -76,6 +76,29 @@ fn jpeg() -> Vec<u8> {
     }
 }
 #[test]
+fn loom_live_jpeg_v1_fixture_requires_negotiation_and_decodes_both_panels() {
+    let _apartment = super::super::Apartment::new().unwrap();
+    let bytes = include_bytes!("../../../protocol/fixtures/live-jpeg-v1.nllv");
+    let budget = Budget::new(bytes.len());
+    assert!(matches!(
+        Frame::from_message(bytes.to_vec(), Profile::Legacy, &budget),
+        Err(crate::live_relay_receive::Error::Profile)
+    ));
+    let frame = Frame::from_message(bytes.to_vec(), Profile::Jpeg, &budget).unwrap();
+    let meta = frame.metadata();
+    assert_eq!((meta.codec, meta.epoch, meta.frame_id), (Codec::Jpeg, 1, 9));
+    let image = decode(&frame).unwrap();
+    assert_eq!((image.width, image.height), (64, 32));
+    for (x, expected) in [(8, [20u8, 15, 230, 255]), (55, [15, 231, 20, 255])] {
+        let offset = (16 * 64 + x) * 4;
+        let pixel = &image.pixels[offset..offset + 4];
+        assert!(
+            pixel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 3),
+            "x={x}: {pixel:?}"
+        );
+    }
+}
+#[test]
 fn actual_wic_jpeg_decodes_exact_dimensions_and_rejects_lies_and_corruption() {
     let _apartment = super::super::Apartment::new().unwrap();
     let bytes = jpeg();

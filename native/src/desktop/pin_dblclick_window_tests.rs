@@ -5,6 +5,7 @@ use otter_core::pin_interaction_policy::{PinDoubleClickAction as Action, PinInte
 unsafe fn inject(f: &Fixture, action: Action) {
     f.state.pin_interaction.set(PinInteractionPolicy {
         double_click_action: action,
+        ..Default::default()
     });
 }
 unsafe fn click(f: &Fixture) {

@@ -168,18 +168,22 @@ impl Store {
         file::open(root, cancel)
     }
     pub fn prepare(&self, request: Preparation<'_>, cancel: &AtomicBool) -> Result<Intent, Error> {
-        self.prepare_tracked(request, cancel, |_| {})
+        self.prepare_tracked(request, false, cancel, |_| {})
     }
     /// Background only. Register original intent immediately after successful disk commit, including commits returning errors for retained recovery copies.
     /// tracker grants no network permission and cannot reenter Store; original Job still hands off privilege-reduction responsibility on failure.
     pub(crate) fn prepare_tracked(
         &self,
         request: Preparation<'_>,
+        snapshot_only: bool,
         cancel: &AtomicBool,
         track: impl FnOnce(Intent),
     ) -> Result<Intent, Error> {
         check(cancel)?;
         request.selection.validate()?;
+        if snapshot_only && request.selection.target.is_none() {
+            return Err(Error::Format);
+        }
         // prepare on the same Store also serializes identity reads, preventing cooperative identity-file locks from causing same-key concurrent failures.
         let mut state = self.0.state.lock().map_err(|_| Error::Changed)?;
         self.baseline(&state, cancel)?;
@@ -198,6 +202,11 @@ impl Store {
             .iter()
             .find(|old| &old.selection == request.selection)
         {
+            // A new confirmation is never permission to replay an older card
+            // (or to silently convert a standing projection into a snapshot).
+            if snapshot_only || old.prepared.envelope.snapshot_only() {
+                return Err(Error::Changed);
+            }
             old.prepared
                 .envelope
                 .verify_source(identity)
@@ -226,6 +235,7 @@ impl Store {
             request.frame.kind.as_str(),
             &snapshot.digest,
             request.now_ms,
+            snapshot_only,
         )
         .map_err(|_| Error::Identity)?;
         let record = Record {

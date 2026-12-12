@@ -109,11 +109,12 @@ fn run(mode: u8) {
             [crate::device_authorization_owner::Event::Authorized { .. }]
         ));
         let color = Arc::new(AtomicUsize::new(0));
+        let held = interactive && data["disconnectHeld"] == true;
         let mut wgc = (mode == 3 && std::env::var_os("OTTER_LIVE_WGC_JOINT").is_some())
             .then(|| wgc::Capture::start(&mut app));
         let active = if wgc.is_some() {
             None
-        } else if mode == 4 {
+        } else if mode == 4 || held {
             Some(capture_stream(&mut app, color.clone()))
         } else {
             Some(capture_joint(
@@ -154,7 +155,7 @@ fn run(mode: u8) {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        std::fs::write(root.join("source-ready.json"),serde_json::to_vec(&serde_json::json!({"session":app.remote_sessions.source_session(&identity).unwrap(),"menu":true,"application":true})).unwrap()).unwrap();
+        observe::record(root, "source-ready.json", &serde_json::to_vec(&serde_json::json!({"session":app.remote_sessions.source_session(&identity).unwrap(),"menu":true,"application":true})).unwrap());
         let mut progress = observe::Progress::default();
         let mut recovery = reconnect::Progress::default();
         let mut changed = false;
@@ -162,7 +163,9 @@ fn run(mode: u8) {
             if let Some(wgc) = &mut wgc {
                 wgc.poll(root, &mut app);
             }
-            if mode == 4 && root.join("source-pixels-change").exists() {
+            if (mode == 4 && root.join("source-pixels-change").exists())
+                || (held && root.join("source-input-released-live-again.json").exists())
+            {
                 color.store(1, Ordering::Release);
             }
             app.poll_live_sources_with(&mut |origin| config(origin));

@@ -5,6 +5,36 @@ use windows::{
     core::{s, Error, Result, PCWSTR},
     Win32::{Foundation::*, System::LibraryLoader::*, UI::WindowsAndMessaging::*},
 };
+#[cfg(test)]
+#[path = "live_hook_package_tests.rs"]
+mod package_tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Component {
+    Missing,
+    Unreadable,
+    Mismatch,
+}
+impl Component {
+    fn failure(self) -> Error {
+        match self {
+            Self::Missing => Error::new(ERROR_FILE_NOT_FOUND.to_hresult(), "Live hook DLL missing"),
+            Self::Unreadable => Error::new(
+                ERROR_BAD_EXE_FORMAT.to_hresult(),
+                "Live hook DLL could not be loaded",
+            ),
+            Self::Mismatch => Error::new(
+                ERROR_REVISION_MISMATCH.to_hresult(),
+                "Live hook package or ABI mismatch",
+            ),
+        }
+    }
+    pub(crate) fn classify(error: &Error) -> Option<Self> {
+        [Self::Missing, Self::Unreadable, Self::Mismatch]
+            .into_iter()
+            .find(|c| c.failure().code() == error.code())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -37,16 +67,26 @@ impl Hooks {
             .ok_or_else(|| Error::new(E_FAIL, "Live executable directory missing"))?
             .join("otter_live_hover_hook.dll");
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        if matches!(path.try_exists(), Ok(false)) {
+            return Err(Component::Missing.failure());
+        }
         unsafe {
             let module = LoadLibraryExW(
                 PCWSTR(wide.as_ptr()),
                 None,
                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
-            )?;
+            )
+            .map_err(|_| Component::Unreadable.failure())?;
             let mut owner = Self {
                 hooks: Vec::new(),
                 module,
             };
+            // No metadata function call across an unknown ABI. This compatibility check
+            // runs after Windows loads the image; it is not publisher authentication.
+            let marker = windows::core::PCSTR(otter_live_hover_hook::PACKAGE_MARKER.as_ptr());
+            if GetProcAddress(module, marker).is_none() {
+                return Err(Component::Mismatch.failure());
+            }
             let exports = match kind {
                 Kind::Layer => [
                     (WH_GETMESSAGE, s!("otter_live_layer_get")),
@@ -59,13 +99,17 @@ impl Hooks {
                     (WH_CALLWNDPROCRET, s!("otter_live_native_return")),
                 ],
             };
-            for (kind_id, name) in exports
+            let callbacks = exports
                 .into_iter()
                 .take(if kind == Kind::Hover { 1 } else { 3 })
-            {
+                .map(|(kind_id, name)| {
+                    GetProcAddress(module, name)
+                        .map(|proc| (kind_id, proc))
+                        .ok_or_else(|| Component::Mismatch.failure())
+                })
+                .collect::<Result<Vec<_>>>()?;
+            for (kind_id, proc) in callbacks {
                 target.validate()?;
-                let proc = GetProcAddress(module, name)
-                    .ok_or_else(|| Error::new(E_FAIL, "Live hook export missing"))?;
                 owner.hooks.push(SetWindowsHookExW(
                     kind_id,
                     Some(std::mem::transmute::<

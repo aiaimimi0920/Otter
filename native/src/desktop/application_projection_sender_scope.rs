@@ -23,6 +23,7 @@ pub(in crate::desktop::application) struct Scope {
     pixels: snapshot::Stamp,
     geometry: Option<geometry::Captured>,
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub card_privacy: Option<bool>,
 }
 impl Scope {
     pub(in crate::desktop::application) unsafe fn capture(
@@ -100,6 +101,7 @@ impl Scope {
             pixels: snapshot.stamp(),
             geometry,
             cancel: None,
+            card_privacy: None,
         };
         Ok((captured, snapshot))
     }
@@ -108,6 +110,11 @@ impl Scope {
             .cancel
             .as_ref()
             .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire))
+            && self.card_privacy.is_none_or(|private| {
+                app.documents.iter().any(|doc| {
+                    doc.state.unit_id == self.unit && doc.state.force_redaction() == private
+                })
+            })
             && self.workspace.matches(&app.workspace)
             && display_matches(
                 app,

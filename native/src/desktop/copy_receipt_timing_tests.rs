@@ -160,6 +160,7 @@ fn pin_dblclick_copy_closes_only_after_confirmed_publication() {
             state.canvas.borrow_mut().software_renderer = true;
             state.pin_interaction.set(PinInteractionPolicy {
                 double_click_action: PinDoubleClickAction::CopyAndClose,
+                ..Default::default()
             });
             let pin = desktop::document_window::DocumentWindow::create(
                 desktop::workspace_window_fixture::register(),

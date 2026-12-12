@@ -60,6 +60,7 @@ pub(super) enum Request {
     Projection(projection::Request),
     ProjectionTargets,
     SendProjection(sender::Selection),
+    SendSnapshot(Box<sender::card::Transfer>),
     ShareProjection(share::SourceSelection),
     SendProjectionGroup(sender::groups::Selection),
     StopProjectionGroup(sender::groups::StopSelection),

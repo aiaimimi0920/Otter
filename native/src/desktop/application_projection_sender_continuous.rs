@@ -60,6 +60,7 @@ impl Application {
             .flat_map(|index| index.entries())
             .filter_map(|binding| {
                 if binding.stopped()
+                    || (binding.envelope().snapshot_only() && binding.linked())
                     || origin.as_deref() != Some(binding.envelope().origin())
                     || !self.projection_sender_inclusion(binding)
                 {
@@ -147,7 +148,8 @@ impl Application {
                     })
             });
         let source = self.projection_source_snapshot(&unit)?;
-        if source.is_some() || initialize {
+        let snapshot_only = expected.envelope().snapshot_only();
+        if !snapshot_only && (source.is_some() || initialize) {
             let id = expected.envelope().projection_id().to_owned();
             if self.start_projection_source(unit, Some(vec![id]), false, config) {
                 return Ok(());
@@ -155,10 +157,13 @@ impl Application {
             return Err(scope::stale());
         }
         let (scope, snapshot) = scope::Scope::capture(self, &unit)?;
-        let render = !self.projection_sender.updates.entries[index]
-            .stamp
-            .as_ref()
-            .is_some_and(|stamp| stamp.matches(self));
+        // A one-shot transfer can poll its initial receipt but must never
+        // prepare the current editor contents as a later revision.
+        let render = !snapshot_only
+            && !self.projection_sender.updates.entries[index]
+                .stamp
+                .as_ref()
+                .is_some_and(|stamp| stamp.matches(self));
         let origin = expected.envelope().origin();
         let prepared = config(origin).map_err(|_| scope::stale())?;
         if self

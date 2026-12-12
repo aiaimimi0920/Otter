@@ -2,6 +2,8 @@
 
 | Path to verify | Procedure |
 | --- | --- |
+| Signed first recognition, mixed Live DLLs, paint measurements and second Windows host | [Isolated native gates](#isolated-native-gates) · [0.3.6 results / 中文](OTTER_LOOM_036_ACCEPTANCE.md) |
+| Redacted PNG → local and paired Loom → authorized MCP read | [Visual context joint testing](#visual-context-joint-testing) |
 | Single Loom, device/group catalog visibility, and actual presentation after automatic acceptance | [Two-machine acceptance](#two-machine-acceptance) |
 | Loom-managed pin double-click policy: authenticated HTTPS, publication, receipt, and restart | [Pin interaction joint testing](#pin-interaction-joint-testing) |
 | QR/link v2: account invitations, PNG sync between two Loom instances on one machine, reopening and unlinking | [Account PNG joint testing](#account-png-joint-testing) |
@@ -12,6 +14,128 @@
 | Image Search: reordered and missing candidates against a loopback provider | [Image Search Art joint testing](#image-search-art-joint-testing) |
 | Background removal: transparent PNG on the formal output port, retained after rejection | [Background removal Art joint testing](#background-removal-art-joint-testing) |
 | Internal archive and startup after extraction | [Internal ZIP and runtime startup](WINDOWS_NATIVE_BUILD.md#internal-zip-and-runtime-startup) |
+
+## Isolated native gates
+
+Start with the unfiltered Windows Nextest inventory in [Pin interaction joint testing](#pin-interaction-joint-testing).
+Use absolute paths to current test binaries, not the resident applications.
+Use fresh local C: scratch directories for `TEMP` and `TMP` and record SHA-256.
+Never put signing keys, control roots, login tokens or real screenshots in evidence.
+
+- **First recognition.** Build `loom-daemon` (Debug). In a disposable directory
+  under TEMP use Loom's CI test-key procedure (`loom-plugin.exe keygen`
+  in Loom's `.github/workflows/ci.yml`), **not** release credentials.
+  Use the same throwaway `test-only.json` for both Debug packages and catalog,
+  publisher ID `neuro.official` only in this isolated trust store.
+  Use `Build-LoomOcrCapabilityPackage.ps1` with resources matching the plugin lock
+  and `Build-LoomCapabilityPackage.ps1` with `loom-text-translation-host`;
+  place the complete outputs under `ocr/` and `text/`. For recovery, provide
+  the reviewed llama.cpp CPU distribution under `llama/` and the catalog-pinned
+  Qwen2.5 1.5B Q4_K_M GGUF. Use the plugin's `resources/ocr/fixtures`.
+  The caller owns staging and disposal of the key and binaries.
+  Expect a cancelled Apply with no copy, a retry with one intercepted UTF-16
+  payload, then a fresh pin's toolbar **Recognize without copying** with zero
+  writes and one current attachment qualified for sensitive-data review.
+  Only the menu choice is injected; require one `ocr_review_without_copy=true`
+  marker. This does not access the user's clipboard.
+  Omitting `--model` does **not** test translation recovery.
+- **Live components.** Use the runtime test EXE, the same-build packaged DLL,
+  and a trusted earlier DLL with its independently recorded digest. This loads
+  code: never pass an unknown DLL. `--native-test` also exercises synthetic
+  region selection, selector hierarchy, edit/close and JPEG decode in each layout.
+- **Paint.** Run each ignored measurement in its own process. Save the printed
+  samples, not captures. The source is 3840×2160; compare the actual host size,
+  DPI and scale reported by the probe (Windows can cap the window). Timings are
+  synchronous message processing, including the idle timer for zoom. Compare
+  both cumulative commit peaks and `peak_growth` per phase. Shrink/restore
+  must not add half a 4K BGRA frame (16,588,800 bytes) to the prior peak.
+  For opaque bordered previews verify `direct_framed` against `submits`.
+  `wheel_dispatch_p95_us` excludes settle, but is not scanout latency.
+
+```powershell
+python -I scripts/tests/first-recognition.py --loom $loom --native $native --fixtures $fixtures --artifacts $staging --model $gguf
+python -I scripts/tests/live-hook-package.py $runtime $currentDll $oldDll --old-sha256 $reviewedHash --native-test $native
+$suite = 'desktop::application::chrome::tests::window_tests::pin_lifecycle'
+foreach ($case in 'isolated_500_pin_lifecycles','repaint::single_4k_pin_repaint','repaint::three_4k_pin_repaint') {
+  & $native --exact "${suite}::$case" --ignored --nocapture --test-threads=1
+  if ($LASTEXITCODE) { throw $case }
+}
+```
+
+### Optional second Windows computer
+
+Require permission on both computers, synchronized clocks, an already verified
+SSH alias, Python and a logged-in standard session matching the peer user.
+Only after explicit approval set `OTTER_PEER_INTERACTIVE=1`: each peer invocation
+uses a temporary Limited, on-demand interactive task and unregisters it on exit.
+Without that flag the SSH session itself needs DPAPI and graphics. Do not change
+firewall, service accounts or timeouts to make a run pass.
+
+Run from Otter in a dedicated shell. Set `$daemonTests` to the current
+`loom-daemon` library test binary. Use an unused peer suffix for each build.
+The SSH reverse forward is loopback-only for the ephemeral TLS device port;
+no admin or MCP read credentials are sent to the peer. Assert **one** pass
+per exact case (a zero-match Rust test invocation also exits successfully).
+
+```powershell
+$env:OTTER_NATIVE_TEST_EXE = $native
+$env:OTTER_PEER_SSH = '<verified-alias>'
+$env:OTTER_PEER_ROOT = 'C:/Users/Public/nas_home/AI/GameEditor/linshi/otter-joint-REPLACE'
+$env:OTTER_JOINT_RECEIVER_LAUNCHER = (Resolve-Path scripts/tests/joint-peer.py).Path
+$env:OTTER_PEER_INTERACTIVE = '1'
+python -I scripts/tests/joint-peer.py --stage $native
+if ($LASTEXITCODE) { throw 'peer staging failed' }
+foreach ($case in @(
+  'live_media_device_auth::otter_visual_native_joint_loopback',
+  'live_media_device_auth::otter_visual_paired_sender_only',
+  'live_media_device_auth::otter_two_pin_receivers_late_receipt_and_restart',
+  'projection_http::native_joint::native_pair_text_snapshot_display_receipt',
+  'projection_http::native_joint::native_pair_display_update_and_unlink',
+  'local_art_http::live_native_held_input_disconnect',
+  'local_art_http::live_h264_native_source_viewer_media_disconnect_recovery',
+  'local_art_http::live_direct_native_joint_updates_and_revocation'
+)) {
+  $env:OTTER_PROJECTION_JOINT_DIR = Join-Path $env:TEMP ('projection-peer-' + [guid]::NewGuid().ToString('N'))
+  $result = & $daemonTests --exact "tests::$case" --ignored --test-threads=1 --nocapture
+  if ($LASTEXITCODE) { throw $case }
+  $last = $result | Where-Object { $_ -match '^test result:' } | Select-Object -Last 1
+  if (!$last -or $last -notmatch '^test result: ok\. 1 passed; 0 failed;') { throw $case }
+  $result
+}
+```
+
+Check that no owned task, tunnel or child survives. After checking paths and
+ownership, remove only that run's staged files and synthetic settings. The
+first case is a local control; the others require the peer for two-machine
+evidence. Record roles, both builds, DPI, transport, receiver observations and
+first failure as in the [results table](OTTER_LOOM_036_ACCEPTANCE.md).
+This does not replace the ordinary UI checklist below.
+
+The text case injects a synthetic multiline paste and explicit choices. It
+checks the selected target, PNG text bytes, presented pixels, enabled copy
+offer and exact copy source without invoking clipboard APIs. Acknowledgement
+must change from `awaiting_confirmation` to `displayed` for the same unit;
+editing the sender must leave revision 1 and its digest unchanged. For a
+local control omit the peer variables and launcher and use a fresh directory.
+
+## Visual context joint testing
+
+Use the Windows Otter workspace inventory below to identify the library test
+EXE containing `desktop::loom_mcp_push_entry::tests::loom_visual_sender_joint`.
+In the independent Loom checkout, run:
+
+```powershell
+$env:OTTER_NATIVE_TEST_EXE = '<absolute path to the Otter library test EXE>'
+cargo test --locked --offline -p loom-daemon --lib tests::live_media_device_auth::otter_visual_native_joint_loopback -- --exact --ignored --nocapture
+```
+
+The two processes use temporary state and synthetic pixels only. Verify both
+receipts, denial with screen-only scope, non-consuming listing, exact PNG
+digest and solid redaction, and one winner for simultaneous burn reads. This
+exercises loopback HTTP and a paired, pinned HTTPS device, not a physical LAN.
+Run the separate dialog, stale OCR, invalid receipt and inbox expiry tests too.
+For manual acceptance, cancel before confirmation and check the inbox stays
+empty, then send to a second machine and verify the selected Loom and lease.
 
 ## Pin interaction joint testing
 

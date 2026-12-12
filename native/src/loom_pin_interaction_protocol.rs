@@ -5,7 +5,7 @@ use otter_core::pin_interaction_policy::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: &str = "neuro.otter.pin-interaction.v1";
+pub const PROTOCOL: &str = "neuro.otter.pin-interaction.v2";
 pub const MAX_JSON: usize = 8 * 1024;
 pub const ENDPOINT: &str = "/v1/otter/pin-interaction-report";
 pub const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -88,11 +88,18 @@ mod tests {
     fn loom_pin_interaction_protocol_rejects_foreign_stale_and_unbounded_input() {
         let valid = json!({"protocol":PROTOCOL,"loomId":"a","deviceId":"b","receiverGeneration":GEN,
             "request":{"requestId":"req","expectedRevision":0,"receiverGeneration":GEN,
-                "expiresAt":12000,"validForMs":10000,"policy":{"doubleClickAction":"minify"}}});
+                "expiresAt":12000,"validForMs":10000,"policy":{"doubleClickAction":"minify", "forceRedaction":true}}});
         let parse = |v: &Value, generation| {
             Snapshot::parse(&serde_json::to_vec(v).unwrap(), "a", "b", generation, 11000)
         };
-        assert!(parse(&valid, Some(GEN)).is_ok());
+        assert!(
+            parse(&valid, Some(GEN))
+                .unwrap()
+                .request
+                .unwrap()
+                .policy
+                .force_redaction
+        );
         assert!(parse(&valid, None).is_err());
         let mut boot = valid.clone();
         boot["request"] = Value::Null;
@@ -102,6 +109,7 @@ mod tests {
             ("deviceId", "different"),
             ("receiverGeneration", "wrong"),
             ("protocol", "neuro.otter.shortcuts.v1"),
+            ("protocol", "neuro.otter.pin-interaction.v1"),
         ] {
             let mut changed = valid.clone();
             changed[field] = value.into();
@@ -114,7 +122,11 @@ mod tests {
             ("validForMs", json!(0)),
             ("validForMs", json!(15001)),
             ("expectedRevision", json!(MAX_REVISION)),
-            ("policy", json!({"doubleClickAction":"something-else"})),
+            (
+                "policy",
+                json!({"doubleClickAction":"something-else","forceRedaction":true}),
+            ),
+            ("policy", json!({"doubleClickAction":"minify"})),
         ] {
             let mut changed = valid.clone();
             changed["request"][field] = value;

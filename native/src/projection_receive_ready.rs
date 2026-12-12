@@ -53,9 +53,17 @@ impl Ready {
     }
     pub fn transfer(self, destination: &Lease, now: u64) -> Result<(Verified, super::Hold), Error> {
         self.validate(destination, now)?;
+        let snapshot_text = self
+            .value
+            .envelope()
+            .snapshot_only()
+            .then(|| crate::projection_delivery::card::read(self.value.png()))
+            .flatten()
+            .map(Arc::from);
         Ok((
             self.value,
             super::Hold {
+                snapshot_text,
                 lease: self.lease,
                 _slot: self._slot,
                 intent: self.intent,

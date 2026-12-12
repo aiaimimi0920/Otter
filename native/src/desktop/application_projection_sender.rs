@@ -157,6 +157,7 @@ impl Application {
                 view.request,
                 Some(
                     Request::SendProjection(_)
+                        | Request::SendSnapshot(_)
                         | Request::ShareProjection(_)
                         | Request::SendProjectionGroup(_)
                         | Request::StopProjectionGroup(_)
@@ -176,6 +177,9 @@ impl Application {
             },
             Some(Request::SendProjection(selection)) => unsafe {
                 self.start_projection_sender(selection, config);
+            },
+            Some(Request::SendSnapshot(transfer)) => unsafe {
+                self.start_projection_card(*transfer, config);
             },
             Some(Request::SendProjectionGroup(selection)) => unsafe {
                 self.start_projection_group(selection, config);

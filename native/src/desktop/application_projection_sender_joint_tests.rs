@@ -7,6 +7,15 @@ mod collaboration;
 mod fixture;
 #[path = "application_projection_receiver_joint_tests.rs"]
 mod receiver;
+#[path = "application_projection_snapshot_joint.rs"]
+mod snapshot;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    SameLoom,
+    Offline,
+    TextSnapshot,
+}
 
 unsafe fn binding(app: &Application) -> Binding {
     app.workspace_checkpoint
@@ -37,20 +46,31 @@ unsafe fn cycle(app: &mut Application, f: &fixture::Fixture) {
 #[test]
 #[ignore = "launched only by isolated real Loom HTTPS projection fixture"]
 fn native_sender_joint_real_loom_updates_reads_stops_and_restores() {
-    run(false);
+    run(Scenario::SameLoom);
 }
 #[test]
 #[ignore = "launched only by isolated two real Loom HTTPS offline fixture"]
 fn native_sender_joint_two_loom_offline_updates_and_stops() {
-    run(true);
+    run(Scenario::Offline);
 }
-fn run(offline: bool) {
+#[test]
+#[ignore = "isolated same-Loom native text snapshot sender and receiver"]
+fn native_sender_joint_same_loom_text_snapshot() {
+    run(Scenario::TextSnapshot);
+}
+fn run(scenario: Scenario) {
     let _serial = serial();
     let _com = Apartment::new().unwrap();
     let (f, client, store) = fixture::Fixture::load();
-    assert_eq!(f.peer.is_some(), offline);
+    assert_eq!(f.peer.is_some(), scenario == Scenario::Offline);
     unsafe {
         let mut app = application(&f.profile);
+        if scenario == Scenario::TextSnapshot {
+            snapshot::paste(&mut app);
+        } else {
+            // Exercise flat PNG updates, not the separate collaborative document channel.
+            super::updates::mosaic(&app);
+        }
         app.authorization.borrow_mut().origin = Some(f.origin.clone());
         app.authorization.borrow_mut().consent.install_paused(true);
         app.authorization_owner
@@ -77,12 +97,16 @@ fn run(offline: bool) {
             .iter()
             .position(|target| target.id() == f.target)
             .unwrap();
-        ui::execute(
-            app.documents[0].window.0,
-            &app.documents[0].state,
-            ui::sender::BASE + target,
-        )
-        .unwrap();
+        if scenario == Scenario::TextSnapshot {
+            snapshot::queue(&app, target);
+        } else {
+            ui::execute(
+                app.documents[0].window.0,
+                &app.documents[0].state,
+                ui::sender::BASE + target,
+            )
+            .unwrap();
+        }
         process(&mut app, &f);
         wait_remote(&app);
         process(&mut app, &f);
@@ -94,7 +118,7 @@ fn run(offline: bool) {
         settle(&mut app);
         process(&mut app, &f);
         let first = binding(&app);
-        if offline {
+        if scenario == Scenario::Offline {
             let value = serde_json::to_value(&first).unwrap();
             assert_eq!(value["link"]["offlineTransport"]["origin"], f.origin);
             assert_eq!(value["target"]["peerId"], f.peer.as_deref().unwrap());
@@ -103,6 +127,10 @@ fn run(offline: bool) {
         assert_eq!(first.revision(), 1);
         assert!(!first.linked());
         let journal = std::fs::read(f.profile.join("projection-sender.json")).unwrap();
+        if scenario == Scenario::TextSnapshot {
+            return snapshot::finish(app, &f, &first, &journal);
+        }
+        assert!(!first.envelope().snapshot_only());
         f.publish("created.json", &json!({"envelope":first.envelope(),"revision":first.revision(),"digest":first.digest()}));
         f.wait("accepted");
         // Remote acceptance synchronizes only the original association's receipt, without creating a second invitation or fabricating displayed.
@@ -119,6 +147,7 @@ fn run(offline: bool) {
                 pixels: [0, 255, 0, 255].repeat(32 * 32).into(),
             })
             .unwrap();
+        super::updates::mosaic(&app);
         app.documents[0]
             .state
             .canvas

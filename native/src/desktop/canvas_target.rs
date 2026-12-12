@@ -38,13 +38,28 @@ impl super::Canvas {
         hwnd: windows::Win32::Foundation::HWND,
         size: Common::D2D_SIZE_U,
         dpi: u32,
+        preview_padding: u32,
     ) -> Result<()> {
-        if self.target.is_some() {
+        // Only a fully opaque ULW multiplier lets the original PBGRA center
+        // and independently attenuated border share one submission unchanged.
+        let preview_padding = if self.pinned
+            && self.software_renderer
+            && (self.window_opacity * 255.0).round() == 255.0
+        {
+            preview_padding
+        } else {
+            0
+        };
+        if let Some(target) = self.target.as_mut() {
+            if let RenderSurface::Software(surface) = &mut target.surface {
+                surface.set_preview_padding(size, preview_padding)?;
+            }
             return Ok(());
         }
         let prepared = self.creation_admission.attempt(|| {
             let surface = if self.software_renderer {
-                RenderSurface::software_mode(&self.factory, size, self.pinned).map_err(Into::into)
+                RenderSurface::software_mode(&self.factory, size, self.pinned, preview_padding)
+                    .map_err(Into::into)
             } else if self.compatibility_renderer {
                 RenderSurface::legacy(&self.factory, hwnd, size, dpi, self.pinned)
             } else {

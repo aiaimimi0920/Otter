@@ -150,6 +150,8 @@ impl Surface {
             };
             if visible {
                 self.chrome.draw(target, size, flags);
+            } else if flags.notice.is_some() {
+                self.chrome.notice(target, size, flags);
             }
             let ended = target.EndDraw(None, None);
             painted.and(board_drawn).and(ended)

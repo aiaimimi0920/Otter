@@ -8,6 +8,8 @@ use crate::{
     workspace_id::UnitId,
 };
 use std::sync::Arc;
+#[path = "device_projection_card_ui.rs"]
+pub(in crate::desktop) mod card;
 #[path = "device_projection_groups_ui.rs"]
 pub(in crate::desktop) mod groups;
 pub(in crate::desktop) const BASE: usize = 0x1601;

@@ -112,6 +112,15 @@ impl Detect {
             None => self.initial()?.compose(cancel),
         }
     }
+    pub(super) fn compose_first(&mut self, cancel: &AtomicBool) -> Result<Composite, Error> {
+        let session = self.session.as_ref().ok_or(Error::UnconfirmedEdges)?;
+        let first = Self::new(session.first_frame()).with_output(self.output)?;
+        let output = first.compose(cancel)?;
+        // The reply's frame count and direction must describe the delivered image.
+        // A failed composition must not discard the tentative edge evidence.
+        *self = first;
+        Ok(output)
+    }
     pub fn preview(&self, cancel: &AtomicBool) -> Result<Composite, Error> {
         match &self.session {
             Some(session) => session.preview(cancel),

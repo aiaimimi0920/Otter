@@ -1,0 +1,19 @@
+{
+  "producer": "Loom@75cfd7b872fabd7c61521bb0fbc79249d1ad75a2",
+  "after": 1,
+  "deviceId": "device-a",
+  "delivery": {
+    "protocolVersion": "loom.surface-stream.v1",
+    "next": 3,
+    "reset": false,
+    "messages": [
+      { "method": "loom.surface.patch", "params": { "deviceId": "device-a", "revision": 7 } }
+    ]
+  },
+  "restart": {
+    "protocolVersion": "loom.surface-stream.v1",
+    "next": 1,
+    "reset": true,
+    "messages": []
+  }
+}

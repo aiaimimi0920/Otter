@@ -51,6 +51,9 @@ impl Update {
     }
     pub(crate) fn body(&self, active: &Active) -> Result<Pixels, Error> {
         active.check()?;
+        if active.intent().envelope().snapshot_only() {
+            return Err(Error::Changed);
+        }
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Body<'a> {

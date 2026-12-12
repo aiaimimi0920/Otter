@@ -16,12 +16,87 @@ pub(super) struct Spec {
     pub(super) command: String,
     pub(super) input: Value,
 }
-pub(super) fn run(session: &mut Session, mut spec: Spec, port: &Port) -> Result<(), Error> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Cause {
+    Cancelled,
+    InvalidInput,
+    RuntimeFault,
+    Remote,
+    Denied,
+    Unavailable,
+    Timeout,
+    Protocol,
+    Worker,
+}
+
+impl Cause {
+    // Never log a remote message, an arbitrary remote code, or the user's text.
+    pub(super) fn classify(error: &Error) -> Self {
+        match error {
+            Error::Cancelled => Self::Cancelled,
+            Error::Remote { code, .. } => match code.as_str() {
+                "invalid_input" => Self::InvalidInput,
+                "runtime_fault" => Self::RuntimeFault,
+                _ => Self::Remote,
+            },
+            Error::Denied | Error::AuthorityChanged => Self::Denied,
+            Error::Unavailable | Error::Closed | Error::Hook(_) => Self::Unavailable,
+            Error::Timeout => Self::Timeout,
+            _ => Self::Protocol,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Extension,
+    Ocr,
+    Translation,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Failure(Step, Cause);
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self(Step::Extension, Cause::classify(&error))
+    }
+}
+impl Failure {
+    pub(super) fn worker() -> Self {
+        Self(Step::Extension, Cause::Worker)
+    }
+    pub(super) fn at(command: &str, error: Error) -> Self {
+        let step = match command {
+            OCR => Step::Ocr,
+            TRANSLATE => Step::Translation,
+            _ => Step::Extension,
+        };
+        Self(step, Cause::classify(&error))
+    }
+    pub(super) fn notice(&self) -> Option<(&'static str, &'static str)> {
+        if self.1 == Cause::Cancelled {
+            return None;
+        }
+        Some(match self.0 {
+            Step::Ocr => ("integration-ocr-incomplete", "integration-ocr-retry"),
+            Step::Translation => (
+                "integration-translation-incomplete",
+                "integration-translation-retry",
+            ),
+            Step::Extension => (
+                "integration-extension-incomplete",
+                "integration-extension-retry",
+            ),
+        })
+    }
+}
+
+pub(super) fn run(session: &mut Session, mut spec: Spec, port: &Port) -> Result<(), Failure> {
     if !session
         .snapshot()
         .is_some_and(|s| s.same_catalog(&spec.catalog))
     {
-        return Err(Error::AuthorityChanged);
+        return Err(Error::AuthorityChanged.into());
     }
     if let Some(translation) = match spec.command.as_str() {
         OCR_OVERLAY => Some(false),
@@ -66,7 +141,7 @@ pub(super) fn run(session: &mut Session, mut spec: Spec, port: &Port) -> Result<
         });
         if let Some(kind) = toggle_type {
             if kind != crate::extension_visual::TRANSLATION {
-                return Err(Error::Unsupported);
+                return Err(Error::Unsupported.into());
             }
             permitted_toggle(&spec, true)?;
             if matches!(
@@ -79,14 +154,18 @@ pub(super) fn run(session: &mut Session, mut spec: Spec, port: &Port) -> Result<
         match input(port)? {
             Some(value) => value,
             None => {
-                spec.context = invoke(session, &spec, OCR, json!({}), port)?;
-                input(port)?.ok_or(Error::Unavailable)?
+                spec.context = invoke(session, &spec, OCR, json!({}), port)
+                    .map_err(|error| Failure::at(OCR, error))?;
+                input(port)
+                    .and_then(|value| value.ok_or(Error::Unavailable))
+                    .map_err(|error| Failure::at(OCR, error))?
             }
         }
     } else {
         spec.input.clone()
     };
-    invoke(session, &spec, &spec.command, input, port)?;
+    invoke(session, &spec, &spec.command, input, port)
+        .map_err(|error| Failure::at(&spec.command, error))?;
     Ok(())
 }
 fn permitted_toggle(spec: &Spec, translation: bool) -> Result<(), Error> {

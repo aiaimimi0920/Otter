@@ -14,24 +14,45 @@ pub struct Submission {
     bitmap: Rc<Bitmap>,
     pinned: bool,
     opacity: f32,
+    direct_padding: u32,
 }
 impl Submission {
+    #[cfg(test)]
+    pub(in crate::desktop) fn directly_framed(&self) -> bool {
+        self.direct_padding != 0
+    }
+    #[cfg(test)]
+    pub(in crate::desktop) fn fixture_pixels(&self) -> Vec<[u8; 4]> {
+        assert!(self.bitmap.size.width <= 288 && self.bitmap.size.height <= 288);
+        self.bitmap.pixels()
+    }
     #[cfg(test)]
     pub(in crate::desktop) unsafe fn fixture_pixel(&self, x: i32, y: i32) -> COLORREF {
         GetPixel(self.bitmap.dc(), x, y)
     }
-    pub(in crate::desktop) fn framed(self, padding: u32, border: bool) -> Result<Self> {
+    pub(in crate::desktop) fn prepare_preview(self, padding: u32, border: bool) -> Result<Self> {
+        if self.direct_padding != 0 {
+            if !border || self.direct_padding != padding {
+                return Err(Error::new(E_INVALIDARG, "Preview border geometry changed"));
+            }
+            return Ok(self);
+        }
+        if padding == 0 && !border {
+            return Ok(self);
+        }
         Ok(Self::new(
             Rc::new(self.bitmap.framed(padding, self.opacity, border)?),
             true,
             1.0,
+            0,
         ))
     }
-    pub(super) fn new(bitmap: Rc<Bitmap>, pinned: bool, opacity: f32) -> Self {
+    pub(super) fn new(bitmap: Rc<Bitmap>, pinned: bool, opacity: f32, direct_padding: u32) -> Self {
         Self {
             bitmap,
             pinned,
             opacity,
+            direct_padding,
         }
     }
     /// Callers own the target HWND and call after releasing Canvas/State borrows; confirm presentation counts only on success.

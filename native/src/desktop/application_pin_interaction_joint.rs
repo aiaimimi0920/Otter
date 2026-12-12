@@ -86,6 +86,10 @@ fn loom_pin_interaction_receiver_joint() {
         }
         let settings = app.naming_document.pin_interaction().unwrap();
         assert_eq!(
+            app.documents[0].state.force_redaction(),
+            settings.policy.force_redaction
+        );
+        assert_eq!(
             app.documents[0].state.pin_interaction.get(),
             settings.policy
         );

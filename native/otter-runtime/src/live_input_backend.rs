@@ -22,6 +22,7 @@ pub enum Error {
     BrowserScroll(String),
     BrowserTransition(String),
     BrowserHover(String),
+    HookPackage(crate::live_native_hooks::Component),
     NativePopup(String),
     PopupScope(String),
     ControlRevoked,
@@ -317,7 +318,7 @@ impl live_input::Backend for Backend {
                 if self.hover_binding.is_none() {
                     self.hover_binding = Some(
                         crate::live_hover_binding::Binding::new(&self.root, owner)
-                            .map_err(|e| Error::BrowserHover(e.to_string()))?,
+                            .map_err(|e| Error::binding(e, Error::BrowserHover))?,
                     );
                 }
                 self.hover_binding

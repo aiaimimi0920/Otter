@@ -94,6 +94,7 @@ impl Context {
             [crate::device_authorization_owner::Event::Authorized { .. }]
         ));
     }
+    #[track_caller]
     pub unsafe fn spin(&self, app: &mut Application, ready: impl Fn(&mut Application) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

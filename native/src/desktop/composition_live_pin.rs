@@ -10,13 +10,15 @@ pub(super) struct Pin {
     pub guide: super::super::chrome::GuideState,
 }
 
-impl Pin {
+impl State {
     pub(super) fn chrome_flags(&self) -> super::super::chrome::ChromeFlags {
-        let hovered = self.guide.corner_hovered.get();
+        let hovered = self.pin.guide.corner_hovered.get();
         super::super::chrome::ChromeFlags {
-            selected: self.selected.get(),
+            notice: self.watch.notice(),
+            selected: self.pin.selected.get(),
             corner_hovered: hovered,
-            show_guide: !self.board.is_active() && (hovered || self.guide.intro_visible.get()),
+            show_guide: !self.pin.board.is_active()
+                && (hovered || self.pin.guide.intro_visible.get()),
         }
     }
 }

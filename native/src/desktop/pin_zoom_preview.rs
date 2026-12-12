@@ -16,8 +16,18 @@ use windows::{
         },
     },
 };
+#[path = "pin_zoom_retained.rs"]
+mod retained;
 #[path = "pin_zoom_preview_window.rs"]
 mod window;
+pub(super) use retained::refresh_snapshot;
+pub(in crate::desktop) use retained::reuse;
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::desktop) static SUBMITS: Cell<u32> = const { Cell::new(0) };
+    pub(in crate::desktop) static DIRECT_FRAMES: Cell<u32> = const { Cell::new(0) };
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Click {
@@ -72,6 +82,14 @@ pub(super) struct Preview {
     padding: Cell<u32>,
     locked: Cell<bool>,
     quarantined: Cell<bool>,
+    retained: RefCell<Option<retained::Frame>>,
+    epoch: Cell<u64>,
+}
+pub(super) fn invalidate(state: &State) {
+    if let Some(p) = state.pin_animation.preview.borrow().as_ref() {
+        p.epoch.set(p.epoch.get().wrapping_add(1));
+        p.retained.take();
+    }
 }
 /// Release transient user-mode software rendering buffers once a stationary preview is parked in DWM.
 /// If a parked pin is later resized across DPI or zoomed again, `Preview::prepare` lazily rebuilds `Canvas`.
@@ -157,6 +175,8 @@ pub(in crate::desktop) unsafe fn begin_with_viewport(
         padding: Cell::new(0),
         locked: Cell::new(state.pin_locked.get()),
         quarantined: Cell::new(false),
+        retained: RefCell::new(None),
+        epoch: Cell::new(0),
     });
     // Finish pixels, opacity, and border in memory first; do not cover a translucent host before spending time preparing the mask.
     let frame = preview.prepare(hwnd, state, rect, viewport)?;
@@ -201,18 +221,10 @@ pub(in crate::desktop) unsafe fn begin_with_viewport(
 #[cfg(test)]
 pub(super) fn surface_pixel(state: &State, x: u32, y: u32) -> Vec<u8> {
     let p = state.pin_animation.preview.borrow();
-    let pixel = p
-        .as_ref()
-        .unwrap()
-        .canvas
-        .borrow()
-        .as_ref()
-        .unwrap()
-        .ruler_strip(crate::desktop::ruler_surface::Strip { x, y, w: 1, h: 1 })
-        .unwrap()
-        .pixels
-        .to_vec();
-    pixel
+    let canvas = p.as_ref().unwrap().canvas.borrow();
+    let canvas = canvas.as_ref().unwrap();
+    let strip = crate::desktop::ruler_surface::Strip { x, y, w: 1, h: 1 };
+    canvas.ruler_strip(strip).unwrap().pixels.to_vec()
 }
 impl Preview {
     unsafe fn present(&self, hwnd: HWND, state: &State, rect: PinRect) -> Result<()> {
@@ -261,6 +273,7 @@ impl Preview {
                 None,
                 None,
                 crate::desktop::translation_gesture::can_interact(state),
+                padding,
             )?;
             canvas
                 .take_submission(false)
@@ -274,6 +287,7 @@ impl Preview {
         frame: (crate::desktop::software_surface::Submission, u32),
         rect: PinRect,
     ) -> Result<()> {
+        self.retained.take();
         #[cfg(test)]
         if FAIL_SUBMIT.with(|fail| fail.replace(false)) {
             return Err(windows::core::Error::new(
@@ -300,6 +314,8 @@ impl Preview {
                     .0,
             ));
         }
+        #[cfg(test)]
+        let direct = pending.directly_framed();
         pending.present_at(
             self.window.hwnd,
             Some(POINT {
@@ -307,38 +323,19 @@ impl Preview {
                 y: rect.y.saturating_sub(padding as i32),
             }),
         )?;
+        #[cfg(test)]
+        {
+            SUBMITS.set(SUBMITS.get() + 1);
+            DIRECT_FRAMES.set(DIRECT_FRAMES.get() + u32::from(direct));
+        }
         self.padding.set(padding);
         Ok(())
     }
 }
-pub(super) unsafe fn refresh_snapshot(hwnd: HWND, state: &State, rect: PinRect) -> Result<()> {
-    let preview = state.pin_animation.preview.borrow().clone();
-    let Some(preview) = preview else {
-        return Ok(());
-    };
-    let (canvas, stamp) = {
-        let source = state.canvas.borrow();
-        let frame = state.resolved_display.borrow();
-        let canvas = source.zoom_snapshot(frame.as_ref())?.ok_or_else(|| {
-            windows::core::Error::new(E_FAIL, "Stationary pin requires a complete document")
-        })?;
-        (canvas, Stamp::presentation(&source, frame.as_ref()))
-    };
-    let old = preview.canvas.replace(Some(canvas));
-    if let Err(error) = preview.present(hwnd, state, rect) {
-        preview.canvas.replace(old);
-        return Err(error);
-    }
-    *preview.stamp.borrow_mut() = stamp;
-    preview.locked.set(state.pin_locked.get());
-    if super::stationary::active(state) {
-        preview.canvas.borrow_mut().take();
-    }
-    Ok(())
-}
 pub(super) unsafe fn move_cached(hwnd: HWND, state: &State, rect: PinRect) -> Result<()> {
     let preview = state.pin_animation.preview.borrow().clone();
     if let Some(preview) = preview {
+        preview.retained.take();
         preview.window.sync_order(hwnd)?;
         let dpi = GetDpiForWindow(hwnd).clamp(96, 768);
         let border = crate::desktop::application::chrome::border_visible(&state.chrome, hwnd);
@@ -421,6 +418,7 @@ pub(in crate::desktop) unsafe fn hit_update(hwnd: HWND, state: &State) -> Result
     }
 }
 pub(super) unsafe fn finish(hwnd: HWND, state: &State, restore: bool) {
+    invalidate(state);
     let stale = restore && !fresh(state);
     // Move out of the slot and release the mask fence first; the local Rc keeps the preview until the host is fully repainted.
     let preview = state.pin_animation.preview.borrow_mut().take();

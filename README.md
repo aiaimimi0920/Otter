@@ -17,6 +17,8 @@
 
 Otter is a free, open-source, Windows-native desktop capture and visual workspace built on Win32, Direct2D and DirectComposition — with zero WebView overhead. Use it standalone for instant screenshots, desktop pinning, precision annotation, pixel measurement and screen recording, or connect it to Loom to wire OCR, translation, visual Art node pipelines and cross-device projection right on your desktop.
 
+Development build: [freeze, compare, review and share](./docs/FEATURES.md). Use `Ctrl+Shift+1` to freeze first, or `Ctrl+1` for the usual region capture. Shortcut configuration UI remains in Loom.
+
 <details open>
 <summary><strong>Desktop workflow preview</strong> · Show / hide animation</summary>
 

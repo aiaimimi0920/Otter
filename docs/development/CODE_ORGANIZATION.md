@@ -12,12 +12,18 @@ and repository `AGENTS.md` for development and verification requirements.
 | `native/src/desktop` | Win32 HWNDs, message routing, visible state and Application lifecycle; external operations go to their owning worker or client. |
 | `native/src` | Session persistence, Loom bridging/workflows, device projection, LiveRelay, Tile presentation, and Surface/Shader host composition; root re-exports keep subcrate call paths consistent. |
 | `native/assets`, `native/build_support` | Application icons, native toolbar SVGs, embedded Fluent language catalogs, versioning and Windows resources. |
-| `native/hover-hook` | Local Live hover-bridge DLL, built, verified and packaged with the same version as the EXE. |
+| `native/hover-hook` | Local Live hover-bridge DLL; its build script derives the package/ABI export used by runtime `live_native_hooks` before attachment. |
 | `native/tests/integration.rs`, `native/tests/suites`, adjacent `*_tests.rs` | Single-entry aggregated CLI/process contracts and module regressions; shared wire fixtures live in `native/tests/fixtures` or `protocol/fixtures`. |
-| `scripts/native-candidate`, `scripts/tests`, `scripts/intro-video`, `scripts/effective-code-lines*.mjs` | Provenance, packaging, runtime acceptance, reproducible intro-video/README animation generation and effective-code-line checks; see [scripts](../../scripts/README.md). Only reproducible output belongs in temporary directories. |
+| `scripts/native-candidate`, `scripts/tests`, `scripts/intro-video`, `scripts/effective-code-lines*.mjs` | Provenance, packaging, isolated runtime, signed plugin and peer acceptance, reproducible intro-video/README animation generation and effective-code-line checks; see [scripts](../../scripts/README.md). Only reproducible output belongs in temporary directories. |
 | `third_party` | Pinned upstream code, patches and verifiable source provenance; no Otter business implementations. |
 
 ## Cross-module entry points
+
+- `shortcut_policy` owns the freeze default and migration. Desktop `capture_route` orders acquisition; `capture_monitors` and `pin_compare_retake` bind and revalidate the volatile region. Core `long_capture_*` keeps trusted alignments; `long_capture_recording_schedule` and `long_capture_dialog_finish` bound retries and partial acceptance.
+- `pin_interaction_policy` owns per-device redaction preferences. Desktop `pin_egress_ocr` qualifies OCR; `sensitive_review*` reviews candidates and runtime `editor_effect_rect` commits one undoable edit. `ai_context_bundle` serializes bounded fields; `ai_clipboard_handoff` owns the PNG and clipboard lease.
+- `composition_live_watch*` owns local sampling and alert state; runtime `live_texture_readback_grid` reads only sample points. Desktop `device_projection_card_ui` owns consent and local text evidence; `projection_snapshot_card` owns PNG text encoding and validation.
+- Test-only `application_projection_snapshot_joint` drives synthetic paste, snapshot consent and copy-offer checks in the native sender/receiver gates. `scripts/tests/joint-peer.py` optionally runs the receiver on a second Windows host.
+- Opaque bordered zoom previews use `canvas_target` to request a padded `software_surface`; `software_bitmap_frame` seals the outer ring before `software_submission` lends the completed DIB to the window. Translucent frames retain independent attenuation.
 
 Core `pin_pixel_view` owns physical-pixel sampling thresholds, linked toggles,
 bounded grid axes and hover inversion; `export_zoom_policy` owns original/current
@@ -47,7 +53,8 @@ status, template sections and bounded PNG transfer respectively.
 | Projection and reception | Desktop `pin_settings_targets`; host `device_authorization_*` and `projection_*`; policy, journal and checkpoint are separate. |
 | One-way resolved source | `application_projection_sender_snapshot` separates ordinary natural pixels from `application_projection_redacted_grid`, which can only use the redacted working surface. Upstream overlays do not become target-owned editable objects. |
 | Startup and session privileges | Media `autostart` owns the ordinary Run entry. Windows handles manual elevation of the desktop; `elevation_status` reads its token for the tray and gates ordinary-session integrations. |
-| Live capture, input and cleanup | Runtime `capture_wgc`, `live_texture` and `live_*`; host `live_relay_*`; desktop `composition_live_*`. |
+| Live capture, input and cleanup | Runtime `capture_wgc`, `live_texture` and `live_*`; host `live_relay_*`, including Surface release readback in `live_relay_viewer_input_http` and the serial sender in `live_relay_viewer_input_runtime`; desktop `composition_live_*`. |
+| Stationary pin repaint | Desktop `pin_zoom_retained` owns freshness evidence and snapshot replacement; `procedure_paint` admits reuse. `pin_lifecycle_tests` and `pin_repaint_measurements` run on private desktops. |
 | Constrained child processes | Media `bounded_worker_process` and `bounded_worker_token` own process/job lifetime and the ordinary-user token boundary; runtime `shader_hlsl_*`, host `surface_image_worker_session` and `surface_javascript_*` own payloads. |
 | Window and menu caches | Desktop `annotation_cache`, `native_menu_panel_text` and `popup_frozen_*`; resources are reclaimed with their owning window, task or application slot. |
 | Capture history | Host `capture_history*` owns compact `history.json` rows with thumbnail, optional origin/region metadata, and the optional SHA-256 key for the full-resolution PNG in `<profile>/history-images/`. `capture_history_originals` validates and publishes files; `capture_history_worker` serializes saves and acknowledges committed entries by row identity. Desktop `capture_history_previews` owns decoded thumbnails; `capture_history_restore` prepares lossless pins and clamps placement on the image-open worker. `capture_history_window*` owns the single-EDIT offscreen viewport; `capture_history_chrome_paint` draws chrome and top-most hover tooltips; `capture_history_card_paint` draws cards. `capture_history_grid_*` and `capture_history_drag` route selection, `[⌖]`, and direct full-resolution batch drag-out. |

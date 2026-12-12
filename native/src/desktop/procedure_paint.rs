@@ -80,6 +80,7 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         wipe,
         hud.as_ref(),
         translation_interactive,
+        0,
     );
     canvas.palette_spotlight = None;
     result?;
@@ -167,6 +168,10 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
         if !super::super::pin_window::stationary::eligible(state) {
             super::super::pin_window::animation::stop(hwnd, state);
         } else {
+            if validate && super::super::pin_window::preview::reuse(hwnd, state) {
+                drop(PaintScope::begin(hwnd));
+                return LRESULT(0);
+            }
             if let Err(error) = super::super::pin_window::stationary::refresh(hwnd, state) {
                 *state.error.borrow_mut() = Some(error);
                 if !super::super::pin_window::preview::fresh(state) {

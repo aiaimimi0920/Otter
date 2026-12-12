@@ -2,7 +2,7 @@
 use super::{
     capability_job::Source,
     extension_command_bridge::{Mailbox, Packet, Port},
-    extension_command_flow::{self, Spec},
+    extension_command_flow::{self, Failure, Spec},
     loom_execution_signal::{reap_deadline, CompletionSignal, Notify},
 };
 use crate::loom_extension_session::{Error, Session};
@@ -13,7 +13,7 @@ use std::{
 pub(super) struct Job {
     port: Port,
     ready: Arc<AtomicBool>,
-    worker: Option<JoinHandle<Result<(), String>>>,
+    worker: Option<JoinHandle<Result<(), Failure>>>,
 }
 struct Published(Arc<Mutex<Mailbox>>);
 impl Drop for Published {
@@ -44,27 +44,21 @@ impl Job {
                 let _completion = CompletionSignal::new(completed, notify);
                 // Normal results and panics both clear mailbox requests first; completion notification must leave no stale Apply to collect.
                 let _published = Published(worker_port.mailbox.clone());
-                (|| {
-                    worker_port.check().map_err(diagnostic)?;
-                    let identity = match source {
-                        Source::Fixed(identity) => identity,
-                        Source::Discovery(config) => config
-                            .load()
-                            .map_err(|error| format!("extension discovery: {error:?}"))?,
-                    };
-                    let mut session =
-                        Session::open(&identity, &worker_port.cancel).map_err(diagnostic)?;
-                    {
-                        let mut mailbox = worker_port
-                            .mailbox
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        worker_port.check().map_err(diagnostic)?;
-                        mailbox.interrupt = Some(session.interrupt().map_err(diagnostic)?);
-                    }
-                    extension_command_flow::run(&mut session, spec, &worker_port)
-                        .map_err(diagnostic)
-                })()
+                worker_port.check()?;
+                let identity = match source {
+                    Source::Fixed(identity) => identity,
+                    Source::Discovery(config) => config.load().map_err(|_| Error::Unavailable)?,
+                };
+                let mut session = Session::open(&identity, &worker_port.cancel)?;
+                {
+                    let mut mailbox = worker_port
+                        .mailbox
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    worker_port.check()?;
+                    mailbox.interrupt = Some(session.interrupt()?);
+                }
+                extension_command_flow::run(&mut session, spec, &worker_port)
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
@@ -101,7 +95,7 @@ impl Job {
             .as_ref()
             .is_some_and(|packet| matches!(&packet.request, Request::Apply { .. }))
     }
-    pub(super) fn poll(&mut self) -> Option<Result<(), String>> {
+    pub(super) fn poll(&mut self) -> Option<Result<(), Failure>> {
         let worker = self.worker.as_ref()?;
         if !worker.is_finished() {
             return None;
@@ -111,7 +105,7 @@ impl Job {
                 .take()
                 .unwrap()
                 .join()
-                .unwrap_or_else(|_| Err("extension worker failed".into())),
+                .unwrap_or_else(|_| Err(Failure::worker())),
         )
     }
     pub(super) fn deadline(&self) -> Option<std::time::Instant> {
@@ -126,13 +120,6 @@ impl Job {
     pub(super) fn cancel(&self) {
         self.port.cancel();
     }
-}
-fn diagnostic(error: Error) -> String {
-    format!("extension command: {error:?}")
-}
-pub(super) fn remote_command_failure(diagnostic: &str) -> bool {
-    diagnostic.starts_with("extension command: Remote { code: \"invalid_input\"")
-        || diagnostic.starts_with("extension command: Remote { code: \"runtime_fault\"")
 }
 impl Drop for Job {
     fn drop(&mut self) {

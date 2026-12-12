@@ -13,6 +13,33 @@ use windows::{
 mod model;
 use model::Model;
 pub(super) const FIRST: u16 = 0x6300;
+pub(super) const OCR_REVIEW: &str = "neuro.official/ocr.recognize-without-copy";
+
+/// Never use the full-text command as a fallback for review. Named input
+/// could itself trigger recognition and copy before invoking this command.
+pub(super) fn review_offered(catalog: &Snapshot, context: &Context) -> bool {
+    context.with(|ctx| {
+        catalog.command(OCR_REVIEW, ctx).is_some_and(|cmd| {
+            cmd.plugin() == crate::extension_visual::OCR
+                && cmd
+                    .payload()
+                    .is_some_and(|p| !p.contains_key("inputContext"))
+                && cmd.permissions().is_some_and(|p| {
+                    p.contains(&"hook.unit.image.read")
+                        && p.contains(&"hook.unit.attachments.write")
+                        && p.iter().all(|&s| {
+                            matches!(
+                                s,
+                                "hook.unit.image.read"
+                                    | "hook.unit.attachments.read"
+                                    | "hook.unit.attachments.write"
+                                    | "hook.notice.show"
+                            )
+                        })
+                })
+        })
+    })
+}
 #[derive(Default)]
 pub(super) struct Session {
     model: Option<Rc<Model>>,

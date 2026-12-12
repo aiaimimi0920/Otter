@@ -26,6 +26,11 @@ pub struct Snapshot {
     pub frame_count: usize,
     pub confirmed_edges: Option<(u32, u32)>,
 }
+impl Snapshot {
+    pub fn unconfirmed_edges(self) -> bool {
+        self.frame_count == 2 && self.spatial_position.is_none() && self.confirmed_edges.is_none()
+    }
+}
 pub enum Completion {
     SpatialAppend(Result<SpatialAppend, Error>),
     SpatialCompose(Result<SpatialComposite, Error>),
@@ -47,6 +52,7 @@ enum Command {
     AppendAt(Frame, (i64, i64)),
     Append(Frame),
     Compose,
+    ComposeFirst,
     Capture,
     Preview,
     ScrollCapture(bool),
@@ -190,6 +196,14 @@ impl SessionJob {
     pub fn compose(&mut self) -> Result<(), DispatchError> {
         self.dispatch(Command::Compose)
     }
+    /// Only after explicit user acceptance: an unconfirmed second frame cannot
+    /// be stitched, and the original frame is the sole verified image.
+    pub fn compose_first(&mut self) -> Result<(), DispatchError> {
+        if !self.snapshot.unconfirmed_edges() {
+            return Err(DispatchError::Unavailable);
+        }
+        self.dispatch(Command::ComposeFirst)
+    }
     pub fn preview(&mut self) -> Result<(), DispatchError> {
         self.dispatch(Command::Preview)
     }
@@ -302,6 +316,12 @@ fn run(
             Command::AppendAt(frame, movement) => session.append_at(frame, movement, &cancel),
             Command::Append(frame) => session.append(frame, &cancel),
             Command::Compose => session.compose(&cancel),
+            Command::ComposeFirst => match &mut session {
+                active::Active::Detecting(detect) => {
+                    Completion::Compose(detect.compose_first(&cancel))
+                }
+                _ => Completion::Compose(Err(Error::UnconfirmedEdges)),
+            },
             Command::Preview => session.preview(&cancel),
             Command::ScrollCapture(forward) => {
                 if let Err(error) = session.admit_next() {

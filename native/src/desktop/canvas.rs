@@ -191,7 +191,7 @@ impl Canvas {
         dpi: u32,
         frame: Option<&super::display_frame::Frame>,
     ) -> Result<()> {
-        self.paint_presentation(hwnd, width, height, dpi, frame, None, None, false)
+        self.paint_presentation(hwnd, width, height, dpi, frame, None, None, false, 0)
     }
 
     pub(super) fn paint_presentation(
@@ -204,6 +204,7 @@ impl Canvas {
         wipe: Option<(&[Image; 2], super::pin_image_wipe::Divider)>,
         animation: Option<&super::pin_anim_hud_paint::Hud>,
         translation_interactive: bool,
+        preview_padding: u32,
     ) -> Result<()> {
         self.ensure_render_admitted()?;
         if frame.is_none() {
@@ -226,7 +227,7 @@ impl Canvas {
         // COM objects stay on the message thread; the pixel Vec outlives the synchronous CreateBitmap call.
         unsafe {
             let size = D2D_SIZE_U { width, height };
-            self.ensure_target(hwnd, size, dpi)?;
+            self.ensure_target(hwnd, size, dpi, preview_padding)?;
             let translation = if animation.is_none() {
                 super::translation_layer::visible(self, None)
             } else {

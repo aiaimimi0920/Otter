@@ -8,6 +8,7 @@ pub struct Hold {
     pub(super) _slot: Slot,
     pub(super) intent: Ticket,
     pub(super) fresh: bool,
+    pub(crate) snapshot_text: Option<Arc<str>>,
 }
 impl Hold {
     pub fn ticket(&self) -> &Ticket {

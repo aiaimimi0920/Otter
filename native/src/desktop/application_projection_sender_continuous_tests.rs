@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 #[path = "application_projection_sender_update_peer.rs"]
 mod peer;
 pub(super) use peer::Mode;
-fn mosaic(app: &Application) {
+pub(super) fn mosaic(app: &Application) {
     // Mosaic outside image bounds still requires the PNG channel; preserve the solid-color full-pixel oracle without weakening network/CAS assertions.
     let mut canvas = app.documents[0].state.canvas.borrow_mut();
     canvas

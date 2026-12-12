@@ -1,29 +1,48 @@
 //! Own canvas initialization, shared factory lifetime and document replacement.
 use super::*;
 use crate::desktop::{render_surface, smoke_timing};
+use std::rc::Rc;
 
 thread_local! {
     static CANVAS_FACTORY: std::cell::RefCell<std::rc::Weak<ID2D1Factory>> =
         const { std::cell::RefCell::new(std::rc::Weak::new()) };
 }
 
-fn acquire_canvas_factory() -> Result<std::rc::Rc<ID2D1Factory>> {
+fn create_factory() -> Result<Rc<ID2D1Factory>> {
+    smoke_timing::run("canvas-factory", || unsafe {
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+    })
+    .map(Rc::new)
+}
+
+fn acquire_canvas_factory() -> Result<Rc<ID2D1Factory>> {
     CANVAS_FACTORY.with(|slot| {
         if let Some(existing) = slot.borrow().upgrade() {
             return Ok(existing);
         }
-        let created = std::rc::Rc::new(smoke_timing::run("canvas-factory", || unsafe {
-            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
-        })?);
-        *slot.borrow_mut() = std::rc::Rc::downgrade(&created);
+        let created = create_factory()?;
+        *slot.borrow_mut() = Rc::downgrade(&created);
         Ok(created)
     })
 }
 
 impl Canvas {
     pub fn new(image: Option<Image>) -> Result<Self> {
+        Self::with_factory(image, acquire_canvas_factory)
+    }
+
+    pub(super) fn new_zoom_preview() -> Result<Self> {
+        // A shared D2D factory can keep full-source software uploads alive across
+        // parked frames. Give the preview its own lifetime, not a factory per draw.
+        Self::with_factory(None, create_factory)
+    }
+
+    fn with_factory(
+        image: Option<Image>,
+        factory: fn() -> Result<Rc<ID2D1Factory>>,
+    ) -> Result<Self> {
         let editor = raster::editor(image.as_ref())?;
-        let shared_factory = acquire_canvas_factory()?;
+        let factory = factory()?;
         let applied_base = image.as_ref().map(|img| {
             (
                 img.pixels.clone(),
@@ -44,8 +63,8 @@ impl Canvas {
             primary: render_surface::Primary::SharedD3d11,
             compatibility_renderer: false,
             software_renderer: false,
-            factory: (*shared_factory).clone(),
-            _shared_factory: shared_factory,
+            factory: (*factory).clone(),
+            _shared_factory: factory,
             image,
             capture_source: None,
             live_naming: None,

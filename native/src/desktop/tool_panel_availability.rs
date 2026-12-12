@@ -71,6 +71,7 @@ impl Availability {
                     | menu::EXPORT
                     | super::copy_job::COMMAND
                     | super::capture_input::NEW_PIN
+                    | super::capture_input::FROZEN
                     | super::capture_input::NEW_FULL_PIN
                     | super::capture_input::LONG_RECORDING
                     | super::capture_input::LONG_VERTICAL
@@ -104,6 +105,7 @@ impl Availability {
             | super::whiteboard_overlay::COMMAND
             | super::capture_input::FULL_SCREEN
             | super::capture_input::NEW_PIN
+            | super::capture_input::FROZEN
             | super::capture_input::NEW_FULL_PIN
             | super::capture_input::LONG_RECORDING
             | super::capture_input::LONG_VERTICAL
@@ -199,6 +201,7 @@ mod tests {
             menu::EXPORT,
             super::super::copy_job::COMMAND,
             super::super::capture_input::NEW_PIN,
+            super::super::capture_input::FROZEN,
             super::super::capture_input::NEW_FULL_PIN,
             super::super::capture_input::LONG_RECORDING,
             super::super::capture_input::LONG_VERTICAL,

@@ -17,8 +17,15 @@ use windows::{
         Foundation::*, System::DataExchange::GetClipboardSequenceNumber, UI::WindowsAndMessaging::*,
     },
 };
+#[path = "ai_context_bundle.rs"]
+mod bundle;
 
 pub(super) const COMMAND: usize = 0x231e;
+pub(super) const BUNDLE: usize = 0x2362;
+pub(super) const REVIEW: usize = 0x2363;
+pub(super) fn handles(id: usize) -> bool {
+    matches!(id, COMMAND | BUNDLE | REVIEW)
+}
 pub(super) const TIMER: usize = 0x4f9d;
 // A delayed worker/UI wake must not publish on the strength of an old click.
 // This deadline is for the pending offer, not retention of a delivered PNG.
@@ -34,11 +41,24 @@ pub(super) struct Owner {
 pub(super) struct Job {
     cancel: Arc<AtomicBool>,
     stamp: display_snapshot::Stamp,
+    base: std::sync::Weak<crate::pixels::Storage>,
+    private: bool,
+    bundle: Option<bundle::Context>,
     sequence: u32,
     expires: Instant,
     worker: Option<JoinHandle<std::io::Result<Prepared>>>,
 }
 impl Job {
+    fn current(&self, s: &State) -> bool {
+        if self.private != s.force_redaction() || !available(s, self.bundle.is_some()) {
+            return false;
+        }
+        let c = s.canvas.borrow();
+        self.stamp.matches(&c, None)
+            && c.image
+                .as_ref()
+                .is_some_and(|im| self.base.ptr_eq(&im.pixels.downgrade()))
+    }
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Release)
     }
@@ -61,23 +81,96 @@ pub(super) fn eligible(s: &State) -> bool {
     // This handoff does not compose extension overlays or in-image translation.
     display_snapshot::static_pin_ready(s) && s.canvas.borrow().extension_views.is_none()
 }
-pub(super) unsafe fn start(h: HWND, s: &State) -> Result<()> {
-    start_at(
+pub(super) fn bundle_eligible(s: &State) -> bool {
+    super::pin_egress_shortcuts::eligible(s)
+}
+fn available(s: &State, bundle: bool) -> bool {
+    if bundle {
+        bundle_eligible(s)
+    } else {
+        eligible(s)
+    }
+}
+pub(super) unsafe fn start(h: HWND, s: &State, id: usize) -> Result<()> {
+    if id == REVIEW {
+        return super::sensitive_review::review(h, s);
+    }
+    let bundle = id == BUNDLE;
+    if !s.lifetime.owns(h) || !available(s, bundle) || s.ai_path.borrow().job.is_some() {
+        return Err(failure());
+    }
+    // Both dialogs pump messages. Bind the click to the same committed image,
+    // policy and clipboard, not whatever happens to be current after consent.
+    let sequence = GetClipboardSequenceNumber();
+    let private = s.force_redaction();
+    let stamp = display_snapshot::Stamp::capture(&s.canvas.borrow(), None);
+    let base = s
+        .canvas
+        .borrow()
+        .image
+        .as_ref()
+        .ok_or_else(failure)?
+        .pixels
+        .downgrade();
+    if private {
+        if !super::sensitive_review::confirm(h, s)? {
+            return Ok(());
+        }
+    } else if bundle {
+        let _modal = super::file_dialog::Guard::begin(&s.file_dialog).ok_or_else(failure)?;
+        if super::modal_message::show(
+            Some(h),
+            text("ai-bundle-details"),
+            text("ai-bundle-copy"),
+            MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
+        ) != IDOK
+        {
+            return Ok(());
+        }
+    }
+    if !s.lifetime.owns(h)
+        || private != s.force_redaction()
+        || sequence != GetClipboardSequenceNumber()
+        || !stamp.matches(&s.canvas.borrow(), None)
+        || !s
+            .canvas
+            .borrow()
+            .image
+            .as_ref()
+            .is_some_and(|im| base.ptr_eq(&im.pixels.downgrade()))
+    {
+        return Err(failure());
+    }
+    launch(
         h,
         s,
         super::drag_input::profile().map_err(|_| failure())?,
-        GetClipboardSequenceNumber(),
+        sequence,
+        bundle,
     )
 }
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<()> {
-    if !s.lifetime.owns(h) || !eligible(s) || s.ai_path.borrow().job.is_some() || sequence == 0 {
+    launch(h, s, root, sequence, false)
+}
+unsafe fn launch(h: HWND, s: &State, root: PathBuf, sequence: u32, bundle: bool) -> Result<()> {
+    if !s.lifetime.owns(h)
+        || !available(s, bundle)
+        || s.ai_path.borrow().job.is_some()
+        || sequence == 0
+    {
         return Err(failure());
     }
     super::extension_notices::clear_image_receipt(s);
     let expires = Instant::now() + OFFER_TTL;
     let c = s.canvas.borrow();
     let (image, editor) = display_snapshot::capture(&c, None).ok_or_else(failure)?;
-    let style = super::export::style::Snapshot::capture(&c);
+    let private = s.force_redaction();
+    let base = image.pixels.downgrade();
+    let bundle = bundle
+        .then(|| bundle::Context::capture(s, &image, &editor, private))
+        .transpose()?;
+    let style = super::export::style::Snapshot::capture_output(&c, None);
     let opacity = c.normal_opacity;
     let stamp = display_snapshot::Stamp::capture(&c, None);
     let policy = s.cache_policy.get();
@@ -139,6 +232,9 @@ unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<(
         worker: Some(worker),
         cancel,
         stamp,
+        base,
+        private,
+        bundle,
         sequence,
         expires,
     });
@@ -171,9 +267,8 @@ unsafe fn finish_with_clock(
         };
         if !job.is_finished() {
             if !s.lifetime.owns(h)
-                || !eligible(s)
+                || !job.current(s)
                 || sequence() != job.sequence
-                || !job.stamp.matches(&s.canvas.borrow(), None)
                 || now() >= job.expires
             {
                 job.cancel();
@@ -184,14 +279,14 @@ unsafe fn finish_with_clock(
     let mut job = s.ai_path.borrow_mut().job.take().unwrap();
     let _ = KillTimer(Some(h), TIMER);
     let result = job.worker.take().unwrap().join().map_err(|_| failure())?;
-    let current = || {
+    let authorized = || {
         s.lifetime.owns(h)
-            && eligible(s)
-            && sequence() == job.sequence
-            && job.stamp.matches(&s.canvas.borrow(), None)
+            && job.current(s)
+            && job.bundle.as_ref().is_none_or(|b| b.ocr_current(s))
             && now() < job.expires
             && !job.cancel.load(Ordering::Acquire)
     };
+    let current = || sequence() == job.sequence && authorized();
     if !current() {
         return Err(Error::new(E_ABORT, text("ai-path-failed")));
     }
@@ -204,7 +299,15 @@ unsafe fn finish_with_clock(
     if path.is_empty() || path.contains(['\r', '\n', '\0']) {
         return Err(failure());
     }
-    super::clipboard::copy_extension_text_checked(h, path, current)?;
+    let json = job.bundle.as_ref().map(|b| b.publish(path)).transpose()?;
+    // EmptyClipboard changes the sequence itself. Recheck the policy, pixels
+    // and OCR a final time after any previous owner's reentrant notifications.
+    super::clipboard::copy_extension_text_guarded(
+        h,
+        json.as_ref().map_or(path, |j| j.as_str()),
+        current,
+        authorized,
+    )?;
     s.ai_path.borrow_mut().lease = Some((file, pins));
     Ok(())
 }

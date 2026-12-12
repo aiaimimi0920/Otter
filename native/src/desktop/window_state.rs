@@ -13,6 +13,8 @@ pub(crate) struct State {
     pub(super) image_archive: export_image_autosave::Shared,
     pub(super) edit_palette: edit_palette::Shared,
     pub(super) projection_edit: RefCell<Option<projection_edit_workspace::Owner>>,
+    pub(super) projection_card:
+        RefCell<Option<Box<device_authorization_ui::sender::card::Evidence>>>,
     pub(super) projection_mode: RefCell<Option<device_authorization_ui::editing::Preference>>,
     pub(super) screen_color: RefCell<Option<screen_color::Session>>,
     pub(super) pin_palette: RefCell<Option<std::rc::Rc<pin_palette_dock::Session>>>,

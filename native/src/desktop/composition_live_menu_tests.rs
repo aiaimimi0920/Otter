@@ -327,7 +327,7 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
 
         // Intro guide banner arms on show and auto-dismisses once `LIVE_GUIDE_TIMER` fires.
         pin::arm_intro_guide(window.hwnd, &window.state);
-        assert!(window.state.pin.chrome_flags().show_guide);
+        assert!(window.state.chrome_flags().show_guide);
         window.state.group_locked.set(true);
         SendMessageW(
             window.hwnd,
@@ -337,7 +337,7 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
             )),
             None,
         );
-        assert!(!window.state.pin.chrome_flags().show_guide);
+        assert!(!window.state.chrome_flags().show_guide);
         window.state.group_locked.set(false);
 
         // When viewport presentation is active, corner hover toggles guide visibility.
@@ -345,7 +345,7 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
         if corner(window.hwnd, &window.state, corner_lp) {
             SendMessageW(window.hwnd, WM_MOUSEMOVE, None, Some(corner_lp));
             assert!(window.state.pin.guide.corner_hovered.get());
-            assert!(window.state.pin.chrome_flags().show_guide);
+            assert!(window.state.chrome_flags().show_guide);
             SendMessageW(
                 window.hwnd,
                 WM_MOUSEMOVE,
@@ -353,7 +353,7 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
                 Some(LPARAM(64 | (64 << 16))),
             );
             assert!(!window.state.pin.guide.corner_hovered.get());
-            assert!(!window.state.pin.chrome_flags().show_guide);
+            assert!(!window.state.chrome_flags().show_guide);
         }
     }
 }

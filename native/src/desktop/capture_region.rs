@@ -78,7 +78,6 @@ pub(super) fn select(image: Image, origin: POINT, windows: Vec<RECT>) -> Result<
         super::capture_windows::local_rectangles(windows, origin, image.width, image.height);
     select_with(image, origin, windows, true, |_| {})
 }
-#[allow(dead_code)]
 pub(super) fn select_positioned(
     image: Image,
     origin: POINT,

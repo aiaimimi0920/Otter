@@ -24,11 +24,7 @@ impl Pending {
         padding: u32,
         border: bool,
     ) -> Result<super::super::software_surface::Submission> {
-        if padding == 0 && !border {
-            Ok(self.frame)
-        } else {
-            self.frame.framed(padding, border)
-        }
+        self.frame.prepare_preview(padding, border)
     }
     #[cfg(test)]
     pub fn present(self, hwnd: HWND) -> Result<Presented> {

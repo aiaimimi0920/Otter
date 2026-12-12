@@ -27,18 +27,8 @@ pub(super) enum Failure {
     Execution(String),
 }
 
-fn sticker_context() -> crate::extension_when::Context<'static> {
-    crate::extension_when::Context {
-        kind: Some(crate::extension_when::UnitKind::Sticker),
-        has_image: true,
-        attachment_types: &[],
-    }
-}
-
 pub(super) fn is_supported(catalog: &Snapshot) -> bool {
-    catalog
-        .command(extension_command_route::OCR, &sticker_context())
-        .is_some_and(|cmd| cmd.permissions().is_some())
+    extension_command_route::offered(catalog, extension_command_route::OCR)
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), Failure> {
@@ -53,7 +43,10 @@ fn classify_error(error: Error, cancel: &AtomicBool, opening: bool) -> Failure {
     if cancel.load(Ordering::Acquire) || matches!(error, Error::Cancelled) {
         return Failure::Cancelled;
     }
-    let diag = format!("extension command: {error:?}");
+    let diag = format!(
+        "extension command: {:?}",
+        super::super::extension_command_flow::Cause::classify(&error)
+    );
     match &error {
         Error::Hook(_) | Error::Unavailable => Failure::Offline(diag),
         Error::Unsupported | Error::Closed if opening => Failure::Offline(diag),
@@ -197,7 +190,7 @@ impl Runner<'_> {
         };
         let res = self.session.as_mut().expect("open session").invoke(
             extension_command_route::OCR,
-            &sticker_context(),
+            &extension_command_route::sticker_context(),
             self.target,
             |access| {
                 let mut prepared = Prepared::new(input)?;

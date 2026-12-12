@@ -9,6 +9,7 @@ struct Key {
     context: String,
 }
 fn key(catalog: &Snapshot, context: &Context, id: &str) -> Option<(Key, bool)> {
+    use crate::desktop::edit_extension_toolbar::OCR_REVIEW;
     use extension_command_route::{OCR, OCR_OVERLAY, TRANSLATE, TRANSLATION_OVERLAY};
     // Baseline overlays recursively enter actual commands when no cache exists; do not create two cancellation identities for one execution.
     let id = match id {
@@ -23,7 +24,8 @@ fn key(catalog: &Snapshot, context: &Context, id: &str) -> Option<(Key, bool)> {
         let input = payload
             .get("inputContext")
             .and_then(serde_json::Value::as_str);
-        if input.is_none() && id != OCR {
+        let recognition = matches!(id, OCR | OCR_REVIEW);
+        if input.is_none() && !recognition {
             return None;
         }
         Some((
@@ -34,7 +36,7 @@ fn key(catalog: &Snapshot, context: &Context, id: &str) -> Option<(Key, bool)> {
             },
             // OCR declares repeat cancellation directly; translation retains its
             // existing toggle-attachment opt-in.
-            (id == OCR
+            (recognition
                 && payload
                     .get("cancellable")
                     .and_then(serde_json::Value::as_bool)

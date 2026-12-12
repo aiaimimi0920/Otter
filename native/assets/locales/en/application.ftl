@@ -1,4 +1,10 @@
 ## Application-owned actions and status messages.
+app-card-send = Send snapshot to a device…
+app-card-copy = Review and copy received text…
+app-card-changed = The pin, privacy setting, clipboard, or target changed. Please try again.
+app-card-send-confirm = Send this image once to the device below? Later edits will not be sent.
+app-card-plaintext = The PNG will also contain the following copyable text:
+app-card-copy-confirm = Replace your clipboard with the full text below from another device? Review it before pasting. It may differ from the image.
 app-exit-autosave-unavailable = Scene autosave is unavailable. Your content is retained. Save the workspace as a new file before trying to exit again.
 app-exit-operations-pending = The workspace has pending operations. Windows remain open; finish those operations and try exiting again.
 app-exit-workspace-busy = The workspace is busy or Live has no frame to save. Windows remain open; finish the operation and try exiting again.

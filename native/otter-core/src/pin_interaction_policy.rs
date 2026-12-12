@@ -1,4 +1,4 @@
-//! The only operations a Loom-managed profile can assign to a pin double-click.
+//! Per-device pin interactions. The privacy choice is explicit on the wire.
 use serde::{Deserialize, Serialize};
 
 pub const MAX_REVISION: u64 = (1 << 53) - 1;
@@ -27,6 +27,7 @@ impl PinDoubleClickAction {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PinInteractionPolicy {
     pub double_click_action: PinDoubleClickAction,
+    pub force_redaction: bool,
 }
 
 #[cfg(test)]
@@ -52,8 +53,9 @@ mod tests {
             );
             let expected = PinInteractionPolicy {
                 double_click_action: action,
+                force_redaction: true,
             };
-            let input = json!({"doubleClickAction": wire});
+            let input = json!({"doubleClickAction": wire, "forceRedaction": true});
             assert_eq!(
                 serde_json::from_value::<PinInteractionPolicy>(input.clone()).unwrap(),
                 expected,
@@ -70,15 +72,29 @@ mod tests {
             ("null", Value::Null),
             (
                 "wrong spelling",
-                json!({"doubleClickAction": "CopyAndClose"}),
+                json!({"doubleClickAction": "CopyAndClose", "forceRedaction": false}),
             ),
-            ("new action", json!({"doubleClickAction": "run-command"})),
-            ("integer", json!({"doubleClickAction": 0})),
+            (
+                "new action",
+                json!({"doubleClickAction": "run-command", "forceRedaction": false}),
+            ),
+            (
+                "integer",
+                json!({"doubleClickAction": 0, "forceRedaction": false}),
+            ),
+            ("missing redaction", json!({"doubleClickAction": "none"})),
+            (
+                "non-boolean",
+                json!({"doubleClickAction": "none", "forceRedaction": "false"}),
+            ),
             (
                 "unknown data",
-                json!({"doubleClickAction": "none", "argument": ""}),
+                json!({"doubleClickAction": "none", "argument": "", "forceRedaction": false}),
             ),
-            ("wrong key", json!({"double_click_action": "none"})),
+            (
+                "wrong key",
+                json!({"double_click_action": "none", "forceRedaction": false}),
+            ),
         ];
         for (name, input) in inputs {
             assert!(
@@ -87,7 +103,7 @@ mod tests {
             );
         }
         assert!(serde_json::from_str::<PinInteractionPolicy>(
-            r#"{"doubleClickAction":"none","doubleClickAction":"close"}"#
+            r#"{"doubleClickAction":"none","doubleClickAction":"close","forceRedaction":false}"#
         )
         .is_err());
     }
@@ -98,6 +114,7 @@ mod tests {
             PinInteractionPolicy::default(),
             PinInteractionPolicy {
                 double_click_action: PinDoubleClickAction::Minify,
+                force_redaction: false,
             }
         );
     }

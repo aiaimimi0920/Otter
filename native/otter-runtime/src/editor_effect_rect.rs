@@ -2,6 +2,35 @@
 //! document transforms. They never fall back to a polyline mask.
 use super::*;
 impl Editor {
+    /// Commit reviewed OCR lines as one undoable edit. Build private drafts so
+    /// invalid geometry or ID exhaustion cannot partially alter the document.
+    pub fn redact_rectangles(&mut self, regions: &[(Point, Point)]) -> Result<bool, EditError> {
+        if regions.is_empty() || self.draft.is_some() {
+            return Ok(false);
+        }
+        let first = self.elements.len();
+        if regions.len() > MAX_ELEMENTS.saturating_sub(first)
+            || regions.len() * 4 > MAX_TOTAL_POINTS.saturating_sub(self.retained_points)
+        {
+            return Err(EditError::BudgetExceeded);
+        }
+        let mut prepared = Vec::with_capacity(regions.len());
+        let mut builder = Editor::default();
+        builder.set_style(StrokeStyle::default().with_solid_mask(Some(Color(0, 0, 0))));
+        for &(start, end) in regions {
+            builder.begin(Tool::Mosaic, start)?;
+            builder.snap_effect_rect(start, end)?;
+            prepared.push(builder.draft.take().ok_or(EditError::InvalidPoint)?);
+        }
+        self.retained_points += prepared.len() * 4;
+        self.elements.extend(prepared);
+        self.retained_points -= self
+            .history
+            .record(Entry::added_many(first..self.elements.len()));
+        self.revision = self.revision.wrapping_add(1);
+        Ok(true)
+    }
+
     /// Replace only the preview geometry; mouse release still owns the single undo entry.
     pub fn snap_effect_rect(&mut self, a: Point, b: Point) -> Result<bool, EditError> {
         validate(a)?;
@@ -65,6 +94,35 @@ pub(crate) fn valid(p: &[Point]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reviewed_redactions_are_atomic_solid_and_share_one_undo() {
+        let mut editor = Editor::default();
+        let a = Point { x: 1.0, y: 1.0 };
+        let b = Point { x: 8.0, y: 5.0 };
+        let c = Point { x: 17.0, y: 19.0 };
+        assert!(editor.redact_rectangles(&[(a, b), (b, c)]).unwrap());
+        assert_eq!(editor.elements().len(), 2);
+        assert!(editor.elements().iter().all(|s| s.tool == Tool::Mosaic
+            && s.solid_mask == Some(Color(0, 0, 0))
+            && s.effect_rect));
+        assert_ne!(
+            editor.elements()[0].annotation_id,
+            editor.elements()[1].annotation_id
+        );
+        assert_eq!(editor.elements()[1].points[2], c);
+        assert!(editor.undo());
+        assert!(editor.elements().is_empty());
+        assert!(!editor.undo());
+        let stamp = editor.document_stamp();
+        assert_eq!(
+            editor.redact_rectangles(&[(a, b), (c, a)]),
+            Err(EditError::InvalidPoint)
+        );
+        assert!(stamp.matches(&editor));
+        assert!(editor.elements().is_empty());
+        assert!(editor.redo());
+        assert_eq!(editor.elements().len(), 2);
+    }
     #[test]
     fn effect_rectangle_retains_ordered_corners_and_only_nonflat_drag_enters_history() {
         for ((x, y), corners) in [

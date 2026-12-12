@@ -463,14 +463,29 @@ fn shutdown_wakes_resource_rendezvous_without_ui_polling_or_leaking_worker() {
     }
 }
 #[test]
-fn remote_translation_failure_classifier_matches_invalid_input_and_runtime_fault_only() {
-    assert!(super::super::extension_command_job::remote_command_failure(
-        "extension command: Remote { code: \"invalid_input\", message: \"capability runtime command did not succeed\" }"
-    ));
-    assert!(super::super::extension_command_job::remote_command_failure(
-        "extension command: Remote { code: \"runtime_fault\", message: \"model failed\" }"
-    ));
-    assert!(
-        !super::super::extension_command_job::remote_command_failure("extension command: Closed")
-    );
+fn local_command_status_uses_the_sticker_catalog_not_device_pairing() {
+    let status = super::super::extension_command_route::local_status;
+    assert_eq!(status(None), ("pin-local-bridge-help", "pin-local-bridge"));
+    let mut data = catalog();
+    let check = |data: &Value, expected| {
+        let snapshot = Snapshot::parse(&serde_json::to_vec(data).unwrap()).unwrap();
+        assert_eq!(status(Some(&snapshot)).1, expected);
+    };
+    check(&data, "pin-local-both");
+    let translate = data["contributions"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .unwrap();
+    check(&data, "pin-local-ocr");
+    data["contributions"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    check(&data, "pin-local-none");
+    data["contributions"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .push(translate);
+    check(&data, "pin-local-translation");
 }

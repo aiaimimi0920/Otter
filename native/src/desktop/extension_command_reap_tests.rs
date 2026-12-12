@@ -19,9 +19,9 @@ fn completion_tail_keeps_job_until_exit_and_preserves_each_result_once() {
             waiting.recv_timeout(WAIT).unwrap();
             match outcome {
                 0 => Ok(()),
-                1 => Err("original extension error".into()),
+                1 => Err(Error::Timeout.into()),
                 2 => panic!("injected extension worker panic"),
-                _ => Err("extension command: Cancelled".into()),
+                _ => Err(Error::Cancelled.into()),
             }
         });
         let mut job = Job {
@@ -49,9 +49,9 @@ fn completion_tail_keeps_job_until_exit_and_preserves_each_result_once() {
             job.poll().unwrap(),
             match outcome {
                 0 => Ok(()),
-                1 => Err("original extension error".into()),
-                2 => Err("extension worker failed".into()),
-                _ => Err("extension command: Cancelled".into()),
+                1 => Err(Error::Timeout.into()),
+                2 => Err(Failure::worker()),
+                _ => Err(Error::Cancelled.into()),
             }
         );
         assert!(job.poll().is_none() && job.deadline().is_none());
@@ -77,7 +77,7 @@ fn panicking_request_notification_discards_packet_before_completion_notification
         worker_port
             .ask(super::super::extension_command_bridge::Request::Toggle { translation: false })
             .map(|_| ())
-            .map_err(diagnostic)
+            .map_err(Failure::from)
     });
     let mut job = Job {
         port,
@@ -91,6 +91,37 @@ fn panicking_request_notification_discards_packet_before_completion_notification
     assert!(job.poll().is_none());
     gate.release.send(()).unwrap();
     job.test_wait_finished();
-    assert_eq!(job.poll(), Some(Err("extension worker failed".into())));
+    assert_eq!(job.poll(), Some(Err(Failure::worker())));
     assert!(job.deadline().is_none());
+}
+
+#[test]
+fn command_failure_keeps_stage_without_guessing_model_status_or_logging_remote_text() {
+    use super::super::extension_command_route::{OCR, TRANSLATE};
+    let remote = |code: &str| Error::Remote {
+        code: code.into(),
+        message: "private text".into(),
+    };
+    let input = Failure::at(TRANSLATE, remote("invalid_input"));
+    let runtime = Failure::at(TRANSLATE, remote("runtime_fault"));
+    assert_ne!(input, runtime);
+    for error in [input, runtime] {
+        assert_eq!(
+            error.notice().unwrap().0,
+            "integration-translation-incomplete"
+        );
+        assert!(!format!("{error:?}").contains("private text"));
+    }
+    assert_eq!(
+        Failure::at(OCR, remote("invalid_input"))
+            .notice()
+            .unwrap()
+            .0,
+        "integration-ocr-incomplete"
+    );
+    assert_eq!(
+        Failure::from(Error::Closed).notice().unwrap().0,
+        "integration-extension-incomplete"
+    );
+    assert_eq!(Failure::at(TRANSLATE, Error::Cancelled).notice(), None);
 }

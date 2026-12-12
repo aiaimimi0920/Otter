@@ -46,6 +46,9 @@ impl State {
             canvas.frame_style = editable.frame_style;
             canvas.sync_raster_source();
             canvas.record_applied_frame();
+            if editable.fresh_text {
+                super::device_authorization_ui::sender::card::remember(&state, &canvas, None);
+            }
         }
         state
             .canvas
@@ -80,6 +83,7 @@ impl State {
             image_archive: Default::default(),
             edit_palette: Default::default(),
             projection_edit: RefCell::new(None),
+            projection_card: RefCell::new(None),
             projection_mode: RefCell::new(None),
             screen_color: Default::default(),
             live_request: RefCell::new(None),

@@ -86,10 +86,12 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
             let f = Fixture::new();
             let panel = open(&f);
             let width = field(panel, settings::WIDTH);
-            let controls: Vec<_> = [201, 202, 203, 204, 205, 206, 217, 218, 219, 221, 222, 223]
-                .into_iter()
-                .map(|id| (id, field(panel, id)))
-                .collect();
+            let controls: Vec<_> = [
+                201, 202, 203, 204, 205, 206, 217, 218, 219, 221, 222, 223, 230,
+            ]
+            .into_iter()
+            .map(|id| (id, field(panel, id)))
+            .collect();
             for display in DisplayLanguage::ALL {
                 ui_text::set_language(display);
                 settings::refresh(&f.state);
@@ -106,6 +108,11 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
                     assert_eq!(tooltip(panel, field(panel, id)), expected);
                 }
                 assert_eq!(rect(field(panel, 202)).top, rect(field(panel, 203)).top);
+                assert_eq!(
+                    tooltip(panel, field(panel, 230)),
+                    ui_text::text("pin-local-bridge-help")
+                );
+                assert!(IsWindowVisible(field(panel, 230)).as_bool());
                 for ids in [
                     &[204, 205, 206][..],
                     &[221, 222, 223],

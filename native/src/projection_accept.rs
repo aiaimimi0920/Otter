@@ -109,6 +109,14 @@ impl Received {
     fn from_wire(wire: Wire<'_>, offline: Option<receive_route::Offline>) -> Result<Self, Error> {
         let snapshot = wire.snapshot.ok_or(Error::Snapshot)?;
         let editing = edit::parse(wire.editing, &wire.digest, wire.width, wire.height)?;
+        if wire.envelope.snapshot_only()
+            && (editing.is_some()
+                || wire.revision != 1
+                || wire.envelope.source_revision() != 1
+                || wire.digest != wire.envelope.content_digest())
+        {
+            return Err(Error::Response);
+        }
         if snapshot.width == 0
             || snapshot.height == 0
             || snapshot.width > 8192

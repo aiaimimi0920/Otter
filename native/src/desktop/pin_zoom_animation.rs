@@ -205,6 +205,19 @@ pub(in crate::desktop) unsafe fn dispatch(
     msg: u32,
     wp: WPARAM,
 ) -> Option<LRESULT> {
+    if matches!(
+        msg,
+        WM_ENTERSIZEMOVE
+            | WM_SIZE
+            | WM_DPICHANGED
+            | WM_DISPLAYCHANGE
+            | WM_SHOWWINDOW
+            | WM_POWERBROADCAST
+            | WM_THEMECHANGED
+            | WM_DWMCOMPOSITIONCHANGED
+    ) {
+        super::preview::invalidate(state);
+    }
     if msg == WM_ENTERSIZEMOVE {
         if !super::stationary::active(state) {
             cancel(hwnd, state);

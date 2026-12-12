@@ -17,6 +17,7 @@ pub(super) const LONG_HORIZONTAL: usize = 0x1067;
 pub(super) const LONG_RECORDING: usize = 0x10BE;
 pub(super) const SILENT_OCR: usize = 0x10BF;
 pub(super) const QUICK_SAVE: usize = 0x231F;
+pub(super) const FROZEN: usize = 0x2370;
 pub(super) fn is_silent(command: usize) -> bool {
     matches!(command, SILENT_OCR | QUICK_SAVE)
 }
@@ -94,6 +95,28 @@ impl Drop for Hidden {
         }
     }
 }
+/// Hide our own pins only for the fresh sample. Do not write history or
+/// archive the sample, and restore visibility on every early return.
+pub(super) unsafe fn without_hosts<T>(
+    hwnd: HWND,
+    state: &State,
+    sample: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let _capture = super::file_dialog::Guard::begin(&state.capture_active)
+        .ok_or_else(|| Error::from(E_ABORT))?;
+    let _dialog =
+        super::file_dialog::Guard::begin(&state.file_dialog).ok_or_else(|| Error::from(E_ABORT))?;
+    let hidden = Hidden::for_state(hwnd, state);
+    if hidden
+        .0
+        .iter()
+        .any(|(window, _, _)| IsWindowVisible(*window).as_bool())
+    {
+        return Err(Error::from(E_ABORT));
+    }
+    DwmFlush()?;
+    sample()
+}
 pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
     if command == super::whiteboard_overlay::COMMAND {
         super::whiteboard_overlay::start(hwnd, state);
@@ -129,6 +152,16 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
     }
     let intent = std::cell::Cell::new(route.preset_intent);
     let result = run_delivery(hwnd, state, route.new_pin, |owner| {
+        // Freeze before enumerating windows or changing the visible desktop. The
+        // SDR crop must never be resampled through the ordinary HDR release path.
+        if command == FROZEN {
+            return route::freeze(
+                super::capture::virtual_desktop,
+                super::capture_windows::snapshot,
+                super::capture_region::select_positioned,
+            )
+            .map(|selection| selection.map(|(image, origin)| Delivery::Delayed(image, origin)));
+        }
         // Ordinary region captures preserve the current desktop; specialized Live/scrolling captures retain their own visibility policies.
         let _hidden = (!route.quick_region).then(|| Hidden::for_state(hwnd, state));
         DwmFlush()?;

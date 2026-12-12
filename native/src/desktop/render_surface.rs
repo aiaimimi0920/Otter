@@ -93,7 +93,7 @@ impl RenderSurface {
         let gpu =
             super::smoke_timing::run("d3d11-surface", || Composition::new_candidate(hwnd, size))
                 .map(|surface| Self::D3d11(Box::new(surface)));
-        selection::compatibility(gpu, pin, || Self::software_mode(factory, size, pin))
+        selection::compatibility(gpu, pin, || Self::software_mode(factory, size, pin, 0))
     }
     pub(super) fn legacy(
         factory: &ID2D1Factory,
@@ -107,19 +107,20 @@ impl RenderSurface {
             Composition::new_warp_candidate(hwnd, size)
         })
         .map(|surface| Self::D3d11(Box::new(surface)));
-        selection::compatibility(gpu, pin, || Self::software_mode(factory, size, pin))
+        selection::compatibility(gpu, pin, || Self::software_mode(factory, size, pin, 0))
     }
 
     #[cfg(test)]
     pub(super) fn software(factory: &ID2D1Factory, size: D2D_SIZE_U) -> Result<Self> {
-        Self::software_mode(factory, size, false)
+        Self::software_mode(factory, size, false, 0)
     }
     pub(super) fn software_mode(
         factory: &ID2D1Factory,
         size: D2D_SIZE_U,
         pinned: bool,
+        padding: u32,
     ) -> Result<Self> {
-        software::Software::new(factory, size, pinned)
+        software::Software::new(factory, size, pinned, padding)
             .map(|surface| Self::Software(Box::new(surface)))
     }
     pub(super) fn requires_software(&self) -> bool {

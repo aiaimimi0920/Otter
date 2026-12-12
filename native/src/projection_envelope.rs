@@ -62,6 +62,11 @@ impl Envelope {
     pub(crate) fn source_session(&self) -> &str {
         &self.source.session_id
     }
+    pub(crate) fn snapshot_only(&self) -> bool {
+        self.source
+            .session_id
+            .starts_with("session:otter-snapshot:")
+    }
     pub fn expires_at_ms(&self) -> u64 {
         self.expires_at_ms
     }

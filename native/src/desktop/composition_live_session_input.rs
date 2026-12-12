@@ -54,12 +54,16 @@ impl Session {
             }
             return;
         }
-        if self.target.as_ref().is_some_and(|target| unsafe {
+        let held = self.target.as_ref().is_some_and(|target| unsafe {
             let hwnd = target.hwnd();
             windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
                 || (self.protection.is_some()
                     && !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool())
-        }) {
+        });
+        if let Some(window) = &self.window {
+            window.watch_held(held);
+        }
+        if held {
             // Background recovery initiated by B must await a new journal ACK, without clearing the queued first input.
             if self.protection.is_some()
                 && self
@@ -363,7 +367,21 @@ impl Session {
                                     }
                                 }
                             } else {
-                                self.input_error.get_or_insert_with(|| format!("{error:?}"));
+                                self.input_error.get_or_insert_with(|| {
+                                    use otter_runtime::live_native_hooks::Component;
+                                    let crate::live_input::Error::Backend(
+                                        input_backend::Error::HookPackage(reason),
+                                    ) = error
+                                    else {
+                                        return format!("{error:?}");
+                                    };
+                                    crate::ui_text::text(match reason {
+                                        Component::Missing => "integration-live-hook-missing",
+                                        Component::Unreadable => "integration-live-hook-unreadable",
+                                        Component::Mismatch => "integration-live-hook-mismatch",
+                                    })
+                                    .to_string()
+                                });
                             }
                             self.input_enabled = false;
                             worker.stop();

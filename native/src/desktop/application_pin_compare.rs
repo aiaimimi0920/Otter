@@ -5,8 +5,9 @@ use crate::desktop::{display_snapshot, document_window::DocumentWindow};
 mod window;
 pub(super) use window::Window;
 pub(super) const PINS: usize = 0x21e0;
+const RETAKE: usize = 0x2371;
 pub(super) fn handles(cmd: usize) -> bool {
-    cmd == PINS
+    matches!(cmd, PINS | RETAKE)
 }
 #[derive(Clone)]
 struct Pair {
@@ -41,16 +42,27 @@ fn pair(app: &Application, a: &UnitId, b: &UnitId) -> Option<Pair> {
         stamps: [stamp(a)?, stamp(b)?],
     })
 }
+#[path = "pin_compare_retake.rs"]
+mod retake;
 #[derive(Clone)]
-pub(super) struct Choices(Option<Pair>);
+pub(super) struct Choices(Option<Pair>, Option<retake::Choice>);
 impl Choices {
     pub(super) fn capture(app: &Application, id: &UnitId, selection: &[Target]) -> Self {
-        Self(match selection {
+        let compare = match selection {
             [a, b] if &a.id == id || &b.id == id => pair(app, &a.id, &b.id),
             _ => None,
-        })
+        };
+        Self(compare, retake::Choice::capture(app, id))
     }
     pub(super) unsafe fn append(&self, menu: HMENU) -> Result<()> {
+        if self.1.is_some() {
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                RETAKE,
+                &HSTRING::from(crate::ui_text::text("compare-retake")),
+            )?;
+        }
         if self.0.is_some() {
             AppendMenuW(
                 menu,
@@ -61,7 +73,17 @@ impl Choices {
         }
         Ok(())
     }
-    pub(super) unsafe fn execute(&self, app: &mut Application, fresh: &Self) -> Result<bool> {
+    pub(super) unsafe fn execute(
+        &self,
+        app: &mut Application,
+        fresh: &Self,
+        cmd: usize,
+    ) -> Result<bool> {
+        if cmd == RETAKE {
+            let (old, current) = self.1.as_ref().zip(fresh.1.as_ref()).ok_or_else(stale)?;
+            old.open(app, current, crate::desktop::capture::region)?;
+            return Ok(true);
+        }
         let (old, new) = self.0.as_ref().zip(fresh.0.as_ref()).ok_or_else(stale)?;
         if old.ids != new.ids || !old.stamps.iter().zip(&new.stamps).all(|(a, b)| a.same(b)) {
             return Err(stale());

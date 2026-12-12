@@ -1,5 +1,12 @@
 //! Capture coordinates and synchronous motion entry point for ordinary applications; browsers, remote control, and existing modals retain their original paths.
 use super::*;
+impl Error {
+    pub(super) fn binding(error: windows::core::Error, other: fn(String) -> Self) -> Self {
+        crate::live_native_hooks::Component::classify(&error)
+            .map(Self::HookPackage)
+            .unwrap_or_else(|| other(error.to_string()))
+    }
+}
 impl Backend {
     pub(super) fn ignore_inactive_motion(&mut self, event: Event) -> bool {
         // Ordinary applications disable the original window when opening a modal dialog. Consume only new pointer input without edges,
@@ -56,7 +63,7 @@ impl Backend {
             if self.hover_binding.is_none() {
                 self.hover_binding = Some(
                     crate::live_hover_binding::Binding::new_native(&self.root, owner)
-                        .map_err(|e| Error::NativePopup(e.to_string()))?,
+                        .map_err(|e| Error::binding(e, Error::NativePopup))?,
                 );
             }
             // Native hooks also include system Leave filtering; installing without publishing a binding cannot preserve hover.

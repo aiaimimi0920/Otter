@@ -76,10 +76,14 @@ unsafe fn start_with_sequence(
     let ticket = silent_capture_job::supersede();
     silent_capture_toast::stage_image(hwnd, image.clone(), origin);
     let catalog = state.extensions.borrow().snapshot.clone();
-    let Some(catalog) = catalog.filter(|c| client::is_supported(c)) else {
+    let Some(catalog) = catalog else {
         warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-offline"));
         return;
     };
+    if !client::is_supported(&catalog) {
+        warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-missing"));
+        return;
+    }
     let Some(target) = super::document_state::new_unit_id()
         .ok()
         .and_then(|id| Target::new(id.as_str(), 1).ok())

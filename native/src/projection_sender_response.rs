@@ -106,6 +106,7 @@ impl Response {
             _ => return Err(Error::Response),
         };
         if &envelope != intent.envelope()
+            || (envelope.snapshot_only() && (wire.revision != 1 || wire.editing.is_some()))
             || !intent.response_route(wire.route, wire.peer_id)
             || wire.offline_transport.is_some()
             || !(envelope.source_revision()..=super::super::envelope::MAX_REVISION)

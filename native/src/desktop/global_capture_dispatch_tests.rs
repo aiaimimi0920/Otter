@@ -116,7 +116,9 @@ fn menu_reports_each_independent_secondary_degradation_on_every_document() {
     other.hotkey_enabled = owner.hotkey_enabled.clone();
     other.live_hotkey_enabled = owner.live_hotkey_enabled.clone();
     other.long_hotkey_enabled = owner.long_hotkey_enabled.clone();
-    // update() simulates only the three capture registrations, not pin restoration.
+    other.shortcut_display = owner.shortcut_display.clone();
+    // update() simulates the original three registrations. Supply the fourth
+    // from the shared registry snapshot, just as a production window does.
     for state in [&owner, &other] {
         state
             .shortcut_policy
@@ -142,12 +144,17 @@ fn menu_reports_each_independent_secondary_degradation_on_every_document() {
         ),
     ] {
         ui_text::set_language(language);
-        let normal = format!("{normal}\tCtrl+1 / Ctrl+2 / Ctrl+3");
+        let keys = "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+Shift+1";
+        let normal = format!("{normal}\t{keys}");
         for (mask, missing) in [
             None,
             Some("Ctrl+2"),
             Some("Ctrl+3"),
             Some("Ctrl+2 / Ctrl+3"),
+            Some("Ctrl+Shift+1"),
+            Some("Ctrl+2 / Ctrl+Shift+1"),
+            Some("Ctrl+3 / Ctrl+Shift+1"),
+            Some("Ctrl+2 / Ctrl+3 / Ctrl+Shift+1"),
         ]
         .into_iter()
         .enumerate()
@@ -160,10 +167,16 @@ fn menu_reports_each_independent_secondary_degradation_on_every_document() {
                 }
             })
             .unwrap();
+            let mut slots = [false; crate::shortcut_policy::GLOBAL.len()];
+            slots[0] = owner.global_capture.get();
+            slots[1] = owner.live_hotkey_enabled.get();
+            slots[2] = owner.long_hotkey_enabled.get();
+            slots[10] = mask & 4 == 0;
+            owner.shortcut_display.set(Some((false, slots)));
             // Check the exact Win32 label, including the accelerator column.
             let expected = missing.map_or_else(
                 || normal.clone(),
-                |shortcuts| format!("{prefix}{shortcuts}{suffix}\tCtrl+1 / Ctrl+2 / Ctrl+3"),
+                |shortcuts| format!("{prefix}{shortcuts}{suffix}\t{keys}"),
             );
             assert_eq!(label(&owner), expected, "{language:?}, mask {mask}");
             assert_eq!(label(&other), expected, "{language:?}, mask {mask}");

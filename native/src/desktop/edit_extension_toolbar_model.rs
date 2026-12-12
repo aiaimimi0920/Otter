@@ -28,8 +28,11 @@ impl Model {
     pub unsafe fn capture(state: &State, catalog: Arc<Snapshot>, token: u32) -> Result<Self> {
         let context = Context::capture(state);
         let mut items = context.with(|c| catalog.toolbar(c));
-        // OCR already has a primary button/full-text copy; do not hardcode other plugin contributions as product buttons.
-        items.retain(|i| i.plugin != "neuro.official/ocr");
+        // The primary OCR button copies text. Review needs a separate, narrower grant.
+        items.retain(|i| {
+            i.plugin != crate::extension_visual::OCR
+                || (i.command == OCR_REVIEW && i.available && review_offered(&catalog, &context))
+        });
         let collator =
             super::super::text_collation::Collator::new(windows::core::s!("en_US"), &[])?;
         let mut ordered: Vec<_> = items

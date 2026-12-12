@@ -48,6 +48,7 @@ impl Application {
             .flat_map(|index| index.entries())
             .filter(|binding| {
                 binding.unit() == unit.as_str()
+                    && !binding.envelope().snapshot_only()
                     && binding.envelope().origin() == origin
                     && !binding.stopped()
                     && self.projection_sender_inclusion(binding)

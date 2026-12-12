@@ -87,6 +87,9 @@ pub(super) unsafe fn handle(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
+    if watch::handle(hwnd, state, message, wp) {
+        return true;
+    }
     if message == WM_SYSCOMMAND && wp.0 == REGION_BOARD {
         if state.publication.idle_for_local_board()
             && !state.closed.get()
@@ -174,7 +177,7 @@ pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> 
         separator: true,
         children: None,
     };
-    let mut items = Vec::with_capacity(7);
+    let mut items = Vec::with_capacity(8);
     {
         let inp = state.input.borrow();
         if inp.allowed && !inp.remote {
@@ -195,6 +198,7 @@ pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> 
         unlocked,
         state.pin.board.is_active(),
     ));
+    watch::append(state, &mut items, entry);
     items.push(sep());
     items.push(entry(0x1fe0, tr("live-menu-freeze-pin"), unlocked, false));
     items.push(sep());

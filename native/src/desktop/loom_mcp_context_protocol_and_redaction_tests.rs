@@ -31,8 +31,7 @@ fn loom_mcp_verified_handle_uses_checked_utf16_clipboard_sink() {
     assert!(capture(0, 0, true).is_empty());
 }
 
-#[test]
-fn loom_mcp_context_and_pin_print_never_emit_pixels_under_solid_redaction() {
+fn redacted_sticker() -> State {
     let mut pixels = [226, 234, 241, 255].repeat(64 * 64);
     for y in 18..46 {
         for x in 18..46 {
@@ -72,6 +71,12 @@ fn loom_mcp_context_and_pin_print_never_emit_pixels_under_solid_redaction() {
     assert!(!super::super::pin_egress_shortcuts::eligible(&state));
     assert!(state.canvas.borrow_mut().editor.commit());
     assert!(super::super::pin_egress_shortcuts::eligible(&state));
+    state
+}
+
+#[test]
+fn loom_mcp_context_and_pin_print_never_emit_pixels_under_solid_redaction() {
+    let state = redacted_sticker();
     let stop = AtomicBool::new(false);
     let (source, evidence) = Source::capture_display(&state).unwrap();
     let frozen = Frozen::capture(source, &stop).unwrap();
@@ -132,6 +137,104 @@ fn loom_mcp_context_and_pin_print_never_emit_pixels_under_solid_redaction() {
     );
 }
 
+// Only the independent Loom test owns the disposable profile, ports and keys.
+// No desktop discovery, real clipboard, or fallback to another service.
+#[test]
+#[ignore = "child of Loom otter_visual_native_joint_loopback"]
+fn loom_visual_sender_joint() {
+    use crate::{
+        device_identity::Identity, device_request_cancel::Cancel,
+        loom_local_connection::http::Local, loom_mcp_context_client::Target, loom_media_target,
+        loom_remote_connection::Document,
+    };
+    use std::io::Read;
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Input {
+        local_port: Option<u16>,
+        remote_port: u16,
+        loom_id: String,
+        certificate: String,
+        token: Option<String>,
+        identity: serde_json::Value,
+    }
+    let mut raw = zeroize::Zeroizing::new(Vec::new());
+    std::io::stdin().take(16385).read_to_end(&mut raw).unwrap();
+    assert!(raw.len() <= 16384);
+    let input: Input = serde_json::from_slice(&raw).expect("joint fixture input");
+    let profile = std::env::current_dir().unwrap().join("otter-mcp-joint");
+    // Never reuse a profile even if the test was started in the wrong working directory.
+    assert!(profile.canonicalize().is_err());
+    std::fs::create_dir(&profile).unwrap();
+    let identity = Identity::parse(&serde_json::to_vec(&input.identity).unwrap()).unwrap();
+    std::fs::write(
+        profile.join("device-identity.json"),
+        identity.protected_document().unwrap(),
+    )
+    .unwrap();
+    let document = Document {
+        schema_version: 1,
+        origin: format!("https://127.0.0.1:{}", input.remote_port),
+        loom_id: input.loom_id.clone(),
+        certificate_pem: format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+            input.certificate
+        ),
+        device_id: Some(identity.device_id().unwrap().into()),
+    };
+    std::fs::write(
+        profile.join("loom-remote.json"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    let state = redacted_sticker();
+    let (source, _) = Source::capture_display(&state).unwrap();
+    let frame = Frozen::capture(source, &AtomicBool::new(false)).unwrap();
+    let push = |note: &str| protocol::Push {
+        digest: frame.digest.clone(),
+        png: frame.png.clone(),
+        dimensions: frame.dimensions,
+        lease: otter_core::mcp_context_policy::ContextLeaseTtl::BurnOnRead,
+        note: zeroize::Zeroizing::new(note.to_owned()),
+        ocr: None,
+    };
+    let cancel = Cancel::new();
+    let approved = push("local fixture");
+    let handle = match (input.local_port, input.token) {
+        (Some(port), Some(token)) => {
+            let local = Local::new(loom_media_target::Target::new(
+                format!("http://127.0.0.1:{port}"),
+                Some(token),
+            ))
+            .unwrap();
+            let wire = approved.encode(&protocol::request_id().unwrap()).unwrap();
+            let response = local.visual_context(&wire.body, &cancel).unwrap();
+            Some(
+                protocol::receipt(
+                    &response,
+                    &input.loom_id,
+                    &approved.digest,
+                    approved.lease,
+                    protocol::now().unwrap(),
+                )
+                .expect("valid local receipt"),
+            )
+        }
+        (None, None) => None,
+        _ => panic!("incomplete local fixture"),
+    };
+    let remote = Target::Remote(document)
+        .send(&profile, push("remote fixture"), &cancel)
+        .expect("pinned remote receipt");
+    assert_ne!(handle.as_ref(), Some(&remote));
+    println!(
+        "OTTER_MCP_JOINT={}",
+        serde_json::json!({
+            "local": handle, "remote": remote, "digest": approved.digest
+        })
+    );
+}
+
 #[test]
 fn loom_mcp_ocr_provenance_fails_closed_after_crop_mirror_or_base_swap() {
     use super::super::{extension_document, pin_egress_ocr};
@@ -166,6 +269,21 @@ fn loom_mcp_ocr_provenance_fails_closed_after_crop_mirror_or_base_swap() {
             .map(String::as_str),
         Some("Worker pool")
     );
+    let shared = || super::super::pin_egress_shortcuts::shareable_ocr(&state);
+    let policy = state.pin_interaction.get();
+    assert_eq!(shared().as_deref().map(String::as_str), Some("Worker pool"));
+    state
+        .pin_interaction
+        .set(otter_core::pin_interaction_policy::PinInteractionPolicy {
+            force_redaction: true,
+            ..policy
+        });
+    assert!(shared().is_none());
+    assert!(
+        pin_egress_ocr::Proof::text(&state).is_some(),
+        "local review still needs OCR"
+    );
+    state.pin_interaction.set(policy);
     assert!(pin_egress_ocr::valid_ocr_text("clean\ntext\t1"));
     assert!(!pin_egress_ocr::valid_ocr_text("   \r\n\t "));
     assert!(!pin_egress_ocr::valid_ocr_text("bad\u{202e}bidi"));

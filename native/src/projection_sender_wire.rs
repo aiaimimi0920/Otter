@@ -42,6 +42,8 @@ pub(super) struct Record<'a> {
     envelope: &'a RawValue,
     #[serde(borrow)]
     pub(super) snapshot: Snapshot<'a>,
+    #[serde(default)]
+    pub(super) snapshot_only: bool,
     pub(super) cancelled: bool,
     #[serde(default)]
     pub(super) stop: Option<super::Stop>,

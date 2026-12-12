@@ -39,6 +39,7 @@ pub struct Host {
     pending: Option<Arc<Frame<Texture>>>,
     hwnd: HWND,
     failures: u64,
+    last_delivery: Option<std::time::Instant>,
     opacity: f32,
     chrome_visible: bool,
     chrome_flags: super::chrome::ChromeFlags,
@@ -62,6 +63,7 @@ impl Host {
             pending: None,
             hwnd,
             failures: 0,
+            last_delivery: None,
             opacity: 1.0,
             chrome_visible: true,
             chrome_flags: Default::default(),
@@ -88,6 +90,9 @@ impl Host {
     }
     pub fn is_closed(&self) -> bool {
         self.signal.is_none()
+    }
+    pub(super) fn last_delivery(&self) -> Option<std::time::Instant> {
+        self.last_delivery
     }
     /// Opacity belongs to window visuals, not baked frames; retain it before the first frame/during pauses and reapply after surface reconstruction.
     pub fn set_opacity(&mut self, opacity: f32) -> Result<()> {
@@ -263,6 +268,7 @@ impl Host {
     ) -> Result<Update> {
         match delivery {
             Ok(Some(delivery)) => {
+                self.last_delivery = Some(std::time::Instant::now());
                 self.pending = Some(delivery.frame);
                 Ok(Update::Frame)
             }

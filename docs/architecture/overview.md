@@ -11,6 +11,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- The freeze command captures one SDR desktop frame before selection. Retake uses only in-memory geometry on the current monitor layout, never a path or restored session. Its second sample goes directly to the comparison viewer, not to the two-input heat map node. Scroll recovery retries from the last trusted image without relaxing alignment.
+- Loom supplies a per-device pin interaction policy. A missing local legacy preference means off. Forced review protects the AI path, context bundle, explicit MCP push and one-time device snapshot; it is not a system-wide output filter. Edits invalidate OCR evidence. A review that commits masks stops the pending action. Context bundles refer to one managed flattened PNG; forced review omits the optional metadata and OCR.
+- Local Live alerts sample new frames only, with bounded staging and no remote subscription. One-time device snapshots reuse authenticated PNG delivery. A confirmed text card can include a bounded UTF-8 payload inside that PNG; the receiver never writes it automatically, and snapshot sessions cannot become continuous updates.
+
 - Pixel-view and scaled-export policy lives in `otter-core`, without HWNDs,
   codecs or publication authority. Desktop presentation samples only the base
   with nearest-neighbor when physically enlarged; grid precedes vector annotations.
@@ -205,9 +209,18 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   outside a redacted source crop the supplied grid is transparent, not original pixels.
   Input-transparent pins retain an independent tray recovery path. Neither this
   feature nor shortcut management uses the Live hover hook.
+  An idle parked pin may reuse the window manager's submitted bitmap only on
+  an unchanged ordinary paint. The preview keeps a weak storage identity and
+  presentation evidence, not a second software bitmap. Uncertain geometry,
+  redaction, display or overlay state forces normal refresh.
 - **Live:** Windows Graphics Capture owns acquisition; source input has a separate
   permission and lifetime. The co-built `otter_live_hover_hook.dll` is delivered
   next to the EXE. [Live capture](../features/LIVE_CAPTURE.md) documents the limits.
+  Its package/ABI export is checked before hooks are installed, not before
+  Windows loads the library. It detects mixed builds, not malicious replacements.
+  A Surface viewer may reconcile an already-released lease after media loss
+  only by authenticated readback with unchanged membership and actor cursors.
+  It never replays input or automatically requests fresh control.
   Source recovery and emergency shutdown use separately owned processes. Remote media,
   control authorization and input release follow the [LiveRelay contract](../features/LIVE_SCREENSHOT_PROTOCOL.md).
 - **Loom:** The authenticated Device connection owns the lease, directory and

@@ -32,17 +32,24 @@ pub(super) fn received(app: &Application) -> Option<Value> {
         .find(|v| v.get("qrProjection").is_some_and(Value::is_object))
         .cloned()
 }
-fn verify(app: &Application, f: &fixture::Fixture, revision: u64) -> Value {
+fn checked_row(app: &Application, f: &fixture::Fixture, revision: u64) -> Value {
     let row = received(app).unwrap();
     let binding = &row["qrProjection"];
     assert_eq!(binding["revision"], revision);
     assert_eq!(binding["envelope"]["serverOrigin"], f.source);
-    assert_ne!(f.source, f.origin);
-    assert_eq!(binding["offlineTransport"]["origin"], f.origin);
-    assert_eq!(
-        binding["otterNativeReceive"]["peerId"],
-        f.peer.as_deref().unwrap()
-    );
+    if let Some(peer) = &f.peer {
+        assert_ne!(f.source, f.origin);
+        assert_eq!(binding["offlineTransport"]["origin"], f.origin);
+        assert_eq!(binding["otterNativeReceive"]["peerId"], peer.as_str());
+    } else {
+        assert_eq!(f.source, f.origin);
+        assert!(binding["offlineTransport"].is_null());
+        assert!(binding["otterNativeReceive"]["peerId"].is_null());
+    }
+    row
+}
+fn verify(app: &Application, f: &fixture::Fixture, revision: u64) -> Value {
+    let row = checked_row(app, f, revision);
     let image = crate::desktop::session_image::inline(
         row["src"].as_str().unwrap(),
         &AtomicBool::new(false),
@@ -92,10 +99,28 @@ unsafe fn reopen(app: &mut Application, f: &fixture::Fixture) {
 #[test]
 #[ignore = "launched only by isolated two real Loom HTTPS offline fixture"]
 fn native_receiver_joint_two_loom_menu_display_update_reopen_and_terminal() {
+    receive(Scenario::Offline);
+}
+
+#[test]
+#[ignore = "isolated same-Loom native sender and receiver"]
+fn native_receiver_same_loom_display_update_reopen_and_terminal() {
+    receive(Scenario::SameLoom);
+}
+
+#[test]
+#[ignore = "isolated same-Loom native text snapshot sender and receiver"]
+fn native_receiver_same_loom_text_snapshot() {
+    let writes =
+        crate::desktop::clipboard::capture_extension_copy(|| receive(Scenario::TextSnapshot));
+    assert!(writes.is_empty(), "receipt must never write the clipboard");
+}
+
+fn receive(scenario: Scenario) {
     let _serial = serial();
     let _com = Apartment::new().unwrap();
     let (f, client, store) = fixture::Fixture::load();
-    assert!(f.peer.is_some());
+    assert_eq!(f.peer.is_some(), scenario == Scenario::Offline);
     unsafe {
         let mut app = application(&f.profile);
         app.projection_profile
@@ -140,6 +165,10 @@ fn native_receiver_joint_two_loom_menu_display_update_reopen_and_terminal() {
         assert_eq!(entry.origin(), f.origin);
         assert_eq!(entry.peer_id(), f.peer.as_deref());
         assert_eq!(entry.envelope().origin(), f.source);
+        assert_eq!(
+            entry.envelope().snapshot_only(),
+            scenario == Scenario::TextSnapshot
+        );
         let foreground = GetForegroundWindow();
         ui::projection::accept::confirm_with(
             app.documents[0].window.0,
@@ -157,7 +186,11 @@ fn native_receiver_joint_two_loom_menu_display_update_reopen_and_terminal() {
             foreground,
             "receiver must not activate"
         );
-        let row = verify(&app, &f, 1);
+        let row = if scenario == Scenario::TextSnapshot {
+            checked_row(&app, &f, 1)
+        } else {
+            verify(&app, &f, 1)
+        };
         let unit = row["id"].as_str().unwrap().to_owned();
         let doc = app
             .documents
@@ -174,7 +207,23 @@ fn native_receiver_joint_two_loom_menu_display_update_reopen_and_terminal() {
             .unwrap()
             .iter()
             .any(|v| v["qrProjection"] == row["qrProjection"]));
-        f.publish("displayed.json",&json!({"binding":row["qrProjection"],"saved":true,"realFrame":true,"foregroundUnchanged":true}));
+        let mut displayed = json!({
+            "binding":row["qrProjection"],"saved":true,"realFrame":true,"foregroundUnchanged":true,
+            "dpi":windows::Win32::UI::HiDpi::GetDpiForWindow(doc.window.0)
+        });
+        if scenario == Scenario::TextSnapshot {
+            assert_eq!(unit, entry.receiver_unit_id());
+            snapshot::verify_copy(&doc.state, &row);
+            displayed["receiverUnitId"] = json!(unit);
+            displayed["copyMenu"] = json!(true);
+            displayed["textMatches"] = json!(true);
+            app.shutdown();
+            drop(app);
+            drain_messages();
+            f.publish("displayed.json", &displayed);
+            return;
+        }
+        f.publish("displayed.json", &displayed);
         f.wait("updated");
         until(&mut app, &f, |app| {
             received(app).is_some_and(|v| v["qrProjection"]["revision"] == 2)

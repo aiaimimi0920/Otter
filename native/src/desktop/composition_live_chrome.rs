@@ -24,6 +24,7 @@ const HIT: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::desktop) struct ChromeFlags {
+    pub notice: Option<&'static str>,
     pub selected: bool,
     pub corner_hovered: bool,
     pub show_guide: bool,
@@ -151,12 +152,47 @@ impl Chrome {
             target.FillRectangle(&r, &self.yellow);
         }
 
-        if flags.show_guide && size.width >= 164 && size.height >= 64 {
-            self.draw_guide_pill(target, size, flags.corner_hovered);
+        self.notice(target, size, flags);
+    }
+    pub(super) unsafe fn notice(
+        &self,
+        target: &ID2D1RenderTarget,
+        size: D2D_SIZE_U,
+        flags: ChromeFlags,
+    ) {
+        if flags.notice.is_some() {
+            let (w, h) = (size.width as f32, size.height as f32);
+            let inset = 2.0_f32.min(w / 2.).min(h / 2.);
+            self.scratch.SetColor(&D2D1_COLOR_F {
+                r: 1.0,
+                g: 0.39,
+                b: 0.12,
+                a: 1.0,
+            });
+            target.DrawRectangle(
+                &rect(inset, inset, w - inset, h - inset),
+                &self.scratch,
+                2. * inset,
+                None,
+            );
+        }
+        if (flags.notice.is_some() || flags.show_guide) && size.width >= 164 && size.height >= 64 {
+            self.draw_guide_pill(
+                target,
+                size,
+                flags.corner_hovered,
+                flags.notice.unwrap_or("live-corner-guide"),
+            );
         }
     }
 
-    unsafe fn draw_guide_pill(&self, target: &ID2D1RenderTarget, size: D2D_SIZE_U, hovered: bool) {
+    unsafe fn draw_guide_pill(
+        &self,
+        target: &ID2D1RenderTarget,
+        size: D2D_SIZE_U,
+        hovered: bool,
+        label: &'static str,
+    ) {
         let w = size.width as f32;
         let pill_w = 268.0_f32.min((w - 20.0).max(140.0));
         let pill_h = 24.0_f32;
@@ -208,7 +244,7 @@ impl Chrome {
             a: 1.0,
         });
         let text_rc = rect(left + 5.0, top, left + pill_w - 3.0, top + pill_h);
-        let units: Vec<u16> = tr("live-corner-guide").encode_utf16().collect();
+        let units: Vec<u16> = tr(label).encode_utf16().collect();
         target.DrawText(
             &units,
             &tf,

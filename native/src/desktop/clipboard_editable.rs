@@ -15,6 +15,7 @@ pub(super) struct Content {
     pub origin: Option<super::clipboard_placement::Origin>,
 }
 pub(super) struct Prepared {
+    pub fresh_text: bool,
     pub editor: Editor,
     pub opacity: f32,
     pub frame_style: crate::pin_frame_style::Style,
@@ -143,6 +144,7 @@ impl Content {
             capture_source: self.capture_source.clone(),
             placement: None,
             editable: Some(Prepared {
+                fresh_text: false,
                 editor,
                 opacity: self.opacity,
                 frame_style: self.frame_style,

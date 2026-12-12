@@ -5,7 +5,7 @@ pub(super) struct Progress {
     applied: [bool; 2],
     released: [bool; 2],
 }
-fn record(root: &std::path::Path, name: &str, bytes: &[u8]) {
+pub(super) fn record(root: &std::path::Path, name: &str, bytes: &[u8]) {
     let temporary = root.join(format!("{name}.tmp"));
     std::fs::write(&temporary, bytes).unwrap();
     std::fs::rename(temporary, root.join(name)).unwrap();

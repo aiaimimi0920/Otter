@@ -1,5 +1,75 @@
 use super::*;
 #[test]
+fn repeated_gaps_back_off_and_a_good_frame_resets_the_warning() {
+    let mut now = Instant::now();
+    let mut schedule = Schedule::default();
+    assert!(schedule.start(now));
+    for miss in 1..=WARN_AFTER {
+        now += POLL;
+        assert_eq!(schedule.action(now, false), Action::Capture);
+        assert_eq!(
+            schedule.unstable(now, false),
+            Some(if miss == WARN_AFTER {
+                Recovery::Waiting
+            } else {
+                Recovery::Quiet
+            })
+        );
+    }
+    assert_eq!(schedule.wake_after(now, false), Some(COVER_CHECK));
+    now += COVER_CHECK;
+    assert_eq!(schedule.action(now, false), Action::Capture);
+    schedule.completed(now);
+    now += POLL;
+    assert_eq!(schedule.action(now, false), Action::Capture);
+    assert_eq!(schedule.unstable(now, true), Some(Recovery::Retrying));
+    schedule.cancel();
+    assert_eq!(schedule.unstable(now, true), None);
+    assert_eq!(schedule.action(now + POLL, false), Action::Idle);
+    assert_eq!(schedule.wake_after(now, false), None);
+}
+
+#[test]
+fn final_resampling_is_bounded_by_attempts_and_deadline_without_skipping_the_first_sample() {
+    for slow in [false, true] {
+        let start = Instant::now();
+        let mut schedule = Schedule::default();
+        assert!(schedule.start(start));
+        schedule.finish(start);
+        let mut now = start + if slow { DRAIN } else { DELAY };
+        assert_eq!(schedule.unstable(now, false), Some(Recovery::Quiet));
+        assert_eq!(schedule.action(now, false), Action::Capture);
+        assert_eq!(schedule.unstable(now, true), Some(Recovery::Retrying));
+        if !slow {
+            for _ in 0..FINAL_RETRIES {
+                assert_eq!(schedule.action(now, false), Action::Idle);
+                now += POLL;
+                assert_eq!(schedule.action(now, false), Action::Capture);
+                assert_eq!(schedule.unstable(now, false), Some(Recovery::Quiet));
+            }
+        }
+        assert_eq!(schedule.action(now, false), Action::ConfirmPartial);
+        assert_eq!(schedule.phase(), Phase::Finished);
+        assert_eq!(schedule.action(now, false), Action::Idle);
+        assert_eq!(schedule.wake_after(now, false), None);
+    }
+}
+
+#[test]
+fn occlusion_during_a_final_retry_does_not_conceal_an_observed_gap() {
+    let start = Instant::now();
+    let mut schedule = Schedule::default();
+    assert!(schedule.start(start));
+    schedule.finish(start);
+    let now = start + DELAY;
+    assert_eq!(schedule.action(now, false), Action::Capture);
+    assert_eq!(schedule.unstable(now, false), Some(Recovery::Retrying));
+    assert_eq!(schedule.action(now + POLL, false), Action::Capture);
+    schedule.covered(now + POLL);
+    assert_eq!(schedule.action(now + POLL, false), Action::ConfirmPartial);
+}
+
+#[test]
 fn cover_retries_at_bounded_cadence_and_finishing_uses_trusted_frames() {
     let now = Instant::now();
     let mut schedule = Schedule::default();

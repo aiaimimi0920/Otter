@@ -29,6 +29,11 @@ impl State {
     pub fn retry(&self) {
         self.phase.set(Phase::Ready);
     }
+    pub fn interrupt_drain(&self) {
+        if self.phase.get() == Phase::Draining {
+            self.retry();
+        }
+    }
     pub unsafe fn install(&self, hwnd: HWND) -> Result<()> {
         *self.route.borrow_mut() = Some(Registration::new(hwnd, self.capture.clone())?);
         Ok(())
@@ -63,7 +68,14 @@ pub(super) unsafe fn request(hwnd: HWND, input: &Input) {
 }
 pub(super) unsafe fn compose(hwnd: HWND, input: &Input) {
     input.finish.phase.set(Phase::Composing);
-    let result = input.job.borrow_mut().compose();
+    let result = {
+        let mut job = input.job.borrow_mut();
+        if input.recording.enabled() && job.snapshot().unconfirmed_edges() {
+            job.compose_first()
+        } else {
+            job.compose()
+        }
+    };
     if result.is_ok() {
         waiting(hwnd, input);
         status(hwnd, crate::ui_text::text("long-capture-stitching"));
@@ -73,10 +85,10 @@ pub(super) unsafe fn compose(hwnd: HWND, input: &Input) {
         status(hwnd, crate::ui_text::text("long-capture-stitch-failed"));
     }
 }
-pub(super) fn completed(input: &Input, completion: &Completion, covered: bool) -> bool {
+pub(super) fn completed(input: &Input, completion: &Completion, handled: bool) -> bool {
     match input.finish.phase.get() {
         Phase::Draining => {
-            let accepted = covered
+            let accepted = handled
                 || matches!(
                     completion,
                     Completion::Append(Ok(Append::Added { .. } | Append::Duplicate))
@@ -86,16 +98,8 @@ pub(super) fn completed(input: &Input, completion: &Completion, covered: bool) -
                         ))
                         | Completion::Preview(Ok(_))
                         | Completion::SpatialPreview(Ok(_))
-                )
-                || (input.recording.enabled()
-                    && matches!(
-                        completion,
-                        Completion::Append(Ok(Append::Rejected(_)))
-                            | Completion::SpatialAppend(Ok(
-                                crate::long_capture::SpatialAppend::Rejected(_)
-                            ))
-                    ));
-            // Skip uncommitted occluded/transiently rejected frames; other actual capture/stitch errors still require retries.
+                );
+            // Only the recording scheduler can accept an uncommitted frame for resampling.
             if !accepted {
                 input.finish.retry();
                 if input.recording.enabled() {

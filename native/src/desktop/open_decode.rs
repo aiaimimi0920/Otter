@@ -27,10 +27,16 @@ pub(super) fn load_input(
             .map(|mut p| {
                 p.ordinary_region = region;
                 p.ordinary_capture = true;
-                p.capture_source
+                let source = p
+                    .capture_source
                     .as_mut()
-                    .expect("ordinary capture provenance")
-                    .naming = meta;
+                    .expect("ordinary capture provenance");
+                source.naming = meta;
+                // Masked selections deliberately carry no enclosing rectangle.
+                source.repeat = p
+                    .ordinary_region
+                    .as_ref()
+                    .and_then(crate::desktop::capture_monitors::RepeatArea::bind);
                 p
             })
         }

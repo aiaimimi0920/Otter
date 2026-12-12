@@ -1,5 +1,6 @@
 //! Application owns the menu loop; between messages, advance only this menu's deletion work without reentering the general business pump.
 use super::*;
+use crate::desktop::device_authorization_ui::sender::card;
 use crate::desktop::export_job::art_file;
 use crate::desktop::{context_menu as ui, popup_menu as popup};
 use std::cell::Cell;
@@ -138,14 +139,17 @@ impl Application {
             .unwrap()
             .state;
         match selected {
+            popup::Selection::Command(id @ (card::SEND | card::COPY)) => {
+                card::execute(hwnd, state, id, pending.point)
+            }
             popup::Selection::Command(art_file::COMMAND) => {
                 if let Some(selected) = encoded_file {
                     selected.start(hwnd, state);
                 }
                 Ok(())
             }
-            popup::Selection::Command(crate::desktop::ai_clipboard_handoff::COMMAND) => {
-                crate::desktop::ai_clipboard_handoff::start(hwnd, state)
+            popup::Selection::Command(id) if crate::desktop::ai_clipboard_handoff::handles(id) => {
+                crate::desktop::ai_clipboard_handoff::start(hwnd, state, id)
             }
             popup::Selection::Command(command) => ui::execute(hwnd, state, command),
             popup::Selection::History(entry) => popup::deliver_history(hwnd, state, entry, || {

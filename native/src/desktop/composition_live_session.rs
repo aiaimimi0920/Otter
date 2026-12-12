@@ -1,4 +1,5 @@
 //! Pair window owners with capture workers; windows unsubscribe first, and real thread handles wake the host for reclamation after completion.
+use super::window::watch;
 use super::{window::LiveWindow, Texture};
 use crate::live_job::LiveJob;
 use std::{io, os::windows::io::BorrowedHandle};
@@ -25,6 +26,7 @@ pub struct Session {
     workspace: Option<crate::workspace::IdentityStamp>,
     window: Option<LiveWindow>,
     job: LiveJob<Texture>,
+    alerts: watch::Runner,
     error: Option<String>,
     stopping: bool,
     capture_result: Option<Result<(), String>>,
@@ -63,7 +65,10 @@ impl Session {
         screen: RECT,
     ) -> io::Result<Self> {
         let (job, window) = LiveJob::start_window_region_bound(target.clone(), crop, |consumer| {
-            LiveWindow::new_at(consumer, screen).map_err(io::Error::other)
+            let observer = consumer.observe();
+            let window = LiveWindow::new_at(consumer, screen).map_err(io::Error::other)?;
+            window.watch_source(observer);
+            Ok(window)
         })?;
         let mut session = Self::new(job, window);
         if let Some(window) = &session.window {
@@ -84,6 +89,7 @@ impl Session {
         let (job, window) = LiveJob::start_region_bound(screen, |consumer| {
             let observer = consumer.observe();
             let window = LiveWindow::new_at(consumer, screen).map_err(io::Error::other)?;
+            window.watch_source(observer.clone());
             window
                 .install_region_board(observer)
                 .map_err(io::Error::other)?;
@@ -103,6 +109,7 @@ impl Session {
             workspace: None,
             window: Some(window),
             job,
+            alerts: Default::default(),
             error: None,
             stopping: false,
             capture_result: None,
@@ -298,12 +305,14 @@ impl Session {
         self.job
             .completion_handle()
             .or_else(|| self.popups.completion_handle())
+            .or_else(|| self.alerts.handle())
     }
     pub fn source_process_handle(&self) -> Option<BorrowedHandle<'_>> {
         self.job.source_process_handle()
     }
     /// Explicit stop never joins in UI callbacks; retain owners until poll collects results or final application destruction.
     pub fn stop(&mut self) {
+        self.alerts.cancel();
         self.popups.stop();
         self.pin_document.take();
         self.stopping = true;
@@ -356,6 +365,7 @@ impl Session {
             self.cancel_remote_input();
             self.disable_input();
         }
+        self.alerts.poll(self.window.as_ref());
         if self.window.is_none() && self.input_completion_handle().is_none() {
             self.protection.take();
         }
@@ -374,7 +384,7 @@ impl Session {
             }
             return None;
         }
-        if self.input.is_some() || !self.popups.is_empty() {
+        if self.input.is_some() || !self.popups.is_empty() || self.alerts.handle().is_some() {
             return None;
         }
         if self.input_cleanup_unconfirmed() {

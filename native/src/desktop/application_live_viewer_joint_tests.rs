@@ -113,7 +113,8 @@ fn run_mode(triggers: bool, video: bool) {
         assert!(!status.enabled);
         // Observation publication does not grant keyboard/mouse control; the existing input integration still requires explicit input capability.
         assert_eq!(status.available, !triggers && !video);
-        context.record("viewer-ready.json", serde_json::json!({"instance":instance,"attachment":attachment,"realSurface":true,"menu":true,"application":true,"pixel":pixel}));
+        context.record("viewer-ready.json", serde_json::json!({"instance":instance,"attachment":attachment,"realSurface":true,"menu":true,"application":true,"pixel":pixel,
+            "dpi":windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd)}));
         if video {
             video::run(&context, &mut app, &key);
         } else if triggers {
@@ -141,7 +142,31 @@ fn run_mode(triggers: bool, video: bool) {
                     serde_json::json!({"key":code,"mouseDown":true}),
                 );
                 context.signal(&mut app, &format!("viewer-release-{}", index + 1));
-                if index == 0 {
+                let disconnect = index == 1 && context.data["disconnectHeld"] == true;
+                if disconnect {
+                    let before = app
+                        .remote_sessions
+                        .test_frame(&key)
+                        .unwrap()
+                        .unwrap()
+                        .0
+                        .frame_id;
+                    assert!(app.remote_sessions.test_disconnect_viewer_media(&key));
+                    context.spin(&mut app, |app| {
+                        app.remote_sessions.test_viewer_input(&key).is_some_and(
+                            |(current, status)| {
+                                current == hwnd && status.recovering && !status.enabled
+                            },
+                        )
+                    });
+                    // This color is not published until the owned target has received both ups.
+                    context.spin(&mut app, |app| {
+                        app.remote_sessions
+                            .test_frame(&key)
+                            .unwrap()
+                            .is_some_and(|(m, p)| m.frame_id > before && p == [193, 29, 71, 255])
+                    });
+                } else if index == 0 {
                     SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(RELEASE)), None);
                 } else {
                     SendMessageW(hwnd, WM_KILLFOCUS, Some(WPARAM(0)), None);
@@ -149,14 +174,30 @@ fn run_mode(triggers: bool, video: bool) {
                 context.spin(&mut app, |app| {
                     app.remote_sessions
                         .test_viewer_input(&key)
-                        .is_some_and(|(_, s)| !s.enabled && !s.pending)
+                        .is_some_and(|(current, s)| {
+                            current == hwnd && !s.enabled && !s.pending && !s.recovering
+                        })
                 });
                 assert!(IsWindow(Some(hwnd)).as_bool());
                 assert_eq!(
                     app.remote_sessions.test_frame(&key).unwrap().unwrap().1,
-                    [17, 83, 211, 255]
+                    if disconnect {
+                        [193, 29, 71, 255]
+                    } else {
+                        [17, 83, 211, 255]
+                    }
                 );
-                context.record(&format!("viewer-released-{}.json", index + 1), serde_json::json!({"stillViewing":true,"release":if index==0 {"menu"}else{"focus_loss"}}));
+                let reason = if disconnect {
+                    "media_disconnect"
+                } else if index == 0 {
+                    "menu"
+                } else {
+                    "focus_loss"
+                };
+                context.record(
+                    &format!("viewer-released-{}.json", index + 1),
+                    serde_json::json!({"stillViewing":true,"release":reason}),
+                );
             }
         }
         context.signal(&mut app, "viewer-stop");

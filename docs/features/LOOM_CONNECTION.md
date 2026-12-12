@@ -171,24 +171,32 @@ See [display language](DISPLAY_LANGUAGE.md) for request lifetime, revision confl
 
 These checks do not replace actual pin dialogs, physical-network discovery or manual user acceptance.
 
+### Device pairing and local text commands
+
+The device row in pin settings is for projection. The row below reports which
+commands the **local** Loom extension bridge offers for a sticker with an image.
+Hover over it for the next step. Unknown means no local catalog yet, not that
+a package is missing. Check Capabilities in Loom on this PC: verify the source,
+package version and digest, approve only the permissions you want, then enable.
+Pairing another device neither installs plugins nor routes OCR to that device.
+Translation may need OCR first if no recognized text is available. A listed
+command does not guarantee inference; check the translation model separately.
+
 ### Paired does not mean authorized to share a pin with an AI
 
-At Loom `d76c71fb7ba47ca5f53155550a26e864933282f3` (workspace `0.2.2`),
-no explicit AI context-slot grant or submission contract was found.
-`apps/daemon/src/runtime/device_auth.rs` (`device_session_route_allowed`)
-allows specific routes, including AI chat; it does not grant a destination
-slot for a selected pin. `apps/daemon/src/mcp_share_tokens.rs` (`McpShareScope`)
-and `apps/daemon/src/runtime/mcp_share_server.rs` (`build_outbound_mcp_tools`)
-describe separately scoped MCP tools, not a paired-device image handoff. The
-remote-device discovery flow in the inspected working copy of Loom's
-`docs/OTTER_INTEGRATION.md` explicitly lists tools without invoking them.
-Neither tool discovery, a generic extension command, nor projection substitutes
-for the user's authorization to send a particular image to a particular slot.
+- **Copy PNG path** writes a managed local file and copies its path. This action
+  does not upload anything. An application with file access may still read it.
+- **Send to Loom MCP** (`Ctrl+Shift+L`) previews a flattened PNG. Check the
+  selected local or certificate-pinned remote Loom, retention, optional note
+  and optional verified OCR. Edited pixels invalidate stale OCR evidence.
+  Cancel before confirmation to send no image. Pairing is **not** consent.
+- Confirming authorizes one POST to `/v1/otter/mcp-visual-context`. Otter checks
+  the Loom identity, image digest, handle and expiry before offering the handle
+  for copying. A lost receipt does not trigger replay or prove non-delivery.
+- Any MCP client on that Loom with `otter:visual-context:read` can list handles
+  and note previews without consuming them; `screen:read` alone is insufficient.
+  A handle is not a private slot for one AI. Choose a 15-minute or one-hour
+  lease, or burn on first read. Expiry and burning prevent further server reads;
+  neither they nor cancellation can recall copies already received.
 
-Otter therefore offers only the local managed PNG path for this feature.
-Before wiring push, require a Loom-owned, versioned contract identifying the
-destination, binding approval to the paired session and selected pin, and
-defining expiry, revocation and acknowledgement. Then test with a synthetic
-redacted PNG and an isolated receiver: a matching, explicit grant accepts
-only the selected image; missing, revoked, stale and wrong-slot grants send
-nothing. This is a future acceptance gate, not an implemented endpoint.
+See [visual context joint testing](../development/JOINT_TESTING.md#visual-context-joint-testing).

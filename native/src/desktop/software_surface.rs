@@ -23,6 +23,8 @@ pub struct SoftwareSurface {
     // Destroy target before its bound DC/DIB.
     target: ID2D1DCRenderTarget,
     bitmap: Rc<bitmap::Bitmap>,
+    // The DIB includes the optional outer ring; D2D and the ruler see only its center.
+    padding: u32,
     // Do not guess binding state after BindDC failure; retain both DCs until target releases, preventing dangling references.
     _failed_bitmap: Option<Rc<bitmap::Bitmap>>,
     // Reserve internal bitmaps for twice the historical maximum pixels; shrinking does not assume D2D released caches. Object/driver overhead still needs measurement.
@@ -31,33 +33,52 @@ pub struct SoftwareSurface {
     failed: bool,
 }
 impl SoftwareSurface {
+    fn content_size(&self) -> D2D_SIZE_U {
+        D2D_SIZE_U {
+            width: self.bitmap.size.width - 2 * self.padding,
+            height: self.bitmap.size.height - 2 * self.padding,
+        }
+    }
+
     pub(in crate::desktop) fn ruler_frame(
         &self,
         strip: super::ruler_surface::Strip,
     ) -> Result<super::ruler_surface::Flat> {
-        let size = self.bitmap.size;
+        let size = self.content_size();
         if !strip.fits(size.width, size.height) {
             return Err(E_INVALIDARG.into());
         }
         super::ruler_surface::Flat::copy([strip.w, strip.h], |out| {
-            self.bitmap.copy_rect(strip.x, strip.y, strip.w, out)
+            self.bitmap
+                .copy_rect(strip.x + self.padding, strip.y + self.padding, strip.w, out)
         })
     }
     #[cfg(test)]
     pub(in crate::desktop) fn readback_for_test(
         &self,
     ) -> crate::desktop::presentation_readback_test::Pixels {
-        assert!(self.bitmap.size.width <= 256 && self.bitmap.size.height <= 256);
-        let length = self.bitmap.size.width as usize * self.bitmap.size.height as usize * 4;
-        let lease = crate::pixels::reserve(length * 2).unwrap();
-        let bytes = self.bitmap.pixels().into_iter().flatten().collect();
+        let size = self.content_size();
+        assert!(size.width <= 256 && size.height <= 256);
+        let length = bitmap::byte_count(size).unwrap();
+        let lease = crate::pixels::reserve(length).unwrap();
+        let mut bytes = vec![0; length];
+        self.bitmap
+            .copy_rect(self.padding, self.padding, size.width, &mut bytes)
+            .unwrap();
         crate::desktop::presentation_readback_test::Pixels {
-            size: [self.bitmap.size.width, self.bitmap.size.height],
+            size: [size.width, size.height],
             bytes: crate::pixels::Pixels::from_reserved(bytes, lease),
         }
     }
     pub fn new(factory: &ID2D1Factory, size: D2D_SIZE_U) -> Result<Self> {
-        let bitmap = Rc::new(bitmap::Bitmap::new(size)?);
+        Self::with_padding(factory, size, 0)
+    }
+    pub(in crate::desktop) fn with_padding(
+        factory: &ID2D1Factory,
+        size: D2D_SIZE_U,
+        padding: u32,
+    ) -> Result<Self> {
+        let bitmap = Rc::new(bitmap::Bitmap::padded(size, padding)?);
         let scratch = crate::pixels::reserve(bitmap::byte_count(size)? * 2)
             .ok_or_else(|| Error::new(E_OUTOFMEMORY, "Software scratch pixel budget exhausted"))?;
         unsafe {
@@ -71,11 +92,12 @@ impl SoftwareSurface {
                 dpiY: 96.0,
                 ..Default::default()
             })?;
-            target.BindDC(bitmap.dc(), &rect(size))?;
+            target.BindDC(bitmap.dc(), &rect(size, padding))?;
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             Ok(Self {
                 target,
                 bitmap,
+                padding,
                 _failed_bitmap: None,
                 scratch,
                 ready: false,
@@ -88,26 +110,40 @@ impl SoftwareSurface {
         &self.target
     }
     pub fn resize(&mut self, size: D2D_SIZE_U) -> Result<()> {
+        self.resize_with_padding(size, self.padding)
+    }
+    pub(in crate::desktop) fn set_preview_padding(
+        &mut self,
+        size: D2D_SIZE_U,
+        padding: u32,
+    ) -> Result<()> {
+        if padding != self.padding {
+            self.resize_with_padding(size, padding)?;
+        }
+        Ok(())
+    }
+    fn resize_with_padding(&mut self, size: D2D_SIZE_U, padding: u32) -> Result<()> {
         if self.failed {
             return Err(Error::new(E_FAIL, "Software surface requires rebuild"));
         }
-        if size == self.bitmap.size {
+        if size == self.content_size() && padding == self.padding {
             return Ok(());
         }
         self.ready = false;
-        let next = Rc::new(bitmap::Bitmap::new(size)?);
+        let next = Rc::new(bitmap::Bitmap::padded(size, padding)?);
         if !self.scratch.grow_to(bitmap::byte_count(size)? * 2) {
             return Err(Error::new(
                 E_OUTOFMEMORY,
                 "Software scratch growth exceeds pixel budget",
             ));
         }
-        if let Err(error) = unsafe { self.target.BindDC(next.dc(), &rect(size)) } {
+        if let Err(error) = unsafe { self.target.BindDC(next.dc(), &rect(size, padding)) } {
             self.failed = true;
             self._failed_bitmap = Some(next);
             return Err(error);
         }
         self.bitmap = next;
+        self.padding = padding;
         Ok(())
     }
     /// Trusted internal drawing adapter: closures must neither retain/clone target outside the scope nor call BeginDraw/EndDraw themselves.
@@ -140,21 +176,38 @@ impl SoftwareSurface {
     /// Do not draw into the same DIB until submission/discard; newly resized DIBs remain subject to the shared budget.
     pub fn prepare_present(&mut self, pinned: bool, opacity: f32) -> Result<Submission> {
         submission::validate(pinned, opacity)?;
+        if self.padding != 0 && (!pinned || (opacity * 255.0).round() != 255.0) {
+            return Err(Error::new(
+                E_INVALIDARG,
+                "Padded DIB requires opaque pin presentation",
+            ));
+        }
         if !std::mem::take(&mut self.ready) {
             return Err(Error::new(
                 E_FAIL,
                 "Software present requires completed draw",
             ));
         }
-        Ok(Submission::new(Rc::clone(&self.bitmap), pinned, opacity))
+        if self.padding != 0 {
+            // EndDraw and GdiFlush succeeded; seal the ring before sharing the DIB.
+            Rc::get_mut(&mut self.bitmap)
+                .ok_or_else(|| Error::new(E_FAIL, "Preview DIB is still shared"))?
+                .fill_border(self.padding, super::pin_border_style::alpha(opacity));
+        }
+        Ok(Submission::new(
+            Rc::clone(&self.bitmap),
+            pinned,
+            opacity,
+            self.padding,
+        ))
     }
 }
-fn rect(size: D2D_SIZE_U) -> RECT {
+fn rect(size: D2D_SIZE_U, padding: u32) -> RECT {
     RECT {
-        left: 0,
-        top: 0,
-        right: size.width as i32,
-        bottom: size.height as i32,
+        left: padding as i32,
+        top: padding as i32,
+        right: (padding + size.width) as i32,
+        bottom: (padding + size.height) as i32,
     }
 }
 #[cfg(test)]

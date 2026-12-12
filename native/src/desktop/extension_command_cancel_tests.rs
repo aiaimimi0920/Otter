@@ -207,6 +207,89 @@ fn overlay_fallback_and_its_actual_command_share_the_cancellation_identity() {
     }
 }
 #[test]
+fn review_ocr_requires_a_separate_noncopying_command_and_only_cancels_itself() {
+    use super::super::super::{edit_extension_toolbar as toolbar, tool_panel};
+    let mut data = catalog();
+    let offered = |v: &Value| {
+        let s = Snapshot::parse(&serde_json::to_vec(v).unwrap()).unwrap();
+        unsafe {
+            let f = Fixture::new(v);
+            toolbar::review_offered(&s, &Context::capture(f.state()))
+        }
+    };
+    assert!(
+        !offered(&data),
+        "an old package must not fall back to Ctrl+4"
+    );
+    let id = toolbar::OCR_REVIEW;
+    let mut cmd = data["contributions"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["commandId"] == OCR)
+        .unwrap()
+        .clone();
+    cmd["id"] = id.into();
+    cmd["commandId"] = id.into();
+    cmd["payload"]["cancellable"] = true.into();
+    data["contributions"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .push(cmd);
+    data["contributions"]["menus"] = json!([{
+        "id":"review", "pluginId":crate::extension_visual::OCR, "scopeId":"scope:ocr",
+        "title":"Recognize without copying","commandId":id, "placement":"hook.unit.toolbar",
+        "payload":{"groupId":"ocr-review","groupTitle":"OCR"}
+    }]);
+    let mut unsafe_grant = data.clone();
+    unsafe_grant["plugins"][0]["effectivePermissions"]
+        .as_array_mut()
+        .unwrap()
+        .push("hook.clipboard.write".into());
+    unsafe_grant["contributions"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["payload"]["permissions"]
+        .as_array_mut()
+        .unwrap()
+        .push("hook.clipboard.write".into());
+    assert!(!offered(&unsafe_grant));
+    unsafe {
+        let f = Fixture::new(&data);
+        let doc = &f.documents[0];
+        tool_panel::prepare(doc.panel.0, f.state()).unwrap();
+        let button = GetDlgItem(Some(doc.panel.0), toolbar::FIRST as i32).unwrap();
+        SendMessageW(button, BM_CLICK, None, None);
+        let mut message = MSG::default();
+        assert!(PeekMessageW(
+            &mut message,
+            Some(doc.window.0),
+            tool_panel::EXECUTE,
+            tool_panel::EXECUTE,
+            PM_REMOVE
+        )
+        .as_bool());
+        toolbar::execute_with(
+            doc.window.0,
+            f.state(),
+            message.wParam.0,
+            |_, _, options| {
+                assert_eq!(options.len(), 1);
+                assert!(options[0].enabled);
+                Ok(Some(0))
+            },
+        )
+        .unwrap();
+        assert_eq!(requested_command(f.state()).as_deref(), Some(id));
+        assert!(!command_available(f.state(), OCR));
+        let flag = signal(&f);
+        request_command(doc.window.0, f.state(), id).unwrap();
+        assert!(flag.load(Ordering::Acquire));
+    }
+}
+
+#[test]
 fn group_menu_remains_reachable_and_only_the_cancellable_item_is_enabled() {
     unsafe {
         use super::super::super::{edit_extension_toolbar as toolbar, tool_panel};

@@ -44,6 +44,7 @@ impl State {
 }
 pub(super) unsafe fn controls(hwnd: HWND, input: &Input, busy: bool) {
     let allowed = !input.finish.pending()
+        && !input.recording.finalized()
         && (!busy || input.recording.running())
         && input.movement.queued.borrow().len() < QUEUED_MOVES
         && !input.automatic.borrow().running()
@@ -67,6 +68,7 @@ unsafe fn dispatch_with(hwnd: HWND, input: &Input, command: usize, desktop: Regi
     let allowed = {
         let job = input.job.borrow();
         !input.finish.pending()
+            && !input.recording.finalized()
             && job.can_move()
             && (!job.is_pending() || input.recording.running())
             && !input.automatic.borrow().running()

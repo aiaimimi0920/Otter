@@ -25,9 +25,18 @@ impl Software {
         assert!(self.pending.is_none());
         self.surface.readback_for_test()
     }
-    pub fn new(factory: &ID2D1Factory, size: D2D_SIZE_U, pinned: bool) -> Result<Self> {
+    pub fn new(
+        factory: &ID2D1Factory,
+        size: D2D_SIZE_U,
+        pinned: bool,
+        padding: u32,
+    ) -> Result<Self> {
         Ok(Self {
-            surface: SoftwareSurface::new(factory, size)?,
+            surface: if padding == 0 {
+                SoftwareSurface::new(factory, size)?
+            } else {
+                SoftwareSurface::with_padding(factory, size, padding)?
+            },
             pending: None,
             opacity: 1.0,
             pinned,
@@ -43,6 +52,13 @@ impl Software {
     }
     pub fn resize(&mut self, size: D2D_SIZE_U) -> Result<()> {
         self.surface.resize(size)
+    }
+    pub(in crate::desktop) fn set_preview_padding(
+        &mut self,
+        size: D2D_SIZE_U,
+        padding: u32,
+    ) -> Result<()> {
+        self.surface.set_preview_padding(size, padding)
     }
     pub fn draw(&mut self, paint: impl FnOnce(&ID2D1RenderTarget) -> Result<()>) -> Result<bool> {
         self.pending = None; // Cancel any unclaimed old frame; never resubmit old pixels.

@@ -48,6 +48,7 @@ impl Job {
                 let mut pin =
                     PreparedDocument::from_image(image, true).map_err(|error| error.to_string())?;
                 pin.editable = editor.map(|editor| crate::desktop::clipboard_editable::Prepared {
+                    fresh_text: false,
                     editor,
                     opacity: 1.0,
                     frame_style: Default::default(),

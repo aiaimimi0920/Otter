@@ -43,6 +43,7 @@ pub(super) fn allows(command: usize) -> bool {
                 | super::pin_palette_dock::COMMAND
                 | super::paste_input::COMMAND
                 | super::capture_input::NEW_PIN
+                | super::capture_input::FROZEN
                 | super::capture_input::NEW_FULL_PIN
                 | super::capture_input::LONG_RECORDING
                 | super::capture_input::LONG_VERTICAL

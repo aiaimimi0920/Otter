@@ -132,6 +132,72 @@ fn pin_d3d11_failure_retires_then_presents_cpu_with_opacity_and_sticky_selection
 }
 
 #[test]
+fn warp_failure_preserves_submitted_redaction_selection_and_history() {
+    use crate::{desktop::ruler_surface::Strip, editor::Tool, viewport::Point};
+    software_tests::fixture_mode(true, |state, hwnd| unsafe {
+        let mut c = crate::desktop::edit_properties::redaction_output_tests::fixture(true);
+        c.select_tool(Tool::Rectangle);
+        assert!(c.pointer_down(Point { x: 36., y: 6. }));
+        c.pointer_move(Point { x: 52., y: 30. });
+        assert!(c.pointer_up(Point { x: 52., y: 30. }));
+        c.select_tool(Tool::Select);
+        c.selected = Some((1, c.editor.revision()));
+        c.viewport.origin = Point::default();
+        c.viewport.scale = 96. / windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) as f32;
+        c.compatibility_renderer = true;
+        c.software_renderer = false;
+        c.window_opacity = 0.75;
+        let stamp = c.editor.document_stamp();
+        *state.canvas.borrow_mut() = c;
+        let samples = || {
+            let c = state.canvas.borrow();
+            assert_eq!(c.selected_index(), Some(1));
+            assert_eq!(c.window_opacity, 0.75);
+            assert!(stamp.matches(&c.editor));
+            [20, 55].map(|x| {
+                c.ruler_strip(Strip {
+                    x,
+                    y: if x == 20 { 20 } else { 55 },
+                    w: 1,
+                    h: 1,
+                })
+                .unwrap()
+                .pixels
+                .to_vec()
+            })
+        };
+        SendMessageW(hwnd, WM_PAINT, None, None);
+        let before = samples();
+        assert_eq!(before, [vec![64, 64, 64, 255], vec![31, 77, 95, 255]]);
+        {
+            let mut c = state.canvas.borrow_mut();
+            let surface = &mut c.target.as_mut().unwrap().surface;
+            assert!(surface.is_d3d11_warp());
+            assert!(surface
+                .draw(|target| {
+                    target.PopAxisAlignedClip();
+                    Ok(())
+                })
+                .is_err());
+        }
+        SendMessageW(hwnd, WM_PAINT, None, None);
+        assert!(state.canvas.borrow().render_suspended());
+        settle(state, hwnd);
+        SendMessageW(hwnd, WM_PAINT, None, None);
+        assert!(state.error.borrow().is_none());
+        assert!(state.canvas.borrow().software_renderer);
+        assert_eq!(samples(), before);
+        let mut c = state.canvas.borrow_mut();
+        assert!(c.editor.undo());
+        assert_eq!(c.editor.elements().len(), 1);
+        assert!(c.editor.elements()[0].solid_mask.is_some());
+        assert!(c.editor.redo());
+        assert_eq!(c.editor.elements().len(), 2);
+        assert!(!c.editor.redo());
+    });
+}
+
+#[test]
 fn workspace_d3d11_failure_requires_real_retirement_before_cpu() {
     software_tests::fixture(|state, hwnd| unsafe {
         state.canvas.borrow_mut().software_renderer = false;

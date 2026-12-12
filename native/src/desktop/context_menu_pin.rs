@@ -21,6 +21,7 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
     }
     super::super::reference_ui::append_menu(menu.0, state)?;
     super::super::pin_anim_extract::menu(menu.0, state)?;
+    super::super::device_authorization_ui::sender::card::append(menu.0, state)?;
     if state.canvas.borrow().pinned {
         if super::super::pin_egress_shortcuts::eligible(state) {
             use super::super::pin_egress_shortcuts::{PRINT, PUSH};
@@ -30,11 +31,33 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
         }
         super::super::extension_structured_input::append(menu.0, state)?;
         super::super::pin_palette_dock::append_menu(menu.0, state)?;
+        use super::super::ai_clipboard_handoff as handoff;
+        if super::super::sensitive_review::eligible(state) {
+            label(
+                menu.0,
+                handoff::REVIEW,
+                crate::ui_text::text("ai-sensitive-review"),
+                MF_STRING,
+            )?;
+        }
         if super::super::ai_clipboard_handoff::eligible(state) {
             label(
                 menu.0,
                 super::super::ai_clipboard_handoff::COMMAND,
                 crate::ui_text::text("ai-path-copy"),
+                MF_STRING,
+            )?;
+        }
+        if handoff::bundle_eligible(state) {
+            let key = if state.force_redaction() {
+                "ai-bundle-private"
+            } else {
+                "ai-bundle-copy"
+            };
+            label(
+                menu.0,
+                handoff::BUNDLE,
+                crate::ui_text::text(key),
                 MF_STRING,
             )?;
         }

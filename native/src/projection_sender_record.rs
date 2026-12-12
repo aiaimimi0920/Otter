@@ -37,6 +37,9 @@ impl Serialize for Record {
             selection: &'a Selection,
             envelope: &'a Envelope,
             snapshot: &'a Snapshot,
+            // Old deny_unknown_fields readers must not resume these as live senders.
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            snapshot_only: bool,
             cancelled: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             stop: Option<Stop>,
@@ -45,6 +48,7 @@ impl Serialize for Record {
             selection: &self.selection,
             envelope: &self.prepared.envelope,
             snapshot: &self.prepared.snapshot,
+            snapshot_only: self.prepared.envelope.snapshot_only(),
             cancelled: self.cancelled,
             stop: self.stop,
         }
@@ -85,6 +89,8 @@ impl<'a> Document<'a> {
                 .validate(&selection.origin)
                 .map_err(|_| Error::Format)?;
             if (value.stop.is_some() && !value.cancelled)
+                || value.snapshot_only != envelope.snapshot_only()
+                || (value.snapshot_only && selection.target.is_none())
                 || envelope.source_unit() != selection.unit
                 || envelope.source_revision() != 1
                 || !keys.insert(selection.clone())

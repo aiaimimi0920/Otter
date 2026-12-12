@@ -93,6 +93,7 @@ pub const GLOBAL: &[(&str, u8)] = &[
     ("canvas.whiteboard", 0),
     ("capture.ocr", 0),
     ("capture.quick-save", 0),
+    ("capture.freeze", b'1'),
 ];
 pub const CANVAS: &[(&str, u8)] = &[
     ("tool.pan", b'V'),
@@ -146,6 +147,19 @@ impl Policy {
     pub fn chord(&self, action: &str) -> Option<Chord> {
         if let Some(binding) = self.bindings.iter().find(|b| b.action == action) {
             return binding.chord;
+        }
+        // A pre-existing custom global binding wins over the new implicit default.
+        // Two explicit bindings for the same shortcut still fail validation.
+        if action == "capture.freeze" {
+            let chord = Chord {
+                key: b'1',
+                modifiers: CTRL | SHIFT,
+            };
+            return (!self
+                .bindings
+                .iter()
+                .any(|b| b.chord == Some(chord) && GLOBAL.iter().any(|(id, _)| *id == b.action)))
+            .then_some(chord);
         }
         GLOBAL
             .iter()
@@ -210,6 +224,23 @@ mod tests {
             action: id.into(),
             chord: Some(Chord { key, modifiers }),
         }
+    }
+    #[test]
+    fn freeze_default_preserves_an_existing_override_and_respects_unbind() {
+        let mut policy = Policy::default();
+        let key = binding("capture.freeze", b'1', CTRL | SHIFT);
+        assert_eq!(policy.chord("capture.freeze"), key.chord);
+        policy
+            .bindings
+            .push(binding("capture.live", b'1', CTRL | SHIFT));
+        policy.validate().unwrap();
+        assert_eq!(policy.chord("capture.freeze"), None);
+        policy.bindings.push(key);
+        assert_eq!(policy.validate(), Err("shortcut_conflict"));
+        policy.bindings[1].chord = None;
+        policy.bindings.remove(0);
+        policy.validate().unwrap();
+        assert_eq!(policy.chord("capture.freeze"), None);
     }
     #[test]
     fn defaults_unbound_swap_and_collision() {

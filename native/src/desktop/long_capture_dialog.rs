@@ -199,6 +199,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED if input.recording.enabled() => {
             input.recording.stop();
+            input.finish.interrupt_drain();
             let busy = input.job.borrow().is_pending();
             controls(hwnd, input, busy);
             status(hwnd, tr("long-capture-display-changed"));
@@ -233,7 +234,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
             1
         }
         WM_COMMAND => {
-            if input.finish.pending() && !matches!(wp.0 & 0xffff, 1 | 2) {
+            if (input.finish.pending() || input.recording.finalized())
+                && !matches!(wp.0 & 0xffff, 1 | 2)
+            {
                 return 1;
             }
             match wp.0 & 0xffff {
@@ -307,8 +310,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
             let reply = input.job.borrow_mut().take_ready();
             if let Some(reply) = reply {
                 let _ = KillTimer(Some(hwnd), TIMER);
-                let covered = recording::completed(hwnd, input, &reply.completion);
-                let compose_after = finish::completed(input, &reply.completion, covered);
+                let handled = recording::completed(hwnd, input, &reply.completion);
+                let compose_after = finish::completed(input, &reply.completion, handled);
                 let moved = input.movement.completed(&reply.completion);
                 if moved {
                     let positioned = input
@@ -428,10 +431,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                     | Completion::SpatialPreview(Err(error))
                     | Completion::Compose(Err(error))
                     | Completion::Preview(Err(error)) => {
-                        ui::capture_error(hwnd, input, reply.snapshot, error)
+                        if !handled {
+                            ui::capture_error(hwnd, input, reply.snapshot, error);
+                        }
                     }
                     Completion::CaptureFailed(error) => {
-                        if !covered {
+                        if !handled {
                             ui::status_error(hwnd, "long-capture-failed", error);
                         }
                     }

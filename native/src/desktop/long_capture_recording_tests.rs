@@ -3,6 +3,8 @@
 mod movement_tests;
 #[path = "long_capture_recording_overlay_tests.rs"]
 mod overlay_tests;
+#[path = "long_capture_recording_recovery_tests.rs"]
+mod recovery_tests;
 #[path = "long_capture_recording_timer_tests.rs"]
 mod timer_tests;
 use super::super::tests::{hidden as hidden_dialog, input as manual_input};
@@ -421,33 +423,6 @@ fn target_failure_and_layout_dpi_change_stop_but_preserve_the_finalizable_first_
             command(window.0, 1);
             pump(window.0, &input);
             assert!(input.output.borrow().is_some());
-        }
-    }
-}
-#[test]
-fn axis_change_stops_but_transient_unreliable_frames_keep_recording_without_commit() {
-    unsafe {
-        for cross_axis in [false, true] {
-            let frames = if cross_axis {
-                vec![Ok(frame(0, 4)), Ok(frame(4, 4))]
-            } else {
-                vec![Ok(Frame::new(32, 48, vec![0; 32 * 48 * 4].into()).unwrap())]
-            };
-            let (input, _) = setup(frames, None);
-            let window = hidden(&input);
-            hint(window.0, &input);
-            pump(window.0, &input);
-            assert_eq!(input.recording.running(), !cross_axis);
-            assert_eq!(
-                input.job.borrow().snapshot().frame_count,
-                if cross_axis { 2 } else { 1 }
-            );
-            command(window.0, 1);
-            pump(window.0, &input);
-            assert_eq!(
-                input.output.borrow().as_ref().unwrap().height,
-                if cross_axis { 52 } else { 48 }
-            );
         }
     }
 }

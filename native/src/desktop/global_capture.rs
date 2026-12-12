@@ -241,6 +241,7 @@ unsafe fn dispatch_with(
                 }
                 super::capture_input::SILENT_OCR => super::shortcut_registry::registered(state)[8],
                 super::capture_input::QUICK_SAVE => super::shortcut_registry::registered(state)[9],
+                super::capture_input::FROZEN => super::shortcut_registry::registered(state)[10],
                 _ => state.global_capture.get(),
             }
             && IsWindowEnabled(hwnd).as_bool()
@@ -251,6 +252,13 @@ unsafe fn dispatch_with(
                     .is_some_and(|availability| availability.allows(command))
             }
     };
+    // Restoring a hidden host would dismiss the popup we want to freeze.
+    if command == super::capture_input::FROZEN {
+        if ready() {
+            start(command);
+        }
+        return Some(LRESULT(0));
+    }
     // Reuse the tested restore/reentry gate; capture owns hiding and cancellation.
     super::tray::actions::execute_with(
         command,

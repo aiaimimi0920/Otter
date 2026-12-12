@@ -72,8 +72,12 @@ impl Proof {
         })
     }
 
-    pub(super) fn text(state: &State) -> Option<zeroize::Zeroizing<String>> {
-        let document = state.extension_document.borrow();
+    /// Local review also needs line geometry. Both consumers must use the same
+    /// attachment and prove that it describes the unmodified pixels on screen.
+    pub(super) fn fresh_payload<'a>(
+        state: &State,
+        document: &'a extension_document::Owner,
+    ) -> Option<&'a serde_json::Value> {
         let proof = document.egress_ocr.as_ref()?;
         let c = state.canvas.borrow();
         if !clean_source(state, &c)
@@ -84,7 +88,7 @@ impl Proof {
         {
             return None;
         }
-        let ocr = item(&document)?;
+        let ocr = item(document)?;
         if document.revision() != Some(proof.revision)
             || ocr.attachment.revision() != proof.attachment_revision
             || ocr.digest.as_ref()? != &proof.digest
@@ -92,7 +96,14 @@ impl Proof {
         {
             return None;
         }
-        let text = ocr.attachment.payload()?.get("fullText")?.as_str()?;
+        ocr.attachment.payload()
+    }
+
+    pub(super) fn text(state: &State) -> Option<zeroize::Zeroizing<String>> {
+        let document = state.extension_document.borrow();
+        let text = Self::fresh_payload(state, &document)?
+            .get("fullText")?
+            .as_str()?;
         valid_ocr_text(text).then(|| zeroize::Zeroizing::new(text.to_owned()))
     }
 }

@@ -133,6 +133,37 @@ fn naming_import_reaps_via_application_wait_after_last_notification() {
 }
 
 #[test]
+fn pin_interaction_naming_import_cannot_clear_applied_redaction() {
+    unsafe {
+        let _environment = environment();
+        let current = Fixture::new(
+            br#"{"schemaVersion":2,"pinInteraction":{"revision":1,
+            "lastRequest":{"source":"loom|device|generation","id":"previous"},
+            "policy":{"doubleClickAction":"minify","forceRedaction":true}}}"#,
+        );
+        let legacy = Fixture::new(br#"{"fileNaming":{"stickerSavePattern":"not-installed"}}"#);
+        let mut app = app();
+        let loaded =
+            crate::desktop::settings_startup::resolve_in_profile(Some(&current.0), true, None)
+                .unwrap();
+        loaded.install(&app.documents[0].state).unwrap();
+        app.install_startup_settings(loaded.source.unwrap())
+            .unwrap();
+        assert!(app.documents[0].state.force_redaction());
+        let before = app.naming_document.clone();
+        queue(&app);
+        app.pending_naming_import_with(|_, _| Ok(Some(legacy.0.clone())))
+            .unwrap();
+        let error = finish(&mut app).unwrap_err();
+        assert_eq!(error.code(), E_ABORT);
+        assert!(app.documents[0].state.force_redaction());
+        assert!(std::sync::Arc::ptr_eq(&before, &app.naming_document));
+        assert_eq!(*app.naming.borrow(), Settings::default());
+        assert!(app.naming_import_job.is_none());
+    }
+}
+
+#[test]
 fn invalid_recycle_or_newer_policy_does_not_partially_install_import() {
     unsafe {
         let _environment = environment();

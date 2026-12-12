@@ -1,4 +1,10 @@
 ## Application-owned actions and status messages.
+app-card-send = 发送快照到设备…
+app-card-copy = 查看并复制投送文本…
+app-card-changed = 钉图、隐私设置、剪贴板或目标设备已变更，请重试。
+app-card-send-confirm = 将当前图片发送一次到以下设备？后续编辑不会同步。
+app-card-plaintext = PNG 还将包含以下可复制的完整文本：
+app-card-copy-confirm = 用来自其他设备的以下完整文本替换剪贴板？内容可能与图片不同，粘贴前请核对。
 app-exit-autosave-unavailable = 场景自动保存不可用，当前内容仍保留。请另存工作区后重试退出。
 app-exit-operations-pending = 工作区有待完成操作；当前窗口保留，请完成后重试退出。
 app-exit-workspace-busy = 工作区正忙或 Live 尚无可保存画面；当前窗口保留，请完成操作后重试退出。

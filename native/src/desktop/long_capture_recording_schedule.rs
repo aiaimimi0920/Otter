@@ -6,6 +6,8 @@ const REPLY: Duration = Duration::from_millis(10);
 const RECENT: Duration = Duration::from_millis(220);
 const DRAIN: Duration = Duration::from_millis(360);
 const COVER_CHECK: Duration = Duration::from_millis(200);
+const WARN_AFTER: u8 = 6;
+const FINAL_RETRIES: u8 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
     Recording,
@@ -19,7 +21,14 @@ pub(super) enum Action {
     Idle,
     Capture,
     Compose,
+    ConfirmPartial,
     Limit,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Recovery {
+    Quiet,
+    Retrying,
+    Waiting,
 }
 pub(super) struct Schedule {
     phase: Phase,
@@ -31,6 +40,7 @@ pub(super) struct Schedule {
     dirty: bool,
     final_sample: bool,
     tail: u8,
+    misses: u8,
 }
 impl Default for Schedule {
     fn default() -> Self {
@@ -44,6 +54,7 @@ impl Default for Schedule {
             dirty: false,
             final_sample: false,
             tail: 0,
+            misses: 0,
         }
     }
 }
@@ -80,8 +91,11 @@ impl Schedule {
         self.clear();
     }
     pub fn covered(&mut self, now: Instant) {
-        // Do not repeatedly sample wheel bursts during occlusion; if the final finishing frame fails, deliver trusted frames directly.
+        // Occlusion alone may finish immediately, but it cannot erase an
+        // already observed gap while waiting for the final resample.
+        let unresolved = self.phase == Phase::Draining && self.misses > 0;
         self.clear();
+        self.misses = u8::from(unresolved);
         self.latest = None;
         if self.phase == Phase::Recording {
             self.poll = Some(now + COVER_CHECK);
@@ -100,6 +114,7 @@ impl Schedule {
         }
         let recording = self.phase == Phase::Recording;
         self.phase = Phase::Draining;
+        self.misses = 0;
         self.poll = None;
         self.drain = Some(now + DRAIN);
         if self
@@ -117,6 +132,52 @@ impl Schedule {
     }
     /// Call only after collecting the sole worker task; new in-flight events retain one dirty bit.
     pub fn completed(&mut self, now: Instant) {
+        self.misses = 0;
+        self.advance(now);
+    }
+    // The worker has not committed a frame. Only request current pixels, never another
+    // scroll or viewfinder move. Long-running gaps back off to the occlusion cadence.
+    pub fn unstable(&mut self, now: Instant, edges: bool) -> Option<Recovery> {
+        match self.phase {
+            Phase::Recording => {
+                self.misses = self.misses.saturating_add(1);
+                if self.misses >= WARN_AFTER {
+                    self.dirty = false;
+                    self.tail = 0;
+                    self.due = None;
+                    self.poll = Some(now + COVER_CHECK);
+                    return Some(if self.misses == WARN_AFTER {
+                        Recovery::Waiting
+                    } else {
+                        Recovery::Quiet
+                    });
+                }
+                self.advance(now);
+                Some(if edges && self.misses == 1 {
+                    Recovery::Retrying
+                } else {
+                    Recovery::Quiet
+                })
+            }
+            Phase::Draining => {
+                // A reply already in flight at finish cannot spend the mandatory final sample.
+                if self.final_sample {
+                    return Some(Recovery::Quiet);
+                }
+                self.misses += 1;
+                self.tail = 0;
+                self.dirty = self.misses <= FINAL_RETRIES;
+                self.due = self.dirty.then_some(now + POLL);
+                Some(if self.misses == 1 {
+                    Recovery::Retrying
+                } else {
+                    Recovery::Quiet
+                })
+            }
+            _ => None,
+        }
+    }
+    fn advance(&mut self, now: Instant) {
         if !matches!(self.phase, Phase::Recording | Phase::Draining) {
             return;
         }
@@ -138,6 +199,14 @@ impl Schedule {
     pub fn action(&mut self, now: Instant, busy: bool) -> Action {
         if busy || !matches!(self.phase, Phase::Recording | Phase::Draining) {
             return Action::Idle;
+        }
+        if self.phase == Phase::Draining
+            && self.misses > 0
+            && (!self.dirty || self.limited(now) || self.drain.is_some_and(|end| now >= end))
+        {
+            self.clear();
+            self.phase = Phase::Finished;
+            return Action::ConfirmPartial;
         }
         if self.limited(now) {
             if self.phase == Phase::Recording {
@@ -199,6 +268,7 @@ impl Schedule {
             .is_some_and(|start| now.saturating_duration_since(start) >= Duration::from_secs(300))
     }
     fn clear(&mut self) {
+        self.misses = 0;
         self.dirty = false;
         self.final_sample = false;
         self.tail = 0;

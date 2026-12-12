@@ -86,6 +86,15 @@ unsafe fn open(hwnd: HWND, state: &State, id: usize) -> Result<()> {
     let Some((source, evidence)) = Source::capture_display(state) else {
         return Err(E_FAIL.into());
     };
+    let private = state.force_redaction();
+    if id == PUSH && private {
+        if !super::sensitive_review::confirm(hwnd, state)? {
+            return Ok(());
+        }
+        if !state.force_redaction() || !eligible(state) || !current(hwnd, state, &evidence) {
+            return Err(E_FAIL.into());
+        }
+    }
     let Some(_guard) = file_dialog::Guard::begin(&state.file_dialog) else {
         return Err(E_FAIL.into());
     };
@@ -93,7 +102,9 @@ unsafe fn open(hwnd: HWND, state: &State, id: usize) -> Result<()> {
     if id == PRINT {
         return pin_print_dialog::open(hwnd, &state.pin_print_worker, source, &visible);
     }
-    let ocr = pin_egress_ocr::Proof::text(state);
+    // No original text reaches the UI or the POST in forced-redaction mode,
+    // even if the disabled checkbox later receives an injected checked state.
+    let ocr = shareable_ocr(state);
     let profile = super::drag_input::profile().map_err(|_| Error::from(E_FAIL))?;
     let selected = || {
         let authorization = state.authorization.borrow();
@@ -110,23 +121,32 @@ unsafe fn open(hwnd: HWND, state: &State, id: usize) -> Result<()> {
     let initial = selected();
     let current = |target: Option<&Target>| {
         visible()
+            && private == state.force_redaction()
             && initial == selected()
             && target.is_none_or(|t| {
-                t.local()
-                    || initial
-                        .as_ref()
-                        .is_some_and(|(origin, id)| origin == t.origin() && id == t.loom_id())
+                (ocr.is_none() || ocr == shareable_ocr(state))
+                    && (t.local()
+                        || initial
+                            .as_ref()
+                            .is_some_and(|(origin, id)| origin == t.origin() && id == t.loom_id()))
             })
     };
     loom_mcp_push_dialog::open(
         hwnd,
         &state.loom_mcp_worker,
         source,
-        ocr,
+        ocr.clone(),
         profile,
         initial.clone(),
         &current,
     )
+}
+pub(super) fn shareable_ocr(state: &State) -> Option<zeroize::Zeroizing<String>> {
+    if state.force_redaction() {
+        None
+    } else {
+        pin_egress_ocr::Proof::text(state)
+    }
 }
 
 pub(super) unsafe fn key(hwnd: HWND, state: &State, key: u32, lp: LPARAM) -> bool {

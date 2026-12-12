@@ -5,6 +5,33 @@ pub(super) const OCR: &str = "neuro.official/ocr.recognize-selected-unit";
 pub(super) const TRANSLATE: &str = "neuro.official/text-translation.translate";
 pub(super) const OCR_OVERLAY: &str = "neuro.official/ocr.toggle-overlay";
 pub(super) const TRANSLATION_OVERLAY: &str = "neuro.official/text-translation.toggle-overlay";
+
+pub(super) fn sticker_context() -> extension_when::Context<'static> {
+    extension_when::Context {
+        kind: Some(extension_when::UnitKind::Sticker),
+        has_image: true,
+        attachment_types: &[],
+    }
+}
+
+pub(super) fn offered(catalog: &Snapshot, id: &str) -> bool {
+    catalog
+        .command(id, &sticker_context())
+        .is_some_and(|cmd| cmd.permissions().is_some())
+}
+
+// The device session is independent. A command is not proof of working inference.
+pub(super) fn local_status(catalog: Option<&Snapshot>) -> (&'static str, &'static str) {
+    let Some(catalog) = catalog else {
+        return ("pin-local-bridge-help", "pin-local-bridge");
+    };
+    match (offered(catalog, OCR), offered(catalog, TRANSLATE)) {
+        (true, true) => ("pin-local-both-help", "pin-local-both"),
+        (true, false) => ("pin-local-ocr-help", "pin-local-ocr"),
+        (false, true) => ("pin-local-translation-help", "pin-local-translation"),
+        (false, false) => ("pin-local-none-help", "pin-local-none"),
+    }
+}
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Context {
     art: bool,

@@ -67,6 +67,9 @@ impl Session {
     pub fn frame_count(&self) -> usize {
         self.frames.len()
     }
+    pub(super) fn first_frame(&self) -> Frame {
+        self.frames[0].frame.clone()
+    }
     pub fn axis(&self) -> Axis {
         self.axis
     }

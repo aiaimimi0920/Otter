@@ -11,6 +11,12 @@ the capability catalog, and installed capabilities.
 | Feature | Controls |
 | --- | --- |
 | Region, Live and scrolling capture | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Freeze first | `Ctrl+Shift+1` snapshots the virtual desktop in SDR **before** selection. Cancel to discard it. Existing explicit bindings take precedence. |
+| Retake and compare | Right-click a current rectangular capture to compare its committed pixels against a new SDR sample at its original physical location. Not available on a restored session, masked selection or changed geometry. |
+| Scrolling recovery | Automatic bounded re-sampling from the last trusted alignment. If the end is uncertain, confirm again to keep only the trusted portion, or cancel. |
+| Local Live alerts | Use the corner menu or `Alt+Space` for change or red/green patch alerts. Off by default; no new frame is not an event. |
+| Review and AI context | Use the static pin menu to review current OCR lines or copy an AI context JSON with a local PNG path. Loom → Otter → force redaction (off by default) requires review and omits the optional context from the bundle. This is not a global export filter. |
+| One-time device snapshot | Paste text or an image into a pin, select a device and confirm. Only an eligible unedited text card can offer plaintext; copying on the receiver requires confirmation. [Detailed guide in Chinese](features/CAPTURE_REVIEW_HANDOFF.md). |
 | `Tab` precision & smart `Alt` boolean capture | Press `Tab` before or during ordinary region drag to stay in adjustment mode. Drag outer edges/handles to resize (cutout holes stay anchored to their screen coordinates); hold `Alt` and drag/click inside to cut out or outside/in-holes to add regions; `G` cycles gap fill (`Transparent` / `White` / `Dark`); `Ctrl+Z` / `Backspace` undoes; `Enter` / `Ctrl+C` finishes into one pin or clipboard image. |
 | Region element snapping | Before dragging in ordinary region capture, hover over a control. Wheel up to its parent, down to its child, then click the highlighted rectangle. |
 | Two-point contrast picker | `W` locks or releases color A; `Shift+W` replaces it. With A locked, `Shift+C` copies the report; `C` copies the pointed color. Neither ends an active selection drag. In ordinary region capture, `Tab` still belongs to boolean refinement. |

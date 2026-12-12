@@ -87,6 +87,88 @@ unsafe fn ready(window: &Window) {
     }
 }
 #[test]
+fn retake_uses_volatile_area_restores_pins_and_compares_committed_pixels() {
+    use crate::desktop::{canvas::CaptureSource, capture_monitors, image::Image};
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let mut app = super::super::super::tests::pins();
+        let count = app.documents.len();
+        let handles = [app.documents[1].window.0, app.documents[2].window.0];
+        let visible = || handles.map(|h| IsWindowVisible(h).as_bool());
+        let id = app.documents[1].state.unit_id.clone();
+        let mut canvas = redaction_output_tests::fixture(true);
+        let mut source = CaptureSource::from_session(
+            r#"{"dynamicRange":"sdr","bitDepth":8,"colorSpace":"srgb"}"#,
+        )
+        .unwrap();
+        canvas.attach_capture(Some(source.clone()));
+        *app.documents[1].state.canvas.borrow_mut() = canvas;
+        app.sync_workspace_chrome(true);
+        app.sync_capture_windows();
+        assert!(retake::Choice::capture(&app, &id).is_none());
+        let monitors = capture_monitors::snapshot().unwrap();
+        let [x, y, ..] = monitors[0];
+        let last = crate::capture_last_region::Last::new([x, y, x + 64, y + 64], monitors).unwrap();
+        source.repeat = Some(capture_monitors::RepeatArea::bind(&last).unwrap());
+        app.documents[1]
+            .state
+            .canvas
+            .borrow_mut()
+            .attach_capture(Some(source));
+        let old = retake::Choice::capture(&app, &id).unwrap();
+        let popup = crate::desktop::context_menu::build(&app.documents[1].state).unwrap();
+        menu::Snapshot::capture(&app, &id).append(popup.0).unwrap();
+        assert_ne!(GetMenuState(popup.0, RETAKE as u32, MF_BYCOMMAND), u32::MAX);
+        assert_eq!(visible(), [true; 2]);
+        let mut tried = false;
+        assert!(old
+            .open(&mut app, &old, |_, _, _, _| {
+                tried = true;
+                assert_eq!(visible(), [false; 2]);
+                Err(stale())
+            })
+            .is_err());
+        assert!(tried && app.pin_layout.comparison.is_none());
+        assert_eq!(visible(), [true; 2]);
+        let current = retake::Choice::capture(&app, &id).unwrap();
+        old.open(&mut app, &current, |left, top, w, h| {
+            assert_eq!((left, top, w, h), (x, y, 64, 64));
+            assert_eq!(visible(), [false; 2]);
+            Ok(Image {
+                width: 64,
+                height: 64,
+                pixels: [12u8, 34, 56, 255].repeat(4096).into(),
+            })
+        })
+        .unwrap();
+        assert_eq!(visible(), [true; 2]);
+        assert_eq!(app.documents.len(), count);
+        {
+            let win = app.pin_layout.comparison.as_ref().unwrap();
+            ready(win);
+            let view = win.route.view.borrow();
+            let frames = view.as_ref().unwrap().frames.as_ref().unwrap();
+            let i = (16 * 64 + 16) * 4;
+            assert_eq!(&frames[0].pixels[i..i + 4], &[64, 64, 64, 255]);
+            assert_eq!(&frames[1].pixels[i..i + 4], &[12, 34, 56, 255]);
+        }
+        app.documents[1]
+            .state
+            .canvas
+            .borrow_mut()
+            .editor
+            .translate(0, crate::viewport::Point { x: 1., y: 1. })
+            .unwrap();
+        let changed = retake::Choice::capture(&app, &id).unwrap();
+        assert!(old
+            .open(&mut app, &changed, |_, _, _, _| panic!(
+                "stale menu sampled"
+            ))
+            .is_err());
+        app.shutdown();
+    });
+}
+#[test]
 fn comparison_cancels_only_its_own_pointer_gesture() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = Apartment::new().unwrap();

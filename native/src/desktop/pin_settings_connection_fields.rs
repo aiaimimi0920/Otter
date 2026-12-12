@@ -335,6 +335,9 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
     } else {
         crate::ui_text::text("pin-disconnected")
     };
+    let (hint, status) = crate::desktop::extension_command_route::local_status(
+        state.extensions.borrow().snapshot.as_deref(),
+    );
     Ok(vec![
         vec![
             label(217, "pin-loom", "Loom", name, 82),
@@ -352,6 +355,7 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
                 view.request.is_none(),
             ),
         ],
+        vec![label(230, hint, "", crate::ui_text::text(status), 116)],
         projection,
     ])
 }

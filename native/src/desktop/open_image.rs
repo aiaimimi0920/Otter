@@ -66,6 +66,7 @@ impl PreparedDocument {
         prepared.record_history = true;
         prepared.capture_origin = origin;
         prepared.capture_source = Some(super::canvas::CaptureSource {
+            repeat: None,
             naming: None,
             session_meta: Some(metadata),
             original_lease: captured.original_lease,

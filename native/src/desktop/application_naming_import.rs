@@ -191,6 +191,21 @@ impl Application {
                 return Err(Error::new(E_ABORT, "Naming import requester closed"));
             }
             let before_document = self.naming_document.clone();
+            // A naming file isn't consent to change privacy, including an old
+            // file whose missing switch would otherwise reset it to off.
+            if self.pin_interaction.get().force_redaction
+                != next
+                    .document()
+                    .pin_interaction()
+                    .map_err(|e| Error::new(E_INVALIDARG, e))?
+                    .policy
+                    .force_redaction
+            {
+                return Err(Error::new(
+                    E_ABORT,
+                    crate::ui_text::text("action-privacy-import-conflict"),
+                ));
+            }
             if before_document
                 .shortcut_settings()
                 .map_err(|e| Error::new(E_INVALIDARG, e))?

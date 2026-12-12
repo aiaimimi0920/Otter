@@ -5,7 +5,7 @@ use std::time::Instant;
 mod hook;
 #[path = "long_capture_recording_schedule.rs"]
 mod schedule;
-use schedule::{Action, Phase, Schedule};
+use schedule::{Action, Phase, Recovery, Schedule};
 
 pub(super) struct State {
     enabled: bool,
@@ -14,6 +14,7 @@ pub(super) struct State {
     hook: RefCell<Option<hook::Hook>>,
     preview_due: Cell<bool>,
     covered: Cell<bool>,
+    recovering: Cell<bool>,
     pub(super) overlay_layout: Cell<Option<(i32, i32, u32)>>,
 }
 impl State {
@@ -25,6 +26,7 @@ impl State {
             hook: RefCell::new(None),
             preview_due: Cell::new(true),
             covered: Cell::new(false),
+            recovering: Cell::new(false),
             overlay_layout: Cell::new(None),
         }
     }
@@ -34,8 +36,12 @@ impl State {
     pub fn running(&self) -> bool {
         self.schedule.borrow().phase() == Phase::Recording
     }
+    pub fn finalized(&self) -> bool {
+        self.schedule.borrow().phase() == Phase::Finished
+    }
     pub fn cancel(&self) {
         self.covered.set(false);
+        self.recovering.set(false);
         self.overlay_layout.set(None);
         self.hook.borrow_mut().take();
         self.schedule.borrow_mut().cancel();
@@ -43,6 +49,7 @@ impl State {
     }
     pub fn stop(&self) {
         self.covered.set(false);
+        self.recovering.set(false);
         self.hook.borrow_mut().take();
         self.schedule.borrow_mut().stop();
     }
@@ -142,7 +149,7 @@ pub(super) unsafe fn finish(hwnd: HWND, input: &Input) {
     }
     input.recording.hook.borrow_mut().take();
     input.recording.preview_due.set(false);
-    if input.recording.schedule.borrow().phase() == Phase::Finished {
+    if input.recording.finalized() {
         super::finish::compose(hwnd, input);
         return;
     }
@@ -151,7 +158,7 @@ pub(super) unsafe fn finish(hwnd: HWND, input: &Input) {
     controls(hwnd, input, input.job.borrow().is_pending());
     drive(hwnd, input);
 }
-/// Return whether the occlusion-pause branch already projected this failure into UI.
+/// A handled reply must not also stop the drain or replace the recovery heading.
 pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completion) -> bool {
     let state = &input.recording;
     if !state.enabled() {
@@ -171,8 +178,34 @@ pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completio
             }
             return true;
         }
+        Completion::Append(Err(crate::long_capture::Error::ChangedEdges))
+        | Completion::SpatialAppend(Err(crate::long_capture::Error::ChangedEdges))
+        | Completion::Append(Ok(Append::Rejected(_)))
+        | Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Rejected(_))) => {
+            let edges = matches!(
+                completion,
+                Completion::Append(Err(_)) | Completion::SpatialAppend(Err(_))
+            );
+            let recovery = state.schedule.borrow_mut().unstable(Instant::now(), edges);
+            let Some(recovery) = recovery else {
+                return false;
+            };
+            let uncovered = state.covered.replace(false);
+            let notice = match recovery {
+                Recovery::Waiting => Some("long-capture-wait-overlap"),
+                Recovery::Retrying => Some("long-capture-retrying"),
+                Recovery::Quiet if uncovered && state.running() => Some("long-capture-retrying"),
+                Recovery::Quiet => None,
+            };
+            if let Some(id) = notice {
+                state.recovering.set(true);
+                status(hwnd, crate::ui_text::text(id));
+            }
+            return true;
+        }
         Completion::Append(Ok(_)) | Completion::SpatialAppend(Ok(_)) => {
-            if state.covered.replace(false) && state.running() {
+            let recovered = state.recovering.replace(false);
+            if (state.covered.replace(false) || recovered) && state.running() {
                 status(hwnd, crate::ui_text::text("long-capture-recording"));
             }
         }
@@ -186,11 +219,6 @@ pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completio
         }
         Completion::Append(Ok(Append::Duplicate))
         | Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Duplicate)) => {
-            state.schedule.borrow_mut().completed(Instant::now());
-        }
-        Completion::Append(Ok(Append::Rejected(_)))
-        | Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Rejected(_))) => {
-            // Dragging may briefly repaint or lack reliable overlap; skip the frame and continue sampling from the last trusted baseline.
             state.schedule.borrow_mut().completed(Instant::now());
         }
         Completion::Preview(Err(crate::long_capture::Error::UnconfirmedEdges)) => {}
@@ -227,8 +255,24 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
                 status(hwnd, crate::ui_text::text("long-capture-sample-failed"));
             }
         }
-        Action::Compose => {
-            super::finish::compose(hwnd, input);
+        Action::Compose | Action::ConfirmPartial => {
+            let first_only = input.job.borrow().snapshot().unconfirmed_edges();
+            if first_only || action == Action::ConfirmPartial {
+                // Finished has stopped polling and detached the hook. A fresh Enter
+                // explicitly accepts this exact trusted result; Esc still discards it.
+                input.finish.retry();
+                controls(hwnd, input, false);
+                status(
+                    hwnd,
+                    crate::ui_text::text(if first_only {
+                        "long-capture-first-only"
+                    } else {
+                        "long-capture-confirm-partial"
+                    }),
+                );
+            } else {
+                super::finish::compose(hwnd, input);
+            }
         }
         Action::Limit => {
             input.recording.stop();

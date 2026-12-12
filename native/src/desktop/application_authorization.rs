@@ -182,13 +182,11 @@ impl Application {
         // Consume revocation/switches before collecting completed results; an old request cannot overwrite a new selection even if already complete.
         if let Some(request) = view.request.take().filter(|_| !view.closed) {
             match request {
-                Request::AccountProjection(_) => {
-                    unreachable!("account requests consumed before borrowing view")
-                }
-                Request::WatchLive(_) | Request::StopLive(_) => {
-                    unreachable!("viewer requests consumed before borrowing view")
+                Request::AccountProjection(_) | Request::WatchLive(_) | Request::StopLive(_) => {
+                    unreachable!("account and viewer requests consumed before borrowing view")
                 }
                 Request::SendProjection(_)
+                | Request::SendSnapshot(_)
                 | Request::ShareProjection(_)
                 | Request::SendProjectionGroup(_)
                 | Request::StopProjectionGroup(_)

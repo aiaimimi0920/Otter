@@ -9,6 +9,9 @@ pub mod accept;
 #[cfg(windows)]
 #[path = "projection_receive_binding.rs"]
 pub mod binding;
+#[cfg(windows)]
+#[path = "projection_snapshot_card.rs"]
+pub(crate) mod card;
 #[path = "projection_checkpoint_session.rs"]
 pub(crate) mod checkpoint_session;
 #[cfg(windows)]

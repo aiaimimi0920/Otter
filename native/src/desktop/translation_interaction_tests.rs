@@ -139,6 +139,7 @@ fn translation_hover_and_double_click_require_the_edit_strip() {
         // Keep the ordinary pin double-click from minimizing this fixture.
         state.pin_interaction.set(PinInteractionPolicy {
             double_click_action: PinDoubleClickAction::None,
+            ..Default::default()
         });
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let target = || state.canvas.borrow().translation.as_ref().unwrap().target;

@@ -94,7 +94,7 @@ pub(super) fn prepare(units: Vec<u16>, stopped: impl Fn() -> bool) -> Result<Pre
         .insert_text_with_style(Point { x: 8.0, y: 8.0 }, size, text, style)
         .map_err(|_| failure())?
         .ok_or_else(failure)?;
-    Content {
+    let mut prepared = Content {
         image: Image {
             width,
             height,
@@ -106,7 +106,9 @@ pub(super) fn prepare(units: Vec<u16>, stopped: impl Fn() -> bool) -> Result<Pre
         capture_source: None,
         origin: None,
     }
-    .prepare(stopped)
+    .prepare(stopped)?;
+    prepared.editable.as_mut().ok_or_else(failure)?.fresh_text = true;
+    Ok(prepared)
 }
 #[cfg(test)]
 mod tests {
