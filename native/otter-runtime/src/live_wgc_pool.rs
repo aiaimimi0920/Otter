@@ -67,6 +67,8 @@ fn stop(resources: &mut lifetime::Resources, frame_token: &mut Option<i64>) -> R
 impl Session {
     pub(super) fn recreate(&mut self, next: SizeInt32) -> Result<(), Error> {
         self.signal.check()?;
+        // Only windows resize today. Never carry monitor update history across pool generations.
+        self.region_updates = None;
         // Recreate alone on the original pool waits for the next source repaint; if the sole restoration frame was discarded, a stationary source may stall forever.
         // The caller already Closed the old frame; retain the same item/device/Signal/delivery source without restarting the business session or sequence.
         resize::recreate(

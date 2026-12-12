@@ -1,14 +1,18 @@
 //! WGC callbacks send only capacity-1 notifications; terminal state is stored independently so full queues cannot lose cancellation.
 use super::Error;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc::{sync_channel, Receiver, SyncSender},
-    Arc,
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender},
+        Arc,
+    },
+    time::Instant,
 };
 pub(super) struct Signal {
     sender: SyncSender<()>,
     pub cancel: AtomicBool,
     closed: AtomicBool,
+    arrivals: AtomicU64,
 }
 impl Signal {
     pub fn new() -> (Arc<Self>, Receiver<()>) {
@@ -18,12 +22,18 @@ impl Signal {
                 sender,
                 cancel: AtomicBool::new(false),
                 closed: AtomicBool::new(false),
+                arrivals: AtomicU64::new(0),
             }),
             receiver,
         )
     }
     pub fn frame(&self) {
+        // Count before the capacity-one wake so a coalesced callback invalidates dirty hints.
+        self.arrivals.fetch_add(1, Ordering::Release);
         let _ = self.sender.try_send(());
+    }
+    pub(super) fn arrivals(&self) -> u64 {
+        self.arrivals.load(Ordering::Acquire)
     }
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::Release);
@@ -47,6 +57,17 @@ impl Signal {
         self.check()?;
         receiver.recv().map_err(|_| Error::Cancelled)?;
         self.check()
+    }
+    pub(super) fn wait_until(
+        &self,
+        receiver: &Receiver<()>,
+        deadline: Instant,
+    ) -> Result<(), Error> {
+        self.check()?;
+        match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(()) | Err(RecvTimeoutError::Timeout) => self.check(),
+            Err(RecvTimeoutError::Disconnected) => Err(Error::Cancelled),
+        }
     }
 }
 #[cfg(test)]

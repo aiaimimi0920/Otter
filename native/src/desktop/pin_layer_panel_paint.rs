@@ -75,7 +75,7 @@ impl Thumbnail {
         })
     }
 
-    unsafe fn draw(&self, dc: HDC, r: RECT) {
+    pub(super) unsafe fn draw(&self, dc: HDC, r: RECT) -> bool {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -102,7 +102,7 @@ impl Thumbnail {
             &info,
             DIB_RGB_COLORS,
             SRCCOPY,
-        );
+        ) > 0
     }
 }
 
@@ -110,16 +110,14 @@ impl Dialog<'_> {
     pub(super) unsafe fn draw(&self, item: &DRAWITEMSTRUCT) {
         let id = item.CtlID as u16;
         let style = match id {
-            PREVIEW | LIST => {
+            PREVIEW => {
+                self.draw_preview(item);
+                return;
+            }
+            LIST => {
                 let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
                     fill(dc, item.rcItem, modal_shell::bg_modal());
-                    if id == LIST {
-                        self.rows(dc, item);
-                    } else {
-                        let r = fit(self.stack.size, item.rcItem);
-                        self.preview.draw(dc, r);
-                        self.guides(dc, r);
-                    }
+                    self.rows(dc, item);
                     Ok(())
                 });
                 return;
@@ -204,92 +202,5 @@ impl Dialog<'_> {
             );
         }
         SelectObject(dc, old_font);
-    }
-
-    unsafe fn guides(&self, dc: HDC, r: RECT) {
-        let scale_x = f64::from(r.right - r.left) / f64::from(self.stack.size.0);
-        let scale_y = f64::from(r.bottom - r.top) / f64::from(self.stack.size.1);
-        let map = |(x, y): Coord| POINT {
-            x: r.left + (f64::from(x) * scale_x).round() as i32,
-            y: r.top + (f64::from(y) * scale_y).round() as i32,
-        };
-        let saved = SaveDC(dc);
-        if saved == 0 {
-            return;
-        }
-        IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
-        SetBkMode(dc, TRANSPARENT);
-        let draw = |path: &[Coord], radius: u32, rgb, close| {
-            if path.is_empty() {
-                return;
-            }
-            let mut points: Vec<_> = path.iter().copied().map(map).collect();
-            if close {
-                points.push(points[0]);
-            }
-            if points.len() == 1 {
-                points.push(POINT {
-                    x: points[0].x + 1,
-                    y: points[0].y,
-                });
-            }
-            let width = ((2.0 * f64::from(radius) * scale_x).round() as i32).clamp(2, 1024);
-            let pen = CreatePen(PS_SOLID, width, bgr(rgb));
-            if !pen.is_invalid() {
-                let old = SelectObject(dc, pen.into());
-                if !old.is_invalid() {
-                    let _ = Polyline(dc, &points);
-                    SelectObject(dc, old);
-                }
-                let _ = DeleteObject(pen.into());
-            }
-        };
-        let edge = |(x, y): Coord, (u, v): Coord, rgb| {
-            draw(&[(x, y), (u, y), (u, v), (x, v)], 0, rgb, true)
-        };
-        let accent = modal_shell::accent();
-        match &self.panel.selection {
-            Some(Selection::Box {
-                x,
-                y,
-                width,
-                height,
-            }) => edge(
-                (*x as i32, *y as i32),
-                ((x + width) as i32 - 1, (y + height) as i32 - 1),
-                accent,
-            ),
-            Some(Selection::Lasso(path)) => draw(path, 0, accent, true),
-            Some(Selection::Paint(strokes)) => {
-                for (radius, path) in strokes {
-                    draw(path, *radius, accent, false);
-                }
-            }
-            None => {}
-        }
-        if let Some(Drag::Canvas(path)) = &self.drag {
-            let a = path[0];
-            let b = path[path.len() - 1];
-            match self.panel.tool {
-                MOVE => {
-                    let x = self.active.offset.0 + b.0 - a.0;
-                    let y = self.active.offset.1 + b.1 - a.1;
-                    edge(
-                        (x, y),
-                        (
-                            x + self.active.size.0 as i32 - 1,
-                            y + self.active.size.1 as i32 - 1,
-                        ),
-                        0x38c6ff,
-                    );
-                }
-                BOX => edge(a, b, accent),
-                LASSO => draw(path, 0, accent, true),
-                BRUSH => draw(path, self.panel.radius, self.panel.rgb, false),
-                ERASE => draw(path, self.panel.radius, 0x89929b, false),
-                _ => draw(path, self.panel.radius, accent, false),
-            }
-        }
-        let _ = RestoreDC(dc, saved);
     }
 }

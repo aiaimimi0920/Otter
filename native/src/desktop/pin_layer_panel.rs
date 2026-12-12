@@ -15,12 +15,16 @@ use windows::Win32::{
 mod commands;
 #[path = "pin_layer_panel_gestures.rs"]
 mod gestures;
+#[path = "pin_layer_panel_guides.rs"]
+mod guides;
 #[path = "pin_layer_panel_layout.rs"]
 mod layout;
 #[path = "pin_layer_panel_mask.rs"]
 mod mask;
 #[path = "pin_layer_panel_paint.rs"]
 mod paint;
+#[path = "pin_layer_panel_preview.rs"]
+mod preview;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_layer_panel_tests.rs"]
 mod tests;
@@ -77,6 +81,7 @@ struct Dialog<'a> {
     stack: &'a LayerStack,
     active: &'a Layer,
     preview: paint::Thumbnail,
+    ink: RefCell<preview::Cache>,
     first: usize,
     drag: Option<Drag>,
     action: Option<Action>,
@@ -117,6 +122,7 @@ impl Panel {
             stack,
             active: &stack.layers[index],
             preview,
+            ink: RefCell::default(),
             first: (stack.layers.len() - 1 - index) / ROWS * ROWS,
             drag: None,
             action: None,

@@ -15,6 +15,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   presentation reads its committed composite. A paired undo requires matching history cursors in both
   documents. A detached child is retired on undo and recreated on redo. Session files store editable
   resources separately from ordinary exports; do not share the session directory as a redacted image.
+  The mask dialog can retain one preview backdrop up to 8 MiB. It maps new gesture points
+  incrementally, clipping the complete GDI path to preserve joins and lasso closure.
+  This display cache never replaces source geometry or changes exported pixels.
 - The [image editing flow](../development/AI_LAYERED_PINS_PLAN.zh-CN.md) is optional. Only selected
   committed displays, a hard mask when requested and the reviewed instruction enter a local Loom task.
   Loom authorizes image operations separately from chat. The selected gateway may forward them online.
@@ -43,6 +46,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 - The whiteboard Live **candidate** has only a memory receiver. It binds an explicit short-lived physical selection to the direct publication's source lease, session/epoch, sole viewer, board generation and editor revision. A mask decision for every pixel must belong to the same selected frame; it is applied before drawing and again before delivery. Missing/changed observations retire the candidate. Membership in `viewerDevices` is not proof of a connected receiver. No capture producer, raw/H264 transport, or remote input capability is connected here.
 
 - Region Live independently binds its physical target before starting WGC. A newly copied texture can carry its binding generation and original WGC timestamp; a repaint cannot advance either. This is not a redacted frame. Whole-monitor and window capture do not produce that region evidence.
+  Only a monitor crop with continuous, unambiguous `ReportOnly` hints wholly outside its
+  bounds can defer a copy. Hold at most one actual frame for at most 100 ms before
+  revalidation, without extending the deadline. The first intersecting or uncertain
+  update bypasses the hold; cancellation drops the pending frame.
 - `MonitorPicker::begin` installs a same-thread top-level HWND observer and registers monitor-interface device notifications before returning a choice. The prepare-only WGC adapter matches the monitor to a unique active DisplayConfig target, adapter/source/target IDs, rotation, physical bounds and DPI at confirmation, around item/session creation and around texture copying. An observed disruption, owner exit or item closure permanently invalidates that choice. The reader owns the item and frame pool together; it has no capture-start, export or publish API. Matching snapshots cannot prove that a transient unplug/reconnect notification has already reached the window thread at the instant a frame is copied. Whole-monitor board preview and sharing therefore remain disabled.
 
 - An idle region Live window has a **local-only** board command. Its protected sheet keeps one rectangular redaction separate from annotation history. `M` starts a replacement, dragging defines it, Enter confirms that unmarked pixels remain visible, and `X` revokes it. The sheet uses the physical source region (minimum 640×128); its two toolbar rows are not drawable. Only after confirmation, a weak observer samples the existing stream at most ten times per second for readback. A worker accepts newer same-selection tiles, overlays the confirmed ink between opaque overwrites and returns a small local preview (upper left). Revocation disconnects pending replies; source closure or selection replacement ends the sheet when observed. The sheet never starts capture, encodes, or publishes; ordinary Live presentation has an independent cursor.

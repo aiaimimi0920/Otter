@@ -161,12 +161,16 @@ fn hidden_native_panel_routes_tools_rejects_bad_fields_and_paints_committed_prev
         let size = (8, 4);
         let src = pixels([18, 51, 93, 255].repeat(32));
         let stack = LayerStack::from_base(size, src.clone(), "Base".into()).unwrap();
-        let mut panel = Panel::default();
+        let mut panel = Panel {
+            size,
+            ..Panel::default()
+        };
         let dialog = RefCell::new(Dialog {
             panel: &mut panel,
             stack: &stack,
             active: &stack.layers[0],
             preview: paint::Thumbnail::new(size, &src).unwrap(),
+            ink: RefCell::default(),
             first: 0,
             drag: None,
             action: None,
@@ -229,17 +233,28 @@ fn hidden_native_panel_routes_tools_rejects_bad_fields_and_paints_committed_prev
             rcItem: rc,
             ..Default::default()
         };
-        SendMessageW(
-            h,
-            WM_DRAWITEM,
-            Some(WPARAM(PREVIEW.into())),
-            Some(LPARAM(&item as *const _ as isize)),
-        );
-        let pixel = GetPixel(dc, rc.right / 2, rc.bottom / 2);
+        let draw = || {
+            SendMessageW(
+                h,
+                WM_DRAWITEM,
+                Some(WPARAM(PREVIEW.into())),
+                Some(LPARAM(&item as *const _ as isize)),
+            );
+            GetPixel(dc, rc.right / 2, rc.bottom / 2)
+        };
+        let pixel = draw();
+        click(MASK);
+        let selected = dialog.borrow_mut().select_path(vec![(4, 2)]);
+        let marked = draw();
+        click(CLEAR);
+        let cleared = draw();
         SelectObject(dc, old);
         let _ = DeleteObject(bitmap.into());
         let _ = DeleteDC(dc);
         ReleaseDC(Some(h), screen);
+        assert!(selected);
         assert_eq!(pixel, modal_shell::bgr(0x5D3312));
+        assert_eq!(marked, modal_shell::bgr(modal_shell::accent()));
+        assert_eq!(cleared, pixel);
     });
 }

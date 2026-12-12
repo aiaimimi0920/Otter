@@ -16,6 +16,10 @@ pub struct Selection {
     track: Track,
 }
 impl Selection {
+    pub(super) fn validate(&self) -> Result<(), Error> {
+        self.target.validate().map_err(|_| Error::TargetChanged)
+    }
+
     /// Called after the local region presentation binding succeeds, before WGC starts.
     pub fn confirm(screen: RECT) -> Result<Self, Error> {
         let target = Target::resolve(screen).map_err(|_| Error::TargetChanged)?;
@@ -102,7 +106,7 @@ impl Session {
         frames: Arc<Source<Texture>>,
     ) -> Result<Self, Error> {
         let target = &selection.target;
-        target.validate().map_err(|_| Error::TargetChanged)?;
+        selection.validate()?;
         let mut session = Self::monitor_region(target.monitor(), target.region(), frames)?;
         session.selection = Some(selection);
         Ok(session)

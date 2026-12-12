@@ -136,6 +136,7 @@ impl Dialog<'_> {
             }
             CLEAR => {
                 self.panel.selection = None;
+                self.ink.get_mut().invalidate_base();
                 self.update_selection(h);
                 tip(h, "pin-layers-tip");
                 return None;
@@ -160,6 +161,8 @@ impl Dialog<'_> {
                         }));
                     }
                 }
+                // The optional preview bitmap must not compete with the document mask.
+                self.ink.get_mut().invalidate_base();
                 let Some(mask) = selection.rasterize(self.stack.size) else {
                     tip(h, "pin-layers-invalid-selection");
                     return None;

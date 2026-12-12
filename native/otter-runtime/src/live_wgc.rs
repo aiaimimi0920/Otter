@@ -27,6 +27,8 @@ pub mod drain;
 pub mod pool;
 #[path = "live_wgc_region_frame.rs"]
 pub mod region_frame;
+#[path = "live_wgc_region_updates.rs"]
+mod region_updates;
 #[path = "live_wgc_resize.rs"]
 pub mod resize;
 #[path = "live_wgc_signal.rs"]
@@ -74,6 +76,7 @@ pub struct Session {
     texture_pool: live_texture::pool::Pool,
     size: SizeInt32,
     region: Option<crate::capture_readback::Region>,
+    region_updates: Option<region_updates::Policy>,
     selection: Option<region_frame::Selection>,
     window_target: Option<crate::live_window_target::Target>,
     window_crop: Option<(
@@ -140,11 +143,13 @@ impl Session {
         if monitor.0.is_null() {
             return Err(Error::InvalidMonitor);
         }
-        Self::start(region, false, frames, || {
+        let mut session = Self::start(region, false, frames, || {
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             Ok(unsafe { interop.CreateForMonitor(monitor)? })
-        })
+        })?;
+        session.region_updates = region_updates::Policy::monitor(&session);
+        Ok(session)
     }
     fn start(
         region: Option<crate::capture_readback::Region>,
@@ -186,6 +191,7 @@ impl Session {
             texture_pool: live_texture::pool::Pool::new(),
             size,
             region,
+            region_updates: None,
             selection: None,
             window_crop: None,
             window_target: None,
@@ -231,16 +237,7 @@ impl Session {
     }
     fn next_inner(&mut self, validate: &mut dyn FnMut() -> bool) -> Result<u64, Error> {
         loop {
-            if !self.frames.has_consumers() {
-                return Err(Error::NoConsumers);
-            }
-            self.signal.wait(&self.receiver)?;
-            let pool = self.resources.pool.as_ref().ok_or(Error::Cancelled)?;
-            let Some(frame) =
-                latest_frame(|| Ok(pending(pool.TryGetNextFrame())?.map(lifetime::Frame)))?
-            else {
-                continue;
-            };
+            let frame = self.acquire_latest(validate)?;
             self.signal.check()?;
             if !validate() {
                 return Err(Error::TargetChanged);
@@ -394,12 +391,19 @@ fn pool_bytes(size: SizeInt32) -> Result<usize, Error> {
         .and_then(|bytes| bytes.checked_mul(2))
         .ok_or(Error::Dimensions)
 }
-fn latest_frame<T>(mut next: impl FnMut() -> Result<Option<T>, Error>) -> Result<Option<T>, Error> {
+fn latest_frame<T>(
+    held: &mut Option<T>,
+    mut next: impl FnMut() -> Result<Option<T>, Error>,
+) -> Result<Option<(T, bool)>, Error> {
     let Some(first) = next()? else {
         return Ok(None);
     };
-    // Consume at most two pool slots when coalescing notifications, without endlessly chasing the producer; old Frame guards return automatically.
-    Ok(Some(next()?.unwrap_or(first)))
+    // Return the previous tail as soon as its successor exists, before probing the second slot.
+    drop(held.take());
+    Ok(Some(match next()? {
+        Some(newer) => (newer, false),
+        None => (first, true),
+    }))
 }
 fn snapshot_checked<T>(
     validate: &mut dyn FnMut() -> bool,
@@ -441,12 +445,19 @@ mod tests {
     #[test]
     fn coalesced_notification_takes_latest_of_two_slots_without_unbounded_drain() {
         let mut queue = std::collections::VecDeque::from([1, 2, 3]);
-        assert_eq!(latest_frame(|| Ok(queue.pop_front())).unwrap(), Some(2));
+        let mut held = None;
+        assert_eq!(
+            latest_frame(&mut held, || Ok(queue.pop_front())).unwrap(),
+            Some((2, false))
+        );
         assert_eq!(queue.len(), 1);
-        assert_eq!(latest_frame(|| Ok(queue.pop_front())).unwrap(), Some(3));
+        assert_eq!(
+            latest_frame(&mut held, || Ok(queue.pop_front())).unwrap(),
+            Some((3, true))
+        );
         let mut calls = 0;
         assert_eq!(
-            latest_frame::<u8>(|| {
+            latest_frame::<u8>(&mut None, || {
                 calls += 1;
                 Ok(None)
             })
