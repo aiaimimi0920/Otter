@@ -84,6 +84,53 @@ pub fn encode(editor: &Editor, cancel: &AtomicBool) -> Result<Option<Rasters>> {
     encode_source(editor, None, cancel)
 }
 impl super::Document {
+    pub(super) fn install_images(
+        &self,
+        mut fields: serde_json::Map<String, serde_json::Value>,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<crate::session_write::WindowCandidate, crate::session_write::Error>
+    {
+        use crate::session_write::{Error as SaveError, WindowCandidate};
+        let failure = |_| {
+            if cancel.load(Ordering::Acquire) {
+                SaveError::Cancelled
+            } else {
+                SaveError::Window
+            }
+        };
+        if self.editor.pin_layers().is_some() {
+            if !fields.contains_key(crate::session_document::pin_layers::FIELD) {
+                return Err(SaveError::Window);
+            }
+            // The stack is authoritative. Never keep a stale flattened source,
+            // nor spend the JSON budget on another full-resolution PNG.
+            for key in ["src", "previewSrc", "rasterizedAnnotationLayerSrc"] {
+                fields.remove(key);
+            }
+            let state = fields
+                .get_mut("imageEditState")
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or(SaveError::Window)?;
+            state.insert("flippedX".into(), false.into());
+            state.insert("flippedY".into(), false.into());
+            let layers = self.editor.layers().ok_or(SaveError::Window)?;
+            let mut candidate = WindowCandidate::new(fields);
+            if let Some(overlay) = &layers.annotations {
+                let url = png(layers.annotation_dimensions(), overlay, cancel)
+                    .and_then(|png| png.into_data_url(cancel))
+                    .map_err(failure)?;
+                candidate.insert_encoded("rasterizedAnnotationLayerSrc", url.url);
+            }
+            return Ok(candidate);
+        }
+        match self.encode_images(cancel).map_err(failure)? {
+            Some(images) => images
+                .into_data_urls(cancel)
+                .map_err(failure)?
+                .install(fields),
+            None => Ok(WindowCandidate::new(fields)),
+        }
+    }
     /// UI-time base-image identity validation already filtered restored_source; background work must not infer reusability from old src.
     pub fn encode_images(&self, cancel: &AtomicBool) -> Result<Option<Rasters>> {
         encode_source(&self.editor, self.restored_source.as_ref(), cancel)

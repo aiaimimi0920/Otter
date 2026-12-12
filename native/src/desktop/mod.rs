@@ -119,6 +119,7 @@ mod pin_egress_dialog_state;
 mod pin_egress_ocr;
 mod pin_egress_shortcuts;
 mod pin_export_zoom;
+mod pin_layer_panel;
 mod pin_palette_card;
 mod pin_palette_dock;
 mod pin_palette_dock_paint;
@@ -269,6 +270,8 @@ mod pin_settings;
 mod pin_settings_geometry;
 mod pin_settings_history;
 mod pin_shake_input;
+#[cfg(test)]
+mod pin_test_memory;
 mod pin_window;
 mod popup_menu;
 #[cfg(test)]

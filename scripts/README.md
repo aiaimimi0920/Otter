@@ -6,6 +6,7 @@ for the current PowerShell entry points. `native-candidate/` handles exact input
 [projection](../docs/development/JOINT_TESTING.md#account-png-joint-testing) verification.
 `tests/first-recognition.py`, `tests/live-hook-package.py` and `tests/joint-peer.py`
 are opt-in [isolated acceptance tools](../docs/development/JOINT_TESTING.md#isolated-native-gates).
+`tests/native-layered-session.py` checks [offline layered restore and checkpoint integrity](../docs/development/JOINT_TESTING.md#layered-pin-joint-testing) across real EXE launches.
 Use only reviewed test builds and disposable identities, never a production signing key or profile.
 `loom-connection/` handles [explicit import of public Loom connection details](../docs/features/LOOM_CONNECTION.md#importing-public-connection-details), not private credentials.
 The package runtime and joint test runners reuse [`native-angle/build_job.py`](native-angle/build_job.py)

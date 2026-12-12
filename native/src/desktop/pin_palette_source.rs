@@ -94,6 +94,14 @@ impl Source {
         }
         Self::capture_display(state)
     }
+    /// Editing uses the same committed crop, translation and annotations as
+    /// display capture. Window opacity remains a presentation setting; baking
+    /// it into the new base would attenuate untouched pixels on every edit.
+    pub(super) fn capture_document(state: &State) -> Option<(Self, Evidence)> {
+        let (mut source, evidence) = Self::capture_display(state)?;
+        source.opacity = 1.0;
+        Some((source, evidence))
+    }
     pub(super) fn capture_display(state: &State) -> Option<(Self, Evidence)> {
         // A derived display, wipe or pending redaction is never a reason to fall back to the raw image.
         if !available(state) || !display_snapshot::ready(state) {

@@ -20,6 +20,7 @@ mod image_flip;
 mod raster_editor;
 
 pub struct Images {
+    pub(in crate::desktop) pin_layers: Option<crate::editor::RestoredPinLayers>,
     pub(in crate::desktop) sticker: super::sticker_input::Config,
     pub(in crate::desktop) accept_upstream: bool,
     pub capture_original: Option<std::sync::Arc<File>>,
@@ -40,6 +41,15 @@ impl Images {
 pub fn images(
     document: &Document<'_>,
     cancel: &AtomicBool,
+    open_admitted: impl FnMut(&str) -> Result<File>,
+) -> Result<Vec<Images>> {
+    images_at(document, None, cancel, open_admitted)
+}
+
+pub(super) fn images_at(
+    document: &Document<'_>,
+    path: Option<&std::path::Path>,
+    cancel: &AtomicBool,
     mut open_admitted: impl FnMut(&str) -> Result<File>,
 ) -> Result<Vec<Images>> {
     check(cancel)?;
@@ -53,6 +63,7 @@ pub fn images(
         .try_reserve_exact(document.windows.len())
         .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot allocate restored image records"))?;
     let mut cache = HashMap::new();
+    let mut store = super::session_asset_root::pin_store::Reader::default();
     let mut flips = image_flip::Cache::default();
     cache
         .try_reserve(document.windows.len() * 3)
@@ -64,11 +75,29 @@ pub fn images(
             return Err(Error::new(E_INVALIDARG, "Session window topology mismatch"));
         }
         let references = References::from_window(window);
-        let flags = image_flip::Flags::read(window)?;
-        let source = load(references.source, &mut cache, cancel, &mut open_admitted)?;
-        let preview = load(references.preview, &mut cache, cancel, &mut open_admitted)?;
-        let source = flips.apply(references.source, source, flags, cancel)?;
-        let preview = flips.apply(references.preview, preview, flags, cancel)?;
+        let (pin_layers, source, preview) = if let Some(manifest) = &window.otter_native_pin_layers
+        {
+            let (proof, image) = store.restore(path, manifest, cancel).map_err(|error| {
+                let code = match error.kind() {
+                    std::io::ErrorKind::Interrupted => E_ABORT,
+                    std::io::ErrorKind::OutOfMemory => E_OUTOFMEMORY,
+                    _ => E_INVALIDARG,
+                };
+                Error::new(code, format!("Cannot restore session pin layers: {error}"))
+            })?;
+            // A composed stack has no legacy src key. Its pixels already
+            // materialize transforms, so it must bypass the reference cache.
+            (Some(proof), Some(image), None)
+        } else {
+            let flags = image_flip::Flags::read(window)?;
+            let source = load(references.source, &mut cache, cancel, &mut open_admitted)?;
+            let preview = load(references.preview, &mut cache, cancel, &mut open_admitted)?;
+            (
+                None,
+                flips.apply(references.source, source, flags, cancel)?,
+                flips.apply(references.preview, preview, flags, cancel)?,
+            )
+        };
         let rasterized_annotations = load(
             references.rasterized_annotations,
             &mut cache,
@@ -76,6 +105,7 @@ pub fn images(
             &mut open_admitted,
         )?;
         prepared.push(Images {
+            pin_layers,
             sticker: if window.is_art() {
                 Default::default()
             } else {

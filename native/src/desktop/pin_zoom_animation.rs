@@ -20,11 +20,24 @@ pub(in crate::desktop) struct Animation {
     motion: Cell<Option<Motion>>,
     opacity_wheel: Cell<Option<Instant>>,
     moving: Cell<bool>,
+    closing: Cell<bool>,
     move_escape: RefCell<Option<super::move_escape::Guard>>,
     pub(super) parked: Cell<bool>,
     pub(super) refreshing: Cell<bool>,
     pub(super) preview: RefCell<Option<Rc<super::preview::Preview>>>,
     pub(super) click: Cell<Option<super::preview::Click>>,
+}
+/// Only an admitted close owns this scope. A failed hide must not disable
+/// later handoffs, and a nested WM_CLOSE must not start another destruction.
+pub(in crate::desktop) struct Closing<'a>(&'a Cell<bool>);
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+pub(in crate::desktop) fn begin_close(state: &State) -> Option<Closing<'_>> {
+    let closing = &state.pin_animation.closing;
+    (!closing.replace(true)).then(|| Closing(closing))
 }
 #[cfg(test)]
 impl Animation {
@@ -187,6 +200,12 @@ pub unsafe fn wheel(hwnd: HWND, state: &State, wp: WPARAM, lp: LPARAM) {
     }
 }
 unsafe fn cancel(hwnd: HWND, state: &State) {
+    // Hide/destruction can synchronously send WM_SHOWWINDOW or WM_CANCELMODE.
+    // Keep the masked preview until WM_DESTROY releases it without painting a
+    // final frame onto a retiring HWND. Ordinary temporary hides still restore.
+    if state.pin_animation.closing.get() && super::preview::active(state) {
+        return;
+    }
     state.pin_animation.parked.set(false);
     if state.pin_animation.motion.take().is_some() {
         let _ = KillTimer(Some(hwnd), TIMER);

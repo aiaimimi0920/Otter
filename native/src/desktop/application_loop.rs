@@ -119,6 +119,7 @@ impl Application {
                 continue;
             }
             self.process_context_menu();
+            self.process_layer_history();
             if self.close_requested() {
                 continue;
             }

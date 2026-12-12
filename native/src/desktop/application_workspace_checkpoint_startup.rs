@@ -38,7 +38,10 @@ impl Application {
         }
         let (input, expected_revision) = match profile.claimed.as_mut() {
             Some(c) => (
-                crate::desktop::session_job::Input::Bytes(std::mem::take(&mut c.bytes)),
+                crate::desktop::session_job::Input::Checkpoint(
+                    std::mem::take(&mut c.bytes),
+                    profile.path.clone(),
+                ),
                 Some(c.revision),
             ),
             None => (

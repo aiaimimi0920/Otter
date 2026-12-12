@@ -4,6 +4,7 @@
 | --- | --- |
 | Signed first recognition, mixed Live DLLs, paint measurements and second Windows host | [Isolated native gates](#isolated-native-gates) · [0.3.6 results / 中文](OTTER_LOOM_036_ACCEPTANCE.md) |
 | Redacted PNG → local and paired Loom → authorized MCP read | [Visual context joint testing](#visual-context-joint-testing) |
+| Offline layers, image model inventory and one-shot synthetic tests | [Layered pin joint testing](#layered-pin-joint-testing) |
 | Single Loom, device/group catalog visibility, and actual presentation after automatic acceptance | [Two-machine acceptance](#two-machine-acceptance) |
 | Loom-managed pin double-click policy: authenticated HTTPS, publication, receipt, and restart | [Pin interaction joint testing](#pin-interaction-joint-testing) |
 | QR/link v2: account invitations, PNG sync between two Loom instances on one machine, reopening and unlinking | [Account PNG joint testing](#account-png-joint-testing) |
@@ -118,6 +119,45 @@ must change from `awaiting_confirmation` to `displayed` for the same unit;
 editing the sender must leave revision 1 and its digest unchanged. For a
 local control omit the peer variables and launcher and use a fresh directory.
 
+## Layered pin joint testing
+
+Use the unscoped host **library test binary** selected by Nextest, not the resident application.
+Check the names with `--list`. Only the two ignored probes below use the real local Loom. Leave
+the probe variable unset for ordinary tests. Missing discovery or permission is a blocked result,
+not permission to read keys, modify the active instance or call Gateway directly.
+
+1. In a separate PowerShell process set `$env:OTTER_LOOM_IMAGE_PROBE='read-only'`, then run
+   `& $native --ignored --exact loom_image_task::probe::m0_inventory --nocapture`. Verify
+   the active Loom identity and deployment beforehand. The fixed primary endpoint must be
+   `http://127.0.0.1:4200`, listing `gemini-nano-banana-3`. Listing alone is not image permission.
+2. Only with explicit approval for external inference and a matching image grant, set **one** of
+   `send-one-edit`, `send-one-mask`, `send-one-reference`, `send-one-extract`, `send-one-layers`,
+   `send-one-extract-and-fill` as the probe value. Run
+   `& $native --ignored --exact loom_image_task::probe::m3_one_task --nocapture` once. The only scene
+   is a source-defined red square and blue circle. Check for zero local outside-mask differences.
+   Do not automatically retry on ambiguous delivery. Assess visual fidelity separately in the UI;
+   this probe does not assert artistic quality, exact upstream mask use or provider cancellation.
+3. Use a disposable workspace and no Loom for the offline pass. Drag a layer to an empty desktop spot,
+   undo, redo, move it to another pin, edit that pin and verify that an attempted one-sided undo is
+   rejected. Save, close and reopen with the resource directory intact. Edit a restored layer and compare
+   the flattened PNG. Repeat on different monitor DPIs. Test covered/hidden markers independently in
+   clipboard, export, device transfer and each AI input. Never send actual private screenshots.
+4. Run each ignored `pin_layers_4k_1_flat`, `pin_layers_4k_3_layers`, `pin_layers_4k_6_layers`
+   measurement in a fresh process, in that order, using the same build and private desktop.
+   Record source and actual HWND dimensions, DPI, process memory, save/restore and synchronous
+   movement/zoom timings. These are not GPU frame or physical input measurements.
+5. To verify the actual EXE across launches, use the SHA-256 from the independent package
+   check, **not** the library-test digest. Run on a local C: desktop with a fresh scratch path:
+
+   ```powershell
+   python -I -B scripts/tests/native-layered-session.py --exe $extractedExe --sha256 $expectedExeHash --evidence-dir $freshDirectory
+   ```
+
+   Five isolated launches must preserve all profile bytes: manual restore, restart checkpoint,
+   rejection of a damaged hidden layer, rejection of a missing resource, then recovery with the
+   original bytes. The two hidden HWNDs exercise signed placement and device recreation.
+   The manifest is synthetic; this does not demonstrate physical input, a real crash or mixed DPI.
+
 ## Visual context joint testing
 
 Use the Windows Otter workspace inventory below to identify the library test
@@ -146,7 +186,13 @@ $env:OTTER_NATIVE_TEST_EXE = '<absolute path to the Otter library test EXE>'
 cargo test --locked --offline -p loom-daemon --lib tests::live_media_device_auth::otter_pin_interaction_native_joint_real_https -- --exact --ignored --nocapture
 ```
 
-The fixture pairs a synthetic device over loopback HTTPS, applies `copy-and-close`, reads the profile and checks the matched receipt, then starts another receiver with the same profile. It also checks that a different device and an earlier receiver generation cannot be used to queue a write. No product credentials, real clipboard or physical desktop are used. Loom's `pin-interaction` Chromium suite separately checks the settings card and its pending, expiry and applied states.
+The fixture pairs a synthetic device over loopback HTTPS, applies `copy-and-close` and
+`forceRedaction=true`, checks the published profile and matched receipt, then starts another
+receiver with the same profile. It rejects writes for a different device or earlier receiver
+generation. The sibling `otter_two_pin_receivers_late_receipt_and_restart` checks that the
+second device retains its own policy across a delayed acknowledgement and restart.
+No product credentials, real clipboard or physical desktop are used. Loom's `pin-interaction`
+Chromium suite separately checks the settings card and its pending, expiry and applied states.
 
 ## Two-machine acceptance
 

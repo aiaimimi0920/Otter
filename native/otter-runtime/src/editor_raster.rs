@@ -33,7 +33,8 @@ impl Editor {
         if !valid(&candidate) || candidate.size != source.size {
             return Err(EditError::InvalidPoint);
         }
-        if self.draft.is_some()
+        if (self.pin_layers.is_some() && !source.base.same_storage(&candidate.base))
+            || self.draft.is_some()
             || self.revision != expected_revision
             || !self
                 .raster

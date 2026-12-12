@@ -16,6 +16,7 @@ enum Job {
     Export(export_job::ExportJob),
     Print(crate::desktop::pin_print_work::WorkerSlot),
     Mcp(crate::desktop::loom_mcp_push_dialog::WorkerSlot),
+    Image(crate::desktop::application::pin_ai_dialog::WorkerSlot),
 }
 
 impl Job {
@@ -31,6 +32,10 @@ impl Job {
                 slot.is_idle()
             }
             Self::Mcp(slot) => {
+                slot.reap();
+                slot.is_idle()
+            }
+            Self::Image(slot) => {
                 slot.reap();
                 slot.is_idle()
             }
@@ -61,6 +66,9 @@ impl Retired {
         }
         if !state.loom_mcp_worker.is_idle() {
             self.jobs.push(Job::Mcp(state.loom_mcp_worker.clone()));
+        }
+        if !state.pin_ai_worker.is_idle() {
+            self.jobs.push(Job::Image(state.pin_ai_worker.clone()));
         }
         if let Some(job) = state.ai_path.take().job {
             job.cancel();

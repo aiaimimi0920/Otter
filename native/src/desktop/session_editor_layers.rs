@@ -17,6 +17,10 @@ impl Images {
         rasterized_source: bool,
         cancel: &AtomicBool,
     ) -> Result<Option<Layers>> {
+        if self.pin_layers.is_some() {
+            check(cancel)?;
+            return self.raster_layers();
+        }
         self.prepare_layers(crop.source, false, rasterized_source, cancel)
     }
 
@@ -164,6 +168,7 @@ mod tests {
     #[test]
     fn crop_keeps_full_base_and_independent_visible_overlay() {
         let images = Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,

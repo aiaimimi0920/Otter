@@ -1,5 +1,7 @@
 //! Freeze a workspace into a complete session candidate; the caller supplies content encoding, and geometry-only candidates must never commit directly to disk.
 use super::{Data, Document, FrozenData};
+use crate::desktop::session_asset_root::pin_store::Batch;
+use crate::session_document::pin_layers::FIELD;
 use crate::{
     session_write::{self, Candidate, Error, WindowCandidate},
     workspace_session::{SessionGroup, SessionLink, Sticker, Topology},
@@ -9,7 +11,19 @@ use std::sync::atomic::AtomicBool;
 
 impl Data {
     /// Background complete-content candidate entry point; still requires UI Receipt revalidation and a disk-transaction commit, not direct publication.
-    pub fn encode(mut self, cancel: &AtomicBool) -> Result<Candidate, Error> {
+    pub fn encode(self, cancel: &AtomicBool) -> Result<Candidate, Error> {
+        let mut resources = Batch::default();
+        let candidate = self.encode_with_resources(cancel, &mut resources)?;
+        if !resources.is_empty() {
+            return Err(Error::Window);
+        }
+        Ok(candidate)
+    }
+    pub(super) fn encode_with_resources(
+        mut self,
+        cancel: &AtomicBool,
+        resources: &mut Batch,
+    ) -> Result<Candidate, Error> {
         if cancel.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
@@ -26,7 +40,18 @@ impl Data {
             self.transient_host = None;
         }
         let mut projection_edits = std::mem::take(&mut self.projection_edits);
-        self.assemble(cancel, |doc, fields| {
+        self.assemble(cancel, |doc, mut fields| {
+            if let Some(stack) = doc.editor.pin_layers() {
+                if doc.art
+                    || doc
+                        .editor
+                        .layers()
+                        .is_none_or(|raster| raster.size != stack.size)
+                {
+                    return Err(Error::Window);
+                }
+                fields.insert(FIELD.into(), resources.capture(stack, cancel)?);
+            }
             let projection_edit = projection_edits
                 .iter()
                 .position(|(unit, _)| *unit == doc.unit)
@@ -231,6 +256,7 @@ fn merge_document(
     };
     // Without the current session owner, do not carry old snapshots unchanged from source content and revive them after deletion/reset.
     fields.remove(crate::projection_edit::workspace::FIELD);
+    fields.remove(FIELD);
     if doc.pin_locked {
         fields.insert("pinLocked".into(), Value::Bool(true));
     } else {
@@ -275,17 +301,18 @@ fn merge_document(
     };
     // Only the selected PNG owns this marker. A reset changes the view, not
     // whether the underlying texture already includes the full-frame margins.
-    let rasterized = crop.is_none_or(|view| view.legacy_pixel_region().is_none())
-        && if doc.restored_source.is_some() {
-            doc.restored_source_rasterized_crop
-        } else {
-            doc.editor.layers().is_some_and(|layers| {
-                doc.editor.full_logical_frame().is_some_and(|frame| {
-                    crate::image_projection::Projection::raster_density(layers.size, frame)
-                        .is_some()
+    let rasterized = doc.editor.pin_layers().is_some()
+        || crop.is_none_or(|view| view.legacy_pixel_region().is_none())
+            && if doc.restored_source.is_some() {
+                doc.restored_source_rasterized_crop
+            } else {
+                doc.editor.layers().is_some_and(|layers| {
+                    doc.editor.full_logical_frame().is_some_and(|frame| {
+                        crate::image_projection::Projection::raster_density(layers.size, frame)
+                            .is_some()
+                    })
                 })
-            })
-        };
+            };
     if previous_crop.is_some()
         || crop.is_some()
         || rasterized
@@ -402,26 +429,7 @@ fn encode_content(
                 Error::Window
             }
         })?;
-    let images = doc.encode_images(cancel).map_err(|_| {
-        if cancel.load(std::sync::atomic::Ordering::Acquire) {
-            Error::Cancelled
-        } else {
-            Error::Window
-        }
-    })?;
-    let mut candidate = match images {
-        Some(images) => images
-            .into_data_urls(cancel)
-            .map_err(|_| {
-                if cancel.load(std::sync::atomic::Ordering::Acquire) {
-                    Error::Cancelled
-                } else {
-                    Error::Window
-                }
-            })?
-            .install(fields),
-        None => Ok(WindowCandidate::new(fields)),
-    }?;
+    let mut candidate = doc.install_images(fields, cancel)?;
     if let Some(original) = original {
         candidate.insert_encoded("otterNativeCaptureOriginalSrc", original);
     }
@@ -448,6 +456,9 @@ fn encode_content(
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "application_save_output_image_tests.rs"]
 mod output_image_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+#[path = "application_save_pin_layers_tests.rs"]
+mod pin_layer_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "application_save_ports_tests.rs"]
 mod ports_tests;

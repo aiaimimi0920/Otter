@@ -245,6 +245,7 @@ impl Editor {
         mut plan: RasterRefreshPlan,
     ) -> Result<bool, EditError> {
         if !plan.prepared
+            || (self.pin_layers.is_some() && !plan.source.base.same_storage(&plan.candidate.base))
             || (!plan.geometry_change && plan.candidate.same_storage(&plan.source))
             || !Arc::ptr_eq(&self.identity, &plan.identity)
             || self.revision != plan.revision

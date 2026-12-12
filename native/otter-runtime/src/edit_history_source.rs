@@ -10,16 +10,18 @@ fn safe(stroke: &Stroke) -> bool {
 impl History {
     pub fn source_compatible(&self, source: &Layers) -> bool {
         self.entries.iter().all(|entry| {
-            entry.document.as_ref().is_none_or(|doc| {
-                doc.raster
+            entry.pin_layers.is_none()
+                && entry.document.as_ref().is_none_or(|doc| {
+                    doc.raster
+                        .as_ref()
+                        .is_some_and(|layers| compatible(layers, source))
+                        && doc.elements.iter().all(safe)
+                        && doc.spotlight.blur_image.is_none()
+                })
+                && entry
+                    .spotlight
                     .as_ref()
-                    .is_some_and(|layers| compatible(layers, source))
-                    && doc.elements.iter().all(safe)
-                    && doc.spotlight.blur_image.is_none()
-            }) && entry
-                .spotlight
-                .as_ref()
-                .is_none_or(|spot| spot.blur_image.is_none())
+                    .is_none_or(|spot| spot.blur_image.is_none())
                 && entry
                     .raster
                     .as_ref()

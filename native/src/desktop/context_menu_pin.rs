@@ -24,6 +24,16 @@ pub(super) unsafe fn build(state: &State) -> Result<Menu> {
     super::super::device_authorization_ui::sender::card::append(menu.0, state)?;
     if state.canvas.borrow().pinned {
         if super::super::pin_egress_shortcuts::eligible(state) {
+            use super::super::application::pin_layer_actions::{AI, LAYERS};
+            label(
+                menu.0,
+                LAYERS,
+                crate::ui_text::text("pin-layers-title"),
+                MF_STRING,
+            )?;
+            label(menu.0, AI, crate::ui_text::text("pin-ai-title"), MF_STRING)?;
+        }
+        if super::super::pin_egress_shortcuts::eligible(state) {
             use super::super::pin_egress_shortcuts::{PRINT, PUSH};
             for (id, key) in [(PRINT, "pin-print-menu"), (PUSH, "pin-mcp-menu")] {
                 label(menu.0, id, crate::ui_text::text(key), MF_STRING)?;

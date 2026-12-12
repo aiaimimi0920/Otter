@@ -92,6 +92,7 @@ impl State {
             group_id: RefCell::new(None),
             group_locked: Cell::new(false),
             pin_locked: Cell::new(false),
+            layer_history_step: Cell::new(None),
             group_hidden: Cell::new(false),
             group_request: RefCell::new(None),
             execution_results: RefCell::new(super::loom_result_state::Results::new(
@@ -112,6 +113,7 @@ impl State {
             pin_palette_empty: Default::default(),
             pin_print_worker: Default::default(),
             loom_mcp_worker: Default::default(),
+            pin_ai_worker: Default::default(),
             extension_notices: Default::default(),
             extension_document: Default::default(),
             extension_overlay: Default::default(),

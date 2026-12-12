@@ -11,6 +11,15 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- Static pin layers are local documents. A bounded ordered stack owns raster planes in source coordinates;
+  presentation reads its committed composite. A paired undo requires matching history cursors in both
+  documents. A detached child is retired on undo and recreated on redo. Session files store editable
+  resources separately from ordinary exports; do not share the session directory as a redacted image.
+- The [image editing flow](../development/AI_LAYERED_PINS_PLAN.zh-CN.md) is optional. Only selected
+  committed displays, a hard mask when requested and the reviewed instruction enter a local Loom task.
+  Loom authorizes image operations separately from chat. The selected gateway may forward them online.
+  Previews do not enter the document until acceptance; precise edits restore all unselected pixels locally.
+
 - The freeze command captures one SDR desktop frame before selection. Retake uses only in-memory geometry on the current monitor layout, never a path or restored session. Its second sample goes directly to the comparison viewer, not to the two-input heat map node. Scroll recovery retries from the last trusted image without relaxing alignment.
 - Loom supplies a per-device pin interaction policy. A missing local legacy preference means off. Forced review protects the AI path, context bundle, explicit MCP push and one-time device snapshot; it is not a system-wide output filter. Edits invalidate OCR evidence. A review that commits masks stops the pending action. Context bundles refer to one managed flattened PNG; forced review omits the optional metadata and OCR.
 - Local Live alerts sample new frames only, with bounded staging and no remote subscription. One-time device snapshots reuse authenticated PNG delivery. A confirmed text card can include a bounded UTF-8 payload inside that PNG; the receiver never writes it automatically, and snapshot sessions cannot become continuous updates.

@@ -16,34 +16,7 @@ struct Sample {
     private: usize,
 }
 
-// PROCESS_MEMORY_COUNTERS_EX: two DWORDs followed by the nine SIZE_T counters.
-#[derive(Default)]
-#[repr(C)]
-struct Memory {
-    cb: u32,
-    faults: u32,
-    working_sets_and_quotas: [usize; 6],
-    pagefile: usize,
-    peak_commit: usize,
-    private: usize,
-}
-
-unsafe fn memory() -> Memory {
-    #[link(name = "psapi")]
-    unsafe extern "system" {
-        fn GetProcessMemoryInfo(process: HANDLE, counters: *mut Memory, cb: u32) -> i32;
-    }
-    let cb = std::mem::size_of::<Memory>() as u32;
-    let mut counters = Memory {
-        cb,
-        ..Default::default()
-    };
-    assert_ne!(
-        GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, cb),
-        0
-    );
-    counters
-}
+use crate::desktop::pin_test_memory::memory;
 
 unsafe fn sample() -> Sample {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};

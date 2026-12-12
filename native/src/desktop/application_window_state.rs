@@ -91,6 +91,9 @@ impl Application {
         state
             .loom_mcp_worker
             .bind_notify(self.execution_wake.callback());
+        state
+            .pin_ai_worker
+            .bind_notify(self.execution_wake.callback());
         state.edit_palette = self.edit_palette.clone();
         state.naming = self.naming.clone();
         state.cache_policy = self.cache_policy.clone();

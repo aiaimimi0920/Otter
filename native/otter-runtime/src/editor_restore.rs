@@ -38,7 +38,15 @@ impl Editor {
         Ok(self)
     }
     /// Install new-document crop views normalized to full-source coordinates, without cutting pixels or creating import history.
-    pub fn with_restored_crop(
+    pub fn with_restored_crop(self, crop: crate::crop_geometry::Crop) -> Result<Self, EditError> {
+        let layers = self.raster.as_ref().ok_or(EditError::InvalidPoint)?;
+        if crop.source.crop_raster_size() != Some(layers.size) {
+            return Err(EditError::InvalidPoint);
+        }
+        self.with_restored_working_crop(crop)
+    }
+    /// Keep a full-resolution working raster independent of the window's restored logical size.
+    pub fn with_restored_working_crop(
         mut self,
         crop: crate::crop_geometry::Crop,
     ) -> Result<Self, EditError> {
@@ -50,8 +58,7 @@ impl Editor {
             return Err(EditError::InvalidPoint);
         }
         crate::crop_geometry::reset(crop.rect, Some(crop)).map_err(|_| EditError::InvalidPoint)?;
-        let layers = self.raster.as_ref().ok_or(EditError::InvalidPoint)?;
-        if crop.source.crop_raster_size() != Some(layers.size) {
+        if self.raster.is_none() || crop.source.crop_raster_size().is_none() {
             return Err(EditError::InvalidPoint);
         }
         self.logical_size = Some(crop.source);

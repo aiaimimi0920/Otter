@@ -188,6 +188,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     if super::pin_egress_shortcuts::command(hwnd, state, command) {
         return Ok(());
     }
+    if command == super::reference_ui::RECYCLE {
+        // A rejected close must not cancel an in-progress edit.
+        super::reference_ui::check_recycle(state)?;
+    }
     if !matches!(command, EXPORT | super::copy_job::COMMAND) {
         super::menu_transition::prepare(hwnd, state)?;
     }

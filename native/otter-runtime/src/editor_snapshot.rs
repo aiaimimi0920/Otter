@@ -93,6 +93,7 @@ impl Editor {
             draft_motion: None,
             draft_brush_highlighter: false,
             raster: self.raster.clone(),
+            pin_layers: None,
             crop: self.crop,
             logical_size: self.logical_size,
             mirror: self.mirror,

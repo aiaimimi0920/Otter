@@ -128,6 +128,9 @@ impl Application {
             return Ok(());
         }
         if let popup::Selection::Command(id) = &selected {
+            if pin_layer_actions::handles(*id) {
+                return pin_layer_actions::open(self, hwnd, *id);
+            }
             if layout.execute(self, &pending.origin, *id)? {
                 return Ok(());
             }

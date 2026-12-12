@@ -164,16 +164,33 @@ fn successive_wheel_frames_hide_host_pixels_without_changing_gpu_backend() {
             let choice = fixture.state.canvas.borrow().render_choice();
             let stamp = fixture.state.canvas.borrow().editor.document_stamp();
             let paints = fixture.state.canvas.borrow().paints;
+            preview::SUBMITS.take();
             input(fixture.window.0, 120);
+            assert_eq!(preview::SUBMITS.take(), 1);
             let proxy = preview::handle(&fixture.state).unwrap();
             assert!(IsWindowVisible(proxy).as_bool());
             assert!(empty_region(fixture.window.0));
             let first = fixture.rect();
             input(proxy, 120);
+            assert_eq!(preview::SUBMITS.take(), 1);
             assert!(fixture.rect().width > first.width);
             assert_eq!(preview::handle(&fixture.state), Some(proxy));
             assert!(IsWindowVisible(proxy).as_bool());
             assert!(empty_region(fixture.window.0));
+            assert!(!GetUpdateRect(fixture.window.0, None, false).as_bool());
+
+            // A reentrant change must be repaired even after consecutive masked frames.
+            let region = CreateRectRgn(0, 0, 2, 2);
+            assert_ne!(
+                windows::Win32::Graphics::Gdi::SetWindowRgn(fixture.window.0, Some(region), false),
+                0
+            );
+            assert!(!empty_region(fixture.window.0));
+            input(proxy, -120);
+            assert_eq!(preview::SUBMITS.take(), 1);
+            assert_eq!(fixture.rect(), first);
+            assert!(empty_region(fixture.window.0));
+            assert!(!GetUpdateRect(fixture.window.0, None, false).as_bool());
             assert_eq!(
                 fixture.state.canvas.borrow().paints,
                 paints,

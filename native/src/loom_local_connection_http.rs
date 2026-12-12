@@ -103,20 +103,57 @@ impl Local {
         body: &[u8],
         cancel: &Cancel,
     ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        use otter_core::mcp_context_policy::{MAX_RECEIPT, MAX_REQUEST, ROUTE};
+        if body.len() > MAX_REQUEST {
+            return Err(Error::Response);
+        }
+        let (status, data) = self.post_once(ROUTE, body, MAX_RECEIPT, cancel)?;
+        if !(200..300).contains(&status) {
+            return Err(Error::LocalHttp);
+        }
+        Ok(data)
+    }
+
+    pub(crate) fn image_task(
+        &self,
+        route: crate::loom_image_task::Route,
+        body: &[u8],
+        cancel: &Cancel,
+    ) -> Result<Zeroizing<Vec<u8>>, crate::loom_image_task::Fault> {
+        use crate::loom_image_task::Fault;
+        let (path, request, response) = route.limits();
+        if body.len() > request {
+            return Err(Fault::Limit);
+        }
+        let (status, data) = self.post_once(path, body, response, cancel)?;
+        match status {
+            200..=299 => Ok(data),
+            401 | 403 => Err(Fault::Denied),
+            404 => Err(Fault::Unknown),
+            409 => Err(Fault::Changed),
+            413 | 429 => Err(Fault::Limit),
+            500..=599 => Err(Fault::Offline),
+            _ => Err(Fault::Invalid),
+        }
+    }
+
+    fn post_once(
+        &self,
+        path: &'static str,
+        body: &[u8],
+        limit: usize,
+        cancel: &Cancel,
+    ) -> Result<(u16, Zeroizing<Vec<u8>>), Error> {
         use crate::{
             loom_bridge_stream::BridgeStream,
             loom_http_transport::{FixedAddress, Once},
         };
-        use otter_core::mcp_context_policy::{MAX_RECEIPT, MAX_REQUEST, ROUTE};
         use std::{
             net::{SocketAddr, TcpStream},
             time::Instant,
         };
         if cancel.is_stopped() {
             return Err(Error::Stopped);
-        }
-        if body.len() > MAX_REQUEST {
-            return Err(Error::Response);
         }
         let url = url::Url::parse(&self.origin).map_err(|_| Error::LocalOnly)?;
         let address = SocketAddr::new(
@@ -127,7 +164,7 @@ impl Local {
                 .map_err(|_| Error::LocalOnly)?,
             url.port_or_known_default().ok_or(Error::LocalOnly)?,
         );
-        let uri = format!("{}{ROUTE}", self.origin)
+        let uri = format!("{}{path}", self.origin)
             .parse::<ureq::http::Uri>()
             .map_err(|_| Error::LocalOnly)?;
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -159,20 +196,32 @@ impl Local {
                 .body(body)
                 .map_err(|_| Error::LocalHttp)?;
             let mut response = agent.run(request).map_err(|_| Error::LocalHttp)?;
-            if !response.status().is_success() {
-                return Err(Error::LocalHttp);
-            }
+            let status = response.status().as_u16();
             let mut bytes = Zeroizing::new(Vec::new());
+            if !response.status().is_success() {
+                return Ok((status, bytes));
+            }
+            if let Some(len) = response
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                if len > limit {
+                    return Err(Error::Response);
+                }
+                bytes.try_reserve_exact(len).map_err(|_| Error::Response)?;
+            }
             response
                 .body_mut()
                 .as_reader()
-                .take(MAX_RECEIPT as u64 + 1)
+                .take(limit as u64 + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| Error::LocalHttp)?;
-            if bytes.len() > MAX_RECEIPT {
+            if bytes.len() > limit {
                 return Err(Error::Response);
             }
-            Ok(bytes)
+            Ok((status, bytes))
         })();
         cancel.clear();
         if cancel.is_stopped() {

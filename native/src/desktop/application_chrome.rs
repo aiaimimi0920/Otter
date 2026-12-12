@@ -3,7 +3,7 @@ use super::*;
 #[path = "workspace_chrome_close.rs"]
 mod close;
 use crate::desktop::{self, link_catalog::Catalog};
-pub(in crate::desktop) use close::hide_pin;
+pub(in crate::desktop) use close::{close_pin, hide_pin};
 #[cfg(test)]
 use std::collections::HashSet;
 use std::{

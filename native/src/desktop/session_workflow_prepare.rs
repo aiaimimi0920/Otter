@@ -66,16 +66,28 @@ impl VectorCandidate {
                     catalog,
                     cancel,
                     |index, window, _, _| {
-                        let reference = sources[index].ok_or(workflow_snapshot::Error::Content)?;
                         let images = self
                             .candidate
                             .images
                             .get(index)
                             .filter(|images| images.unit.as_str() == window.id)
                             .ok_or(workflow_snapshot::Error::Node)?;
-                        let existing = if window.src.as_deref() == Some(reference) {
+                        let existing = if window.otter_native_pin_layers.is_some() {
+                            // Never substitute a graph input or a pre-edit image
+                            // for a layered pin, including a completely hidden stack.
+                            Some(
+                                images
+                                    .source
+                                    .as_ref()
+                                    .ok_or(workflow_snapshot::Error::Content)?,
+                            )
+                        } else if sources[index].is_some()
+                            && window.src.as_deref() == sources[index]
+                        {
                             images.source.as_ref()
-                        } else if window.preview_src.as_deref() == Some(reference) {
+                        } else if sources[index].is_some()
+                            && window.preview_src.as_deref() == sources[index]
+                        {
                             images.preview.as_ref()
                         } else {
                             None
@@ -84,6 +96,8 @@ impl VectorCandidate {
                         let selected = match existing {
                             Some(image) => image,
                             None => {
+                                let reference =
+                                    sources[index].ok_or(workflow_snapshot::Error::Content)?;
                                 loaded = crate::desktop::session_prepare::workflow_image(
                                     window, reference, root, cancel,
                                 )

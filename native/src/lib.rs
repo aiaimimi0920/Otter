@@ -83,6 +83,8 @@ pub mod loom_discovery_manifest;
 pub mod loom_extension_session;
 pub mod loom_handshake_exchange;
 #[cfg(windows)]
+mod loom_image_task;
+#[cfg(windows)]
 mod loom_local_connection;
 pub mod loom_locale_protocol;
 #[cfg(windows)]

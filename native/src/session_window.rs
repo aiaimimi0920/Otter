@@ -113,6 +113,11 @@ pub struct Window<'a> {
     pub annotation_state: Option<&'a serde_json::value::RawValue>,
     #[serde(default, borrow, deserialize_with = "present_projection_edit")]
     pub otter_native_projection_edit: Option<&'a serde_json::value::RawValue>,
+    #[serde(
+        default,
+        deserialize_with = "crate::session_document::pin_layers::present"
+    )]
+    pub(crate) otter_native_pin_layers: Option<crate::session_document::pin_layers::Manifest>,
     #[serde(default, borrow)]
     pub capture_meta: Option<&'a serde_json::value::RawValue>,
     #[serde(

@@ -30,6 +30,7 @@ impl PreparedRestore {
         let parsed = parse_source(&source, cancel)?;
         let document = parsed.document();
         let images = vec![Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,
@@ -76,9 +77,36 @@ impl PreparedRestore {
         catalog: Option<&Handshake>,
         cancel: &AtomicBool,
     ) -> Result<Self> {
+        Self::prepare_inner(parsed, root, catalog, None, cancel)
+    }
+
+    pub(in crate::desktop) fn prepare_at(
+        bytes: Vec<u8>,
+        root: Option<Root>,
+        catalog: Option<&Handshake>,
+        path: &std::path::Path,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
+        let source = bytes.into();
+        Self::prepare_inner(
+            parse_source(&source, cancel)?,
+            root,
+            catalog,
+            Some(path),
+            cancel,
+        )
+    }
+
+    fn prepare_inner(
+        parsed: crate::session_source::Parsed<'_>,
+        root: Option<Root>,
+        catalog: Option<&Handshake>,
+        path: Option<&std::path::Path>,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
         // Borrow the document only until all background resources are ready; the final candidate owns the workspace without self-references.
         let document = parsed.document();
-        let (placements, images) = prepare_inputs(document, root.as_ref(), cancel)?;
+        let (placements, images) = prepare_inputs(document, root.as_ref(), path, cancel)?;
         drop(root); // The external-file root serves only basic image preparation.
         let vectors = VectorResources::prepare(&placements, &images, document, cancel)?;
         let arts = Candidate::prepare_arts_from(&placements, &images, document, catalog, cancel)?;

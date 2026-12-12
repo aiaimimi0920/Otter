@@ -23,7 +23,7 @@ pub(super) fn eligible(state: &State) -> bool {
         && overlays_composited(state)
 }
 
-fn overlays_composited(state: &State) -> bool {
+pub(super) fn overlays_composited(state: &State) -> bool {
     let canvas = state.canvas.borrow();
     // The extension pump binds an empty view set even for a fresh screenshot.
     // Only the Surface replaced by a current in-image translation can be

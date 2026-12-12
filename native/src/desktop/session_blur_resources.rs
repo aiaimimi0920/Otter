@@ -135,6 +135,7 @@ mod tests {
     fn cropped_editor_effect_retains_outside_source_and_offsets_overlay_once() {
         use crate::crop_geometry::Rect;
         let images = Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,
@@ -225,6 +226,7 @@ mod tests {
     #[test]
     fn cropped_editor_effect_does_not_treat_preview_as_full_source() {
         let images = Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,
@@ -250,6 +252,7 @@ mod tests {
     #[test]
     fn cache_is_lazy_exact_strength_and_cancellation_aware() {
         let images = Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,

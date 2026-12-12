@@ -266,6 +266,15 @@ fn assemble_with_reserve(
     for (k, v) in meta {
         root.insert(k, RootEntry::Value(v));
     }
+    use crate::session_document::pin_layers::{FIELD, FORMAT};
+    let layered = built_windows
+        .iter()
+        .any(|window| window.fields.contains_key(FIELD));
+    if layered {
+        root.insert(FORMAT.into(), RootEntry::Value(json!(1)));
+    } else {
+        root.remove(FORMAT);
+    }
     root.insert("stickers".into(), RootEntry::Windows(built_windows));
     root.insert(
         "links".into(),
@@ -275,7 +284,10 @@ fn assemble_with_reserve(
         "groups".into(),
         RootEntry::Value(merge_records(old_groups, &topology.groups, cancel)?.into()),
     );
-    root.insert("documentSchemaVersion".into(), RootEntry::Value(json!(1)));
+    root.insert(
+        "documentSchemaVersion".into(),
+        RootEntry::Value(json!(if layered { 2 } else { 1 })),
+    );
     root.insert("documentRevision".into(), RootEntry::Value(json!(revision)));
     check(cancel)?;
     // Retain no separate complete set of encoded-window buffers; shared budget needs only final output and existing window-resource leases.

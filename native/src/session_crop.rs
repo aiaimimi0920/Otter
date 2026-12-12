@@ -139,6 +139,22 @@ fn validate_full_marker(fields: &Fields) -> Result<(), Error> {
     Ok(())
 }
 
+/// Managed stacks already describe every transformed pixel in their own grid.
+/// A second flip, contain fit or legacy natural-pixel crop would break layer offsets.
+pub(crate) fn valid_pin_grid(window: &Window<'_>) -> bool {
+    let Some(raw) = window.image_edit_state else {
+        return false;
+    };
+    let Ok(fields) = serde_json::from_str::<Fields>(raw.get()) else {
+        return false;
+    };
+    !fields.flipped_x
+        && !fields.flipped_y
+        && restore_with_full_source(window).is_ok_and(|(crop, full)| {
+            full || crop.is_some_and(|crop| crop.rasterized_source && crop.editor_crop().is_ok())
+        })
+}
+
 /// Legacy cropRect uses natural pixels; restored images are already flipped, so convert here to materialized-pixel coordinates.
 /// Do not treat legacy regions as logical sourceSize or clamp out-of-bounds regions, which must remain transparent.
 pub fn legacy_pixels(window: &Window<'_>, size: (u32, u32)) -> Result<Option<Rect>, Error> {

@@ -145,6 +145,7 @@ impl Target<'_> {
             translation_result: None,
             annotation_state: None,
             otter_native_projection_edit: None,
+            otter_native_pin_layers: None,
             capture_meta: None,
             otter_native_capture_original_src: None,
         }

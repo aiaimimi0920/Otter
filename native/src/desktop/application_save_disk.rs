@@ -1,4 +1,5 @@
 //! Exclusive types for disk-preparation results; new-file and replacement transactions cannot coexist or masquerade as each other.
+use crate::desktop::session_asset_root::pin_store::{Batch, Guards};
 use crate::{
     session_file_replace::{Failure, Published, Replacement},
     session_file_write::Staged,
@@ -12,15 +13,47 @@ pub enum Destination {
 pub enum Disk {
     New(Staged),
     Replace(Replacement),
+    Layered { disk: Box<Disk>, pins: Guards },
 }
 impl Destination {
-    pub fn prepare(self, candidate: &Candidate, cancel: &AtomicBool) -> io::Result<Disk> {
-        match self {
+    pub(super) fn prepare(
+        mut self,
+        candidate: &Candidate,
+        resources: Batch,
+        cancel: &AtomicBool,
+    ) -> io::Result<Disk> {
+        let path = match &mut self {
+            Self::New(path) | Self::Replace(path, _) => path,
+        };
+        if !resources.is_empty() {
+            let invalid = || {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Invalid layered session destination",
+                )
+            };
+            let parent = path
+                .parent()
+                .filter(|dir| dir.is_absolute())
+                .ok_or_else(invalid)?;
+            *path = parent
+                .canonicalize()?
+                .join(path.file_name().ok_or_else(invalid)?);
+        }
+        let pins = resources.publish(path, cancel)?;
+        let disk = match self {
             Self::New(path) => Staged::prepare(&path, candidate, cancel).map(Disk::New),
             Self::Replace(path, expected) => {
                 Replacement::prepare(&path, &expected, candidate, cancel).map(Disk::Replace)
             }
-        }
+        }?;
+        Ok(match pins {
+            Some(pins) => Disk::Layered {
+                disk: Box::new(disk),
+                pins,
+            },
+            None => disk,
+        })
     }
 }
 impl Disk {
@@ -28,6 +61,7 @@ impl Disk {
         match self {
             Self::New(staged) => staged.is_for(candidate),
             Self::Replace(staged) => staged.is_for(candidate),
+            Self::Layered { disk, .. } => disk.is_for(candidate),
         }
     }
     pub fn commit(self, cancel: &AtomicBool) -> Result<Published, Failure> {
@@ -44,6 +78,11 @@ impl Disk {
                     restore_error: None,
                 }),
             Self::Replace(staged) => staged.commit(cancel),
+            Self::Layered { disk, pins } => {
+                let result = disk.commit(cancel);
+                drop(pins);
+                result
+            }
         }
     }
 }

@@ -146,12 +146,16 @@ impl Job {
     ) -> std::io::Result<Self> {
         Self::start_with(notify, move |cancel| {
             let transient_host = data.transient_host.clone();
+            let mut resources = crate::desktop::session_asset_root::pin_store::Batch::default();
             let candidate = data
-                .encode(cancel)
+                .encode_with_resources(cancel, &mut resources)
                 .map_err(|error| format!("Save encoding failed: {error:?}"))?;
+            if destination.is_none() && !resources.is_empty() {
+                return Err("Layered sessions require a save destination".into());
+            }
             // Encoding and disk staging share one cancellation token/task slot; the owner cleans up Staged after cancellation.
             let staged = destination
-                .map(|destination| destination.prepare(&candidate, cancel))
+                .map(|destination| destination.prepare(&candidate, resources, cancel))
                 .transpose()
                 .map_err(|error| format!("Save staging failed: {error}"))?;
             // All inclusion credentials share one session decode and bind the same bytes that will be published.

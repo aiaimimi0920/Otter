@@ -24,8 +24,12 @@ mod context_menu;
 mod frozen_menu;
 #[path = "application_loom_connection.rs"]
 mod loom_connection;
+#[path = "pin_ai_dialog.rs"]
+pub(super) mod pin_ai_dialog;
 #[path = "application_pin_arrange.rs"]
 mod pin_arrange;
+#[path = "pin_layer_actions.rs"]
+pub(super) mod pin_layer_actions;
 pub(in crate::desktop) use pin_arrange::stitch::Job as StitchJob;
 pub(in crate::desktop) use pin_arrange::stitch::Source as ComposedPinSource;
 #[path = "application_projection_inbox.rs"]
@@ -225,6 +229,7 @@ pub(super) use smoke::run as smoke;
 pub(super) struct Application {
     chrome: chrome::Owner,
     pin_layout: pin_arrange::Owner,
+    detached_layers: Vec<pin_layer_actions::Detached>,
     capture_history: history::worker::Owner,
     edit_palette: super::edit_palette::Shared,
     history_window: Option<history::window::Window>,
@@ -324,6 +329,7 @@ impl Application {
         for doc in &self.documents {
             doc.state.pin_print_worker.reap();
             doc.state.loom_mcp_worker.reap();
+            doc.state.pin_ai_worker.reap();
             if doc.state.live_pin.get() && !doc.is_alive() {
                 if let Some(session) = self
                     .live_sessions

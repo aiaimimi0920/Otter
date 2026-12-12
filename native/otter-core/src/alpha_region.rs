@@ -60,6 +60,28 @@ pub fn build_layers_cancellable(
     }
 }
 
+// A row is fully hittable even at alpha 1. Check only the alpha lanes;
+// zero-valued RGB channels must not force a neighborhood scan.
+fn covered(row: &[u8]) -> bool {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    let row = {
+        use std::arch::x86_64::*;
+        let (blocks, tail) = row.as_chunks::<16>();
+        for block in blocks {
+            // SAFETY: SSE2 is a compile-time requirement and each unaligned
+            // load is wholly inside a complete four-pixel block.
+            unsafe {
+                let p = _mm_loadu_si128(block.as_ptr().cast());
+                if _mm_movemask_epi8(_mm_cmpeq_epi8(p, _mm_setzero_si128())) & 0x8888 != 0 {
+                    return false;
+                }
+            }
+        }
+        tail
+    };
+    row.as_chunks::<4>().0.iter().all(|p| p[3] != 0)
+}
+
 fn scan(
     width: u32,
     height: u32,
@@ -80,7 +102,7 @@ fn scan(
             return None;
         }
         let row_pixels = &pixels[y as usize * stride..(y as usize + 1) * stride];
-        if row_pixels.chunks_exact(4).all(|p| p[3] != 0) {
+        if covered(row_pixels) {
             push_run(&mut rectangles, 0, y, width);
             continue;
         }
@@ -186,6 +208,21 @@ fn push_run(rectangles: &mut Vec<Rect>, left: u32, y: u32, right: u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn coverage_checks_each_alpha_in_unaligned_rows_including_faint_tails() {
+        for width in 1..=19 {
+            let mut pixels = [0, 128, 0, 1].repeat(width + 1);
+            let row = &mut pixels[4..];
+            assert!(covered(row));
+            for x in 0..width {
+                row[x * 4 + 3] = 0;
+                assert!(!covered(row), "width={width} x={x}");
+                row[x * 4 + 3] = 255;
+            }
+            assert!(covered(row));
+        }
+    }
+
     #[test]
     fn cancellable_scan_matches_existing_mask_and_stops_between_rows() {
         let pixels = vec![255; 32 * 32 * 4];

@@ -95,7 +95,7 @@ impl Application {
             )
         } else {
             let (receipt, addition) = if request.action == Action::Set {
-                let (receipt, data) = self.capture_frozen_snapshot(&request.unit)?;
+                let (receipt, data) = self.capture_favorite_snapshot(&request.unit)?;
                 let (entry_id, created_at) = entry_identity()?;
                 (
                     receipt,

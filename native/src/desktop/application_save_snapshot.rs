@@ -179,6 +179,22 @@ impl Application {
         &mut self,
         target: &UnitId,
     ) -> Result<(Receipt, FrozenData)> {
+        // A recycle transaction destroys its owner. Reject a lossy replacement
+        // before capturing any payload, including commands not issued by a menu.
+        if let Some(doc) = self
+            .documents
+            .iter()
+            .find(|doc| &doc.state.unit_id == target)
+        {
+            crate::desktop::reference_ui::check_recycle(&doc.state)?;
+        }
+        self.capture_favorite_snapshot(target)
+    }
+    /// Only a non-destructive favorite may copy the visible composite of a layered pin.
+    pub(super) unsafe fn capture_favorite_snapshot(
+        &mut self,
+        target: &UnitId,
+    ) -> Result<(Receipt, FrozenData)> {
         let (receipt, data) = self.build_session_capture(None, Payload::Target(target))?;
         Ok((
             receipt,
@@ -294,6 +310,7 @@ impl Application {
             let restored_source = canvas
                 .minified_source
                 .as_ref()
+                .filter(|_| canvas.editor.pin_layers().is_none())
                 .filter(|source| source.matches(&canvas.editor));
             #[cfg(test)]
             PAYLOAD_DOCUMENTS.with(|count| count.set(count.get() + 1));
@@ -306,7 +323,11 @@ impl Application {
                     .and_then(|source| source.original_lease.clone()),
                 capture_meta: canvas.capture_source().map(|source| source.metadata()),
                 unit: doc.state.unit_id.clone(),
-                editor: canvas.editor.export_snapshot(),
+                editor: match selection {
+                    Payload::All => canvas.editor.session_snapshot(),
+                    // Frozen galleries own flat, self-contained pictures, never managed references.
+                    _ => canvas.editor.export_snapshot(),
+                },
                 frame,
                 viewport: canvas.viewport,
                 dpi,

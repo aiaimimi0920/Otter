@@ -1,6 +1,8 @@
 //! Admit direct child files of an explicit managed-image directory; pin the directory handle and revalidate each file's final handle path.
 #[path = "session_asset_archive.rs"]
 pub mod archive;
+#[path = "session_pin_store.rs"]
+pub(in crate::desktop) mod pin_store;
 #[path = "session_asset_publish.rs"]
 pub mod publish;
 use std::{

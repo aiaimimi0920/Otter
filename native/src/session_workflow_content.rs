@@ -81,7 +81,14 @@ pub(super) fn parameters(
             .filter_map(|(id, value)| value.map(|value| (id.into(), value.clone())))
             .collect());
     }
-    crate::sticker_image_params::read(window.params).map_err(|_| Error::Content)
+    let mut parameters =
+        crate::sticker_image_params::read(window.params).map_err(|_| Error::Content)?;
+    if window.otter_native_pin_layers.is_some() {
+        // A pre-layer manual image is not the committed composite.
+        parameters.remove("image_path");
+        parameters.remove("image_filename");
+    }
+    Ok(parameters)
 }
 
 fn direct_image(window: &Window<'_>) -> Map<String, Value> {
@@ -121,6 +128,9 @@ fn direct_image(window: &Window<'_>) -> Map<String, Value> {
 fn requires_bake(window: &Window<'_>, fields: &Map<String, Value>) -> Result<bool, Error> {
     if window.is_art() {
         return Ok(false);
+    }
+    if window.otter_native_pin_layers.is_some() {
+        return Ok(true);
     }
     if let Some(annotation) = fields.get("annotationState").filter(|v| !v.is_null()) {
         let annotation = annotation.as_object().ok_or(Error::Content)?;

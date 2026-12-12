@@ -62,8 +62,11 @@ pub mod raster_refresh;
 pub use raster_refresh::RasterRefreshPlan;
 #[path = "editor_history_state.rs"]
 pub mod history_state;
+#[path = "editor_pin_layers.rs"]
+mod layered;
 #[path = "editor_pin_history.rs"]
 pub mod pin_history;
+pub use layered::{Prepared as PreparedPinLayers, RestoredPinLayers};
 pub use pin_history::{PinChange, PinValue};
 #[path = "editor_commit.rs"]
 pub mod commit;
@@ -184,6 +187,7 @@ pub struct Editor {
     // Sampling provenance for the current draft only; commits retain existing Highlighter representation without new persistence types.
     draft_brush_highlighter: bool,
     raster: Option<crate::erase_layers::Layers>,
+    pin_layers: Option<Box<crate::pin_layers::LayerStack>>,
     crop: Option<CropView>,
     // Restored documents' full logical bounds may be fractional; never infer from ceil-rounded pixel buffers.
     logical_size: Option<crate::crop_geometry::Size>,
@@ -194,7 +198,10 @@ pub struct Editor {
 impl Editor {
     /// Include redo branches/drafts to avoid silently discarding temporarily invisible edits when opening new images.
     pub fn has_edit_state(&self) -> bool {
-        !self.elements.is_empty() || !self.history.is_empty() || self.draft.is_some()
+        self.pin_layers.is_some()
+            || !self.elements.is_empty()
+            || !self.history.is_empty()
+            || self.draft.is_some()
     }
     pub fn style(&self) -> StrokeStyle {
         self.style
@@ -361,47 +368,6 @@ impl Editor {
         self.draft_motion = None;
         self.draft_brush_highlighter = false;
         self.draft.take().is_some()
-    }
-
-    pub fn undo(&mut self) -> bool {
-        self.pending_pin = None;
-        if self.cancel() {
-            return true;
-        }
-        if !self.history.undo(crate::edit_history::Target {
-            elements: &mut self.elements,
-            serial_count: &mut self.serial_count,
-            raster: &mut self.raster,
-            crop: &mut self.crop,
-            logical_size: &mut self.logical_size,
-            mirror: &mut self.mirror,
-            pending_pin: &mut self.pending_pin,
-            spotlight: &mut self.spotlight,
-        }) {
-            return false;
-        }
-        self.commit_history_step(false);
-        true
-    }
-
-    pub fn redo(&mut self) -> bool {
-        self.pending_pin = None;
-        if self.draft.is_some()
-            || !self.history.redo(crate::edit_history::Target {
-                elements: &mut self.elements,
-                serial_count: &mut self.serial_count,
-                raster: &mut self.raster,
-                crop: &mut self.crop,
-                logical_size: &mut self.logical_size,
-                mirror: &mut self.mirror,
-                pending_pin: &mut self.pending_pin,
-                spotlight: &mut self.spotlight,
-            })
-        {
-            return false;
-        }
-        self.commit_history_step(true);
-        true
     }
 
     /// Deletion records own removed objects and restore original order; reject committed-document changes while drafts exist.

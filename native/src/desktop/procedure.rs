@@ -497,14 +497,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         }
         WM_MOUSEWHEEL => wheel::dispatch(hwnd, state, wp, lp),
         WM_CLOSE => {
-            match super::application::chrome::hide_pin(hwnd, state) {
-                Ok(()) => {
-                    let _ = DestroyWindow(hwnd);
-                }
-                Err(error) => {
-                    *state.error.borrow_mut() = Some(error);
-                }
-            }
+            super::application::chrome::close_pin(hwnd, state);
             LRESULT(0)
         }
         WM_TIMER if tasks::complete(hwnd, state, wp.0) => LRESULT(0),

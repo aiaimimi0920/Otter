@@ -53,6 +53,11 @@ pub(super) unsafe fn step(hwnd: HWND, state: &State, redo: bool) -> Result<bool>
         if c.cancel_gesture() {
             return Ok(true);
         }
+        if c.editor.paired_history(redo) {
+            // Finish outside the window callback: a transfer can create or retire another HWND.
+            state.layer_history_step.set(Some(redo));
+            return Ok(false);
+        }
         let selected = c.selected_indices();
         let changed = if redo {
             c.editor.redo()

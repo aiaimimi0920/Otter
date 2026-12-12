@@ -1,4 +1,76 @@
 integration-acknowledge = OK
+pin-ai-title = AI image editing · Local Loom
+pin-layer-base = Original image
+pin-layer-imported = Imported image
+pin-layer-background = Generated background
+pin-layer-conflict = The pin or its destination changed. No changes were applied. Undo later edits on both pins first.
+pin-layer-boundary = Keep at least one layer in the pin. Use Ctrl-drag to copy the last layer.
+pin-layer-clipped = Part of this layer is outside the canvas. Move it inside first, or Ctrl-drag to copy the visible portion.
+pin-layer-empty = No visible pixels here. Select a visible layer or a different area.
+pin-layer-overlay = This layered pin has a crop or annotations. Undo the overlay before moving its layers, or copy its visible image to a new pin.
+pin-layer-recycle-menu = Cannot recycle layers · Save the session, then press Esc to close
+pin-layer-recycle-blocked = The recycle bin cannot preserve editable layers. This pin is still open. Save an editable session before closing it.
+pin-ai-mode = Choose an operation
+pin-ai-edit = Free edit · whole image
+pin-ai-mask = Precise edit · selection
+pin-ai-reference = Blend references · free edit
+pin-ai-extract = Extract to new pin
+pin-ai-layers = Separate into layers
+pin-ai-fill = Extract and fill background
+pin-ai-prompt = Instructions · use Ref 1, Ref 2…
+pin-ai-main = Main
+pin-ai-ref = Ref
+pin-ai-add = Add reference
+pin-ai-pick = Pick a pin
+pin-ai-picking = Click another visible pin to add it. Right-click to cancel. No screen capture.
+pin-ai-up = Move up
+pin-ai-remove = Remove
+pin-ai-back = Back
+pin-ai-new = Adopt as new pin
+pin-ai-review = Review first
+pin-ai-send = Confirm sending…
+pin-ai-next = Checked · next
+pin-ai-compare = A/B
+pin-ai-blink = Blink A/B
+pin-ai-stop-blink = Stop blinking
+pin-ai-layer-only = Layer shown at left only. The pin shows the original. Select After for the composite.
+pin-ai-before = Before
+pin-ai-after = After
+pin-ai-layer = Layer
+pin-ai-adopt = Adopt result
+pin-ai-settings = Settings
+pin-ai-risk = Experimental · May use internet and incur charges.
+pin-ai-configure = Open Loom → Settings → AI Models → Otter Images. Configure the API gateway and model, enable image access for local Otter and allow each operation. Reopen this dialog to check again. Local layers work without Loom.
+pin-ai-choose = Choose a mode and enter instructions. Only Precise edit uses the selection.
+pin-ai-text-limit = Enter instructions up to 4096 UTF-8 bytes.
+pin-ai-ref-invalid = Choose a different, available pin within the reference limit.
+pin-ai-ref-required = References require Blend or Precise edit. Blend needs at least one reference.
+pin-ai-offline = Local Loom image service unavailable. See Settings.
+pin-ai-denied = Image permission or model unavailable. See Settings.
+pin-ai-sensitive = Sensitive data detected. Redact the source or revise the text, then start again.
+pin-ai-invalid = The task or result failed validation. Nothing was adopted.
+pin-ai-limit = Image, reference or memory limit reached. Try a smaller image.
+pin-ai-unknown = Task status unknown. No duplicate request was sent. Check Loom.
+pin-ai-stopped = Stopped waiting. Provider cancellation is not confirmed.
+pin-ai-timeout = Timed out. Provider cancellation is not confirmed.
+pin-ai-failed = Image task failed. Check Loom. Nothing was adopted.
+pin-ai-review-mask = Review the full image and mask. Cyan = editable. All visible pixels will be sent.
+pin-ai-review-one = Check this image for sensitive content. Go back or cancel if unsure.
+pin-ai-review-visible = Check the image and its position in the list. All visible content will be sent.
+pin-ai-running = Waiting for Loom. Cancel stops waiting but may not stop provider charges.
+pin-ai-generated = AI-generated background. Inspect each layer before adopting. Cancel discards all.
+pin-ai-ready = Preview on the pin. Switch or blink to compare. Cancel leaves it unchanged.
+pin-ai-private = Forced redaction: I reviewed each image, the selection and instructions for sensitive data.
+pin-ai-standard = Forced redaction is off. Each selected image is sent in full, even with a mask.
+pin-ai-confirm =
+    Send these visible pin images and instructions via local Loom?
+    Gateway: { $gateway }
+    Model: { $model }
+    Operation: { $operation }
+    { $images }
+    Instructions: { $prompt }
+    { $privacy }
+    Model support is unverified. The gateway may forward data to the internet and charge for the request. Cancel may not stop charges.
 ai-bundle-copy = Copy AI context bundle…
 ai-bundle-private = Copy private AI bundle…
 ai-bundle-details = Copy JSON with a local flattened PNG path, size, annotation text and coordinates, verified OCR when available, and capture details including any recorded app name and window title? Annotation text can include covered content. Nothing is uploaded. Only paste it where you intend to share these details.

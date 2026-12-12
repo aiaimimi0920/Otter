@@ -154,6 +154,7 @@ impl Editor {
     /// Atomically swap reframed `Layers` and shifted annotations into history via `Entry::document`.
     pub fn commit_reframe(&mut self, plan: ReframePlan) -> Result<bool, EditError> {
         if !plan.prepared
+            || self.pin_layers.is_some()
             || !Arc::ptr_eq(&self.identity, &plan.identity)
             || self.revision != plan.revision
             || self.draft.is_some()

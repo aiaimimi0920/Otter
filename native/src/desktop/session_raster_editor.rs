@@ -61,6 +61,7 @@ mod tests {
     }
     fn images() -> Images {
         Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,

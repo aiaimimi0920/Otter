@@ -8,6 +8,8 @@ use serde::{
     Deserialize, Deserializer,
 };
 use std::{fmt, marker::PhantomData};
+#[path = "session_pin_layers.rs"]
+pub(crate) mod pin_layers;
 #[path = "session_workflow_snapshot.rs"]
 pub mod workflow_snapshot;
 
@@ -49,6 +51,8 @@ struct Envelope<'a> {
     #[serde(default)]
     document_schema_version: u32,
     #[serde(default)]
+    otter_native_layer_format: u32,
+    #[serde(default)]
     document_revision: u64,
     #[serde(default, deserialize_with = "crate::session_coordinates::optional")]
     otter_native_coordinate_space: Option<crate::session_coordinates::Metadata>,
@@ -69,11 +73,18 @@ pub fn decode(bytes: &[u8]) -> Result<Document<'_>, Error> {
         return Err(Error::Capacity);
     }
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(Error::Json)?;
-    // Mainline schema is 1, historical absence is 0; never silently accept future formats then overwrite them with old format.
-    if envelope.document_schema_version > 1 {
+    // Schema 2 is understood only with the explicit managed-layer contract.
+    if !pin_layers::supported(
+        envelope.document_schema_version,
+        envelope.otter_native_layer_format,
+    ) {
         return Err(Error::FutureSchema(envelope.document_schema_version));
     }
-    if envelope.stickers.iter().any(|window| !window.valid()) {
+    if envelope.stickers.iter().any(|window| {
+        !window.valid()
+            || (window.otter_native_pin_layers.is_some() && envelope.document_schema_version != 2)
+    }) || !pin_layers::admitted(&envelope.stickers)
+    {
         return Err(Error::Window);
     }
     let coordinate_space = envelope

@@ -11,6 +11,7 @@ pub(super) mod file;
 pub mod frozen;
 pub enum Input {
     Bytes(Vec<u8>),
+    Checkpoint(Vec<u8>, std::path::PathBuf),
     File(std::path::PathBuf),
     Frozen(frozen::Input),
 }
@@ -53,7 +54,7 @@ impl Job {
                 "Invalid frozen worker input",
             ));
         }
-        if matches!(&input, Input::Bytes(bytes) if bytes.len() > crate::session_document::MAX_SESSION_BYTES)
+        if matches!(&input, Input::Bytes(bytes) | Input::Checkpoint(bytes, _) if bytes.len() > crate::session_document::MAX_SESSION_BYTES)
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -79,12 +80,22 @@ impl Job {
                             .map_err(|error| error.to_string())?,
                         None,
                     ),
+                    Input::Checkpoint(bytes, path) => (
+                        PreparedRestore::prepare_at(bytes, root, catalog.as_ref(), &path, &signal)
+                            .map_err(|error| error.to_string())?,
+                        None,
+                    ),
                     Input::File(path) => {
                         let (bytes, recovery) = file::read_recovering(&path, &signal)
                             .map_err(|error| error.to_string())?;
-                        let mut restore =
-                            PreparedRestore::prepare(bytes, root, catalog.as_ref(), &signal)
-                                .map_err(|error| error.to_string())?;
+                        let mut restore = PreparedRestore::prepare_at(
+                            bytes,
+                            root,
+                            catalog.as_ref(),
+                            &path,
+                            &signal,
+                        )
+                        .map_err(|error| error.to_string())?;
                         restore.vector.candidate.origin = Some(session_candidate::Origin {
                             requested: path,
                             recovery,

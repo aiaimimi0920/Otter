@@ -157,9 +157,13 @@ impl VectorResources {
                 }
             }
             if let Some(geometry) = geometry {
-                restored.editor = std::mem::take(&mut restored.editor)
-                    .with_restored_crop(geometry)
-                    .map_err(|_| Error::new(E_INVALIDARG, "Cannot install restored crop view"))?;
+                let editor = std::mem::take(&mut restored.editor);
+                restored.editor = if images.pin_layers.is_some() {
+                    editor.with_restored_working_crop(geometry)
+                } else {
+                    editor.with_restored_crop(geometry)
+                }
+                .map_err(|_| Error::new(E_INVALIDARG, "Cannot install restored crop view"))?;
             } else if restored.editor.layers().is_some() {
                 if let Some(image) = images.source.as_ref() {
                     if let Some(pixels) =
@@ -183,6 +187,13 @@ impl VectorResources {
             restored.editor = std::mem::take(&mut restored.editor)
                 .with_restored_mirror(placement.mirror)
                 .map_err(|_| Error::new(E_INVALIDARG, "Cannot install restored mirror state"))?;
+            if let Some(proof) = &images.pin_layers {
+                check(cancel)?;
+                restored
+                    .editor
+                    .restore_verified_pin_layers(proof)
+                    .map_err(|_| Error::new(E_INVALIDARG, "Cannot install restored pin layers"))?;
+            }
         }
         let projection_edits =
             super::session_projection_edit::prepare(document, &mut vectors, cancel)?;
@@ -395,16 +406,17 @@ fn prepare_source(
     cancel: &AtomicBool,
 ) -> Result<Candidate> {
     let parsed = parse_source(source, cancel)?;
-    let (placements, images) = prepare_inputs(parsed.document(), root, cancel)?;
+    let (placements, images) = prepare_inputs(parsed.document(), root, None, cancel)?;
     finish_source(parsed, placements, images, cancel)
 }
 
 fn prepare_inputs(
     document: &session_document::Document<'_>,
     root: Option<&Root>,
+    path: Option<&std::path::Path>,
     cancel: &AtomicBool,
 ) -> Result<(Vec<Placement>, Vec<Images>)> {
-    let images = session_prepare::images(document, cancel, |reference| {
+    let images = session_prepare::images_at(document, path, cancel, |reference| {
         root.ok_or_else(|| {
             Error::new(
                 E_ACCESSDENIED,

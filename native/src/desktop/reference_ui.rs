@@ -29,6 +29,15 @@ pub(super) fn handles(command: usize) -> bool {
         SET | REMOVE | RECYCLE | CONFIGURE | CLEAR_RECYCLE | CLEAR_REFERENCE
     )
 }
+pub(super) fn check_recycle(state: &State) -> Result<()> {
+    if state.canvas.borrow().editor.pin_layers().is_some() {
+        return Err(Error::new(
+            E_ABORT,
+            crate::ui_text::text("pin-layer-recycle-blocked"),
+        ));
+    }
+    Ok(())
+}
 pub(super) unsafe fn request(hwnd: HWND, state: &State, command: usize) -> Result<()> {
     if !handles(command) {
         return Err(Error::new(E_INVALIDARG, "Unknown reference command"));
@@ -38,6 +47,9 @@ pub(super) unsafe fn request(hwnd: HWND, state: &State, command: usize) -> Resul
         || !IsWindow(Some(hwnd)).as_bool()
     {
         return Ok(());
+    }
+    if command == RECYCLE {
+        check_recycle(state)?;
     }
     let mut view = state.frozen_library.borrow_mut();
     if view.busy
@@ -100,16 +112,21 @@ pub(super) unsafe fn append_menu(menu: HMENU, state: &State) -> Result<()> {
     let view = state.frozen_library.borrow();
     let available = !view.busy && view.source.is_some();
     let flags = MF_STRING | if available { MF_ENABLED } else { MF_GRAYED };
+    let layered = state.canvas.borrow().editor.pin_layers().is_some();
     AppendMenuW(
         menu,
         flags
-            | if state.is_art() {
+            | if state.is_art() || layered {
                 MF_GRAYED
             } else {
                 MF_ENABLED
             },
         RECYCLE,
-        &HSTRING::from(crate::ui_text::text("workspace-menu-close")),
+        &HSTRING::from(crate::ui_text::text(if layered {
+            "pin-layer-recycle-menu"
+        } else {
+            "workspace-menu-close"
+        })),
     )?;
     // The frozen library's original worker replaces placeholder submenus and asynchronously determines favorite/unfavorite state.
     AppendMenuW(

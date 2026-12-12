@@ -43,6 +43,16 @@ fn candidates(state: &State) -> Option<Vec<scan::Candidate>> {
     scan::scan(data, [image.width, image.height])
 }
 
+/// Image tasks may not edit a read-only reference. Reject matches and direct
+/// the owner to the separate masking workflow before a new review.
+pub(super) fn image_requires_mask(state: &State) -> bool {
+    candidates(state).is_some_and(|lines| !lines.is_empty())
+}
+
+pub(super) fn prompt_requires_mask(text: &str) -> bool {
+    scan::classify(text).is_some()
+}
+
 fn commit(state: &State, choice: &[(Point, Point)]) -> Result<bool> {
     if choice.is_empty() {
         return Ok(false);

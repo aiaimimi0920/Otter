@@ -15,7 +15,7 @@ pub(super) struct Candidate {
     pub area: (Point, Point),
 }
 
-fn classify(line: &str) -> Option<Kind> {
+pub(super) fn classify(line: &str) -> Option<Kind> {
     let bytes = line.as_bytes();
     // Bound the search to known prefixes / labels, not arbitrary alphanumeric words.
     for prefix in [

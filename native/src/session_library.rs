@@ -58,6 +58,8 @@ impl<'a> Entry<'a> {
 struct Envelope<'a> {
     #[serde(default)]
     document_schema_version: u32,
+    #[serde(default)]
+    otter_native_layer_format: u32,
     #[serde(default, borrow)]
     recycle_bin: Option<&'a RawValue>,
     #[serde(default, borrow)]
@@ -86,7 +88,10 @@ pub fn decode(bytes: &[u8], kind: Kind) -> Result<Library<'_>, String> {
         return Err("Frozen library session exceeds byte budget".into());
     }
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if envelope.document_schema_version > 1 {
+    if !crate::session_document::pin_layers::supported(
+        envelope.document_schema_version,
+        envelope.otter_native_layer_format,
+    ) {
         return Err("Unsupported frozen library session schema".into());
     }
     let selected = match kind {
@@ -118,6 +123,7 @@ pub fn decode(bytes: &[u8], kind: Kind) -> Result<Library<'_>, String> {
         let window: Window =
             serde_json::from_str(record.snapshot.get()).map_err(|error| error.to_string())?;
         if !window.valid()
+            || window.otter_native_pin_layers.is_some()
             || window.id != record.source_sticker_id
             || window
                 .node_type

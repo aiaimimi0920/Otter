@@ -223,7 +223,7 @@ pub(super) unsafe fn open_with(
     super::open_job::start_destination(hwnd, state, input, new_pin)
 }
 
-unsafe fn choose(hwnd: HWND, multiple: bool) -> Result<Option<Vec<std::path::PathBuf>>> {
+pub(super) unsafe fn choose(hwnd: HWND, multiple: bool) -> Result<Option<Vec<std::path::PathBuf>>> {
     let mut name = vec![0u16; if multiple { paths::MAX_BUFFER } else { 32768 }];
     let filter: Vec<u16> = format!(
         "{}\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp\0{}\0*.*\0\0",

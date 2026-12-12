@@ -150,6 +150,7 @@ mod tests {
 
     fn fractional_crop() -> (Images, crate::session_crop::Restored) {
         let images = Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,
@@ -252,6 +253,7 @@ mod tests {
     #[test]
     fn restored_effect_source_combines_contain_margins_and_independent_overlay() {
         let images = Images {
+            pin_layers: None,
             sticker: Default::default(),
             accept_upstream: true,
             capture_original: None,

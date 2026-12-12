@@ -31,6 +31,7 @@ pub mod image_smart_split;
 pub mod image_stitch;
 pub mod invisible_watermark;
 pub mod laser_trail;
+pub mod layer_raster;
 pub mod library_search_filter;
 pub mod linear_constraint;
 pub mod long_capture;

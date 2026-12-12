@@ -56,22 +56,28 @@ fn pin_modal_workers_reap_after_dialog_close_and_survive_pin_close() {
             let state = &app.documents[index].state;
             let (release_print, gate_print) = mpsc::channel();
             let (release_mcp, gate_mcp) = mpsc::channel();
+            let (release_ai, gate_ai) = mpsc::channel();
             let print_cancel = state.pin_print_worker.retire_gated(gate_print);
             let mcp_cancel = state.loom_mcp_worker.retire_gated(gate_mcp);
+            let ai_cancel = state
+                .pin_ai_worker
+                .retire_gated(Err(E_ABORT.into()), gate_ai);
             assert!(print_cancel.load(std::sync::atomic::Ordering::Acquire));
             assert!(mcp_cancel.load(std::sync::atomic::Ordering::Acquire));
+            assert!(ai_cancel.load(std::sync::atomic::Ordering::Acquire));
             let unit = state.unit_id.clone();
             if close_pin {
                 SendMessageW(app.documents[index].window.0, WM_CLOSE, None, None);
             }
             app.collect_closed();
-            // Both workers are still gated: collection must return before either
+            // All workers are still gated: collection must return before any
             // can exit, and a closed pin must no longer own a document or HWND.
             assert_eq!(app.documents.len(), if close_pin { 1 } else { 2 });
             assert_eq!(app.workspace.contains(&unit), !close_pin);
             assert_eq!(app.retired_edits.outputs_settled(), !close_pin);
             release_print.send(()).unwrap();
             release_mcp.send(()).unwrap();
+            release_ai.send(()).unwrap();
             let end = Instant::now() + Duration::from_secs(5);
             let pump = super::super::execution_test_pump::Pump::new();
             loop {
@@ -81,7 +87,9 @@ fn pin_modal_workers_reap_after_dialog_close_and_survive_pin_close() {
                     app.retired_edits.outputs_settled()
                 } else {
                     let state = &app.documents[index].state;
-                    state.pin_print_worker.is_idle() && state.loom_mcp_worker.is_idle()
+                    state.pin_print_worker.is_idle()
+                        && state.loom_mcp_worker.is_idle()
+                        && state.pin_ai_worker.is_idle()
                 };
                 if idle {
                     break;
@@ -91,6 +99,7 @@ fn pin_modal_workers_reap_after_dialog_close_and_survive_pin_close() {
                 let state = &app.documents[index].state;
                 assert!(state.pin_print_worker.deadline().is_none());
                 assert!(state.loom_mcp_worker.deadline().is_none());
+                assert!(state.pin_ai_worker.deadline().is_none());
             }
         }
     }

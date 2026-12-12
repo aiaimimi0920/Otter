@@ -40,7 +40,10 @@ impl Editor {
             spotlight: std::mem::replace(&mut self.spotlight, source.spotlight.clone()),
         };
         self.retained_points += points;
-        self.retained_points -= self.history.record(Entry::document(previous));
+        let previous_stack = std::mem::replace(&mut self.pin_layers, source.pin_layers.clone());
+        self.retained_points -= self
+            .history
+            .record(Entry::document(previous).layered(previous_stack));
         self.revision = self.revision.wrapping_add(1);
         Ok(true)
     }

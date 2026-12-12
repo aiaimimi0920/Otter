@@ -1,6 +1,19 @@
 //! Deletion removes hosts and attached presentation together first; destruction/GPU/task reclamation must not leave a lone border frame.
 use super::*;
 
+pub(in crate::desktop) unsafe fn close_pin(host: HWND, state: &desktop::State) {
+    let Some(_closing) = desktop::pin_window::animation::begin_close(state) else {
+        return;
+    };
+    match hide_pin(host, state) {
+        Ok(()) if state.lifetime.owns(host) => {
+            let _ = DestroyWindow(host);
+        }
+        Ok(()) => {}
+        Err(error) => *state.error.borrow_mut() = Some(error),
+    }
+}
+
 pub(in crate::desktop) unsafe fn hide_pin(host: HWND, state: &desktop::State) -> Result<()> {
     let mut handles = vec![host];
     if let Some(ui) = state.chrome.borrow().upgrade() {

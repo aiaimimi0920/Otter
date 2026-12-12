@@ -19,6 +19,7 @@ pub struct Document {
 
 /// Mutable target borrow for the same document, owning no additional history/pixels.
 pub struct Target<'a> {
+    pub pin_layers: &'a mut Option<Box<crate::pin_layers::LayerStack>>,
     pub elements: &'a mut Vec<Stroke>,
     pub serial_count: &'a mut u32,
     pub raster: &'a mut Option<crate::erase_layers::Layers>,
@@ -35,6 +36,8 @@ pub struct Annotations {
 }
 
 pub struct Entry {
+    pin_layers: Option<Box<crate::pin_layers::LayerStack>>,
+    pair: Option<std::sync::Arc<()>>,
     pin: Option<Box<crate::editor::PinChange>>,
     overlay: bool,
     annotations: Option<Box<Annotations>>,
@@ -55,6 +58,10 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub(crate) fn layered(mut self, previous: Option<Box<crate::pin_layers::LayerStack>>) -> Self {
+        self.pin_layers = previous;
+        self
+    }
     pub fn spotlight(previous: crate::editor::SpotlightState) -> Self {
         Self {
             spotlight: Some(previous),
@@ -99,6 +106,8 @@ impl Entry {
     }
     pub fn added(index: usize) -> Self {
         Self {
+            pin_layers: None,
+            pair: None,
             index,
             pin: None,
             overlay: false,
@@ -242,6 +251,7 @@ impl Entry {
     }
     fn toggle(&mut self, target: Target<'_>) {
         let Target {
+            pin_layers,
             elements,
             serial_count,
             raster,
@@ -267,6 +277,7 @@ impl Entry {
             return;
         }
         if let Some(document) = &mut self.document {
+            std::mem::swap(&mut self.pin_layers, pin_layers);
             std::mem::swap(&mut document.elements, elements);
             std::mem::swap(&mut document.serial, serial_count);
             std::mem::swap(&mut document.raster, raster);
@@ -357,6 +368,24 @@ pub struct History {
     cursor: usize,
 }
 impl History {
+    pub(crate) fn retains_pair(&self, marker: &std::sync::Weak<()>) -> bool {
+        self.entries.iter().any(|e| {
+            e.pair
+                .as_ref()
+                .is_some_and(|p| std::sync::Arc::downgrade(p).ptr_eq(marker))
+        })
+    }
+    pub(crate) fn set_pair(&mut self, pair: std::sync::Arc<()>) {
+        self.entries[self.cursor - 1].pair = Some(pair);
+    }
+    pub(crate) fn next_pair(&self, redo: bool) -> Option<&std::sync::Arc<()>> {
+        let index = if redo {
+            self.cursor
+        } else {
+            self.cursor.checked_sub(1)?
+        };
+        self.entries.get(index)?.pair.as_ref()
+    }
     pub(crate) fn next_is_overlay(&self, redo: bool) -> bool {
         let index = if redo {
             Some(self.cursor)
@@ -384,6 +413,35 @@ impl History {
         self.entries.push_back(entry);
         if self.entries.len() > LIMIT {
             released += self.entries.pop_front().unwrap().retained_points();
+        }
+        // Full composites are constant-time undo snapshots, not a second unbounded 4K cache.
+        // Retire only a prefix, after a successful edit; never invalidate the just-committed undo.
+        if self.entries.back().is_some_and(|e| e.pin_layers.is_some()) {
+            let mut retained = 0usize;
+            let mut previous: Option<&crate::pixels::Pixels> = None;
+            let keep = self
+                .entries
+                .iter()
+                .rev()
+                .take_while(|e| {
+                    if let Some(raster) = e
+                        .document
+                        .as_ref()
+                        .and_then(|d| d.raster.as_ref())
+                        .filter(|_| e.pin_layers.is_some())
+                    {
+                        if previous.is_none_or(|p| !p.same_storage(&raster.base)) {
+                            retained += raster.base.len();
+                            previous = Some(&raster.base);
+                        }
+                    }
+                    retained <= 96 * 1024 * 1024
+                })
+                .count()
+                .max(1);
+            while self.entries.len() > keep {
+                released += self.entries.pop_front().unwrap().retained_points();
+            }
         }
         self.cursor = self.entries.len();
         released
