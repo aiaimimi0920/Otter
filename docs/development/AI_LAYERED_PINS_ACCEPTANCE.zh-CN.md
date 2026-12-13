@@ -29,7 +29,59 @@
    本次 Gateway 注册编辑只用能装下原图的 1K 档，居中补边再裁回，不缩放或升档。首测建议 1024×1024。
    1920×1080 等无法装入该档的图不能直接做精确修改、提取或拆层；这不限制本地 4K 图层编辑。
 
-## M0 / M3：实际能力与缺口
+## M0 / M3：2026-12-13 本机真实模型联调
+
+Otter 宿主库探针 `loom_image_task::probe::m3_one_task`（测试 EXE SHA-256
+`1AC84B597BE849430BEDEBBFA5B1DBEA9F4937F537947FFF7F07BE25DFBB37F8`），
+经在用 Loom `internal-0.3.6-20261213-83bdd39f` → `gateway1` 回环 4200 →
+Gateway `gateway-devtest-flow-read-20261213-01` → 官方 `gemini-api`，目标 `gemini-nano-banana-3`。
+仅发源码合成的 1024×1024 `square-circle-v1`。首次盘点为未授权，按用户许可逐项临时授权本机管理端，
+不授权其他设备；每项结束恢复原配置并确认 `authorized=false`。下列耗时为 Otter 任务计时，失败项为 Gateway 审计耗时。
+
+| 操作 | 耗时（ms） | 真实结果 |
+| --- | ---: | --- |
+| edit | 10087 | 1 张 |
+| mask | 14875 | 1 张；Otter 合成后选区外差异 0 像素 |
+| reference | 10177 | 主图及两张有序参考，返回 1 张 |
+| extract | 8723 | 1 张透明对象 |
+| layers | 25973 | 3 层，同画布背景与两个透明前景 |
+| extractAndFill | 28166 | Gateway 回包校验失败，502 `invalid_gemini_image_interaction`，无可采用结果 |
+
+六条审计均为 `images_edits`，解析模型与目标一致，`routeAttemptCount=1`；前五条为
+`gemini_canvas_images`、200、`completed`，输出均为 1024×1024。最后一条无原始回包，
+不能由通用错误推断具体失败字段或模型返回的层数。没有自动补发。
+
+**提取并补背景复验**：切至 `gateway-devtest-otter-image-20261213-01`（后端 SHA-256
+`B4F6C61244DE9A8394EF08DC37615F7C426B368F1381C5B8502ACA2D39B7B9D9`），仅复验这一项。
+同样图、同模型三次独立任务，每条审计仅一次路由尝试。首次 502（Gateway 55306 ms，
+`invalid_gemini_image_interaction: interaction format`，具体字段未知）；其后两次
+均为官方 `gemini_canvas_images`、200、`completed`，Otter 耗时分别为 22057 和 26707 ms，
+各得到同画布 1024×1024 的背景和透明对象。三次均已恢复原授权设置。
+至此六项各有真实成功回执，但不是同一包六项全过，也不能认定间歇失败已消除。
+探针不保存输出，不能证明指令效果、上游蒙版遵守程度、交换参考图顺序后的行为、
+细边和补洞质量，亦未覆盖真实桌面操作、取消及断网恢复。
+
+### 第 4、5 项现场报错与复验（2026-12-13，UTC+8）
+
+16:32、16:35 本机 4200 的两次 502 均发生在 Gateway 校验上游成功回包时。
+旧摘要只有 `invalid_gemini_image_interaction: interaction format`，无法逐条确认操作或异常字段。
+修复允许服务端媒体分析步骤及带 JSON 转义的内联 PNG，仍严格校验最终图像。
+`-02` 提取一次收到上游 400；`-03` 已撤掉新增的可选请求字段。
+
+核实 4200 为 `gateway-devtest-otter-image-20261213-03`（后端 SHA-256
+`DBF92AD4863A2E9FA3F8A797A840D79AF6A01EF75BE5A0897A705F90C1D96492`）。
+沿用用户当前 Loom 配置，用同一宿主探针和合成图交替提交两轮独立任务：
+
+| 操作 | Otter 耗时（ms） | 两轮结果 |
+| --- | --- | --- |
+| 4 提取对象 | 12017、11380 | 每次 1 张透明对象 |
+| 5 拆分图层 | 22100、22894 | 每次 1 张不透明背景和 2 张透明前景 |
+
+四次均为原模型、`gemini_canvas_images`、200、`completed`、一次路由尝试，
+1024×1024，Loom 授权配置未变，探针未重发用户图片。用户随后在 Otter 中手动复测，
+确认第 4、5 项均成功。此反馈不代表已覆盖不同素材的边缘质量或所有间歇故障。
+
+## M0 / M3：2026-12-12 初次盘点（历史基线）
 
 | 项目 | 本轮证据 | 仍需核实 |
 | --- | --- | --- |
