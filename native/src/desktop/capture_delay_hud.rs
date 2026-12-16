@@ -7,6 +7,7 @@ use crate::{
     },
     ui_text::text as tr,
 };
+use windows::Win32::UI::WindowsAndMessaging as wm;
 #[derive(Clone, Copy)]
 pub(super) struct Seconds {
     n: u32,
@@ -95,7 +96,7 @@ pub(super) unsafe fn handle(s: &Selection, msg: u32, wp: WPARAM, p: POINT) -> bo
     let mut v = s.delay.get();
     match msg {
         WM_KEYDOWN if wp.0 == 13 => {}
-        WM_KEYDOWN | WM_MOUSEWHEEL => {
+        wm::WM_KEYDOWN | wm::WM_MOUSEWHEEL => {
             let key = if msg == WM_MOUSEWHEEL {
                 if (wp.0 >> 16) as i16 > 0 {
                     38

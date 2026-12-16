@@ -18,7 +18,7 @@ use windows::{
             Controls::{DRAWITEMSTRUCT, WM_MOUSELEAVE},
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::*,
-            WindowsAndMessaging::*,
+            WindowsAndMessaging::{self as wm, *},
         },
     },
 };
@@ -395,7 +395,7 @@ unsafe fn pump_loop(
             {
                 break;
             }
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN if ours => {
+            wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN if ours => {
                 let mut pt = POINT {
                     x: m.lParam.0 as i16 as i32,
                     y: (m.lParam.0 >> 16) as i16 as i32,
