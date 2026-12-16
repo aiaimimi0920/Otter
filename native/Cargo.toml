@@ -43,7 +43,7 @@ webpki-roots = "=1.0.12"
 ring = "=0.17.14"
 zeroize = "=1.9.2"
 tungstenite = { version = "=0.24.0", default-features = false, features = ["handshake"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["raw_value", "float_roundtrip"] }
 url = "=2.5.9"
 ureq = { version = "=3.5.2", default-features = false }
