@@ -151,6 +151,19 @@ impl Plane {
         {
             return Err(LayerError::Invalid);
         }
+        let offset = (
+            self.offset
+                .0
+                .checked_add(i32::try_from(x).map_err(|_| LayerError::Invalid)?)
+                .ok_or(LayerError::Invalid)?,
+            self.offset
+                .1
+                .checked_add(i32::try_from(y).map_err(|_| LayerError::Invalid)?)
+                .ok_or(LayerError::Invalid)?,
+        );
+        if offset.0.unsigned_abs() > 65536 || offset.1.unsigned_abs() > 65536 {
+            return Err(LayerError::Invalid);
+        }
         let mut pixels = blank(size)?;
         let stride = size.0 as usize * 4;
         for (i, dst) in pixels
@@ -165,7 +178,7 @@ impl Plane {
         Ok(Self {
             size,
             pixels,
-            offset: (self.offset.0 + x as i32, self.offset.1 + y as i32),
+            offset,
         })
     }
 }

@@ -50,20 +50,25 @@ impl Store {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(&path)?;
         let metadata = directory.metadata()?;
+        let actual = final_path(&directory).map_err(io::Error::other)?;
         if !metadata.is_dir()
             || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-            || final_path(&directory).map_err(io::Error::other)? != path
+            || actual.parent() != Some(parent.resolved.as_path())
+            || !actual
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(DIRECTORY))
         {
             return Err(invalid("Invalid pin layer store"));
         }
         let root = Root {
             _directory: directory,
-            requested: path
+            requested: actual
                 .to_str()
                 .ok_or_else(|| invalid("Invalid pin store path"))?
                 .trim_start_matches(r"\\?\")
                 .to_owned(),
-            resolved: path,
+            resolved: actual,
         };
         Ok(Self {
             root,
@@ -154,8 +159,87 @@ impl Store {
 }
 
 pub(in crate::desktop) struct Guards {
-    _files: Vec<File>,
-    _store: Store,
+    files: Vec<File>,
+    // Keep ownership through manifest publication or rollback. Otherwise another
+    // writer can commit a reference to a file we are about to roll back.
+    _writer: File,
+    store: Store,
+    created: Vec<PathBuf>,
+    active: std::collections::HashSet<String>,
+    committed: bool,
+}
+
+impl Guards {
+    pub(in crate::desktop) fn mark_committed(&mut self) -> std::collections::HashSet<String> {
+        self.committed = true;
+        std::mem::take(&mut self.active)
+    }
+}
+
+impl Drop for Guards {
+    fn drop(&mut self) {
+        if !self.committed && !self.created.is_empty() {
+            self.files.clear();
+            for path in &self.created {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// A profile lease does not exclude other session files. A recovery, a manual
+/// save (even one with a nonstandard extension), or a listing error vetoes GC.
+pub(in crate::desktop) fn prune_exclusive_checkpoint(
+    session: &Path,
+    active: &std::collections::HashSet<String>,
+) {
+    if session.file_name().and_then(|n| n.to_str()) != Some("workspace.json") {
+        return;
+    }
+    let Ok(store) = Store::open(session, false) else {
+        return;
+    };
+    let Ok(_lock) = store.writer() else {
+        return;
+    };
+    let Ok(siblings) = fs::read_dir(&store._parent.resolved) else {
+        return;
+    };
+    let mut found_session = false;
+    for sibling in siblings {
+        let Ok(entry) = sibling else { return };
+        match entry.file_name().to_str() {
+            Some("workspace.json") => found_session = true,
+            Some("workspace.lock" | DIRECTORY) => {}
+            _ => return,
+        }
+    }
+    if !found_session {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(&store.root.resolved) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(stem) = name.strip_suffix(".pbgra") else {
+            continue;
+        };
+        if stem.len() == 64
+            && stem
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            && !active.contains(stem)
+            && entry.metadata().is_ok_and(|m| {
+                m.is_file() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
+            })
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 impl Batch {
@@ -169,18 +253,27 @@ impl Batch {
         }
         check(cancel)?;
         let store = Store::open(session, true)?;
-        let _lock = store.writer()?;
+        let writer = store.writer()?;
         store.admit(&self.resources, cancel)?;
-        let mut files = Vec::with_capacity(self.resources.len());
+        let active: std::collections::HashSet<String> = self.resources.keys().cloned().collect();
+        let mut guard = Guards {
+            files: Vec::with_capacity(self.resources.len()),
+            _writer: writer,
+            store,
+            created: Vec::new(),
+            active,
+            committed: false,
+        };
         for (key, pixels) in self.resources {
             check(cancel)?;
-            let path = store.resource(&key);
-            if !store.exists(&key)? {
+            let path = guard.store.resource(&key);
+            if !guard.store.exists(&key)? {
                 Staged::prepare_bytes(&path, pixels.clone(), cancel)?.commit_new(cancel)?;
+                guard.created.push(path);
             }
             // A same-name file is not proof of content. Reopen, compare exactly
             // and keep the no-write/no-delete handle through manifest commit.
-            let mut file = store.read(&key)?;
+            let mut file = guard.store.read(&key)?;
             if file.metadata()?.len() != pixels.len() as u64 {
                 return Err(invalid("Pin layer resource length mismatch"));
             }
@@ -194,13 +287,10 @@ impl Batch {
                     ));
                 }
             }
-            files.push(file);
+            guard.files.push(file);
         }
         check(cancel)?;
-        Ok(Some(Guards {
-            _files: files,
-            _store: store,
-        }))
+        Ok(Some(guard))
     }
 }
 

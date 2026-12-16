@@ -1,20 +1,6 @@
-//! Live-specific presentation corners & corner-action onboarding guide:
-//! - Bold dark-cased (`#0B0E14`) + thickened (`#D9FF38`) L-corner brackets so all 4 interactive corners are unmistakable
-//! - Preserves exact L-shaped hit geometry (`(8, 8)` interior remains source-owned)
-//! - Draws an unobtrusive top dark-glass guide pill on initial creation (`3.6s`) and whenever any corner is hovered!
+//! Live chrome never enters the image beyond the original perimeter and L arms.
+//! The owned external halo shares the same phase and palette.
 use super::*;
-use crate::ui_text::text as tr;
-use std::cell::Cell;
-use windows::{
-    core::w,
-    Win32::Graphics::DirectWrite::{
-        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-        DWRITE_TEXT_ALIGNMENT_CENTER,
-    },
-};
-
-pub(in crate::desktop) const LIVE_GUIDE_TIMER: usize = 0x5744;
 const PERIMETER_LINE: f32 = 1.5;
 const CORNER_CASING: f32 = 6.5;
 const CORNER_THICK: f32 = 4.5;
@@ -22,18 +8,61 @@ const CORNER_THICK_HOT: f32 = 5.5;
 const SMALL_ARM: f32 = 16.0;
 const HIT: f32 = 6.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::desktop) struct ChromeFlags {
-    pub notice: Option<&'static str>,
-    pub selected: bool,
-    pub corner_hovered: bool,
-    pub show_guide: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::desktop) enum WatchRule {
+    Change,
+    Red,
+    Green,
 }
 
-#[derive(Default)]
-pub(in crate::desktop) struct GuideState {
-    pub corner_hovered: Cell<bool>,
-    pub intro_visible: Cell<bool>,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::desktop) enum WatchFeed {
+    #[default]
+    Active,
+    Held,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::desktop) struct ChromeFlags {
+    pub alert: Option<(WatchRule, u16)>,
+    pub armed: Option<(Option<WatchRule>, WatchFeed, bool)>,
+    pub dpi: u32,
+    pub selected: bool,
+    pub corner_hovered: bool,
+    pub unpinned_topmost: bool,
+}
+
+impl WatchRule {
+    pub(super) fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::Change => [0xf5, 0x9e, 0x0b],
+            Self::Red => [0xf4, 0x3f, 0x5e],
+            Self::Green => [0x10, 0xb9, 0x81],
+        }
+    }
+}
+
+pub(super) struct BreathingMetrics {
+    pub pad_px: usize,
+    pub spread_px: f32,
+    pub rim_px: f32,
+    pub strength: f32,
+}
+
+pub(super) fn breathing_metrics(permille: u16, dpi: u32) -> BreathingMetrics {
+    let scale = dpi.clamp(96, 768) as f32 / 96.;
+    let left = f32::from(permille.min(1000)) / 1000.;
+    let wave = 0.5 - 0.5 * ((1. - left) * 3.5 * std::f32::consts::TAU).cos();
+    // Smoothly return to the original frame in the final second.
+    let x = (left * 4.).min(1.);
+    let fade = x * x * (3. - 2. * x);
+    BreathingMetrics {
+        pad_px: (18. * scale).round() as usize,
+        spread_px: (4. + 11. * wave) * scale * fade,
+        rim_px: (2. + 1.5 * wave) * scale * fade,
+        strength: (0.62 + 0.38 * wave) * fade,
+    }
 }
 
 pub(super) struct Chrome {
@@ -90,28 +119,31 @@ pub(super) fn hit(size: D2D_SIZE_U, point: (f32, f32)) -> bool {
         })
 }
 
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a,
+    }
+}
+
+fn blend(base: D2D1_COLOR_F, rgb: [u8; 3], k: f32) -> D2D1_COLOR_F {
+    let [r, g, b] = rgb.map(|v| f32::from(v) / 255.);
+    D2D1_COLOR_F {
+        r: base.r + (r - base.r) * k,
+        g: base.g + (g - base.g) * k,
+        b: base.b + (b - base.b) * k,
+        a: base.a + (1. - base.a) * k,
+    }
+}
+
 impl Chrome {
     pub(super) fn new(target: &ID2D1RenderTarget) -> Result<Self> {
         unsafe {
             Ok(Self {
-                green: target.CreateSolidColorBrush(
-                    &D2D1_COLOR_F {
-                        r: 34.0 / 255.0,
-                        g: 197.0 / 255.0,
-                        b: 94.0 / 255.0,
-                        a: 0.92,
-                    },
-                    None,
-                )?,
-                yellow: target.CreateSolidColorBrush(
-                    &D2D1_COLOR_F {
-                        r: 217.0 / 255.0,
-                        g: 1.0,
-                        b: 56.0 / 255.0,
-                        a: 1.0,
-                    },
-                    None,
-                )?,
+                green: target.CreateSolidColorBrush(&rgba(34, 197, 94, 0.92), None)?,
+                yellow: target.CreateSolidColorBrush(&rgba(217, 255, 56, 1.0), None)?,
                 scratch: target.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?,
             })
         }
@@ -126,133 +158,58 @@ impl Chrome {
         let (w, h) = (size.width as f32, size.height as f32);
         let hot = flags.selected || flags.corner_hovered;
         let t = PERIMETER_LINE.min(w / 2.0).min(h / 2.0);
+        let alert = flags
+            .alert
+            .map(|(rule, rem)| (rule.rgb(), breathing_metrics(rem, flags.dpi).strength));
+        let unpinned_edge = rgba(100, 138, 124, 0.62);
+        let edge = if let Some((rgb, k)) = alert {
+            let base = if hot {
+                self.yellow.GetColor()
+            } else if flags.unpinned_topmost {
+                unpinned_edge
+            } else {
+                self.green.GetColor()
+            };
+            self.scratch.SetColor(&blend(base, rgb, k));
+            &self.scratch
+        } else if hot {
+            &self.yellow
+        } else if flags.unpinned_topmost {
+            self.scratch.SetColor(&unpinned_edge);
+            &self.scratch
+        } else {
+            &self.green
+        };
         for r in [
             rect(0.0, 0.0, w, t),
             rect(0.0, h - t, w, h),
             rect(0.0, 0.0, t, h),
             rect(w - t, 0.0, w, h),
         ] {
-            target.FillRectangle(&r, if hot { &self.yellow } else { &self.green });
+            target.FillRectangle(&r, edge);
         }
 
         // High-contrast dark obsidian outer casing around the 4 L-brackets so they pop on white/light apps too.
-        self.scratch.SetColor(&D2D1_COLOR_F {
-            r: 11.0 / 255.0,
-            g: 14.0 / 255.0,
-            b: 20.0 / 255.0,
-            a: 0.92,
-        });
+        self.scratch.SetColor(&rgba(11, 14, 20, 0.92));
         for r in arms_with(size, 2.0, CORNER_CASING) {
             target.FillRectangle(&r, &self.scratch);
         }
 
-        // Bold `#D9FF38` Signal-Yellow corner contour brackets (`4.5px` normal, `5.5px` hovered/selected).
+        // Bold `#D9FF38` corner brackets harmonized during alerts and softened when unpinned from topmost.
         let corner_w = if hot { CORNER_THICK_HOT } else { CORNER_THICK };
+        let corner = if let Some((rgb, k)) = alert {
+            self.scratch
+                .SetColor(&blend(self.yellow.GetColor(), rgb, 0.68 * k));
+            &self.scratch
+        } else if !hot && flags.unpinned_topmost {
+            self.scratch.SetColor(&rgba(186, 218, 78, 0.80));
+            &self.scratch
+        } else {
+            &self.yellow
+        };
         for r in arms(size, corner_w) {
-            target.FillRectangle(&r, &self.yellow);
+            target.FillRectangle(&r, corner);
         }
-
-        self.notice(target, size, flags);
-    }
-    pub(super) unsafe fn notice(
-        &self,
-        target: &ID2D1RenderTarget,
-        size: D2D_SIZE_U,
-        flags: ChromeFlags,
-    ) {
-        if flags.notice.is_some() {
-            let (w, h) = (size.width as f32, size.height as f32);
-            let inset = 2.0_f32.min(w / 2.).min(h / 2.);
-            self.scratch.SetColor(&D2D1_COLOR_F {
-                r: 1.0,
-                g: 0.39,
-                b: 0.12,
-                a: 1.0,
-            });
-            target.DrawRectangle(
-                &rect(inset, inset, w - inset, h - inset),
-                &self.scratch,
-                2. * inset,
-                None,
-            );
-        }
-        if (flags.notice.is_some() || flags.show_guide) && size.width >= 164 && size.height >= 64 {
-            self.draw_guide_pill(
-                target,
-                size,
-                flags.corner_hovered,
-                flags.notice.unwrap_or("live-corner-guide"),
-            );
-        }
-    }
-
-    unsafe fn draw_guide_pill(
-        &self,
-        target: &ID2D1RenderTarget,
-        size: D2D_SIZE_U,
-        hovered: bool,
-        label: &'static str,
-    ) {
-        let w = size.width as f32;
-        let pill_w = 268.0_f32.min((w - 20.0).max(140.0));
-        let pill_h = 24.0_f32;
-        let left = ((w - pill_w) * 0.5).round();
-        let top = 8.0_f32;
-        let rc = rect(left, top, left + pill_w, top + pill_h);
-
-        self.scratch.SetColor(&D2D1_COLOR_F {
-            r: 18.0 / 255.0,
-            g: 22.0 / 255.0,
-            b: 29.0 / 255.0,
-            a: 0.94,
-        });
-        target.FillRectangle(&rc, &self.scratch);
-
-        self.scratch.SetColor(&D2D1_COLOR_F {
-            r: if hovered { 217.0 / 255.0 } else { 44.0 / 255.0 },
-            g: if hovered { 1.0 } else { 52.0 / 255.0 },
-            b: if hovered { 56.0 / 255.0 } else { 64.0 / 255.0 },
-            a: 1.0,
-        });
-        target.DrawRectangle(&rc, &self.scratch, 1.0, None);
-        target.FillRectangle(&rect(left, top, left + 3.0, top + pill_h), &self.yellow);
-
-        let Ok(factory) = crate::desktop::annotation_text::shared_factory() else {
-            return;
-        };
-        let Ok(tf) = factory.CreateTextFormat(
-            w!("Microsoft YaHei UI"),
-            None,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            11.0,
-            w!(""),
-        ) else {
-            return;
-        };
-        let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        self.scratch.SetColor(&D2D1_COLOR_F {
-            r: if hovered {
-                217.0 / 255.0
-            } else {
-                236.0 / 255.0
-            },
-            g: if hovered { 1.0 } else { 240.0 / 255.0 },
-            b: if hovered { 56.0 / 255.0 } else { 246.0 / 255.0 },
-            a: 1.0,
-        });
-        let text_rc = rect(left + 5.0, top, left + pill_w - 3.0, top + pill_h);
-        let units: Vec<u16> = tr(label).encode_utf16().collect();
-        target.DrawText(
-            &units,
-            &tf,
-            &text_rc,
-            &self.scratch,
-            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            DWRITE_MEASURING_MODE_NATURAL,
-        );
     }
 }
 
@@ -283,7 +240,13 @@ mod tests {
             height: 320,
         };
         assert!(hit(large, (24.0, 3.0)));
-        assert!(!hit(large, (8.0, 8.0)));
+        for (x, y) in [(0., 0.), (479., 0.), (0., 319.), (479., 319.)] {
+            let point = |dx: f32, dy: f32| ((x - dx).abs(), (y - dy).abs());
+            assert!(hit(large, point(5., 8.)));
+            assert!(hit(large, point(8., 5.)));
+            assert!(!hit(large, point(6., 6.)));
+            assert!(!hit(large, point(8., 8.)));
+        }
         for (width, height) in [(0, 0), (1, 1), (1, 256), (256, 1), (32, 32), (8192, 1)] {
             for r in arms(D2D_SIZE_U { width, height }, HIT) {
                 assert!(

@@ -7,12 +7,9 @@ use crate::{
 };
 use windows::core::Result;
 #[path = "popup_frozen_index.rs"]
-mod index;
-#[path = "favorite_search.rs"]
-mod search;
-pub(super) const SEARCH: usize = 0x21cd;
+pub(in crate::desktop) mod index;
 #[path = "popup_frozen_preview.rs"]
-mod preview;
+pub(in crate::desktop) mod preview;
 #[path = "popup_frozen_remove.rs"]
 mod remove;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
@@ -26,13 +23,15 @@ const BASE: usize = usize::MAX - 32768;
 const REMOVE: usize = BASE + CAPACITY * 2;
 #[derive(Default, Clone)]
 pub(in crate::desktop) struct Workers {
-    index: worker::Slot<index::Index>,
+    pub(in crate::desktop) index: worker::Slot<index::Index>,
+    pub(in crate::desktop) flyout: worker::Slot<crate::desktop::tray_library_flyout::Images>,
     previews: worker::Slot<preview::Images>,
     pub(in crate::desktop) notify: Option<Notify>,
 }
 impl Workers {
     pub(in crate::desktop) fn reap(&self) {
         self.index.reap();
+        self.flyout.reap();
         self.previews.reap();
     }
     pub(in crate::desktop) fn deadline(&self) -> Option<std::time::Instant> {
@@ -40,6 +39,7 @@ impl Workers {
             .deadline()
             .into_iter()
             .chain(self.previews.deadline())
+            .chain(self.flyout.deadline())
             .min()
     }
 }
@@ -68,6 +68,10 @@ impl LibraryMenu {
                 .position(|item| item.command == command)
                 .map(|index| (index, tree[index].enabled))
         });
+        let pin_only = tree
+            .iter()
+            .any(|i| i.command == super::super::reference_ui::SET)
+            && !tree.iter().any(|i| i.command == RECYCLE_ROOT);
         let mut roots = [0; 2];
         for (library, (command, label)) in [
             (RECYCLE_ROOT, "library-recycle-bin"),
@@ -76,6 +80,10 @@ impl LibraryMenu {
         .into_iter()
         .enumerate()
         {
+            if pin_only {
+                roots[library] = usize::MAX;
+                continue;
+            }
             let mut parent = row(0, crate::ui_text::text(label).into(), true);
             parent.children = Some(vec![row(
                 0,
@@ -160,7 +168,7 @@ impl LibraryMenu {
             }
             self.update_reference(menu)?;
         }
-        if !self.removing {
+        if !self.removing && self.roots[0] != usize::MAX {
             for library in 0..2 {
                 let Some(source) = self.source.as_ref() else {
                     break;
@@ -194,6 +202,9 @@ impl LibraryMenu {
         )
     }
     fn replace(&mut self, menu: &mut Cascade, library: usize) -> Result<()> {
+        if self.roots[library] == usize::MAX {
+            return Ok(());
+        }
         let rows = self.rows(library);
         let slots = &mut self.thumbnail_slots[library];
         slots.clear();
@@ -343,20 +354,6 @@ impl LibraryMenu {
             kind: [Kind::RecycleBin, Kind::ReferenceLibrary][library],
             entry_id: entry.id.clone(),
         })
-    }
-    pub fn search(&self, owner: windows::Win32::Foundation::HWND) -> Result<Option<Choice>> {
-        let (Some(entries), Some(source)) = (self.entries(1), self.source.as_ref()) else {
-            return Ok(None);
-        };
-        if self.removing {
-            return Ok(None);
-        }
-        Ok(search::select(owner, entries)?.map(|slot| Choice {
-            remove: false,
-            source: source.clone(),
-            kind: Kind::ReferenceLibrary,
-            entry_id: entries[slot].id.clone(),
-        }))
     }
 }
 fn row(command: usize, label: String, enabled: bool) -> Item {

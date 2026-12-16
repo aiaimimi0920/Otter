@@ -14,6 +14,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Session {
     pub receive: bool,
+    pub snapshot_mode: bool,
     snapshot: Option<settings::Snapshot>,
     fields: Vec<Vec<(Field, bool)>>,
     targets: Option<target_list::Popup>,
@@ -22,6 +23,7 @@ const LOOM: u16 = 201;
 const SEND: u16 = 202;
 const RECEIVE: u16 = 203;
 const FLOW: u16 = 204;
+const SNAPSHOT: u16 = 212;
 const ONE_WAY: u16 = 205;
 const TWO_WAY: u16 = 206;
 const POLICY: u16 = 207;
@@ -98,20 +100,47 @@ fn item(items: &[crate::native_menu::Item], command: usize) -> Option<&crate::na
         }
     })
 }
-pub(super) unsafe fn refresh(
-    state: &State,
-    session: &mut super::Session,
-) -> Result<Vec<Vec<(Field, bool)>>> {
-    let fields = projection_fields::fields(state, session.connections.receive)?;
+pub(super) struct Projection {
+    pub sections: Vec<Vec<(Field, bool)>>,
+    pub status: usize,
+}
+
+// Busy also covers offline credential removal. Only actual connection requests
+// may project Connecting; neither the catalog nor a generic request is a session.
+fn loom_status(view: &auth::View) -> (&str, usize) {
+    if view.connected {
+        (&view.loom_name, frame::LOOM_CONNECTED)
+    } else if matches!(
+        view.request,
+        Some(auth::Request::Select(_) | auth::Request::Start(_))
+    ) {
+        (
+            crate::ui_text::text("pin-connecting"),
+            frame::LOOM_CONNECTING,
+        )
+    } else {
+        (crate::ui_text::text("pin-disconnected"), 0)
+    }
+}
+
+pub(super) unsafe fn refresh(state: &State, session: &mut super::Session) -> Result<Projection> {
+    if state.projection_edit.borrow().is_some() {
+        session.connections.snapshot_mode = false
+    }
+    let projection = projection_fields::fields_mode(
+        state,
+        session.connections.receive,
+        session.connections.snapshot_mode,
+    )?;
     let c = &mut session.connections;
-    if !projection_fields::same_commands(&c.fields, &fields)
+    if !projection_fields::same_commands(&c.fields, &projection.sections)
         || !c.snapshot.as_ref().is_some_and(|s| s.same_inputs(state))
     {
         session.context = session.context.wrapping_add(1);
         c.snapshot = Some(settings::Snapshot::capture(state));
     }
-    c.fields = fields.clone();
-    Ok(fields)
+    c.fields = projection.sections.clone();
+    Ok(projection)
 }
 fn current(state: &State, id: u16) -> bool {
     let session = state.pin_settings.borrow();
@@ -137,7 +166,15 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<bool
     if id == FLOW {
         return Ok(true);
     }
+    if id == SNAPSHOT {
+        if state.projection_edit.borrow().is_none() {
+            state.pin_settings.borrow_mut().connections.snapshot_mode = true;
+            state.projection_mode.borrow_mut().take();
+        }
+        return Ok(true);
+    }
     if matches!(id, ONE_WAY | TWO_WAY) {
+        state.pin_settings.borrow_mut().connections.snapshot_mode = false;
         auth::editing::choose_mode(
             state,
             if id == ONE_WAY {

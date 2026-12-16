@@ -136,6 +136,7 @@ impl LiveWindow {
                     let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                 }
             }
+            self.state.sync_watch_halo(self.hwnd);
         }
         unsafe {
             wheel::sync(self.hwnd, &self.state);

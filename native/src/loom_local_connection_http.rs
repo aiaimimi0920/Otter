@@ -107,7 +107,8 @@ impl Local {
         if body.len() > MAX_REQUEST {
             return Err(Error::Response);
         }
-        let (status, data) = self.post_once(ROUTE, body, MAX_RECEIPT, cancel)?;
+        let (status, data) =
+            self.post_once(ROUTE, body, MAX_RECEIPT, Duration::from_secs(10), cancel)?;
         if !(200..300).contains(&status) {
             return Err(Error::LocalHttp);
         }
@@ -120,12 +121,17 @@ impl Local {
         body: &[u8],
         cancel: &Cancel,
     ) -> Result<Zeroizing<Vec<u8>>, crate::loom_image_task::Fault> {
-        use crate::loom_image_task::Fault;
+        use crate::loom_image_task::{Fault, Route};
         let (path, request, response) = route.limits();
         if body.len() > request {
             return Err(Fault::Limit);
         }
-        let (status, data) = self.post_once(path, body, response, cancel)?;
+        let timeout = match route {
+            // Loom may spend up to 90 seconds on synchronous planning or verification.
+            Route::Polish => Duration::from_secs(95),
+            _ => Duration::from_secs(10),
+        };
+        let (status, data) = self.post_once(path, body, response, timeout, cancel)?;
         match status {
             200..=299 => Ok(data),
             401 | 403 => Err(Fault::Denied),
@@ -142,6 +148,7 @@ impl Local {
         path: &'static str,
         body: &[u8],
         limit: usize,
+        timeout: Duration,
         cancel: &Cancel,
     ) -> Result<(u16, Zeroizing<Vec<u8>>), Error> {
         use crate::{
@@ -167,7 +174,7 @@ impl Local {
         let uri = format!("{}{path}", self.origin)
             .parse::<ureq::http::Uri>()
             .map_err(|_| Error::LocalOnly)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + timeout;
         let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(2))
             .map_err(|_| Error::LocalHttp)?;
         let stream = BridgeStream::new(tcp, deadline).map_err(|_| Error::LocalHttp)?;

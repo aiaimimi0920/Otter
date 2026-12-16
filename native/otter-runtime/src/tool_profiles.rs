@@ -6,7 +6,13 @@ pub mod callout_profile;
 pub mod paint;
 #[path = "tool_paint_reset.rs"]
 pub mod reset;
+#[path = "tool_profiles_wire.rs"]
+pub mod wire;
+pub use wire::SavedToolProfiles;
 
+pub(crate) const STYLE_SLOT_COUNT: usize = 17;
+
+#[derive(Clone)]
 pub struct ToolProfiles {
     paint: paint::Profiles,
     serial_style: StrokeStyle,
@@ -19,7 +25,7 @@ pub struct ToolProfiles {
     serial_font_family: String,
     pub text_font: crate::text_annotation::TextFont,
     pub shapes: crate::shape_options::ShapeOptions,
-    styles: [StrokeStyle; 15],
+    styles: [StrokeStyle; STYLE_SLOT_COUNT],
     line_angle_snap: [bool; 2],
     brush_smoothing: u8,
     brush_highlighter: bool,
@@ -39,7 +45,7 @@ pub struct ToolProfiles {
 
 impl Default for ToolProfiles {
     fn default() -> Self {
-        let mut styles = [StrokeStyle::default(); 15];
+        let mut styles = [StrokeStyle::default(); STYLE_SLOT_COUNT];
         styles[14] = styles[14].with_width(20.0).unwrap();
         styles[11] = styles[11].with_width(16.0).unwrap();
         styles[12] = styles[12].with_width(28.0).unwrap();
@@ -94,13 +100,13 @@ fn index(tool: Tool) -> Option<usize> {
         Tool::Ellipse => Some(5),
         Tool::Triangle => Some(6),
         Tool::Polygon => Some(7),
+        Tool::Magnifier => Some(15),
+        Tool::SpotRounded => Some(16),
         Tool::Pan
         | Tool::Select
         | Tool::Text
         | Tool::Serial
         | Tool::SpotRect
-        | Tool::Magnifier
-        | Tool::SpotRounded
         | Tool::SpotEllipse => None,
     }
 }
@@ -294,7 +300,15 @@ impl ToolProfiles {
         let Some(index) = index(next) else {
             return current;
         };
-        let stored = self.styles[index];
+        self.apply_stored_metric(next, self.styles[index], current)
+    }
+
+    pub(super) fn apply_stored_metric(
+        &self,
+        next: Tool,
+        stored: StrokeStyle,
+        current: StrokeStyle,
+    ) -> StrokeStyle {
         // All stored values come from validated StrokeStyle; restoration cannot fail or silently truncate.
         let mut result = current.with_width_value(stored.width()).unwrap();
         result = result.with_arrow(stored.arrow());
@@ -310,7 +324,12 @@ impl ToolProfiles {
         }
         if matches!(
             next,
-            Tool::Rectangle | Tool::RoundedRectangle | Tool::Triangle | Tool::Polygon
+            Tool::Rectangle
+                | Tool::RoundedRectangle
+                | Tool::Triangle
+                | Tool::Polygon
+                | Tool::Magnifier
+                | Tool::SpotRounded
         ) {
             result = result
                 .with_corner_radius_value(stored.corner_radius())

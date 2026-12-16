@@ -7,7 +7,6 @@ pub(in crate::desktop) const LINE: u16 = 0x6103;
 pub(in crate::desktop) const BRUSH: u16 = 0x6104;
 pub(in crate::desktop) const LABEL: u16 = 0x6105;
 pub(in crate::desktop) const EFFECT: u16 = 0x6106;
-pub(super) const RASTER: u16 = 0x6107;
 pub(super) const OCR: u16 = 0x6108;
 pub(super) const TRANSLATE: u16 = 0x6109;
 pub(in crate::desktop) const CROP: u16 = crate::desktop::crop_input::START as u16;
@@ -28,7 +27,6 @@ pub(super) fn items() -> Vec<Item> {
         button(RULER, "pin-ruler-toggle", RULER as usize, false),
         button(0x1007, "common-undo", 0x1007, false),
         button(0x1008, "common-redo", 0x1008, false),
-        button(RASTER, "edit-rasterize", 0x1022, true),
         button(OCR, "edit-ocr-result", OCR as usize, false),
         button(
             TRANSLATE,
@@ -61,8 +59,8 @@ pub(in crate::desktop) fn choices(id: u16) -> &'static [usize] {
             0x47,
             0x21f1,
             0x21f4,
+            crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE,
         ],
-        RASTER => &[0x1022, 0x1023],
         CROP => &[
             crate::desktop::crop_input::START,
             crate::desktop::crop_input::STRIP_CUT,

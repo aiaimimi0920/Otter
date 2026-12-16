@@ -1,8 +1,8 @@
 tray-language = Language
 tray-tooltip = Otter
 tray-exit = Exit
-tray-capture = Capture
-tray-live-capture = Live capture…
+tray-capture = Capture region
+tray-live-capture = Live capture
 tray-long-capture = Scrolling capture
 tray-open-image = Edit image
 tray-clear-pins = Clear pinned images

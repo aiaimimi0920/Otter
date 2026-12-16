@@ -171,28 +171,30 @@ impl Runner {
         let Some(rule) = c.trigger.get() else {
             return;
         };
-        if c.held.get() || w.state.group_hidden.get() || !c.due.replace(false) {
-            return;
-        }
         let now = Instant::now();
         if let Some(job) = &self.0 {
-            if job.feedback.changed.swap(false, Ordering::AcqRel) {
-                c.pulse.set(Some(now));
-                unsafe {
-                    let _ = InvalidateRect(Some(w.hwnd), None, false);
-                }
+            if job.feedback.changed.swap(false, Ordering::AcqRel)
+                && !c.held.get()
+                && !w.state.group_hidden.get()
+            {
+                w.start_pulse(now);
             }
             if job.feedback.busy.load(Ordering::Acquire) {
                 return;
             }
         }
+        if c.trigger.get().is_none()
+            || c.held.get()
+            || w.state.group_hidden.get()
+            || !c.due.get()
+            || !c.sample_due(now)
+        {
+            return;
+        }
         let Some(frame) = c.source.borrow().as_ref().and_then(Observer::latest) else {
             return;
         };
-        if c.last
-            .get()
-            .is_some_and(|(seq, t)| frame.sequence <= seq || now.duration_since(t) < INTERVAL)
-        {
+        if c.last.get().is_some_and(|(seq, _)| frame.sequence <= seq) {
             return;
         }
         if self.0.is_none() {
@@ -207,6 +209,7 @@ impl Runner {
             c.cancel.replace(Some(job.cancel.clone()));
             self.0 = Some(job);
         }
+        c.due.set(false);
         let job = self.0.as_ref().unwrap();
         job.feedback.busy.store(true, Ordering::Release);
         c.last.set(Some((frame.sequence, now)));

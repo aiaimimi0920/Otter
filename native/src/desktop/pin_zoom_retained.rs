@@ -44,6 +44,7 @@ impl Frame {
             || c.translation.is_some()
             || c.extension_views.is_some()
             || c.ruler.enabled
+            || c.pixel_view.show_grid
             || c.palette_spotlight.is_some()
             || c.crop_mode
             || c.editor.draft().is_some()

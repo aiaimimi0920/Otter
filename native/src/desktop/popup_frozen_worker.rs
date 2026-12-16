@@ -113,6 +113,9 @@ impl<T: Send + 'static> Slot<windows::core::Result<T>> {
     }
 }
 impl<T> Job<T> {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.thread.as_ref().and_then(|t| reap_deadline(&t.ready))
+    }
     pub fn is_finished(&self) -> bool {
         self.thread.as_ref().is_some_and(Thread::is_finished)
     }

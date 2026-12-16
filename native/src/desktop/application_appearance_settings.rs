@@ -6,6 +6,9 @@ use crate::{
     settings_source::Source,
 };
 use otter_core::tool_style_presets::ToolStylePresets;
+use otter_runtime::tool_profiles::SavedToolProfiles;
+#[path = "appearance_tool_profiles.rs"]
+mod tool_profiles;
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -27,6 +30,9 @@ struct Owner {
     projected_document: Option<Arc<Document>>,
     saved: Option<BeautifySavedTemplate>,
     presets: ToolStylePresets,
+    last_tool_profiles: Option<SavedToolProfiles>,
+    dirty_tool_profiles: Option<SavedToolProfiles>,
+    tool_profile_revision: u64,
     job: Option<Save>,
     settled: Option<locale::SavedSettings>,
     preset_failed: bool,
@@ -46,6 +52,7 @@ impl Owner {
         self.presets = document
             .tool_style_presets()
             .expect("validated style presets");
+        self.project_tool_profiles(document);
         self.projected_document = Some(document.clone());
     }
 }
@@ -57,6 +64,7 @@ struct Context {
 }
 struct Save {
     completion: Option<Weak<SaveResult>>,
+    silent: bool,
     cancel: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<locale::SavedSettings, locale::Outcome>>>,
@@ -117,32 +125,46 @@ impl Shared {
         &self,
         edit: impl FnOnce(&mut Document) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.start(None, edit)
+        self.start_with(None, false, edit)
+    }
+    pub(super) fn start_silent(
+        &self,
+        edit: impl FnOnce(&mut Document) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.start_with(None, true, edit)
     }
     pub(in crate::desktop) fn save_template(
         &self,
         edit: impl FnOnce(&mut Document) -> Result<(), String>,
     ) -> Result<Receipt, String> {
         let completion = Rc::new(RefCell::new(None));
-        self.start(Some(Rc::downgrade(&completion)), edit)?;
+        self.start_with(Some(Rc::downgrade(&completion)), false, edit)?;
         Ok(Receipt(completion))
     }
-    fn start(
+    fn start_with(
         &self,
         completion: Option<Weak<SaveResult>>,
+        silent: bool,
         edit: impl FnOnce(&mut Document) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut owner = self.0.borrow_mut();
-        let context = owner
-            .context
-            .as_ref()
-            .filter(|_| owner.job.is_none())
-            .ok_or("Settings profile is busy or read-only")?;
-        let mut document = (*context.document).clone();
+        let (disk, path, notify, mut document) = {
+            let context = owner
+                .context
+                .as_ref()
+                .filter(|_| owner.job.is_none())
+                .ok_or("Settings profile is busy or read-only")?;
+            (
+                context.source.clone(),
+                context.path.clone(),
+                context.notify.clone(),
+                (*context.document).clone(),
+            )
+        };
         edit(&mut document)?;
-        let disk = context.source.clone();
-        let path = context.path.clone();
-        let notify = context.notify.clone();
+        if let Some(dirty) = owner.dirty_tool_profiles.take() {
+            document.set_last_tool_profiles(&dirty)?;
+        }
         let ready = Arc::new(AtomicBool::new(false));
         let signal = ready.clone();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -156,6 +178,7 @@ impl Shared {
             .map_err(|error| error.to_string())?;
         owner.job = Some(Save {
             completion,
+            silent,
             cancel,
             ready,
             worker: Some(worker),
@@ -198,7 +221,7 @@ impl Shared {
             if let Some(receipt) = completion.upgrade() {
                 *receipt.borrow_mut() = Some(result);
             }
-        } else {
+        } else if !job.silent {
             owner.preset_failed |= result.is_err();
         }
     }
@@ -280,6 +303,8 @@ impl Application {
                     _ => false,
                 }
         }) {
+            drop(owner);
+            self.appearance.flush_dirty_tool_profiles();
             return;
         }
         owner.context = Some(Context {
@@ -288,6 +313,8 @@ impl Application {
             document: self.naming_document.clone(),
             notify: self.execution_wake.callback(),
         });
+        drop(owner);
+        self.appearance.flush_dirty_tool_profiles();
     }
 }
 
@@ -307,6 +334,7 @@ mod tests {
             let modal = completion.is_some();
             shared.0.borrow_mut().job = Some(Save {
                 completion,
+                silent: false,
                 cancel: Arc::default(),
                 ready: Arc::default(),
                 worker: Some(worker),

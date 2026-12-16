@@ -36,6 +36,7 @@ fn callout_peer_tool_three_stage_workflow_colors_curve_and_alignment_roundtrip()
             scale: 96. / dpi,
         };
         f.state.canvas.borrow_mut().software_renderer = true;
+        software_host(hwnd);
 
         let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
         let pixel = |x, y| {

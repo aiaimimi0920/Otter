@@ -70,10 +70,12 @@ pub(super) unsafe fn dispatch(
             if !state.lifetime.created() {
                 return Some(LRESULT(-1));
             }
-            windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
+            super::file_drop::target::attach(hwnd, hwnd);
             Some(LRESULT(0))
         }
         WM_DESTROY => {
+            super::file_drop::target::revoke(hwnd);
+            super::application::pin_layer_actions::preview::cancel(hwnd);
             state.priority_watcher.borrow_mut().take();
             if state.lifetime.destroyed() {
                 PostQuitMessage(0);

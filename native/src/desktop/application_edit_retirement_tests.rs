@@ -60,7 +60,9 @@ fn pin_modal_workers_reap_after_dialog_close_and_survive_pin_close() {
             let print_cancel = state.pin_print_worker.retire_gated(gate_print);
             let mcp_cancel = state.loom_mcp_worker.retire_gated(gate_mcp);
             let ai_cancel = state
-                .pin_ai_worker
+                .pin_ai_spatial
+                .borrow()
+                .worker
                 .retire_gated(Err(E_ABORT.into()), gate_ai);
             assert!(print_cancel.load(std::sync::atomic::Ordering::Acquire));
             assert!(mcp_cancel.load(std::sync::atomic::Ordering::Acquire));
@@ -89,7 +91,7 @@ fn pin_modal_workers_reap_after_dialog_close_and_survive_pin_close() {
                     let state = &app.documents[index].state;
                     state.pin_print_worker.is_idle()
                         && state.loom_mcp_worker.is_idle()
-                        && state.pin_ai_worker.is_idle()
+                        && state.pin_ai_spatial.borrow().worker.is_idle()
                 };
                 if idle {
                     break;
@@ -99,7 +101,7 @@ fn pin_modal_workers_reap_after_dialog_close_and_survive_pin_close() {
                 let state = &app.documents[index].state;
                 assert!(state.pin_print_worker.deadline().is_none());
                 assert!(state.loom_mcp_worker.deadline().is_none());
-                assert!(state.pin_ai_worker.deadline().is_none());
+                assert!(state.pin_ai_spatial.borrow().worker.deadline().is_none());
             }
         }
     }

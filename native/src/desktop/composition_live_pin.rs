@@ -7,30 +7,20 @@ pub(super) struct Pin {
     pub selected: Cell<bool>,
     pub request: Cell<Option<(usize, isize, [u8; 256])>>,
     pub board: super::super::board::SharedLiveBoard,
-    pub guide: super::super::chrome::GuideState,
+    pub corner_hovered: Cell<bool>,
 }
 
 impl State {
-    pub(super) fn chrome_flags(&self) -> super::super::chrome::ChromeFlags {
-        let hovered = self.pin.guide.corner_hovered.get();
+    pub(super) fn chrome_flags(&self, hwnd: HWND) -> super::super::chrome::ChromeFlags {
         super::super::chrome::ChromeFlags {
-            notice: self.watch.notice(),
+            alert: self.watch.alert(std::time::Instant::now()),
+            armed: self.watch.armed(),
+            dpi: unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) },
             selected: self.pin.selected.get(),
-            corner_hovered: hovered,
-            show_guide: !self.pin.board.is_active()
-                && (hovered || self.pin.guide.intro_visible.get()),
+            corner_hovered: self.pin.corner_hovered.get(),
+            unpinned_topmost: !hwnd.0.is_null() && !unsafe { super::menu::is_topmost(hwnd) },
         }
     }
-}
-
-pub(super) unsafe fn arm_intro_guide(hwnd: HWND, state: &State) {
-    let timer = SetTimer(
-        Some(hwnd),
-        super::super::chrome::LIVE_GUIDE_TIMER,
-        3600,
-        None,
-    );
-    state.pin.guide.intro_visible.set(timer != 0);
 }
 
 pub(super) unsafe fn sync_board_input(hwnd: HWND, state: &State) {
@@ -72,13 +62,10 @@ pub(super) unsafe fn board_input(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
-    // The intro timer is one-shot even if group input was blocked in the meantime.
-    if msg == WM_TIMER && wp.0 == super::super::chrome::LIVE_GUIDE_TIMER {
-        let _ = KillTimer(Some(hwnd), super::super::chrome::LIVE_GUIDE_TIMER);
-        if state.pin.guide.intro_visible.replace(false) {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-        }
-        return true;
+    if (msg == WM_MOUSELEAVE || (msg == WM_SHOWWINDOW && wp.0 == 0))
+        && state.pin.corner_hovered.replace(false)
+    {
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
     if state.closed.get() || state.group_locked.get() || state.group_hidden.get() {
         return false;
@@ -104,11 +91,18 @@ pub(super) unsafe fn board_input(
             }
         } else if msg == WM_MOUSEMOVE {
             let hot = menu::corner(hwnd, state, lp);
-            if state.pin.guide.corner_hovered.replace(hot) != hot {
+            if state.pin.corner_hovered.replace(hot) != hot {
+                // Source input can be disabled, so its hover tracker may never run.
+                if hot && IsWindowVisible(hwnd).as_bool() {
+                    let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        ..Default::default()
+                    });
+                }
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
-        } else if msg == WM_MOUSELEAVE && state.pin.guide.corner_hovered.replace(false) {
-            let _ = InvalidateRect(Some(hwnd), None, false);
         }
     }
     if msg == crate::desktop::overlay_board_text::INLINE_EDIT_MSG {
@@ -158,6 +152,33 @@ pub(super) unsafe fn select(hwnd: HWND, state: &State) {
     let _ = SetForegroundWindow(hwnd);
     let _ = SetFocus(Some(hwnd));
 }
+pub(super) unsafe fn queue_key(
+    hwnd: HWND,
+    state: &State,
+    wp: WPARAM,
+    lp: LPARAM,
+    select_drag: bool,
+) {
+    // Capture the original modifiers before ReleaseCapture/SetFocus can reenter
+    // and change the input queue (notably Ctrl+C on a topmost Live drag).
+    let mut keys = [0; 256];
+    let captured = GetKeyboardState(&mut keys).is_ok();
+    local::drag::cancel(hwnd, state);
+    if select_drag && !state.closed.get() && !state.group_locked.get() && !state.group_hidden.get()
+    {
+        select(hwnd, state);
+    }
+    if captured
+        && lp.0 & (1 << 30) == 0
+        && state.pin.selected.get()
+        && !state.closed.get()
+        && !state.group_locked.get()
+        && !state.group_hidden.get()
+    {
+        state.pin.request.set(Some((wp.0, lp.0, keys)));
+    }
+}
+
 pub(super) unsafe fn handle(hwnd: HWND, state: &State, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     if !state.pin.selected.get() || state.closed.get() || state.group_locked.get() {
         return false;
@@ -172,11 +193,7 @@ pub(super) unsafe fn handle(hwnd: HWND, state: &State, msg: u32, wp: WPARAM, lp:
                     SendMessageW(hwnd, WM_CLOSE, None, None);
                 }
             } else if !matches!(wp.0, 0x10..=0x12 | 0x5b | 0x5c) {
-                let mut keys = [0; 256];
-                if GetKeyboardState(&mut keys).is_ok() {
-                    local::drag::cancel(hwnd, state);
-                    state.pin.request.set(Some((wp.0, lp.0, keys)));
-                }
+                queue_key(hwnd, state, wp, lp, false);
             }
         }
         return true;
@@ -214,6 +231,7 @@ impl LiveWindow {
         unsafe {
             input::suspend(self.hwnd, &self.state);
             let _ = ShowWindow(self.hwnd, if editing { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            self.state.sync_watch_halo(self.hwnd);
         }
     }
     pub(in crate::desktop) fn resume_source(&self) {

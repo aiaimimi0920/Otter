@@ -38,25 +38,37 @@ pub(super) fn preview_bounds(
 }
 /// Drawing and hit testing share one traversal of the selected preview geometry.
 pub(super) fn positions(canvas: &Canvas) -> (Option<Point>, Option<Point>) {
+    let (rotation, scale, _) = all_positions(canvas);
+    (rotation, scale)
+}
+
+pub(super) fn all_positions(canvas: &Canvas) -> (Option<Point>, Option<Point>, Option<Point>) {
     if canvas.tool != Tool::Select {
-        return (None, None);
+        return (None, None, None);
     }
-    let mut selection = canvas.selected_indices_ref().iter().copied();
-    let Some(mut bounds) = selection
-        .next()
-        .and_then(|index| preview_bounds(canvas, index))
-    else {
-        return (None, None);
-    };
-    for index in selection {
-        let Some(next) = preview_bounds(canvas, index) else {
-            return (None, None);
+    let bounds = if let Some(layer_bounds) =
+        super::pin_layer_canvas_drag::active_layer_preview_bounds(canvas)
+    {
+        layer_bounds
+    } else {
+        let mut selection = canvas.selected_indices_ref().iter().copied();
+        let Some(mut bounds) = selection
+            .next()
+            .and_then(|index| preview_bounds(canvas, index))
+        else {
+            return (None, None, None);
         };
-        bounds.low.x = bounds.low.x.min(next.low.x);
-        bounds.low.y = bounds.low.y.min(next.low.y);
-        bounds.high.x = bounds.high.x.max(next.high.x);
-        bounds.high.y = bounds.high.y.max(next.high.y);
-    }
+        for index in selection {
+            let Some(next) = preview_bounds(canvas, index) else {
+                return (None, None, None);
+            };
+            bounds.low.x = bounds.low.x.min(next.low.x);
+            bounds.low.y = bounds.low.y.min(next.low.y);
+            bounds.high.x = bounds.high.x.max(next.high.x);
+            bounds.high.y = bounds.high.y.max(next.high.y);
+        }
+        bounds
+    };
     let viewport = canvas.viewport;
     let size = canvas.client_size;
     let rotation = fit(
@@ -74,7 +86,48 @@ pub(super) fn positions(canvas: &Canvas) -> (Option<Point>, Option<Point>) {
         size,
     )
     .and_then(|point| separate(point, rotation, size));
-    (rotation, scale)
+    let opacity = fit(
+        Point {
+            x: viewport.origin.x + bounds.low.x * viewport.scale - 18.0,
+            y: viewport.origin.y + bounds.high.y * viewport.scale + 18.0,
+        },
+        size,
+    )
+    .and_then(|point| separate_many(point, &[rotation, scale], size));
+    (rotation, scale, opacity)
+}
+
+fn separate_many(point: Point, others: &[Option<Point>], size: Option<Point>) -> Option<Point> {
+    let clear = |p: Point| {
+        others
+            .iter()
+            .flatten()
+            .all(|other| (p.x - other.x).hypot(p.y - other.y) >= 16.0)
+    };
+    if clear(point) {
+        return Some(point);
+    }
+    [
+        Point {
+            x: point.x - 18.0,
+            y: point.y,
+        },
+        Point {
+            x: point.x,
+            y: point.y + 18.0,
+        },
+        Point {
+            x: point.x,
+            y: point.y - 18.0,
+        },
+        Point {
+            x: point.x + 18.0,
+            y: point.y,
+        },
+    ]
+    .into_iter()
+    .filter_map(|p| fit(p, size))
+    .find(|p| clear(*p))
 }
 
 pub(super) fn logical_size(width: u32, height: u32, dpi: u32) -> Point {

@@ -7,10 +7,18 @@ use crate::{
     pixels::Pixels,
 };
 
+/// The sole privacy boundary for spatial AI capture and cleanup.
+pub fn is_privacy_redaction(stroke: &Stroke) -> bool {
+    matches!(stroke.tool, Tool::Mosaic | Tool::Blur) || stroke.solid_mask.is_some()
+}
+
 pub struct Prepared {
     source: DocumentStamp,
     candidate: Editor,
 }
+
+#[path = "editor_layer_transaction.rs"]
+mod transaction;
 
 /// Private fields bind a validated stack to its immutable composite. Holding
 /// the same pixel owner prevents in-place changes while the proof exists.
@@ -64,9 +72,46 @@ impl Editor {
         Ok(())
     }
 
-    pub fn session_snapshot(&self) -> Self {
-        let mut snapshot = self.export_snapshot();
+    /// Display exports retain indexed painter commands, not detachable planes.
+    /// Filter and reindex those commands as well as filtering the vector array.
+    pub fn clean_base_snapshot(&self) -> Self {
+        use scene_tree::PaintItem;
+        let mut elements = Vec::new();
+        let indices: Vec<_> = self
+            .elements
+            .iter()
+            .map(|s| {
+                if !is_privacy_redaction(s) {
+                    return None;
+                }
+                elements.push(s.clone());
+                Some(elements.len() - 1)
+            })
+            .collect();
+        let mut snapshot = self.snapshot_with_elements(elements);
         snapshot.pin_layers = self.pin_layers.clone();
+        snapshot.scene.frozen_paint = self.scene_paint_order().map(|mut order| {
+            order.retain_mut(|item| match item {
+                PaintItem::Stroke(i) => {
+                    if let Some(new) = indices[*i] {
+                        *i = new;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                PaintItem::Draft => false,
+                PaintItem::Raster(..) => true,
+            });
+            order
+        });
+        snapshot
+    }
+
+    pub fn session_snapshot(&self) -> Self {
+        let mut snapshot = self.snapshot_with_elements(self.elements.clone());
+        snapshot.pin_layers = self.pin_layers.clone();
+        snapshot.scene = self.scene.clone();
         snapshot
     }
 
@@ -109,7 +154,10 @@ impl Editor {
     }
 
     pub fn can_commit_layers(&self, plan: &Prepared) -> bool {
-        self.draft.is_none() && plan.source.matches(self)
+        self.draft.is_none()
+            && plan.source.matches(self)
+            && plan.candidate.elements.len() <= MAX_ELEMENTS
+            && self.retained_points + plan.candidate.retained_points <= MAX_TOTAL_POINTS
     }
 
     pub fn commit_pin_layers(&mut self, mut plan: Prepared) -> bool {
@@ -119,7 +167,7 @@ impl Editor {
         if self.crop.is_none() && self.layers().is_some_and(|r| r.size == plan.preview().size) {
             plan.candidate.logical_size = self.logical_size;
         }
-        // Prepared always owns a raster-only document. No additional point budget is needed.
+        // can_commit_layers also preflights both sides of a paired vector transfer.
         self.adopt_snapshot(self.revision(), &plan.candidate) == Ok(true)
     }
 
@@ -166,6 +214,72 @@ impl Prepared {
     pub fn into_new_document(self) -> Editor {
         self.candidate
     }
+
+    /// AI raster planes already contain the privacy effects. Reinstalling a
+    /// movable blur would double-filter pixels and expose a misleading handle.
+    pub fn preserving_annotations_excluding(
+        mut self,
+        source: &Editor,
+        excluded_ids: &[String],
+    ) -> Self {
+        use scene_tree::SceneNodeId;
+        let excluded: std::collections::HashSet<_> =
+            excluded_ids.iter().map(String::as_str).collect();
+        let candidate = &mut self.candidate;
+        candidate.scene = source.scene.clone();
+        candidate.scene.frozen_paint = None;
+        candidate.serial_count = source.serial_count;
+        // A cropped generation is already materialized in a new local frame.
+        let offset = source.crop.map(|view| Point {
+            x: -view.source.rect.x as f32,
+            y: -view.source.rect.y as f32,
+        });
+        for (index, s) in source.elements.iter().enumerate() {
+            if is_privacy_redaction(s) || excluded.contains(s.annotation_id()) {
+                continue;
+            }
+            let mut retained = s.clone();
+            if let Some(delta) = offset {
+                retained.apply_valid_translation_preview(s, delta);
+            }
+            if !source.element_effective_visible(index) {
+                candidate
+                    .scene
+                    .meta
+                    .entry(SceneNodeId::Annotation(s.annotation_id().into()))
+                    .or_default()
+                    .visible = false;
+            }
+            candidate.retained_points += retained.points.len();
+            candidate.elements.push(retained);
+        }
+        // Numeric raster IDs are reused by the new stack, never inherit an
+        // old plane's hidden/locked state, ancestry or interleaved draw order.
+        let stack = candidate.pin_layers().expect("prepared stack");
+        let layers: Vec<_> = stack.layers.iter().map(|l| l.id).collect();
+        candidate
+            .scene
+            .meta
+            .retain(|id, _| !matches!(id,SceneNodeId::Layer(n) if layers.contains(n)));
+        for list in candidate.scene.children.values_mut() {
+            list.retain(|id| !matches!(id, SceneNodeId::Layer(_)));
+        }
+        candidate.reconcile_scene_tree();
+        if let Some(roots) = candidate.scene.children.get_mut(&SceneNodeId::Root) {
+            roots.sort_by_key(|id| !matches!(id, SceneNodeId::Layer(_)));
+        }
+        self
+    }
+
+    pub fn preserving_annotations_from(mut self, source: &Editor) -> Self {
+        self.candidate.elements = source.elements.clone();
+        self.candidate.retained_points =
+            self.candidate.elements.iter().map(|s| s.points.len()).sum();
+        self.candidate.serial_count = source.serial_count;
+        self.candidate.scene = source.scene.clone();
+        self.candidate.reconcile_scene_tree();
+        self
+    }
 }
 
 #[cfg(test)]
@@ -193,6 +307,98 @@ mod tests {
         editor.begin(Tool::Brush, Point { x: 0., y: 0. }).unwrap();
         assert!(editor.commit());
         editor
+    }
+
+    #[test]
+    fn clean_base_preserves_privacy_and_remaps_frozen_paint() {
+        use scene_tree::PaintItem;
+        let mut e = annotated();
+        for tool in [Tool::Rectangle, Tool::Mosaic, Tool::Arrow, Tool::Brush] {
+            e.begin(tool, Point::default()).unwrap();
+            e.extend(Point { x: 1., y: 1. }).unwrap();
+            assert!(e.commit());
+        }
+        e.elements.last_mut().unwrap().solid_mask = Some(Color(0, 0, 0));
+        let blur = crate::blur_image::BlurImage::new(1, 2, vec![0; 8].into(), 8).unwrap();
+        e.begin_blur(Point::default(), blur).unwrap();
+        assert!(e.commit());
+        e.mirror.x = true;
+        e.logical_size = Some(crate::crop_geometry::Size {
+            width: 1.,
+            height: 2.,
+        });
+        e.crop_to(crate::crop_geometry::Rect {
+            x: 0.,
+            y: 1.,
+            width: 1.,
+            height: 1.,
+        })
+        .unwrap();
+        e.scene.frozen_paint = Some(vec![
+            PaintItem::Stroke(5),
+            PaintItem::Stroke(1),
+            PaintItem::Stroke(2),
+            PaintItem::Stroke(4),
+        ]);
+        let clean = e.clean_base_snapshot();
+        assert_eq!(clean.elements.len(), 3);
+        assert!(clean.elements.iter().all(is_privacy_redaction));
+        assert!(clean.elements[2].blur.is_some());
+        assert_eq!(clean.crop, e.crop);
+        assert!(clean.crop.is_some());
+        assert_eq!(clean.logical_size, e.logical_size);
+        assert_eq!(clean.mirror, e.mirror);
+        assert!(clean
+            .layers()
+            .unwrap()
+            .base
+            .same_storage(&e.layers().unwrap().base));
+        assert_eq!(clean.pin_layers().unwrap().layers.len(), 1);
+        assert!(matches!(
+            clean.scene_paint_order().unwrap().as_slice(),
+            [
+                PaintItem::Stroke(2),
+                PaintItem::Stroke(0),
+                PaintItem::Stroke(1)
+            ]
+        ));
+        assert_eq!(e.elements.len(), 6);
+    }
+
+    #[test]
+    fn preserving_annotations_excluding_keeps_scene_and_undo_restores_pixels_and_controls() {
+        use scene_tree::SceneNodeId::Annotation;
+        let mut e = annotated();
+        let consumed = e.elements[0].annotation_id().to_owned();
+        for tool in [Tool::Mosaic, Tool::Brush] {
+            e.begin(tool, Point::default()).unwrap();
+            assert!(e.commit());
+        }
+        e.reconcile_scene_tree();
+        let kept = Annotation(e.elements[2].annotation_id().into());
+        e.toggle_scene_node_locked(&kept).unwrap();
+        e.select_scene_node_modified(Annotation(consumed.clone()), false, false, &[]);
+        let old = e.layers().unwrap().base.clone();
+        let next =
+            LayerStack::from_base((1, 2), [0, 0, 0, 255].repeat(2).into(), "baked".into()).unwrap();
+        let plan = Prepared::compose(e.document_stamp(), next, || false)
+            .unwrap()
+            .preserving_annotations_excluding(&e, std::slice::from_ref(&consumed));
+        assert!(e.commit_pin_layers(plan));
+        assert_eq!(e.elements.len(), 1);
+        assert!(e.node_effective_locked(&kept));
+        let removed = Annotation(consumed);
+        assert!(!e.scene.meta.contains_key(&removed));
+        assert!(!e.scene.selected_nodes.contains(&removed));
+        assert!(e.scene.children.values().all(|v| !v.contains(&removed)));
+        assert_eq!(&e.layers().unwrap().base[..4], &[0, 0, 0, 255]);
+        assert!(e.undo());
+        assert!(e.layers().unwrap().base.same_storage(&old));
+        assert_eq!(e.elements.len(), 3);
+        assert!(e.scene_node_exists(&removed) && e.is_scene_node_selected(&removed));
+        assert!(is_privacy_redaction(&e.elements[1]));
+        assert!(e.redo());
+        assert_eq!(e.elements.len(), 1);
     }
 
     #[test]

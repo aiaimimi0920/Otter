@@ -79,6 +79,7 @@ struct Data {
     failed: Cell<bool>,
     destroyed: Cell<bool>,
     tray_popup: Cell<bool>,
+    slim: Cell<bool>,
     paints: Cell<u32>,
     row_height: i32,
     dpi: u32,
@@ -93,7 +94,13 @@ pub struct Panel {
 }
 impl Panel {
     pub(crate) fn preferred_width(owner: HWND, rows: &[Row]) -> Result<i32> {
-        font::width(owner, rows)
+        font::width(owner, rows, false)
+    }
+    pub(crate) fn preferred_slim_width(owner: HWND, rows: &[Row]) -> Result<i32> {
+        font::width(owner, rows, true)
+    }
+    pub(crate) fn set_slim(&self, slim: bool) {
+        self.data.slim.set(slim);
     }
     /// Only same-thread controllers may route focus/capture; revalidate instance identity before every use.
     pub fn handle(&self) -> Result<HWND> {
@@ -128,6 +135,7 @@ impl Panel {
                 failed: Cell::new(false),
                 destroyed: Cell::new(false),
                 tray_popup: Cell::new(false),
+                slim: Cell::new(false),
                 paints: Cell::new(0),
                 row_height,
                 dpi,

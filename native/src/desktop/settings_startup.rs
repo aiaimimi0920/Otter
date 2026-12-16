@@ -49,6 +49,12 @@ impl Loaded {
                 .pin_opacity_floor_locked()
                 .map_err(|error| Error::new(E_INVALIDARG, error))?;
             state.opacity_floor_locked.set(opacity_locked);
+            state
+                .appearance
+                .install_startup_tool_profiles(source.document());
+            state
+                .appearance
+                .sync_to_canvas(&mut state.canvas.borrow_mut());
         }
         Ok(())
     }

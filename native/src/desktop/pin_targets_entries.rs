@@ -1,6 +1,7 @@
 //! Project targets from the current authoritative catalog and bindings; the selector separately owns the displayed draft.
 use super::*;
 pub(super) fn entries(state: &State, kind: u16) -> Vec<Entry> {
+    let snapshot = state.pin_settings.borrow().connections.snapshot_mode;
     let view = state.authorization.borrow();
     let Some(directory) = &view.targets.directory else {
         return Vec::new();
@@ -27,12 +28,16 @@ pub(super) fn entries(state: &State, kind: u16) -> Vec<Entry> {
                         target.name()
                     }
                     .into(),
-                    checked: bound.is_some(),
-                    enabled: bound.map_or(
-                        target.route().available()
-                            && !auth::sender::bound(&view, &state.unit_id, target.id()),
-                        |(_, binding)| !binding.stopped(),
-                    ),
+                    checked: !snapshot && bound.is_some(),
+                    enabled: if snapshot {
+                        bound.is_none() && target.route().available()
+                    } else {
+                        bound.map_or(
+                            target.route().available()
+                                && !auth::sender::bound(&view, &state.unit_id, target.id()),
+                            |(_, binding)| !binding.stopped(),
+                        )
+                    },
                     command: bound.map_or(auth::sender::BASE + index, |(i, _)| {
                         auth::sender::STOP_BASE + i
                     }),
@@ -50,7 +55,8 @@ pub(super) fn entries(state: &State, kind: u16) -> Vec<Entry> {
             .iter()
             .enumerate()
             .map(|(i, group)| {
-                let checked = !group.target_ids().is_empty()
+                let checked = !snapshot
+                    && !group.target_ids().is_empty()
                     && group.target_ids().iter().all(|id| {
                         auth::sender::stops(&view, &state.unit_id).any(|b| {
                             b.target() == Some(id)
@@ -86,7 +92,8 @@ pub(super) fn entries(state: &State, kind: u16) -> Vec<Entry> {
             .map(|user| Entry {
                 id: user.id().into(),
                 name: user.name().into(),
-                checked: !user.target_ids().is_empty()
+                checked: !snapshot
+                    && !user.target_ids().is_empty()
                     && user.target_ids().iter().all(|id| {
                         auth::sender::stops(&view, &state.unit_id).any(|b| {
                             b.target() == Some(id)

@@ -41,7 +41,7 @@ pub(super) struct Wire {
 }
 
 impl Input {
-    fn validate(&self, caps: &Capabilities) -> Result<()> {
+    pub(super) fn check_kind(&self, caps: &Capabilities) -> Result<()> {
         let refs = self.references.len();
         if !caps.operations.contains(&self.kind)
             || refs > caps.max_refs()
@@ -50,10 +50,49 @@ impl Input {
             || (refs > 0
                 && (!matches!(self.kind, Kind::Reference | Kind::Mask)
                     || !caps.operations.contains(&Kind::Reference)))
+        {
+            return Err(Fault::Invalid);
+        }
+        Ok(())
+    }
+
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+    pub(super) fn encode(&self, caps: &Capabilities, id: &str, cancel: &Cancel) -> Result<Wire> {
+        self.check_kind(caps)?;
+        RawInput {
+            image: self.image.clone(),
+            references: self.references.clone(),
+            mask: self.mask.clone(),
+            prompt: self.prompt.clone(),
+            reviewed: self.reviewed,
+            background: None,
+            image_size: None,
+            aspect_ratio: None,
+        }
+        .encode(caps, id, cancel)
+    }
+}
+
+impl RawInput {
+    fn validate(&self, caps: &Capabilities) -> Result<()> {
+        if self.references.len() > caps.max_refs()
+            || self
+                .background
+                .as_deref()
+                .is_some_and(|b| !matches!(b, "transparent" | "opaque"))
+            || self
+                .image_size
+                .as_deref()
+                .is_some_and(|s| !matches!(s, "1K" | "2K" | "4K"))
+            || self
+                .aspect_ratio
+                .as_deref()
+                .is_some_and(|r| !crate::ai_flow_grid::valid_ratio(r))
             || self.prompt.len() > 4096.min(caps.limits.max_prompt_bytes)
             || self.prompt.trim().is_empty()
             || self.prompt.chars().any(|c| {
-                c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+                    || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
             })
         {
             return Err(Fault::Invalid);
@@ -72,18 +111,7 @@ impl Input {
                 return Err(Fault::Limit);
             }
         }
-        let count = match self.kind {
-            Kind::Layers => 6.min(caps.limits.max_layers),
-            Kind::ExtractAndFill => 2,
-            _ => 1,
-        };
-        let estimate = self.image.pixels.len().saturating_mul(count);
-        if estimate > (256 * MIB).min(caps.limits.max_decoded_bytes) {
-            return Err(Fault::Limit);
-        }
-        // Avoid paying for a task whose maximum decoded result cannot fit.
-        let _admission =
-            pixels::reserve(estimate + MAX_JSON + MAX_OUTPUT + 8 * MIB).ok_or(Fault::Limit)?;
+        caps.admit_output(&self.image, 1)?;
         if let Some(mask) = self.mask.as_ref() {
             if mask.len() != self.image.pixels.len()
                 || !mask.chunks_exact(4).any(|p| p[3] == 0)
@@ -107,29 +135,30 @@ impl Input {
         if !lease.grow_to(bytes.capacity()) {
             return Err(Fault::Limit);
         }
-        let meta = serde_json::json!({
+        let mut meta = serde_json::json!({
             "version":1,"requestId":id,"configId":caps.config_id,"model":caps.model,
-            "prompt":self.prompt.as_str(),"operation":self.kind,"redactionReviewed":self.reviewed
+            "prompt":self.prompt.as_str(),"redactionReviewed":self.reviewed
         });
+        for (key, value) in [
+            ("background", &self.background),
+            ("imageSize", &self.image_size),
+            ("aspectRatio", &self.aspect_ratio),
+        ] {
+            if let Some(value) = value {
+                meta[key] = serde_json::Value::String(value.clone());
+            }
+        }
         serde_json::to_writer(&mut *bytes, &meta).map_err(|_| Fault::Invalid)?;
         bytes.pop(); // Continue this object with streamed base64 strings.
         let mut asset = |out: &mut Vec<u8>, image: &Image, is_mask: bool| -> Result<()> {
-            let limit = MAX_PNG.min(caps.limits.max_image_bytes).min(remaining);
-            // The wire already owns the output allocation. Only the row and
-            // compressor scratch remain live in addition to the source pixels.
-            let _scratch = pixels::reserve(MIB).ok_or(Fault::Limit)?;
-            out.push(b'"');
-            {
-                let mut sink = PngSink {
-                    encoded: EncoderWriter::new(&mut *out, &STANDARD),
-                    remaining: Some(limit),
-                };
-                png(image, &mut sink, is_mask, cancel)?;
-                sink.encoded.finish().map_err(|_| Fault::Limit)?;
-                remaining -= limit - sink.remaining.ok_or(Fault::Limit)?;
-            }
-            out.push(b'"');
-            Ok(())
+            asset_png(
+                out,
+                image,
+                is_mask,
+                cancel,
+                &mut remaining,
+                caps.limits.max_image_bytes,
+            )
         };
         bytes.extend_from_slice(br#","image":"#);
         asset(&mut bytes, &self.image, false)?;
@@ -157,6 +186,75 @@ impl Input {
         if bytes.len() > capacity {
             return Err(Fault::Limit);
         }
+        Ok(Wire {
+            bytes,
+            _lease: lease,
+        })
+    }
+}
+
+fn asset_png(
+    out: &mut Vec<u8>,
+    image: &Image,
+    mask: bool,
+    cancel: &Cancel,
+    remaining: &mut usize,
+    max: usize,
+) -> Result<()> {
+    let limit = MAX_PNG.min(max).min(*remaining);
+    let _scratch = pixels::reserve(MIB).ok_or(Fault::Limit)?;
+    out.push(b'"');
+    {
+        let mut sink = PngSink {
+            encoded: EncoderWriter::new(&mut *out, &STANDARD),
+            remaining: Some(limit),
+        };
+        png(image, &mut sink, mask, cancel)?;
+        sink.encoded.finish().map_err(|_| Fault::Limit)?;
+        *remaining -= limit - sink.remaining.ok_or(Fault::Limit)?;
+    }
+    out.push(b'"');
+    Ok(())
+}
+
+impl PolishRequest {
+    pub(super) fn encode(&self, caps: &Capabilities, id: &str, cancel: &Cancel) -> Result<Wire> {
+        if self.images.len() > 6
+            || [&self.system_prompt, &self.user_prompt]
+                .iter()
+                .any(|s| s.trim().is_empty() || s.len() > 8192 || s.contains('\0'))
+        {
+            return Err(Fault::Invalid);
+        }
+        let mut remaining = 12 * MIB;
+        let capacity = remaining / 3 * 4 + 65536;
+        let mut lease = pixels::reserve(capacity).ok_or(Fault::Limit)?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        bytes
+            .try_reserve_exact(capacity)
+            .map_err(|_| Fault::Limit)?;
+        if !lease.grow_to(bytes.capacity()) {
+            return Err(Fault::Limit);
+        }
+        let meta = serde_json::json!({"version":1,"configId":caps.config_id,"requestId":id,
+            "redactionReviewed":self.reviewed,"systemPrompt":self.system_prompt,"userPrompt":self.user_prompt});
+        serde_json::to_writer(&mut *bytes, &meta).map_err(|_| Fault::Invalid)?;
+        if bytes.len() > 65000 {
+            return Err(Fault::Limit);
+        }
+        bytes.pop();
+        bytes.extend_from_slice(br#","images":["#);
+        for (i, img) in self.images.iter().enumerate() {
+            if cancel.is_stopped() {
+                return Err(Fault::Stopped);
+            }
+            if i != 0 {
+                bytes.push(b',');
+            }
+            let small = crate::ai_flow_grid::thumbnail(img, 512)?;
+            asset_png(&mut bytes, &small, false, cancel, &mut remaining, MAX_PNG)?;
+        }
+        bytes.extend_from_slice(b"]}");
         Ok(Wire {
             bytes,
             _lease: lease,

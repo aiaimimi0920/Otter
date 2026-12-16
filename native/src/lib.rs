@@ -3,6 +3,30 @@ pub use otter_core::*;
 pub use otter_media::*;
 pub use otter_runtime::*;
 
+#[cfg(windows)]
+pub(crate) mod ai_flow_contract;
+#[cfg(windows)]
+pub(crate) mod ai_flow_grid;
+#[cfg(windows)]
+pub(crate) mod ai_flow_polish;
+#[cfg(windows)]
+pub(crate) mod ai_flow_scene;
+#[cfg(windows)]
+mod ai_flow_semantics_prompt;
+#[cfg(all(
+    windows,
+    test,
+    any(not(feature = "scoped-tests"), feature = "test-loom")
+))]
+mod ai_flow_semantics_tests;
+#[cfg(all(
+    windows,
+    test,
+    any(not(feature = "scoped-tests"), feature = "test-loom")
+))]
+mod ai_flow_tests;
+#[cfg(windows)]
+pub(crate) mod ai_flow_verify;
 pub mod app_settings_document;
 #[cfg(all(test, windows))]
 mod art_cache_fixture;

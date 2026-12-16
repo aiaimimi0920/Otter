@@ -176,7 +176,7 @@ fn decode(library: usize, range: Range<usize>, source: Source, signal: &AtomicBo
 fn covers(range: &Range<usize>, view: &Range<usize>) -> bool {
     range.start <= view.start && range.end >= view.end
 }
-fn image(uri: &str, cancel: &AtomicBool) -> Option<Thumbnail> {
+pub(in crate::desktop) fn image(uri: &str, cancel: &AtomicBool) -> Option<Thumbnail> {
     const MAX: usize = 16 * 1024 * 1024;
     if uri.len() > MAX.div_ceil(3) * 4 + 64 {
         return None;

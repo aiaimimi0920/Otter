@@ -32,6 +32,24 @@ pub fn track_compact(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Optio
     )
 }
 
+pub fn track_slim(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Option<usize>> {
+    let foreground = unsafe { GetForegroundWindow() };
+    if unsafe { GetAncestor(owner, GA_ROOT) } != foreground {
+        return Err(Error::new(E_ACCESSDENIED, "Menu owner is not foreground"));
+    }
+    run_updated_with(
+        owner,
+        tree,
+        point,
+        foreground,
+        (|_| Ok(foreground), |_| {}),
+        |_| Ok(()),
+        false,
+        0,
+        true,
+    )
+}
+
 /// Dynamic-menu callbacks only query local completion channels; no blocking, business-model borrows, or direct command execution.
 pub fn track_live(
     owner: HWND,
@@ -157,16 +175,33 @@ fn run_updated(
     point: POINT,
     foreground: HWND,
     callbacks: (impl FnOnce(HWND) -> Result<HWND>, impl FnOnce(HWND)),
+    update: impl FnMut(&mut Cascade) -> Result<()>,
+    tray_mode: bool,
+    width: u32,
+) -> Result<Option<usize>> {
+    run_updated_with(
+        owner, tree, point, foreground, callbacks, update, tray_mode, width, false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_updated_with(
+    owner: HWND,
+    tree: Vec<Item>,
+    point: POINT,
+    foreground: HWND,
+    callbacks: (impl FnOnce(HWND) -> Result<HWND>, impl FnOnce(HWND)),
     mut update: impl FnMut(&mut Cascade) -> Result<()>,
     tray_mode: bool,
     width: u32,
+    slim: bool,
 ) -> Result<Option<usize>> {
     let (prepare, ready) = callbacks;
     if !unsafe { GetCapture() }.is_invalid() {
         return Err(Error::new(E_ABORT, "Another pointer capture is active"));
     }
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW)? };
-    let mut menu = Cascade::open_sized(owner, tree, point, tray_mode, width)?;
+    let mut menu = Cascade::open_sized_with(owner, tree, point, tray_mode, width, slim)?;
     let root = menu.pages[0].panel.handle()?;
     let _wheel = menu.pages[0].panel.forward_owner_wheel(owner)?;
     let initial_foreground = foreground;
@@ -210,7 +245,11 @@ fn run_updated(
             if menu.navigation.pending.is_some() {
                 return Err(Error::new(E_ABORT, "Menu navigation was not consumed"));
             }
+            let side_before = menu.side.anchor;
             menu.poll()?;
+            if menu.side.anchor.is_some() && menu.side.anchor != side_before {
+                continue;
+            }
             if menu.closed() {
                 break;
             }
@@ -235,6 +274,18 @@ fn run_updated(
             {
                 menu.cancel();
                 break;
+            }
+            if menu.side.anchor.is_some()
+                && matches!(message.message, WM_CHAR | WM_KEYDOWN)
+                && !(message.message == WM_KEYDOWN && message.wParam.0 == 0x79)
+            {
+                if message.message == WM_KEYDOWN && !matches!(message.wParam.0, 8 | 13 | 27) {
+                    unsafe {
+                        let _ = TranslateMessage(&message);
+                    }
+                }
+                menu.side.event = Some((message.message, message.wParam.0, POINT::default()));
+                continue;
             }
             match message.message {
                 WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -312,6 +363,24 @@ impl Cascade {
         {
             self.cancel();
             return Ok(());
+        }
+        if let Some(b) = self.side.bounds {
+            let inside =
+                point.x >= b.left && point.x < b.right && point.y >= b.top && point.y < b.bottom;
+            if matches!(
+                message.message,
+                WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
+            ) {
+                self.side.event = Some((message.message, message.wParam.0, point));
+                if inside {
+                    self.retire_clicks();
+                    return Ok(());
+                }
+                if message.message == WM_MOUSEWHEEL {
+                    self.side.anchor = None;
+                    self.side.bounds = None;
+                }
+            }
         }
         if let Some(view) = &self.preview {
             if point.x >= view.bounds.left

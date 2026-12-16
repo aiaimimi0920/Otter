@@ -183,6 +183,14 @@ pub(in crate::desktop) unsafe fn finish(hwnd: HWND, state: &State, commit: bool)
     if session.ui.contains(GetFocus()) && state.lifetime.owns(hwnd) {
         let _ = SetFocus(Some(hwnd));
     }
+    let (before_len, edited_index) = {
+        let before_len = state
+            .canvas
+            .try_borrow()
+            .map_or(0, |c| c.editor.elements().len());
+        let edited_index = session.pending.borrow().index;
+        (before_len, edited_index)
+    };
     let result = if commit && state.lifetime.owns(hwnd) && !state.session_end.paused() {
         session.ui.text().and_then(|content| {
             let pending = session.pending.borrow();
@@ -202,6 +210,21 @@ pub(in crate::desktop) unsafe fn finish(hwnd: HWND, state: &State, commit: bool)
     if state.lifetime.owns(hwnd) {
         desktop::hit_region::update(hwnd, state)?;
         let _ = InvalidateRect(Some(hwnd), None, false);
+        if commit {
+            let target_el = state.canvas.try_borrow().ok().and_then(|c| {
+                let after_len = c.editor.elements().len();
+                let rev = c.editor.revision();
+                if after_len > before_len {
+                    Some((after_len - 1, rev))
+                } else {
+                    edited_index.filter(|&i| i < after_len).map(|i| (i, rev))
+                }
+            });
+            if let Some((idx, rev)) = target_el {
+                desktop::pin_ai_spatial::note_created_element(state, idx, rev);
+                desktop::pin_ai_spatial::observe_canvas_selection(hwnd, state, false);
+            }
+        }
     }
     Ok(())
 }

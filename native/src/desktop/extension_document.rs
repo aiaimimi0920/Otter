@@ -124,6 +124,9 @@ impl Owner {
                 .filter(|v| *v <= MAX_INTEGER);
             self.identity = Arc::new(());
         }
+        if self.source.is_none() && frame.is_none() && self.egress_ocr.is_none() {
+            self.egress_ocr = super::pin_egress_ocr::Proof::restored(canvas, self);
+        }
         self.source = Some(Source::capture(canvas, frame));
     }
     pub(super) fn revision(&self) -> Option<u64> {

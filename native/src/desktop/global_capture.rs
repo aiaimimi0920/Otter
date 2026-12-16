@@ -208,7 +208,7 @@ unsafe fn dispatch_with(
         toggle(hwnd, state);
         return Some(LRESULT(0));
     }
-    if command == super::capture_countdown::THREE {
+    if command == super::capture_countdown::START {
         if !state.shortcut_host.suppressed.get()
             && IsWindowEnabled(hwnd).as_bool()
             && super::tray::recovery_installed(state)

@@ -72,7 +72,7 @@ fn command(i: usize) -> usize {
         super::capture_input::DEFAULT,
         super::capture_input::live::COMMAND,
         super::capture_input::LONG_RECORDING,
-        super::capture_countdown::THREE,
+        super::capture_countdown::START,
         super::pin_click_through::RESTORE,
         super::global_capture::COMMAND,
         super::record_entry::COMMAND,

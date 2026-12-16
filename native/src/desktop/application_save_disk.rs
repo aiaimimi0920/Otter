@@ -65,23 +65,42 @@ impl Disk {
         }
     }
     pub fn commit(self, cancel: &AtomicBool) -> Result<Published, Failure> {
+        self.commit_with_pins(cancel)
+            .map(|(published, _)| published)
+    }
+    pub fn commit_with_pins(
+        self,
+        cancel: &AtomicBool,
+    ) -> Result<(Published, std::collections::HashSet<String>), Failure> {
         match self {
             Self::New(staged) => staged
                 .commit_new(cancel)
-                .map(|destination| Published {
-                    destination,
-                    retained_recovery: None,
+                .map(|destination| {
+                    (
+                        Published {
+                            destination,
+                            retained_recovery: None,
+                        },
+                        std::collections::HashSet::new(),
+                    )
                 })
                 .map_err(|error| Failure {
                     error,
                     recovery: None,
                     restore_error: None,
                 }),
-            Self::Replace(staged) => staged.commit(cancel),
-            Self::Layered { disk, pins } => {
+            Self::Replace(staged) => staged
+                .commit(cancel)
+                .map(|published| (published, std::collections::HashSet::new())),
+            Self::Layered { disk, mut pins } => {
                 let result = disk.commit(cancel);
+                let active = if result.is_ok() {
+                    pins.mark_committed()
+                } else {
+                    std::collections::HashSet::new()
+                };
                 drop(pins);
-                result
+                result.map(|published| (published, active))
             }
         }
     }

@@ -8,13 +8,14 @@ pub(super) fn caps() -> Capabilities {
     serde_json::from_value(json!({
         "version":1,"configId":"a".repeat(64),"channel":"gateway1",
         "baseUrl":"http://127.0.0.1:4200","model":"test-image","authorized":true,
-        "configured":true,"operations":["edit","mask","reference","extract","layers","extractAndFill"],
+        "configured":true,"polishModel":"",
         "timeoutSeconds":120,"verification":"unverified","limits":{
             "maxReferences":4,"maxSide":4096,"maxImageBytes":12582912,
             "maxInputBytes":25165824,"maxOutputBytes":33554432,"formats":["png"],
             "maxLayers":6,"maxPromptBytes":4096,"maxDecodedBytes":268435456
         }
-    })).unwrap()
+    }))
+    .unwrap()
 }
 fn image(pixels: [u8; 8]) -> Image {
     Image {
@@ -33,20 +34,24 @@ fn input(kind: Kind) -> Input {
         reviewed: false,
     }
 }
-fn asset(role: &str, order: usize, color: [u8; 8]) -> Value {
+fn asset(_role: &str, order: usize, color: [u8; 8]) -> Value {
     let mut bytes = Vec::new();
     encode::png(&image(color), &mut bytes, false, &Cancel::new()).unwrap();
-    json!({"width":2,"height":1,"x":0,"y":0,"role":role,"order":order,
+    json!({"width":2,"height":1,"hasAlpha":color[3]==0 || color[7]==0,
+        "opaque":color[3]==255 && color[7]==255,"order":order,
         "sha256":format!("{:x}",Sha256::digest(&bytes)),"png":STANDARD.encode(&bytes)})
 }
 fn reply(images: &[Value]) -> Value {
     json!({"version":1,"requestId":"test","state":"succeeded","result":{
-        "model":"test-image","kind":if images.len()==1 {"single"} else {"layers"},"images":images}})
+        "model":"test-image","images":images}})
 }
 fn render(request: &Input, status: &Value) -> Result<Candidate> {
     let bytes = serde_json::to_vec(status).unwrap();
     let output = result::parse(&bytes, "test")?.unwrap();
-    result::decode(request, &caps(), output, &Cancel::new())
+    let cancel = Cancel::new();
+    crate::ai_flow_verify::legacy(request.clone(), &cancel, |raw| {
+        result::decode(&raw, &caps(), output, &cancel)
+    })
 }
 
 #[test]
@@ -138,7 +143,9 @@ fn submit_preserves_reference_order_and_discards_hidden_rgb_and_mask_color() {
     let wire = request.encode(&caps(), &id, &Cancel::new()).unwrap();
     let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
     assert_eq!(body["requestId"], id);
-    assert_eq!(body["operation"], "mask");
+    for key in ["operation", "imageSize", "aspectRatio", "background"] {
+        assert!(body.get(key).is_none());
+    }
     assert_eq!(body["redactionReviewed"], true);
     assert_eq!(body["references"].as_array().unwrap().len(), 2);
     let rgba = |v: &Value| {
@@ -264,17 +271,113 @@ fn reject_fake_layers_bad_geometry_substituted_model_and_tampered_bytes_as_a_gro
     for (path, replacement) in [
         ("/requestId", json!("other")),
         ("/result/model", json!("other")),
-        ("/result/kind", json!("candidates")),
+        ("/result/images/2/hasAlpha", json!(false)),
         ("/result/images/2/order", json!(1)),
-        ("/result/images/2/x", json!(1)),
+        ("/result/images/2/opaque", json!(true)),
         ("/result/images/2/height", json!(2)),
-        ("/result/images/2/role", json!("edited")),
+        ("/result/images/2/width", json!(0)),
         ("/result/images/2/png", json!("AQ==")),
         ("/result/images/2/sha256", json!("f".repeat(64))),
     ] {
         let mut bad = group.clone();
         *bad.pointer_mut(path).unwrap() = replacement;
         assert!(render(&source, &bad).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn raw_controls_caps_and_polish_envelopes_are_version_bound() {
+    let mut caps = caps();
+    assert_eq!(caps.operations, default_all_kinds());
+    caps.operations.clear();
+    caps.validate().unwrap();
+    let src = input(Kind::Edit);
+    let mut raw = RawInput {
+        image: src.image,
+        mask: None,
+        prompt: src.prompt,
+        references: vec![],
+        reviewed: false,
+        background: Some("transparent".into()),
+        image_size: Some("1K".into()),
+        aspect_ratio: Some("16:9".into()),
+    };
+    let cancel = Cancel::new();
+    let bytes = raw.encode(&caps, "id", &cancel).unwrap();
+    let value: Value = serde_json::from_slice(&bytes.bytes).unwrap();
+    assert_eq!(value["background"], "transparent");
+    assert_eq!(value["imageSize"], "1K");
+    assert_eq!(value["aspectRatio"], "16:9");
+    assert!(value.get("operation").is_none() && value.get("mask").is_none());
+    raw.aspect_ratio = Some("13:7".into());
+    assert!(matches!(
+        raw.encode(&caps, "id", &cancel),
+        Err(Fault::Invalid)
+    ));
+    let request = PolishRequest {
+        images: vec![Image {
+            width: 1024,
+            height: 32,
+            pixels: vec![255; 1024 * 32 * 4].into(),
+        }],
+        system_prompt: "plan".into(),
+        user_prompt: "edit".into(),
+        reviewed: true,
+    };
+    let wire = request.encode(&caps, "id", &cancel).unwrap();
+    let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
+    assert_eq!(body["redactionReviewed"], true);
+    assert_eq!(body["configId"], caps.config_id);
+    assert_eq!(body["systemPrompt"], "plan");
+    assert_eq!(body["userPrompt"], "edit");
+    let png = STANDARD
+        .decode(body["images"][0].as_str().unwrap())
+        .unwrap();
+    let reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    assert_eq!((reader.info().width, reader.info().height), (512, 16));
+    let reply = br#"{"version":1,"requestId":"id","model":"vision","content":"ok"}"#;
+    assert_eq!(
+        PolishReply::parse(reply, "id", &caps).unwrap().content,
+        "ok"
+    );
+    assert!(PolishReply::parse(reply, "other", &caps).is_err());
+    caps.polish_model = "pinned".into();
+    assert!(PolishReply::parse(reply, "id", &caps).is_err());
+    assert_eq!(
+        Route::Polish.limits(),
+        ("/v1/ai/images/polish", 16 * MIB / 3 * 4 + 65536, 262144)
+    );
+}
+
+#[test]
+fn raw_limits_are_cumulative_and_metadata_must_match_png() {
+    let group = reply(&[asset("a", 0, [255; 8]), asset("b", 1, [128; 8])]);
+    let bytes = serde_json::to_vec(&group).unwrap();
+    let decode = |caps: &Capabilities| {
+        let cancel = Cancel::new();
+        crate::ai_flow_verify::legacy(input(Kind::Edit), &cancel, |raw| {
+            let out = result::decode(&raw, caps, result::parse(&bytes, "test")?.unwrap(), &cancel)?;
+            assert_eq!(out.images.len(), 2);
+            assert!(!out.images[1].opaque && !out.images[1].has_alpha);
+            Err(Fault::Unknown)
+        })
+        .err()
+    };
+    let mut caps = caps();
+    assert_eq!(decode(&caps), Some(Fault::Unknown));
+    caps.limits.max_decoded_bytes = 15;
+    assert_eq!(decode(&caps), Some(Fault::Limit));
+    caps.limits.max_decoded_bytes = 16;
+    caps.limits.max_output_bytes = STANDARD
+        .decode(group["result"]["images"][0]["png"].as_str().unwrap())
+        .unwrap()
+        .len();
+    assert_eq!(decode(&caps), Some(Fault::Limit));
+    for n in [0, 7] {
+        let body = reply(&vec![asset("item", 0, [255; 8]); n]);
+        assert!(render(&input(Kind::Edit), &body).is_err());
     }
 }
 

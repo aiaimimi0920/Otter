@@ -19,6 +19,7 @@ impl From<StrokeStyle> for Paint {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct Profiles([Paint; 8]);
 impl Default for Profiles {
     fn default() -> Self {
@@ -40,6 +41,48 @@ fn slot(tool: Tool) -> Option<usize> {
     })
 }
 impl Profiles {
+    pub(super) fn record_tool(&mut self, tool: Tool, current: StrokeStyle) {
+        if let Some(s) = slot(tool) {
+            self.0[s] = current.into();
+        }
+    }
+    pub(super) fn apply_tool(&self, tool: Tool, base: StrokeStyle) -> StrokeStyle {
+        let Some(s) = slot(tool) else {
+            return base;
+        };
+        let p = self.0[s];
+        base.with_color(p.color)
+            .with_fill(p.fill)
+            .with_paint_alpha(p.alpha)
+    }
+    pub(super) fn capture_wire(&self) -> [otter_core::tool_style_presets::Paint; 8] {
+        std::array::from_fn(|i| {
+            let p = self.0[i];
+            otter_core::tool_style_presets::Paint {
+                color: p.color,
+                fill: p.fill,
+                stroke_alpha: p.alpha.stroke(),
+                fill_alpha: p.alpha.fill(),
+            }
+        })
+    }
+    pub(super) fn apply_wire(
+        &mut self,
+        slots: &[otter_core::tool_style_presets::Paint; 8],
+    ) -> Result<(), &'static str> {
+        let mut next = self.0;
+        for (dst, src) in next.iter_mut().zip(slots.iter()) {
+            let alpha = PaintAlpha::new(src.stroke_alpha, src.fill_alpha)
+                .ok_or("Invalid tool paint alpha")?;
+            *dst = Paint {
+                color: src.color,
+                fill: src.fill,
+                alpha,
+            };
+        }
+        self.0 = next;
+        Ok(())
+    }
     pub(super) fn remove(&mut self, color: Color, alpha: u8) {
         for paint in &mut self.0 {
             *paint = super::reset::reset(

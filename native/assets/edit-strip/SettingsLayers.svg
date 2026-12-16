@@ -1,0 +1,7 @@
+<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2.2" y="2.0" width="4.2" height="4.0" rx="0.9" />
+        <rect x="9.6" y="6.0" width="4.2" height="3.4" rx="0.8" />
+        <rect x="9.6" y="10.8" width="4.2" height="3.4" rx="0.8" />
+        <path d="M4.3 6.0v6.5h5.3" />
+        <path d="M4.3 7.7h5.3" />
+    </svg>

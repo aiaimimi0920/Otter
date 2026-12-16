@@ -233,6 +233,7 @@ pub(in crate::desktop) unsafe fn thumbnail(canvas: &Canvas) -> Result<Image> {
                     Some(annotations::RasterScene {
                         opacity: 1.0,
                         allow_blur: true,
+                        individual_planes: true,
                         sharp: &mut |_| {
                             let _restore = render_frame::save_transform(t);
                             t.SetTransform(&original);

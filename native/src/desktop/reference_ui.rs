@@ -108,56 +108,24 @@ pub(super) unsafe fn preferences(
     }
     Ok(())
 }
-pub(super) unsafe fn append_menu(menu: HMENU, state: &State) -> Result<()> {
-    let view = state.frozen_library.borrow();
-    let available = !view.busy && view.source.is_some();
-    let flags = MF_STRING | if available { MF_ENABLED } else { MF_GRAYED };
-    let layered = state.canvas.borrow().editor.pin_layers().is_some();
-    AppendMenuW(
-        menu,
-        flags
-            | if state.is_art() || layered {
-                MF_GRAYED
-            } else {
-                MF_ENABLED
-            },
-        RECYCLE,
-        &HSTRING::from(crate::ui_text::text(if layered {
-            "pin-layer-recycle-menu"
-        } else {
-            "workspace-menu-close"
-        })),
-    )?;
-    // The frozen library's original worker replaces placeholder submenus and asynchronously determines favorite/unfavorite state.
-    AppendMenuW(
-        menu,
-        flags,
-        RECYCLE_ROOT,
-        &HSTRING::from(crate::ui_text::text("workspace-menu-recycle-bin")),
-    )?;
-    AppendMenuW(
-        menu,
-        flags,
-        CLEAR_RECYCLE,
-        &HSTRING::from(crate::ui_text::text("workspace-menu-clear-recycle")),
-    )?;
-    AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+pub(super) unsafe fn append_menu(menu: HMENU, _state: &State) -> Result<()> {
     AppendMenuW(
         menu,
         MF_STRING | MF_GRAYED,
         SET,
-        &HSTRING::from(crate::ui_text::text("workspace-menu-favorite")),
-    )?;
+        &HSTRING::from(crate::ui_text::text("library-add-favorite")),
+    )
+}
+pub(super) unsafe fn append_close(menu: HMENU, state: &State) -> Result<()> {
+    let view = state.frozen_library.borrow();
+    let enabled = !view.busy
+        && view.source.is_some()
+        && !state.is_art()
+        && state.canvas.borrow().editor.pin_layers().is_none();
     AppendMenuW(
         menu,
-        flags,
-        REFERENCE_ROOT,
-        &HSTRING::from(crate::ui_text::text("workspace-menu-favorites")),
-    )?;
-    AppendMenuW(
-        menu,
-        flags,
-        CLEAR_REFERENCE,
-        &HSTRING::from(crate::ui_text::text("workspace-menu-clear-favorites")),
+        MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED },
+        RECYCLE,
+        &HSTRING::from(crate::ui_text::text("workspace-menu-close")),
     )
 }

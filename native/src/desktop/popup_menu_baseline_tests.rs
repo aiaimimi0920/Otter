@@ -1,61 +1,56 @@
 //! Check the pin contributions in the final owner-drawn menu tree.
 use super::*;
 use crate::desktop::{context_menu, reference_ui as reference};
-struct Menu(HMENU);
-impl Drop for Menu {
-    fn drop(&mut self) {
-        unsafe {
-            DestroyMenu(self.0).unwrap();
-        }
-    }
-}
 #[test]
-fn pin_tree_matches_main_order_and_only_adds_clipboard() {
+fn final_pin_tree_retains_favorite_binding_without_tray_or_clipboard_roots() {
+    use crate::desktop::{copy_job, group_lock, pin_egress_shortcuts as out, pin_palette_dock};
     unsafe {
-        let state = State::new(None, true).unwrap();
-        let menu = Menu(CreatePopupMenu().unwrap());
-        AppendMenuW(
-            menu.0,
-            MF_STRING,
-            context_menu::EXPORT,
-            &windows::core::HSTRING::from(crate::ui_text::text("common-save")),
+        let state = State::new(
+            Some(crate::image_decode::Image {
+                width: 8,
+                height: 8,
+                pixels: vec![255; 256].into(),
+            }),
+            true,
         )
         .unwrap();
-        reference::append_menu(menu.0, &state).unwrap();
-        let tree = contents(&state, menu.0, false).unwrap().tree;
-        let labels: Vec<_> = tree.iter().map(|item| item.label.as_str()).collect();
-        let history_label = format!("{}\tCtrl+H", crate::ui_text::text("capture-history-menu"));
-        assert_eq!(
-            labels,
-            [
-                crate::ui_text::text("common-save"),
-                crate::ui_text::text("common-close"),
-                crate::ui_text::text("library-recycle-bin"),
-                crate::ui_text::text("library-empty-recycle-bin"),
-                "",
-                crate::ui_text::text("library-add-favorite"),
-                crate::ui_text::text("library-favorites"),
-                crate::ui_text::text("library-empty-favorites"),
-                "",
-                crate::ui_text::text("clipboard-history"),
-                history_label.as_str(),
-            ]
-        );
-        for i in [2, 6, 9] {
-            assert!(tree[i].children.is_some());
+        let menu = context_menu::build(&state).unwrap();
+        let contents = contents(&state, menu.0, false).unwrap();
+        assert!(contents.history.is_none() && contents.frozen.is_some());
+        let t = contents.tree;
+        assert_eq!(t.len(), 12);
+        for (i, id) in [
+            (0, copy_job::COMMAND),
+            (1, out::PUSH),
+            (2, context_menu::EXPORT),
+            (5, pin_palette_dock::COMMAND),
+            (6, out::PRINT),
+            (8, reference::SET),
+            (9, group_lock::pin::COMMAND),
+            (11, reference::RECYCLE),
+        ] {
+            assert_eq!(t[i].command, id, "row {i}");
         }
-        assert!(tree[10].children.is_none());
-        assert!(tree[10].enabled);
-        assert_eq!(
-            tree[10].command,
-            crate::desktop::capture_history_ui::COMMAND
-        );
-        for i in [4, 8] {
-            assert!(tree[i].separator);
+        assert!(!t[8].enabled);
+        for i in [3, 7, 10] {
+            assert!(t[i].separator)
         }
-        assert_eq!(tree[1].command, reference::RECYCLE);
-        assert_eq!(tree[3].command, reference::CLEAR_RECYCLE);
-        assert_eq!(tree[7].command, reference::CLEAR_REFERENCE);
-        assert!(!tree[5].enabled); // Background indexing is incomplete; do not guess favorite status.
+        for (i, key) in [
+            (0, "Ctrl+C"),
+            (1, "Ctrl+Shift+L"),
+            (2, "Ctrl+S"),
+            (6, "Ctrl+P"),
+        ] {
+            assert!(
+                t[i].label.ends_with(&format!("\t{key}")),
+                "{:?}",
+                t[i].label
+            )
+        }
+        let arts = t[4].children.as_ref().unwrap();
+        assert_eq!(arts.len(), 1);
+        assert_eq!(arts[0].command, crate::desktop::capability_catalog::COMMAND);
+        assert!(arts[0].label.ends_with("\tShift+1"));
+        assert_eq!(t.iter().filter(|i| i.children.is_some()).count(), 1);
     }
 }

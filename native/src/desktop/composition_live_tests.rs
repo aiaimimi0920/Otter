@@ -64,7 +64,7 @@ fn live_chrome_gpu_pixels_match_theme_and_never_pollute_source_snapshot() {
         let protection: ID3D11Multithread = device.GetImmediateContext().unwrap().cast().unwrap();
         let _ = protection.SetMultithreadProtected(true);
         let frame = sized_frame(&device, [60, 50, 40, 255], 4, 2);
-        let surface = Surface::new(
+        let mut surface = Surface::new(
             window.0,
             D2D_SIZE_U {
                 width: 128,
@@ -103,6 +103,13 @@ fn live_chrome_gpu_pixels_match_theme_and_never_pollute_source_snapshot() {
             .all(|pixel| pixel == [60, 50, 40, 255]));
         surface.draw_chrome(true).unwrap();
         assert_eq!(pixels(&surface), bytes);
+        surface
+            .resize(D2D_SIZE_U {
+                width: 240,
+                height: 120,
+            })
+            .unwrap();
+        assert_watch_pixels(&surface);
         let raw =
             crate::live_texture::readback::read(frame, &std::sync::atomic::AtomicBool::new(false))
                 .unwrap();
@@ -123,6 +130,91 @@ fn live_chrome_gpu_pixels_match_theme_and_never_pollute_source_snapshot() {
         }
     }
 }
+unsafe fn assert_watch_pixels(surface: &Surface) {
+    use chrome::{ChromeFlags, WatchFeed, WatchRule};
+    let flags = ChromeFlags {
+        alert: Some((WatchRule::Change, 800)),
+        armed: Some((Some(WatchRule::Change), WatchFeed::Active, true)),
+        dpi: 96,
+        selected: false,
+        corner_hovered: true,
+        unpinned_topmost: false,
+    };
+    let source = [60, 50, 40, 255];
+    surface.draw_pin_chrome(false, flags).unwrap();
+    assert!(pixels(surface).chunks_exact(4).all(|p| p == source));
+    let (w, h) = (240usize, 120usize);
+    for f in [
+        flags,
+        ChromeFlags {
+            alert: None,
+            ..flags
+        },
+        ChromeFlags {
+            alert: None,
+            armed: Some((Some(WatchRule::Green), WatchFeed::Held, true)),
+            ..flags
+        },
+        ChromeFlags {
+            alert: None,
+            armed: Some((None, WatchFeed::Failed, false)),
+            ..flags
+        },
+    ] {
+        surface.draw_pin_chrome(true, f).unwrap();
+        let data = pixels(surface);
+        let at = |x: usize, y: usize| &data[(y * w + x) * 4..(y * w + x + 1) * 4];
+        if f.alert.is_some() {
+            for (&actual, expected) in at(w / 2, 0).iter().zip([17, 171, 241, 255]) {
+                assert!(
+                    actual.abs_diff(expected) <= 2,
+                    "amber edge: {:?}",
+                    at(w / 2, 0)
+                );
+            }
+        }
+        for (x, y) in [(8, 8), (w / 2, 12), (w - 28, 12), (w / 2, h / 2)] {
+            assert_eq!(at(x, y), source, "({x},{y}) {f:?}");
+        }
+        for y in 2..h - 2 {
+            for x in 2..w - 2 {
+                let (dx, dy) = (x.min(w - 1 - x), y.min(h - 1 - y));
+                // 20 px arms with the existing 2 px extension and 6.5 px casing.
+                if (dx < 22 && dy < 7) || (dy < 22 && dx < 7) {
+                    continue;
+                }
+                assert_eq!(at(x, y), source, "({x},{y}) {f:?}");
+            }
+        }
+    }
+    surface
+        .draw_pin_chrome(
+            true,
+            ChromeFlags {
+                dpi: 96,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let pinned = pixels(surface);
+    let pinned_top = &pinned[(w / 2) * 4..(w / 2 + 1) * 4];
+    surface
+        .draw_pin_chrome(
+            true,
+            ChromeFlags {
+                unpinned_topmost: true,
+                dpi: 96,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let unpinned = pixels(surface);
+    let at = |x: usize, y: usize| &unpinned[(y * w + x) * 4..(y * w + x + 1) * 4];
+    assert_ne!(at(w / 2, 0), pinned_top);
+    assert_eq!(at(8, 8), source);
+    assert_eq!(at(w / 2, h / 2), source);
+}
+
 #[test]
 fn hidden_live_surface_draws_shared_gpu_pixels_reuses_bitmap_and_retains_budget_owner() {
     let _apartment = Apartment::new().unwrap();

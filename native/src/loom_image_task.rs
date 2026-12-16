@@ -33,6 +33,7 @@ pub(crate) enum Route {
     Submit,
     Poll,
     Cancel,
+    Polish,
 }
 impl Route {
     pub(crate) fn limits(&self) -> (&'static str, usize, usize) {
@@ -40,6 +41,7 @@ impl Route {
             Self::Submit => ("/v1/ai/images/submit", MAX_INPUT / 3 * 4 + 65536, 65536),
             Self::Poll => ("/v1/ai/images/poll", 256, MAX_JSON),
             Self::Cancel => ("/v1/ai/images/cancel", 256, 65536),
+            Self::Polish => ("/v1/ai/images/polish", 16 * MIB / 3 * 4 + 65536, 262144),
         }
     }
 }
@@ -54,6 +56,64 @@ pub(crate) enum Kind {
     Layers,
     ExtractAndFill,
 }
+fn default_all_kinds() -> Vec<Kind> {
+    use Kind::*;
+    vec![Edit, Mask, Reference, Extract, Layers, ExtractAndFill]
+}
+
+#[derive(Clone)]
+pub(crate) struct RawInput {
+    pub image: Image,
+    pub references: Vec<Image>,
+    pub mask: Option<Pixels>,
+    pub prompt: Zeroizing<String>,
+    pub reviewed: bool,
+    pub background: Option<String>,
+    pub image_size: Option<String>,
+    pub aspect_ratio: Option<String>,
+}
+
+pub(crate) struct DecodedPlane {
+    pub image: Image,
+    /// At least one fully clear pixel, not merely an alpha channel.
+    pub has_alpha: bool,
+    pub opaque: bool,
+}
+pub(crate) struct RawOutput {
+    pub images: Vec<DecodedPlane>,
+}
+pub(crate) struct PolishRequest {
+    pub system_prompt: String,
+    pub user_prompt: String,
+    pub images: Vec<Image>,
+    pub reviewed: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PolishReply {
+    version: u8,
+    request_id: String,
+    pub model: String,
+    pub content: String,
+}
+impl PolishReply {
+    fn parse(data: &[u8], id: &str, caps: &Capabilities) -> Result<Self> {
+        let reply: Self = serde_json::from_slice(data).map_err(|_| Fault::Invalid)?;
+        if reply.version != 1
+            || reply.request_id != id
+            || reply.content.trim().is_empty()
+            || reply.content.contains('\0')
+            || reply.model.is_empty()
+            || reply.model.len() > 256
+            || !reply.model.bytes().all(|b| b.is_ascii_graphic())
+            || (!caps.polish_model.is_empty() && reply.model != caps.polish_model)
+        {
+            return Err(Fault::Invalid);
+        }
+        Ok(reply)
+    }
+}
+
 pub(crate) struct Candidate {
     pub size: (u32, u32),
     pub kind: Kind,
@@ -107,6 +167,9 @@ pub(crate) struct Capabilities {
     pub model: String,
     authorized: bool,
     configured: bool,
+    #[serde(default)]
+    pub polish_model: String,
+    #[serde(default = "default_all_kinds")]
     pub operations: Vec<Kind>,
     verification: String,
     timeout_seconds: u64,
@@ -119,13 +182,26 @@ impl Capabilities {
     pub(crate) fn max_refs(&self) -> usize {
         self.limits.max_references.min(MAX_REFS)
     }
+    pub(crate) fn admit_output(&self, image: &Image, count: usize) -> Result<()> {
+        if count > self.limits.max_layers
+            || image.pixels.len().saturating_mul(count) > self.limits.max_decoded_bytes
+        {
+            return Err(Fault::Limit);
+        }
+        admit_output(image, count)
+    }
     fn validate(&self) -> Result<()> {
-        if !self.authorized || !self.configured || self.operations.is_empty() {
+        if !self.authorized || !self.configured {
             return Err(Fault::Denied);
         }
         let valid =
             |s: &str| !s.is_empty() && s.len() <= 256 && s.bytes().all(|b| b.is_ascii_graphic());
         let url = url::Url::parse(self.gateway()).map_err(|_| Fault::Invalid)?;
+        let has_duplicate_ops = self
+            .operations
+            .iter()
+            .enumerate()
+            .any(|(i, op)| self.operations[..i].contains(op));
         if self.version != 1
             || !matches!(self.channel.as_str(), "gateway1" | "gateway2")
             || !matches!(url.scheme(), "http" | "https")
@@ -138,15 +214,35 @@ impl Capabilities {
             || self.config_id.len() != 64
             || !self.config_id.bytes().all(|b| b.is_ascii_hexdigit())
             || !valid(&self.model)
+            || (!self.polish_model.is_empty() && !valid(&self.polish_model))
             || !self.limits.formats.iter().any(|format| format == "png")
             || self.verification != "unverified"
             || self.operations.len() > 6
+            || has_duplicate_ops
+            || self.limits.max_side == 0
+            || self.limits.max_image_bytes == 0
+            || self.limits.max_input_bytes == 0
+            || self.limits.max_output_bytes == 0
+            || self.limits.max_decoded_bytes == 0
+            || self.limits.max_prompt_bytes == 0
+            || self.limits.max_layers == 0
             || !(1..=900).contains(&self.timeout_seconds)
         {
             return Err(Fault::Invalid);
         }
         Ok(())
     }
+}
+
+// Peak decode includes the poll envelope, compressed bytes and decoder scratch.
+pub(crate) fn admit_output(image: &Image, count: usize) -> Result<()> {
+    let estimate = image.pixels.len().saturating_mul(count);
+    if estimate > 256 * MIB {
+        return Err(Fault::Limit);
+    }
+    let _admission =
+        pixels::reserve(estimate + MAX_JSON + MAX_OUTPUT + 8 * MIB).ok_or(Fault::Limit)?;
+    Ok(())
 }
 
 pub(crate) struct Target {
@@ -200,8 +296,11 @@ impl Target {
         cancel: &Cancel,
         recheck: impl FnOnce() -> bool,
     ) -> Result<Candidate> {
-        let request_id = encode::request_id()?;
-        let wire = input.encode(&self.caps, &request_id, cancel)?;
+        input.check_kind(&self.caps)?;
+        crate::ai_flow_verify::legacy(input, cancel, |raw| self.execute_raw(raw, cancel, recheck))
+    }
+
+    fn authorize(&self, cancel: &Cancel, recheck: impl FnOnce() -> bool) -> Result<()> {
         let fresh = Self::discover(cancel)?;
         if !self.local.same_authority(&fresh.local)
             || self.loom_id != fresh.loom_id
@@ -210,6 +309,35 @@ impl Target {
         {
             return Err(Fault::Changed);
         }
+        if cancel.is_stopped() {
+            return Err(Fault::Stopped);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn polish(
+        &self,
+        input: PolishRequest,
+        cancel: &Cancel,
+        recheck: impl FnOnce() -> bool,
+    ) -> Result<PolishReply> {
+        let id = encode::request_id()?;
+        let wire = input.encode(&self.caps, &id, cancel)?;
+        self.authorize(cancel, recheck)?;
+        let _lease = pixels::reserve(Route::Polish.limits().2).ok_or(Fault::Limit)?;
+        let reply = self.local.image_task(Route::Polish, &wire.bytes, cancel)?;
+        PolishReply::parse(&reply, &id, &self.caps)
+    }
+
+    pub(crate) fn execute_raw(
+        &self,
+        input: RawInput,
+        cancel: &Cancel,
+        recheck: impl FnOnce() -> bool,
+    ) -> Result<RawOutput> {
+        let request_id = encode::request_id()?;
+        let wire = input.encode(&self.caps, &request_id, cancel)?;
+        self.authorize(cancel, recheck)?;
         let query = serde_json::to_vec(&serde_json::json!({"version":1,"requestId":request_id}))
             .map_err(|_| Fault::Invalid)?;
         let deadline = Instant::now() + Duration::from_secs(self.caps.timeout_seconds + 10);
@@ -234,6 +362,7 @@ impl Target {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Input {
     pub image: Image,
     pub references: Vec<Image>,

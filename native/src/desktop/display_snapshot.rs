@@ -64,6 +64,7 @@ pub(super) struct Stamp {
     style: super::export::style::Snapshot,
     rulers: Option<Rulers>,
     translation: Option<Arc<()>>,
+    spotlight_hydrated: bool,
 }
 fn translation_id(canvas: &Canvas, frame: Option<&Frame>) -> Option<Arc<()>> {
     super::translation_layer::visible(canvas, frame).map(|t| t.0.identity.clone())
@@ -81,6 +82,7 @@ impl Stamp {
             && self.opacity == other.opacity
             && self.style == other.style
             && self.rulers == other.rulers
+            && self.spotlight_hydrated == other.spotlight_hydrated
             && same_id(self.translation.as_ref(), other.translation.as_ref())
             && match (&self.display, &other.display) {
                 (None, None) => true,
@@ -98,6 +100,7 @@ impl Stamp {
             rulers: frame
                 .is_none()
                 .then_some(Rulers::Output(canvas.ruler.list.output_revision)),
+            spotlight_hydrated: canvas.editor.spotlight_blur_image().is_some(),
         }
     }
     /// The parked/moving pin can display local-only rulers; its cache is not an output.
@@ -129,6 +132,7 @@ impl Stamp {
                         && enabled == canvas.ruler.enabled
                 }
             })
+            && self.spotlight_hydrated == canvas.editor.spotlight_blur_image().is_some()
             && settled(canvas)
             && match (&self.display, frame) {
                 (None, None) => true,

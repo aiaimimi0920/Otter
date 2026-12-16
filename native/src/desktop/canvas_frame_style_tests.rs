@@ -13,6 +13,50 @@ fn read(c: &mut Canvas) -> Pixels {
     c.target.as_ref().unwrap().surface.readback_for_test()
 }
 #[test]
+fn pin_layer_canvas_pixels_move_scale_rotate_and_scrub_without_mutating_history() {
+    use crate::{
+        desktop::application::pin_layer_actions::preview, editor::scene_tree::SceneNodeId,
+    };
+    use otter_runtime::pin_layers::Edit;
+    software_tests::fixture_mode(true, |s, hwnd| {
+        let mut c = s.canvas.borrow_mut();
+        c.viewport = Viewport {
+            origin: Point::default(),
+            scale: 10.,
+        };
+        // Default-locked `原图` rejects accidental preview transforms until explicitly unlocked.
+        preview::transform(&mut c, Edit::Move(2, 0));
+        assert!(c.layer_preview.is_none());
+        assert!(c
+            .editor
+            .toggle_scene_node_locked(&SceneNodeId::Layer(1))
+            .unwrap());
+        let stamp = c.editor.document_stamp();
+        for (edit, edge, center) in [
+            (Edit::Move(2, 0), 0, 166),
+            (Edit::Scale(50), 0, 166),
+            (Edit::Rotate90, 166, 166),
+            (Edit::Opacity(97), 97, 97),
+        ] {
+            preview::transform(&mut c, edit.clone());
+            assert!(c.layer_preview.is_some(), "{edit:?}");
+            c.paint(hwnd, 80, 80, 96).unwrap();
+            let p = read(&mut c);
+            for (x, expected) in [(10, edge), (40, center)] {
+                let alpha = at(&p, x, 40)[3];
+                assert!(alpha.abs_diff(expected) <= 1, "{edit:?} x={x}: {alpha}");
+            }
+            assert!(stamp.matches(&c.editor));
+            c.cancel_gesture();
+            assert!(c.layer_preview.is_none());
+        }
+        c.paint(hwnd, 80, 80, 96).unwrap();
+        assert_eq!(at(&read(&mut c), 10, 40), &[30, 60, 90, 255]);
+        assert!(c.editor.undo() && !c.editor.undo());
+    });
+}
+
+#[test]
 fn unresolved_frame_does_not_paint_retained_or_fallback_pixels() {
     software_tests::fixture_mode(true, |state, hwnd| {
         let mut c = state.canvas.borrow_mut();

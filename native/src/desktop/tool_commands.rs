@@ -1,5 +1,6 @@
 //! Menus/keyboards share tool-command mapping, without selecting tools through simulated keys.
 use crate::editor::Tool;
+pub(in crate::desktop) const AUTO_REDACT_SENSITIVE: usize = 0x21f7;
 pub(in crate::desktop) const SOLID_REDACT: usize = 0x21f5;
 pub(in crate::desktop) const CALLOUT: usize = 0x21f6;
 pub(super) struct ToolCommand {

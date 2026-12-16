@@ -28,7 +28,7 @@ pub unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     match std::panic::catch_unwind(|| {
         let mut animated = false;
         let result = dispatch(hwnd, msg, wp, lp, &mut animated);
-        geometry::after_dispatch(hwnd, msg, lp, animated);
+        geometry::after_dispatch(hwnd, msg, wp, lp, animated);
         result
     }) {
         Ok(value) => value,
@@ -183,6 +183,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
     if let Some(result) = super::pin_window::dispatch_minified(hwnd, state, msg, lp) {
         return result;
     }
+    if let Some(result) = super::pin_ai_spatial::dispatch_host_message(hwnd, state, msg, wp) {
+        return result;
+    }
     if let Some(result) = geometry::dispatch(hwnd, state, msg, wp, lp) {
         return result;
     }
@@ -199,13 +202,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             LRESULT(0)
         }
         WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN | WM_RBUTTONDOWN => {
-            if !focus_host(hwnd, state) {
-                return LRESULT(0);
-            }
-            if msg == WM_NCLBUTTONDOWN {
-                let _ = super::priority_input::refresh(hwnd, state, true);
-            }
-            DefWindowProcW(hwnd, msg, wp, lp)
+            super::pin_ai_spatial::dispatch_frame_button(hwnd, state, msg, wp, lp)
         }
         WM_NCHITTEST if state.canvas.borrow().pinned => {
             LRESULT(super::edit_mode::hit_test(hwnd, state, lp) as isize)
@@ -247,6 +244,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             if !focus_host(hwnd, state) || !super::display_edit::prepare(state) {
                 return LRESULT(0);
             }
+            super::pin_ai_spatial::hide_orb_instant(state);
             if state.canvas.borrow().tool == Tool::Select
                 && !state.canvas.borrow().crop_mode
                 && GetKeyState(VK_SHIFT.0 as i32) < 0
@@ -258,6 +256,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
                 if changed {
                     if state.canvas.borrow().marquee.is_some() {
                         SetCapture(hwnd);
+                    } else {
+                        super::pin_ai_spatial::clear_recent_element(state);
+                        super::pin_ai_spatial::observe_canvas_selection(hwnd, state, false);
                     }
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
@@ -310,31 +311,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             }
             LRESULT(0)
         }
-        WM_LBUTTONUP => {
-            let changed = {
-                let mut canvas = state.canvas.borrow_mut();
-                let time = canvas.message_clock.advance(GetMessageTime() as u32);
-                canvas.pointer_up_at(
-                    logical_point(hwnd, lp),
-                    GetKeyState(VK_SHIFT.0 as i32) < 0,
-                    GetKeyState(VK_CONTROL.0 as i32) < 0,
-                    time,
-                )
-            };
-            super::erase_input::submit(hwnd, state);
-            super::resize_input::submit_pending(hwnd, state);
-            super::crop_apply::submit(hwnd, state);
-            if let Err(error) = super::crop_window::sync(hwnd, state) {
-                eprintln!("native-crop-window: {error}");
-            }
-            if GetCapture() == hwnd {
-                let _ = ReleaseCapture();
-            }
-            if changed {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            LRESULT(0)
-        }
+        WM_LBUTTONUP => super::pin_ai_spatial::target::dispatch_pointer_up(hwnd, state, lp),
         WM_CANCELMODE | WM_KILLFOCUS => {
             let changed = state.canvas.borrow_mut().cancel_gesture();
             if GetCapture() == hwnd {
@@ -342,6 +319,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             }
             if changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            if msg == WM_CANCELMODE {
+                super::pin_ai_spatial::hide_orb_instant(state);
             }
             LRESULT(0)
         }
@@ -359,6 +339,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             if changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
+            super::pin_ai_spatial::observe_canvas_selection(hwnd, state, true);
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -367,6 +348,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             }
             let control = GetKeyState(VK_CONTROL.0 as i32) < 0;
             let key = wp.0 as u32;
+            if key == VK_ESCAPE.0 as u32 && super::pin_layer_tree_view::escape(hwnd, state) {
+                return LRESULT(0);
+            }
             if key == VK_ESCAPE.0 as u32 && super::pin_window::close_on_escape(hwnd, state, lp) {
                 return LRESULT(0);
             }

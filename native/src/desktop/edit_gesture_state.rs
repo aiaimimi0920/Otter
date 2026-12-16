@@ -13,6 +13,10 @@ impl Canvas {
             self.clear_scale_display();
         }
         let rotated = self.rotation_drag.take().is_some();
+        let faded = self.opacity_drag.take().is_some();
+        self.layer_preview = None;
+        let layer_drag =
+            self.layer_canvas_drag.take().is_some() | self.layer_edit_pending.take().is_some();
         let erased = self.erase_gesture.take().is_some() | self.erase_pending.take().is_some();
         self.selection_effect_preview = None;
         self.group_translation = None;
@@ -27,6 +31,8 @@ impl Canvas {
             || moved
             || erased
             || rotated
+            || faded
+            || layer_drag
             || scaled
             || cropped
             || marquee
@@ -75,6 +81,8 @@ impl Canvas {
         self.tool = tool;
         if tool == Tool::Select {
             self.selection_enabled = true;
+        } else {
+            self.layer_tree_edit = false;
         }
         self.selected = None;
         self.multi_selection = None;

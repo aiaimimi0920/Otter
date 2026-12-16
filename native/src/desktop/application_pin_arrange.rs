@@ -10,7 +10,7 @@ use windows::Win32::{Graphics::Gdi::*, UI::HiDpi::GetDpiForWindow};
 #[path = "application_pin_click.rs"]
 mod click;
 #[path = "application_pin_compare.rs"]
-mod compare;
+pub(in crate::desktop) mod compare;
 #[path = "application_pin_arrange_menu.rs"]
 pub(super) mod menu;
 #[path = "pin_arrange_palette.rs"]

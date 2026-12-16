@@ -92,7 +92,9 @@ impl Application {
             .loom_mcp_worker
             .bind_notify(self.execution_wake.callback());
         state
-            .pin_ai_worker
+            .pin_ai_spatial
+            .borrow_mut()
+            .worker
             .bind_notify(self.execution_wake.callback());
         state.edit_palette = self.edit_palette.clone();
         state.naming = self.naming.clone();
@@ -122,6 +124,9 @@ impl Application {
         state.shortcut_policy = self.shortcut_policy.clone();
         state.pin_interaction = self.pin_interaction.clone();
         state.appearance = self.appearance.clone();
+        state
+            .appearance
+            .sync_to_canvas(&mut state.canvas.borrow_mut());
         state.shortcut_display = self.shortcut_display.clone();
         state.tray.recovery = self.tray_recovery.clone();
         state.tray.clear_pins = self.clear_pins.clone();

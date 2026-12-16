@@ -17,6 +17,73 @@ unsafe fn window() -> (Source<Texture>, LiveWindow) {
     SendMessageW(window.hwnd, WM_PAINT, None, None);
     (source, window)
 }
+#[test]
+fn live_topmost_defaults_and_corner_command_respect_group_and_menu_guards() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
+        assert!(!is_topmost(HWND::default()));
+        for positioned in [false, true] {
+            let source = Source::new();
+            let consumer = source.subscribe().unwrap();
+            let window = if positioned {
+                LiveWindow::new_at(
+                    consumer,
+                    RECT {
+                        left: 10,
+                        top: 20,
+                        right: 138,
+                        bottom: 148,
+                    },
+                )
+            } else {
+                LiveWindow::new(consumer, 128, 128)
+            }
+            .unwrap();
+            let (hwnd, state) = (window.hwnd, &*window.state);
+            let mut initial = RECT::default();
+            GetWindowRect(hwnd, &mut initial).unwrap();
+            let check = |expected: bool, enabled: bool| {
+                let items = streamlined_items(hwnd, state);
+                let item = items.iter().find(|i| i.command == TOPMOST_CMD).unwrap();
+                assert_eq!(item.label, crate::ui_text::text("live-menu-topmost"));
+                assert_eq!((item.checked, item.enabled), (expected, enabled));
+                let flags =
+                    GetMenuState(GetSystemMenu(hwnd, false), TOPMOST_CMD as u32, MF_BYCOMMAND);
+                assert_ne!(flags, u32::MAX);
+                assert_eq!(flags & MF_CHECKED.0 != 0, expected);
+                assert_eq!(is_topmost(hwnd), expected);
+                assert_eq!(state.chrome_flags(hwnd).unpinned_topmost, !expected);
+                let mut rect = RECT::default();
+                GetWindowRect(hwnd, &mut rect).unwrap();
+                assert_eq!(rect, initial);
+                assert!(!IsWindowVisible(hwnd).as_bool());
+            };
+            let toggle = || {
+                SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(TOPMOST_CMD)), None);
+            };
+            check(true, true);
+            toggle();
+            check(false, true);
+            for guard in [&state.group_locked, &state.group_hidden] {
+                guard.set(true);
+                toggle();
+                check(false, false);
+                guard.set(false);
+            }
+            show_with(hwnd, state, |_| {
+                toggle();
+                check(false, true);
+                TOPMOST_CMD
+            });
+            check(true, true);
+            SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(TOPMOST_CMD | 3)), None);
+            check(false, true);
+            toggle();
+            check(true, true);
+        }
+    });
+}
+
 unsafe fn label(hwnd: HWND) -> String {
     let mut value = [0u16; 128];
     let count = GetMenuStringW(
@@ -288,22 +355,32 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
         window.state.pin.selected.set(false);
 
         // Streamlined themed menu keeps only high-frequency actions and reflects toggle checkmarks.
-        let win_cmds: Vec<usize> = streamlined_items(&window.state)
+        let win_cmds: Vec<usize> = streamlined_items(window.hwnd, &window.state)
             .into_iter()
             .filter(|item| !item.separator)
             .map(|item| item.command)
             .collect();
         assert_eq!(
             win_cmds,
-            vec![input::TOGGLE, LIVE_BOARD_CMD, 0x1fe0, 0x1fd0, 0x1fc0]
+            vec![
+                input::TOGGLE,
+                LIVE_BOARD_CMD,
+                TOPMOST_CMD,
+                0x1fe0,
+                0x1fd0,
+                0x1fc0
+            ]
         );
         let (_region_source, region_win) = self::window();
-        let region_cmds: Vec<usize> = streamlined_items(&region_win.state)
+        let region_cmds: Vec<usize> = streamlined_items(region_win.hwnd, &region_win.state)
             .into_iter()
             .filter(|item| !item.separator)
             .map(|item| item.command)
             .collect();
-        assert_eq!(region_cmds, vec![LIVE_BOARD_CMD, 0x1fe0, 0x1fd0, 0x1fc0]);
+        assert_eq!(
+            region_cmds,
+            vec![LIVE_BOARD_CMD, TOPMOST_CMD, 0x1fe0, 0x1fd0, 0x1fc0]
+        );
 
         // A queued menu selection must not start source control after drawing has taken over.
         region_win.allow_input().unwrap();
@@ -311,7 +388,7 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
         command(LIVE_BOARD_CMD);
         assert!(region_win.state.pin.board.blocks_source_input());
         assert!(
-            !streamlined_items(&region_win.state)
+            !streamlined_items(region_win.hwnd, &region_win.state)
                 .into_iter()
                 .find(|item| item.command == input::TOGGLE)
                 .unwrap()
@@ -325,35 +402,12 @@ fn live_board_command_is_distinct_from_source_toggle_and_recovers_input() {
         command(input::TOGGLE);
         assert_eq!(region_win.take_input_request(), Some(true));
 
-        // Intro guide banner arms on show and auto-dismisses once `LIVE_GUIDE_TIMER` fires.
-        pin::arm_intro_guide(window.hwnd, &window.state);
-        assert!(window.state.chrome_flags().show_guide);
-        window.state.group_locked.set(true);
-        SendMessageW(
-            window.hwnd,
-            WM_TIMER,
-            Some(WPARAM(
-                crate::desktop::composition::live::chrome::LIVE_GUIDE_TIMER,
-            )),
-            None,
-        );
-        assert!(!window.state.chrome_flags().show_guide);
-        window.state.group_locked.set(false);
-
-        // When viewport presentation is active, corner hover toggles guide visibility.
-        let corner_lp = LPARAM(2 | (2 << 16));
-        if corner(window.hwnd, &window.state, corner_lp) {
-            SendMessageW(window.hwnd, WM_MOUSEMOVE, None, Some(corner_lp));
-            assert!(window.state.pin.guide.corner_hovered.get());
-            assert!(window.state.chrome_flags().show_guide);
-            SendMessageW(
-                window.hwnd,
-                WM_MOUSEMOVE,
-                None,
-                Some(LPARAM(64 | (64 << 16))),
-            );
-            assert!(!window.state.pin.guide.corner_hovered.get());
-            assert!(!window.state.chrome_flags().show_guide);
+        let hot = || window.state.chrome_flags(window.hwnd).corner_hovered;
+        for exit in [windows::Win32::UI::Controls::WM_MOUSELEAVE, WM_MOUSEMOVE] {
+            SendMessageW(window.hwnd, WM_MOUSEMOVE, None, Some(LPARAM(2 | (2 << 16))));
+            assert!(hot());
+            SendMessageW(window.hwnd, exit, None, Some(LPARAM(8 | (8 << 16))));
+            assert!(!hot());
         }
     }
 }

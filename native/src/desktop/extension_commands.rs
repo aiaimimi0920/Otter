@@ -25,7 +25,23 @@ mod cancel;
 pub(super) fn command_available(state: &State, command: &str) -> bool {
     cancel::available(state, command)
 }
+pub(super) unsafe fn request_mask(hwnd: HWND, state: &State) -> Result<bool> {
+    if state.extension_commands.borrow().busy {
+        return Ok(false);
+    }
+    let Some((_, evidence)) = super::pin_palette_source::Source::capture_display(state) else {
+        return Ok(false);
+    };
+    request_command(hwnd, state, extension_command_route::OCR)?;
+    let mut view = state.extension_commands.borrow_mut();
+    let Some(intent) = view.requested.as_mut() else {
+        return Ok(false);
+    };
+    intent.mask = Some(evidence);
+    Ok(true)
+}
 struct Intent {
+    mask: Option<super::pin_palette_source::Evidence>,
     unit: UnitId,
     stamp: Stamp,
     catalog: Arc<Snapshot>,
@@ -134,6 +150,7 @@ pub(super) unsafe fn request_input(
         return Ok(());
     };
     let intent = Intent {
+        mask: None,
         unit: state.unit_id.clone(),
         stamp: document.stamp(),
         catalog,
@@ -159,6 +176,10 @@ pub(super) unsafe fn request_input(
 fn current(intent: &Intent, state: &State) -> bool {
     extension_document::observe(state);
     !intent.cancel.load(std::sync::atomic::Ordering::Acquire)
+        && intent
+            .mask
+            .as_ref()
+            .is_none_or(|e| super::sensitive_review::eligible(state) && e.current(state))
         && intent.stamp.matches(&state.extension_document.borrow())
         && state
             .extensions
@@ -226,6 +247,11 @@ impl Owner {
                     if let Err(error) = result {
                         if let (Some(document), Some((title, message))) = (document, error.notice())
                         {
+                            let (title, message) = if pending.intent.mask.is_some() {
+                                ("tool-auto-redact-sensitive", "review-ocr-offline")
+                            } else {
+                                (title, message)
+                            };
                             eprintln!("native-extension-command: {error:?}");
                             if let Err(error) = super::extension_notices::show(
                                 document.window.0,
@@ -271,6 +297,16 @@ impl Owner {
                 Err(error) => {
                     self.view.borrow_mut().busy = false;
                     self.view.borrow_mut().active = None;
+                    if intent.mask.is_some() {
+                        let doc = document.unwrap();
+                        let _ = super::extension_notices::show(
+                            doc.window.0,
+                            &doc.state,
+                            None,
+                            crate::ui_text::text("tool-auto-redact-sensitive"),
+                            crate::ui_text::text("review-ocr-offline"),
+                        );
+                    }
                     eprintln!("native-extension-command-start: {error}");
                 }
             }
@@ -344,6 +380,15 @@ unsafe fn handle(
             if state.canvas.borrow().editor.draft().is_some() {
                 return Err(Error::Unavailable);
             }
+            if intent.mask.is_some() {
+                if !*image {
+                    return Err(Error::Denied);
+                }
+                // Keep privacy masks and crop, but not ordinary ink or stale OCR.
+                let (source, _) = super::pin_palette_source::Source::capture_document(state)
+                    .ok_or(Error::Unavailable)?;
+                return Ok(Reply::MaskBase(Box::new(source)));
+            }
             let image = if *image {
                 let canvas = state.canvas.borrow();
                 Some(
@@ -369,6 +414,55 @@ unsafe fn handle(
             Ok(Reply::Resources { image, store })
         }
         Request::Apply { command, outcome } => {
+            if intent.mask.is_some() {
+                // Validate with the normal attachment CAS on a private clone. Never
+                // replay ancillary clipboard, visibility or notice effects for a mask.
+                if !state.lifetime.owns(hwnd)
+                    || command != extension_command_route::OCR
+                    || outcome.generation() != intent.catalog.generation()
+                    || outcome.plugin() != crate::extension_visual::OCR
+                    || !intent.context.with(|ctx| {
+                        intent.catalog.command(command, ctx).is_some_and(|c| {
+                            c.scope() == outcome.scope()
+                                && c.plugin() == outcome.plugin()
+                                && c.permits("hook.unit.attachments.write")
+                        })
+                    })
+                {
+                    return Err(Error::Denied);
+                }
+                let mut clone = state.extension_document.borrow().store.clone();
+                let effect = outcome
+                    .effects()
+                    .iter()
+                    .find(|e| {
+                        *e.kind() == crate::loom_extension_session::EffectKind::AttachmentUpsert
+                            && e.payload()["attachmentId"] == "neuro.official/ocr.result"
+                    })
+                    .ok_or(Error::Unavailable)?;
+                clone
+                    .upsert(
+                        &intent.catalog,
+                        outcome.scope(),
+                        intent.revision,
+                        intent.revision,
+                        effect.payload().clone(),
+                    )
+                    .map_err(|_| Error::Wire)?;
+                let data = clone
+                    .items()
+                    .iter()
+                    .find(|i| {
+                        i.attachment.id() == "neuro.official/ocr.result"
+                            && i.attachment.schema() == "1"
+                            && i.attachment.type_id() == crate::extension_visual::OCR_RESULT
+                    })
+                    .and_then(|i| i.attachment.payload())
+                    .ok_or(Error::Wire)?;
+                super::sensitive_review::received(hwnd, state, data)
+                    .map_err(|_| Error::Unavailable)?;
+                return Ok(Reply::Applied(Context::capture(state)));
+            }
             let result = super::extension_command_effects::apply(
                 hwnd,
                 state,

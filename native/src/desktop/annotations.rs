@@ -24,6 +24,7 @@ pub(super) struct Preview<'a> {
 pub(super) struct RasterScene<'a> {
     pub opacity: f32,
     pub allow_blur: bool,
+    pub individual_planes: bool,
     pub sharp: &'a mut dyn FnMut(bool) -> windows::core::Result<()>,
     pub border: &'a mut dyn FnMut() -> windows::core::Result<()>,
 }
@@ -161,7 +162,7 @@ pub(super) unsafe fn draw_scene(
     preview_state: Preview<'_>,
     cache: &mut Cache,
     pass: Pass<'_>,
-    raster: Option<RasterScene<'_>>,
+    mut raster: Option<RasterScene<'_>>,
 ) -> windows::core::Result<()> {
     let Preview {
         offset: preview,
@@ -178,7 +179,9 @@ pub(super) unsafe fn draw_scene(
             .elements()
             .iter()
             .enumerate()
-            .filter(move |(index, _)| Some(*index) != hidden)
+            .filter(move |(index, _)| {
+                Some(*index) != hidden && editor.element_effective_visible(*index)
+            })
             .map(move |(index, stroke)| {
                 let preview = group
                     .next_if(|(current, _)| *current == index)
@@ -234,6 +237,25 @@ pub(super) unsafe fn draw_scene(
         );
     }
     cache.annotations.retain_active(&active_ids);
+    if let Some((plane_scene, order)) = raster
+        .as_mut()
+        .filter(|r| r.individual_planes && translation_effects.is_none())
+        .and_then(|r| editor.scene_paint_order().map(|o| (r, o)))
+    {
+        scene::draw(
+            target,
+            brush,
+            editor,
+            viewport,
+            preview_state,
+            cache,
+            pass,
+            &order,
+            plane_scene.opacity,
+        )?;
+        return (plane_scene.border)();
+    }
+    cache.planes.clear();
     let scene_owns_raster = raster.is_some();
     if let Some(raster) = raster {
         if let Some(image) = spot_blur.filter(|_| raster.allow_blur) {
@@ -376,6 +398,8 @@ unsafe fn draw_stroke(
     result
 }
 
+#[path = "pin_layer_scene_paint.rs"]
+pub(super) mod scene;
 #[path = "annotation_solid.rs"]
 mod solid;
 

@@ -12,32 +12,41 @@ fn device_connection_does_not_supply_or_hide_local_commands() {
     let state = State::new(None, false).unwrap();
     let projected = || {
         let fields = unsafe { projection_fields::fields(&state, false) }.unwrap();
-        let label = |id| {
-            let field = fields.iter().flatten().find(|(f, _)| f.id == id).unwrap();
-            let Kind::Label { value, .. } = &field.0.kind else {
-                panic!("expected status")
-            };
-            value.clone()
+        assert_eq!(fields.len(), 1);
+        let ids: Vec<_> = fields[0].iter().map(|(f, _)| f.id).collect();
+        assert!(!ids.contains(&230));
+        assert_eq!(
+            ids,
+            [217, 201, 202, 203, 204, 212, 205, 206, 222, 223, 219, 208, 209, 218]
+        );
+        let Kind::Label { value, width: 82 } = &fields[0][0].0.kind else {
+            panic!("expected Loom status")
         };
-        (label(217), label(230))
+        value.clone()
     };
-    let before = projected();
-    assert_eq!(before.1, crate::ui_text::text("pin-local-bridge"));
+    let disconnected = crate::ui_text::text("pin-disconnected");
+    assert_eq!(projected(), disconnected);
+    state.authorization.borrow_mut().busy = true;
+    assert_eq!(projected(), disconnected);
+    state.authorization.borrow_mut().busy = false;
+    state.authorization.borrow_mut().request = Some(auth::Request::ProjectionTargets);
+    assert_eq!(projected(), disconnected);
+    state.authorization.borrow_mut().request = Some(auth::Request::Select(ORIGIN.into()));
+    assert_eq!(projected(), crate::ui_text::text("pin-connecting"));
     {
         let mut view = state.authorization.borrow_mut();
         view.connected = true;
         view.loom_name = "Paired fixture".into();
     }
     let paired = projected();
-    assert_eq!(paired.0, "Paired fixture");
-    assert_eq!(paired.1, before.1);
+    assert_eq!(paired, "Paired fixture");
+    state.authorization.borrow_mut().request = None;
     let catalog = crate::extension_visual::tests::catalog_value();
     state.extensions.borrow_mut().snapshot = Some(Arc::new(
         Snapshot::parse(&serde_json::to_vec(&catalog).unwrap()).unwrap(),
     ));
     let connected = projected();
-    assert_eq!(connected.0, paired.0);
-    assert_eq!(connected.1, crate::ui_text::text("pin-local-none"));
+    assert_eq!(connected, paired);
     assert!(state.authorization.borrow().request.is_none());
 }
 
@@ -140,7 +149,9 @@ fn account_receiver_exposes_source_and_queues_exact_binding_stop() {
         );
         state.pin_settings.borrow_mut().open = true;
         state.pin_settings.borrow_mut().connections.receive = true;
-        let fields = refresh(&state, &mut state.pin_settings.borrow_mut()).unwrap();
+        let projection = refresh(&state, &mut state.pin_settings.borrow_mut()).unwrap();
+        assert_eq!(projection.status, 0b11000);
+        let fields = projection.sections;
         assert!(
             fields
                 .iter()

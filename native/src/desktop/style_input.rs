@@ -113,6 +113,7 @@ pub(super) unsafe fn choose_color(hwnd: HWND, state: &State, fill: bool) {
                 )
             };
             canvas.editor.set_style(next);
+            state.appearance.remember_from_canvas(&mut canvas);
             state.edit_palette.borrow_mut().active = rgba;
         }
         neuro_mini_ui::ColorAction::ScreenPick => {
@@ -128,6 +129,7 @@ pub(super) fn adjust_width(state: &State, increment: f32) {
     let style = canvas.editor.style();
     if let Some(style) = width_style(canvas.tool, style, increment) {
         canvas.editor.set_style(style);
+        state.appearance.remember_from_canvas(&mut canvas);
     }
 }
 
@@ -140,6 +142,7 @@ pub(super) fn toggle_fill(state: &State) {
         Some(style.color())
     };
     canvas.editor.set_style(style.with_fill(fill));
+    state.appearance.remember_from_canvas(&mut canvas);
 }
 
 pub(super) unsafe fn adjust_radius(hwnd: HWND, state: &State, increment: f32) {
@@ -153,6 +156,9 @@ pub(super) unsafe fn adjust_radius(hwnd: HWND, state: &State, increment: f32) {
     };
     if blur {
         super::blur_input::adjust_strength(hwnd, state, increment);
+        state
+            .appearance
+            .remember_from_canvas(&mut state.canvas.borrow_mut());
         return;
     }
     let mut canvas = state.canvas.borrow_mut();
@@ -160,6 +166,7 @@ pub(super) unsafe fn adjust_radius(hwnd: HWND, state: &State, increment: f32) {
         let radius =
             (canvas.tool_profiles.serial_radius() as f32 + increment).clamp(8.0, 999.0) as u16;
         canvas.tool_profiles.set_serial_radius(radius);
+        state.appearance.remember_from_canvas(&mut canvas);
         return;
     }
     let style = canvas.editor.style();
@@ -167,12 +174,14 @@ pub(super) unsafe fn adjust_radius(hwnd: HWND, state: &State, increment: f32) {
     if canvas.tool == crate::editor::Tool::Mosaic {
         if let Some(style) = mosaic_style(style, increment) {
             canvas.editor.set_style(style);
+            state.appearance.remember_from_canvas(&mut canvas);
         }
         return;
     }
     canvas
         .editor
         .set_style(style.with_corner_radius(radius).unwrap());
+    state.appearance.remember_from_canvas(&mut canvas);
 }
 
 fn width_style(
@@ -208,6 +217,7 @@ pub(super) fn cycle_opacity(state: &State) {
     canvas
         .editor
         .set_style(style.with_opacity(opacity).unwrap());
+    state.appearance.remember_from_canvas(&mut canvas);
 }
 
 pub(super) fn cycle_dash(state: &State) {
@@ -216,6 +226,7 @@ pub(super) fn cycle_dash(state: &State) {
     canvas
         .editor
         .set_style(style.with_dash(style.dash().next()));
+    state.appearance.remember_from_canvas(&mut canvas);
 }
 
 pub(super) fn adjust_sides(state: &State, increment: i8) {
@@ -223,6 +234,7 @@ pub(super) fn adjust_sides(state: &State, increment: i8) {
     let style = canvas.editor.style();
     let sides = (style.sides() as i16 + increment as i16).clamp(3, 12) as u8;
     canvas.editor.set_style(style.with_sides(sides));
+    state.appearance.remember_from_canvas(&mut canvas);
 }
 
 #[cfg(test)]

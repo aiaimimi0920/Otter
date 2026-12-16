@@ -21,6 +21,7 @@ pub(super) fn offered(catalog: &Snapshot, id: &str) -> bool {
 }
 
 // The device session is independent. A command is not proof of working inference.
+#[cfg(test)]
 pub(super) fn local_status(catalog: Option<&Snapshot>) -> (&'static str, &'static str) {
     let Some(catalog) = catalog else {
         return ("pin-local-bridge-help", "pin-local-bridge");

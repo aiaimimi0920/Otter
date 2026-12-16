@@ -59,6 +59,8 @@ mod long_raster_tests;
 pub(super) mod minified;
 #[path = "canvas_minified_source.rs"]
 pub(super) mod minified_source;
+#[path = "canvas_overlays.rs"]
+mod overlays;
 #[path = "canvas_raster.rs"]
 mod raster;
 pub use capture::CaptureSource;
@@ -148,6 +150,7 @@ pub struct Canvas {
     /// Baseline opacityNormal: output affects only the base image, not the opacity used by minified presentation.
     pub(super) normal_opacity: f32,
     pub(super) show_lock_marks: bool,
+    pub(super) source_link_color: Option<u32>,
     pub(super) frame_style: crate::pin_frame_style::Style,
     pub(super) extension_views: Option<super::extension_visuals::Bound>,
     pub(super) translation: Option<super::translation_layer::Layer>,
@@ -164,6 +167,11 @@ pub struct Canvas {
     pub(super) scale_axis: crate::transform_gesture::Axis,
     pub(super) rotation_drag: Option<super::rotation_handle::Drag>,
     pub(super) scale_drag: Option<super::scale_handle::Drag>,
+    pub(super) opacity_drag: Option<super::opacity_handle::Drag>,
+    pub(super) layer_tree_edit: bool,
+    pub(super) layer_canvas_drag: Option<super::pin_layer_canvas_drag::Gesture>,
+    pub(super) layer_preview: Option<Box<super::application::pin_layer_actions::preview::Scene>>,
+    pub(super) layer_edit_pending: Option<(u64, otter_runtime::pin_layers::Edit)>,
     pub(super) scale_pending: Option<crate::editor::ResizePlan>,
     pub(super) scale_display_revision: Option<u64>,
     pub(super) selection_drag: Option<(Point, Point)>,
@@ -173,6 +181,7 @@ pub struct Canvas {
     pub(super) group_preview: Vec<(usize, crate::editor::Stroke)>,
     pub(super) group_translation: Option<super::multi_selection::GroupTranslation>,
     pub(super) tool_profiles: crate::tool_profiles::ToolProfiles,
+    pub(super) tool_profile_revision: u64,
 }
 
 #[path = "canvas_document.rs"]
@@ -261,7 +270,15 @@ impl Canvas {
                 return self.draw_minified(size, dpi);
             }
             let selected = self.selected_index();
-            let (rotation_handle, scale_handle) = super::transform_handle_layout::positions(self);
+            let (rotation, scale, opacity) = super::transform_handle_layout::all_positions(self);
+            let handles = overlays::Handles {
+                rotation,
+                scale,
+                opacity,
+                opacity_level: super::pin_layer_canvas_drag::active_layer_opacity(self)
+                    .unwrap_or_else(|| self.selected_opacity_level()),
+                layer_bounds: super::pin_layer_canvas_drag::active_layer_preview_bounds(self),
+            };
             let group = self
                 .multi_selection
                 .as_ref()
@@ -275,10 +292,15 @@ impl Canvas {
             } else {
                 selected.zip(self.selection_drag.map(|(_, offset)| offset))
             };
+            let scene = self
+                .layer_preview
+                .as_deref()
+                .filter(|s| s.stamp.matches(&self.editor));
+            let painted = scene.map_or(&self.editor, |s| &s.editor);
             let resources = self.target.as_mut().unwrap();
             resources.surface.resize(size)?;
             resources.sync_local(
-                &self.editor,
+                painted,
                 self.image.as_ref(),
                 translation.as_ref(),
                 translation_hud,
@@ -296,7 +318,7 @@ impl Canvas {
                 super::annotations::magnifier::scene(
                     &mut lens,
                     target,
-                    self.editor.has_lens(),
+                    painted.has_lens(),
                     true,
                     crate::pixels::reserve,
                     |target, pass| {
@@ -336,11 +358,14 @@ impl Canvas {
                                     ..Default::default()
                                 }
                             };
+                            if scene.is_some() {
+                                pending = Default::default();
+                            }
                             pending.translation_effects = translation_effects;
                             raster::Local {
                                 target,
                                 brush: &resources.brush,
-                                editor: &self.editor,
+                                editor: painted,
                                 viewport: self.viewport,
                                 translation: translation.as_ref(),
                             }
@@ -355,6 +380,9 @@ impl Canvas {
                             )?;
                             if pass.lower() {
                                 return Ok(());
+                            }
+                            if let Some(scene) = scene {
+                                scene.outline(target, &resources.brush, self.viewport);
                             }
                             if let Some(mask) = &self.palette_spotlight {
                                 mask.present(target, self.viewport);
@@ -402,7 +430,10 @@ impl Canvas {
                                     stroke,
                                     viewport,
                                 );
-                                if self.rotation_drag.is_none() && self.scale_drag.is_none() {
+                                if self.rotation_drag.is_none()
+                                    && self.scale_drag.is_none()
+                                    && self.opacity_drag.is_none()
+                                {
                                     super::path_handles::draw(
                                         target,
                                         &resources.brush,
@@ -426,70 +457,35 @@ impl Canvas {
                                 );
                             }
                         }
-                        super::rotation_handle::draw(target, &resources.brush, rotation_handle);
-                        if self.show_lock_marks && !pass.lower() {
-                            super::group_lock::pin::marks(target, &resources.brush);
-                        }
-                        super::marquee::draw(
+                        overlays::paint_interaction_overlays(
+                            overlays::OverlayRefs {
+                                factory: &self.factory,
+                                editor: &self.editor,
+                                image: self.image.as_ref(),
+                                viewport: self.viewport,
+                                show_lock_marks: self.show_lock_marks,
+                                source_link_color: self.source_link_color,
+                                marquee: self.marquee.as_ref(),
+                                crop_mode: self.crop_mode,
+                                crop_drag: self.crop_drag.as_ref(),
+                                crop_strip_mode: self.crop_strip.mode,
+                                erase_gesture: self.erase_gesture.as_ref(),
+                                live_pin: self.live_pin,
+                                inline_callout: self.inline_callout.as_ref(),
+                                callout_drag: self.callout_drag.as_ref(),
+                                text_box_drag: self.text_box_drag.as_ref(),
+                                ruler: &self.ruler,
+                                pixel_hover: &self.pixel_hover,
+                            },
                             target,
                             &resources.brush,
-                            self.marquee.as_ref(),
-                            self.viewport,
-                        );
-                        let visible = self.editor.annotation_frame().or_else(|| {
-                            self.image.as_ref().map(|img| crate::crop_geometry::Rect {
-                                x: 0.0,
-                                y: 0.0,
-                                width: img.width as f64,
-                                height: img.height as f64,
-                            })
-                        });
-                        super::crop_input::draw(
-                            target,
-                            &resources.brush,
-                            self.crop_mode,
-                            self.crop_drag.as_ref(),
-                            self.crop_strip.mode,
-                            visible,
-                            self.viewport,
-                        );
-                        super::scale_handle::draw(target, &resources.brush, scale_handle);
-                        super::erase_gesture::draw_cursor(
-                            target,
-                            &resources.brush,
-                            self.erase_gesture.as_ref(),
-                            self.viewport,
-                        );
-                        if self.live_pin {
-                            super::live_pin_document::draw(target, &resources.brush, size, dpi);
-                        }
-                        if !pass.lower() {
-                            if let Some(stroke) = &self.inline_callout {
-                                super::text_input::callout::draw_inline_frame(
-                                    target,
-                                    &resources.brush,
-                                    stroke,
-                                    self.viewport,
-                                )?;
-                            }
-                            if let Some(drag) = self.callout_drag.as_ref() {
-                                drag.paint(
-                                    target,
-                                    &resources.brush,
-                                    self.viewport,
-                                    &mut resources.effects.annotations,
-                                );
-                            }
-                            if let Some(drag) = self.text_box_drag.as_ref() {
-                                drag.paint(target, &resources.brush, self.viewport);
-                            }
-                            self.ruler.paint(target, &resources.brush, self.viewport)?;
-                            self.pixel_hover.paint(target)?;
-                            if let Some(hud) = animation {
-                                super::pin_anim_hud_paint::paint(hud, target, &resources.brush)?;
-                            }
-                        }
-                        Ok(())
+                            &mut resources.effects.annotations,
+                            handles,
+                            size,
+                            dpi,
+                            pass.lower(),
+                            animation,
+                        )
                     },
                 )
             })?;

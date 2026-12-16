@@ -45,7 +45,7 @@ fn layered_pin_rejects_recycle_without_closing_but_can_favorite_the_visible_copy
         let n = GetMenuStringW(menu.0, ui::RECYCLE as u32, Some(&mut label), MF_BYCOMMAND);
         assert_eq!(
             String::from_utf16(&label[..n as usize]).unwrap(),
-            crate::ui_text::text("pin-layer-recycle-menu")
+            crate::ui_text::text("workspace-menu-close")
         );
         drop(menu);
         let count = save_snapshot::payload_documents_for_test();

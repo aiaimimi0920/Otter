@@ -62,7 +62,7 @@ impl Drop for MeasureDc {
         }
     }
 }
-pub(super) fn width(owner: HWND, rows: &[Row]) -> Result<i32> {
+pub(super) fn width(owner: HWND, rows: &[Row], slim: bool) -> Result<i32> {
     if rows.len() > 1024
         || rows
             .iter()
@@ -114,7 +114,16 @@ pub(super) fn width(owner: HWND, rows: &[Row]) -> Result<i32> {
             *target = (*target).max(rect.right - rect.left);
         }
     }
-    Ok(label_width + shortcut_width + scaled(72, dpi))
+    let chrome = if slim {
+        if shortcut_width > 0 {
+            30
+        } else {
+            22
+        }
+    } else {
+        72
+    };
+    Ok(label_width + shortcut_width + scaled(chrome, dpi))
 }
 
 #[cfg(test)]

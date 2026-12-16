@@ -24,6 +24,7 @@ pub(super) enum Reply {
         image: Option<Image>,
         store: Option<Store>,
     },
+    MaskBase(Box<super::pin_palette_source::Source>),
     Applied(Context),
 }
 pub(super) struct Packet {

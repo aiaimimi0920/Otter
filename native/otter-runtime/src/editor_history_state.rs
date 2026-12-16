@@ -31,6 +31,7 @@ impl super::Editor {
             mirror: &mut self.mirror,
             pending_pin: &mut self.pending_pin,
             spotlight: &mut self.spotlight,
+            scene: &mut self.scene,
         };
         let changed = if redo {
             self.history.redo(target)
@@ -38,6 +39,7 @@ impl super::Editor {
             self.history.undo(target)
         };
         if changed {
+            self.reconcile_scene_tree();
             self.commit_history_step(redo);
         }
         changed

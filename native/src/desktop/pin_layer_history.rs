@@ -12,6 +12,31 @@ pub(in crate::desktop::application) struct Detached {
 
 impl Application {
     pub(in crate::desktop::application) unsafe fn process_layer_history(&mut self) {
+        preview::flush(self);
+        if let Some((hwnd, cmd)) = self.documents.iter().find_map(|d| {
+            d.state
+                .pin_settings
+                .try_borrow_mut()
+                .ok()?
+                .pending_layer_cmd
+                .take()
+                .map(|cmd| (d.window.0, cmd))
+        }) {
+            if let Err(e) = super::execute_tree_command(self, hwnd, cmd) {
+                if self
+                    .documents
+                    .iter()
+                    .any(|d| d.window.0 == hwnd && d.is_alive())
+                {
+                    modal_message::show(
+                        Some(hwnd),
+                        e.message().to_string(),
+                        tr("pin-layers-title"),
+                        MB_OK | MB_ICONWARNING,
+                    );
+                }
+            }
+        }
         if let Some((hwnd, redo)) = self.documents.iter().find_map(|d| {
             d.state
                 .layer_history_step
@@ -34,6 +59,7 @@ impl Application {
             }
         }
         // Losing a redo branch, the owning document or the workspace drops its leased pixels.
+        links::sync_source_links(self);
         self.detached_layers.retain(|record| {
             self.documents.iter().any(|d| {
                 d.state.unit_id == record.owner
@@ -163,9 +189,11 @@ unsafe fn reopen(app: &mut Application, index: usize) -> Result<()> {
     b.editor = editor;
     assert!(a.editor.step_pair(&mut b.editor, true));
     b.sync_raster_source();
+    b.record_applied_frame();
     record.child = staged.state.unit_id.clone();
     drop(a);
     drop(b);
+    crate::desktop::tool_panel::refresh(staged.window.0);
     transfer::publish(app, staged);
     if let Some(d) = app
         .documents

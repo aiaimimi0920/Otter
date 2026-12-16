@@ -15,6 +15,7 @@ pub struct Document {
     pub logical_size: Option<crate::crop_geometry::Size>,
     pub mirror: crate::editor::MirrorState,
     pub spotlight: crate::editor::SpotlightState,
+    pub scene: crate::editor::scene_tree::SceneState,
 }
 
 /// Mutable target borrow for the same document, owning no additional history/pixels.
@@ -28,6 +29,7 @@ pub struct Target<'a> {
     pub mirror: &'a mut crate::editor::MirrorState,
     pub pending_pin: &'a mut Option<crate::editor::PinValue>,
     pub spotlight: &'a mut crate::editor::SpotlightState,
+    pub scene: &'a mut crate::editor::scene_tree::SceneState,
 }
 
 pub struct Annotations {
@@ -55,6 +57,7 @@ pub struct Entry {
     crop: Option<Option<crate::editor::CropView>>,
     mirror: Option<crate::editor::MirrorState>,
     spotlight: Option<crate::editor::SpotlightState>,
+    scene: Option<Box<crate::editor::scene_tree::SceneState>>,
 }
 
 impl Entry {
@@ -70,6 +73,16 @@ impl Entry {
             spotlight: Some(previous),
             ..Self::added(0)
         }
+    }
+    pub fn scene(previous: crate::editor::scene_tree::SceneState) -> Self {
+        Self {
+            scene: Some(Box::new(previous)),
+            ..Self::added(0)
+        }
+    }
+    pub fn with_scene(mut self, previous: crate::editor::scene_tree::SceneState) -> Self {
+        self.scene = Some(Box::new(previous));
+        self
     }
     pub fn with_spotlight(mut self, previous: crate::editor::SpotlightState) -> Self {
         self.spotlight = Some(previous);
@@ -128,6 +141,7 @@ impl Entry {
             annotations: None,
             mirror: None,
             spotlight: None,
+            scene: None,
         }
     }
     pub(crate) fn with_overlay(mut self, overlay: bool) -> Self {
@@ -263,7 +277,14 @@ impl Entry {
             mirror,
             pending_pin,
             spotlight,
+            scene,
         } = target;
+        if let Some(previous_scene) = &mut self.scene {
+            std::mem::swap(previous_scene.as_mut(), scene);
+            if self.annotations.is_none() && self.document.is_none() && self.pin_layers.is_none() {
+                return;
+            }
+        }
         if let Some(previous) = &mut self.spotlight {
             std::mem::swap(previous, spotlight);
             if self.raster.is_none() {
@@ -288,6 +309,7 @@ impl Entry {
             std::mem::swap(&mut document.logical_size, logical_size);
             std::mem::swap(&mut document.mirror, mirror);
             std::mem::swap(&mut document.spotlight, spotlight);
+            std::mem::swap(&mut document.scene, scene);
             return;
         }
         // A metadata edit always has a stack on both sides and keeps the same composite.

@@ -18,6 +18,8 @@ struct Entry {
     command: usize,
 }
 pub(super) struct Popup {
+    snapshot: bool,
+    consent: Option<auth::sender::card::Consent>,
     menu: window::Window,
     kind: u16,
     origin: Option<String>,
@@ -70,6 +72,8 @@ impl Popup {
             menu.status(&directory_status(state));
         }
         Ok(Self {
+            snapshot: state.pin_settings.borrow().connections.snapshot_mode,
+            consent: None,
             menu,
             kind,
             rows,
@@ -91,6 +95,7 @@ impl Popup {
             .directory
             .as_ref()
             .expect("confirmed current directory");
+        let devices = self.snapshot.then(|| entries(state, DEVICES));
         for (id, wanted) in changed {
             // Expand groups/users at confirmation; later catalog refreshes must not broaden the confirmed projection scope.
             let targets = if self.kind == DEVICES {
@@ -112,11 +117,31 @@ impl Popup {
                     .unwrap_or_default()
             };
             for target in targets {
+                if devices
+                    .as_ref()
+                    .is_some_and(|rows| !rows.iter().any(|r| r.enabled && r.id == target))
+                {
+                    continue;
+                }
                 self.queue.retain(|(old, _)| old != &target);
                 self.queue.push_back((target, wanted));
             }
         }
         self.applying = true;
+    }
+    unsafe fn begin_confirmed(&mut self, owner: HWND, state: &State) -> Result<bool> {
+        self.failed = false;
+        self.confirm(state);
+        if self.snapshot {
+            if self.queue.is_empty() {
+                return Ok(false);
+            }
+            let Some(consent) = auth::sender::card::authorize(owner, state)? else {
+                return Ok(false);
+            };
+            self.consent = Some(consent);
+        }
+        Ok(true)
     }
     pub(super) unsafe fn poll(&mut self, owner: HWND, state: &State) -> Result<bool> {
         match self.advance(owner, state) {
@@ -142,7 +167,9 @@ impl Popup {
             GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON,
         };
         // Target selection belongs to pin identity; ordinary editing and collaboration writeback must not revoke user-confirmed batches.
-        if state.authorization.borrow().origin != self.origin
+        if (!self.applying
+            && self.snapshot != state.pin_settings.borrow().connections.snapshot_mode)
+            || state.authorization.borrow().origin != self.origin
             || !self.target.same_document(&state.canvas.borrow().editor)
         {
             return Ok(false);
@@ -187,8 +214,9 @@ impl Popup {
                 }
                 window::Event::Confirm => {
                     if state.authorization.borrow().targets.directory.is_some() {
-                        self.failed = false;
-                        self.confirm(state);
+                        if !self.begin_confirmed(owner, state)? {
+                            return Ok(false);
+                        }
                         self.menu
                             .status(crate::ui_text::text("pin-targets-applying"));
                     }
@@ -220,6 +248,13 @@ impl Popup {
             )
         };
         if self.applying && idle && current {
+            if let Some(consent) = &self.consent {
+                let Some((id, true)) = self.queue.pop_front() else {
+                    return Ok(false);
+                };
+                auth::sender::card::queue_snapshot(owner, state, &id, consent)?;
+                return Ok(!self.queue.is_empty());
+            }
             let choices = entries(state, DEVICES);
             if let Some((id, wanted)) = self.inflight.take() {
                 if !choices

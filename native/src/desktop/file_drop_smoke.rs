@@ -57,7 +57,8 @@ pub(super) unsafe fn send_many(hwnd: HWND, paths: &[&Path]) -> Result<()> {
 
 pub(super) unsafe fn run(hwnd: HWND, state: &State, path: &Path) -> Result<()> {
     require(
-        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_ACCEPTFILES.0 != 0,
+        super::file_drop::target::registered(hwnd)
+            || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_ACCEPTFILES.0 != 0,
         "Drop acceptance not enabled",
     )?;
     let stamp = state.canvas.borrow().editor.document_stamp();

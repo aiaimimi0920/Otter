@@ -76,7 +76,54 @@ unsafe fn current(app: &Application, pending: &ui::Pending) -> bool {
     })
 }
 impl Application {
+    unsafe fn show_tray(&mut self, index: usize, position: WPARAM) -> Result<()> {
+        use crate::desktop::tray;
+        let doc = &self.documents[index];
+        if !doc.is_alive() || self.modals.blocked() || self.exit_requested.get() {
+            return Ok(());
+        }
+        let hwnd = doc.window.0;
+        let flag = doc.state.file_dialog.clone();
+        let tray::Prepared {
+            pending,
+            contents,
+            mut panel,
+            finish,
+        } = tray::prepare(&doc.state, position)?;
+        let mut removal = Removal::default();
+        let command = popup::track_tray(
+            hwnd,
+            contents,
+            pending.point,
+            &flag,
+            &mut panel,
+            &mut |choice| removal.step(self, &pending, &flag, choice),
+        );
+        if let Some(job) = panel.retire() {
+            self.retired_edits.retire_batch_drag(job)
+        }
+        let command = command?;
+        if !current(self, &pending) || self.exit_requested.get() {
+            return Ok(());
+        }
+        let state = &self.documents[index].state;
+        if !panel.deliver(hwnd, state, pending.point)? {
+            tray::finish(hwnd, state, finish, command)?;
+        }
+        Ok(())
+    }
     pub(super) unsafe fn process_context_menu(&mut self) {
+        if let Some((index, position)) = self
+            .documents
+            .iter()
+            .enumerate()
+            .find_map(|(i, d)| d.state.tray.pending.take().map(|p| (i, p)))
+        {
+            if let Err(error) = self.show_tray(index, position) {
+                eprintln!("native-tray-menu: {error}")
+            }
+            return;
+        }
         let pending = self.frozen_library.borrow_mut().menu.take();
         let Some(pending) = pending else { return };
         if let Err(error) = self.show_context_menu(&pending) {
@@ -104,14 +151,14 @@ impl Application {
         }
         // Independent snapshots and Rc gates do not borrow documents, so background completion can safely return to Application.
         let layout = pin_arrange::menu::Snapshot::capture(self, &pending.origin);
+        let arts = art_menu::Snapshot::capture(self, &pending.origin)?;
         let (hwnd, flag, contents, encoded_file) = {
             let doc = self
                 .documents
                 .iter()
                 .find(|doc| doc.state.unit_id == pending.origin)
                 .unwrap();
-            let menu = ui::build(&doc.state)?;
-            layout.append(menu.0)?;
+            let menu = ui::build_with(&doc.state, arts.pair(), |menu| layout.append(menu))?;
             (
                 doc.window.0,
                 doc.state.file_dialog.clone(),
@@ -128,6 +175,9 @@ impl Application {
             return Ok(());
         }
         if let popup::Selection::Command(id) = &selected {
+            if arts.execute(self, &pending.origin, *id)? {
+                return Ok(());
+            }
             if pin_layer_actions::handles(*id) {
                 return pin_layer_actions::open(self, hwnd, *id);
             }
@@ -142,7 +192,7 @@ impl Application {
             .unwrap()
             .state;
         match selected {
-            popup::Selection::Command(id @ (card::SEND | card::COPY)) => {
+            popup::Selection::Command(id @ card::COPY) => {
                 card::execute(hwnd, state, id, pending.point)
             }
             popup::Selection::Command(art_file::COMMAND) => {

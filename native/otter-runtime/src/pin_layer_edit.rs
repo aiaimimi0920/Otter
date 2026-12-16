@@ -10,6 +10,7 @@ pub enum Edit {
     Opacity(u8),
     Raise,
     Lower,
+    Reorder(Vec<u64>),
     Move(i32, i32),
     Rotate90,
     Scale(u32),
@@ -41,6 +42,7 @@ impl LayerStack {
                 edit,
                 Edit::Select(_)
                     | Edit::ToggleLock
+                    | Edit::Reorder(_)
                     | Edit::Blank
                     | Edit::Duplicate
                     | Edit::CopyRect { .. }
@@ -70,6 +72,17 @@ impl LayerStack {
                     return Err(LayerError::Locked);
                 }
                 next.layers.swap(i, other);
+            }
+            Edit::Reorder(order) => {
+                if order.len() != self.layers.len() {
+                    return Err(LayerError::Invalid);
+                }
+                let mut reordered = Vec::with_capacity(order.len());
+                for id in order {
+                    let pos = self.index(id)?;
+                    reordered.push(self.layers[pos].clone());
+                }
+                next.layers = reordered;
             }
             Edit::Move(dx, dy) => {
                 let (x, y) = active.offset;

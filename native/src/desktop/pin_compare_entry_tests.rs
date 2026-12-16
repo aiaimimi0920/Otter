@@ -1,4 +1,4 @@
-//! Exercise the published popup commands on synthetic private-desktop HWNDs;
+//! Retired popup commands remain callable internally on private-desktop HWNDs;
 //! observe only the view's own immutable frames, never desktop pixels.
 use super::*;
 use crate::desktop::{
@@ -41,10 +41,7 @@ unsafe fn click(app: &mut Application, id: &UnitId, cmd: usize, enabled: bool) {
     let snapshot = menu::Snapshot::capture(app, id);
     let popup = crate::desktop::context_menu::build(&doc.state).unwrap();
     snapshot.append(popup.0).unwrap();
-    assert_eq!(
-        GetMenuState(popup.0, cmd as u32, MF_BYCOMMAND) != u32::MAX,
-        enabled
-    );
+    assert_eq!(GetMenuState(popup.0, cmd as u32, MF_BYCOMMAND), u32::MAX);
     if enabled {
         assert!(snapshot.execute(app, id, cmd).unwrap());
     } else {
@@ -118,7 +115,7 @@ fn retake_uses_volatile_area_restores_pins_and_compares_committed_pixels() {
         let old = retake::Choice::capture(&app, &id).unwrap();
         let popup = crate::desktop::context_menu::build(&app.documents[1].state).unwrap();
         menu::Snapshot::capture(&app, &id).append(popup.0).unwrap();
-        assert_ne!(GetMenuState(popup.0, RETAKE as u32, MF_BYCOMMAND), u32::MAX);
+        assert_eq!(GetMenuState(popup.0, RETAKE as u32, MF_BYCOMMAND), u32::MAX);
         assert_eq!(visible(), [true; 2]);
         let mut tried = false;
         assert!(old

@@ -217,6 +217,9 @@ impl Local<'_> {
             Some(annotations::RasterScene {
                 opacity: 1.0,
                 allow_blur: erasing.is_none(),
+                individual_planes: erasing.is_none()
+                    && translation.is_none()
+                    && projection.is_none(),
                 sharp: &mut |with_border| {
                     raster.draw_interleaved(
                         target,

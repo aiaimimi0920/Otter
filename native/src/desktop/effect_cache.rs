@@ -17,6 +17,7 @@ const BLUR_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const BLUR_CACHE_ENTRIES: usize = 32;
 #[derive(Default)]
 pub(super) struct Cache {
+    pub(super) planes: super::annotations::scene::Planes,
     pub(super) mosaic: super::mosaic_cache::Cache,
     pub(super) annotations: annotation_cache::Cache,
     blur: VecDeque<(BlurImage, ID2D1Bitmap, [u32; 4])>,

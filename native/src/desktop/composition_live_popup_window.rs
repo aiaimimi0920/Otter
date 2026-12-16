@@ -34,13 +34,11 @@ impl LiveWindow {
                 self.hwnd,
                 // Binding an owner later does not automatically promote an existing HWND into the owner's topmost band.
                 // Follow only owned B; ordinary B's menus must not unconditionally cover other topmost windows.
-                Some(
-                    if GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0 {
-                        HWND_TOPMOST
-                    } else {
-                        HWND_NOTOPMOST
-                    },
-                ),
+                Some(if menu::is_topmost(owner) {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                }),
                 0,
                 0,
                 0,
@@ -54,7 +52,11 @@ impl LiveWindow {
         *self.state.popup_peers.borrow_mut() = peers;
     }
     pub(in crate::desktop) fn reparent_popup(&self, owner: HWND) -> Result<()> {
-        if unsafe { GetWindow(self.hwnd, GW_OWNER)? } != owner {
+        // A menu toggle changes the band without changing the owner HWND.
+        if unsafe {
+            GetWindow(self.hwnd, GW_OWNER)? != owner
+                || menu::is_topmost(self.hwnd) != menu::is_topmost(owner)
+        } {
             self.configure_popup(owner, self.state.popup_noactivate.get())?;
         }
         Ok(())

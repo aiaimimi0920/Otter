@@ -212,6 +212,9 @@ impl Application {
     }
 
     pub(super) unsafe fn dispatch_local_message(&mut self, message: &MSG) {
+        if self.intercept_spatial_ai_picker(message) {
+            return;
+        }
         let confirmation_key = (WM_KEYFIRST..=WM_KEYLAST).contains(&message.message)
             && self
                 .local_arts
@@ -222,6 +225,30 @@ impl Application {
         let share_key = share
             .as_ref()
             .is_some_and(|window| window.translate(message));
+        let ai_alt_e = (matches!(message.message, WM_SYSKEYDOWN | WM_KEYDOWN)
+            && matches!(message.wParam.0 as u8, b'E' | b'e')
+            && self
+                .documents
+                .iter()
+                .any(|d| desktop::pin_ai_spatial::alt_e_key(&d.state, message)))
+            || (message.message == WM_SYSCHAR
+                && matches!(message.wParam.0 as u8, b'E' | b'e')
+                && self
+                    .documents
+                    .iter()
+                    .any(|d| desktop::pin_ai_spatial::owns_message_window(&d.state, message.hwnd)));
+        if ai_alt_e {
+            return;
+        }
+        if self
+            .documents
+            .iter()
+            .any(|d| desktop::pin_ai_spatial::is_ai_text_input(&d.state, message.hwnd))
+        {
+            let _ = TranslateMessage(message);
+            DispatchMessageW(message);
+            return;
+        }
         if !share_key
             && !self
                 .documents

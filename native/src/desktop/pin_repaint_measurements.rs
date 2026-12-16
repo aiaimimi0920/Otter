@@ -157,16 +157,17 @@ fn parked_frame_reuse_requires_unchanged_pixels_geometry_and_presentation() {
     desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = desktop::Apartment::new().unwrap();
         let mut app = app();
-        let doc = &app.documents[0];
-        let host = doc.window.0;
         let mut c = desktop::edit_properties::redaction_output_tests::fixture(true);
         c.select_tool(Tool::Pan);
         c.software_renderer = true;
         c.selected = None;
-        *doc.state.canvas.borrow_mut() = c;
-        doc.show_content(SW_SHOWNOACTIVATE);
+        let state = State::new(c.image.clone(), true).unwrap();
+        *state.canvas.borrow_mut() = c;
+        app.add_state(state, false).unwrap();
+        app.documents[1].show_content(SW_SHOWNOACTIVATE);
         app.sync_workspace_chrome(true);
-        let doc = &app.documents[0];
+        let doc = &app.documents[1];
+        let host = doc.window.0;
         SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
         SendMessageW(host, WM_EXITSIZEMOVE, None, None);
         let paint = || {
@@ -187,7 +188,7 @@ fn parked_frame_reuse_requires_unchanged_pixels_geometry_and_presentation() {
                 match change {
                     0 => c.window_opacity = 0.6,
                     1 => c.viewport.origin.x += 1.,
-                    2 => c.pixel_view.show_grid = !c.pixel_view.show_grid,
+                    2 => c.pixel_view.toggle_crisp(),
                     3 => doc.state.pin_locked.set(!doc.state.pin_locked.get()),
                     4 => {
                         let image = c.image.as_mut().unwrap();
@@ -201,6 +202,23 @@ fn parked_frame_reuse_requires_unchanged_pixels_geometry_and_presentation() {
             assert_eq!(paint(), (1, 1), "change {change}");
             assert_eq!(paint(), (0, 0));
         }
+
+        // The live pixel grid requires the host renderer, not a cached zoom bitmap.
+        doc.state.pin_locked.set(false);
+        doc.state.canvas.borrow_mut().pixel_view.toggle_grid();
+        SendMessageW(host, WM_PAINT, None, None);
+        assert!(
+            doc.state.error.borrow().is_none(),
+            "{:?}",
+            doc.state.error.borrow()
+        );
+        assert!(doc.state.canvas.borrow().pixel_view.show_grid);
+        assert!(!stationary::active(&doc.state) && !preview::active(&doc.state));
+        doc.state.canvas.borrow_mut().pixel_view.toggle_grid();
+        SendMessageW(host, WM_ENTERSIZEMOVE, None, None);
+        SendMessageW(host, WM_EXITSIZEMOVE, None, None);
+        paint();
+        assert_eq!(paint(), (0, 0));
         app.shutdown();
     });
 }

@@ -6,7 +6,7 @@ use crate::desktop::{
 use windows::{
     core::Result,
     Win32::{
-        Foundation::{POINT, RECT},
+        Foundation::{HWND, POINT, RECT},
         Graphics::Gdi::{
             GetMonitorInfoW, InvalidateRect, MonitorFromRect, PtInRect, MONITORINFO,
             MONITOR_DEFAULTTONEAREST,
@@ -65,7 +65,40 @@ impl OverlayStrip {
         }
     }
 
+    pub(super) unsafe fn band(&self) -> HWND {
+        if matches!(self.placement.get(), StripPlacement::ScreenDock(_))
+            || GetWindowLongPtrW(self.owner, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0
+        {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        }
+    }
+
     pub unsafe fn follow_owner(&self) -> Result<()> {
+        // Detaching or collapsing stops geometry tracking, not band tracking.
+        let band = self.band();
+        for hwnd in [
+            Some(self.panel),
+            Some(self.tab_hwnd),
+            neuro_mini_ui::property_window(self.panel),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let topmost = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+            if topmost != (band == HWND_TOPMOST) {
+                SetWindowPos(
+                    hwnd,
+                    Some(band),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                )?;
+            }
+        }
         if (*self.drag_raw).moved.get() || (*self.drag_raw).snap.get().collapsed {
             return Ok(());
         }
@@ -92,12 +125,12 @@ impl OverlayStrip {
         sn.track_anchored(mon, target, ((EDGE_SNAP_DIP * dpi as i32) + 48) / 96);
         SetWindowPos(
             self.panel,
-            Some(HWND_TOPMOST),
+            Some(band),
             target.left,
             target.top,
             target.right - target.left,
             target.bottom - target.top,
-            SWP_NOACTIVATE,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         )?;
         (*self.drag_raw).snap.set(sn);
         neuro_mini_ui::sync_attached(self.panel)
@@ -152,7 +185,7 @@ impl OverlayStrip {
                 if (*self.drag_raw).moved.get() || self.place_initial().is_err() {
                     let _ = SetWindowPos(
                         self.panel,
-                        Some(HWND_TOPMOST),
+                        Some(self.band()),
                         sn.origin.x,
                         sn.origin.y,
                         0,
@@ -187,7 +220,7 @@ impl OverlayStrip {
             let _ = ShowWindow(self.panel, SW_HIDE);
             let _ = SetWindowPos(
                 self.tab_hwnd,
-                Some(HWND_TOPMOST),
+                Some(self.band()),
                 trc.left,
                 trc.top,
                 (trc.right - trc.left).max(1),

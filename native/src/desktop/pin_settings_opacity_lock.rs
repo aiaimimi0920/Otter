@@ -228,6 +228,7 @@ unsafe fn place_pair(edit: HWND, viewport: HWND, button: HWND) {
         y: wr.top,
     };
     let _ = windows::Win32::Graphics::Gdi::ScreenToClient(viewport, &mut tl);
+    let viewport_left = wr.left - tl.x;
     let w = wr.right - wr.left;
     let h = wr.bottom - wr.top;
     if tl.x <= base_left + 2 && w > shift + px(16, dpi) {
@@ -242,23 +243,32 @@ unsafe fn place_pair(edit: HWND, viewport: HWND, button: HWND) {
         );
         tl.x += shift;
     }
-    let _ = SetWindowPos(
-        button,
-        None,
-        (tl.x - shift).max(px(19, dpi)),
-        tl.y,
-        shift,
-        h,
-        SWP_NOZORDER | SWP_NOACTIVATE,
-    );
-    let _ = ShowWindow(
-        button,
-        if IsWindowVisible(edit).as_bool() {
-            SW_SHOWNOACTIVATE
+    // The parent may have WM_SETREDRAW disabled. Follow the edit's own bit,
+    // not its effective visibility through the temporarily invisible viewport.
+    let x = (tl.x - shift).max(px(19, dpi));
+    let visible = |hwnd| GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0;
+    let mut button_rect = RECT::default();
+    let same = GetWindowRect(button, &mut button_rect).is_ok()
+        && button_rect.left == viewport_left + x
+        && button_rect.top == wr.top
+        && button_rect.right - button_rect.left == shift
+        && button_rect.bottom - button_rect.top == h;
+    if !same || visible(button) != visible(edit) {
+        let show = if visible(edit) {
+            SWP_SHOWWINDOW
         } else {
-            SW_HIDE
-        },
-    );
+            SWP_HIDEWINDOW
+        };
+        let _ = SetWindowPos(
+            button,
+            None,
+            x,
+            tl.y,
+            shift,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE | show,
+        );
+    }
 }
 
 unsafe extern "system" fn edit_proc(
@@ -284,9 +294,14 @@ unsafe extern "system" fn edit_proc(
             }
         }
         WM_WINDOWPOSCHANGED | WM_SHOWWINDOW => {
+            let button = hook.button;
             let res = DefSubclassProc(hwnd, msg, wp, lp);
             if let Ok(vp) = GetParent(hwnd) {
-                place_pair(hwnd, vp, hook.button);
+                // During a page transaction the button is in the same HDWP as
+                // the edit. The final sync handles any layout change.
+                if GetWindowLongW(vp, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
+                    place_pair(hwnd, vp, button);
+                }
             }
             return res;
         }

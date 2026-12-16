@@ -149,6 +149,17 @@ impl Application {
         index: usize,
         current: impl Fn(&Self) -> bool,
     ) -> Result<()> {
+        self.create_art_inputs(source, None, catalog, index, current)
+    }
+    pub(super) unsafe fn create_art_inputs(
+        &mut self,
+        source: &source::Source,
+        second: Option<&source::Source>,
+        catalog: std::rc::Rc<desktop::capability_job::Loaded>,
+        index: usize,
+        current: impl Fn(&Self) -> bool,
+    ) -> Result<()> {
+        let current = |app: &Self| current(app) && second.is_none_or(|s| s.current(app));
         if !source.current(self) || !current(self) {
             return Err(Error::new(
                 E_ABORT,
@@ -171,7 +182,11 @@ impl Application {
                 crate::ui_text::text("app-art-parameters-failed"),
             )
         })?;
-        let input = desktop::node_menu::art_picker::model::primary_input(&art);
+        let pair = super::art_menu::ports(&art);
+        let input = pair.as_ref().map_or_else(
+            || desktop::node_menu::art_picker::model::primary_input(&art),
+            |p| p[0].clone(),
+        );
         let execution = art.execution_config(None);
         let guard = restore_batch::guard::Guard::capture(self)?;
         let (rect, visible) = source.geometry()?;
@@ -193,7 +208,7 @@ impl Application {
                 id: desktop::document_state::new_unit_id()?,
                 from_unit: source.unit.clone(),
                 from_port: source.port.clone(),
-                to_unit: child,
+                to_unit: child.clone(),
                 to_port: input,
             })
             .map_err(|_| {
@@ -202,6 +217,18 @@ impl Application {
                     crate::ui_text::text("app-art-input-link-failed"),
                 )
             })?;
+        if let Some(other) = second {
+            let [_, reference] = pair.ok_or_else(|| Error::from(E_INVALIDARG))?;
+            workspace
+                .connect(crate::workspace::Link {
+                    id: desktop::document_state::new_unit_id()?,
+                    from_unit: other.unit.clone(),
+                    from_port: other.port.clone(),
+                    to_unit: child,
+                    to_port: reference,
+                })
+                .map_err(|_| Error::from(E_INVALIDARG))?;
+        }
         self.documents
             .try_reserve(1)
             .map_err(|_| Error::from(E_OUTOFMEMORY))?;
@@ -233,6 +260,9 @@ impl Application {
         self.saved_state = None;
         self.display_cache.borrow_mut().take();
         self.propagate_created_child(&source.unit);
+        if let Some(other) = second {
+            self.propagate_created_child(&other.unit);
+        }
         if visible {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }

@@ -42,6 +42,19 @@ unsafe fn start_copy_shortcut(hwnd: HWND, state: &State, lp: LPARAM, preserve_mo
         }
         canvas.cancel_gesture();
     }
+    if state.pin_settings.borrow().is_layers_open() && super::pin_egress_shortcuts::eligible(state)
+    {
+        let nodes = state.canvas.borrow().editor.selected_scene_nodes();
+        if !nodes.contains(&crate::editor::scene_tree::SceneNodeId::Root) {
+            super::copy_job::cancel(state);
+            super::pin_layer_tree_actions::enqueue(
+                hwnd,
+                state,
+                super::pin_layer_tree_actions::DeferredLayerCommand::CopyClipboard(nodes),
+            );
+            return;
+        }
+    }
     super::copy_job::start(hwnd, state);
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
@@ -90,7 +103,7 @@ pub(in crate::desktop) unsafe fn is_edit_control(hwnd: HWND) -> bool {
 // Attached buttons still belong to the pin; text input retains text copy and does not become a global shortcut.
 pub(super) unsafe fn translate(owner: HWND, message: &MSG) -> bool {
     if message.message != WM_KEYDOWN
-        || message.wParam.0 != 0x43
+        || !matches!(message.wParam.0, 0x43 | 0x56)
         || GetKeyState(VK_CONTROL.0 as i32) >= 0
         || is_edit_control(message.hwnd)
     {

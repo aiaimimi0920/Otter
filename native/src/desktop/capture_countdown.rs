@@ -13,8 +13,8 @@ use windows::{
     },
 };
 
-pub(super) const THREE: usize = 0x1ef1;
-pub(super) const FIVE: usize = 0x1ef2;
+pub(super) const START: usize = 0x1ef1;
+thread_local! {pub(super) static SECONDS:Cell<u32>=const{Cell::new(3)};}
 const BADGE_SUBCLASS: usize = 0x434442;
 const BORDER_SUBCLASS: usize = 0x434446;
 const SIGNAL: COLORREF = COLORREF(0x38ffd9);
@@ -52,10 +52,16 @@ pub(super) fn ready(state: &State) -> bool {
         && !state.session_end.paused()
         && Availability::capture(state).is_some_and(|a| a.allows(capture_input::NEW_PIN))
 }
-fn label(seconds: u32) -> HSTRING {
+fn label(seconds: u32, r: RECT) -> HSTRING {
     HSTRING::from(crate::ui_text::format(
         "capture-countdown-badge",
-        &[("seconds", seconds.to_string().into())],
+        &[
+            ("seconds", seconds.to_string().into()),
+            (
+                "size",
+                format!("{} × {}", r.right - r.left, r.bottom - r.top).into(),
+            ),
+        ],
     ))
 }
 
@@ -185,31 +191,34 @@ unsafe fn build_overlay(region: RECT, seconds: u32) -> Result<(Window, [Window; 
     if region.right <= region.left || region.bottom <= region.top {
         return Err(Error::new(E_INVALIDARG, "Invalid delayed capture region"));
     }
-    let center = POINT {
-        x: region.left + (region.right - region.left) / 2,
-        y: region.top + (region.bottom - region.top) / 2,
+    let corner = POINT {
+        x: region.left,
+        y: region.top,
     };
-    let monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+    let monitor = MonitorFromPoint(corner, MONITOR_DEFAULTTONEAREST);
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as _,
         ..Default::default()
     };
     GetMonitorInfoW(monitor, &mut info).ok()?;
-    let hud = overlay_window(&label(seconds))?;
+    let hud = overlay_window(&label(seconds, region))?;
     SetLayeredWindowAttributes(hud.0, COLORREF(0), 242, LWA_ALPHA)?;
     SetWindowSubclass(hud.0, Some(badge_proc), BADGE_SUBCLASS, 0).ok()?;
     let dpi = GetDpiForWindow(hud.0).max(96);
     let s = |n| crate::capture_loupe_layout::scale(n, dpi);
-    let bw = s(196);
+    let bw = s(288);
     let bh = s(30);
     let bx = region.left.clamp(
         info.rcWork.left + s(4),
-        (info.rcWork.right - bw - s(4)).max(info.rcWork.left),
+        (info.rcWork.right - bw - s(4)).max(info.rcWork.left + s(4)),
     );
     let by = if region.top - bh - s(6) >= info.rcWork.top {
         region.top - bh - s(6)
     } else {
-        (region.top + s(6)).min((info.rcWork.bottom - bh).max(info.rcWork.top))
+        (region.top + s(6)).clamp(
+            info.rcWork.top,
+            (info.rcWork.bottom - bh).max(info.rcWork.top),
+        )
     };
     let line = s(2).max(2);
     let strips = [
@@ -271,18 +280,16 @@ unsafe fn build_overlay(region: RECT, seconds: u32) -> Result<(Window, [Window; 
 }
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) -> Result<()> {
-    let seconds = match command {
-        THREE => 3,
-        FIVE => 5,
-        _ => return Err(Error::new(E_INVALIDARG, "Invalid capture delay")),
-    };
+    if command != START {
+        return Err(Error::from(E_INVALIDARG));
+    }
     if active() || !ready(state) || !capture_input::exclusive_available(state) {
         return Ok(());
     }
     let Some(region) = capture_input::select_delay_region(hwnd, state)? else {
         return Ok(());
     };
-    start_region(hwnd, state, seconds, region)
+    start_region(hwnd, state, SECONDS.get(), region)
 }
 
 unsafe fn start_region(hwnd: HWND, state: &State, seconds: u32, region: RECT) -> Result<()> {
@@ -347,7 +354,7 @@ unsafe fn dispatch_with(
         return msg == WM_TIMER;
     }
     enum Step {
-        Tick(Option<(HWND, u32)>),
+        Tick(Option<(HWND, u32, RECT)>),
         Fire(RECT),
     }
     let step = ACTIVE.with_borrow_mut(|p| {
@@ -362,11 +369,13 @@ unsafe fn dispatch_with(
         }
         let changed = p.shown != remaining;
         p.shown = remaining;
-        Some(Step::Tick(changed.then_some((p.hud.0, remaining))))
+        Some(Step::Tick(
+            changed.then_some((p.hud.0, remaining, p.region)),
+        ))
     });
     let result = match step {
-        Some(Step::Tick(Some((badge, n)))) => {
-            let res = SetWindowTextW(badge, &label(n));
+        Some(Step::Tick(Some((badge, n, r)))) => {
+            let res = SetWindowTextW(badge, &label(n, r));
             let _ = InvalidateRect(Some(badge), None, false);
             res
         }

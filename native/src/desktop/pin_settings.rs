@@ -17,19 +17,39 @@ use windows::{
 mod connections;
 #[path = "pin_settings_fields.rs"]
 mod fields;
+#[path = "pin_settings_frame.rs"]
+pub(in crate::desktop) mod frame;
 #[path = "pin_settings_opacity_lock.rs"]
 mod opacity_lock;
 #[path = "pin_settings_position.rs"]
 mod position;
+#[path = "pin_settings_tabs.rs"]
+mod tabs;
 pub(in crate::desktop) use connections::connection_popup_idle;
+#[cfg(test)]
+pub(in crate::desktop) fn snapshot_mode(state: &State) -> bool {
+    state.pin_settings.borrow().connections.snapshot_mode
+}
 #[cfg(test)]
 pub(in crate::desktop) use connections::target_list::tests::Confirmed as ConfirmedTargets;
 pub(in crate::desktop) use connections::translate_targets;
 pub(in crate::desktop) use position::{follow, moving_position};
+pub(in crate::desktop) use tabs::{adopt_layer_document, open_layers, open_node};
 #[path = "pin_settings_text.rs"]
 pub(in crate::desktop) mod text;
 pub(super) use text::{timer as text_timer, TIMER as TEXT_TIMER};
 pub(super) const WIDTH: u16 = 101;
+pub(in crate::desktop) const TAB_SETTINGS: u16 = 91;
+pub(in crate::desktop) const TAB_LAYERS: u16 = 92;
+pub(in crate::desktop) const TAB_NODE: u16 = 93;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::desktop) enum Tab {
+    #[default]
+    Settings,
+    Layers,
+    Node,
+}
 pub(super) const HEIGHT: u16 = 102;
 pub(super) const OPACITY: u16 = 103;
 pub(super) const FLIP_X: u16 = 104;
@@ -47,6 +67,8 @@ pub(super) const PIXEL_GRID: u16 = 115;
 pub(super) struct Session {
     panel: Option<Rc<PropertyPanel>>,
     open: bool,
+    switching: bool,
+    captions: Rc<super::property_panel_captions::Cache>,
     context: u64,
     target: Option<MenuTarget>,
     document: Option<DocumentStamp>,
@@ -60,6 +82,17 @@ pub(super) struct Session {
     text_stamp: Option<super::extension_document::Stamp>,
     text_feedback: Option<text::Feedback>,
     connections: connections::Session,
+    pub(in crate::desktop) tab: Tab,
+    pub(in crate::desktop) pending_layer_cmd:
+        Option<super::pin_layer_tree_actions::DeferredLayerCommand>,
+}
+impl Session {
+    pub(in crate::desktop) unsafe fn contains_panel(&self, hit: HWND) -> bool {
+        self.open && self.panel.as_ref().is_some_and(|p| p.contains(hit))
+    }
+    pub(in crate::desktop) fn is_layers_open(&self) -> bool {
+        self.open && self.tab == Tab::Layers
+    }
 }
 pub(super) fn ready(state: &State) -> bool {
     ready_with(state, Availability::capture(state))
@@ -98,15 +131,24 @@ pub(super) unsafe fn close(state: &State) {
         }
         s.panel.clone()
     };
+    if let Ok(mut c) = state.canvas.try_borrow_mut() {
+        c.layer_tree_edit = false;
+        c.layer_canvas_drag = None;
+    }
     if let Some(p) = panel {
         p.show(false);
     }
 }
+
 pub(super) unsafe fn toggle(owner: HWND, state: &State) -> Result<()> {
     if is_open(state) {
         close(state);
         return Ok(());
     }
+    open(owner, state, None)
+}
+
+unsafe fn open(owner: HWND, state: &State, initial: Option<Tab>) -> Result<()> {
     if !ready(state) || !IsWindowVisible(state.tool_panel.get()).as_bool() {
         return Ok(());
     }
@@ -120,6 +162,9 @@ pub(super) unsafe fn toggle(owner: HWND, state: &State) -> Result<()> {
     {
         let c = state.canvas.borrow();
         let mut s = state.pin_settings.borrow_mut();
+        if let Some(tab) = initial {
+            s.tab = tab;
+        }
         s.panel = Some(panel);
         s.open = true;
         if !s
@@ -133,6 +178,9 @@ pub(super) unsafe fn toggle(owner: HWND, state: &State) -> Result<()> {
         s.tool = Some((c.tool, c.crop_mode));
         s.target = None;
     }
+    if state.pin_settings.borrow().is_layers_open() {
+        super::pin_layer_tree_actions::enter_edit(state);
+    }
     if let Err(e) = refresh_at(owner, state) {
         close(state);
         return Err(e);
@@ -140,7 +188,9 @@ pub(super) unsafe fn toggle(owner: HWND, state: &State) -> Result<()> {
     Ok(())
 }
 pub(super) unsafe fn refresh(state: &State) {
-    if super::tool_panel::popup::active(state) {
+    if super::tool_panel::popup::active(state)
+        || !state.pin_settings.try_borrow().is_ok_and(|s| !s.switching)
+    {
         return;
     }
     let Some(owner) = neuro_mini_ui::owner(state.tool_panel.get()) else {
@@ -150,13 +200,21 @@ pub(super) unsafe fn refresh(state: &State) {
         position::follow(owner, state);
         return;
     }
-    connections::poll_targets(owner, state);
+    if !connections::connection_popup_idle(state) {
+        connections::poll_targets(owner, state);
+    }
     if let Err(e) = refresh_at(owner, state) {
         eprintln!("native-pin-settings-refresh: {e}");
         close(state);
     }
 }
+#[cfg(test)]
+thread_local! {
+    pub(in crate::desktop) static REFRESHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
+    #[cfg(test)]
+    REFRESHES.set(REFRESHES.get() + 1);
     let Ok(c) = state.canvas.try_borrow() else {
         return Ok(());
     };
@@ -168,7 +226,8 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         return Ok(());
     }
     if !IsWindowVisible(state.tool_panel.get()).as_bool()
-        || s.tool != Some((c.tool, c.crop_mode))
+        || (s.tab == Tab::Settings && s.tool != Some((c.tool, c.crop_mode)))
+        || (s.tab != Tab::Settings && c.crop_mode)
         || !s
             .document
             .as_ref()
@@ -179,6 +238,9 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         close(state);
         return Ok(());
     }
+    if s.tab != Tab::Settings && s.tool != Some((c.tool, c.crop_mode)) {
+        s.tool = Some((c.tool, c.crop_mode));
+    }
     let Some(panel) = s.panel.clone() else {
         return Ok(());
     };
@@ -186,6 +248,23 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         drop(s);
         drop(c);
         close(state);
+        return Ok(());
+    }
+    // A bound panel already has the fixed shell and all three tabs.
+    if s.tab != Tab::Settings && s.target.is_some() {
+        let active_tab = s.tab;
+        let switching = s.switching;
+        drop(s);
+        drop(c);
+        if !switching {
+            position::place(owner, state, &panel)?;
+        }
+        if let Some(root) = panel
+            .window()
+            .filter(|_| state.lifetime.owns(owner) && panel.is_open())
+        {
+            tabs::sync_custom_page(active_tab, root, owner, state)?;
+        }
         return Ok(());
     }
     let frame = super::pin_settings_history::frame(owner)?;
@@ -236,7 +315,9 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         .and_then(|f| f.editor.as_deref())
         .unwrap_or(&c.editor)
         .mirror_state();
+    let tab = s.tab;
     let mut sections = vec![
+        tabs::row(),
         fields::with_pixel_view(
             frame,
             dpi,
@@ -253,7 +334,9 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
             .map(|f| (f, true))
             .collect(),
     ];
-    sections.extend(connections::refresh(state, &mut s)?);
+    let projection = connections::refresh(state, &mut s)?;
+    sections.extend(projection.sections);
+    let cache = s.captions.clone();
     let context = s.context;
     let can_flip = super::rotate_input::settings_can_orient(state, &c);
     let can_fit = !mini && fields::image_size(state, &c).is_some();
@@ -286,6 +369,7 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
     let captions = super::property_panel_captions::Captions::new(
         sections.iter().flatten().map(|(field, _)| field),
     );
+    frame::sync_status(&panel, tab, projection.status, &sections)?;
     panel.update_sections(context, sections)?;
     let toolbar = state.tool_panel.get();
     let current = || {
@@ -304,7 +388,9 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
     let Some(root) = panel.window() else {
         return Ok(());
     };
-    match captions.sync(root, owner, || current() && panel.window() == Some(root)) {
+    match cache.sync(captions, root, owner, || {
+        current() && panel.window() == Some(root)
+    }) {
         Ok(false) => return Ok(()),
         Err(error) => eprintln!("native-pin-settings-captions: {error}"),
         Ok(true) => {}
@@ -314,8 +400,13 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
     }
     position::place(owner, state, &panel)?;
     if current() && panel.window() == Some(root) {
-        opacity_lock::sync(root, owner, state.opacity_floor_locked.get(), enabled);
-        panel.show(true);
+        if !panel.is_open() {
+            super::file_drop::attach_panel(root, owner)?;
+        }
+        tabs::sync_active_page(tab, root, owner, state, enabled)?;
+        if current() && !panel.is_open() {
+            panel.show(true);
+        }
     }
     Ok(())
 }
@@ -330,6 +421,9 @@ pub(in crate::desktop) unsafe fn execute_with(
     id: u16,
     copy: impl FnOnce(HWND, &State, u16) -> Result<()>,
 ) -> Result<()> {
+    if matches!(id, TAB_SETTINGS | TAB_LAYERS | TAB_NODE) {
+        return tabs::execute_tab_switch(owner, state, id);
+    }
     if id == OPACITY_LOCK {
         if ready(state)
             && state.lifetime.owns(owner)

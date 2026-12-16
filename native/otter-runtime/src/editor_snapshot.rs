@@ -19,6 +19,8 @@ impl Editor {
     /// A pasted document owns fresh annotation identities and no source undo history.
     pub fn duplicate_snapshot(&self) -> Result<Self, EditError> {
         let mut snapshot = self.export_snapshot();
+        // A duplicate is editable: frozen commands refer to the old stroke indices.
+        snapshot.scene = Default::default();
         for stroke in &mut snapshot.elements {
             stroke.annotation_id = annotation_id::AnnotationId::new()?;
         }
@@ -63,20 +65,50 @@ impl Editor {
     pub fn export_overlay_snapshot(&self) -> Self {
         let mut snapshot = self.export_snapshot();
         snapshot.raster = None;
+        snapshot.scene.frozen_paint = None;
         snapshot.mirror = MirrorState::default();
         snapshot.spotlight.blur_image = None;
         snapshot
     }
     /// Collaboration basis removes shareable vectors only; preserve materialized rasters, crops, and logical geometry unchanged.
     pub fn export_without_annotations(&self) -> Self {
-        self.snapshot_with_elements(Vec::new())
+        let mut snapshot = self.snapshot_with_elements(Vec::new());
+        snapshot.scene.frozen_paint = None;
+        snapshot
     }
-    /// Export copies committed annotations only, without drafts, redo branches, or image pixels.
+    /// Export copies committed visible annotations only, without drafts, redo branches, or image pixels.
     pub fn export_snapshot(&self) -> Self {
-        self.snapshot_with_elements(self.elements().to_vec())
+        let visible = self
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.element_effective_visible(*index))
+            .map(|(_, stroke)| stroke.clone())
+            .collect();
+        let mut snapshot = self.snapshot_with_elements(visible);
+        if self.scene.frozen_paint.is_none() {
+            if let Some(mut order) = self.scene_paint_order() {
+                let mut visible_index = vec![0; self.elements.len()];
+                let mut next = 0;
+                for (i, index) in visible_index.iter_mut().enumerate() {
+                    if self.element_effective_visible(i) {
+                        *index = next;
+                        next += 1;
+                    }
+                }
+                for entry in &mut order {
+                    if let scene_tree::PaintItem::Stroke(i) = entry {
+                        *i = visible_index[*i];
+                    }
+                }
+                order.retain(|item| !matches!(item, scene_tree::PaintItem::Draft));
+                snapshot.scene.frozen_paint = Some(order);
+            }
+        }
+        snapshot
     }
     // Annotation-free basis must not copy all strokes just to discard them; both snapshot types share other model state.
-    fn snapshot_with_elements(&self, elements: Vec<Stroke>) -> Self {
+    pub(super) fn snapshot_with_elements(&self, elements: Vec<Stroke>) -> Self {
         let retained_points = elements.iter().map(|stroke| stroke.points.len()).sum();
         Self {
             style: self.style,
@@ -98,6 +130,7 @@ impl Editor {
             logical_size: self.logical_size,
             mirror: self.mirror,
             pending_pin: None,
+            scene: self.scene.clone(),
         }
     }
 }

@@ -80,6 +80,17 @@ class TierDecisionTests(unittest.TestCase):
         self.assertEqual(tenth["releaseOrdinal"], 10)
         self.assertEqual(tenth["filter"], "")
 
+    def test_side_panels_include_their_non_desktop_contracts(self):
+        for module, dependency in (
+            ("tray_library_flyout_input", "native_menu"),
+            ("loom_mcp_pointer_prompt", "loom_mcp|mcp_context"),
+            ("pin_targets_entries", "projection_|device_"),
+        ):
+            with self.subTest(module=module):
+                filt = TIER.slim_filter_for_paths([f"native/src/desktop/{module}.rs"])
+                self.assertIn(dependency, filt)
+                self.assertIn("desktop::", filt)
+
     def test_mixed_domain_mapping_adds_the_broad_desktop_filter_once(self):
         filt = TIER.slim_filter_for_paths([
             "native/src/loom_bridge_client.rs",

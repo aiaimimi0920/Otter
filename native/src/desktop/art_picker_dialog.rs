@@ -46,7 +46,7 @@ pub(in crate::desktop) struct Context<'a> {
     pub loading: bool,
     pub failed: bool,
 }
-pub(super) unsafe fn show(
+pub(in crate::desktop) unsafe fn show(
     owner: HWND,
     state: &State,
     snapshot: &model::Snapshot,

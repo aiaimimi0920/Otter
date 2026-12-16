@@ -93,37 +93,34 @@ fn native_menu_owns_items_and_releases_handle() {
 }
 #[test]
 fn actual_pin_builder_excludes_migration_and_editing_commands() {
-    use crate::desktop::{group_lock, pin_palette_dock, reference_ui as reference};
-
+    use crate::desktop::{copy_job, group_lock, reference_ui as r};
     unsafe {
         let state = State::new(None, true).unwrap();
-        let menu = pin::build(&state).unwrap();
-        let tree = crate::native_menu::snapshot(menu.0).unwrap();
+        let m = pin::build(&state).unwrap();
+        let t = crate::native_menu::snapshot(m.0).unwrap();
+        assert_eq!(t.len(), 9);
         assert_eq!(
-            tree.iter()
-                .map(|row| (!row.separator).then_some(row.command))
-                .collect::<Vec<_>>(),
             [
-                Some(EXPORT),
-                Some(reference::RECYCLE),
-                Some(reference::RECYCLE_ROOT),
-                Some(reference::CLEAR_RECYCLE),
-                None,
-                Some(reference::SET),
-                Some(reference::REFERENCE_ROOT),
-                Some(reference::CLEAR_REFERENCE),
-                Some(pin_palette_dock::COMMAND),
-                Some(group_lock::pin::COMMAND),
+                t[0].command,
+                t[1].command,
+                t[5].command,
+                t[6].command,
+                t[8].command
+            ],
+            [
+                copy_job::COMMAND,
+                EXPORT,
+                r::SET,
+                group_lock::pin::COMMAND,
+                r::RECYCLE
             ]
         );
-        assert_eq!(tree[0].label, crate::ui_text::text("common-save"));
-        assert!(!tree[0].enabled);
-        let palette = &tree[8];
-        assert_eq!(palette.label, crate::ui_text::text("pin-palette-open"));
-        assert!(!palette.enabled && !palette.checked);
-        let lock = tree.last().unwrap();
-        assert_eq!(lock.label, crate::ui_text::text("pin-lock-position"));
-        assert!(lock.enabled && !lock.checked);
+        assert!(t[2].separator && t[4].separator && t[7].separator);
+        assert_eq!(
+            t[3].children.as_ref().unwrap().last().unwrap().command,
+            crate::desktop::capability_catalog::COMMAND
+        );
+        assert!(!t[0].enabled && !t[1].enabled && !t[6].checked);
     }
 }
 #[test]

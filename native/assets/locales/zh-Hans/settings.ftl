@@ -1,9 +1,9 @@
 tray-language = 语言
 tray-tooltip = Otter
 tray-exit = 退出
-tray-capture = 截图
+tray-capture = 区域截图
 tray-live-capture = 实时截图
-tray-long-capture = 长截图
+tray-long-capture = 滚动截图
 tray-open-image = 编辑图片
 tray-clear-pins = 清空钉图
 tray-detect-watermark = 检测图片隐水印…

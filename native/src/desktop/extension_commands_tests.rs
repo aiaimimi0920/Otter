@@ -25,6 +25,8 @@ impl Owner {
 }
 #[path = "extension_command_cancel_tests.rs"]
 mod cancellation;
+#[path = "extension_command_mask_tests.rs"]
+mod mask;
 #[path = "extension_command_ocr_joint_tests.rs"]
 mod ocr_joint;
 #[path = "extension_command_surface_tests.rs"]

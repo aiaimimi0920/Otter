@@ -78,75 +78,22 @@ fn trailing_batch_never_reuses_an_old_slot_or_exposes_an_unloaded_entry() {
 }
 
 #[test]
-fn favorite_search_window_filters_rows_and_returns_the_original_entry() {
-    use windows::{
-        core::w,
-        Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-    };
-    thread_local! { static ROW: std::cell::Cell<Option<(isize,isize)>> = const { std::cell::Cell::new(None) }; }
-    unsafe extern "system" fn inspect(h: HWND, _: LPARAM) -> windows::core::BOOL {
-        let Ok(list) = GetDlgItem(Some(h), 411) else {
-            return true.into();
-        };
-        if !IsWindowVisible(h).as_bool() {
-            return true.into();
-        }
-        let _ = SetDlgItemTextW(h, 410, w!("source-73"));
-        use windows::Win32::UI::Controls::*;
-        let correct = search::full_profile::first_virtual_label(list).as_deref() == Some("row 73");
-        ROW.set(Some((
-            SendMessageW(list, LVM_GETITEMCOUNT, None, None).0,
-            SendMessageW(
-                list,
-                LVM_GETNEXTITEM,
-                Some(WPARAM(usize::MAX)),
-                Some(LPARAM(LVNI_SELECTED as isize)),
-            )
-            .0,
-        )));
-        // Cancel if no match: a failing fixture must not strand the modal loop.
-        let command = if correct && ROW.get() == Some((1, 0)) {
-            IDOK
-        } else {
-            IDCANCEL
-        };
-        let _ = PostMessageW(Some(h), WM_COMMAND, WPARAM(command.0 as usize), LPARAM(0));
-        false.into()
-    }
-    unsafe extern "system" fn timer(_: HWND, _: u32, _: usize, _: u32) {
-        let _ = EnumThreadWindows(
-            windows::Win32::System::Threading::GetCurrentThreadId(),
-            Some(inspect),
-            LPARAM(0),
-        );
-    }
-    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        let _sta = crate::desktop::Apartment::new().unwrap();
-        let owner = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            w!("Synthetic favorites"),
-            WS_OVERLAPPED,
-            0,
-            0,
-            100,
-            100,
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let id = SetTimer(Some(owner), 0x73, 20, Some(timer));
-        assert_ne!(id, 0);
-        let result = model(80).search(owner);
-        KillTimer(Some(owner), id).unwrap();
-        DestroyWindow(owner).unwrap();
-        assert_eq!(ROW.get(), Some((1, 0)));
-        let choice = result.unwrap().unwrap();
-        assert_eq!(choice.entry_id, "1-73");
-        assert!(!choice.remove);
-    });
+fn filtered_favorite_keeps_original_id_outside_the_first_batch() {
+    let mut m = model(80);
+    let q = otter_core::library_search_filter::Query::new("source-73");
+    let matches = m
+        .entries(1)
+        .unwrap()
+        .iter()
+        .filter(|row| row.keywords.matches(&q))
+        .collect::<Vec<_>>();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].label, "row 73");
+    assert_eq!(matches[0].id, "1-73");
+    m.loaded[1] = 80;
+    let choice = m.take(BASE + CAPACITY + 73).unwrap();
+    assert_eq!(choice.entry_id, "1-73");
+    assert!(!choice.remove);
 }
 #[test]
 fn bad_library_is_isolated_from_valid_library_and_worker_is_reaped() {

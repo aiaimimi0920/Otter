@@ -116,7 +116,7 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
                 };
                 fill(dc, &marker, 0x38ffd9);
             }
-            let layout = columns::columns(rect, data.dpi, shortcut_width);
+            let layout = columns::columns_with(rect, data.dpi, shortcut_width, data.slim.get());
             let (label, shortcut) = content.parts();
             SelectObject(dc, data.fonts.object(false));
             if let Some(image) = &row.thumbnail {

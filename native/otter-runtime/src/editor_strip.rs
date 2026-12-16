@@ -181,7 +181,7 @@ impl Editor {
 
     /// Snapshot document identity, layers, and vectors on UI thread without copying base pixels.
     pub fn prepare_strip(&self, op: StripOp) -> Result<Option<StripPlan>, EditError> {
-        if self.draft.is_some() {
+        if self.draft.is_some() || self.pin_layers.is_some() {
             return Ok(None);
         }
         let source = self.raster.as_ref().ok_or(EditError::InvalidPoint)?.clone();
@@ -290,6 +290,7 @@ impl Editor {
             logical_size: self.logical_size.take(),
             mirror: self.mirror,
             spotlight: std::mem::replace(&mut self.spotlight, next_spotlight),
+            scene: self.scene.clone(),
         };
         self.retained_points += next_points;
         self.retained_points -= self.history.record(Entry::document(previous));

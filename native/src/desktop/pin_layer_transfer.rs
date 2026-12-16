@@ -46,6 +46,7 @@ pub(super) unsafe fn new_candidate(
     }
     staged.state.canvas.borrow_mut().editor = plan.into_new_document();
     register(app, &staged)?;
+    crate::desktop::tool_panel::refresh(staged.window.0);
     publish(app, staged);
     Ok(())
 }
@@ -71,33 +72,40 @@ unsafe fn drop_target(app: &Application, hwnd: HWND, point: POINT) -> Result<Opt
     }
     Ok(None)
 }
-unsafe fn placement(
+pub(super) unsafe fn placement(
     target: &DocumentWindow,
+    screen: POINT,
+    size: (u32, u32),
+    plane_size: (u32, u32),
+) -> Result<(i32, i32)> {
+    placement_on(target.window.0, &target.state, screen, size, plane_size)
+}
+
+pub(super) unsafe fn placement_on(
+    hwnd: HWND,
+    state: &State,
     mut screen: POINT,
     size: (u32, u32),
-    plane: &Plane,
+    plane_size: (u32, u32),
 ) -> Result<(i32, i32)> {
-    if !ScreenToClient(target.window.0, &mut screen).as_bool() {
+    if !ScreenToClient(hwnd, &mut screen).as_bool() {
         return Err(stale());
     }
     let mut bounds = RECT::default();
-    GetClientRect(target.window.0, &mut bounds)?;
-    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(target.window.0);
+    GetClientRect(hwnd, &mut bounds)?;
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd);
     if dpi == 0 {
         return Err(stale());
     }
-    let viewport = crate::desktop::pin_window::fitted_viewport(
-        target.window.0,
-        &target.state,
-        (bounds.right, bounds.bottom),
-    )
-    .ok_or_else(stale)?;
+    let viewport =
+        crate::desktop::pin_window::fitted_viewport(hwnd, state, (bounds.right, bounds.bottom))
+            .ok_or_else(stale)?;
     let dip = 96.0 / dpi as f32;
     let point = viewport.image_point(Point {
         x: screen.x as f32 * dip,
         y: screen.y as f32 * dip,
     });
-    let c = target.state.canvas.borrow();
+    let c = state.canvas.borrow();
     let view = c
         .editor
         .annotation_frame()
@@ -109,8 +117,8 @@ unsafe fn placement(
         return Err(stale());
     }
     Ok((
-        x.floor() as i32 - plane.size.0 as i32 / 2,
-        y.floor() as i32 - plane.size.1 as i32 / 2,
+        x.floor() as i32 - plane_size.0 as i32 / 2,
+        y.floor() as i32 - plane_size.1 as i32 / 2,
     ))
 }
 
@@ -178,7 +186,7 @@ pub(super) unsafe fn drop_layer(
         let target = dest.hwnd;
         let d = dest.current(app)?;
         let other = Frozen::capture(d)?;
-        plane.offset = placement(d, point, other.stack.size, &plane)?;
+        plane.offset = placement(d, point, other.stack.size, plane.size)?;
         let right = worker::run(d, move |stop| {
             let next = other
                 .stack
@@ -246,6 +254,16 @@ pub(super) unsafe fn drop_layer(
     {
         return Err(stale());
     }
+    publish_transfer(app, hwnd, staged, remaining, right)
+}
+
+pub(super) unsafe fn publish_transfer(
+    app: &mut Application,
+    hwnd: HWND,
+    staged: DocumentWindow,
+    remaining: Option<Prepared>,
+    right: Prepared,
+) -> Result<()> {
     if let Some(left) = remaining {
         app.detached_layers
             .try_reserve(1)
@@ -277,6 +295,7 @@ pub(super) unsafe fn drop_layer(
         staged.state.canvas.borrow_mut().editor = right.into_new_document();
         register(app, &staged)?;
     }
+    crate::desktop::tool_panel::refresh(staged.window.0);
     publish(app, staged);
     if let Some(d) = app
         .documents

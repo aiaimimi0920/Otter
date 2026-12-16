@@ -20,14 +20,6 @@ pub(super) unsafe fn append(root: HMENU, count: usize) -> Result<()> {
     if !(2..=16).contains(&count) {
         return Ok(());
     }
-    for (i, (_, key)) in ACTIONS.iter().enumerate() {
-        AppendMenuW(
-            root,
-            MF_STRING,
-            BASE + i,
-            &HSTRING::from(crate::ui_text::text(key)),
-        )?;
-    }
     AppendMenuW(
         root,
         MF_STRING,

@@ -11,6 +11,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, enabled: bool) -> Result
     super::menu_transition::prepare(hwnd, state)?;
     {
         let mut canvas = state.canvas.borrow_mut();
+        state.appearance.sync_to_canvas(&mut canvas);
         if canvas.tool != Tool::Select || canvas.selection_enabled != enabled {
             canvas.select_tool(Tool::Select);
         }
@@ -40,10 +41,11 @@ pub(super) unsafe fn toolbar_mode(hwnd: HWND, state: &State, editing: bool) -> R
         super::translation_gesture::leave_edit_mode(hwnd, state)?;
     }
     super::menu_transition::prepare(hwnd, state)?;
-    state
-        .canvas
-        .borrow_mut()
-        .select_tool(if editing { Tool::Select } else { Tool::Pan });
+    {
+        let mut canvas = state.canvas.borrow_mut();
+        state.appearance.sync_to_canvas(&mut canvas);
+        canvas.select_tool(if editing { Tool::Select } else { Tool::Pan });
+    }
     super::menu_transition::finish(hwnd, state)
 }
 pub(super) unsafe fn pointer_down(state: &State, c: &mut Canvas, point: Point, time: f64) -> bool {
@@ -176,6 +178,8 @@ impl Canvas {
         self.pinned
             && !self.crop_mode
             && !self.blocks_wheel()
+            && !(self.layer_tree_edit
+                && super::pin_layer_canvas_drag::active_layer_preview_bounds(self).is_some())
             && (self.tool == Tool::Pan
                 || (self.tool == Tool::Select && self.selected_indices_ref().is_empty()))
     }

@@ -171,6 +171,7 @@ impl OverlayStrip {
             STRIP_EXEC_MSG,
             &items,
         )?;
+        let _ = crate::desktop::button_visual_scheme::attach_toolbar(panel);
         // Live Pin can survive a strip setup error. Own the panel independently
         // of the parent, including failures before there is an edge tab.
         let mut strip = Self {
@@ -220,7 +221,7 @@ impl OverlayStrip {
         let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(
             panel,
-            Some(HWND_TOPMOST),
+            Some(strip.band()),
             0,
             0,
             0,
@@ -320,7 +321,7 @@ impl OverlayStrip {
         }
         let ctx = self.prop_context.get().wrapping_add(1);
         self.prop_context.set(ctx);
-        props::refresh_properties(self.panel, ctx, board);
+        props::refresh_properties(self, ctx, board);
         let _ = neuro_mini_ui::sync_attached(self.panel);
     }
 

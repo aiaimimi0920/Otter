@@ -218,6 +218,7 @@ unsafe fn finish(hwnd: HWND, state: &State, color: Option<Color>) {
                         canvas.tool_profiles.callout_style.record_from_style(next);
                     }
                     canvas.editor.set_style(next);
+                    state.appearance.remember_from_canvas(&mut canvas);
                 } else {
                     let mut palette = state.edit_palette.borrow_mut();
                     palette.active = neuro_mini_ui::Rgba::rgb(color.0, color.1, color.2);

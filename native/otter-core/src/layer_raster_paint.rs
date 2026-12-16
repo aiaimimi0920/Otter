@@ -2,8 +2,8 @@
 use super::*;
 
 impl Plane {
-    /// Nearest sampling preserves hard edges, registered holes and premultiplied samples.
-    pub fn transformed(&self, rotation: bool, percent: u32) -> Outcome<Self> {
+    /// Share the exact centered pixel grid between the interactive D2D preview and commit.
+    pub fn transformed_grid(&self, rotation: bool, percent: u32) -> Outcome<(Size, Position)> {
         if !self.valid() || !(1..=1600).contains(&percent) {
             return Err(LayerError::Invalid);
         }
@@ -14,6 +14,21 @@ impl Plane {
         } else {
             (scale(w), scale(h))
         };
+        let offset = (
+            self.offset.0 + (w as i32 - size.0 as i32).div_euclid(2),
+            self.offset.1 + (h as i32 - size.1 as i32).div_euclid(2),
+        );
+        if offset.0.unsigned_abs() > 65536 || offset.1.unsigned_abs() > 65536 {
+            return Err(LayerError::Invalid);
+        }
+        checked_image_bytes(size.0, size.1).ok_or(LayerError::Invalid)?;
+        Ok((size, offset))
+    }
+
+    /// Nearest sampling preserves hard edges, registered holes and premultiplied samples.
+    pub fn transformed(&self, rotation: bool, percent: u32) -> Outcome<Self> {
+        let (size, offset) = self.transformed_grid(rotation, percent)?;
+        let (w, h) = self.size;
         let mut pixels = blank(size)?;
         let out = pixels.as_mut_unique().unwrap();
         for y in 0..size.1 {
@@ -28,10 +43,6 @@ impl Plane {
                 out[dst..dst + 4].copy_from_slice(&self.pixels[src..src + 4]);
             }
         }
-        let offset = (
-            self.offset.0 + (w as i32 - size.0 as i32).div_euclid(2),
-            self.offset.1 + (h as i32 - size.1 as i32).div_euclid(2),
-        );
         Ok(Self {
             size,
             offset,

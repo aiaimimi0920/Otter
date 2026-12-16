@@ -87,6 +87,7 @@ impl Editor {
         let stroke = prepare(start, end, text, style)?;
         let index = self.elements.len();
         self.elements.push(stroke);
+        self.register_committed_annotation(index);
         self.retained_points += 2;
         self.retained_points -= self.history.record(Entry::added(index));
         self.revision = self.revision.wrapping_add(1);

@@ -8,13 +8,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 const ENTRIES: &[(usize, &str)] = &[
     (capture_input::NEW_PIN, "tray-capture"),
     (capture_input::live::COMMAND, "tray-live-capture"),
-    (capture_input::LONG_RECORDING, "tray-long-capture"),
     (crate::desktop::record_entry::COMMAND, "record-title"),
+    (capture_input::SILENT_OCR, "tray-silent-ocr"),
+    (capture_input::LONG_RECORDING, "tray-long-capture"),
     (
         crate::desktop::whiteboard_overlay::COMMAND,
         "tray-whiteboard",
     ),
-    (capture_input::SILENT_OCR, "tray-silent-ocr"),
     (context_menu::OPEN, "tray-open-image"),
 ];
 fn known(command: usize) -> bool {
@@ -37,10 +37,41 @@ fn available(state: &State, command: usize) -> bool {
         }
 }
 pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()> {
-    for &(command, label) in &ENTRIES[..ENTRIES.len() - 1] {
-        append_action(menu, state, command, label)?;
+    for &(id, key) in &ENTRIES[..4] {
+        append_action(menu, state, id, key)?;
     }
-    super::delay::append(menu, state)?;
+    let more = Menu(CreatePopupMenu()?);
+    for &(id, key) in &ENTRIES[4..6] {
+        append_action(more.0, state, id, key)?;
+    }
+    super::delay::append(more.0, state)?;
+    AppendMenuW(
+        menu,
+        MF_POPUP,
+        more.0 .0 as usize,
+        &windows::core::HSTRING::from(crate::ui_text::text("tray-more")),
+    )?;
+    std::mem::forget(more);
+    AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+    for (i, key) in ["tray-history", "tray-recent", "tray-favorites"]
+        .iter()
+        .enumerate()
+    {
+        let child = Menu(CreatePopupMenu()?);
+        AppendMenuW(
+            child.0,
+            MF_STRING,
+            crate::desktop::tray_library_flyout::BASE + i,
+            &windows::core::HSTRING::from(crate::ui_text::text("common-loading")),
+        )?;
+        AppendMenuW(
+            menu,
+            MF_POPUP,
+            child.0 .0 as usize,
+            &windows::core::HSTRING::from(crate::ui_text::text(key)),
+        )?;
+        std::mem::forget(child);
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
     let sub = Menu(CreatePopupMenu()?);
     crate::desktop::device_authorization_ui::policy::append_choices(
@@ -99,7 +130,7 @@ pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
         crate::desktop::record_entry::COMMAND if slots[6] => Some("capture.record"),
         crate::desktop::whiteboard_overlay::COMMAND if slots[7] => Some("canvas.whiteboard"),
         capture_input::SILENT_OCR if slots[8] => Some("capture.ocr"),
-        crate::desktop::capture_countdown::THREE if slots[3] => Some("capture.delay"),
+        crate::desktop::capture_countdown::START if slots[3] => Some("capture.delay"),
         _ => None,
     };
     shortcut

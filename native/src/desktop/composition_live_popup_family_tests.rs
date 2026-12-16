@@ -77,18 +77,33 @@ fn popup_mirror_follows_owner_topmost_band_without_activating() {
             let mirror = LiveWindow::new(frames.subscribe().unwrap(), 40, 40).unwrap();
             unsafe {
                 let foreground = GetForegroundWindow();
-                // Test mirror configuration only; do not depend on topmost-toggle commit status for a Live owner without frames.
-                assert_eq!(
-                    GetWindowLongPtrW(owner.0, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0,
-                    topmost,
-                    "owner topmost setup was not applied"
-                );
+                let hwnd = mirror.popup_hwnd();
+                let pinned = |h| GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                assert_eq!(pinned(owner.0), topmost);
+                assert!(pinned(hwnd));
                 mirror.configure_popup(owner.0, noactivate).unwrap();
-                assert_eq!(GetWindow(mirror.popup_hwnd(), GW_OWNER).unwrap(), owner.0);
-                let style = GetWindowLongPtrW(mirror.popup_hwnd(), GWL_EXSTYLE);
-                assert_eq!(style & WS_EX_TOPMOST.0 as isize != 0, topmost);
-                assert_eq!(style & WS_EX_NOACTIVATE.0 as isize != 0, noactivate);
-                assert_eq!(GetForegroundWindow(), foreground);
+                assert_eq!(pinned(hwnd), topmost);
+                for expected in [!topmost, topmost] {
+                    let band = if expected {
+                        HWND_TOPMOST
+                    } else {
+                        HWND_NOTOPMOST
+                    };
+                    SetWindowPos(owner.0, Some(band), 0, 0, 0, 0, flags).unwrap();
+                    if !expected {
+                        // Force stale state even when Windows automatically moved owned popups.
+                        SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).unwrap();
+                        assert!(pinned(hwnd) && !pinned(owner.0));
+                    }
+                    mirror.reparent_popup(owner.0).unwrap();
+                    assert_eq!(GetWindow(hwnd, GW_OWNER).unwrap(), owner.0);
+                    assert_eq!(pinned(owner.0), expected);
+                    assert_eq!(pinned(hwnd), expected);
+                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    assert_eq!(style & WS_EX_NOACTIVATE.0 as isize != 0, noactivate);
+                    assert_eq!(GetForegroundWindow(), foreground);
+                }
                 let mut affinity = 0;
                 GetWindowDisplayAffinity(mirror.popup_hwnd(), &mut affinity).unwrap();
                 assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);

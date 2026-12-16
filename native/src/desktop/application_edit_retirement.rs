@@ -24,6 +24,19 @@ struct Jobs {
 }
 
 impl Application {
+    pub(super) unsafe fn pump_outputs(&self) {
+        if !self.modals.blocked() {
+            desktop::loom_mcp_pointer_prompt::pump(&self.documents, || {
+                self.chrome.selected_units().unwrap_or_default()
+            })
+        }
+        self.frozen_library.borrow().workers.reap();
+        for doc in &self.documents {
+            doc.state.pin_print_worker.reap();
+            doc.state.loom_mcp_worker.reap();
+            doc.state.pin_ai_spatial.borrow().worker.reap();
+        }
+    }
     pub(in crate::desktop) fn bind_archive_profile(&self, root: Option<&std::path::Path>) {
         self.retired_edits.archive().borrow_mut().bind_profile(root);
     }

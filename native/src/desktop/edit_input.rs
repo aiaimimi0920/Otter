@@ -16,6 +16,8 @@ impl Canvas {
             || self.path_drag.is_some()
             || self.scale_drag.is_some()
             || self.rotation_drag.is_some()
+            || self.opacity_drag.is_some()
+            || self.layer_canvas_drag.is_some()
             || self.crop_drag.is_some()
     }
     pub fn pointer_down(&mut self, point: Point) -> bool {
@@ -42,6 +44,9 @@ impl Canvas {
             return self.begin_erase(point);
         }
         if self.tool == Tool::Select {
+            if self.layer_tree_edit && super::pin_layer_canvas_drag::pointer_down(self, point) {
+                return true;
+            }
             if self.pinned && self.begin_quick_transform(point, control, alt) {
                 return true;
             }
@@ -49,7 +54,7 @@ impl Canvas {
             if self.selected_index().is_some() && self.begin_path_handle(point) {
                 return true;
             }
-            let (rotation, scale) = super::transform_handle_layout::positions(self);
+            let (rotation, scale, opacity) = super::transform_handle_layout::all_positions(self);
             if rotation.is_some_and(|p| (p.x - point.x).hypot(p.y - point.y) <= 7.0)
                 && self.begin_rotation_at(point)
             {
@@ -57,6 +62,11 @@ impl Canvas {
             }
             if scale.is_some_and(|p| (p.x - point.x).abs() <= 7.0 && (p.y - point.y).abs() <= 7.0)
                 && self.begin_scale_at(point)
+            {
+                return true;
+            }
+            if opacity.is_some_and(|p| (p.x - point.x).hypot(p.y - point.y) <= 7.0)
+                && self.begin_opacity_at(point)
             {
                 return true;
             }
@@ -242,6 +252,12 @@ impl Canvas {
         if self.rotation_drag.is_some() {
             return self.move_rotation_handle(point);
         }
+        if self.opacity_drag.is_some() {
+            return self.move_opacity_handle(point);
+        }
+        if self.layer_canvas_drag.is_some() {
+            return super::pin_layer_canvas_drag::pointer_move(self, point);
+        }
         if self.erase_gesture.is_some() {
             return self.extend_erase(point);
         }
@@ -378,6 +394,14 @@ impl Canvas {
             self.move_rotation_handle(point);
             self.commit_rotation_handle();
             return true;
+        }
+        if self.opacity_drag.is_some() {
+            self.move_opacity_handle(point);
+            self.commit_opacity_handle();
+            return true;
+        }
+        if self.layer_canvas_drag.is_some() {
+            return super::pin_layer_canvas_drag::pointer_up(self, point);
         }
         if self.erase_gesture.is_some() {
             self.extend_erase(point);

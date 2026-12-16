@@ -33,6 +33,36 @@ impl Editor {
         self.revision = self.revision.wrapping_add(1);
         Ok(true)
     }
+
+    pub fn restyle_opacities(&mut self, updates: &[(usize, f32)]) -> Result<bool, EditError> {
+        if updates.iter().any(|(index, opacity)| {
+            *index >= self.elements.len() || !opacity.is_finite() || !(0.0..=1.0).contains(opacity)
+        }) || !updates.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        {
+            return Err(EditError::InvalidPoint);
+        }
+        if self.draft.is_some() || updates.is_empty() {
+            return Ok(false);
+        }
+        let previous: Vec<_> = updates
+            .iter()
+            .filter_map(|&(index, opacity)| {
+                let old = self.elements[index].style();
+                ((old.opacity() - opacity).abs() > f32::EPSILON).then_some((index, old))
+            })
+            .collect();
+        if previous.is_empty() {
+            return Ok(false);
+        }
+        for &(index, opacity) in updates {
+            if let Some(style) = self.elements[index].style().with_opacity(opacity) {
+                self.elements[index].apply_style(style);
+            }
+        }
+        self.retained_points -= self.history.record(Entry::styled_many(previous));
+        self.revision = self.revision.wrapping_add(1);
+        Ok(true)
+    }
 }
 
 #[cfg(test)]

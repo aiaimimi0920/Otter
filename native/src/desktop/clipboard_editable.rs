@@ -1,6 +1,6 @@
 //! Process-local single-slot content; only a completed clipboard publication can bind it.
 use super::{image::Image, open_image::PreparedDocument};
-use crate::editor::Editor;
+use crate::editor::{scene_tree::LayerClipboardPayload, Editor};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use windows::core::{Error, Result};
 use windows::Win32::Foundation::E_INVALIDARG;
@@ -24,9 +24,21 @@ pub(super) struct Prepared {
 pub(super) struct Cache {
     sequence: Option<u32>,
     entry: Option<Arc<Content>>,
+    layers: Option<Arc<LayerClipboardPayload>>,
     placement: Option<super::clipboard_placement::Session>,
 }
 impl Cache {
+    pub fn publish_layers(&mut self, sequence: u32, layers: Arc<LayerClipboardPayload>) {
+        self.published(sequence, None);
+        self.layers = (sequence != 0).then_some(layers);
+    }
+
+    pub fn matching_layers(&mut self, sequence: u32) -> Option<Arc<LayerClipboardPayload>> {
+        if self.sequence != Some(sequence) || sequence == 0 {
+            self.layers = None;
+        }
+        self.layers.clone()
+    }
     pub fn published(&mut self, sequence: u32, content: Option<Arc<Content>>) {
         let origin = content.as_ref().and_then(|content| content.origin.clone());
         self.published_at(sequence, content, origin);
@@ -38,6 +50,7 @@ impl Cache {
         origin: Option<super::clipboard_placement::Origin>,
     ) {
         self.sequence = (sequence != 0).then_some(sequence);
+        self.layers = None;
         self.entry = content.filter(|_| sequence != 0);
         // Position belongs to the copy session, not editable content; flattening Art/small images must preserve relative offsets.
         self.placement = origin
@@ -50,6 +63,7 @@ impl Cache {
             self.entry.clone()
         } else {
             self.entry = None;
+            self.layers = None;
             self.sequence = None;
             self.placement = None;
             None

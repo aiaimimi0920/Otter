@@ -91,6 +91,25 @@ pub(super) unsafe fn apply(
     Ok(())
 }
 pub(in crate::desktop) unsafe fn translate(state: &State, message: &MSG) -> bool {
+    if crate::desktop::pin_node_inspector_view::is_node_edit(message.hwnd) {
+        return false;
+    }
+    if matches!(
+        message.message,
+        WM_MOUSEMOVE
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+            | WM_CONTEXTMENU
+            | WM_MOUSEWHEEL
+            | windows::Win32::UI::Controls::WM_MOUSELEAVE
+    ) && (crate::desktop::pin_layer_tree_view::is_tree_window(message.hwnd)
+        || crate::desktop::pin_node_inspector_view::is_node_window(message.hwnd))
+    {
+        return false;
+    }
     let panel = state.pin_settings.borrow().panel.clone();
     let Some(panel) = panel.filter(|p| p.contains(message.hwnd)) else {
         return false;

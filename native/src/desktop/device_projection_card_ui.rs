@@ -1,10 +1,10 @@
 //! One explicit device, one displayed pin. Never subscribe to clipboard changes
 //! or copy received data until the user has reviewed its complete plaintext.
-use super::{enabled, Selection, BASE, CANCEL};
+use super::{enabled, Selection};
 use crate::{
     desktop::{
         canvas::Canvas, clipboard, device_authorization_ui as auth, display_snapshot, file_dialog,
-        modal_message, pin_egress_shortcuts, sensitive_review, State,
+        pin_egress_shortcuts, sensitive_review, State,
     },
     projection_delivery::card::allowed,
     ui_text::text as tr,
@@ -17,9 +17,11 @@ use windows::{
     },
 };
 
-pub(in crate::desktop) const SEND: usize = 0x2366;
+#[path = "device_projection_card_dialog.rs"]
+mod dialog;
 pub(in crate::desktop) const COPY: usize = 0x2367;
 
+#[derive(Clone)]
 struct Frame {
     stamp: display_snapshot::Stamp,
     base: Weak<crate::pixels::Storage>,
@@ -83,6 +85,7 @@ pub(in crate::desktop) struct Transfer {
     pub target: Selection,
     pub consent: Consent,
 }
+#[derive(Clone)]
 pub(in crate::desktop) struct Consent {
     frame: Frame,
     private: bool,
@@ -98,34 +101,25 @@ impl Consent {
 }
 
 pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()> {
-    if ready(state) {
-        if text(state, true).is_some() {
-            AppendMenuW(menu, MF_STRING, COPY, &HSTRING::from(tr("app-card-copy")))?;
-        }
-        let view = state.authorization.borrow();
-        if !view.closed && view.origin.is_some() {
-            AppendMenuW(menu, MF_STRING, SEND, &HSTRING::from(tr("app-card-send")))?;
-        }
+    if has_received_text(state) {
+        AppendMenuW(menu, MF_STRING, COPY, &HSTRING::from(tr("app-card-copy")))?;
     }
     Ok(())
+}
+pub(in crate::desktop) fn has_received_text(state: &State) -> bool {
+    text(state, true).is_some()
 }
 fn stale() -> Error {
     Error::new(E_ABORT, tr("app-card-changed"))
 }
-unsafe fn confirm(hwnd: HWND, state: &State, title: &'static str, message: String) -> Result<bool> {
-    let _guard = file_dialog::Guard::begin(&state.file_dialog).ok_or_else(stale)?;
-    Ok(modal_message::show(
-        Some(hwnd),
-        message,
-        tr(title),
-        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-    ) == IDYES)
-}
 unsafe fn receive(hwnd: HWND, state: &State) -> Result<()> {
     let value = text(state, true).ok_or_else(stale)?;
     let sequence = GetClipboardSequenceNumber();
-    let message = format!("{}\n\n{}", tr("app-card-copy-confirm"), value);
-    if !confirm(hwnd, state, "app-card-copy", message)? {
+    let accepted = {
+        let _guard = file_dialog::Guard::begin(&state.file_dialog).ok_or_else(stale)?;
+        dialog::show(hwnd, &value)?
+    };
+    if !accepted {
         return Ok(());
     }
     let current = || {
@@ -145,7 +139,7 @@ pub(in crate::desktop) unsafe fn execute(
     hwnd: HWND,
     state: &State,
     id: usize,
-    point: POINT,
+    _point: POINT,
 ) -> Result<()> {
     if !state.lifetime.owns(hwnd) || !ready(state) {
         return Err(stale());
@@ -153,63 +147,48 @@ pub(in crate::desktop) unsafe fn execute(
     if id == COPY {
         return receive(hwnd, state);
     }
-    if id != SEND {
+    Err(stale())
+}
+
+pub(in crate::desktop) unsafe fn authorize(hwnd: HWND, state: &State) -> Result<Option<Consent>> {
+    if !state.lifetime.owns(hwnd) || !ready(state) {
         return Err(stale());
     }
-    let menu = auth::settings::Snapshot::capture(state);
     let consent = Consent {
         frame: Frame::capture(&state.canvas.borrow()).ok_or_else(stale)?,
         private: state.force_redaction(),
         text: text(state, false),
     };
-    let mut items = auth::settings::items(auth::settings::Section::Devices, state)?;
-    items.retain(|i| {
-        i.command == auth::targets::REFRESH || (BASE..CANCEL).contains(&i.command) || i.command == 0
-    });
-    let chosen = {
-        let _guard = file_dialog::Guard::begin(&state.file_dialog).ok_or_else(stale)?;
-        crate::native_menu::cascade::track(hwnd, items, point)?
-    };
-    let Some(command) = chosen else { return Ok(()) };
-    let current = || state.lifetime.owns(hwnd) && menu.same_inputs(state) && consent.matches(state);
-    if !current() {
-        return Err(stale());
-    }
-    if command == auth::targets::REFRESH {
-        return auth::execute(hwnd, state, command);
-    }
-    let index = command
-        .checked_sub(BASE)
-        .filter(|_| command < CANCEL)
-        .ok_or_else(stale)?;
-    let directory = {
-        let view = state.authorization.borrow();
-        if !enabled(&view, &state.unit_id, index) {
-            return Err(stale());
-        }
-        view.targets.directory.clone().ok_or_else(stale)?
-    };
     if consent.private && !sensitive_review::confirm(hwnd, state)? {
-        return Ok(());
+        return Ok(None);
     }
-    if !current() {
+    if !state.lifetime.owns(hwnd) || !consent.matches(state) {
         return Err(stale());
     }
-    let target = &directory.targets()[index];
-    let mut message = format!(
-        "{}\n{}\n{}\n{}",
-        tr("app-card-send-confirm"),
-        directory.origin(),
-        target.id(),
-        target.name()
-    );
-    if let Some(value) = &consent.text {
-        message.push_str(&format!("\n\n{}\n\n{}", tr("app-card-plaintext"), value));
+    Ok(Some(consent))
+}
+pub(in crate::desktop) unsafe fn queue_snapshot(
+    hwnd: HWND,
+    state: &State,
+    id: &str,
+    consent: &Consent,
+) -> Result<()> {
+    if !state.lifetime.owns(hwnd) || !consent.matches(state) {
+        return Err(stale());
     }
-    if !confirm(hwnd, state, "app-card-send", message)? {
-        return Ok(());
-    }
-    if !current() || !enabled(&state.authorization.borrow(), &state.unit_id, index) {
+    let directory = state
+        .authorization
+        .borrow()
+        .targets
+        .directory
+        .clone()
+        .ok_or_else(stale)?;
+    let index = directory
+        .targets()
+        .iter()
+        .position(|t| t.id() == id)
+        .ok_or_else(stale)?;
+    if !enabled(&state.authorization.borrow(), &state.unit_id, index) {
         return Err(stale());
     }
     let target = Selection {
@@ -220,7 +199,10 @@ pub(in crate::desktop) unsafe fn execute(
     auth::queue(
         hwnd,
         state,
-        auth::Request::SendSnapshot(Box::new(Transfer { target, consent })),
+        auth::Request::SendSnapshot(Box::new(Transfer {
+            target,
+            consent: consent.clone(),
+        })),
     )
 }
 

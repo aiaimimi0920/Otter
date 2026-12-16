@@ -63,11 +63,11 @@ pub(super) unsafe fn run<T: Send + 'static>(
             break;
         }
     }
-    let output = thread.join().map_err(|_| Error::from(E_FAIL))??;
-    if stop.load(Ordering::Acquire) || !d.is_alive() {
+    let joined = thread.join().map_err(|_| Error::from(E_FAIL))?;
+    if stop.load(Ordering::Acquire) || !d.is_alive() || d.state.session_end.paused() {
         return Err(stale());
     }
-    Ok(output)
+    joined
 }
 
 pub(super) unsafe fn import(

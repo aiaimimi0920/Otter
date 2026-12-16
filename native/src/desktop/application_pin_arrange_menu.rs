@@ -115,23 +115,15 @@ impl Snapshot {
         }
     }
     pub(in crate::desktop::application) unsafe fn append(&self, root: HMENU) -> Result<()> {
-        super::stitch::append(root, self.selected.len())?;
-        self.comparison.append(root)?;
-        if self.shake_hidden {
-            AppendMenuW(
-                root,
-                MF_STRING,
-                SHAKE_TOGGLE,
-                &HSTRING::from(crate::ui_text::text("workspace-shake-show-all")),
-            )?;
-        } else if self.can_hide_others {
-            AppendMenuW(
-                root,
-                MF_STRING,
-                SHAKE_TOGGLE,
-                &HSTRING::from(crate::ui_text::text("workspace-shake-hide-others")),
-            )?;
+        if (2..=16).contains(&self.selected.len())
+            || self.all.len() >= 2
+            || self.undo
+            || self.shake_hidden
+            || self.can_hide_others
+        {
+            AppendMenuW(root, MF_SEPARATOR, 0, None)?;
         }
+        super::stitch::append(root, self.selected.len())?;
         if self.all.len() >= 2 || self.undo {
             AppendMenuW(
                 root,
@@ -146,6 +138,18 @@ impl Snapshot {
                 MF_STRING,
                 UNDO,
                 &HSTRING::from(crate::ui_text::text("workspace-layout-undo")),
+            )?;
+        }
+        if self.shake_hidden || self.can_hide_others {
+            AppendMenuW(
+                root,
+                MF_STRING,
+                SHAKE_TOGGLE,
+                &HSTRING::from(crate::ui_text::text(if self.shake_hidden {
+                    "workspace-shake-show-all"
+                } else {
+                    "workspace-shake-hide-others"
+                })),
             )?;
         }
         Ok(())

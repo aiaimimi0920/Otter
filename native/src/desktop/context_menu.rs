@@ -52,6 +52,7 @@ const SHAPE_STEP: usize = 0x101A;
 const SHAPE_RATIO: usize = 0x101B;
 const SHAPE_CUSTOM_RATIO: usize = 0x101C;
 const SHAPE_CUSTOM_STEP: usize = 0x101D;
+pub(super) const UNLINK_SOURCE: usize = 0x101F;
 
 use super::popup_menu::target::MenuTarget;
 
@@ -125,8 +126,14 @@ pub(super) unsafe fn show(hwnd: HWND, state: &State, position: LPARAM) -> Result
 }
 
 pub(super) unsafe fn build(state: &State) -> Result<Menu> {
-    let menu = pin::build(state)?;
-    super::pin_export_zoom::append(menu.0, state)?;
+    build_with(state, false, |_| Ok(()))
+}
+pub(super) unsafe fn build_with(
+    state: &State,
+    pair: bool,
+    layout: impl FnOnce(HMENU) -> Result<()>,
+) -> Result<Menu> {
+    let menu = pin::build_with(state, pair, layout)?;
     super::group_lock::restrict_menu(menu.0, state);
     Ok(menu)
 }
@@ -176,6 +183,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         super::group_lock::pin::toggle(hwnd, state);
         return Ok(());
     }
+    if command == UNLINK_SOURCE {
+        super::pin_layer_tree_actions::enqueue_unlink_source_or_selected(hwnd, state);
+        return Ok(());
+    }
     if matches!(
         command,
         super::pixel_ruler_hud::TOGGLE | super::pixel_ruler_hud::TOLERANCE
@@ -208,7 +219,12 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
             super::execution_settings::toggle(hwnd, state, command)?
         }
         super::capability_parameters::COMMAND => super::capability_parameters::show(hwnd, state)?,
-        super::blur_default::COMMAND => super::blur_default::show(hwnd, state),
+        super::blur_default::COMMAND => {
+            super::blur_default::show(hwnd, state);
+            state
+                .appearance
+                .remember_from_canvas(&mut state.canvas.borrow_mut());
+        }
         super::blur_numeric::COMMAND => super::blur_numeric::show(hwnd, state),
         super::global_capture::COMMAND => super::global_capture::toggle(hwnd, state),
         super::tray::COMMAND => super::tray::hide(hwnd, state)?,
@@ -227,7 +243,12 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         }
         super::numeric_style::WIDTH
         | super::numeric_style::OPACITY
-        | super::numeric_style::MOSAIC => super::numeric_style::show(hwnd, state, command),
+        | super::numeric_style::MOSAIC => {
+            super::numeric_style::show(hwnd, state, command);
+            state
+                .appearance
+                .remember_from_canvas(&mut state.canvas.borrow_mut());
+        }
         super::paste_input::COMMAND => super::paste_input::start(hwnd, state),
         super::paste_input::REPLACE => super::paste_input::start_with(hwnd, state, false),
         super::copy_job::COMMAND => super::copy_job::start(hwnd, state),
@@ -243,12 +264,25 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         | super::crop_input::RESET => super::crop_input::command(hwnd, state, command),
         0x47 => super::blur_input::start(hwnd, state),
         EDIT_TEXT => super::text_input::edit_selected(hwnd, state),
-        super::text_font::COMMAND => super::text_font::show(hwnd, state),
-        super::serial_input::COMMAND => super::serial_input::show(hwnd, state),
+        super::text_font::COMMAND => {
+            super::text_font::show(hwnd, state);
+            state
+                .appearance
+                .remember_from_canvas(&mut state.canvas.borrow_mut());
+        }
+        super::serial_input::COMMAND => {
+            super::serial_input::show(hwnd, state);
+            state
+                .appearance
+                .remember_from_canvas(&mut state.canvas.borrow_mut());
+        }
         SHAPE_CUSTOM_RATIO | SHAPE_CUSTOM_STEP => {
             if !shapes::edit(hwnd, state, command == SHAPE_CUSTOM_RATIO) {
                 return Ok(());
             }
+            state
+                .appearance
+                .remember_from_canvas(&mut state.canvas.borrow_mut());
         }
         SHAPE_LOCK | SHAPE_STEP | SHAPE_RATIO => {
             let mut canvas = state.canvas.borrow_mut();
@@ -263,30 +297,39 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
                     }
                     _ => {}
                 }
+                state.appearance.remember_from_canvas(&mut canvas);
             }
         }
         BRUSH_SMOOTHING => {
             let mut canvas = state.canvas.borrow_mut();
             let tool = canvas.tool;
             canvas.tool_profiles.cycle_smoothing(tool);
+            state.appearance.remember_from_canvas(&mut canvas);
         }
         LINE_ARROW => {
             let mut canvas = state.canvas.borrow_mut();
             if matches!(canvas.tool, Tool::Line | Tool::Bezier) {
                 let style = canvas.editor.style();
                 canvas.editor.set_style(style.with_arrow(!style.arrow()));
+                state.appearance.remember_from_canvas(&mut canvas);
             }
         }
         ANGLE_SNAP => {
             let mut canvas = state.canvas.borrow_mut();
             let tool = canvas.tool;
             canvas.tool_profiles.toggle_angle_snap(tool);
+            state.appearance.remember_from_canvas(&mut canvas);
         }
         command if super::style_input::execute(hwnd, state, command)? => (),
         UNDO | REDO => {
             super::pin_settings_history::step(hwnd, state, command == REDO)?;
         }
-        super::erase_input::MODE_COMMAND => super::erase_input::toggle_mode(state),
+        super::erase_input::MODE_COMMAND => {
+            super::erase_input::toggle_mode(state);
+            state
+                .appearance
+                .remember_from_canvas(&mut state.canvas.borrow_mut());
+        }
         super::transform_mode::COMMAND..=super::transform_mode::SCALE_Y => {
             super::transform_mode::dispatch(state, command)
         }
@@ -319,14 +362,20 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
             state.canvas.borrow_mut().restyle_target();
         }
         super::tool_commands::SOLID_REDACT => {
-            state.canvas.borrow_mut().select_solid_redact();
+            let mut canvas = state.canvas.borrow_mut();
+            state.appearance.sync_to_canvas(&mut canvas);
+            canvas.select_solid_redact();
         }
         super::tool_commands::CALLOUT => {
-            state.canvas.borrow_mut().select_callout();
+            let mut canvas = state.canvas.borrow_mut();
+            state.appearance.sync_to_canvas(&mut canvas);
+            canvas.select_callout();
         }
         key => {
             if let Some(tool) = tool_for_command(key) {
-                state.canvas.borrow_mut().select_tool(tool);
+                let mut canvas = state.canvas.borrow_mut();
+                state.appearance.sync_to_canvas(&mut canvas);
+                canvas.select_tool(tool);
             }
         }
     }

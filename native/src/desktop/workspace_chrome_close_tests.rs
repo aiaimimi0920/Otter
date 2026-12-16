@@ -71,26 +71,52 @@ unsafe extern "system" fn observe(
 }
 #[test]
 fn close_hides_target_frame_and_ports_before_destroy_without_blinking_other_pin() {
-    unsafe {
-        let mut app = visible_app();
-        let host = app.documents[0].window.0;
-        selection::observe(&app.documents[0].state.chrome, host, WM_LBUTTONDOWN);
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let mut app = app();
+        let state = State::new(
+            Some(desktop::image::Image {
+                width: 160,
+                height: 120,
+                pixels: [20, 80, 160, 255].repeat(160 * 120).into(),
+            }),
+            true,
+        )
+        .unwrap();
+        app.add_state(state, false).unwrap();
+        for (i, doc) in app.documents.iter().enumerate() {
+            SetWindowPos(
+                doc.window.0,
+                None,
+                240 + i as i32 * 400,
+                180,
+                160,
+                120,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+            .unwrap();
+        }
+        app.sync_link_menus();
         app.sync_workspace_chrome(true);
+        let host = app.documents[1].window.0;
+        selection::observe(&app.documents[1].state.chrome, host, WM_LBUTTONDOWN);
+        app.sync_workspace_chrome(true);
+        // The former node drawer is retired. Observe the actual independent bottom popup.
+        let state = &app.documents[1].state;
+        assert!(!IsWindowVisible(state.tool_panel.get()).as_bool());
+        desktop::pin_ai_spatial::toggle_panel(host, state).unwrap();
+        let ai = state.pin_ai_spatial.borrow().panel.as_ref().unwrap().hwnd();
         let ui = &app.chrome.ui;
-        let mut target = vec![host, border_handle(ui, 0)];
-        target.extend(drawer::moving(ui, host));
-        assert!(
-            target.len() > 2,
-            "fixture must include the selected pin drawer"
-        );
-        let mut other = vec![app.documents[1].window.0, border_handle(ui, 1)];
+        let mut target = vec![host, border_handle(ui, 1), ai];
+        let mut other = vec![app.documents[0].window.0, border_handle(ui, 0)];
         for (hwnd, endpoint, _) in ui.input_windows.borrow().iter() {
-            if *endpoint == 0 {
+            if *endpoint == 1 {
                 target.push(*hwnd);
             } else {
                 other.push(*hwnd);
             }
         }
+        assert_eq!((target.len(), other.len()), (5, 4));
         assert!(target
             .iter()
             .chain(&other)
@@ -111,5 +137,5 @@ fn close_hides_target_frame_and_ports_before_destroy_without_blinking_other_pin(
         assert!(!IsWindow(Some(host)).as_bool());
         assert!(probe.target.iter().all(|h| !IsWindowVisible(*h).as_bool()));
         app.shutdown();
-    }
+    });
 }

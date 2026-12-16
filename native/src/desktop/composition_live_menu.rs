@@ -2,6 +2,25 @@
 use super::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 const REGION_BOARD: usize = 0x1e10;
+pub(in crate::desktop::composition::live) const TOPMOST_CMD: usize = 0x1e70;
+
+pub(in crate::desktop::composition::live) unsafe fn is_topmost(hwnd: HWND) -> bool {
+    !hwnd.0.is_null() && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0
+}
+
+unsafe fn sync_topmost_check(hwnd: HWND) {
+    let checked = if is_topmost(hwnd) {
+        MF_CHECKED
+    } else {
+        MF_UNCHECKED
+    };
+    let _ = CheckMenuItem(
+        GetSystemMenu(hwnd, false),
+        TOPMOST_CMD as u32,
+        (MF_BYCOMMAND | checked).0,
+    );
+}
+
 impl LiveWindow {
     pub(in crate::desktop) fn install_region_board(
         &self,
@@ -25,6 +44,10 @@ pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {
         (
             super::super::board::LIVE_BOARD_CMD,
             &windows::core::HSTRING::from(crate::ui_text::text("live-board-menu")),
+        ),
+        (
+            TOPMOST_CMD,
+            &windows::core::HSTRING::from(crate::ui_text::text("live-menu-topmost")),
         ),
         (
             0x1f90,
@@ -53,6 +76,7 @@ pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {
     ] {
         AppendMenuW(menu, MF_STRING, command, label)?;
     }
+    sync_topmost_check(hwnd);
     Ok(())
 }
 pub(super) unsafe fn corner(hwnd: HWND, state: &State, lp: LPARAM) -> bool {
@@ -87,6 +111,35 @@ pub(super) unsafe fn handle(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
+    if message == WM_SYSCOMMAND && wp.0 & 0xfff0 == TOPMOST_CMD {
+        if !state.closed.get()
+            && !state.popup.get()
+            && !state.group_hidden.get()
+            && !state.group_locked.get()
+            && !state.menu_open.get()
+        {
+            let band = if is_topmost(hwnd) {
+                HWND_NOTOPMOST
+            } else {
+                HWND_TOPMOST
+            };
+            if let Err(error) = SetWindowPos(
+                hwnd,
+                Some(band),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            ) {
+                eprintln!("native-live-menu: topmost toggle failed: {error}");
+            } else if !state.closed.get() {
+                sync_topmost_check(hwnd);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+        return true;
+    }
     if watch::handle(hwnd, state, message, wp) {
         return true;
     }
@@ -148,7 +201,7 @@ pub(super) unsafe fn handle(
     }
     false
 }
-pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> {
+pub(super) fn streamlined_items(hwnd: HWND, state: &State) -> Vec<crate::native_menu::Item> {
     let tr = crate::ui_text::text;
     let entry =
         |command: usize, label: &str, enabled: bool, checked: bool| crate::native_menu::Item {
@@ -177,7 +230,7 @@ pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> 
         separator: true,
         children: None,
     };
-    let mut items = Vec::with_capacity(8);
+    let mut items = Vec::with_capacity(9);
     {
         let inp = state.input.borrow();
         if inp.allowed && !inp.remote {
@@ -199,6 +252,12 @@ pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> 
         state.pin.board.is_active(),
     ));
     watch::append(state, &mut items, entry);
+    items.push(entry(
+        TOPMOST_CMD,
+        tr("live-menu-topmost"),
+        unlocked,
+        unsafe { is_topmost(hwnd) },
+    ));
     items.push(sep());
     items.push(entry(0x1fe0, tr("live-menu-freeze-pin"), unlocked, false));
     items.push(sep());
@@ -208,7 +267,7 @@ pub(super) fn streamlined_items(state: &State) -> Vec<crate::native_menu::Item> 
 }
 
 unsafe fn show_themed(hwnd: HWND, state: &State) {
-    let items = streamlined_items(state);
+    let items = streamlined_items(hwnd, state);
     show_with(hwnd, state, |_| {
         if !IsWindowVisible(hwnd).as_bool() {
             return 0;

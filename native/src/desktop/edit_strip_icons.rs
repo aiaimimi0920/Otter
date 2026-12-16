@@ -11,6 +11,9 @@ macro_rules! svg {
 }
 pub(in crate::desktop) fn icon(command: usize) -> Icon {
     match command {
+        crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE => Icon::svg(
+            r#"<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4"/><rect x="5" y="10" width="14" height="4" fill="currentColor"/></svg>"#,
+        ),
         crate::desktop::pixel_ruler_hud::TOGGLE => Icon::svg(
             r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 14.8 14.8 2.8 21.2 9.2 9.2 21.2ZM5.8 11.8 8.2 14.2M8.8 8.8 10.4 10.4M11.8 5.8 14.2 8.2"/></svg>"#,
         ),

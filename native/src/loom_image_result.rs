@@ -1,5 +1,5 @@
 //! Validate the complete result set before returning any pixels to the editor.
-//! Roles are explicit, not inferred from the number of candidates.
+//! The flow engine, not the transport, assigns roles to ordered planes.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
@@ -20,20 +20,18 @@ struct Status<'a> {
 #[serde(deny_unknown_fields)]
 pub(super) struct Output<'a> {
     model: &'a str,
-    kind: &'a str,
     #[serde(borrow, deserialize_with = "images")]
     images: Vec<Asset<'a>>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Asset<'a> {
     png: &'a str,
     width: u32,
     height: u32,
-    role: &'a str,
+    has_alpha: bool,
+    opaque: bool,
     order: usize,
-    x: i32,
-    y: i32,
     sha256: &'a str,
 }
 
@@ -84,81 +82,57 @@ pub(super) fn parse<'a>(data: &'a [u8], id: &str) -> Result<Option<Output<'a>>> 
     }
 }
 
-fn role(kind: Kind, count: usize, order: usize) -> Result<&'static str> {
-    match (kind, count, order) {
-        (Kind::Edit | Kind::Mask | Kind::Reference, 1, 0) => Ok("edited"),
-        (Kind::Extract, 1, 0) | (Kind::ExtractAndFill, 2, 1) => Ok("object"),
-        (Kind::ExtractAndFill, 2, 0) | (Kind::Layers, 3..=6, 0) => Ok("background"),
-        (Kind::Layers, 3..=6, _) => Ok("foreground"),
-        _ => Err(Fault::Invalid),
-    }
-}
-
 pub(super) fn decode(
-    input: &Input,
+    input: &RawInput,
     caps: &Capabilities,
     result: Output<'_>,
     cancel: &Cancel,
-) -> Result<Candidate> {
-    // Free edits may intentionally change the composition. Only those two
-    // modes accept a new grid; never stretch a mask, cutout or layer group.
-    let size = match (input.kind, result.images.as_slice()) {
-        (Kind::Edit | Kind::Reference, [single]) => (single.width, single.height),
-        _ => (input.image.width, input.image.height),
-    };
-    let count = result.images.len();
+) -> Result<RawOutput> {
     if result.model != caps.model
-        || count == 0
-        || count > caps.limits.max_layers
-        || result.kind != (if count == 1 { "single" } else { "layers" })
-        || size.0.max(size.1) > MAX_SIDE.min(caps.limits.max_side)
-        || crate::viewport::checked_image_bytes(size.0, size.1)
-            .ok_or(Fault::Invalid)?
-            .saturating_mul(count)
-            > (256 * MIB).min(caps.limits.max_decoded_bytes)
+        || result.images.is_empty()
+        || result.images.len() > caps.limits.max_layers
     {
         return Err(Fault::Invalid);
     }
-    let mut remaining = MAX_OUTPUT.min(caps.limits.max_output_bytes);
-    let mut images = Vec::with_capacity(count);
-    for (order, asset) in result.images.iter().enumerate() {
-        if asset.order != order
-            || asset.x != 0
-            || asset.y != 0
-            || (asset.width, asset.height) != size
-            || asset.role != role(input.kind, count, order)?
-            || asset.sha256.len() != 64
-            || result.images[..order]
-                .iter()
-                .any(|a| a.sha256 == asset.sha256)
+    // Admit the whole set before decompressing even the first plane. Independent
+    // output pins may have different dimensions; charge each actual raster.
+    let mut decoded = (256 * MIB).min(caps.limits.max_decoded_bytes);
+    for (order, a) in result.images.iter().enumerate() {
+        if a.order != order
+            || a.width.min(a.height) == 0
+            || a.width.max(a.height) > MAX_SIDE.min(caps.limits.max_side)
+            || a.sha256.len() != 64
+            || result.images[..order].iter().any(|v| v.sha256 == a.sha256)
         {
             return Err(Fault::Invalid);
         }
-        let mut pixels = decode_asset(asset, &mut remaining, cancel)?;
-        if let Some(mask) = &input.mask {
-            let dst = pixels.as_mut_unique().ok_or(Fault::Invalid)?;
-            // Transparent = editable. Never trust a provider to respect a mask.
-            for ((p, orig), m) in dst
-                .chunks_exact_mut(4)
-                .zip(input.image.pixels.chunks_exact(4))
-                .zip(mask.chunks_exact(4))
-            {
-                if m[3] != 0 {
-                    p.copy_from_slice(orig);
-                }
-            }
-        }
-        if pixels == input.image.pixels || images.contains(&pixels) {
+        let n = crate::viewport::checked_image_bytes(a.width, a.height).ok_or(Fault::Limit)?;
+        decoded = decoded.checked_sub(n).ok_or(Fault::Limit)?;
+    }
+    let mut remaining = MAX_OUTPUT.min(caps.limits.max_output_bytes);
+    let mut images: Vec<DecodedPlane> = Vec::with_capacity(result.images.len());
+    for a in &result.images {
+        let pixels = decode_asset(a, &mut remaining, cancel)?;
+        let same = |other: &Image| {
+            (other.width, other.height) == (a.width, a.height) && other.pixels == pixels
+        };
+        if same(&input.image)
+            || input.references.iter().any(same)
+            || images.iter().any(|p| same(&p.image))
+        {
             return Err(Fault::Invalid);
         }
-        images.push(pixels);
+        images.push(DecodedPlane {
+            image: Image {
+                width: a.width,
+                height: a.height,
+                pixels,
+            },
+            has_alpha: a.has_alpha,
+            opaque: a.opaque,
+        });
     }
-    Ok(Candidate {
-        size,
-        kind: input.kind,
-        images,
-        new_pin: input.kind == Kind::Extract,
-    })
+    Ok(RawOutput { images })
 }
 
 fn decode_asset(asset: &Asset<'_>, remaining: &mut usize, cancel: &Cancel) -> Result<Pixels> {
@@ -196,6 +170,8 @@ fn decode_asset(asset: &Asset<'_>, remaining: &mut usize, cancel: &Cancel) -> Re
     let channels = match reader.output_color_type() {
         (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
         (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
+        (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight) => 2,
+        (png::ColorType::Grayscale, png::BitDepth::Eight) => 1,
         _ => return Err(Fault::Invalid),
     };
     let bytes =
@@ -216,20 +192,45 @@ fn decode_asset(asset: &Asset<'_>, remaining: &mut usize, cancel: &Cancel) -> Re
         if source.len() != asset.width as usize * channels {
             return Err(Fault::Invalid);
         }
-        for (src, dst) in source.chunks_exact(channels).zip(row.chunks_exact_mut(4)) {
-            let a = src.get(3).copied().unwrap_or(255);
-            min = min.min(a);
-            max = max.max(a);
-            let premul = |c| ((u32::from(c) * u32::from(a) + 127) / 255) as u8;
-            dst.copy_from_slice(&[premul(src[2]), premul(src[1]), premul(src[0]), a]);
+        match channels {
+            4 => {
+                for (src, dst) in source.chunks_exact(4).zip(row.chunks_exact_mut(4)) {
+                    let a = src[3];
+                    min = min.min(a);
+                    max = max.max(a);
+                    let premul = |c| ((u32::from(c) * u32::from(a) + 127) / 255) as u8;
+                    dst.copy_from_slice(&[premul(src[2]), premul(src[1]), premul(src[0]), a]);
+                }
+            }
+            3 => {
+                max = 255;
+                for (src, dst) in source.chunks_exact(3).zip(row.chunks_exact_mut(4)) {
+                    dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
+                }
+            }
+            2 => {
+                for (src, dst) in source.chunks_exact(2).zip(row.chunks_exact_mut(4)) {
+                    let a = src[1];
+                    min = min.min(a);
+                    max = max.max(a);
+                    let g = ((u32::from(src[0]) * u32::from(a) + 127) / 255) as u8;
+                    dst.copy_from_slice(&[g, g, g, a]);
+                }
+            }
+            _ => {
+                max = 255;
+                for (&g, dst) in source.iter().zip(row.chunks_exact_mut(4)) {
+                    dst.copy_from_slice(&[g, g, g, 255]);
+                }
+            }
         }
     }
     reader.finish().map_err(|_| Fault::Invalid)?;
     drop(reader);
     if cursor.position() != n as u64
         || max == 0
-        || (matches!(asset.role, "object" | "foreground") && min != 0)
-        || (asset.role == "background" && min != 255)
+        || asset.has_alpha != (min == 0)
+        || asset.opaque != (min == 255)
     {
         return Err(Fault::Invalid);
     }

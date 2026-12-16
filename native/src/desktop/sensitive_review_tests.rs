@@ -37,6 +37,35 @@ fn fixture() -> State {
 }
 
 #[test]
+fn local_mask_keeps_ink_and_undo_removes_both_masks_only() {
+    let s = fixture();
+    {
+        let mut c = s.canvas.borrow_mut();
+        c.editor
+            .begin(crate::editor::Tool::Rectangle, Point { x: 2., y: 2. })
+            .unwrap();
+        c.editor.extend(Point { x: 20., y: 20. }).unwrap();
+        assert!(c.editor.commit());
+    }
+    extension_document::observe(&s);
+    assert!(Proof::text(&s).is_none());
+    let rects = areas(
+        &s,
+        Proof::local_payload(&s, &s.extension_document.borrow()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(rects.len(), 2);
+    assert_eq!(rects[0].0, Point { x: 2., y: 2. });
+    assert!(commit(&s, &rects).unwrap());
+    extension_document::observe(&s);
+    assert!(Proof::local_payload(&s, &s.extension_document.borrow()).is_none());
+    let mut c = s.canvas.borrow_mut();
+    assert_eq!(c.editor.elements().len(), 3);
+    assert!(c.editor.undo());
+    assert_eq!(c.editor.elements().len(), 1);
+}
+
+#[test]
 fn sensitive_review_cancel_preserves_image_and_replacement_invalidates_scan() {
     let state = fixture();
     let stamp = state.canvas.borrow().editor.document_stamp();

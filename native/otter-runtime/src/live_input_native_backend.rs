@@ -20,7 +20,7 @@ impl Backend {
                 windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(self.root.hwnd())
             }
             .as_bool()
-            && !crate::live_browser_scroll::eligible(&self.root);
+            && !self.is_browser;
         if ignore {
             self.last_delivery = live_input::Delivery::IgnoredWhileModal;
         }
@@ -49,7 +49,7 @@ impl Backend {
         Ok(())
     }
     pub(super) fn map_point(&self, target: &Destination, point: [f64; 2]) -> Result<Mapped, Error> {
-        let map = if self.local && !crate::live_browser_scroll::eligible(&self.root) {
+        let map = if self.local && !self.is_browser {
             coordinates::map_capture
         } else {
             coordinates::map
@@ -83,7 +83,7 @@ impl Backend {
         self.local
             && matches!(event, Event::Button { button, down, .. }
                 if button == Button::Left || (button == Button::Right && !down))
-            && !crate::live_browser_scroll::eligible(&self.root)
+            && !self.is_browser
     }
     pub(super) fn send_native_motion(
         &mut self,
@@ -96,7 +96,7 @@ impl Backend {
             && matches!(event, Event::Move { .. } | Event::Hover { .. })
             && self.hover_owner.is_some()
             && self.modal.escape_target().is_none()
-            && !crate::live_browser_scroll::eligible(&self.root)
+            && !self.is_browser
             && target.thread()
                 == unsafe {
                     windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(

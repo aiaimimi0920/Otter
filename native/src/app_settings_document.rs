@@ -79,6 +79,7 @@ impl Document {
         document.tool_style_presets()?;
         document.ruler_options()?;
         document.pin_opacity_floor_locked()?;
+        document.last_tool_profiles()?;
         Ok(document)
     }
 
@@ -304,6 +305,8 @@ mod pin_opacity;
 pub(crate) use beautify::*;
 #[path = "app_settings_style_presets.rs"]
 mod style_presets;
+#[path = "app_settings_tool_profiles.rs"]
+mod tool_profiles;
 
 struct BoundedOutput(Vec<u8>);
 impl Write for BoundedOutput {

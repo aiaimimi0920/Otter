@@ -30,7 +30,9 @@ impl Application {
             .bind_notify(execution_wake.callback());
         initial
             .state
-            .pin_ai_worker
+            .pin_ai_spatial
+            .borrow_mut()
+            .worker
             .bind_notify(execution_wake.callback());
         let execution_jobs = loom_execution_tasks::Tasks::with_notify(execution_wake.callback());
         let extensions = super::super::extension_catalog::Owner::new(
@@ -57,7 +59,9 @@ impl Application {
         Self {
             chrome,
             pin_layout,
+            spatial_ai_picker: None,
             detached_layers: Vec::new(),
+            source_links: Default::default(),
             edit_palette: initial.state.edit_palette.clone(),
             capture_history: history::worker::Owner::new(
                 initial.state.capture_history.clone(),

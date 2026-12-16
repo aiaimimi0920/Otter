@@ -306,7 +306,7 @@ impl Confirmed {
         )
         .unwrap();
         select_all(&mut popup.draft, &popup.rows);
-        popup.confirm(state);
+        assert!(popup.begin_confirmed(owner, state).unwrap());
         Self(popup)
     }
     pub(in crate::desktop) unsafe fn poll(&mut self, owner: HWND, state: &State) -> bool {

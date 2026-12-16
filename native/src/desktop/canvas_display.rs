@@ -90,6 +90,7 @@ impl Canvas {
                             Some(annotations::RasterScene {
                                 opacity: 1.0,
                                 allow_blur: true,
+                                individual_planes: projection.is_none(),
                                 sharp: &mut sharp,
                                 border: &mut || border(),
                             }),

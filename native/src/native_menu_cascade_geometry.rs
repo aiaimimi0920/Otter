@@ -32,6 +32,8 @@ impl Cascade {
             .clamp(1, limit.min(available));
         let desired = if gallery {
             self.width * 248 / 320
+        } else if self.slim {
+            Panel::preferred_slim_width(self.owner, &self.rows(path, 0, count, None))?
         } else {
             Panel::preferred_width(self.owner, &self.rows(path, 0, count, None))?.max(self.width)
         };

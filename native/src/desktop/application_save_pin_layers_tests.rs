@@ -250,6 +250,56 @@ fn pin_layer_missing_corrupt_or_unadmitted_resource_never_restores_a_partial_sta
 }
 
 #[test]
+fn pin_layer_rollback_holds_writer_until_new_resources_are_retired() {
+    let cancel = AtomicBool::new(false);
+    let parent = Directory::new().unwrap();
+    let store = parent.child(".otter-pin-layers").unwrap();
+    let path = parent.target();
+    let (candidate, batch) = encode(snapshot(stack(), false), &cancel);
+    let staged = Destination::New(path.clone())
+        .prepare(&candidate, batch, &cancel)
+        .unwrap();
+    let other = parent.path().join("other.json");
+    let (_, competing) = encode(snapshot(stack(), false), &cancel);
+    assert!(competing.publish(&other, &cancel).is_err());
+    assert!(fs::read_dir(store.path()).unwrap().count() > 1);
+    drop(staged);
+    assert_eq!(fs::read_dir(store.path()).unwrap().count(), 1);
+    assert!(store.path().join("writer.lock").is_file());
+    persist(&other, &cancel, false);
+}
+
+#[test]
+fn pin_layer_gc_protects_recovery_manual_saves_and_unknown_files() {
+    use crate::desktop::session_asset_root::pin_store::prune_exclusive_checkpoint;
+    let parent = Directory::new().unwrap();
+    let store = parent.child(".otter-pin-layers").unwrap();
+    let session = parent.path().join("workspace.json");
+    fs::write(&session, b"{}").unwrap();
+    let active = "a".repeat(64);
+    let keys = std::collections::HashSet::from([active.clone()]);
+    let live = store.path().join(format!("{active}.pbgra"));
+    let old = store.path().join(format!("{}.pbgra", "b".repeat(64)));
+    let unknown = store.path().join("notes.pbgra");
+    for path in [&live, &old, &unknown] {
+        fs::write(path, [1]).unwrap();
+    }
+    for name in [
+        "workspace.json.otter-recovery-00000000-0000-0000-0000-000000000001.json",
+        "other.session",
+    ] {
+        let sibling = parent.path().join(name);
+        fs::write(&sibling, [2]).unwrap();
+        prune_exclusive_checkpoint(&session, &keys);
+        assert!(old.is_file());
+        fs::remove_file(sibling).unwrap();
+    }
+    prune_exclusive_checkpoint(&session, &keys);
+    assert!(!old.exists());
+    assert!(live.is_file() && unknown.is_file());
+}
+
+#[test]
 fn pin_layer_cancelled_replace_keeps_previous_manifest_and_resources_readable() {
     let cancel = AtomicBool::new(false);
     let parent = Directory::new().unwrap();

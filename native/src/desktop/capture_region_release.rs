@@ -24,7 +24,10 @@ enum Purpose {
     Delayed,
     Recording,
 }
+#[path = "capture_delay_hud.rs"]
+mod delay;
 struct Selection {
+    delay: Cell<delay::Seconds>,
     purpose: Purpose,
     whole: Cell<bool>,
     element: std::cell::RefCell<element::Hover>,
@@ -213,6 +216,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         x: lp.0 as i16 as i32,
         y: (lp.0 >> 16) as i16 as i32,
     };
+    if state.purpose == Purpose::Delayed && delay::handle(state, message, wp, point) {
+        return LRESULT(0);
+    }
     if element::dispatch(hwnd, state, message, wp) {
         return LRESULT(0);
     }
@@ -317,7 +323,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             let after = state.preview();
             state.hud.schedule(hwnd);
             if before != after {
-                state.redraw_change(before, after);
+                if state.purpose == Purpose::Delayed && state.adjusting.get() {
+                    state.redraw()
+                } else {
+                    state.redraw_change(before, after);
+                }
             }
         }
         WM_LBUTTONUP if GetCapture() == hwnd => {
@@ -331,7 +341,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 model.rect = state.hover.get();
             }
             state.model.set(model);
-            if model.rect.is_some() && !state.adjusting.get() {
+            if state.purpose == Purpose::Delayed {
+                state.adjusting.set(model.rect.is_some());
+                if let Some(h) = state.hud.get() {
+                    h.hide()
+                }
+            } else if model.rect.is_some() && !state.adjusting.get() {
                 if state.purpose == Purpose::Ordinary {
                     let released = Intent::release(
                         wp.0 & 8 != 0,

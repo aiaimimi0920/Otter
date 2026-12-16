@@ -29,23 +29,27 @@ unsafe fn enabled(state: &State, command: usize) {
 
 pub(super) unsafe fn queue(app: &Application, index: usize) {
     let state = &app.documents[1].state;
-    enabled(state, card::SEND);
-    let consent = card::joint_consent(state);
+    let hwnd = app.documents[1].window.0;
+    let menu = context_menu::build(state).unwrap();
+    assert_eq!(
+        GetMenuState(menu.0, card::COPY as _, MF_BYCOMMAND),
+        u32::MAX
+    );
+    let consent = card::authorize(hwnd, state).unwrap().unwrap();
     assert!(consent.matches(state));
-    assert!(consent.text.as_deref() == Some(TEXT));
-    assert!(card::joint_copy_text(state).is_none());
-    // Do not open the target picker or a modal prompt on the operator's desktop.
-    let mut view = app.authorization.borrow_mut();
-    assert!(ui::sender::enabled(&view, &state.unit_id, index));
-    let target = ui::sender::Selection {
-        unit: state.unit_id.clone(),
-        directory: view.targets.directory.clone().unwrap(),
-        index,
-    };
-    view.request = Some(ui::Request::SendSnapshot(Box::new(card::Transfer {
-        target,
-        consent,
-    })));
+    assert_eq!(consent.text.as_deref(), Some(TEXT));
+    let directory = app
+        .authorization
+        .borrow()
+        .targets
+        .directory
+        .clone()
+        .unwrap();
+    card::queue_snapshot(hwnd, state, directory.targets()[index].id(), &consent).unwrap();
+    assert!(matches!(
+        app.authorization.borrow().request,
+        Some(ui::Request::SendSnapshot(_))
+    ));
 }
 
 pub(super) unsafe fn finish(

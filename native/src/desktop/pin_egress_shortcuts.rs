@@ -1,12 +1,12 @@
 //! User-triggered pixel egress sits before menu transitions that could discard a redaction draft.
 use super::{
-    display_snapshot, file_dialog, loom_mcp_push_dialog, pin_egress_ocr,
+    display_snapshot, file_dialog, pin_egress_ocr,
     pin_palette_source::{Evidence, Source},
     pin_print_dialog, translation_layer, State,
 };
-use crate::{loom_mcp_context_client::Target, ui_text::text as tr};
+use crate::ui_text::text as tr;
 use windows::{
-    core::{Error, Result},
+    core::Result,
     Win32::{
         Foundation::{E_FAIL, HWND, LPARAM},
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
@@ -86,60 +86,15 @@ unsafe fn open(hwnd: HWND, state: &State, id: usize) -> Result<()> {
     let Some((source, evidence)) = Source::capture_display(state) else {
         return Err(E_FAIL.into());
     };
-    let private = state.force_redaction();
-    if id == PUSH && private {
-        if !super::sensitive_review::confirm(hwnd, state)? {
-            return Ok(());
-        }
-        if !state.force_redaction() || !eligible(state) || !current(hwnd, state, &evidence) {
-            return Err(E_FAIL.into());
-        }
+    if id == PUSH {
+        return state.loom_mcp_worker.request(hwnd, evidence);
     }
     let Some(_guard) = file_dialog::Guard::begin(&state.file_dialog) else {
         return Err(E_FAIL.into());
     };
-    let visible = || current(hwnd, state, &evidence);
-    if id == PRINT {
-        return pin_print_dialog::open(hwnd, &state.pin_print_worker, source, &visible);
-    }
-    // No original text reaches the UI or the POST in forced-redaction mode,
-    // even if the disabled checkbox later receives an injected checked state.
-    let ocr = shareable_ocr(state);
-    let profile = super::drag_input::profile().map_err(|_| Error::from(E_FAIL))?;
-    let selected = || {
-        let authorization = state.authorization.borrow();
-        authorization
-            .connected
-            .then(|| {
-                authorization
-                    .origin
-                    .clone()
-                    .zip(authorization.loom_id.clone())
-            })
-            .flatten()
-    };
-    let initial = selected();
-    let current = |target: Option<&Target>| {
-        visible()
-            && private == state.force_redaction()
-            && initial == selected()
-            && target.is_none_or(|t| {
-                (ocr.is_none() || ocr == shareable_ocr(state))
-                    && (t.local()
-                        || initial
-                            .as_ref()
-                            .is_some_and(|(origin, id)| origin == t.origin() && id == t.loom_id()))
-            })
-    };
-    loom_mcp_push_dialog::open(
-        hwnd,
-        &state.loom_mcp_worker,
-        source,
-        ocr.clone(),
-        profile,
-        initial.clone(),
-        &current,
-    )
+    pin_print_dialog::open(hwnd, &state.pin_print_worker, source, &|| {
+        current(hwnd, state, &evidence)
+    })
 }
 pub(super) fn shareable_ocr(state: &State) -> Option<zeroize::Zeroizing<String>> {
     if state.force_redaction() {

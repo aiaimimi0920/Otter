@@ -138,4 +138,4 @@ M0 允许产出「有缺口」的结论；缺口在 M3 补齐并逐项复验。�
 每阶段分别报告自动化、真实网关、真实桌面和人工效果，注明通过、失败、阻塞或未验证；只有满足该阶段条件才勾选。
 涉及强制依赖 Loom、扩大图片外发范围、改变模型或计费、以多次生成替代原生拆层、破坏旧会话兼容或削减必验项，先说明影响并重新审批。
 
-执行入口见[联调规范](JOINT_TESTING.md#layered-pin-joint-testing)与[在用实例切换计划](AI_LAYERED_PINS_SWITCH.zh-CN.md)。运行中的网关和源码候选须分别核验，不建设商业后台。
+执行入口见[空间式 AI 工作流与标注双角色语义规范](AI_SPATIAL_FLOW_AND_CONTROL_SEMANTICS.zh-CN.md)、[联调规范](JOINT_TESTING.md#layered-pin-joint-testing)与[在用实例切换计划](AI_LAYERED_PINS_SWITCH.zh-CN.md)。运行中的网关和源码候选须分别核验，不建设商业后台。

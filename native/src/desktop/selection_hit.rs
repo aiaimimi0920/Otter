@@ -16,10 +16,13 @@ pub(super) unsafe fn pick(
 ) -> Result<Option<usize>> {
     for rank in (0..=5).rev() {
         for (index, stroke) in editor.elements().iter().enumerate().rev() {
-            if stroke.tool.render_rank() != rank {
+            if stroke.tool.render_rank() != rank || !editor.element_effective_visible(index) {
                 continue;
             }
-            if stroke.visible_paint() && contains(factory, stroke, point, tolerance)? {
+            if !editor.element_effective_locked(index)
+                && stroke.visible_paint()
+                && contains(factory, stroke, point, tolerance)?
+            {
                 return Ok(Some(index));
             }
         }

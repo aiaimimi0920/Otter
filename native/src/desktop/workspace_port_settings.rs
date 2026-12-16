@@ -4,6 +4,7 @@ use super::*;
 mod dialog;
 #[path = "workspace_port_visibility.rs"]
 pub(super) mod visibility;
+pub(in crate::desktop) use visibility::request_named;
 #[cfg(test)]
 pub(in crate::desktop) const COMMAND: usize = 0x10a0;
 pub(in crate::desktop) const LIVE_COMMAND: usize = 0x1f70;

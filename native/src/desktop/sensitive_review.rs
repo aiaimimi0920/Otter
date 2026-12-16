@@ -1,5 +1,4 @@
-//! Explicitly review cached OCR. This module never executes a command, acquires
-//! new pixels, reads the clipboard or sends data. Applying masks stops egress.
+//! Local masking is an editor command, independent of one-shot egress consent.
 use super::{
     display_snapshot, extension_document, file_dialog, modal_message, pin_egress_ocr::Proof,
     pin_palette_source::Source, State,
@@ -10,8 +9,6 @@ use windows::{
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
 };
 
-#[path = "sensitive_review_panel.rs"]
-mod panel;
 #[path = "sensitive_review_scan.rs"]
 mod scan;
 
@@ -22,8 +19,86 @@ pub(super) fn eligible(state: &State) -> bool {
         && Source::display_available(state)
 }
 
-pub(super) unsafe fn review(hwnd: HWND, state: &State) -> Result<()> {
-    run(hwnd, state, false).map(|_| ())
+pub(super) unsafe fn auto_redact(hwnd: HWND, state: &State) -> Result<()> {
+    if !state.lifetime.owns(hwnd) || !eligible(state) {
+        return Ok(());
+    }
+    extension_document::observe(state);
+    let found = {
+        let doc = state.extension_document.borrow();
+        Proof::local_payload(state, &doc).and_then(|data| areas(state, data))
+    };
+    if let Some(lines) = found {
+        return finish(hwnd, state, lines);
+    }
+    if super::extension_commands::request_mask(hwnd, state)? {
+        return Ok(());
+    }
+    notice(hwnd, state, tr("review-ocr-offline"))
+}
+
+fn areas(state: &State, data: &serde_json::Value) -> Option<Vec<(Point, Point)>> {
+    let c = state.canvas.borrow();
+    let im = c.image.as_ref()?;
+    let frame = c.editor.annotation_frame();
+    // A worker recognizes the composed frame (crop/layer dimensions),
+    // whereas a stored base attachment uses the original image dimensions.
+    let base = [im.width, im.height];
+    let size = frame
+        .map(|f| [f.width.round() as u32, f.height.round() as u32])
+        .or_else(|| c.editor.layers().map(|l| [l.size.0, l.size.1]))
+        .filter(|[w, h]| {
+            data["sourceWidth"].as_u64() == Some(*w as u64)
+                && data["sourceHeight"].as_u64() == Some(*h as u64)
+        })
+        .unwrap_or(base);
+    let mut lines = scan::scan(data, size)?;
+    if let Some(f) = frame {
+        for line in &mut lines {
+            for p in [&mut line.area.0, &mut line.area.1] {
+                p.x = f.x as f32 + p.x * f.width as f32 / size[0] as f32;
+                p.y = f.y as f32 + p.y * f.height as f32 / size[1] as f32;
+            }
+        }
+    }
+    Some(lines.into_iter().map(|l| l.area).collect())
+}
+
+pub(super) unsafe fn received(hwnd: HWND, state: &State, data: &serde_json::Value) -> Result<()> {
+    let lines = areas(state, data).ok_or_else(|| Error::from(E_FAIL))?;
+    finish(hwnd, state, lines)
+}
+
+unsafe fn notice(hwnd: HWND, state: &State, message: &str) -> Result<()> {
+    super::extension_notices::show(hwnd, state, None, tr("tool-auto-redact-sensitive"), message)
+}
+
+unsafe fn finish(hwnd: HWND, state: &State, lines: Vec<(Point, Point)>) -> Result<()> {
+    if !state.lifetime.owns(hwnd) || !eligible(state) {
+        return Ok(());
+    }
+    if lines.is_empty() {
+        return notice(hwnd, state, tr("review-no-match"));
+    }
+    if let Err(e) = commit(state, &lines) {
+        notice(hwnd, state, tr("review-mask-unavailable"))?;
+        return Err(e);
+    }
+    super::extension_overlay::sync(hwnd, state)?;
+    if state.lifetime.owns(hwnd) {
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
+        super::pin_settings::refresh(state);
+        super::tool_panel::refresh(hwnd);
+        notice(
+            hwnd,
+            state,
+            &crate::ui_text::format(
+                "review-auto-masked-count",
+                &[("count", (lines.len() as u32).into())],
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 /// Acknowledgement is single-use. The caller must take a fresh snapshot after
@@ -32,7 +107,7 @@ pub(super) unsafe fn confirm(hwnd: HWND, state: &State) -> Result<bool> {
     if !state.force_redaction() {
         return Ok(false);
     }
-    run(hwnd, state, true)
+    run(hwnd, state)
 }
 
 fn candidates(state: &State) -> Option<Vec<scan::Candidate>> {
@@ -47,6 +122,8 @@ fn candidates(state: &State) -> Option<Vec<scan::Candidate>> {
 /// the owner to the separate masking workflow before a new review.
 pub(super) fn image_requires_mask(state: &State) -> bool {
     candidates(state).is_some_and(|lines| !lines.is_empty())
+        || Proof::text(state)
+            .is_some_and(|full| full.lines().any(|line| scan::classify(line).is_some()))
 }
 
 pub(super) fn prompt_requires_mask(text: &str) -> bool {
@@ -68,7 +145,7 @@ fn commit(state: &State, choice: &[(Point, Point)]) -> Result<bool> {
     Ok(true)
 }
 
-unsafe fn run(hwnd: HWND, state: &State, sharing: bool) -> Result<bool> {
+unsafe fn run(hwnd: HWND, state: &State) -> Result<bool> {
     if !state.lifetime.owns(hwnd) || !eligible(state) || IsIconic(hwnd).as_bool() {
         return Ok(false);
     }
@@ -107,40 +184,7 @@ unsafe fn run(hwnd: HWND, state: &State, sharing: bool) -> Result<bool> {
     let Some(_dialog) = file_dialog::Guard::begin(&state.file_dialog) else {
         return Ok(false);
     };
-    let candidates = candidates(state);
-    if let Some(lines) = candidates.as_ref().filter(|v| !v.is_empty()) {
-        let choice = panel::choose(hwnd, &image, lines, required, &current)?;
-        if !current() || !commit(state, &choice)? {
-            return Ok(false);
-        }
-        // The redaction changes recognition provenance: immediately retire
-        // the old text overlays before the user inspects the new result.
-        super::extension_overlay::sync(hwnd, state)?;
-        if state.lifetime.owns(hwnd) {
-            super::extension_notices::show(
-                hwnd,
-                state,
-                None,
-                tr("ai-sensitive-review"),
-                tr("review-mask-done"),
-            )?;
-        }
-        return Ok(false);
-    }
-    let reason = tr(if candidates.is_some() {
-        "review-no-match"
-    } else {
-        "review-no-ocr"
-    });
-    if !sharing {
-        modal_message::show(
-            Some(hwnd),
-            reason,
-            tr("ai-sensitive-review"),
-            MB_OK | MB_ICONWARNING,
-        );
-        return Ok(false);
-    }
+    let reason = tr("review-check-visible");
     // Neither an empty match list nor an unavailable OCR result is an all-clear.
     let question = crate::ui_text::format("review-manual-check", &[("reason", reason.into())]);
     let answer = modal_message::show(

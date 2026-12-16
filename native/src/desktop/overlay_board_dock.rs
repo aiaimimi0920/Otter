@@ -310,12 +310,12 @@ pub(in crate::desktop) unsafe extern "system" fn drag_subclass(
                     st.moved.set(true);
                     let _ = SetWindowPos(
                         panel,
-                        Some(HWND_TOPMOST),
+                        None,
                         pt.x,
                         pt.y,
                         0,
                         0,
-                        SWP_NOSIZE | SWP_NOACTIVATE,
+                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
                     );
                     let _ = neuro_mini_ui::sync_attached(panel);
                     return LRESULT(0);

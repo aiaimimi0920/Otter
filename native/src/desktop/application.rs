@@ -13,7 +13,9 @@ mod account_owner;
 #[path = "application_account_projection.rs"]
 mod account_projection;
 #[path = "application_add_art.rs"]
-mod add_art;
+pub(super) mod add_art;
+#[path = "application_art_menu.rs"]
+pub(super) mod art_menu;
 #[path = "application_authorization.rs"]
 mod authorization;
 #[path = "application_commands.rs"]
@@ -24,10 +26,8 @@ mod context_menu;
 mod frozen_menu;
 #[path = "application_loom_connection.rs"]
 mod loom_connection;
-#[path = "pin_ai_dialog.rs"]
-pub(super) mod pin_ai_dialog;
 #[path = "application_pin_arrange.rs"]
-mod pin_arrange;
+pub(in crate::desktop) mod pin_arrange;
 #[path = "pin_layer_actions.rs"]
 pub(super) mod pin_layer_actions;
 pub(in crate::desktop) use pin_arrange::stitch::Job as StitchJob;
@@ -229,7 +229,10 @@ pub(super) use smoke::run as smoke;
 pub(super) struct Application {
     chrome: chrome::Owner,
     pin_layout: pin_arrange::Owner,
+    pub(in crate::desktop) spatial_ai_picker:
+        Option<super::pin_ai_spatial::refs::ActivePickSession>,
     detached_layers: Vec<pin_layer_actions::Detached>,
+    source_links: pin_layer_actions::Registry,
     capture_history: history::worker::Owner,
     edit_palette: super::edit_palette::Shared,
     history_window: Option<history::window::Window>,
@@ -325,11 +328,8 @@ pub(super) struct Application {
 impl Application {
     unsafe fn collect_closed(&mut self) {
         self.reap_retired_edits();
-        self.frozen_library.borrow().workers.reap();
+        self.pump_outputs();
         for doc in &self.documents {
-            doc.state.pin_print_worker.reap();
-            doc.state.loom_mcp_worker.reap();
-            doc.state.pin_ai_worker.reap();
             if doc.state.live_pin.get() && !doc.is_alive() {
                 if let Some(session) = self
                     .live_sessions
@@ -397,6 +397,7 @@ impl Application {
         self.process_catalog();
         self.sync_extension_views();
         self.process_art_requests(visible)?;
+        super::pin_ai_spatial::exec::poll_application(self, visible);
         self.process_workflow_sync();
         self.pending_link_changes();
         self.pending_parameter_files(visible)?;

@@ -157,6 +157,20 @@ unsafe fn animation_candidates() -> Option<Vec<std::path::PathBuf>> {
     (!paths.is_empty()).then_some(paths)
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
+    if super::pin_egress_shortcuts::eligible(state) {
+        let payload = state
+            .editable_clipboard
+            .borrow_mut()
+            .matching_layers(GetClipboardSequenceNumber());
+        if let Some(payload) = payload {
+            super::pin_layer_tree_actions::enqueue(
+                hwnd,
+                state,
+                super::pin_layer_tree_actions::DeferredLayerCommand::Paste(payload),
+            );
+            return;
+        }
+    }
     start_with(hwnd, state, true);
 }
 pub(super) unsafe fn start_with(hwnd: HWND, state: &State, new_pin: bool) {

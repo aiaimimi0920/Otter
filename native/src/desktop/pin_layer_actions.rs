@@ -25,11 +25,25 @@ use windows::{
 
 #[path = "pin_layer_history.rs"]
 mod history;
+#[path = "pin_layer_merge.rs"]
+mod merge;
 #[path = "pin_layer_transfer.rs"]
 mod transfer;
 #[path = "pin_layer_worker.rs"]
 mod worker;
 pub(super) use history::Detached;
+#[path = "pin_source_links.rs"]
+mod links;
+#[path = "pin_layer_payload.rs"]
+pub(in crate::desktop) mod payload;
+#[path = "pin_layer_preview.rs"]
+pub(in crate::desktop) mod preview;
+pub(super) use links::Registry;
+pub(in crate::desktop) use links::{link_pin_into_target_pin, unlink_for_pin_or_layers};
+pub(in crate::desktop) use payload::{
+    capture_layer_payload, copy_pin_into_target_pin, copy_selected_nodes_to_drop_point,
+    paste_layer_payload_into_pin, resolve_pin_drop_target,
+};
 
 pub(in crate::desktop) const LAYERS: usize = 0x24b0;
 pub(in crate::desktop) const AI: usize = 0x24b1;
@@ -40,6 +54,9 @@ fn stale() -> Error {
     Error::new(E_ABORT, tr("pin-layer-conflict"))
 }
 fn failure(e: LayerError) -> Error {
+    if matches!(e, LayerError::Cancelled | LayerError::Stale) {
+        return stale();
+    }
     let key = match e {
         LayerError::Budget => "pin-ai-limit",
         LayerError::Locked => "pin-layers-read-only",
@@ -92,8 +109,16 @@ impl Frozen {
             let stack = match c.editor.pin_layers() {
                 Some(stack) => stack.clone(),
                 None => {
-                    LayerStack::from_base(r.size, r.base.clone(), tr("pin-layer-base").to_owned())
-                        .map_err(failure)?
+                    let mut s = LayerStack::from_base(
+                        r.size,
+                        r.base.clone(),
+                        tr("pin-layer-base").to_owned(),
+                    )
+                    .map_err(failure)?;
+                    s.layers[0].locked = c
+                        .editor
+                        .node_own_locked(&crate::editor::scene_tree::SceneNodeId::Layer(1));
+                    s
                 }
             };
             return Ok(Self {
@@ -112,16 +137,41 @@ impl Frozen {
         if !evidence.current(state) {
             return Err(stale());
         }
-        let stack = LayerStack::from_base(
+        let mut stack = LayerStack::from_base(
             (image.width, image.height),
             image.pixels.clone(),
             tr("pin-layer-base").to_owned(),
         )
         .map_err(failure)?;
+        stack.layers[0].locked = true;
         Ok(Self {
             stamp,
             stack,
             preview: image.pixels,
+        })
+    }
+
+    unsafe fn capture_layers_preserving_vectors(d: &DocumentWindow) -> Result<Self> {
+        let state = &d.state;
+        let c = state.canvas.borrow();
+        let stamp = c.editor.document_stamp();
+        let r = c.editor.layers().ok_or_else(stale)?;
+        let stack = match c.editor.pin_layers() {
+            Some(stack) => stack.clone(),
+            None => {
+                let mut s =
+                    LayerStack::from_base(r.size, r.base.clone(), tr("pin-layer-base").to_owned())
+                        .map_err(failure)?;
+                s.layers[0].locked = c
+                    .editor
+                    .node_own_locked(&crate::editor::scene_tree::SceneNodeId::Layer(1));
+                s
+            }
+        };
+        Ok(Self {
+            stamp,
+            stack,
+            preview: r.base.clone(),
         })
     }
 }
@@ -142,6 +192,7 @@ unsafe fn refresh(doc: &DocumentWindow) {
         eprintln!("native-layer-presentation: {error}");
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
+    crate::desktop::pin_layer_tree_actions::sync_canvas_subtree_selection(s);
     crate::desktop::tool_panel::refresh(hwnd);
 }
 
@@ -154,9 +205,115 @@ unsafe fn apply(app: &Application, hwnd: HWND, plan: Prepared) -> Result<()> {
     Ok(())
 }
 
+unsafe fn apply_preserving_annotations(
+    app: &Application,
+    hwnd: HWND,
+    plan: Prepared,
+) -> Result<()> {
+    let d = document(app, hwnd)?;
+    let plan = {
+        let c = d.state.canvas.borrow();
+        plan.preserving_annotations_from(&c.editor)
+    };
+    if !d.state.canvas.borrow_mut().editor.commit_pin_layers(plan) {
+        return Err(stale());
+    }
+    let stamp = d.state.canvas.borrow().editor.document_stamp();
+    crate::desktop::pin_settings::adopt_layer_document(&d.state, stamp);
+    refresh(d);
+    Ok(())
+}
+
+pub(in crate::desktop) unsafe fn execute_tree_command(
+    app: &mut Application,
+    hwnd: HWND,
+    cmd: crate::desktop::pin_layer_tree_actions::DeferredLayerCommand,
+) -> Result<()> {
+    use crate::desktop::pin_layer_tree_actions::DeferredLayerCommand as Cmd;
+    let d = document(app, hwnd)?;
+    match cmd {
+        Cmd::LayerBatchEdit { layer_ids, edit } => {
+            let (stamp, candidate) = payload::snapshot(&d.state)?;
+            let plan = worker::run(d, move |stop| {
+                Prepared::batch(
+                    stamp,
+                    candidate,
+                    &layer_ids,
+                    edit,
+                    tr("pin-layer-base"),
+                    || stop.load(std::sync::atomic::Ordering::Acquire),
+                )
+                .map_err(failure)
+            })?;
+            payload::commit(app, hwnd, plan)
+        }
+        Cmd::CopyClipboard(nodes) => payload::copy_clipboard(app, hwnd, &nodes),
+        Cmd::Paste(p) => {
+            let parent = d.state.canvas.borrow().editor.paste_parent();
+            payload::paste_at(app, hwnd, &p, None, parent)
+        }
+        Cmd::DropNodes(nodes, pt) => copy_selected_nodes_to_drop_point(app, hwnd, &nodes, pt),
+        Cmd::DropPin(unit, pt) => {
+            let source = app.source_window(&unit).ok_or_else(stale)?;
+            copy_pin_into_target_pin(app, source, hwnd, pt)
+        }
+        Cmd::Link(pt) => {
+            let Some((target, canvas)) = resolve_pin_drop_target(app, hwnd, pt) else {
+                return Ok(());
+            };
+            link_pin_into_target_pin(app, hwnd, target, canvas.then_some(pt))
+        }
+        Cmd::Unlink(ids) => unlink_for_pin_or_layers(app, hwnd, ids),
+        Cmd::Import(paths, pt) => payload::import(app, hwnd, paths, pt),
+        Cmd::ImportReady(p, pt) => paste_layer_payload_into_pin(app, hwnd, &p, pt),
+        Cmd::ExtractNodes {
+            nodes,
+            remove_source,
+        } => payload::extract(app, hwnd, &nodes, remove_source),
+        Cmd::MergeSelected(nodes) => merge::merge_selected(app, hwnd, &nodes),
+        Cmd::MergeAll => merge::merge_all(app, hwnd),
+        Cmd::DeleteNodes(nodes) => merge::delete_nodes(app, hwnd, &nodes),
+        Cmd::LayerEdit { layer_id, edit } => {
+            let frozen = Frozen::capture_layers_preserving_vectors(d)?;
+            let plan = worker::run(d, move |stop| {
+                let mut stack = frozen.stack;
+                stack.selected = layer_id;
+                let next = stack.edited(edit).map_err(failure)?;
+                worker::compose(frozen.stamp, next, stop)
+            })?;
+            apply_preserving_annotations(app, hwnd, plan)
+        }
+        Cmd::MoveScene(source, target, zone) => {
+            let (stamp, mut candidate) = payload::snapshot(&d.state)?;
+            let plan = worker::run(d, move |stop| {
+                if !candidate
+                    .move_scene_node(&source, &target, zone)
+                    .map_err(|_| stale())?
+                {
+                    return Ok(None);
+                }
+                let stack = candidate
+                    .scene_stack(tr("pin-layer-base"))
+                    .map_err(failure)?;
+                Prepared::scene(stamp, candidate, stack, || {
+                    stop.load(std::sync::atomic::Ordering::Acquire)
+                })
+                .map(Some)
+                .map_err(failure)
+            })?;
+            plan.map_or(Ok(()), |p| payload::commit(app, hwnd, p))
+        }
+    }
+}
+
 pub(super) unsafe fn open(app: &mut Application, hwnd: HWND, command: usize) -> Result<()> {
     if command == AI {
-        return ai(app, hwnd, None);
+        let d = document(app, hwnd)?;
+        return crate::desktop::pin_ai_spatial::open_panel(hwnd, &d.state);
+    }
+    if command == LAYERS {
+        let d = document(app, hwnd)?;
+        return crate::desktop::pin_settings::open_layers(hwnd, &d.state);
     }
     let mut panel = Panel::default();
     loop {
@@ -174,19 +331,25 @@ pub(super) unsafe fn open(app: &mut Application, hwnd: HWND, command: usize) -> 
         }
         let result = match action {
             Action::Undo | Action::Redo => history::step(app, hwnd, matches!(action, Action::Redo)),
-            Action::Ai(mask) => ai(app, hwnd, mask),
+            Action::Ai(_) => ai(app, hwnd),
             Action::Drop { point, copy, layer } => {
                 transfer::drop_layer(app, hwnd, frozen, point, copy, layer)
             }
             Action::Edit(edit @ (Edit::Select(_) | Edit::Rename(_) | Edit::ToggleLock))
                 if d.state.canvas.borrow().editor.pin_layers().is_some() =>
             {
-                d.state
+                let out = d
+                    .state
                     .canvas
                     .borrow_mut()
                     .editor
                     .edit_pin_metadata(edit)
-                    .map_err(failure)
+                    .map_err(failure);
+                if out.is_ok() {
+                    let _ = crate::desktop::pin_window::stationary::refresh(hwnd, &d.state);
+                    crate::desktop::tool_panel::refresh(hwnd);
+                }
+                out
             }
             Action::Edit(edit) => worker::run(d, move |stop| {
                 let stack = frozen.stack.edited(edit).map_err(failure)?;
@@ -221,7 +384,7 @@ pub(super) unsafe fn open(app: &mut Application, hwnd: HWND, command: usize) -> 
 
 fn candidate_stack(result: Candidate) -> Result<LayerStack> {
     let expected = match result.kind {
-        Kind::Layers => 3..=6,
+        Kind::Layers => 2..=6,
         Kind::ExtractAndFill => 2..=2,
         _ => 1..=1,
     };
@@ -254,24 +417,59 @@ fn candidate_stack(result: Candidate) -> Result<LayerStack> {
     Ok(stack)
 }
 
-unsafe fn ai(app: &mut Application, hwnd: HWND, mask: Option<Pixels>) -> Result<()> {
-    let stamp = document(app, hwnd)?
-        .state
-        .canvas
-        .borrow()
-        .editor
-        .document_stamp();
-    let Some(result) = super::pin_ai_dialog::show(app, hwnd, mask)? else {
-        return Ok(());
-    };
+pub(in crate::desktop) unsafe fn commit_spatial_in_place_with_cleanup(
+    app: &mut Application,
+    hwnd: HWND,
+    stamp: DocumentStamp,
+    result: Candidate,
+    cleanup: &crate::ai_flow_scene::FlowCleanup,
+) -> Result<()> {
     let d = document(app, hwnd)?;
-    let copy = result.new_pin || result.kind == Kind::Extract;
     let plan = worker::run(d, move |stop| {
         worker::compose(stamp, candidate_stack(result)?, stop)
     })?;
-    if copy {
-        transfer::new_candidate(app, hwnd, plan)
-    } else {
-        apply(app, hwnd, plan)
+    let d = document(app, hwnd)?;
+    let s = &d.state;
+    let translated = {
+        let mut c = s.canvas.borrow_mut();
+        let translated = cleanup.consume_translation_overlay || c.translation.is_some();
+        let plan =
+            plan.preserving_annotations_excluding(&c.editor, &cleanup.consume_annotation_ids);
+        if !c.editor.commit_pin_layers(plan) {
+            return Err(stale());
+        }
+        crate::desktop::pin_settings::adopt_layer_document(s, c.editor.document_stamp());
+        translated
+    };
+    if translated {
+        if let Err(e) = crate::desktop::extension_overlay::sync(hwnd, s) {
+            eprintln!("native-ai-translation: {e}");
+        }
+        s.canvas.borrow_mut().translation = None;
+        crate::desktop::translation_hud::refresh(hwnd, s);
+        if let Err(e) = crate::desktop::pin_window::stationary::refresh(hwnd, s) {
+            eprintln!("native-ai-stationary: {e}");
+        }
     }
+    refresh(d);
+    Ok(())
+}
+
+pub(in crate::desktop) unsafe fn commit_spatial_new_pin(
+    app: &mut Application,
+    hwnd: HWND,
+    stamp: DocumentStamp,
+    result: Candidate,
+) -> Result<HWND> {
+    let d = document(app, hwnd)?;
+    let plan = worker::run(d, move |stop| {
+        worker::compose(stamp, candidate_stack(result)?, stop)
+    })?;
+    transfer::new_candidate(app, hwnd, plan)?;
+    app.documents.last().map(|d| d.window.0).ok_or_else(stale)
+}
+
+unsafe fn ai(app: &mut Application, hwnd: HWND) -> Result<()> {
+    let d = document(app, hwnd)?;
+    crate::desktop::pin_ai_spatial::open_panel(hwnd, &d.state)
 }

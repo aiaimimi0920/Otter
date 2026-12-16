@@ -208,7 +208,7 @@ impl LiveWindow {
                 input: RefCell::new(input::Control::default()),
             });
             let hwnd = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW,
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 w!("Otter.Native.Live"),
                 w!("Otter Live"),
                 WS_POPUP | WS_SYSMENU,
@@ -261,7 +261,6 @@ impl LiveWindow {
         }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            pin::arm_intro_guide(self.hwnd, &self.state);
             wheel::sync(self.hwnd, &self.state);
         }
         Ok(())
@@ -361,6 +360,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     if state.popup_noactivate.get() && message == WM_MOUSEACTIVATE {
         return LRESULT(MA_NOACTIVATE as isize);
     }
+    state.sync_watch_geometry(hwnd, message);
     crate::desktop::application::chrome::geometry(&state.chrome, hwnd, message);
     if let Some(result) = crate::desktop::session_end::dispatch_active(
         hwnd,
@@ -487,7 +487,7 @@ unsafe fn paint(hwnd: HWND, state: &State) -> Result<()> {
         }
         state.with_host(|host| {
             host.set_opacity(state.opacity.get())?;
-            host.set_chrome_flags(state.chrome_flags());
+            host.set_chrome_flags(state.chrome_flags(hwnd));
             host.set_live_board(Some(state.pin.board.clone()));
             host.set_chrome_visible(crate::desktop::application::chrome::live_frame(
                 &state.chrome,

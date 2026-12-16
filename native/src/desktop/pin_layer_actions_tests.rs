@@ -8,6 +8,11 @@ use crate::{
 use otter_runtime::pin_layers::Edit;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 
+#[path = "pin_layer_feature_tests.rs"]
+mod features;
+#[path = "pin_layer_merge_tests.rs"]
+mod merge_tests;
+
 const BASE: [u8; 4] = [20, 40, 60, 255];
 const TARGET: [u8; 4] = [82, 73, 15, 255];
 const OBJECT: [u8; 4] = [12, 72, 196, 255];

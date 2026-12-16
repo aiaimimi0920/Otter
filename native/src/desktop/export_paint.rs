@@ -138,6 +138,9 @@ impl Paint<'_> {
                         Some(annotations::RasterScene {
                             opacity,
                             allow_blur: true,
+                            individual_planes: self.translation.is_none()
+                                && self.annotations.is_none()
+                                && self.editor.raster_base_projection().is_none(),
                             sharp: &mut sharp,
                             border: &mut || border(),
                         }),

@@ -30,6 +30,7 @@ impl Editor {
         let index = self.elements.len();
         self.retained_points += duplicated.points.len();
         self.elements.push(duplicated);
+        self.register_committed_annotation(index);
         self.retained_points -= self.history.record(Entry::added(index));
         self.revision = self.revision.wrapping_add(1);
         Ok(Some(index))

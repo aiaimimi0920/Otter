@@ -70,6 +70,39 @@ fn occlusion_during_a_final_retry_does_not_conceal_an_observed_gap() {
 }
 
 #[test]
+fn recording_gaps_survive_stop_or_post_finish_occlusion_until_healed() {
+    let start = Instant::now();
+    for via_stop in [false, true] {
+        let mut schedule = Schedule::default();
+        assert!(schedule.start(start));
+        assert_eq!(schedule.action(start + POLL, false), Action::Capture);
+        assert_eq!(
+            schedule.unstable(start + POLL, true),
+            Some(Recovery::Retrying)
+        );
+        if via_stop {
+            schedule.stop();
+            schedule.finish(start + POLL * 2);
+            assert_eq!(
+                schedule.action(start + POLL * 2, false),
+                Action::ConfirmPartial
+            );
+        } else {
+            schedule.finish(start + POLL);
+            assert_eq!(
+                schedule.action(start + POLL + DELAY, false),
+                Action::Capture
+            );
+            schedule.covered(start + POLL + DELAY);
+            assert_eq!(
+                schedule.action(start + POLL + DELAY, false),
+                Action::ConfirmPartial
+            );
+        }
+    }
+}
+
+#[test]
 fn cover_retries_at_bounded_cadence_and_finishing_uses_trusted_frames() {
     let now = Instant::now();
     let mut schedule = Schedule::default();

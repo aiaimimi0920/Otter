@@ -310,10 +310,7 @@ impl live_input::Backend for Backend {
             }
             // Timeouts may still mean delivery occurred, so register before calling; cleanup must not cover only successful messages.
             self.hovered = Some(target.clone());
-            if let Some(control) = self
-                .hover_owner
-                .filter(|_| self.local && crate::live_browser_scroll::eligible(&self.root))
-            {
+            if let Some(control) = self.hover_owner.filter(|_| self.local && self.is_browser) {
                 let owner = control.identity();
                 if self.hover_binding.is_none() {
                     self.hover_binding = Some(

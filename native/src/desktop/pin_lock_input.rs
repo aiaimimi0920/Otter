@@ -100,6 +100,7 @@ pub(in crate::desktop) unsafe fn toggle(hwnd: HWND, state: &State) {
         let restore_focus = (focus == panel || IsChild(panel, focus).as_bool())
             && (active == panel || active == hwnd);
         let _ = ShowWindow(panel, SW_HIDE);
+        crate::desktop::pin_ai_spatial::follow(hwnd, state);
         if restore_focus {
             if GetActiveWindow() != hwnd {
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(hwnd);

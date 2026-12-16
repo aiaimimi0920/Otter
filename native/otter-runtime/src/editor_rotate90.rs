@@ -75,7 +75,7 @@ impl Editor {
         turn: Turn90,
         mut measure: impl FnMut(&TextAnnotation) -> Result<TextFlipMetrics, EditError>,
     ) -> Result<Option<Rotate90Plan>, FlipError> {
-        if self.draft.is_some() {
+        if self.draft.is_some() || self.pin_layers.is_some() {
             return Ok(None);
         }
         let source = self
@@ -178,6 +178,7 @@ impl Editor {
             logical_size: self.logical_size.take(),
             mirror: self.mirror,
             spotlight: std::mem::replace(&mut self.spotlight, next_spotlight),
+            scene: self.scene.clone(),
         };
         self.retained_points += next_points;
         self.retained_points -= self.history.record(Entry::document(previous));

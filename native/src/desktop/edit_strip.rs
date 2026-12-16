@@ -60,15 +60,17 @@ pub(super) unsafe fn create(owner: HWND, state: &State, visible: bool) -> Result
         &catalog::items(),
     )?);
     detach_ime(panel.0);
+    crate::desktop::button_visual_scheme::attach_toolbar(panel.0)?;
     crate::desktop::pin_click_through::panels::bind(panel.0, owner, state, true)?;
     state.tool_panel.set(panel.0);
     place(owner, state, None)?;
     if visible {
         // Initially visible edit strips also enable selection by default; hidden creation preserves free pin dragging.
-        state
-            .canvas
-            .borrow_mut()
-            .select_tool(crate::editor::Tool::Select);
+        {
+            let mut canvas = state.canvas.borrow_mut();
+            state.appearance.sync_to_canvas(&mut canvas);
+            canvas.select_tool(crate::editor::Tool::Select);
+        }
         super::prepare(panel.0, state)?;
         let _ = ShowWindow(panel.0, SW_SHOWNOACTIVATE);
     }
@@ -127,6 +129,9 @@ unsafe fn choice(panel: HWND, id: u16) -> usize {
     }
 }
 fn allowed(state: &State, available: Availability, command: usize) -> bool {
+    if command == crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE {
+        return available.allows(0x53) && crate::desktop::sensitive_review::eligible(state);
+    }
     if command == catalog::RULER as usize {
         let c = state.canvas.borrow();
         return available.allows(0x53)
@@ -147,8 +152,6 @@ fn allowed(state: &State, available: Availability, command: usize) -> bool {
         command,
         0x1007
             | 0x1008
-            | 0x1022
-            | 0x1023
             | crate::desktop::crop_input::START
             | crate::desktop::crop_input::STRIP_CUT
             | crate::desktop::crop_input::STRIP_INSERT
@@ -160,11 +163,6 @@ fn allowed(state: &State, available: Availability, command: usize) -> bool {
         match command {
             0x1007 => canvas.editor.history_state().0,
             0x1008 => canvas.editor.history_state().1,
-            0x1022 => canvas
-                .editor
-                .rasterizable_indices()
-                .any(|i| canvas.selected_indices_ref().binary_search(&i).is_ok()),
-            0x1023 => canvas.editor.rasterizable_indices().next().is_some(),
             _ => true,
         }
     } else {
@@ -311,6 +309,8 @@ pub(super) unsafe fn refresh(state: &State) {
     if let Some(owner) = neuro_mini_ui::owner(panel) {
         if let Err(error) = place(owner, state, None) {
             eprintln!("native-edit-strip-place: {error}");
+        } else if IsWindowVisible(panel).as_bool() {
+            super::super::pin_ai_spatial::follow(owner, state);
         }
     }
 }
@@ -326,6 +326,7 @@ pub(super) unsafe fn close(owner: HWND, state: &State) {
             return;
         }
         let _ = ShowWindow(state.tool_panel.get(), SW_HIDE);
+        super::super::pin_ai_spatial::follow(owner, state);
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(owner));
     }
 }
@@ -398,19 +399,31 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bo
     } else {
         choice(panel, id)
     };
+    apply_choice(owner, state, panel, id, dropdown, command);
+}
+unsafe fn apply_choice(
+    owner: HWND,
+    state: &State,
+    panel: HWND,
+    id: u16,
+    dropdown: bool,
+    command: usize,
+) {
     let Some(available) = Availability::capture(state) else {
         return;
     };
     if command == 0 || !allowed(state, available, command) {
         return;
     }
-    if catalog::choices(id).contains(&command) {
-        let _ = SetPropW(panel, &key(id), Some(HANDLE(command as *mut _)));
-    }
-    // Baseline menus only remember rasterization scope; a later short primary-button press performs this destructive edit.
-    if dropdown && id == catalog::RASTER {
+    if command == crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE {
+        if let Err(e) = crate::desktop::sensitive_review::auto_redact(owner, state) {
+            eprintln!("native-auto-redact: {e}");
+        }
         refresh(state);
         return;
+    }
+    if catalog::choices(id).contains(&command) {
+        let _ = SetPropW(panel, &key(id), Some(HANDLE(command as *mut _)));
     }
     let result = if matches!(id, catalog::OCR | catalog::TRANSLATE) {
         super::super::edit_mode::execute(owner, state, true).and_then(|()| {
@@ -429,14 +442,15 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bo
     refresh(state);
 }
 pub(in crate::desktop) unsafe fn follow(owner: HWND, state: &State, message: u32) {
+    if !matches!(message, WM_WINDOWPOSCHANGED | WM_DPICHANGED) {
+        return;
+    }
     let panel = state.tool_panel.get();
-    if neuro_mini_ui::is_toolbar(panel)
-        && IsWindowVisible(panel).as_bool()
-        && matches!(message, WM_WINDOWPOSCHANGED | WM_DPICHANGED)
-    {
+    if neuro_mini_ui::is_toolbar(panel) && IsWindowVisible(panel).as_bool() {
         if let Err(error) = place(owner, state, None) {
             eprintln!("native-edit-strip-follow: {error}");
         }
-        super::super::pin_settings::follow(owner, state);
     }
+    super::super::pin_settings::follow(owner, state);
+    super::super::pin_ai_spatial::follow(owner, state);
 }

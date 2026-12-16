@@ -98,6 +98,16 @@ fn tool_catalog_keeps_command_groups_and_valid_icons() {
             .unwrap_or_else(|error| panic!("invalid icon for command {command:#x}: {error:?}"));
     }
 }
+// This fixture swaps in a software pin after creating a normal toolbar
+// host. ULW presentation needs the same layered style as a real software pin.
+unsafe fn software_host(hwnd: HWND) {
+    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+    assert_ne!(
+        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0,
+        0
+    );
+}
 impl Fixture {
     unsafe fn new() -> Self {
         Self::with_visibility(false)
@@ -182,6 +192,37 @@ fn attached_strip_uses_main_layout_and_follows_move_before_position_call_returns
         }
     }
 }
+#[test]
+fn auto_redact_restored_attachment_preserves_effect_slot_and_never_exports_ocr() {
+    use crate::desktop::{
+        extension_document, pin_egress_ocr, tool_commands::AUTO_REDACT_SENSITIVE as cmd,
+    };
+    unsafe {
+        let f = Fixture::new();
+        let s = &f.state;
+        let mut ocr = crate::unit_attachment_store::tests::attachment();
+        ocr["payload"] = serde_json::json!({"sourceWidth":64,"sourceHeight":64,"fullText":"dev@example.test",
+            "textBlocks":[{"left":4,"top":4,"width":52,"height":10,"text":"dev@example.test"}]});
+        ocr["payloadDigest"] = crate::unit_attachment_json::digest(&ocr["payload"]).into();
+        *s.extension_document.borrow_mut() = extension_document::Owner::restore(
+            crate::unit_attachment_store::tests::store(vec![ocr]),
+            None,
+        );
+        extension_document::observe(s);
+        assert!(pin_egress_ocr::Proof::text(s).is_none());
+        let id = catalog::EFFECT;
+        let panel = f.panel.0;
+        assert_eq!(catalog::choices(id).last(), Some(&cmd));
+        catalog::icon(cmd).validate().unwrap();
+        SetPropW(panel, &key(id), Some(HANDLE(0x47usize as *mut _))).unwrap();
+        apply_choice(f.owner.0, s, panel, id, true, cmd);
+        assert_eq!(choice(panel, id), 0x47);
+        assert_eq!(s.canvas.borrow().editor.elements().len(), 1);
+        assert!(s.canvas.borrow_mut().editor.undo());
+        assert!(s.canvas.borrow().editor.elements().is_empty());
+    }
+}
+
 #[test]
 fn group_remembers_actual_tool_and_body_click_uses_original_command_without_editing_document() {
     unsafe {

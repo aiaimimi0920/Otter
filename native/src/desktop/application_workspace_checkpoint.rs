@@ -264,9 +264,11 @@ impl Application {
             let display = projection_proof::capture(self, prepared.checkpoint_projections.as_ref());
             let source = self.restored_session.as_ref().unwrap().original.clone();
             // Do not pump UI messages; leave the profile baseline unchanged until success, then leave manual files/dirty/workflow untouched.
-            let published = disk.commit(&AtomicBool::new(false)).map_err(|failure| {
-                Error::new(E_FAIL, format!("Cannot commit checkpoint: {failure:?}"))
-            })?;
+            let (published, active_pin_layers) = disk
+                .commit_with_pins(&AtomicBool::new(false))
+                .map_err(|failure| {
+                    Error::new(E_FAIL, format!("Cannot commit checkpoint: {failure:?}"))
+                })?;
             self.projection_receive
                 .committed(prepared.checkpoint_projections.as_ref(), &self.workspace);
             self.projection_edit.committed(
@@ -329,6 +331,16 @@ impl Application {
                         ],
                     ),
                 ));
+            }
+            if let Some(owner) = self
+                .workspace_checkpoint
+                .as_ref()
+                .filter(|o| !o.has_recycle_bin)
+            {
+                crate::desktop::session_asset_root::pin_store::prune_exclusive_checkpoint(
+                    &owner.profile.path,
+                    &active_pin_layers,
+                );
             }
         }
         Ok(())

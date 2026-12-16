@@ -14,11 +14,35 @@ pub(in crate::desktop) unsafe fn focus_host(hwnd: HWND, state: &State) -> bool {
     state.lifetime.owns(hwnd)
 }
 
-pub(super) unsafe fn after_dispatch(hwnd: HWND, msg: u32, lp: LPARAM, animated: bool) {
+pub(super) unsafe fn after_dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: bool) {
     if animated && !matches!(msg, WM_DESTROY | WM_NCDESTROY | WM_NCCREATE) {
         let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
         if let Some(state) = state.as_ref().filter(|s| s.lifetime.owns(hwnd)) {
             super::super::pin_anim_player::reconcile(hwnd, state);
+        }
+    }
+    // Tab commands publish their own frame and refresh the strip only on tool changes.
+    use super::super::{pin_settings, tool_panel};
+    if msg == tool_panel::EXECUTE
+        && lp.0 == neuro_mini_ui::PANEL
+        && matches!(
+            wp.0 as u16,
+            pin_settings::TAB_SETTINGS | pin_settings::TAB_LAYERS | pin_settings::TAB_NODE
+        )
+    {
+        return;
+    }
+    // Focus/activation transitions while PinSettings is open (both activating from
+    // an inactive desktop and handing focus from the pin to its owned popup) change
+    // no tool or property and must not trigger redundant PinSettings rebuilds.
+    if matches!(
+        msg,
+        WM_ACTIVATEAPP | WM_ACTIVATE | WM_NCACTIVATE | WM_SETFOCUS | WM_KILLFOCUS
+    ) && super::super::host_lifetime::owns(hwnd)
+    {
+        let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State);
+        if pin_settings::is_open(state) {
+            return;
         }
     }
     if should_refresh_tool_panel(hwnd, msg, lp) {

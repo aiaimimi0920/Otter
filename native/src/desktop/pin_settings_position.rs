@@ -63,6 +63,10 @@ pub(in crate::desktop) unsafe fn moving_position(
     Ok(Some((hwnd, target(outer, work, panel.size())?)))
 }
 pub(in crate::desktop) unsafe fn follow(owner: HWND, state: &State) {
+    // EndDeferWindowPos can notify the host while all its popups are being hidden.
+    if !IsWindowVisible(owner).as_bool() {
+        return;
+    }
     if let Some(panel) = panel(state) {
         if let Err(error) = place(owner, state, &panel) {
             eprintln!("native-pin-settings-follow: {error}");

@@ -15,8 +15,8 @@ enum Job {
     BatchDrag(crate::desktop::drag_batch_prepare::Job),
     Export(export_job::ExportJob),
     Print(crate::desktop::pin_print_work::WorkerSlot),
-    Mcp(crate::desktop::loom_mcp_push_dialog::WorkerSlot),
-    Image(crate::desktop::application::pin_ai_dialog::WorkerSlot),
+    Mcp(crate::desktop::loom_mcp_pointer_prompt::WorkerSlot),
+    SpatialImage(crate::desktop::pin_ai_spatial::exec::WorkerSlot),
 }
 
 impl Job {
@@ -35,7 +35,7 @@ impl Job {
                 slot.reap();
                 slot.is_idle()
             }
-            Self::Image(slot) => {
+            Self::SpatialImage(slot) => {
                 slot.reap();
                 slot.is_idle()
             }
@@ -64,11 +64,16 @@ impl Retired {
         if !state.pin_print_worker.is_idle() {
             self.jobs.push(Job::Print(state.pin_print_worker.clone()));
         }
+        state.loom_mcp_worker.cancel();
         if !state.loom_mcp_worker.is_idle() {
             self.jobs.push(Job::Mcp(state.loom_mcp_worker.clone()));
         }
-        if !state.pin_ai_worker.is_idle() {
-            self.jobs.push(Job::Image(state.pin_ai_worker.clone()));
+        {
+            let mut spatial = state.pin_ai_spatial.borrow_mut();
+            spatial.running = None;
+            if !spatial.worker.is_idle() {
+                self.jobs.push(Job::SpatialImage(spatial.worker.clone()));
+            }
         }
         if let Some(job) = state.ai_path.take().job {
             job.cancel();

@@ -83,6 +83,12 @@ impl Application {
                 .pin_opacity_floor_locked()
                 .map_err(|error| Error::new(E_INVALIDARG, error))?,
         );
+        self.appearance
+            .install_startup_tool_profiles(source.document());
+        for doc in &self.documents {
+            self.appearance
+                .sync_to_canvas(&mut doc.state.canvas.borrow_mut());
+        }
         self.recycle_policy = recycle;
         self.naming_source = Some(source);
         self.schedule_recycle_maintenance();
@@ -280,6 +286,12 @@ impl Application {
             );
             self.naming_document = next.document().clone();
             self.naming_source = Some(next);
+            self.appearance
+                .install_startup_tool_profiles(&self.naming_document);
+            for doc in &self.documents {
+                self.appearance
+                    .sync_to_canvas(&mut doc.state.canvas.borrow_mut());
+            }
             self.locale_remote.reset_profile();
             self.shortcut_remote.reset();
             self.pin_interaction_remote.reset();

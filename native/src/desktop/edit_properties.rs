@@ -43,6 +43,14 @@ pub(super) mod redaction_output_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "edit_property_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(in crate::desktop) unsafe fn finish_for_test(
+    owner: HWND,
+    state: &State,
+    id: u16,
+) -> Result<()> {
+    finish(owner, state, id)
+}
 pub(in crate::desktop) const STROKE: u16 = 1;
 pub(in crate::desktop) const FILL: u16 = 2;
 pub(in crate::desktop) const WIDTH: u16 = 3;
@@ -251,6 +259,21 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
 
 unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
     if state.lifetime.owns(owner) {
+        if !translation_hud::handles(id)
+            && !matches!(
+                id,
+                CROP_SEAM_HINT
+                    | CROP_FILL_MODE
+                    | RULER_LINE
+                    | RULER_ANGLE
+                    | RULER_VISIBILITY
+                    | RULER_SINGLE
+            )
+        {
+            state
+                .appearance
+                .remember_from_canvas(&mut state.canvas.borrow_mut());
+        }
         if id == STRENGTH {
             super::blur_input::start(owner, state);
         }

@@ -30,7 +30,8 @@ mod update;
 #[cfg(test)]
 pub(crate) use modal::COMPACT_REQUEST;
 pub use modal::{
-    track, track_auto_width, track_compact, track_hmenu, track_live, track_tray, track_tray_live,
+    track, track_auto_width, track_compact, track_hmenu, track_live, track_slim, track_tray,
+    track_tray_live,
 };
 
 struct Page {
@@ -46,7 +47,16 @@ struct Page {
     wheel: i32,
     drag: Option<(i32, usize)>,
 }
+/// A business-owned, non-activating side panel. Input stays captured by the root.
+#[derive(Default)]
+pub struct SidePanel {
+    pub commands: std::ops::Range<usize>,
+    pub anchor: Option<(usize, RECT)>,
+    pub bounds: Option<RECT>,
+    pub event: Option<(u32, usize, POINT)>,
+}
 pub struct Cascade {
+    pub side: SidePanel,
     preview: Option<gallery::PreviewWindow>,
     pending_delete: Option<usize>,
     galleries: std::collections::HashMap<usize, Vec<Item>>,
@@ -55,6 +65,7 @@ pub struct Cascade {
     accessibility_pages: std::cell::Cell<Option<usize>>,
     owner: HWND,
     tray_mode: bool,
+    slim: bool,
     row: i32,
     width: i32,
     closed: bool,
@@ -70,6 +81,10 @@ impl Cascade {
     #[cfg(test)]
     pub(crate) fn test_open_compact(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
         Self::open_sized(owner, tree, point, false, 120)
+    }
+    #[cfg(test)]
+    pub(crate) fn test_open_slim(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
+        Self::open_sized_with(owner, tree, point, false, 0, true)
     }
     pub fn open(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
         Self::open_with_tray_mode(owner, tree, point, false)
@@ -89,9 +104,21 @@ impl Cascade {
         tray_mode: bool,
         width: u32,
     ) -> Result<Self> {
+        Self::open_sized_with(owner, tree, point, tray_mode, width, false)
+    }
+    fn open_sized_with(
+        owner: HWND,
+        tree: Vec<Item>,
+        point: POINT,
+        tray_mode: bool,
+        width: u32,
+        slim: bool,
+    ) -> Result<Self> {
         super::model::validate(&tree, None)?;
         let dpi = unsafe { GetDpiForWindow(owner) }.clamp(48, 768);
+        let row_dip = if slim { 24 } else { 28 };
         let mut this = Self {
+            side: Default::default(),
             preview: None,
             pending_delete: None,
             galleries: Default::default(),
@@ -100,9 +127,10 @@ impl Cascade {
             accessibility_pages: Default::default(),
             owner,
             tray_mode,
-            row: (28 * dpi / 96) as i32,
-            // Tray pages measure their own labels and shortcuts, not the pin gallery's width.
-            width: if tray_mode {
+            slim,
+            row: ((row_dip * dpi) / 96) as i32,
+            // Tray and slim pages measure their own labels and shortcuts, not the pin gallery's width.
+            width: if tray_mode || slim {
                 0
             } else {
                 (width * dpi / 96) as i32
@@ -210,6 +238,7 @@ impl Cascade {
             self.rows(&path, 0, visible, None),
         )?;
         panel.set_columns(layout.columns);
+        panel.set_slim(self.slim);
         self.pages.push(Page {
             delete_pressed: None,
             layout,
@@ -268,6 +297,10 @@ impl Cascade {
         if self.pages[level].focus == index {
             return Ok(());
         }
+        if level == 0 {
+            self.side.anchor = None;
+            self.side.bounds = None;
+        }
         self.pages.truncate(level + 1);
         if self.pages[level].layout.columns != 3 {
             self.preview = None;
@@ -310,6 +343,25 @@ impl Cascade {
             top: page.bounds.top + rect.top,
             bottom: page.bounds.top + rect.bottom,
         };
+        if level == 0 && self.tray_mode {
+            if let Some(cmd) = item
+                .children
+                .as_ref()
+                .and_then(|v| v.first())
+                .map(|i| i.command)
+                .filter(|c| self.side.commands.contains(c))
+            {
+                self.side.anchor = Some((
+                    cmd,
+                    RECT {
+                        top: anchor.top,
+                        ..page.bounds
+                    },
+                ));
+                self.pages.truncate(1);
+                return Ok(());
+            }
+        }
         self.pages.truncate(level + 1);
         self.add(path, anchor)
     }

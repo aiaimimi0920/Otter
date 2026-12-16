@@ -53,6 +53,7 @@ impl Editor {
         self.retained_points += stroke.points.len();
         let index = self.elements.len();
         self.elements.push(stroke);
+        self.register_committed_annotation(index);
         let entry = if self.elements[index].tool == Tool::Serial
             && self.elements[index].review_mark().is_none()
         {

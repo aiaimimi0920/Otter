@@ -98,7 +98,7 @@ pub(in crate::desktop) unsafe fn dispatch(
     }
     Some(LRESULT(0))
 }
-unsafe fn choose(
+pub(in crate::desktop) unsafe fn choose(
     hwnd: HWND,
     state: &State,
     show: impl FnOnce(&model::Snapshot) -> Result<dialog::Outcome>,

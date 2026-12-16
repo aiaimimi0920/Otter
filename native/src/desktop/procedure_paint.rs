@@ -48,6 +48,7 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         .filter(|_| super::super::pin_image_wipe::canvas_eligible(&canvas))
         .map(|pair| (pair, state.pin_image_wipe.divider()));
     canvas.show_lock_marks = state.pin_locked.get();
+    canvas.source_link_color = state.source_link_color.get();
     super::super::pin_pixel_hover::prepare(
         &mut canvas,
         display.as_ref(),

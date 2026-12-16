@@ -29,6 +29,7 @@ unsafe fn setup() -> Fixture {
     c.viewport.scale = 96. / GetDpiForWindow(f.owner.0) as f32;
     c.viewport.origin = Default::default();
     *f.state.canvas.borrow_mut() = c;
+    software_host(f.owner.0);
     let _ = ShowWindow(f.owner.0, SW_SHOWNOACTIVATE);
     let _ = SetFocus(Some(f.owner.0));
     d::extension_overlay::sync(f.owner.0, &f.state).unwrap();

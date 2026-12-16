@@ -7,6 +7,7 @@ pub(super) struct View {
     pub source: Option<Source>,
     pub busy: bool,
     pub request: Option<Request>,
+    pub batch: std::collections::VecDeque<Request>,
     pub reference: Option<super::reference_ui::Request>,
     pub configure_recycle: Option<UnitId>,
     pub preferences_page: super::preferences_dialog::Page,
@@ -36,6 +37,7 @@ pub(super) unsafe fn enqueue(
     let mut view = state.frozen_library.borrow_mut();
     if view.busy
         || view.request.is_some()
+        || !view.batch.is_empty()
         || view.reference.is_some()
         || view.configure_recycle.is_some()
         || view

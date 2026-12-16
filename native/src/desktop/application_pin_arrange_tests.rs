@@ -28,6 +28,42 @@ pub(super) unsafe fn pins() -> Application {
     }
     app
 }
+#[test]
+fn art_menu_selected_pair_connects_both_ports_in_selection_order() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let mut app = pins();
+        app.catalog.borrow_mut().loaded =
+            Some(crate::desktop::node_menu::art_picker::tests::catalog(|v| {
+                v["capabilities"]["artDefinitions"][0]["inputs"] = serde_json::json!([
+                {"name":"reference","type":"image"},{"name":"input","type":"image"}]);
+            }));
+        app.sync_workspace_chrome(true);
+        for i in [2, 1] {
+            app.chrome.select_for_test(app.documents[i].window.0)
+        }
+        let id = app.documents[1].state.unit_id.clone();
+        let snap = art_menu::Snapshot::capture(&app, &id).unwrap();
+        assert!(snap.pair());
+        let count = app.documents.len();
+        assert!(snap.execute(&mut app, &id, art_menu::BASE).unwrap());
+        assert_eq!(app.documents.len(), count + 1);
+        let child = &app.documents[count].state.unit_id;
+        let links: Vec<_> = app
+            .workspace
+            .links()
+            .iter()
+            .filter(|l| &l.to_unit == child)
+            .collect();
+        assert_eq!(links.len(), 2);
+        for (i, port) in [(2, "input"), (1, "reference")] {
+            assert!(links
+                .iter()
+                .any(|l| l.from_unit == app.documents[i].state.unit_id && l.to_port == port));
+        }
+        app.shutdown();
+    })
+}
 #[path = "pin_stitch_entry_tests.rs"]
 mod stitch_entry;
 #[test]
@@ -53,9 +89,12 @@ fn two_selected_pins_menu_stitches_only_flat_pixels_into_a_new_pin() {
         let m = crate::desktop::context_menu::Menu(CreatePopupMenu().unwrap());
         snap.append(m.0).unwrap();
         assert_ne!(
-            GetMenuState(m.0, stitch::BASE as u32, MF_BYCOMMAND),
+            GetMenuState(m.0, (stitch::BASE + 3) as u32, MF_BYCOMMAND),
             u32::MAX
         );
+        for id in stitch::BASE..stitch::BASE + 3 {
+            assert_eq!(GetMenuState(m.0, id as u32, MF_BYCOMMAND), u32::MAX);
+        }
         assert!(snap.execute(&mut app, &id, stitch::BASE).unwrap());
         let anchor = &app.documents[1];
         crate::desktop::open_job::finish(anchor.window.0, &anchor.state, true);

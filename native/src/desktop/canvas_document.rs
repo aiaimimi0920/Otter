@@ -107,6 +107,7 @@ impl Canvas {
             window_opacity: 1.0,
             normal_opacity: 1.0,
             show_lock_marks: false,
+            source_link_color: None,
             frame_style: Default::default(),
             extension_views: None,
             translation: None,
@@ -123,6 +124,11 @@ impl Canvas {
             scale_axis: Default::default(),
             rotation_drag: None,
             scale_drag: None,
+            opacity_drag: None,
+            layer_tree_edit: false,
+            layer_canvas_drag: None,
+            layer_preview: None,
+            layer_edit_pending: None,
             scale_pending: None,
             scale_display_revision: None,
             selection_drag: None,
@@ -133,6 +139,7 @@ impl Canvas {
             group_preview: Vec::new(),
             group_translation: None,
             tool_profiles: crate::tool_profiles::ToolProfiles::default(),
+            tool_profile_revision: 0,
         })
     }
 
@@ -142,7 +149,8 @@ impl Canvas {
 
     /// Accept only fully decoded images; the caller prepares discard confirmation and pin hit-region transactions.
     pub fn replace_image(&mut self, image: Image) -> Result<()> {
-        let editor = raster::editor(Some(&image))?;
+        let mut editor = raster::editor(Some(&image))?;
+        editor.sync_default_spotlight_percent(self.editor.spotlight_percent());
         let style = self.editor.style();
         self.cancel_gesture();
         self.clear_scale_display();

@@ -25,6 +25,7 @@ fn icon(name: &str) -> neuro_mini_ui::Icon {
         "Loom" => include_str!("../../assets/edit-strip/SettingsLoom.svg"),
         "Send" => include_str!("../../assets/edit-strip/SettingsSend.svg"),
         "Receive" => include_str!("../../assets/edit-strip/SettingsReceive.svg"),
+        "Snapshot" => include_str!("../../assets/edit-strip/SettingsSnapshot.svg"),
         "Flow" => include_str!("../../assets/edit-strip/SettingsFlow.svg"),
         "OneWay" => include_str!("../../assets/edit-strip/SettingsOneWay.svg"),
         "OneWayReceive" => include_str!("../../assets/edit-strip/SettingsOneWayReceive.svg"),
@@ -86,11 +87,36 @@ fn label(id: u16, label: &'static str, name: &str, value: &str, width: u16) -> (
         true,
     )
 }
+#[cfg(test)]
 pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Field, bool)>>> {
+    Ok(fields_mode(state, receive, false)?.sections)
+}
+pub(super) unsafe fn fields_mode(
+    state: &State,
+    receive: bool,
+    snapshot: bool,
+) -> Result<Projection> {
+    let snapshot = snapshot && !receive;
     let flow = settings::items(Section::Flow, state)?;
     let available = |id| item(&flow, id).is_some_and(|i| i.enabled);
     let mode = auth::editing::mode(state);
+    let view = state.authorization.borrow();
+    let (name, mut status) = loom_status(&view);
     let mut projection = vec![
+        label(217, "pin-loom", "Loom", name, 82),
+        action(
+            LOOM,
+            if view.connected {
+                "pin-disconnect"
+            } else {
+                "pin-connect"
+            },
+            if view.connected { "Unlink" } else { "Link" },
+            "",
+            34,
+            false,
+            view.request.is_none(),
+        ),
         action(SEND, "pin-send", "Send", "", 58, !receive, true),
         action(RECEIVE, "pin-receive", "Receive", "", 58, receive, true),
         label(FLOW, "pin-flow", "Flow", "", 18),
@@ -99,8 +125,8 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
             "pin-one-way",
             if receive { "OneWayReceive" } else { "OneWay" },
             "",
-            48,
-            mode == crate::projection_edit::Mode::OneWay,
+            if receive { 48 } else { 32 },
+            !snapshot && mode == crate::projection_edit::Mode::OneWay,
             !receive && auth::editing::can_choose_mode(state),
         ),
         action(
@@ -108,11 +134,26 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
             "pin-two-way",
             "TwoWay",
             "",
-            49,
-            mode == crate::projection_edit::Mode::TwoWay,
+            if receive { 49 } else { 32 },
+            !snapshot && mode == crate::projection_edit::Mode::TwoWay,
             !receive && auth::editing::can_choose_mode(state),
         ),
     ];
+    drop(view);
+    if !receive {
+        projection.insert(
+            5,
+            action(
+                SNAPSHOT,
+                "pin-flow-snapshot",
+                "Snapshot",
+                "",
+                32,
+                snapshot,
+                state.projection_edit.borrow().is_none() && auth::editing::can_choose_mode(state),
+            ),
+        );
+    }
     let conflict = state
         .projection_edit
         .borrow()
@@ -192,19 +233,12 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
         ]);
     }
     projection.extend([
-        label(
-            221,
-            if receive { "pin-import" } else { "pin-export" },
-            if receive { "Import" } else { "Export" },
-            "",
-            18,
-        ),
         action(
             222,
             "pin-qr-code",
             "Qr",
             "",
-            48,
+            58,
             false,
             auth::share::available(state, receive),
         ),
@@ -213,13 +247,17 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
             "pin-link",
             "Link",
             "",
-            49,
+            58,
             false,
             auth::share::available(state, receive),
         ),
     ]);
     if receive {
         let ticket = source(state);
+        status |= frame::RECEIVE_MODE;
+        if ticket.is_some() {
+            status |= frame::HAS_RECEIVE_SOURCE;
+        }
         let id = ticket.as_ref().map_or("-", ReceiveSource::id);
         let menu = settings::items(Section::Receive, state)?;
         projection.extend([
@@ -295,7 +333,10 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
             ),
         ]);
         if count > 0 {
-            let status = if pending == 0 {
+            if pending > 0 {
+                status |= frame::RECEIPT_PENDING;
+            }
+            let receipt = if pending == 0 {
                 crate::ui_text::format("pin-projection-received", &[("count", count.into())])
             } else {
                 crate::ui_text::format(
@@ -306,11 +347,11 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
                     ],
                 )
             };
-            projection.push(label(229, "pin-projection-status", "", &status, 116));
+            projection.push(label(229, "pin-projection-status", "", &receipt, 116));
         }
     }
     let view = state.authorization.borrow();
-    if view.sender.retry.as_ref() == Some(&state.unit_id) {
+    if !conflict && view.sender.retry.as_ref() == Some(&state.unit_id) {
         projection.push(action(
             227,
             "pin-retry-projection",
@@ -330,32 +371,28 @@ pub(super) unsafe fn fields(state: &State, receive: bool) -> Result<Vec<Vec<(Fie
             view.sender.cancelable && view.request.is_none(),
         ));
     }
-    let name = if view.connected {
-        view.loom_name.as_str()
-    } else {
-        crate::ui_text::text("pin-disconnected")
-    };
-    let (hint, status) = crate::desktop::extension_command_route::local_status(
-        state.extensions.borrow().snapshot.as_deref(),
-    );
-    Ok(vec![
-        vec![
-            label(217, "pin-loom", "Loom", name, 82),
-            action(
-                LOOM,
-                if view.connected {
-                    "pin-disconnect"
-                } else {
-                    "pin-connect"
-                },
-                if view.connected { "Unlink" } else { "Link" },
-                "",
-                34,
-                false,
-                view.request.is_none(),
-            ),
-        ],
-        vec![label(230, hint, "", crate::ui_text::text(status), 116)],
-        projection,
-    ])
+    // 32 total minus tabs (3), geometry (12) and text (2). Keep commands
+    // ahead of decorative labels when recovery and receipts coexist.
+    const CAPACITY: usize = 15;
+    if projection.len() > CAPACITY {
+        projection.retain(|(f, _)| f.id != if receive { 220 } else { 219 });
+        for (f, _) in &mut projection {
+            match &mut f.kind {
+                Kind::Action { width, .. } if matches!(f.id, DEVICES | GROUPS | 218) => *width = 38,
+                Kind::Dropdown { width, .. } if f.id == POLICY => *width = 116,
+                _ => {}
+            }
+        }
+    }
+    if projection.len() > CAPACITY {
+        projection.retain(|(f, _)| !matches!(f.id, 222 | 223));
+    }
+    if projection.len() > CAPACITY {
+        // A sender retry coexisting with edit recovery supersedes status.
+        projection.retain(|(f, _)| f.id != 229);
+    }
+    Ok(Projection {
+        sections: vec![projection],
+        status,
+    })
 }

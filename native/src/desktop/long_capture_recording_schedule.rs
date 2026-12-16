@@ -39,6 +39,7 @@ pub(super) struct Schedule {
     drain: Option<Instant>,
     dirty: bool,
     final_sample: bool,
+    unresolved_gap: bool,
     tail: u8,
     misses: u8,
 }
@@ -53,6 +54,7 @@ impl Default for Schedule {
             drain: None,
             dirty: false,
             final_sample: false,
+            unresolved_gap: false,
             tail: 0,
             misses: 0,
         }
@@ -103,6 +105,7 @@ impl Schedule {
     }
     pub fn cancel(&mut self) {
         self.phase = Phase::Cancelled;
+        self.unresolved_gap = false;
         self.clear();
     }
     pub fn finish(&mut self, now: Instant) {
@@ -133,6 +136,7 @@ impl Schedule {
     /// Call only after collecting the sole worker task; new in-flight events retain one dirty bit.
     pub fn completed(&mut self, now: Instant) {
         self.misses = 0;
+        self.unresolved_gap = false;
         self.advance(now);
     }
     // The worker has not committed a frame. Only request current pixels, never another
@@ -140,6 +144,7 @@ impl Schedule {
     pub fn unstable(&mut self, now: Instant, edges: bool) -> Option<Recovery> {
         match self.phase {
             Phase::Recording => {
+                self.unresolved_gap = true;
                 self.misses = self.misses.saturating_add(1);
                 if self.misses >= WARN_AFTER {
                     self.dirty = false;
@@ -160,6 +165,7 @@ impl Schedule {
                 })
             }
             Phase::Draining => {
+                self.unresolved_gap = true;
                 // A reply already in flight at finish cannot spend the mandatory final sample.
                 if self.final_sample {
                     return Some(Recovery::Quiet);
@@ -201,10 +207,13 @@ impl Schedule {
             return Action::Idle;
         }
         if self.phase == Phase::Draining
-            && self.misses > 0
-            && (!self.dirty || self.limited(now) || self.drain.is_some_and(|end| now >= end))
+            && (self.misses > 0 || self.unresolved_gap)
+            && (!self.dirty
+                || self.limited(now)
+                || (!self.final_sample && self.drain.is_some_and(|end| now >= end)))
         {
             self.clear();
+            self.unresolved_gap = false;
             self.phase = Phase::Finished;
             return Action::ConfirmPartial;
         }

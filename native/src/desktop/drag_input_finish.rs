@@ -88,8 +88,15 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State, held: bool) {
         if GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 {
             return Ok(());
         }
+        let source =
+            crate::desktop::file_drop::OleSource::begin(state.unit_id.clone(), path.clone());
+        source.capture(state);
         crate::desktop::drag_transport::drag_export_snapshot(path, cancel, &preview)
-            .map(|_| ())
+            .map(|outcome| {
+                if outcome != crate::desktop::drag_transport::Outcome::Cancelled {
+                    source.delivered()
+                }
+            })
             .map_err(|error| error.to_string())
     });
 }

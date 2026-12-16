@@ -217,6 +217,7 @@ impl Presentation {
                     Some(annotations::RasterScene {
                         opacity: 1.0,
                         allow_blur: true,
+                        individual_planes: self.views.image == self.views.annotations,
                         sharp: &mut sharp,
                         border: &mut || border(),
                     }),

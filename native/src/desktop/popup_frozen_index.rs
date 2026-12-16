@@ -7,14 +7,14 @@ use crate::{
 };
 use otter_core::library_search_filter::{IndexText, Snippet};
 use std::sync::atomic::Ordering;
-pub(super) struct Entry {
+pub(in crate::desktop) struct Entry {
     pub id: String,
     pub label: String,
     pub source_unit: String,
     pub keywords: IndexText,
 }
-pub(super) type Index = [Result<Vec<Entry>, String>; 2];
-pub(super) struct Job(worker::Job<Index>);
+pub(in crate::desktop) type Index = [Result<Vec<Entry>, String>; 2];
+pub(in crate::desktop) struct Job(worker::Job<Index>);
 impl Job {
     pub fn start(
         slot: &Slot<Index>,

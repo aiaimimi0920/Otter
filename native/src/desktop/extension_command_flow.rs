@@ -221,12 +221,20 @@ fn invoke(
             context,
             &spec.target,
             |access| {
-                let Reply::Resources { image, store } = port.ask(Request::Resources {
+                let (image, store) = match port.ask(Request::Resources {
                     image: access.image_allowed(),
                     attachments: access.attachments_allowed(),
-                })?
-                else {
-                    return Err(Error::Wire);
+                })? {
+                    Reply::Resources { image, store } => (image, store),
+                    Reply::MaskBase(source) if access.image_allowed() => (
+                        Some(
+                            source
+                                .compose_clean_base(&port.cancel)
+                                .map_err(|_| Error::Unavailable)?,
+                        ),
+                        None,
+                    ),
+                    _ => return Err(Error::Wire),
                 };
                 port.check()?;
                 let mut prepared = Prepared::new(input)?;

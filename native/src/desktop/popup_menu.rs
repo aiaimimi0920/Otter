@@ -6,7 +6,7 @@ use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 #[path = "popup_history_deliver.rs"]
 mod delivery;
 #[path = "popup_frozen.rs"]
-mod frozen;
+pub(super) mod frozen;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 pub(in crate::desktop) use frozen::test_close_index_menu;
 pub(in crate::desktop) use frozen::Workers;
@@ -112,7 +112,6 @@ pub(super) fn contents(state: &State, menu: HMENU, tray: bool) -> Result<Content
         let source = if view.busy { None } else { view.source.clone() };
         (source, view.workers.clone())
     };
-    // The mainline tray has no clipboard or frozen library; only pin menus add these entries.
     let frozen = (!tray).then(|| {
         let mut frozen = frozen::LibraryMenu::attach(&mut tree, source, workers);
         frozen.bind_reference(
@@ -122,23 +121,7 @@ pub(super) fn contents(state: &State, menu: HMENU, tray: bool) -> Result<Content
         );
         frozen
     });
-    let history = (!tray).then(|| {
-        let index = history::History::attach(&mut tree);
-        tree.push(crate::native_menu::Item {
-            command: super::capture_history_ui::COMMAND,
-            label: format!("{}\tCtrl+H", crate::ui_text::text("capture-history-menu")),
-            enabled: !state.modals.blocked() && !state.session_end.paused(),
-            checked: false,
-            radio: false,
-            default: false,
-            separator: false,
-            children: None,
-            delete: None,
-            preview: None,
-            thumbnail: None,
-        });
-        history::History::new(index)
-    });
+    let history = None;
     Ok(Contents {
         tree,
         history,
@@ -181,14 +164,7 @@ fn choose_contents(
         crate::native_menu::cascade::track_live(hwnd, tree, point, update)?
     }
     .unwrap_or(0);
-    let selection = if command == frozen::SEARCH {
-        match &contents.frozen {
-            Some(f) => f
-                .search(hwnd)?
-                .map_or(Selection::Command(0), Selection::Frozen),
-            None => Selection::Command(0),
-        }
-    } else if history::History::is_history(command) {
+    let selection = if history::History::is_history(command) {
         contents
             .history
             .as_mut()
@@ -228,27 +204,20 @@ pub(in crate::desktop) unsafe fn deliver_history(
 /// The tray owner remains hidden; only the temporary menu root panel participates in foreground activation.
 pub(super) unsafe fn track_tray(
     hwnd: HWND,
-    state: &State,
-    menu: HMENU,
+    contents: Contents,
     point: POINT,
-    deliver: impl FnOnce(crate::clipboard_history::Entry) -> Result<()>,
+    flag: &Cell<bool>,
+    panel: &mut super::tray_library_flyout::Panel,
+    remove: &mut Remove<'_>,
 ) -> Result<usize> {
-    let target = target::MenuTarget::capture(&state.canvas.borrow());
-    match while_open(&state.file_dialog, || {
-        choose(hwnd, state, menu, point, true)
-    })? {
-        Selection::Command(command) => Ok(command),
-        Selection::History(entry) => {
-            deliver(entry)?;
-            Ok(0)
-        }
-        Selection::Frozen(choice) => {
-            if target.matches(&state.canvas.borrow()) {
-                super::frozen_library_ui::enqueue(hwnd, state, choice, point)?;
-            }
-            Ok(0)
-        }
-    }
+    while_open(flag, || {
+        Ok(
+            crate::native_menu::cascade::track_tray_live(hwnd, contents.tree, point, |menu| {
+                panel.tick(hwnd, menu, remove)
+            })?
+            .unwrap_or(0),
+        )
+    })
 }
 #[cfg(test)]
 mod tests {

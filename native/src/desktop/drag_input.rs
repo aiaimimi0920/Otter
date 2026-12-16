@@ -20,6 +20,8 @@ const TIMER: usize = 0x4F62;
 #[derive(Default)]
 pub(super) struct Session {
     origin: Cell<Option<(i32, i32)>>,
+    link: Cell<bool>,
+    crossed: Cell<bool>,
     pending: RefCell<Option<Pending>>,
     pending_batch: RefCell<Option<PendingBatch>>,
     active: RefCell<Option<Arc<AtomicBool>>>,
@@ -86,6 +88,14 @@ fn can_begin(state: &State) -> bool {
             && !canvas.selection_enabled
             && canvas.pin_move_ready()))
         && (canvas.image.is_some() || state.resolved_display.borrow().is_some())
+}
+unsafe fn can_begin_with_modifiers(state: &State) -> bool {
+    can_begin(state)
+        || (GetKeyState(VK_MENU.0 as i32) < 0 && {
+            let canvas = state.canvas.borrow();
+            canvas.pin_move_ready()
+                && (canvas.image.is_some() || state.resolved_display.borrow().is_some())
+        })
 }
 fn point(lp: LPARAM) -> (i32, i32) {
     (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32)
@@ -163,15 +173,43 @@ pub(super) unsafe fn dispatch(
             return None;
         }
         WM_KEYDOWN if engaged && wp.0 == VK_ESCAPE.0 as usize => cancel(hwnd, state),
+        WM_LBUTTONUP if engaged && state.drag.link.get() => {
+            let (x, y) = point(lp);
+            let mut pt = POINT { x, y };
+            let valid = GetCapture() == hwnd
+                && (state.drag.crossed.get()
+                    || state.drag.origin.get().is_some_and(|origin| {
+                        crossed(
+                            origin,
+                            (x, y),
+                            (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)),
+                        )
+                    }))
+                && windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt).as_bool();
+            cancel(hwnd, state);
+            if valid && state.lifetime.owns(hwnd) {
+                super::pin_layer_tree_actions::enqueue(
+                    hwnd,
+                    state,
+                    super::pin_layer_tree_actions::DeferredLayerCommand::Link(pt),
+                );
+            }
+        }
         WM_LBUTTONUP if engaged => cancel(hwnd, state),
+        WM_SETCURSOR if engaged && state.drag.link.get() => {
+            if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                let _ = SetCursor(Some(cursor));
+            }
+            return Some(LRESULT(1));
+        }
         WM_NCHITTEST
             if state.canvas.borrow().pinned
-                && can_begin(state)
-                && GetKeyState(VK_SHIFT.0 as i32) < 0 =>
+                && GetKeyState(VK_SHIFT.0 as i32) < 0
+                && can_begin_with_modifiers(state) =>
         {
             return Some(LRESULT(HTCLIENT as isize))
         }
-        WM_LBUTTONDOWN if GetKeyState(VK_SHIFT.0 as i32) < 0 && can_begin(state) => {
+        WM_LBUTTONDOWN if GetKeyState(VK_SHIFT.0 as i32) < 0 && can_begin_with_modifiers(state) => {
             if state.modals.blocked()
                 || state.file_dialog.get()
                 || super::group_lock::editing_busy(state)
@@ -186,6 +224,8 @@ pub(super) unsafe fn dispatch(
                 return Some(LRESULT(0));
             }
             state.drag.origin.set(Some(point(lp)));
+            state.drag.link.set(GetKeyState(VK_MENU.0 as i32) < 0);
+            state.drag.crossed.set(false);
             SetCapture(hwnd);
         }
         WM_MOUSEMOVE if engaged => {
@@ -194,13 +234,21 @@ pub(super) unsafe fn dispatch(
             } else if let Some(origin) = state.drag.origin.get() {
                 if state.drag.pending.borrow().is_none()
                     && state.drag.pending_batch.borrow().is_none()
-                    && crossed(
-                        origin,
-                        point(lp),
-                        (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)),
-                    )
+                    && (state.drag.crossed.get()
+                        || crossed(
+                            origin,
+                            point(lp),
+                            (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)),
+                        ))
                 {
-                    if let Err(error) = start(hwnd, state, profile()) {
+                    if state.drag.link.get() {
+                        state.drag.crossed.set(true);
+                        let (x, y) = point(lp);
+                        let mut pt = POINT { x, y };
+                        if windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt).as_bool() {
+                            super::application::pin_layer_actions::preview::request(hwnd, pt, None);
+                        }
+                    } else if let Err(error) = start(hwnd, state, profile()) {
                         cancel(hwnd, state);
                         eprintln!("native-drag: {error}");
                     }
@@ -336,6 +384,10 @@ unsafe fn start(hwnd: HWND, state: &State, root: Result<PathBuf, String>) -> Res
     Ok(())
 }
 unsafe fn cancel(hwnd: HWND, state: &State) {
+    if state.drag.link.replace(false) {
+        super::application::pin_layer_actions::preview::cancel(hwnd);
+    }
+    state.drag.crossed.set(false);
     state.drag.copy_requested.set(false);
     let owned_capture = state.drag.origin.take().is_some();
     let finished = {

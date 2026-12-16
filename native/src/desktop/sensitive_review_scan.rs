@@ -96,16 +96,21 @@ pub(super) fn scan(data: &Value, size: [u32; 2]) -> Option<Vec<Candidate>> {
         return None;
     }
     let mut result = Vec::new();
+    let mut scanned = false;
     for line in lines {
         let text = line["text"].as_str()?;
-        if text.len() > 1024 || text.trim().is_empty() {
+        if text.len() > 16_384 {
             return None;
         }
+        if text.trim().is_empty() {
+            continue;
+        }
+        scanned = true;
         let axis = |start: &str, length: &str, limit: u32| {
             let a = line[start].as_f64()?;
             let b = a + line[length].as_f64()?;
             let limit = f64::from(limit);
-            if a < 0. || a >= limit || b <= a || b > limit + 0.001 {
+            if a < 0. || a >= limit || b <= a || b > limit + 1.0 {
                 return None;
             }
             // Pad both sides of the reported line, including anti-aliased edges.
@@ -129,7 +134,7 @@ pub(super) fn scan(data: &Value, size: [u32; 2]) -> Option<Vec<Candidate>> {
             });
         }
     }
-    Some(result)
+    scanned.then_some(result)
 }
 
 #[cfg(test)]
@@ -165,6 +170,9 @@ mod tests {
         );
         assert!(scan(&data, [99, 32]).is_none());
         data["textBlocks"][0]["width"] = 1000.into();
+        assert!(scan(&data, [100, 32]).is_none());
+        data["fullText"] = "dev@example.test".into();
+        data["textBlocks"] = serde_json::json!([{"text":"  "}]);
         assert!(scan(&data, [100, 32]).is_none());
         data["textBlocks"] = serde_json::json!([]);
         assert!(scan(&data, [100, 32]).is_none());

@@ -1,7 +1,7 @@
 //! Shared session settings for shape creation; not annotation style or undo history.
 use crate::{editor::Tool, viewport::Point};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ShapeOptions {
     pub lock_aspect: bool,
     step_index: usize,
@@ -65,6 +65,26 @@ impl ShapeOptions {
     pub fn cycle_ratio(&mut self) {
         self.custom_ratio = None;
         self.ratio_index = (self.ratio_index + 1) % RATIOS.len();
+    }
+    pub fn restore_wire(&mut self, lock_aspect: bool, step: u16, ratio: &str) -> bool {
+        if step > 999 || crate::shape_value::ratio(ratio).is_none() {
+            return false;
+        }
+        let trimmed = ratio.trim();
+        if let Some(idx) = RATIOS.iter().position(|&(label, _)| label == trimmed) {
+            self.ratio_index = idx;
+            self.custom_ratio = None;
+        } else if !self.set_ratio(trimmed) {
+            return false;
+        }
+        if let Some(idx) = STEPS.iter().position(|&s| s == step) {
+            self.step_index = idx;
+            self.custom_step = None;
+        } else if !self.set_step(&step.to_string()) {
+            return false;
+        }
+        self.lock_aspect = lock_aspect;
+        true
     }
     pub fn endpoint(
         &self,

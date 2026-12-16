@@ -17,7 +17,7 @@ const TICKS: i32 = 10000;
 // Windows SDK defines TBM_GETPOS = WM_USER; windows 0.60 does not generate this alias.
 const TBM_GETPOS: u32 = WM_USER;
 pub(super) const ID: i32 = 105;
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Range {
     min: f64,
     max: f64,
@@ -25,6 +25,13 @@ pub(super) struct Range {
     current: f64,
 }
 impl Range {
+    pub(in crate::desktop) fn ratio(self) -> f32 {
+        (self.position() as f32 / TICKS as f32).clamp(0.0, 1.0)
+    }
+    pub(in crate::desktop) fn scrubbed(self, start_ratio: f32, delta_ratio: f32) -> Option<f64> {
+        let target = ((start_ratio + delta_ratio).clamp(0.0, 1.0) * TICKS as f32).round() as i32;
+        self.value(target)
+    }
     pub fn new(current: f64, min: Option<f64>, max: Option<f64>, step: f64) -> Option<Self> {
         if !current.is_finite() || !step.is_finite() || step <= 0.0 {
             return None;

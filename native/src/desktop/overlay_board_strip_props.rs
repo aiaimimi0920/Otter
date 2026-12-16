@@ -24,13 +24,14 @@ use windows::{
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            SetWindowDisplayAffinity, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, WDA_EXCLUDEFROMCAPTURE,
+            SetWindowDisplayAffinity, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            WDA_EXCLUDEFROMCAPTURE,
         },
     },
 };
 
-pub(super) unsafe fn refresh_properties(panel: HWND, context: u64, board: &OverlayBoard) {
+pub(super) unsafe fn refresh_properties(strip: &OverlayStrip, context: u64, board: &OverlayBoard) {
+    let panel = strip.panel;
     if !neuro_mini_ui::ready(panel) {
         return;
     }
@@ -49,7 +50,7 @@ pub(super) unsafe fn refresh_properties(panel: HWND, context: u64, board: &Overl
             let _ = SetWindowDisplayAffinity(prop_hwnd, WDA_EXCLUDEFROMCAPTURE);
             let _ = SetWindowPos(
                 prop_hwnd,
-                Some(HWND_TOPMOST),
+                Some(strip.band()),
                 0,
                 0,
                 0,

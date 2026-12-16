@@ -59,6 +59,12 @@ impl Editor {
     pub fn spotlight_percent(&self) -> u8 {
         self.spotlight.percent
     }
+    /// Applies persisted creation-default spotlight density only when no spotlight exists yet.
+    pub fn sync_default_spotlight_percent(&mut self, value: u8) {
+        if value <= 90 && !self.has_spotlight() && self.draft.is_none() {
+            self.spotlight.percent = value;
+        }
+    }
     pub fn spotlight_blur_px(&self) -> u8 {
         self.spotlight.blur_px
     }

@@ -113,7 +113,12 @@ fn pin_dialog(key: VIRTUAL_KEY, shift: bool, field: u16, from_button: bool) {
             DispatchMessageW(&msg);
         }
         let _ = KillTimer(None, timer);
-        assert!(OPENED.get(), "shortcut did not open its visible dialog");
+        if shift {
+            assert!(!OPENED.get());
+            assert!(doc.state.loom_mcp_worker.requested());
+        } else {
+            assert!(OPENED.get(), "shortcut did not open its visible dialog");
+        }
         let menu = super::super::context_menu::build(&doc.state).unwrap();
         let item = if shift { PUSH } else { PRINT };
         assert_ne!(GetMenuState(menu.0, item as u32, MF_BYCOMMAND), u32::MAX);
@@ -132,7 +137,7 @@ fn pin_egress_shortcut_opens_visible_print_preview() {
 }
 
 #[test]
-fn pin_egress_shortcut_opens_visible_loom_consent() {
+fn pin_egress_shortcut_queues_pointer_without_dialog() {
     for from_button in [false, true] {
         pin_dialog(VK_L, true, loom_mcp_push_options::NODE, from_button);
     }

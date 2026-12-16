@@ -62,7 +62,7 @@ impl Editor {
             &crate::text_annotation::TextAnnotation,
         ) -> Result<TextFlipMetrics, EditError>,
     ) -> Result<Option<FlipPlan>, FlipError> {
-        if self.draft.is_some() {
+        if self.draft.is_some() || self.pin_layers.is_some() {
             return Ok(None);
         }
         let source = self

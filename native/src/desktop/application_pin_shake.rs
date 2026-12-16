@@ -64,6 +64,7 @@ impl Application {
                     if let Some(props) = neuro_mini_ui::property_window(d.panel.0) {
                         let _ = ShowWindow(props, SW_SHOWNOACTIVATE);
                     }
+                    crate::desktop::pin_ai_spatial::follow(d.window.0, &d.state);
                 }
             }
         }

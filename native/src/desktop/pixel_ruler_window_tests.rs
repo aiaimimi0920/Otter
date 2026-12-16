@@ -24,6 +24,7 @@ fn menu_and_pin_alt_r_drag_paint_a_segment_without_changing_export() {
         c.software_renderer = true;
         c.select_tool(crate::editor::Tool::Pan);
         *f.state.canvas.borrow_mut() = c;
+        software_host(hwnd);
         SetWindowPos(
             hwnd,
             None,
@@ -242,6 +243,7 @@ fn private_pin_hover_measures_only_presented_mask_in_export_coordinates() {
         c.software_renderer = true;
         c.select_tool(crate::editor::Tool::Pan);
         *f.state.canvas.borrow_mut() = c;
+        software_host(hwnd);
         SetWindowPos(
             hwnd,
             None,
@@ -335,7 +337,7 @@ fn private_pin_hover_measures_only_presented_mask_in_export_coordinates() {
             assert_eq!(f.state.canvas.borrow().ruler.reading, Some(r));
         }
         let menu = context_menu::build(&f.state).unwrap();
-        assert_ne!(
+        assert_eq!(
             GetMenuState(menu.0, hud::TOLERANCE as u32, MF_BYCOMMAND),
             u32::MAX
         );

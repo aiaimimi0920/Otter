@@ -6,17 +6,25 @@ pub(super) struct Columns {
     pub shortcut: RECT,
     pub arrow: RECT,
 }
+#[cfg(test)]
 pub(super) fn columns(rect: RECT, dpi: u32, shortcut: i32) -> Columns {
-    let padding = font::scaled(8, dpi).min((rect.right - rect.left).max(0) / 2);
+    columns_with(rect, dpi, shortcut, false)
+}
+
+pub(super) fn columns_with(rect: RECT, dpi: u32, shortcut: i32, slim: bool) -> Columns {
+    let pad_dip = if slim { 10 } else { 8 };
+    let padding = font::scaled(pad_dip, dpi).min((rect.right - rect.left).max(0) / 2);
     let left = rect.left + padding;
     let right = rect.right - padding;
+    let mark_w = if slim { 0 } else { font::scaled(22, dpi) };
+    let arrow_w = if slim { 0 } else { font::scaled(18, dpi) };
     let mark = RECT {
         left,
-        right: (left + font::scaled(22, dpi)).min(right),
+        right: (left + mark_w).min(right),
         ..rect
     };
     let arrow = RECT {
-        left: (right - font::scaled(18, dpi)).max(mark.right),
+        left: (right - arrow_w).max(mark.right),
         right,
         ..rect
     };

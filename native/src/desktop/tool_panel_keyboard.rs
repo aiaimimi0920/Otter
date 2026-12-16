@@ -78,6 +78,9 @@ pub(super) unsafe fn dispatch(
                 }
             }
             let _ = ShowWindow(panel, if showing { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            if current(owner, panel, state) && neuro_mini_ui::is_toolbar(panel) {
+                super::super::pin_ai_spatial::follow(owner, state);
+            }
             if showing && neuro_mini_ui::is_toolbar(panel) {
                 if let Err(error) = super::super::extension_catalog::request(owner, state) {
                     eprintln!("native-extension-catalog-request: {error}");

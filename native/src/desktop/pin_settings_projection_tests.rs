@@ -78,6 +78,65 @@ unsafe fn rect(hwnd: HWND) -> RECT {
     rect
 }
 #[test]
+fn snapshot_is_per_pin_and_switching_mode_sends_nothing() {
+    unsafe {
+        let f = Fixture::new();
+        let panel = open(&f);
+        assert!(IsWindowEnabled(field(panel, 212)).as_bool());
+        SendMessageW(field(panel, 212), BM_CLICK, None, None);
+        dispatch(&f);
+        assert!(settings::snapshot_mode(&f.state));
+        assert!(f.state.authorization.borrow().request.is_none());
+        let other = Fixture::new();
+        assert!(!settings::snapshot_mode(&other.state));
+        SendMessageW(field(panel, 205), BM_CLICK, None, None);
+        dispatch(&f);
+        assert!(!settings::snapshot_mode(&f.state));
+        assert!(f.state.authorization.borrow().request.is_none());
+    }
+}
+#[test]
+fn confirmed_snapshot_queues_only_fixed_targets_and_rejects_later_pixel_swap() {
+    use crate::projection_delivery::targets::Directory;
+    unsafe {
+        let f = Fixture::new();
+        let panel = open(&f);
+        SendMessageW(field(panel, 212), BM_CLICK, None, None);
+        dispatch(&f);
+        let s = &f.state;
+        let origin = "https://loom.example";
+        let catalog = |ids: &[&str]| {
+            Directory::parse(&serde_json::to_vec(&serde_json::json!({
+            "targets":ids.iter().map(|id| serde_json::json!({"deviceId":id,"name":"Same name",
+                "policy":"confirm","route":"shared_loom"})).collect::<Vec<_>>(),
+            "groups":[], "peerDirectory":{"status":"complete"},"friends":{"users":[]}
+        })).unwrap(), origin).unwrap().into()
+        };
+        {
+            let mut view = s.authorization.borrow_mut();
+            view.origin = Some(origin.into());
+            view.connected = true;
+            view.sender.ready = true;
+            view.targets.directory = Some(catalog(&["target-1", "target-2", "target-3"]));
+        }
+        let mut pending = settings::ConfirmedTargets::all(f.owner.0, s);
+        assert!(s.authorization.borrow().request.is_none());
+        s.authorization.borrow_mut().targets.directory =
+            Some(catalog(&["target-4", "target-2", "target-3", "target-1"]));
+        for expected in ["target-1", "target-2"] {
+            assert!(pending.poll(f.owner.0, s));
+            let Some(Request::SendSnapshot(t)) = s.authorization.borrow_mut().request.take() else {
+                panic!("snapshot not queued")
+            };
+            assert_eq!(t.target.directory.targets()[t.target.index].id(), expected);
+            assert!(t.consent.text.is_none() && t.consent.matches(s));
+        }
+        s.canvas.borrow_mut().image.as_mut().unwrap().pixels = vec![33; 64 * 64 * 4].into();
+        pending.poll(f.owner.0, s);
+        assert!(s.authorization.borrow().request.is_none());
+    }
+}
+#[test]
 fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
     let _reset = LanguageReset(ui_text::current_language());
     for language in DisplayLanguage::ALL {
@@ -86,12 +145,10 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
             let f = Fixture::new();
             let panel = open(&f);
             let width = field(panel, settings::WIDTH);
-            let controls: Vec<_> = [
-                201, 202, 203, 204, 205, 206, 217, 218, 219, 221, 222, 223, 230,
-            ]
-            .into_iter()
-            .map(|id| (id, field(panel, id)))
-            .collect();
+            let controls: Vec<_> = [201, 202, 203, 204, 212, 205, 206, 217, 218, 219, 222, 223]
+                .into_iter()
+                .map(|id| (id, field(panel, id)))
+                .collect();
             for display in DisplayLanguage::ALL {
                 ui_text::set_language(display);
                 settings::refresh(&f.state);
@@ -108,14 +165,15 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
                     assert_eq!(tooltip(panel, field(panel, id)), expected);
                 }
                 assert_eq!(rect(field(panel, 202)).top, rect(field(panel, 203)).top);
+                let viewport = GetParent(field(panel, 217)).unwrap();
+                assert!(GetDlgItem(Some(viewport), 230 * 4).is_err());
                 assert_eq!(
-                    tooltip(panel, field(panel, 230)),
-                    ui_text::text("pin-local-bridge-help")
+                    settings::frame::status_well_value(viewport, 217).as_deref(),
+                    Some(ui_text::text("pin-disconnected"))
                 );
-                assert!(IsWindowVisible(field(panel, 230)).as_bool());
                 for ids in [
-                    &[204, 205, 206][..],
-                    &[221, 222, 223],
+                    &[204, 212, 205, 206][..],
+                    &[222, 223],
                     &[219, 208, 209, 218],
                     &[217, 201],
                 ] {
@@ -143,9 +201,22 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
                 ));
                 assert_eq!(field(panel, settings::WIDTH), width);
             }
-            assert_eq!(rect(field(panel, 220)).top, rect(field(panel, 207)).top);
-            assert_eq!(rect(field(panel, 219)).top, rect(field(panel, 210)).top);
-            assert_eq!(rect(field(panel, 219)).top, rect(field(panel, 211)).top);
+            for row in [
+                &[217, 201][..],
+                &[202, 203],
+                &[204, 205, 206],
+                &[220, 207],
+                &[222, 223],
+                &[219, 210, 211],
+            ] {
+                let top = rect(field(panel, row[0])).top;
+                for &id in row {
+                    assert!(IsWindowVisible(field(panel, id)).as_bool());
+                    assert_eq!(rect(field(panel, id)).top, top, "{language:?}: {row:?}");
+                }
+            }
+            assert!(!IsWindowEnabled(field(panel, 205)).as_bool());
+            assert!(!IsWindowEnabled(field(panel, 206)).as_bool());
             assert!(!IsWindowEnabled(field(panel, 207)).as_bool());
             assert!(!IsWindowEnabled(field(panel, 210)).as_bool());
             assert!(!IsWindowEnabled(field(panel, 211)).as_bool());
@@ -153,6 +224,85 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
         }
     }
 }
+#[test]
+fn viewport_status_tracks_loom_receipts_and_receiver_without_reflow() {
+    use crate::projection_delivery::sender::binding::{tests as saved, Binding};
+    unsafe {
+        let f = Fixture::new();
+        let s = &f.state;
+        let panel = open(&f);
+        let viewport = GetParent(field(panel, 217)).unwrap();
+        let refresh_mask = || {
+            settings::refresh(s);
+            assert!(settings::is_open(s));
+            // WM_DRAWITEM must be able to read while the owner is borrowed.
+            let _session = s.pin_settings.borrow_mut();
+            let _authorization = s.authorization.borrow_mut();
+            settings::frame::status_mask(viewport)
+        };
+        let widths = || {
+            [219, 208, 209, 218, 222, 223].map(|id| {
+                let r = rect(field(panel, id));
+                r.right - r.left
+            })
+        };
+        let origin = "https://loom.example";
+        assert_eq!(refresh_mask(), 0);
+        s.authorization.borrow_mut().request = Some(Request::Select(origin.into()));
+        assert_eq!(refresh_mask(), 1);
+        {
+            let mut view = s.authorization.borrow_mut();
+            view.request = None;
+            view.origin = Some(origin.into());
+            view.connected = true;
+            view.loom_name = "Test Loom".into();
+        }
+        assert_eq!(refresh_mask(), 2);
+        let before = widths();
+        let scope = "a".repeat(64);
+        let unit = s.unit_id.as_str();
+        let source = saved::source(unit, &scope);
+        let (_directory, _store, intent) = saved::signed(unit, &scope, origin);
+        for linked in [false, true] {
+            let response = saved::response(&intent, 1, intent.digest(), linked);
+            let candidate = Binding::prepare(
+                &source,
+                &intent,
+                &response,
+                "Target",
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap();
+            assert_eq!(candidate.binding().linked(), linked);
+            s.authorization.borrow_mut().sender.bindings = vec![candidate.binding().clone()];
+            assert_eq!(refresh_mask(), if linked { 2 } else { 6 });
+            assert_eq!(widths(), before);
+            let ids = [
+                91, 92, 93, 104, 105, 112, 113, 107, 106, 114, 115, 101, 102, 103, 108, 109, 110,
+                217, 201, 202, 203, 204, 212, 205, 206, 222, 223, 219, 208, 209, 218, 229,
+            ];
+            assert_eq!(ids.len(), 32);
+            for id in ids {
+                assert!(IsWindowVisible(field(panel, id)).as_bool(), "missing {id}");
+            }
+        }
+        SendMessageW(field(panel, 203), BM_CLICK, None, None);
+        dispatch(&f);
+        assert_eq!(refresh_mask(), 10);
+        let (_, binding) = crate::projection_account::tests::scene_tests::fixture(
+            serde_json::from_value(serde_json::json!(scope)).unwrap(),
+            unit,
+        );
+        s.authorization.borrow_mut().origin = Some(binding.origin().into());
+        s.authorization.borrow_mut().account.bindings = vec![binding.clone()];
+        assert_eq!(refresh_mask(), 26);
+        assert!(IsWindowEnabled(field(panel, 210)).as_bool());
+        s.authorization.borrow_mut().account.bindings = vec![binding.stop()];
+        assert_eq!(refresh_mask(), 10);
+        assert!(!IsWindowEnabled(field(panel, 210)).as_bool());
+    }
+}
+
 struct CaptionHook {
     owner: HWND,
     state: *const crate::desktop::State,

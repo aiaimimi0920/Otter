@@ -22,9 +22,8 @@ mod bundle;
 
 pub(super) const COMMAND: usize = 0x231e;
 pub(super) const BUNDLE: usize = 0x2362;
-pub(super) const REVIEW: usize = 0x2363;
 pub(super) fn handles(id: usize) -> bool {
-    matches!(id, COMMAND | BUNDLE | REVIEW)
+    matches!(id, COMMAND | BUNDLE)
 }
 pub(super) const TIMER: usize = 0x4f9d;
 // A delayed worker/UI wake must not publish on the strength of an old click.
@@ -92,9 +91,6 @@ fn available(s: &State, bundle: bool) -> bool {
     }
 }
 pub(super) unsafe fn start(h: HWND, s: &State, id: usize) -> Result<()> {
-    if id == REVIEW {
-        return super::sensitive_review::review(h, s);
-    }
     let bundle = id == BUNDLE;
     if !s.lifetime.owns(h) || !available(s, bundle) || s.ai_path.borrow().job.is_some() {
         return Err(failure());

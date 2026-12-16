@@ -66,7 +66,7 @@ pub mod history_state;
 mod layered;
 #[path = "editor_pin_history.rs"]
 pub mod pin_history;
-pub use layered::{Prepared as PreparedPinLayers, RestoredPinLayers};
+pub use layered::{is_privacy_redaction, Prepared as PreparedPinLayers, RestoredPinLayers};
 pub use pin_history::{PinChange, PinValue};
 #[path = "editor_commit.rs"]
 pub mod commit;
@@ -84,6 +84,8 @@ pub mod rotation_preview;
 mod spotlight;
 pub use magnifier::{Lens, LensShape};
 pub use spotlight::SpotlightState;
+#[path = "editor_scene_tree.rs"]
+pub mod scene_tree;
 #[path = "editor_stroke_style.rs"]
 pub mod stroke_style;
 #[path = "editor_visibility.rs"]
@@ -193,6 +195,7 @@ pub struct Editor {
     logical_size: Option<crate::crop_geometry::Size>,
     mirror: MirrorState,
     pending_pin: Option<PinValue>,
+    pub(crate) scene: scene_tree::SceneState,
 }
 
 impl Editor {

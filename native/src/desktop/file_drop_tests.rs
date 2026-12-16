@@ -2,6 +2,24 @@
 use super::*;
 use windows::Win32::System::Memory::*;
 
+#[test]
+fn ole_ticket_is_path_bound_one_shot_and_cleared_on_cancel() {
+    let unit = UnitId::parse("pin-source").unwrap();
+    let path = PathBuf::from("staged.png");
+    let check = || internal_source(std::slice::from_ref(&path));
+    {
+        let _guard = OleSource::begin(unit.clone(), path.clone());
+        assert!(internal_source(&["other.png".into()]).is_none());
+        assert_eq!(check(), Some(unit.clone()));
+        assert_eq!(check(), None);
+    }
+    drop(OleSource::begin(unit.clone(), path.clone()));
+    assert_eq!(check(), None);
+    OleSource::begin(unit.clone(), path.clone()).delivered();
+    assert_eq!(check(), Some(unit));
+    assert_eq!(check(), None);
+}
+
 unsafe fn packet(names: &[&str]) -> DropFiles {
     let mut names: Vec<u16> = names
         .iter()

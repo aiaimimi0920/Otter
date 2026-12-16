@@ -1,8 +1,32 @@
 //! Otter owns pin attachment policy; themes project attached rows only, and pure movement neither relayouts tools nor accesses application models.
 use super::super::position::work_area;
 use super::*;
-fn margin_px(dpi: u32) -> i32 {
-    ((4 * i64::from(dpi.max(96)) + 48) / 96) as i32
+fn px(dip: i32, dpi: u32) -> i32 {
+    ((i64::from(dip) * i64::from(dpi.max(96)) + 48) / 96) as i32
+}
+fn stack_bounds(main: RECT, attached: Option<RECT>) -> RECT {
+    let Some(bar) = attached else { return main };
+    RECT {
+        left: main.left.min(bar.left),
+        top: main.top.min(bar.top),
+        right: main.right.max(bar.right),
+        bottom: main.bottom.max(bar.bottom),
+    }
+}
+pub(in crate::desktop) unsafe fn visible_stack(state: &State) -> Result<Option<RECT>> {
+    let panel = state.tool_panel.get();
+    if !neuro_mini_ui::is_toolbar(panel) || !IsWindowVisible(panel).as_bool() {
+        return Ok(None);
+    }
+    let mut main = RECT::default();
+    GetWindowRect(panel, &mut main)?;
+    let attached = if let Some((bar, mut rect)) = neuro_mini_ui::attached_position(panel, main)? {
+        GetWindowRect(bar, &mut rect)?;
+        Some(rect)
+    } else {
+        None
+    };
+    Ok(Some(stack_bounds(main, attached)))
 }
 unsafe fn secondary_height(panel: HWND, work: RECT) -> Result<i32> {
     Ok(neuro_mini_ui::attached_position(panel, work)?
@@ -31,8 +55,8 @@ pub(in crate::desktop::tool_panel) unsafe fn place(
         old.right - old.left,
         old.bottom - old.top,
         secondary,
-        margin_px(dpi),
-        (12 * dpi / 96) as i32,
+        px(4, dpi),
+        px(12, dpi),
     );
     if old != target {
         SetWindowPos(
@@ -52,30 +76,41 @@ pub(in crate::desktop) unsafe fn moving_positions(
     state: &State,
     proposed: RECT,
 ) -> Result<Vec<(HWND, RECT)>> {
-    let panel = state.tool_panel.get();
-    if !neuro_mini_ui::is_toolbar(panel) || !IsWindowVisible(panel).as_bool() {
-        return Ok(Vec::new());
-    }
-    let mut rect = RECT::default();
-    GetWindowRect(panel, &mut rect)?;
-    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(owner).max(96);
     let work = work_area(&proposed)?;
-    let outer = crate::desktop::pin_border_style::outer_rect(owner, state, proposed, dpi);
-    let secondary = secondary_height(panel, work)?;
-    let next = anchored_stack(
-        outer,
-        work,
-        rect.right - rect.left,
-        rect.bottom - rect.top,
-        secondary,
-        margin_px(dpi),
-        (12 * dpi / 96) as i32,
-    );
-    let mut result = vec![(panel, next)];
-    result.extend(neuro_mini_ui::attached_position(panel, next)?);
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(owner).max(96);
+    let panel = state.tool_panel.get();
+    let mut result = Vec::new();
+    // During a drag the HWNDs still report the previous frame. Stack against the proposed pair.
+    let ctrl_e_stack = if neuro_mini_ui::is_toolbar(panel) && IsWindowVisible(panel).as_bool() {
+        let mut rect = RECT::default();
+        GetWindowRect(panel, &mut rect)?;
+        let outer = crate::desktop::pin_border_style::outer_rect(owner, state, proposed, dpi);
+        let next = anchored_stack(
+            outer,
+            work,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            secondary_height(panel, work)?,
+            px(4, dpi),
+            px(12, dpi),
+        );
+        let attached = neuro_mini_ui::attached_position(panel, next)?;
+        result.push((panel, next));
+        result.extend(attached);
+        Some(stack_bounds(next, attached.map(|(_, rect)| rect)))
+    } else {
+        None
+    };
     result.extend(crate::desktop::pin_settings::moving_position(
         owner, state, proposed, work,
     )?);
+    result.extend(crate::desktop::pin_ai_spatial::moving_positions(
+        owner,
+        state,
+        proposed,
+        work,
+        ctrl_e_stack,
+    ));
     Ok(result)
 }
 #[cfg(test)]

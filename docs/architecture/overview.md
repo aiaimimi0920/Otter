@@ -12,16 +12,23 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 ## 1. Runtime boundaries
 
 - Static pin layers are local documents. A bounded ordered stack owns raster planes in source coordinates;
-  presentation reads its committed composite. A paired undo requires matching history cursors in both
+  Canvas and export paint visible raster planes and annotations in the same tree preorder, with
+  each parent behind its children and the last sibling on top. Flat pins keep the composite fast path.
+  Drag previews use private candidates outside document history and export. A paired undo requires matching history cursors in both
   documents. A detached child is retired on undo and recreated on redo. Session files store editable
   resources separately from ordinary exports; do not share the session directory as a redacted image.
+  Selection copies retain editable planes and remapped vector parents only in process; the public
+  clipboard receives a flattened selection. A session-only acyclic source link updates one target
+  plane from the committed display, retaining target placement and opacity without adding undo steps.
+  Closing the source leaves its last committed pixels. Explicit unlink instead remaps the latest
+  editable source subtree at the link's position, inheriting its offset and opacity but not locks.
   The mask dialog can retain one preview backdrop up to 8 MiB. It maps new gesture points
   incrementally, clipping the complete GDI path to preserve joins and lasso closure.
   This display cache never replaces source geometry or changes exported pixels.
-- The [image editing flow](../development/AI_LAYERED_PINS_PLAN.zh-CN.md) is optional. Only selected
-  committed displays, a hard mask when requested and the reviewed instruction enter a local Loom task.
+- The [image editing flow](../development/AI_LAYERED_PINS_PLAN.zh-CN.md) and [spatial AI control semantics](../development/AI_SPATIAL_FLOW_AND_CONTROL_SEMANTICS.zh-CN.md) are optional. Only selected
+  committed displays (separated into a redacted clean base and an optional annotated locator guide when control overlays are present), a hard mask when applicable and the reviewed instruction enter a local Loom task.
   Loom authorizes image operations separately from chat. The selected gateway may forward them online.
-  Previews do not enter the document until acceptance; precise edits restore all unselected pixels locally.
+  Previews do not enter the document until acceptance; precise edits restore all unselected pixels locally, and approved control annotations are retired in the same undoable transaction.
 
 - The freeze command captures one SDR desktop frame before selection. Retake uses only in-memory geometry on the current monitor layout, never a path or restored session. Its second sample goes directly to the comparison viewer, not to the two-input heat map node. Scroll recovery retries from the last trusted image without relaxing alignment.
 - Loom supplies a per-device pin interaction policy. A missing local legacy preference means off. Forced review protects the AI path, context bundle, explicit MCP push and one-time device snapshot; it is not a system-wide output filter. Edits invalidate OCR evidence. A review that commits masks stops the pending action. Context bundles refer to one managed flattened PNG; forced review omits the optional metadata and OCR.
@@ -270,6 +277,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   A workspace swap cancels and retires old workflow workers in one application slot;
   their completion cannot publish an archive or receipt to the next workspace.
   Peer-version policy does not change workspace format handling.
+- **Pin sidebar:** The host keeps one mini-ui property panel for Common and Layers.
+  Switching tabs changes the selected indicator and viewport siblings in one redraw
+  transaction. The Layers view reuses the established shell without projecting hidden
+  settings; returning to Common synchronizes the current settings before presentation.
 - **Display language:** Embedded Fluent catalogs are presentation resources, not executable
   capabilities. The Application owner serializes local tray and authenticated Loom requests
   through the existing settings transaction. Language publication follows successful persistence;

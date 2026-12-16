@@ -25,6 +25,7 @@ const ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 #[derive(Default)]
 pub(super) struct Tray {
+    pub(super) pending: Cell<Option<WPARAM>>,
     installed: Cell<bool>,
     pub(super) recovery: std::rc::Rc<Cell<bool>>,
     pub(super) clear_pins: std::rc::Rc<Cell<bool>>,
@@ -246,6 +247,7 @@ pub(super) unsafe fn restore_with(
         show(hwnd, SW_RESTORE);
         if panel {
             show(state.tool_panel.get(), SW_SHOWNOACTIVATE);
+            super::pin_ai_spatial::follow(hwnd, state);
         }
         foreground(hwnd);
     }
@@ -285,6 +287,7 @@ fn restarted_with(state: &State, install: impl FnOnce() -> Result<()>, recover: 
 }
 
 struct Menu(HMENU);
+#[cfg(test)]
 #[path = "tray_history.rs"]
 mod history;
 impl Drop for Menu {
@@ -308,7 +311,17 @@ unsafe fn build_menu(state: &State) -> Result<(Menu, Option<crate::autostart::St
     )?;
     Ok((menu, startup))
 }
-unsafe fn menu(hwnd: HWND, state: &State, position: WPARAM) -> Result<()> {
+pub(super) struct Prepared {
+    pub contents: super::popup_menu::Contents,
+    pub pending: super::context_menu::Pending,
+    pub panel: super::tray_library_flyout::Panel,
+    pub finish: Finish,
+}
+pub(super) struct Finish {
+    startup: Option<crate::autostart::Status>,
+    receive_target: super::device_authorization_ui::settings::Snapshot,
+}
+pub(super) unsafe fn prepare(state: &State, position: WPARAM) -> Result<Prepared> {
     let (menu, startup) = build_menu(state)?;
     let mut point = POINT {
         x: position.0 as i16 as i32,
@@ -319,9 +332,29 @@ unsafe fn menu(hwnd: HWND, state: &State, position: WPARAM) -> Result<()> {
     }
     let target = super::popup_menu::target::MenuTarget::capture(&state.canvas.borrow());
     let receive_target = super::device_authorization_ui::settings::Snapshot::capture(state);
-    let command = super::popup_menu::track_tray(hwnd, state, menu.0, point, |entry| {
-        history::deliver(hwnd, state, entry, &target)
-    })?;
+    Ok(Prepared {
+        contents: super::popup_menu::contents(state, menu.0, true)?,
+        pending: super::context_menu::Pending {
+            origin: state.unit_id.clone(),
+            target,
+            point,
+        },
+        panel: super::tray_library_flyout::Panel::new(state),
+        finish: Finish {
+            startup,
+            receive_target,
+        },
+    })
+}
+pub(super) unsafe fn finish(
+    hwnd: HWND,
+    state: &State,
+    Finish {
+        startup,
+        receive_target,
+    }: Finish,
+    command: usize,
+) -> Result<()> {
     if IsWindow(Some(hwnd)).as_bool() {
         match command {
             1 => activate(hwnd, state),
@@ -400,8 +433,9 @@ pub(super) unsafe fn dispatch(
         match event(lp) {
             Some(NIN_SELECT | NIN_KEYSELECT) => activate(hwnd, state),
             Some(WM_CONTEXTMENU) => {
-                if let Err(error) = menu(hwnd, state, wp) {
-                    eprintln!("native-tray-menu: {error}");
+                if !state.modals.blocked() && !state.exit_requested.get() {
+                    state.tray.pending.set(Some(wp));
+                    let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
                 }
             }
             _ => {}

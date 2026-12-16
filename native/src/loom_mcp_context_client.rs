@@ -39,6 +39,14 @@ impl Target {
         matches!(self, Self::Local { .. })
     }
 
+    pub(crate) fn discover(
+        profile: &Path,
+        selected: Option<(&str, &str)>,
+        cancel: &Cancel,
+    ) -> Option<Self> {
+        Self::list(profile, selected, cancel).into_iter().next()
+    }
+
     pub(crate) fn list(
         profile: &Path,
         selected: Option<(&str, &str)>,

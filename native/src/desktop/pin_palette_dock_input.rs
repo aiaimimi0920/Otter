@@ -192,6 +192,7 @@ pub(super) unsafe fn apply_brush(owner: HWND, state: &State, [r, g, b]: [u8; 3])
             canvas.tool_profiles.callout_style.record_from_style(style);
         }
         canvas.editor.set_style(style);
+        state.appearance.remember_from_canvas(&mut canvas);
     }
     state.capture_history.borrow_mut().color(color);
     crate::desktop::text_input::inline::sync_active(owner, state);

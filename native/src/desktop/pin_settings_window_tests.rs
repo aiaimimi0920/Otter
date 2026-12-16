@@ -4,6 +4,8 @@ use crate::desktop::{pin_settings as settings, pin_settings_history as history, 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "device_settings_menu_tests.rs"]
 mod connections;
+#[path = "pin_layer_tree_window_tests.rs"]
+mod layer_tree;
 #[path = "pin_settings_move_tests.rs"]
 mod movement;
 #[path = "pin_settings_projection_tests.rs"]
@@ -222,8 +224,7 @@ fn settings_follow_pin_close_on_tool_change_and_reject_old_edit_without_disablin
             || *id == catalog::OCR as i32
             || *id == catalog::TRANSLATE as i32
             || *id == 0x1007
-            || *id == 0x1008
-            || *id == catalog::RASTER as i32));
+            || *id == 0x1008));
     }
 }
 #[test]

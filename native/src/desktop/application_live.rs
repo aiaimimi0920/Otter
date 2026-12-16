@@ -308,7 +308,7 @@ impl Application {
                 [
                     doc.state.pin_print_worker.deadline(),
                     doc.state.loom_mcp_worker.deadline(),
-                    doc.state.pin_ai_worker.deadline(),
+                    doc.state.pin_ai_spatial.borrow().worker.deadline(),
                 ]
                 .into_iter()
                 .flatten()

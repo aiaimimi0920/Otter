@@ -132,6 +132,39 @@ impl Source {
             evidence,
         ))
     }
+    pub(super) fn has_non_redaction_overlays(&self) -> bool {
+        self.style.translation.is_some()
+            || self
+                .editor
+                .elements()
+                .iter()
+                .any(|s| !crate::editor::is_privacy_redaction(s))
+    }
+
+    pub(super) fn compose_clean_base(&self, stop: &AtomicBool) -> Result<Image> {
+        cancelled(stop)?;
+        let mut style = self.style.clone();
+        style.translation = None;
+        Self {
+            image: self.image.clone(),
+            editor: self.editor.clean_base_snapshot(),
+            style,
+            opacity: self.opacity,
+            bounds: self.bounds,
+        }
+        .compose(stop)
+    }
+
+    pub(super) fn compose_dual(&self, stop: &AtomicBool) -> Result<(Image, Option<Image>)> {
+        if !self.has_non_redaction_overlays() {
+            return Ok((self.compose(stop)?, None));
+        }
+        let clean = self.compose_clean_base(stop)?;
+        cancelled(stop)?;
+        let guide = self.compose(stop)?;
+        Ok((clean, Some(guide)))
+    }
+
     pub(super) fn compose(&self, stop: &AtomicBool) -> Result<Image> {
         let _apartment = Apartment::new()?;
         let wic: IWICImagingFactory =

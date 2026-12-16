@@ -38,6 +38,7 @@ impl Editor {
             logical_size: std::mem::replace(&mut self.logical_size, source.logical_size),
             mirror: std::mem::replace(&mut self.mirror, source.mirror),
             spotlight: std::mem::replace(&mut self.spotlight, source.spotlight.clone()),
+            scene: std::mem::replace(&mut self.scene, source.scene.clone()),
         };
         self.retained_points += points;
         let previous_stack = std::mem::replace(&mut self.pin_layers, source.pin_layers.clone());

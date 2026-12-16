@@ -1,6 +1,13 @@
 //! Freeze the confirmed display surfaces of two explicitly selected pins.
 use super::*;
 use crate::desktop::{display_snapshot, document_window::DocumentWindow};
+#[path = "pin_ai_spatial_exec.rs"]
+pub(in crate::desktop) mod spatial_exec;
+#[path = "pin_ai_spatial_picker.rs"]
+mod spatial_picker;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+#[path = "pin_ai_spatial_tests.rs"]
+mod spatial_tests;
 #[path = "pin_compare_window.rs"]
 mod window;
 pub(super) use window::Window;
@@ -94,5 +101,27 @@ impl Choices {
         let window = Window::open_with(sources, Some(resolve(COMPARE)?))?;
         app.pin_layout.comparison = Some(window);
         Ok(true)
+    }
+}
+
+impl Application {
+    pub(in crate::desktop) unsafe fn open_bundled_pin_compare(
+        &mut self,
+        a_hwnd: HWND,
+        b_hwnd: HWND,
+    ) -> Result<()> {
+        let find = |h: HWND| {
+            self.documents
+                .iter()
+                .find(|d| d.window.0 == h && d.is_alive())
+                .ok_or_else(stale)
+        };
+        let sources = [
+            stitch::Source::capture(&find(a_hwnd)?.state)?,
+            stitch::Source::capture(&find(b_hwnd)?.state)?,
+        ];
+        use crate::desktop::art_bundled::{resolve, COMPARE};
+        self.pin_layout.comparison = Some(Window::open_with(sources, Some(resolve(COMPARE)?))?);
+        Ok(())
     }
 }

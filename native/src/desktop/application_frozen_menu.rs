@@ -36,7 +36,13 @@ impl Application {
     pub(super) unsafe fn process_frozen_menu(&mut self, visible: bool) -> Result<()> {
         self.process_recycle_settings(visible)?;
         self.process_reference(visible)?;
-        let request = self.frozen_library.borrow_mut().request.take();
+        let request = {
+            let mut view = self.frozen_library.borrow_mut();
+            if !view.batch.is_empty() && (self.restore_job.is_some() || self.save_job.is_some()) {
+                return Ok(());
+            }
+            view.request.take().or_else(|| view.batch.pop_front())
+        };
         let Some(request) = request else {
             let result = self.start_recycle_maintenance();
             return self.reference_result(result, visible);
@@ -48,6 +54,16 @@ impl Application {
         }) else {
             return Ok(());
         };
+        if !self
+            .frozen_library
+            .borrow()
+            .source
+            .as_ref()
+            .is_some_and(|s| s.same_storage(&request.choice.source))
+        {
+            self.frozen_library.borrow_mut().batch.clear();
+            return Ok(());
+        }
         let hwnd = document.window.0;
         let result = if request.choice.remove {
             self.request_frozen_remove(request.choice)
