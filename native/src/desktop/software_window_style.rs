@@ -153,7 +153,13 @@ unsafe fn replace_bits(hwnd: HWND, bits: u32, owns: Option<&dyn Fn() -> bool>) -
         if SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize) == 0
             && GetLastError() != WIN32_ERROR(0)
         {
-            return Err(Error::from_win32());
+            // A zero previous style also returns zero on success. Synchronous
+            // style notifications can leave an unrelated LastError behind.
+            let error = Error::from_win32();
+            admitted(owns)?;
+            if current != 0 || style(hwnd)? != next {
+                return Err(error);
+            }
         }
         admitted(owns)?;
         SetWindowPos(

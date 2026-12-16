@@ -459,7 +459,6 @@ impl Canvas {
                         }
                         overlays::paint_interaction_overlays(
                             overlays::OverlayRefs {
-                                factory: &self.factory,
                                 editor: &self.editor,
                                 image: self.image.as_ref(),
                                 viewport: self.viewport,

@@ -145,8 +145,13 @@ fn alt_wheel_changes_opacity_and_paints_without_resizing_or_editing_pixels() {
         fixture.opacity(0.88, 0.9, 0.88);
         assert_eq!(fixture.rect(), rect);
         // Hidden HWNDs have no system update region; explicitly drive the original paint chain to verify opacity commits and unchanged pixels.
+        assert_eq!(GetWindowLongPtrW(fixture.window.0, GWL_EXSTYLE), 0);
         SendMessageW(fixture.window.0, WM_PAINT, None, None);
         assert!(fixture.state.error.borrow().is_none());
+        assert_ne!(
+            GetWindowLongPtrW(fixture.window.0, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0,
+            0
+        );
         assert_eq!(fixture.state.canvas.borrow().confirmed_paints, 1);
         for tool in [Tool::Brush, Tool::Select, Tool::Text] {
             fixture.state.canvas.borrow_mut().select_tool(tool);

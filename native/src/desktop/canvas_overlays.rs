@@ -12,7 +12,6 @@ pub(super) struct Handles {
 }
 
 pub(super) struct OverlayRefs<'a> {
-    pub factory: &'a ID2D1Factory,
     pub editor: &'a Editor,
     pub image: Option<&'a Image>,
     pub viewport: Viewport,
@@ -75,13 +74,7 @@ pub(super) unsafe fn paint_interaction_overlays(
         refs.viewport,
     );
     desktop::scale_handle::draw(target, brush, handles.scale);
-    desktop::opacity_handle::draw(
-        target,
-        refs.factory,
-        brush,
-        handles.opacity,
-        handles.opacity_level,
-    );
+    desktop::opacity_handle::draw(target, brush, handles.opacity, handles.opacity_level)?;
     desktop::erase_gesture::draw_cursor(target, brush, refs.erase_gesture, refs.viewport);
     if refs.live_pin {
         desktop::live_pin_document::draw(target, brush, size, dpi);

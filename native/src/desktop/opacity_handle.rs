@@ -119,15 +119,13 @@ impl Canvas {
 
 pub(super) unsafe fn draw(
     target: &ID2D1RenderTarget,
-    factory: &ID2D1Factory,
     brush: &ID2D1SolidColorBrush,
     point: Option<Point>,
     alpha_level: f32,
-) {
-    let Some(point) = point else { return };
-    let Ok(geometry) = droplet_geometry(factory, point) else {
-        return;
-    };
+) -> windows::core::Result<()> {
+    let Some(point) = point else { return Ok(()) };
+    // GPU and software targets can belong to different Direct2D factories.
+    let geometry = droplet_geometry(&target.GetFactory()?, point)?;
     let fill_alpha = alpha_level.clamp(0.0, 1.0) * 0.35;
     if fill_alpha > 0.01 {
         brush.SetColor(&D2D1_COLOR_F {
@@ -145,6 +143,7 @@ pub(super) unsafe fn draw(
         a: 1.0,
     });
     target.DrawGeometry(&geometry, brush, 1.5, None);
+    Ok(())
 }
 
 unsafe fn droplet_geometry(

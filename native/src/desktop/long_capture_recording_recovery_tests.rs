@@ -188,6 +188,12 @@ fn close_or_display_change_cancels_pending_resampling() {
                 assert!(!input.finish.pending());
                 command(window.0, 1);
                 pump(window.0, &input);
+                // Stopping cancels resampling, not the gap that prompted it.
+                assert!(input.output.borrow().is_none());
+                assert!(!input.finish.pending());
+                assert_eq!(caption(window.0), tr("long-capture-confirm-partial"));
+                command(window.0, 1);
+                pump(window.0, &input);
                 assert_eq!(
                     &*input.output.borrow().as_ref().unwrap().pixels,
                     fixed(0, 56).bytes()
