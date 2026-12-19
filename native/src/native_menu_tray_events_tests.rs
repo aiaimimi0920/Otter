@@ -278,5 +278,59 @@ fn side_panel_wheel_and_scrollbar_drag_keep_flyout_open_across_bounds() {
     assert!(menu.side.anchor.is_some());
     assert!(!menu.side.dragging);
     assert_eq!(menu.side.events.pop_front().unwrap().0, WM_LBUTTONUP);
+
+    // Navigating the root tray menu via VK_UP/VK_DOWN moves focus and collapses the side flyout.
+    menu.key(0x28).unwrap();
+    assert!(menu.side.anchor.is_none());
+    assert_eq!(menu.pages[0].focus, Some(1));
     menu.cancel();
+}
+
+#[test]
+fn rapid_double_click_inside_menu_delivers_second_press_without_spurious_owner_command() {
+    use std::cell::Cell;
+    thread_local! {
+        static OWNER_COMMANDS: Cell<usize> = const { Cell::new(0) };
+    }
+    unsafe extern "system" fn watch_owner(
+        hwnd: HWND,
+        msg: u32,
+        wp: WPARAM,
+        lp: LPARAM,
+        _: usize,
+        _: usize,
+    ) -> LRESULT {
+        if msg == WM_COMMAND {
+            OWNER_COMMANDS.set(OWNER_COMMANDS.get() + 1);
+        } else if msg == WM_NCDESTROY {
+            let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(hwnd, Some(watch_owner), 0x77);
+        }
+        windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wp, lp)
+    }
+    let owner = Owner::new();
+    OWNER_COMMANDS.set(0);
+    assert!(unsafe {
+        windows::Win32::UI::Shell::SetWindowSubclass(owner.0, Some(watch_owner), 0x77, 0).as_bool()
+    });
+    let foreground = unsafe { GetForegroundWindow() };
+    let result = run_updated(
+        owner.0,
+        tree(),
+        POINT { x: 40, y: 40 },
+        foreground,
+        (
+            |_| Ok(foreground),
+            |hwnd| unsafe {
+                let lparam = LPARAM(((8u32 << 16) | 8u32) as isize);
+                PostMessageW(Some(hwnd), WM_LBUTTONDBLCLK, WPARAM(1), lparam).unwrap();
+                PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), lparam).unwrap();
+            },
+        ),
+        |_| Ok(()),
+        true,
+        320,
+    )
+    .unwrap();
+    assert_eq!(result, Some(42));
+    assert_eq!(OWNER_COMMANDS.get(), 0);
 }

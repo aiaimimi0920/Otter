@@ -256,12 +256,18 @@ pub(super) unsafe fn on_lbutton_up(hwnd: HWND, state: &State, lp: LPARAM) {
 }
 
 pub(super) unsafe fn cancel_pointer(hwnd: HWND, state: &State) {
-    let active = {
+    let (had_press, had_drag, had_hover) = {
         let mut g = state.grid.borrow_mut();
-        g.press.take().is_some() || g.scroll_drag.take().is_some()
+        let had_press = g.press.take().is_some();
+        let had_drag = g.scroll_drag.take().is_some();
+        let had_hover = had_drag && std::mem::replace(&mut g.scroll_hover, false);
+        (had_press, had_drag, had_hover)
     };
-    if active && GetCapture() == hwnd {
+    if (had_press || had_drag) && GetCapture() == hwnd {
         let _ = ReleaseCapture();
+    }
+    if had_drag || had_hover {
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }
 

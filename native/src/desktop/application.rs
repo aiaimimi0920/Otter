@@ -372,6 +372,10 @@ impl Application {
             .retain_units(|id| self.workspace.contains(id));
         self.local_arts
             .retire(&self.documents, &self.workspace, &self.live_sessions);
+        self.display_cache.borrow_mut().take();
+        self.display_composition
+            .borrow_mut()
+            .retain(|id, _, _| self.documents.iter().any(|doc| doc.state.unit_id == *id));
         save_snapshot::images::prune_dead_cache();
         self.sync_capture_windows();
         self.sync_groups();

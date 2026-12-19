@@ -44,9 +44,9 @@ pub(super) fn sanitize(
                 if !value.is_null() && !value.is_object() {
                     return None;
                 }
-                budget.bytes = budget
-                    .bytes
-                    .checked_sub(otter_core::json_utf8::to_vec(value).ok()?.len())?;
+                let mut lim = otter_core::json_utf8::JsonByteLimit::count(budget.bytes);
+                lim.write_json(value).ok()?;
+                budget.bytes -= lim.used();
                 otter_core::btree::put_json(&mut result, key, value.clone());
             }
         }

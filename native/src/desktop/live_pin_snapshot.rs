@@ -4,15 +4,17 @@ use super::image::Image;
 #[path = "live_pin_snapshot_tests.rs"]
 mod tests;
 use crate::{editor::Editor, erase_layers::Layers};
+use std::sync::atomic::AtomicBool;
 
 pub(super) fn refresh(
     mut editor: Editor,
     image: Image,
-    cancelled: impl Fn() -> bool,
+    cancel: &AtomicBool,
 ) -> Result<(Editor, Image), String> {
     let layers = editor.layers().ok_or("Live editor has no raster")?;
     let size = layers.size;
     let mirror = editor.mirror_state();
+    let cancelled = crate::blur::cancel_check(cancel);
     let base = crate::raster_flip_resize::resized_axes(
         &image.pixels,
         (image.width, image.height),
@@ -31,7 +33,7 @@ pub(super) fn refresh(
             .prepare_raster_refresh(candidate)
             .map_err(|error| format!("Live refresh preparation failed: {error:?}"))?
             .ok_or("Live refresh is busy")?
-            .compute_ref(&cancelled)
+            .compute_atomic(cancel)
             .map_err(|error| format!("Live refresh effects failed: {error:?}"))?;
         if !editor
             .commit_raster_refresh(plan)

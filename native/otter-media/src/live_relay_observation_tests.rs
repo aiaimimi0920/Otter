@@ -95,3 +95,21 @@ fn incremental_capacity_is_bounded_without_evicting_sequence_history() {
     state.apply([update.as_slice()]).unwrap();
     assert_eq!(state.iter().count(), 256);
 }
+#[test]
+fn observations_iter_preserves_lexicographical_id_order_across_inserts_and_updates() {
+    let mut state = Observations::from_snapshot(&encoded(&json!({
+        "observations": [observation("obs:z", 1), observation("obs:a", 1), observation("obs:m", 1)]
+    })))
+    .unwrap();
+    let ids: Vec<_> = state.iter().map(|v| v.observation_id.as_str()).collect();
+    assert_eq!(ids, ["obs:a", "obs:m", "obs:z"]);
+    let batch: Vec<_> = (0..32)
+        .rev()
+        .map(|i| encoded(&observation(&format!("obs:{i:02}"), 1)))
+        .collect();
+    state.apply(batch.iter().map(Vec::as_slice)).unwrap();
+    let ids: Vec<_> = state.iter().map(|v| v.observation_id.as_str()).collect();
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    assert_eq!(ids, sorted);
+}

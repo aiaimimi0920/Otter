@@ -4,7 +4,6 @@ use super::*;
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::live_relay_http::art_prepare) struct PrepareBody<'a> {
-    pub protocol_version: &'static str,
     pub binding: &'a wire::Binding,
     pub permissions: &'a [wire::Permission],
     pub services: &'a [String],
@@ -12,17 +11,23 @@ pub(in crate::live_relay_http::art_prepare) struct PrepareBody<'a> {
 }
 
 fn encode_body(request: &PrepareBody<'_>) -> Result<Vec<u8>, Error> {
-    let body = crate::json_utf8::to_vec(request).map_err(|_| Error::Input)?;
-    if body.len() > 16 * 1024 {
-        return Err(Error::Limit);
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct WireBody<'a> {
+        protocol_version: &'static str,
+        binding: &'a wire::Binding,
+        permissions: &'a [wire::Permission],
+        services: &'a [String],
+        known_source_digest: &'a str,
     }
-    Ok(body)
-}
-
-#[cfg(test)]
-fn encode(mut request: serde_json::Value) -> Result<Vec<u8>, Error> {
-    request["protocolVersion"] = grant::package::visibility::PREPARE.into();
-    let body = crate::json_utf8::to_vec(&request).map_err(|_| Error::Input)?;
+    let body = crate::json_utf8::to_vec(&WireBody {
+        protocol_version: grant::package::visibility::PREPARE,
+        binding: request.binding,
+        permissions: request.permissions,
+        services: request.services,
+        known_source_digest: request.known_source_digest,
+    })
+    .map_err(|_| Error::Input)?;
     if body.len() > 16 * 1024 {
         return Err(Error::Limit);
     }

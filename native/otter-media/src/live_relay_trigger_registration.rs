@@ -68,10 +68,9 @@ impl Condition {
         {
             return Err(Error::Invalid);
         }
-        if otter_core::json_utf8::to_vec(&self.operand)
-            .map_err(|_| Error::Json)?
-            .len()
-            > 4096
+        if otter_core::json_utf8::JsonByteLimit::count(4096)
+            .write_json(&self.operand)
+            .is_err()
             || !bounded(&self.operand, 1, &mut 0)
         {
             return Err(Error::Limit);

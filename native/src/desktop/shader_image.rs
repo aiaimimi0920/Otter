@@ -1,7 +1,7 @@
 //! Route by frame contract: unpremultiply legacy premultiplied Canvas frames; new straight HLSL frames use separate lossless adaptation.
 //! Prepare only complete results without publishing application state; callers run in the background and separately validate request/source stamps.
 use crate::{byte_budget::Lease, image_decode::Image, pixels::Pixels, shader_angle::Frame};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use windows::{
     core::{Error, Result},
     Win32::Foundation::{E_ABORT, E_INVALIDARG, E_OUTOFMEMORY},

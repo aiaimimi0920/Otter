@@ -1,7 +1,7 @@
 //! Route HLSL straight RGBA separately for display and official PNG; never recover original channels through legacy Canvas unpremultiplication.
 use crate::{image_decode::Image, pixels::Pixels, shader_hlsl::Frame};
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 use windows::{

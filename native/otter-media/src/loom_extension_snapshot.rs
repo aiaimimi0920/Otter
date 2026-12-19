@@ -194,12 +194,7 @@ impl Snapshot {
         Ok(result)
     }
     fn validate(&mut self) -> Result<(), Error> {
-        if self.0.plugins.len() > 128
-            || self.0.contributions.len() != LISTS.len()
-            || LISTS
-                .iter()
-                .any(|key| !self.0.contributions.contains_key(*key))
-        {
+        if self.0.plugins.len() > 128 || self.0.contributions.len() != LISTS.len() {
             return Err(Error::Budget);
         }
         let mut scopes = HashMap::new();
@@ -227,7 +222,8 @@ impl Snapshot {
         }
         let mut ids = HashSet::new();
         let mut total = 0;
-        for list in self.0.contributions.values_mut() {
+        for key in LISTS {
+            let list = self.0.contributions.get_mut(key).ok_or(Error::Budget)?;
             total += list.len();
             if list.len() > 256 || total > 2048 {
                 return Err(Error::Budget);

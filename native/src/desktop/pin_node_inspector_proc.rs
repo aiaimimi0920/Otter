@@ -167,6 +167,25 @@ pub(super) unsafe fn begin_inline_edit(hwnd: HWND, host: &NodeHost, row_idx: usi
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
 
+unsafe fn paint_client(hwnd: HWND, hdc: HDC, host: &NodeHost) {
+    let mut cr = RECT::default();
+    let _ = GetClientRect(hwnd, &mut cr);
+    let dpi = GetDpiForWindow(hwnd).max(96);
+    let editing = host.editing.borrow().as_ref().map(|(i, _, _)| *i);
+    if let Ok(snap) = host.snapshot.try_borrow() {
+        paint::paint(
+            hdc,
+            cr,
+            &snap,
+            host.scroll.get(),
+            host.hover.get(),
+            host.pressed.get(),
+            editing,
+            dpi,
+        );
+    }
+}
+
 pub(super) unsafe extern "system" fn node_proc(
     hwnd: HWND,
     msg: u32,
@@ -210,24 +229,16 @@ pub(super) unsafe extern "system" fn node_proc(
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut ps);
             if !hdc.is_invalid() {
-                let mut cr = RECT::default();
-                let _ = GetClientRect(hwnd, &mut cr);
-                let dpi = GetDpiForWindow(hwnd).max(96);
-                let editing = host.editing.borrow().as_ref().map(|(i, _, _)| *i);
-                if let Ok(snap) = host.snapshot.try_borrow() {
-                    paint::paint(
-                        hdc,
-                        cr,
-                        &snap,
-                        host.scroll.get(),
-                        host.hover.get(),
-                        host.pressed.get(),
-                        editing,
-                        dpi,
-                    );
-                }
+                paint_client(hwnd, hdc, host);
             }
             let _ = EndPaint(hwnd, &ps);
+            return LRESULT(0);
+        }
+        WM_PRINTCLIENT => {
+            let hdc = HDC(wp.0 as *mut _);
+            if !hdc.is_invalid() {
+                paint_client(hwnd, hdc, host);
+            }
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
@@ -315,7 +326,7 @@ pub(super) unsafe extern "system" fn node_proc(
                 let dpi = GetDpiForWindow(hwnd).max(96);
                 let count = host.snapshot.borrow().rows.len();
                 let layout = compute_layout(cr, count, dpi);
-                if let Some((track, thumb, max_s, _)) =
+                if let Some((_track, thumb, max_s, _)) =
                     crate::desktop::pin_node_inspector_layout::scrollbar_metrics(
                         &layout,
                         count,

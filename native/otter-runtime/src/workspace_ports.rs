@@ -38,10 +38,9 @@ impl Visibility {
             next.remove(name);
         }
         if next.len() > MAX_PORTS
-            || otter_core::json_utf8::to_vec(&next)
-                .map_err(|_| Error::Allocation)?
-                .len()
-                > MAX_BYTES
+            || otter_core::json_utf8::JsonByteLimit::count(MAX_BYTES)
+                .write_json(&next)
+                .is_err()
         {
             return Err(Error::Capacity);
         }
@@ -69,13 +68,9 @@ impl<'de> Deserialize<'de> for Visibility {
                     }
                     values.insert(key, map.next_value::<bool>()?);
                 }
-                if otter_core::json_utf8::to_vec(&values)
-                    .map_err(de::Error::custom)?
-                    .len()
-                    > MAX_BYTES
-                {
-                    return Err(de::Error::custom("port visibility byte limit exceeded"));
-                }
+                otter_core::json_utf8::JsonByteLimit::count(MAX_BYTES)
+                    .write_json(&values)
+                    .map_err(|_| de::Error::custom("port visibility byte limit exceeded"))?;
                 Ok(Visibility(Arc::new(values)))
             }
         }

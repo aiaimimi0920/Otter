@@ -5,7 +5,7 @@ use super::{
 };
 use otter_core::anim_playback_model::Speed;
 pub(super) use otter_media::anim_sequence::Original;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use windows::{
     core::{Error, Result, HSTRING},
     Win32::{

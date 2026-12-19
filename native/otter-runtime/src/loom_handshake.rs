@@ -88,21 +88,16 @@ pub fn request(client_id: &str, version: &str) -> Result<String, Error> {
     if !text(client_id) || !text(version) {
         return Err(Error::Identity);
     }
-    let params = serde_json::value::RawValue::from_string(
-        otter_core::json_str_obj! {
+    otter_core::json_str_obj! {
+        "method" => "loom.hook.handshake",
+        "params" => otter_core::json_nested_obj! {
             "clientId" => client_id,
             "clientVersion" => version,
             "deviceId" => "device:local",
             "platform" => "windows",
             "protocolVersion" => PROTOCOL,
             "transports" => ["websocket", "shared_memory"],
-        }
-        .map_err(|_| Error::Encoding)?,
-    )
-    .map_err(|_| Error::Encoding)?;
-    otter_core::json_str_obj! {
-        "method" => "loom.hook.handshake",
-        "params" => params,
+        },
     }
     .map_err(|_| Error::Encoding)
 }

@@ -58,7 +58,7 @@ unsafe fn hidden<T>(input: &Input<T>) -> Window {
         template.as_ptr().cast(),
         None,
         Some(procedure::<T>),
-        LPARAM(input as *const _ as isize),
+        LPARAM(&input.0 as *const Common as isize),
     )
     .unwrap();
     assert!(!IsWindowVisible(hwnd).as_bool());
@@ -79,7 +79,7 @@ fn hidden_dialog_delivers_one_result_and_does_not_restart_completed_job() {
         let window = hidden(&input);
         settle(window.0, &input);
         assert!(input.job.borrow().is_none());
-        let result = input.result.borrow_mut().take().unwrap().unwrap().unwrap();
+        let result = input.take_result().unwrap().unwrap().unwrap();
         assert_eq!(result.reason, Some(Reason::ExplicitSdr));
         SendMessageW(window.0, WM_TIMER, Some(WPARAM(TIMER)), Some(LPARAM(0)));
         assert!(input.result.borrow().is_none());
@@ -110,7 +110,7 @@ fn cancel_keeps_dialog_responsive_until_worker_cleanup_and_discards_success() {
         assert!(!IsWindowEnabled(GetDlgItem(Some(window.0), 2).unwrap()).as_bool());
         release.send(()).unwrap();
         settle(window.0, &input);
-        assert!(matches!(input.result.borrow_mut().take(), Some(Ok(None))));
+        assert!(matches!(input.take_result(), Some(Ok(None))));
         assert!(input.job.borrow().is_none());
     }
 }
@@ -138,10 +138,7 @@ fn direct_record_mp4_wait_ignores_escape_close_and_display_change() {
         assert!(input.result.borrow().is_none());
         release.send(()).unwrap();
         settle(window.0, &input);
-        assert!(matches!(
-            input.result.borrow_mut().take(),
-            Some(Ok(Some(_)))
-        ));
+        assert!(matches!(input.take_result(), Some(Ok(Some(_)))));
     }
 }
 
@@ -165,9 +162,7 @@ fn display_change_is_error_and_external_destruction_cancels_and_joins() {
         SendMessageW(window.0, WM_DISPLAYCHANGE, Some(WPARAM(0)), Some(LPARAM(0)));
         settle(window.0, &input);
         assert!(input
-            .result
-            .borrow_mut()
-            .take()
+            .take_result()
             .unwrap()
             .err()
             .unwrap()
@@ -295,7 +290,7 @@ fn video_scene_displays_video_processing_copy_while_capture_keeps_screenshot_cop
                     tpl.as_ptr().cast(),
                     None,
                     Some(procedure::<Outcome>),
-                    LPARAM(&input as *const _ as isize),
+                    LPARAM(&input.0 as *const Common as isize),
                 )
                 .unwrap(),
             );

@@ -221,6 +221,23 @@ impl Model {
         let max = self.start() + self.slots.len().div_ceil(3) as i32 * 100 - self.bottom();
         self.scroll = self.scroll.clamp(0, max.max(0))
     }
+    pub fn clear_press_and_hover(&mut self, p: POINT) {
+        self.pressed = None;
+        let on_bar = self
+            .scrollbar()
+            .is_some_and(|sb| inside_rect(sb.hit_track, p));
+        self.scroll_hot = on_bar;
+        self.hot = if !on_bar && self.rect_contains(p) {
+            self.hit(p)
+        } else {
+            None
+        };
+    }
+    pub fn release_capture_state(&mut self) {
+        self.scroll_drag = None;
+        self.pressed = None;
+        self.scroll_hot = false;
+    }
     pub fn input(&mut self, msg: u32, w: usize, p: POINT, ctrl: bool) -> Option<Hit> {
         match msg {
             WM_KEYDOWN if w == 65 && ctrl => {
@@ -268,16 +285,7 @@ impl Model {
             }
             WM_MOUSEWHEEL => {
                 self.apply_wheel((w >> 16) as i16 as i32);
-                self.pressed = None;
-                let on_bar = self
-                    .scrollbar()
-                    .is_some_and(|sb| inside_rect(sb.hit_track, p));
-                self.scroll_hot = on_bar;
-                self.hot = if !on_bar && self.rect_contains(p) {
-                    self.hit(p)
-                } else {
-                    None
-                };
+                self.clear_press_and_hover(p);
             }
             WM_MOUSEMOVE => {
                 if let Some((start_y, start_scroll)) = self.scroll_drag {

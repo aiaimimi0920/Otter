@@ -147,12 +147,7 @@ impl Snapshot {
         };
         // Save the current frame and local annotations, not capture targets, authorization, or runtime handles.
         let (editor, image) = if let Some(editor) = self.editor {
-            crate::desktop::live_pin_snapshot::refresh(
-                editor,
-                image,
-                crate::blur::cancel_check(cancel),
-            )
-            .map_err(|_| {
+            crate::desktop::live_pin_snapshot::refresh(editor, image, cancel).map_err(|_| {
                 if cancel.load(std::sync::atomic::Ordering::Acquire) {
                     Error::Cancelled
                 } else {

@@ -160,13 +160,9 @@ impl Observation {
             }
         }
         if let Some(value) = &self.value {
-            if otter_core::json_utf8::to_vec(value)
-                .map_err(|_| Error::Json)?
-                .len()
-                > MAX_VALUE
-            {
-                return Err(Error::Limit);
-            }
+            otter_core::json_utf8::JsonByteLimit::count(MAX_VALUE)
+                .write_json(value)
+                .map_err(|_| Error::Limit)?;
         }
         Ok(())
     }

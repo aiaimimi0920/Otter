@@ -2,11 +2,7 @@
 use super::{admit_staging_total, check, full, receipt, Prepared};
 use crate::{cache_policy::Policy, session_file_write::Staged};
 use otter_media::anim_sequence::Original;
-use std::{
-    io,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{io, path::Path, sync::atomic::AtomicBool};
 
 /// The preference may disable the soft quota, but receipt verification still
 /// needs a bounded worst-case disk operation. This is not a playback limit.

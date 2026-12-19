@@ -1,7 +1,7 @@
 //! Single-task background calculation for group-resize effects; no queue, shared results for equal intensity, and no partial candidates on cancellation/failure.
 use crate::{blur, blur_image::BlurImage, edit_worker_budget::Permit, editor::ResizePlan};
 use std::{
-    collections::BTreeMap,
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -121,7 +121,7 @@ fn compute(
             .map_err(Error::Compute)?,
         )
     };
-    let mut images = BTreeMap::new();
+    let mut images = HashMap::new();
     for (index, sigma) in targets {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);

@@ -121,15 +121,7 @@ fn local_transport() -> Result<Local, Error> {
 }
 
 fn local_identity(local: &Local, cancel: &Cancel) -> Result<String, Error> {
-    let identity = local.request("/v1/otter/identity", None, cancel)?;
-    if identity["protocolVersion"] != "loom.connection.v1" {
-        return Err(Error::Response);
-    }
-    identity["loomId"]
-        .as_str()
-        .filter(|id| crate::projection_delivery::share::loom_id(id))
-        .map(str::to_owned)
-        .ok_or(Error::Response)
+    local.loom_identity(cancel)
 }
 
 fn send_remote(

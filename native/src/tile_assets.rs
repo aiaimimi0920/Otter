@@ -9,7 +9,7 @@ use crate::{
 pub(crate) mod live;
 use otter_core::channel as mpsc;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,

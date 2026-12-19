@@ -7,15 +7,15 @@ use sha2::{Digest, Sha256};
 pub(super) const PROTOCOL: &str = "loom.art.local.service.image-output.v1";
 const MAX_PNG: usize = 2 * 1024 * 1024;
 pub(super) const MAX_REPLY: usize = wire::MAX_REPLY + 4 * MAX_PNG.div_ceil(3);
-struct Envelope {
+struct Envelope<'a> {
     protocol_version: String,
-    reply: Reply,
+    reply: &'a serde_json::value::RawValue,
     image: Option<Image>,
 }
 otter_core::impl_json_object! {
-    for Envelope (deny_unknown) {
+    for Envelope<'a> (deny_unknown) {
         req "protocolVersion" => protocol_version: String,
-        req "reply" => reply: Reply,
+        req "reply" => reply: &'a serde_json::value::RawValue,
         def "image" => image: Option<Image>,
     }
 }
@@ -56,15 +56,11 @@ pub(super) fn parse(
     if bytes.len() > MAX_REPLY {
         return Err(Error::Limit);
     }
-    let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
+    let envelope: Envelope<'_> = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
     if envelope.protocol_version != PROTOCOL {
         return Err(Error::Identity);
     }
-    let reply = Reply::parse(
-        &crate::json_utf8::to_vec(&envelope.reply).map_err(|_| Error::Wire)?,
-        owner,
-        prior,
-    )?;
+    let reply = Reply::parse(envelope.reply.get().as_bytes(), owner, prior)?;
     if (reply.status == Status::Succeeded) != envelope.image.is_some() {
         return Err(Error::Wire);
     }

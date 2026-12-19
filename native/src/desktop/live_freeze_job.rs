@@ -33,11 +33,8 @@ impl Job {
                 pixels: image.pixels,
             };
             let (editor, image) = if let Some(editor) = editor {
-                let (editor, image) = crate::desktop::live_pin_snapshot::refresh(
-                    editor,
-                    image,
-                    crate::blur::cancel_check(&signal),
-                )?;
+                let (editor, image) =
+                    crate::desktop::live_pin_snapshot::refresh(editor, image, &signal)?;
                 (Some(editor), image)
             } else {
                 (None, image)

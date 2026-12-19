@@ -282,7 +282,7 @@ fn scrollbar_track_click_and_thumb_drag_scroll_history_window_without_card_actio
         .unwrap();
 
         let m = layout::Metrics::compute(hwnd, &window.state).unwrap();
-        let (track, thumb, travel) = m
+        let (track, _thumb, travel) = m
             .scrollbar_metrics(0)
             .expect("overflowing grid has scrollbar");
         let x = (track.left + track.right) / 2;
@@ -328,6 +328,20 @@ fn scrollbar_track_click_and_thumb_drag_scroll_history_window_without_card_actio
         );
         assert_ne!(GetCapture(), hwnd);
         assert!(shared.borrow().action.is_none());
+
+        // Capture loss mid-drag clears both scroll_drag and scroll_hover highlight.
+        window.state.scroll.set(0);
+        SendMessageW(
+            hwnd,
+            WM_LBUTTONDOWN,
+            Some(WPARAM(1)),
+            Some(pack(x, start_y)),
+        );
+        assert!(window.state.grid.borrow().scroll_drag.is_some());
+        assert!(window.state.grid.borrow().scroll_hover);
+        SendMessageW(hwnd, WM_CAPTURECHANGED, Some(WPARAM(0)), Some(LPARAM(0)));
+        assert!(window.state.grid.borrow().scroll_drag.is_none());
+        assert!(!window.state.grid.borrow().scroll_hover);
         drop(window);
     });
 }

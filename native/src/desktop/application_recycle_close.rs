@@ -65,7 +65,7 @@ impl Application {
             .ok_or_else(|| Error::new(E_ABORT, "Recycle target closed"))?;
         // The hidden host has not joined the workspace, so preparation failure or invalid credentials only drop the local owner.
         let mut host = if self.documents.len() == 1 {
-            Some(self.prepare_window(State::new(None, false)?, false)?)
+            Some(self.prepare_empty_host_window()?)
         } else {
             None
         };
@@ -140,6 +140,9 @@ impl Application {
                 .retain_units(|id| self.workspace.contains(id));
             self.local_arts
                 .retire(&self.documents, &self.workspace, &self.live_sessions);
+            self.display_cache.borrow_mut().take();
+            self.display_composition.borrow_mut().invalidate();
+            super::save_snapshot::images::prune_dead_cache();
             self.sync_capture_windows();
         } else {
             if record.transient_host.as_ref() == Some(&unit) {

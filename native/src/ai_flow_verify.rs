@@ -10,9 +10,7 @@ use crate::{
     ai_flow_scene::{BasePlane, FlowCleanup, SceneManifest},
     device_request_cancel::Cancel,
     image_decode::Image,
-    loom_image_task::{
-        Candidate, Fault, Input, Kind, PolishRequest, RawInput, RawOutput, Target, MAX_REFS,
-    },
+    loom_image_task::{Fault, PolishRequest, RawInput, RawOutput, Target, MAX_REFS},
     pixels::Pixels,
 };
 use zeroize::Zeroizing;
@@ -392,12 +390,14 @@ fn run_with_limits(
 }
 
 /// Compatibility callers authorize exactly one generation and no planner.
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 pub(crate) fn legacy(
-    input: Input,
+    input: crate::loom_image_task::Input,
     cancel: &Cancel,
     generate: impl FnOnce(RawInput) -> Result<RawOutput, Fault>,
-) -> Result<Candidate, Fault> {
+) -> Result<crate::loom_image_task::Candidate, Fault> {
     use crate::ai_flow_contract::{next_ref_uid, RefBinding};
+    use crate::loom_image_task::{Candidate, Kind};
     let preset = match input.kind {
         Kind::Mask => PresetFlow::MaskRedraw,
         Kind::Layers => PresetFlow::SplitLayers { count: 3 },

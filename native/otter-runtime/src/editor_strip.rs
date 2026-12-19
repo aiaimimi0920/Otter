@@ -97,7 +97,7 @@ impl Editor {
     pub fn strip_preview_snapshot(&self) -> Result<Self, crate::blur::BlurError> {
         use crate::{blur::BlurError, blur_image::BlurImage};
         let mut snapshot = self.export_snapshot();
-        let mut sampled = std::collections::BTreeMap::new();
+        let mut sampled = std::collections::HashMap::new();
         for stroke in &mut snapshot.elements {
             let Some(image) = &stroke.blur else { continue };
             let scale = (720.0 / image.width() as f64)

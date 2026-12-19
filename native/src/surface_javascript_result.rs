@@ -31,54 +31,38 @@ impl<'de> Deserialize<'de> for Output {
                 self,
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
-                use serde::de::Error as _;
+                use otter_core::json_obj::{
+                    check_variant_mask, miss, next_key_slice, set_field, set_seed, unknown_variant,
+                    BorrowCow,
+                };
+                const KEYS: &[&str] = &["kind", "value", "nodeId"];
+                let mut seen = 0u64;
+                let mut hint = 0usize;
                 let mut kind: Option<std::borrow::Cow<'de, str>> = None;
                 let mut value: Option<Value> = None;
                 let mut node_id: Option<String> = None;
-                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "kind" => {
-                            if kind.replace(map.next_value()?).is_some() {
-                                return Err(A::Error::duplicate_field("kind"));
-                            }
-                        }
-                        "value" => {
-                            if value.replace(map.next_value::<Value>()?).is_some() {
-                                return Err(A::Error::duplicate_field("value"));
-                            }
-                        }
-                        "nodeId" => {
-                            if node_id.replace(map.next_value()?).is_some() {
-                                return Err(A::Error::duplicate_field("nodeId"));
-                            }
-                        }
-                        other => {
-                            return Err(A::Error::unknown_field(
-                                other,
-                                &["kind", "value", "nodeId"],
-                            ))
-                        }
+                while let Some(idx) = next_key_slice(&mut map, KEYS, true, &mut hint)? {
+                    match idx {
+                        0 => set_seed(&mut map, &mut kind, &mut seen, 0, "kind", BorrowCow::new())?,
+                        1 => set_field(&mut map, &mut value, &mut seen, 1, "value")?,
+                        _ => set_field(&mut map, &mut node_id, &mut seen, 2, "nodeId")?,
                     }
                 }
-                let kind = kind.ok_or_else(|| A::Error::missing_field("kind"))?;
+                let kind = kind.ok_or_else(|| miss("kind"))?;
                 match kind.as_ref() {
                     "value" => {
-                        if node_id.is_some() {
-                            return Err(A::Error::unknown_field("nodeId", &["kind", "value"]));
-                        }
+                        check_variant_mask(seen, 0b011, 0b011, KEYS, &["kind", "value"])?;
                         Ok(Output::Value {
-                            value: value.ok_or_else(|| A::Error::missing_field("value"))?,
+                            value: value.unwrap(),
                         })
                     }
                     "canvas" => {
-                        if value.is_some() {
-                            return Err(A::Error::unknown_field("value", &["kind", "nodeId"]));
-                        }
+                        check_variant_mask(seen, 0b101, 0b101, KEYS, &["kind", "nodeId"])?;
                         Ok(Output::Canvas {
-                            node_id: node_id.ok_or_else(|| A::Error::missing_field("nodeId"))?,
+                            node_id: node_id.unwrap(),
                         })
                     }
-                    other => Err(A::Error::unknown_variant(other, &["value", "canvas"])),
+                    other => Err(unknown_variant(other, &["value", "canvas"])),
                 }
             }
         }

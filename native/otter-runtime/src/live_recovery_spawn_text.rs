@@ -73,8 +73,7 @@ pub(super) fn environment(command: &Command) -> io::Result<Option<Vec<u16>>> {
     }
     let keyed: Vec<_> = values
         .into_iter()
-        .enumerate()
-        .map(|(idx, (k, v))| (k.to_string_lossy().to_uppercase(), idx, k, v))
+        .map(|(k, v)| (k.to_string_lossy().to_uppercase(), k, v))
         .collect();
     let mut keys: Vec<(u64, &str, usize)> = keyed
         .iter()
@@ -84,7 +83,7 @@ pub(super) fn environment(command: &Command) -> io::Result<Option<Vec<u16>>> {
     otter_core::sort::by_u64_str(&mut keys);
     let mut block = Vec::new();
     for (_, _, idx) in keys {
-        let (_, _, ref key, ref value) = keyed[idx];
+        let (_, ref key, ref value) = keyed[idx];
         block.extend(wide(key)?);
         block.push(61);
         block.extend(wide(value)?);

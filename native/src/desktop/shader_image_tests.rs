@@ -2,7 +2,7 @@
 use super::*;
 use crate::byte_budget::Budget;
 use sha2::{Digest, Sha256};
-use std::cell::Cell;
+use std::{cell::Cell, sync::atomic::Ordering};
 
 pub(crate) const STRAIGHT_SHA256: &str =
     "7a6d7767fc6e3bc96bdd47ea10c4340915e3a7af30c48b9f4e5ed8a20bfc5ef4";

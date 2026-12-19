@@ -40,6 +40,7 @@ pub(super) struct Wire {
     _lease: crate::byte_budget::Lease,
 }
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 impl Input {
     pub(super) fn check_kind(&self, caps: &Capabilities) -> Result<()> {
         let refs = self.references.len();
@@ -135,20 +136,37 @@ impl RawInput {
         if !lease.grow_to(bytes.capacity()) {
             return Err(Fault::Limit);
         }
-        let mut meta = serde_json::json!({
-            "version":1,"requestId":id,"configId":caps.config_id,"model":caps.model,
-            "prompt":self.prompt.as_str(),"redactionReviewed":self.reviewed
-        });
-        for (key, value) in [
-            ("background", &self.background),
-            ("imageSize", &self.image_size),
-            ("aspectRatio", &self.aspect_ratio),
-        ] {
-            if let Some(value) = value {
-                meta[key] = serde_json::Value::String(value.clone());
-            }
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Meta<'a> {
+            version: u32,
+            request_id: &'a str,
+            config_id: &'a str,
+            model: &'a str,
+            prompt: &'a str,
+            redaction_reviewed: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            background: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            image_size: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            aspect_ratio: Option<&'a str>,
         }
-        serde_json::to_writer(&mut *bytes, &meta).map_err(|_| Fault::Invalid)?;
+        otter_core::json_utf8::to_dyn_writer(
+            &mut *bytes,
+            &Meta {
+                version: 1,
+                request_id: id,
+                config_id: &caps.config_id,
+                model: &caps.model,
+                prompt: self.prompt.as_str(),
+                redaction_reviewed: self.reviewed,
+                background: self.background.as_deref(),
+                image_size: self.image_size.as_deref(),
+                aspect_ratio: self.aspect_ratio.as_deref(),
+            },
+        )
+        .map_err(|_| Fault::Invalid)?;
         bytes.pop(); // Continue this object with streamed base64 strings.
         let mut asset = |out: &mut Vec<u8>, image: &Image, is_mask: bool| -> Result<()> {
             asset_png(

@@ -163,8 +163,6 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
             .map(|selection| selection.map(|(image, origin)| Delivery::Delayed(image, origin)));
         }
         // Ordinary region captures preserve the current desktop; specialized Live/scrolling captures retain their own visibility policies.
-        let _hidden = (!route.quick_region).then(|| Hidden::for_state(hwnd, state));
-        DwmFlush()?;
         if route.quick_region {
             let regions = state.capture_history.borrow().recent_regions_snapshot();
             return dynamic::acquire_with(
@@ -192,6 +190,8 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
                 },
             );
         }
+        let _hidden = Hidden::for_state(hwnd, state);
+        DwmFlush()?;
         if command == LONG_RECORDING {
             let windows = super::capture_windows::snapshot()?;
             let frame = super::capture::virtual_desktop()?;
@@ -242,7 +242,6 @@ pub(super) unsafe fn recapture(hwnd: HWND, state: &State, last: crate::capture_l
     let regions = state.capture_history.borrow().recent_regions_snapshot();
     let intent = std::cell::Cell::new(None);
     let result = run_delivery(hwnd, state, true, |owner| {
-        DwmFlush()?;
         dynamic::acquire_with(
             true,
             || {
@@ -302,7 +301,6 @@ pub(super) unsafe fn select_delay_region(hwnd: HWND, state: &State) -> Result<Op
     if GetCapture() == hwnd {
         ReleaseCapture()?;
     }
-    DwmFlush()?;
     let last = state.capture_history.borrow().last_region.clone();
     super::capture_region::select_delayed(super::capture_windows::snapshot()?, last)
 }

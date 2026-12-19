@@ -222,17 +222,14 @@ fn maximum_layer_and_deletion_keep_original_values_until_append_overflows() {
             json!([-1, 1000000.0]),
         ),
     ] {
-        let plan = OrderPlan::new(&editor, old.as_array().unwrap().iter());
         let original = RawValue::from_string(json!({"elements":old}).to_string()).unwrap();
         let saved: Value =
             serde_json::from_slice(&encode(&editor, Some(&original), |_| unreachable!()).unwrap())
                 .unwrap();
-        for (index, stroke) in editor.elements().iter().enumerate() {
+        for index in 0..editor.elements().len() {
             let layer = &saved["elements"][index]["zIndex"];
             assert_eq!(layer.to_string(), expected[index].to_string(), "{name}");
-            assert_eq!(plan.value(stroke.annotation_id(), index), *layer, "{name}");
         }
-        assert_eq!(plan.value("unknown", 88), 88);
     }
     for old in [None, Some(&*raw)] {
         let value: Value =

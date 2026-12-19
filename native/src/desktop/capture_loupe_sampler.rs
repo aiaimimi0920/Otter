@@ -166,19 +166,31 @@ impl Sampler {
                         return;
                     }
                     match guard.lock.take() {
-                        Some((id, point)) => (point, Some(id)),
+                        Some((id, point)) => {
+                            if guard.wanted == Some(point) {
+                                guard.wanted = None;
+                            }
+                            (point, Some(id))
+                        }
                         None => (guard.wanted.take().unwrap(), None),
                     }
                 };
                 let elapsed = last_tick.elapsed();
                 if elapsed < Duration::from_millis(8) {
-                    std::thread::sleep(Duration::from_millis(8) - elapsed);
-                    let mut guard = worker_shared.request.lock().unwrap();
+                    let wait = Duration::from_millis(8) - elapsed;
+                    let guard = worker_shared.request.lock().unwrap();
+                    let (mut guard, _) = worker_shared
+                        .wake
+                        .wait_timeout_while(guard, wait, |r| !r.stop)
+                        .unwrap();
                     if guard.stop {
                         return;
                     }
                     if ticket.is_none() {
                         if let Some((id, point)) = guard.lock.take() {
+                            if guard.wanted == Some(point) {
+                                guard.wanted = None;
+                            }
                             start = point;
                             ticket = Some(id);
                         } else if let Some(point) = guard.wanted.take() {
@@ -188,10 +200,11 @@ impl Sampler {
                 }
                 last_tick = Instant::now();
                 let grid = surface.sample(start, &displays);
+                if let Some(grid) = grid {
+                    *worker_shared.latest.lock().unwrap() = Some(grid);
+                }
                 if let Some(id) = ticket {
                     *worker_shared.locked.lock().unwrap() = Some((id, grid.and_then(|g| g[112])));
-                } else if let Some(grid) = grid {
-                    *worker_shared.latest.lock().unwrap() = Some(grid);
                 }
                 if ticket.is_some() || grid.is_some() {
                     worker_shared.notify(raw_hwnd);

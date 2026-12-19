@@ -63,6 +63,26 @@ impl Local {
         self.request_typed(path, body, cancel)
     }
 
+    pub(crate) fn loom_identity(&self, cancel: &Cancel) -> Result<String, Error> {
+        struct Identity {
+            protocol_version: String,
+            loom_id: String,
+        }
+        otter_core::impl_json_object! {
+            for Identity (allow_unknown) {
+                req "protocolVersion" => protocol_version: String,
+                req "loomId" => loom_id: String,
+            }
+        }
+        let identity: Identity = self.request_typed("/v1/otter/identity", None, cancel)?;
+        if identity.protocol_version != "loom.connection.v1"
+            || !crate::projection_delivery::share::loom_id(&identity.loom_id)
+        {
+            return Err(Error::Response);
+        }
+        Ok(identity.loom_id)
+    }
+
     pub(crate) fn request_typed<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
@@ -89,7 +109,7 @@ impl Local {
                 .post(&url)
                 .header("Authorization", &*authorization)
                 .header("Content-Type", "application/json")
-                .send(body.to_string()),
+                .send(crate::json_utf8::to_string(&body).map_err(|_| Error::Response)?),
             None => self
                 .agent
                 .get(&url)

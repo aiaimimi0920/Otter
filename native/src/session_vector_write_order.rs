@@ -2,25 +2,6 @@
 use super::*;
 use std::collections::HashMap;
 
-/// Random access for callers that retain a plan independently of the editor.
-pub struct Plan {
-    values: HashMap<String, Value>,
-}
-impl Plan {
-    pub fn new<'a>(editor: &Editor, old: impl Iterator<Item = &'a Value>) -> Self {
-        let values = editor
-            .elements()
-            .iter()
-            .zip(layers(editor, old).0)
-            .map(|(stroke, z)| (stroke.annotation_id().to_owned(), z))
-            .collect();
-        Self { values }
-    }
-    pub fn value(&self, id: &str, index: usize) -> Value {
-        self.values.get(id).cloned().unwrap_or_else(|| json!(index))
-    }
-}
-
 /// Both writers consume layers once, in editor order. An empty plan means renumber.
 pub(crate) struct Layers(Vec<Value>);
 impl Layers {

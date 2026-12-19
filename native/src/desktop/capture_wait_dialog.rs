@@ -26,8 +26,7 @@ type Factory<T> = Box<dyn FnOnce() -> std::io::Result<CaptureJob<T>>>;
 type RawFactory = Box<dyn FnOnce() -> std::io::Result<RawCaptureJob>>;
 
 pub(super) struct Common {
-    store_result: unsafe fn(*const Common, Result<Option<AnyResult>, String>),
-    has_result_fn: unsafe fn(*const Common) -> bool,
+    result: RefCell<Option<Result<Option<AnyResult>, String>>>,
     cancelling: Cell<bool>,
     terminal: RefCell<Option<String>>,
     protect: bool,
@@ -39,36 +38,24 @@ pub(super) struct Common {
     job: RefCell<Option<RawCaptureJob>>,
 }
 
-#[repr(C)]
-struct Input<T = Outcome> {
-    common: Common,
-    result: RefCell<Option<Result<Option<T>, String>>>,
-}
+#[repr(transparent)]
+struct Input<T = Outcome>(Common, std::marker::PhantomData<fn() -> T>);
 impl<T> std::ops::Deref for Input<T> {
     type Target = Common;
     fn deref(&self) -> &Self::Target {
-        &self.common
+        &self.0
     }
 }
 impl<T> std::ops::DerefMut for Input<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.common
+        &mut self.0
     }
 }
 impl<T: Send + 'static> Input<T> {
-    unsafe fn op_has_result(p: *const Common) -> bool {
-        (*(p as *const Self)).result.borrow().is_some()
-    }
-    unsafe fn op_store_result(p: *const Common, res: Result<Option<AnyResult>, String>) {
-        let mapped =
-            res.map(|opt| opt.map(|any| *any.downcast::<T>().expect("capture modal output")));
-        (*(p as *const Self)).result.replace(Some(mapped));
-    }
     fn new(factory: Factory<T>, protect: bool) -> Self {
-        Self {
-            common: Common {
-                store_result: Self::op_store_result,
-                has_result_fn: Self::op_has_result,
+        Self(
+            Common {
+                result: RefCell::new(None),
                 cancelling: Cell::new(false),
                 terminal: RefCell::new(None),
                 protect,
@@ -79,14 +66,28 @@ impl<T: Send + 'static> Input<T> {
                 factory: RefCell::new(Some(Box::new(move || factory().map(CaptureJob::into_raw)))),
                 job: RefCell::new(None),
             },
-            result: RefCell::new(None),
-        }
+            std::marker::PhantomData,
+        )
+    }
+    fn into_result(self) -> Result<Option<T>, String> {
+        Self::downcast_result(self.0.result.into_inner()).unwrap_or(Ok(None))
+    }
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+    fn take_result(&self) -> Option<Result<Option<T>, String>> {
+        Self::downcast_result(self.0.result.borrow_mut().take())
+    }
+    fn downcast_result(
+        raw: Option<Result<Option<AnyResult>, String>>,
+    ) -> Option<Result<Option<T>, String>> {
+        raw.map(|res| {
+            res.map(|opt| opt.map(|any| *any.downcast::<T>().expect("capture modal output")))
+        })
     }
 }
 
 impl Common {
-    pub(super) unsafe fn has_result(&self) -> bool {
-        (self.has_result_fn)(self)
+    pub(super) fn has_result(&self) -> bool {
+        self.result.borrow().is_some()
     }
     fn start(&self) -> Option<Result<(), String>> {
         let factory = self.factory.borrow_mut().take()?;
@@ -98,7 +99,7 @@ impl Common {
             Err(error) => Err(error.to_string()),
         })
     }
-    unsafe fn poll_ready(&self) -> bool {
+    fn poll_ready(&self) -> bool {
         let ready = self
             .job
             .borrow_mut()
@@ -114,12 +115,12 @@ impl Common {
         } else {
             result.map(Some)
         };
-        (self.store_result)(self, result);
+        self.result.replace(Some(result));
         self.job.borrow_mut().take();
         true
     }
-    unsafe fn fail(&self, error: String) {
-        (self.store_result)(self, Err(error));
+    fn fail(&self, error: String) {
+        self.result.replace(Some(Err(error)));
         self.job.borrow_mut().take();
     }
     fn cancel_job(&self) {
@@ -253,9 +254,9 @@ pub(in crate::desktop) unsafe fn run_quiet<T: Send + 'static>(
     input.anchor = Some(anchor);
     run(owner, input)
 }
-unsafe fn run<T>(owner: HWND, input: Input<T>) -> Result<Option<T>, String> {
-    run_common(owner, &input.common)?;
-    input.result.into_inner().unwrap_or(Ok(None))
+unsafe fn run<T: Send + 'static>(owner: HWND, input: Input<T>) -> Result<Option<T>, String> {
+    run_common(owner, &input.0)?;
+    input.into_result()
 }
 #[inline(never)]
 unsafe fn run_common(owner: HWND, input: &Common) -> Result<(), String> {

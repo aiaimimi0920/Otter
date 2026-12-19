@@ -156,6 +156,10 @@ impl Application {
         state.modals.register(&state.file_dialog);
         state
     }
+    pub(super) unsafe fn prepare_empty_host_window(&self) -> Result<DocumentWindow> {
+        let state = self.bind_window_state(State::new(None, false)?);
+        DocumentWindow::create_empty_host(self.instance, state)
+    }
     pub(super) unsafe fn prepare_window(
         &self,
         state: State,

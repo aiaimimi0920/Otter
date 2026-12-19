@@ -1,5 +1,6 @@
 //! Window procedures never call business code; pass messages to outer cascade controllers to avoid editing-model reentry.
 use super::*;
+use windows::Win32::UI::WindowsAndMessaging as wm;
 fn push(data: &Data, event: Event) {
     if data.failed.get() {
         return;
@@ -49,10 +50,11 @@ pub(super) unsafe extern "system" fn procedure(
                 push(data, Event::Move(x, y));
                 LRESULT(0)
             }
-            WM_LBUTTONDOWN => {
+            wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK => {
                 push(data, Event::Down(x, y));
                 LRESULT(0)
             }
+            wm::WM_RBUTTONDOWN | wm::WM_RBUTTONDBLCLK => LRESULT(0),
             WM_LBUTTONUP => {
                 push(data, Event::Up(x, y));
                 LRESULT(0)

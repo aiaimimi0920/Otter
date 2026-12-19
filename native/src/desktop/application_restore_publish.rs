@@ -156,6 +156,7 @@ impl Application {
             self.retired_edits.take_from(&doc.state);
         }
         drop(previous);
+        super::save_snapshot::images::prune_dead_cache();
         // coordinator has not installed coordinate context yet; do not reuse the old workspace's save credentials.
         self.saved_state = None;
         if self
@@ -206,7 +207,7 @@ impl Application {
             .ready
             .try_reserve(1)
             .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot reserve empty workspace guard"))?;
-        let document = self.prepare_window(State::new(None, false)?, false)?;
+        let document = self.prepare_empty_host_window()?;
         let unit = document.state.unit_id.clone();
         batch
             .candidate

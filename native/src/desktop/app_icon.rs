@@ -162,7 +162,7 @@ impl Icons {
 mod tests {
     use super::*;
 
-    fn ico_reference_frame(bytes: &[u8], desired: u32) -> &'static [u8] {
+    fn ico_reference_frame(bytes: &[u8], desired: u32) -> &[u8] {
         assert_eq!(&bytes[..4], &[0, 0, 1, 0]);
         let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
         let end = 6 + count * 16;
@@ -177,10 +177,7 @@ mod tests {
                     w < desired || h < desired,
                     w.abs_diff(desired) + h.abs_diff(desired),
                 );
-                // Safety in test: `bytes` comes from `include_bytes!` with `'static` lifetime.
-                let slice: &'static [u8] =
-                    unsafe { std::slice::from_raw_parts(bytes[off..off + len].as_ptr(), len) };
-                (score, slice)
+                (score, &bytes[off..off + len])
             })
             .min_by_key(|(score, _)| *score)
             .unwrap()

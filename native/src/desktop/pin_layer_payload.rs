@@ -6,10 +6,7 @@ use crate::{
 };
 use std::{
     path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::{atomic::AtomicBool, Arc},
 };
 
 pub(super) fn snapshot(state: &State) -> Result<(DocumentStamp, Editor)> {

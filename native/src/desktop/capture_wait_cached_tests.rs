@@ -57,7 +57,7 @@ fn hidden_cached_dialog_returns_unpublished_result_for_owner_acceptance() {
         settle(window.0, &input);
         assert!(input.job.borrow().is_none());
         assert_eq!(directory.entries(), 2);
-        let prepared = input.result.borrow_mut().take().unwrap().unwrap().unwrap();
+        let prepared = input.take_result().unwrap().unwrap().unwrap();
         drop(window);
         assert_eq!(directory.entries(), 2);
         let captured = prepared.commit(&AtomicBool::new(false), || true).unwrap();
@@ -92,7 +92,7 @@ fn hidden_cached_dialog_close_discards_pending_file_after_worker_returns() {
         assert_eq!(directory.entries(), 2);
         release.send(()).unwrap();
         settle(window.0, &input);
-        assert!(matches!(input.result.borrow_mut().take(), Some(Ok(None))));
+        assert!(matches!(input.take_result(), Some(Ok(None))));
         assert_eq!(directory.entries(), 1);
     }
 }

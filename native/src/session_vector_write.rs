@@ -13,7 +13,6 @@ pub mod mapping;
 pub use mapping::Mapping;
 #[path = "session_vector_write_order.rs"]
 pub mod order;
-pub use order::Plan as OrderPlan;
 
 const LIMIT: usize = 8 * 1024 * 1024;
 #[derive(Debug, PartialEq)]

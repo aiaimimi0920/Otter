@@ -36,6 +36,9 @@ impl Cascade {
         self.pages.iter().position(|page| page.drag.is_some())
     }
     pub(super) fn set_first(&mut self, level: usize, first: usize) -> Result<()> {
+        if level == 0 {
+            self.side.clear();
+        }
         self.pages.truncate(level + 1);
         let count = self.items(&self.pages[level].path).len();
         let page = &mut self.pages[level];

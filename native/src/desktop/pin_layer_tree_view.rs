@@ -246,6 +246,24 @@ unsafe fn refresh_snapshot(hwnd: HWND, host: &TreeHost, state: &State, dpi: u32)
     }
 }
 
+unsafe fn apply_scroll(hwnd: HWND, host: &TreeHost, requested: i32, dpi: u32) {
+    let mut cr = RECT::default();
+    let _ = GetClientRect(hwnd, &mut cr);
+    let layout = paint::compute_layout(cr, dpi);
+    let view_h = (layout.tree.bottom - layout.tree.top).max(1);
+    let Ok(mut snap) = host.snapshot.try_borrow_mut() else {
+        return;
+    };
+    let max_scroll = ((snap.rows.len() as i32) * layout.row_h - view_h).max(0);
+    let clamped = requested.clamp(0, max_scroll);
+    host.scroll.set(clamped);
+    if snap.scroll != clamped {
+        snap.scroll = clamped;
+        drop(snap);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
 pub(in crate::desktop) unsafe fn tree_window(root: HWND) -> Option<HWND> {
     let tree = HWND(GetPropW(root, CACHED_TREE).0);
     (is_tree_window(tree) && IsChild(root, tree).as_bool()).then_some(tree)

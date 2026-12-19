@@ -185,14 +185,23 @@ impl Panel {
                 if !self.saving && self.copy.is_none() && self.loading.deferred.is_none() {
                     m.apply_wheel(delta);
                 }
-                changed |= m.scroll != prev;
+                if m.scroll != prev {
+                    let mut cursor = POINT::default();
+                    if GetCursorPos(&mut cursor).is_ok() {
+                        m.clear_press_and_hover(POINT {
+                            x: cursor.x - b.left,
+                            y: cursor.y - b.top,
+                        });
+                    }
+                    changed = true;
+                }
             }
             while let Some((msg, w, p)) = menu.side.events.pop_front() {
                 let p = POINT {
                     x: p.x - b.left,
                     y: p.y - b.top,
                 };
-                if msg == WM_KEYDOWN && w == 27 && m.query.is_empty() {
+                if msg == WM_KEYDOWN && matches!(w, 27 | 0x25) && m.query.is_empty() {
                     menu.side.clear();
                     return Ok(());
                 }
@@ -201,6 +210,8 @@ impl Panel {
                     if let Some(hit) = m.input(msg, w, p, GetKeyState(VK_CONTROL.0 as i32) < 0) {
                         self.action(&mut m, hit)?;
                     }
+                } else if msg == WM_LBUTTONUP {
+                    m.release_capture_state();
                 }
                 let next = (m.scroll, m.hot, m.scroll_hot, m.scroll_drag.is_some());
                 changed |= msg != WM_MOUSEMOVE || prev != next;

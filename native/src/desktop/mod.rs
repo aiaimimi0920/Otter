@@ -123,6 +123,7 @@ mod pin_egress_dialog_state;
 mod pin_egress_ocr;
 mod pin_egress_shortcuts;
 mod pin_export_zoom;
+#[cfg(test)]
 mod pin_layer_panel;
 mod pin_palette_card;
 mod pin_palette_dock;

@@ -44,14 +44,15 @@ impl Status {
         matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
+#[cfg_attr(test, serde(rename_all = "camelCase"))]
 pub struct Reply {
     pub protocol_version: String,
     pub owner: Owner,
     pub sequence: u64,
     pub status: Status,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     pub output: Option<Value>,
     pub error: Option<String>,
     pub progress: Option<Value>,
@@ -68,9 +69,11 @@ otter_core::impl_json_object! {
     }
 }
 fn bounded(value: &Option<Value>, limit: usize) -> bool {
-    value
-        .as_ref()
-        .is_none_or(|v| otter_core::json_utf8::to_vec(v).is_ok_and(|bytes| bytes.len() <= limit))
+    value.as_ref().is_none_or(|v| {
+        otter_core::json_utf8::JsonByteLimit::count(limit)
+            .write_json(v)
+            .is_ok()
+    })
 }
 fn identifier(value: &str) -> bool {
     !value.is_empty()

@@ -110,13 +110,9 @@ impl Prepared {
             None
         } else {
             let value = serde_json::to_value(self.attachments).map_err(|_| Error::Wire)?;
-            if otter_core::json_utf8::to_vec(&value)
-                .map_err(|_| Error::Wire)?
-                .len()
-                > catalog::MAX_BYTES
-            {
-                return Err(Error::Limit);
-            }
+            otter_core::json_utf8::JsonByteLimit::count(catalog::MAX_BYTES)
+                .write_json(&value)
+                .map_err(|_| Error::Limit)?;
             Some(value)
         };
         let image = self

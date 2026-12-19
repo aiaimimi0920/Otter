@@ -11,10 +11,7 @@ use otter_core::{
     print_ink_saver,
     print_page_plan::{self, Device, PaginationMode, Plan, Rect, Settings},
 };
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{path::PathBuf, sync::atomic::AtomicBool};
 use windows::core::{Error, Result};
 use windows::Win32::Foundation::E_FAIL;
 

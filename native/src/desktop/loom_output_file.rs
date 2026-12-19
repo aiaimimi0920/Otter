@@ -2,11 +2,7 @@
 use super::{image::Image, loom_output_inline, Apartment};
 use crate::{pixels::Pixels, session_file_write::Staged};
 use serde_json::Value;
-use std::{
-    io,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{io, path::Path, sync::atomic::AtomicBool};
 use windows::{
     core::{w, Error, Result, PCWSTR},
     Win32::{

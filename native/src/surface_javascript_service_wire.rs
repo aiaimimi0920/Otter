@@ -96,82 +96,61 @@ impl<'de> Deserialize<'de> for ResultValue {
                 self,
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
-                use serde::de::Error as _;
+                use otter_core::json_obj::{
+                    check_variant_mask, miss, next_key_slice, set_field, set_seed, unknown_variant,
+                    BorrowCow,
+                };
+                const KEYS: &[&str] = &["status", "output", "image", "error"];
+                let mut seen = 0u64;
+                let mut hint = 0usize;
                 let mut status: Option<std::borrow::Cow<'de, str>> = None;
                 let mut output: Option<Value> = None;
                 let mut image: Option<super::images::Header> = None;
                 let mut error: Option<String> = None;
-                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "status" => {
-                            if status.replace(map.next_value()?).is_some() {
-                                return Err(A::Error::duplicate_field("status"));
-                            }
-                        }
-                        "output" => {
-                            if output.replace(map.next_value::<Value>()?).is_some() {
-                                return Err(A::Error::duplicate_field("output"));
-                            }
-                        }
-                        "image" => {
-                            if image.replace(map.next_value()?).is_some() {
-                                return Err(A::Error::duplicate_field("image"));
-                            }
-                        }
-                        "error" => {
-                            if error.replace(map.next_value()?).is_some() {
-                                return Err(A::Error::duplicate_field("error"));
-                            }
-                        }
-                        other => {
-                            return Err(A::Error::unknown_field(
-                                other,
-                                &["status", "output", "image", "error"],
-                            ))
-                        }
+                while let Some(idx) = next_key_slice(&mut map, KEYS, true, &mut hint)? {
+                    match idx {
+                        0 => set_seed(
+                            &mut map,
+                            &mut status,
+                            &mut seen,
+                            0,
+                            "status",
+                            BorrowCow::new(),
+                        )?,
+                        1 => set_field(&mut map, &mut output, &mut seen, 1, "output")?,
+                        2 => set_field(&mut map, &mut image, &mut seen, 2, "image")?,
+                        _ => set_field(&mut map, &mut error, &mut seen, 3, "error")?,
                     }
                 }
-                let status = status.ok_or_else(|| A::Error::missing_field("status"))?;
+                let status = status.ok_or_else(|| miss("status"))?;
                 match status.as_ref() {
                     "succeeded" => {
-                        if image.is_some() {
-                            return Err(A::Error::unknown_field("image", &["status", "output"]));
-                        }
-                        if error.is_some() {
-                            return Err(A::Error::unknown_field("error", &["status", "output"]));
-                        }
+                        check_variant_mask(seen, 0b0011, 0b0011, KEYS, &["status", "output"])?;
                         Ok(ResultValue::Succeeded {
-                            output: output.ok_or_else(|| A::Error::missing_field("output"))?,
+                            output: output.unwrap(),
                         })
                     }
                     "image" => {
-                        if error.is_some() {
-                            return Err(A::Error::unknown_field(
-                                "error",
-                                &["status", "output", "image"],
-                            ));
-                        }
+                        check_variant_mask(
+                            seen,
+                            0b0111,
+                            0b0111,
+                            KEYS,
+                            &["status", "output", "image"],
+                        )?;
                         Ok(ResultValue::Image {
-                            output: output.ok_or_else(|| A::Error::missing_field("output"))?,
-                            image: image.ok_or_else(|| A::Error::missing_field("image"))?,
+                            output: output.unwrap(),
+                            image: image.unwrap(),
                             png: None,
                         })
                     }
                     "failed" => {
-                        if output.is_some() {
-                            return Err(A::Error::unknown_field("output", &["status", "error"]));
-                        }
-                        if image.is_some() {
-                            return Err(A::Error::unknown_field("image", &["status", "error"]));
-                        }
+                        check_variant_mask(seen, 0b1001, 0b1001, KEYS, &["status", "error"])?;
                         Ok(ResultValue::Failed {
-                            error: error.ok_or_else(|| A::Error::missing_field("error"))?,
+                            error: error.unwrap(),
                         })
                     }
-                    other => Err(A::Error::unknown_variant(
-                        other,
-                        &["succeeded", "image", "failed"],
-                    )),
+                    other => Err(unknown_variant(other, &["succeeded", "image", "failed"])),
                 }
             }
         }
@@ -182,13 +161,9 @@ impl ResultValue {
     pub fn validate(&self) -> io::Result<()> {
         match self {
             Self::Succeeded { output } | Self::Image { output, .. } => {
-                if crate::json_utf8::to_vec(output)
-                    .map_err(|_| super::invalid())?
-                    .len()
-                    > MAX_JSON
-                {
-                    return Err(super::invalid());
-                }
+                crate::json_utf8::JsonByteLimit::count(MAX_JSON)
+                    .write_json(output)
+                    .map_err(|_| super::invalid())?;
             }
             Self::Failed { error } => {
                 if error.is_empty()

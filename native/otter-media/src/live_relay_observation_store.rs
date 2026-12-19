@@ -1,9 +1,9 @@
 //! Shared validation for snapshots and deltas; a transaction copy clones at most 256 Arcs, not large observation values.
 use super::*;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Default)]
 pub struct Observations {
-    values: HashMap<String, Arc<Observation>>,
+    values: BTreeMap<String, Arc<Observation>>,
 }
 struct Snapshot {
     observations: Vec<Observation>,

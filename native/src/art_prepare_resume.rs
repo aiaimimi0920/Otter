@@ -50,7 +50,6 @@ impl Prepared {
             }
         };
         let body = package::request::PrepareBody {
-            protocol_version: grant::package::visibility::PREPARE,
             binding: &request.binding,
             permissions: &request.permissions,
             services: &request.services,

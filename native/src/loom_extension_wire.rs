@@ -76,29 +76,52 @@ fn response(
     expected: &str,
     snapshot: &mut Option<Arc<Snapshot>>,
 ) -> Result<Option<Box<RawValue>>, Error> {
-    let envelope: Value = serde_json::from_str(value).map_err(|_| Error::Wire)?;
-    if !envelope.is_object() {
-        return Err(Error::Wire);
+    use std::borrow::Cow;
+    struct SnapshotParams<'a> {
+        snapshot: Option<&'a RawValue>,
     }
-    if envelope["protocol"] == catalog::PROTOCOL
-        && envelope["method"] == "loom.extension.snapshot.updated"
+    otter_core::impl_json_object! {
+        for SnapshotParams<'a> (allow_unknown) {
+            def "snapshot" => snapshot: Option<&'a RawValue>,
+        }
+    }
+    struct Header<'a> {
+        protocol: Option<Cow<'a, str>>,
+        method: Option<Cow<'a, str>>,
+        api_version: Option<Cow<'a, str>>,
+        request_id: Option<Cow<'a, str>>,
+        params: Option<SnapshotParams<'a>>,
+    }
+    otter_core::impl_json_object! {
+        for Header<'a> (allow_unknown) {
+            def "protocol" => protocol: Option<Cow<'a, str>> [seed otter_core::json_obj::BorrowOptCow::new()],
+            def "method" => method: Option<Cow<'a, str>> [seed otter_core::json_obj::BorrowOptCow::new()],
+            def "apiVersion" => api_version: Option<Cow<'a, str>> [seed otter_core::json_obj::BorrowOptCow::new()],
+            def "requestId" => request_id: Option<Cow<'a, str>> [seed otter_core::json_obj::BorrowOptCow::new()],
+            def "params" => params: Option<SnapshotParams<'a>>,
+        }
+    }
+    let envelope: Header<'_> = serde_json::from_str(value).map_err(|_| Error::Wire)?;
+    if envelope.protocol.as_deref() == Some(catalog::PROTOCOL)
+        && envelope.method.as_deref() == Some("loom.extension.snapshot.updated")
     {
-        if envelope["apiVersion"] != catalog::API {
+        if envelope.api_version.as_deref() != Some(catalog::API) {
             return Err(Error::Unsupported);
         }
         if let Some(previous) = snapshot.as_ref() {
-            let next = Snapshot::parse(
-                &crate::json_utf8::to_vec(&envelope["params"]["snapshot"])
-                    .map_err(|_| Error::Wire)?,
-            )
-            .map_err(Error::Snapshot)?;
+            let raw = envelope
+                .params
+                .and_then(|p| p.snapshot)
+                .map(RawValue::get)
+                .unwrap_or("null");
+            let next = Snapshot::parse(raw.as_bytes()).map_err(Error::Snapshot)?;
             if next.generation() > previous.generation() {
                 *snapshot = Some(Arc::new(next));
             }
         }
         return Ok(None);
     }
-    if envelope["requestId"] != expected {
+    if envelope.request_id.as_deref() != Some(expected) {
         return Ok(None);
     }
     let response: Response = serde_json::from_str(value).map_err(|_| Error::Wire)?;

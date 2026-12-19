@@ -105,11 +105,8 @@ unsafe fn route_tree(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, ptr: usize) -
             let delta = ((wp.0 >> 16) as i16) as i32;
             let dpi = GetDpiForWindow(hwnd).max(96);
             let step = paint::px(26, dpi);
-            host.scroll
-                .set((host.scroll.get() - (delta * step) / 120).max(0));
-            if let Some(state) = menu::active_state(host) {
-                super::refresh_snapshot(hwnd, host, state, dpi);
-            }
+            let next = (host.scroll.get() - (delta * step) / 120).max(0);
+            super::apply_scroll(hwnd, host, next, dpi);
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
@@ -214,10 +211,7 @@ unsafe fn handle_mouse_move(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) 
     if let Some(drag) = host.scroll_drag.get() {
         let count = host.snapshot.try_borrow().map_or(0, |s| s.rows.len());
         if let Some(next) = paint::layout::scrollbar_drag_to(&layout, count, drag, pt.y, dpi) {
-            host.scroll.set(next);
-            if let Some(state) = menu::active_state(host) {
-                super::refresh_snapshot(hwnd, host, state, dpi);
-            }
+            super::apply_scroll(hwnd, host, next, dpi);
         }
         return;
     }
@@ -309,10 +303,7 @@ unsafe fn handle_left_down(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
                 let _ = SetCapture(hwnd);
             }
             paint::layout::ScrollHit::Jump(next) => {
-                host.scroll.set(next);
-                if let Some(state) = menu::active_state(host) {
-                    super::refresh_snapshot(hwnd, host, state, dpi);
-                }
+                super::apply_scroll(hwnd, host, next, dpi);
             }
         }
         return;

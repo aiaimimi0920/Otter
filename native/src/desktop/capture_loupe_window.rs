@@ -78,6 +78,12 @@ impl Hud {
         )?);
         SetPropW(window.0, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
         SetWindowDisplayAffinity(window.0, WDA_EXCLUDEFROMCAPTURE)?;
+        let mut affinity = 0;
+        if GetWindowDisplayAffinity(window.0, &mut affinity).is_err()
+            || affinity != WDA_EXCLUDEFROMCAPTURE.0
+        {
+            return Err(Error::new(E_FAIL, "Picker HUD exclusion was not applied"));
+        }
         SetLayeredWindowAttributes(window.0, COLORREF(0), 255, LWA_ALPHA)?;
         paint::attach(window.0, self.picture.clone())?;
         let hwnd = window.0;
@@ -209,6 +215,7 @@ impl Hud {
         let mut p = POINT::default();
         if GetCursorPos(&mut p).is_ok() {
             if let Err(e) = self.refresh_at(p, selection, frozen, lock) {
+                self.hidden.set(true);
                 self.hide();
                 eprintln!("native-picker-hud: {e}");
             }
@@ -313,6 +320,8 @@ pub(super) unsafe fn copy_sample(
 }
 impl Drop for Hud {
     fn drop(&mut self) {
+        // Stop and join the background sampler before destroying the popup HWND.
+        let _ = self.sampler.take();
         let hwnd = self.hwnd();
         if !hwnd.is_invalid() {
             unsafe {
@@ -380,6 +389,7 @@ impl Selector {
                         rect,
                         image.map(|i| (i, origin)),
                     ) {
+                        h.hidden.set(true);
                         h.hide();
                         eprintln!("native-picker-hud: {e}");
                     }

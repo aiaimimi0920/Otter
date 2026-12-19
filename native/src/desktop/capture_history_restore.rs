@@ -5,10 +5,7 @@ use crate::{
 };
 use std::{
     path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::{atomic::AtomicBool, Arc},
 };
 use windows::{
     core::{Error, Result},

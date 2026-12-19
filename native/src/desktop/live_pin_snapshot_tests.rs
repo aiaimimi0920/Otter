@@ -31,7 +31,8 @@ fn live_pin_refresh_resizes_and_mirrors_new_pixels_and_preserves_overlay() {
             .collect::<Vec<_>>()
             .into(),
     };
-    let (next, image) = refresh(editor.export_snapshot(), image, || false).unwrap();
+    let (next, image) =
+        refresh(editor.export_snapshot(), image, &crate::blur::NEVER_CANCEL).unwrap();
     assert_eq!((image.width, image.height), (2, 2));
     assert_eq!(&image.pixels[..], &[60, 0, 0, 255, 20, 0, 0, 255].repeat(2));
     assert!(next
@@ -69,7 +70,7 @@ fn live_pin_refresh_recomputes_blur_and_adoption_preserves_undo() {
         height: 16,
         pixels: [0, 255, 0, 255].repeat(256).into(),
     };
-    let (next, _) = refresh(editor.export_snapshot(), image, || false).unwrap();
+    let (next, _) = refresh(editor.export_snapshot(), image, &crate::blur::NEVER_CANCEL).unwrap();
     let expected = crate::blur::region_precise(
         &[0, 255, 0, 255].repeat(256).into(),
         (16, 16),

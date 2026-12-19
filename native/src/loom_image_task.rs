@@ -308,13 +308,7 @@ impl Target {
                 })
                 .map_err(|_| Fault::Offline)?,
         )?;
-        let identity = local.request("/v1/otter/identity", None, cancel)?;
-        let loom_id = identity["loomId"]
-            .as_str()
-            .filter(|s| crate::projection_delivery::share::loom_id(s))
-            .filter(|_| identity["protocolVersion"] == "loom.connection.v1")
-            .ok_or(Fault::Invalid)?
-            .to_owned();
+        let loom_id = local.loom_identity(cancel)?;
         Ok((local, loom_id))
     }
 
@@ -329,6 +323,7 @@ impl Target {
         })
     }
 
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
     pub(crate) fn execute(
         &self,
         input: Input,
@@ -377,8 +372,11 @@ impl Target {
         let request_id = encode::request_id()?;
         let wire = input.encode(&self.caps, &request_id, cancel)?;
         self.authorize(cancel, recheck)?;
-        let query = serde_json::to_vec(&serde_json::json!({"version":1,"requestId":request_id}))
-            .map_err(|_| Fault::Invalid)?;
+        let query = otter_core::json_vec_obj! {
+            "version" => 1u32,
+            "requestId" => request_id.as_str(),
+        }
+        .map_err(|_| Fault::Invalid)?;
         let deadline = Instant::now() + Duration::from_secs(self.caps.timeout_seconds + 10);
         let first = self.local.image_task(Route::Submit, &wire.bytes, cancel);
         drop(wire);
@@ -401,6 +399,7 @@ impl Target {
     }
 }
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[derive(Clone)]
 pub(crate) struct Input {
     pub image: Image,

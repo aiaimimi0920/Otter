@@ -78,7 +78,6 @@ impl Renewal {
                 .to_owned()
         };
         let request = package::request::PrepareBody {
-            protocol_version: visibility::PREPARE,
             binding: current,
             permissions: &self.request.permissions,
             services: &self.request.services,

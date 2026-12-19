@@ -5,10 +5,7 @@ use super::{Application, DocumentWindow, State};
 mod tests;
 use crate::{
     desktop::{
-        file_dialog,
-        image::Image,
-        modal_message, pin_egress_shortcuts as egress,
-        pin_layer_panel::{Action, Panel},
+        file_dialog, image::Image, modal_message, pin_egress_shortcuts as egress,
         pin_palette_source::Source,
     },
     editor::{DocumentStamp, Editor, PreparedPinLayers as Prepared},
@@ -326,51 +323,6 @@ pub(in crate::desktop) unsafe fn execute_tree_command(
     }
 }
 
-#[inline(never)]
-unsafe fn apply_panel_action(
-    app: &mut Application,
-    hwnd: HWND,
-    frozen: Frozen,
-    action: Action,
-) -> Result<()> {
-    let d = document(app, hwnd)?;
-    if !frozen.stamp.matches(&d.state.canvas.borrow().editor) {
-        return Err(stale());
-    }
-    match action {
-        Action::Undo | Action::Redo => history::step(app, hwnd, matches!(action, Action::Redo)),
-        Action::Ai(_) => ai(app, hwnd),
-        Action::Drop { point, copy, layer } => {
-            transfer::drop_layer(app, hwnd, frozen, point, copy, layer)
-        }
-        Action::Edit(edit @ (Edit::Select(_) | Edit::Rename(_) | Edit::ToggleLock))
-            if d.state.canvas.borrow().editor.pin_layers().is_some() =>
-        {
-            let out = d
-                .state
-                .canvas
-                .borrow_mut()
-                .editor
-                .edit_pin_metadata(edit)
-                .map_err(failure);
-            if out.is_ok() {
-                let _ = crate::desktop::pin_window::stationary::refresh(hwnd, &d.state);
-                crate::desktop::tool_panel::refresh(hwnd);
-            }
-            out
-        }
-        Action::Edit(edit) => worker::run(d, move |stop| {
-            let stack = frozen.stack.edited(edit).map_err(failure)?;
-            worker::compose(frozen.stamp, stack, stop)
-        })
-        .and_then(|plan| apply(app, hwnd, plan)),
-        Action::Paste | Action::Import => {
-            worker::import(d, frozen, matches!(action, Action::Paste))
-                .and_then(|plan| plan.map_or(Ok(()), |plan| apply(app, hwnd, plan)))
-        }
-    }
-}
-
 pub(super) unsafe fn open(app: &mut Application, hwnd: HWND, command: usize) -> Result<()> {
     if command == AI {
         return ai(app, hwnd);
@@ -379,36 +331,7 @@ pub(super) unsafe fn open(app: &mut Application, hwnd: HWND, command: usize) -> 
         let d = document(app, hwnd)?;
         return crate::desktop::pin_settings::open_layers(hwnd, &d.state);
     }
-    let mut panel = Panel::default();
-    loop {
-        let d = document(app, hwnd)?;
-        let frozen = Frozen::capture(d)?;
-        let (undo, redo) = d.state.canvas.borrow().editor.history_state();
-        let action = {
-            let _guard = file_dialog::Guard::begin(&d.state.file_dialog).ok_or_else(stale)?;
-            panel.show(hwnd, &frozen.stack, &frozen.preview, undo, redo)
-        };
-        let Some(action) = action else { return Ok(()) };
-        let result = apply_panel_action(app, hwnd, frozen, action);
-        if !app
-            .documents
-            .iter()
-            .any(|d| d.window.0 == hwnd && d.is_alive())
-        {
-            return result;
-        }
-        if let Err(error) = result {
-            if error.code() == E_ABORT {
-                return Err(error);
-            }
-            modal_message::show(
-                Some(hwnd),
-                error.message().to_string(),
-                tr("pin-layers-title"),
-                MB_OK | MB_ICONWARNING,
-            );
-        }
-    }
+    Ok(())
 }
 
 fn candidate_stack(result: Candidate) -> Result<LayerStack> {

@@ -31,16 +31,16 @@ pub(super) struct Decision {
     pub challenge: Challenge,
     pub approve: bool,
 }
-struct Envelope {
+struct Envelope<'a> {
     protocol_version: String,
-    reply: Reply,
+    reply: &'a serde_json::value::RawValue,
     image: Option<image_output::Image>,
     confirmation: Option<Challenge>,
 }
 otter_core::impl_json_object! {
-    for Envelope (deny_unknown) {
+    for Envelope<'a> (deny_unknown) {
         req "protocolVersion" => protocol_version: String,
-        req "reply" => reply: Reply,
+        req "reply" => reply: &'a serde_json::value::RawValue,
         def "image" => image: Option<image_output::Image>,
         def "confirmation" => confirmation: Option<Challenge>,
     }
@@ -124,12 +124,13 @@ impl Call<'_> {
         if bytes.len() > MAX_REPLY {
             return Err(Error::Limit);
         }
-        let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
+        let envelope: Envelope<'_> =
+            crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
         if envelope.protocol_version != PROTOCOL {
             return Err(Error::Identity);
         }
         let reply = Reply::parse(
-            &crate::json_utf8::to_vec(&envelope.reply).map_err(|_| Error::Wire)?,
+            envelope.reply.get().as_bytes(),
             &self.owner,
             self.prior.as_ref(),
         )?;

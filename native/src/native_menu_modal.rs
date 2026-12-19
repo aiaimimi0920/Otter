@@ -295,8 +295,9 @@ fn run_updated_with(
                 break;
             }
             if menu.side.anchor.is_some()
-                && matches!(message.message, WM_CHAR | WM_KEYDOWN)
-                && !(message.message == WM_KEYDOWN && message.wParam.0 == 0x79)
+                && matches!(message.message, wm::WM_CHAR | wm::WM_KEYDOWN)
+                && !(message.message == WM_KEYDOWN
+                    && matches!(message.wParam.0, 0x12 | 0x79 | 0x26 | 0x28))
             {
                 if message.message == WM_KEYDOWN && !matches!(message.wParam.0, 8 | 13 | 27) {
                     unsafe {
@@ -322,10 +323,21 @@ fn run_updated_with(
                 }
                 WM_CHAR | WM_SYSCHAR => menu.character(message.wParam.0 as u16)?,
                 WM_KEYUP | WM_SYSKEYUP => {}
-                WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                wm::WM_LBUTTONDOWN
+                | wm::WM_LBUTTONDBLCLK
+                | wm::WM_RBUTTONDOWN
+                | wm::WM_RBUTTONDBLCLK => {
                     if pressed_button.is_none() {
-                        pressed_button = Some(message.message);
-                        menu.pointer(&message)?;
+                        let mut normalized = message;
+                        normalized.message =
+                            if matches!(message.message, wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK)
+                            {
+                                WM_LBUTTONDOWN
+                            } else {
+                                WM_RBUTTONDOWN
+                            };
+                        pressed_button = Some(normalized.message);
+                        menu.pointer(&normalized)?;
                     }
                 }
                 WM_LBUTTONUP | WM_RBUTTONUP => {

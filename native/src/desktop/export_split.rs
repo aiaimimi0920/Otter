@@ -10,7 +10,7 @@ use crate::{
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
 use windows::{
     core::{Error, Result as WinResult, HSTRING},

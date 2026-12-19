@@ -118,36 +118,43 @@ impl<'de> Deserialize<'de> for Stage {
                 self,
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
-                use serde::de::Error as _;
+                use otter_core::json_obj::{
+                    check_variant_mask, miss, next_key_slice, set_field, set_seed, unknown_variant,
+                    BorrowCow,
+                };
+                const KEYS: &[&str] = &["state", "revision"];
+                let mut seen = 0u64;
+                let mut hint = 0usize;
                 let mut state: Option<std::borrow::Cow<'de, str>> = None;
                 let mut revision: Option<u64> = None;
-                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "state" => {
-                            if state.replace(map.next_value()?).is_some() {
-                                return Err(A::Error::duplicate_field("state"));
-                            }
-                        }
-                        "revision" => {
-                            if revision.replace(map.next_value()?).is_some() {
-                                return Err(A::Error::duplicate_field("revision"));
-                            }
-                        }
-                        other => {
-                            return Err(A::Error::unknown_field(other, &["state", "revision"]))
-                        }
+                while let Some(idx) = next_key_slice(&mut map, KEYS, true, &mut hint)? {
+                    match idx {
+                        0 => set_seed(
+                            &mut map,
+                            &mut state,
+                            &mut seen,
+                            0,
+                            "state",
+                            BorrowCow::new(),
+                        )?,
+                        _ => set_field(&mut map, &mut revision, &mut seen, 1, "revision")?,
                     }
                 }
-                let state = state.ok_or_else(|| A::Error::missing_field("state"))?;
-                match (state.as_ref(), revision) {
-                    ("notStarted", None) => Ok(Stage::NotStarted),
-                    ("failed", None) => Ok(Stage::Failed),
-                    ("notStarted" | "failed", Some(_)) => {
-                        Err(A::Error::unknown_field("revision", &["state"]))
+                let state = state.ok_or_else(|| miss("state"))?;
+                match state.as_ref() {
+                    "notStarted" => {
+                        check_variant_mask(seen, 0b01, 0b01, KEYS, &["state"])?;
+                        Ok(Stage::NotStarted)
                     }
-                    ("succeeded", Some(rev)) => Ok(Stage::Succeeded(rev)),
-                    ("succeeded", None) => Err(A::Error::missing_field("revision")),
-                    (other, _) => Err(A::Error::unknown_variant(
+                    "failed" => {
+                        check_variant_mask(seen, 0b01, 0b01, KEYS, &["state"])?;
+                        Ok(Stage::Failed)
+                    }
+                    "succeeded" => {
+                        check_variant_mask(seen, 0b11, 0b11, KEYS, KEYS)?;
+                        Ok(Stage::Succeeded(revision.unwrap()))
+                    }
+                    other => Err(unknown_variant(
                         other,
                         &["notStarted", "failed", "succeeded"],
                     )),

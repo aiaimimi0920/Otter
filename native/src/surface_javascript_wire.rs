@@ -348,18 +348,34 @@ otter_core::impl_json_object! {
         req "resizeObserved" => resize_observed: bool,
     }
 }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 pub(crate) struct Response {
     pub sequence: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<service::Call>,
     // Failures return only fixed statuses; never leak plugin source, snapshots, or sensitive exception values into parent-side logs.
     pub output: Option<Output>,
     // Only library-test children deliver fixed diagnostics; actual product bytes/protocols gain no such field.
     #[cfg(test)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<diagnostics::Report>,
+}
+#[cfg(not(test))]
+otter_core::impl_json_object! {
+    for Response (deny_unknown) {
+        req "sequence" => sequence: u64,
+        def "service" => service: Option<service::Call>,
+        def "output" => output: Option<Output>,
+    }
+}
+#[cfg(test)]
+otter_core::impl_json_object! {
+    for Response (deny_unknown) {
+        req "sequence" => sequence: u64,
+        def "service" => service: Option<service::Call>,
+        def "output" => output: Option<Output>,
+        def "diagnostic" => diagnostic: Option<diagnostics::Report>,
+    }
 }
 pub(crate) fn invalid() -> io::Error {
     io::Error::new(

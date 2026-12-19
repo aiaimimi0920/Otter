@@ -212,7 +212,7 @@ pub(super) unsafe fn paint(hdc: HDC, client: RECT, snap: &Snapshot, dpi: u32) {
     let content_h = (snap.rows.len() as i32) * geom.row_h;
     let view_h = (geom.tree.bottom - geom.tree.top).max(1);
     let row_right = if content_h > view_h {
-        (geom.tree.right - px(5, dpi)).max(geom.tree.left + 8)
+        (geom.tree.right - px(6, dpi)).max(geom.tree.left + 8)
     } else {
         geom.tree.right
     };
