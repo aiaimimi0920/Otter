@@ -34,8 +34,25 @@ pub fn to_dyn_writer(mut writer: &mut dyn Write, value: &impl Serialize) -> serd
 /// Type-erased compact UTF-8 JSON value writer into a shared `Vec<u8>` buffer.
 /// Avoids intermediate `serde_json::Value` / `BTreeMap` allocations and per-call-site
 /// struct `Serialize` monomorphizations or `Drop` unwind pads when encoding JSON objects.
-pub trait JsonField {
+/// Custom field values use `Serialize`; raw byte writers are internal.
+/// ```compile_fail
+/// use otter_core::json_utf8::JsonField;
+/// struct Direct;
+/// impl JsonField for Direct {
+///     fn write_json_field(&self, out: &mut Vec<u8>) -> serde_json::Result<()> {
+///         out.extend_from_slice(b"42"); Ok(())
+///     }
+/// }
+/// ```
+pub trait JsonField: sealed::JsonField {
     fn write_json_field(&self, out: &mut Vec<u8>) -> serde_json::Result<()>;
+}
+
+// encode_obj_string relies on *every* writer emitting UTF-8, including nested objects.
+mod sealed {
+    pub trait JsonField {}
+    impl<T: serde::Serialize + ?Sized> JsonField for T {}
+    impl JsonField for super::NestedObj<'_> {}
 }
 
 impl<T: Serialize + ?Sized> JsonField for T {

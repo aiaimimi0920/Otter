@@ -22,7 +22,7 @@ fn extract_clipboard_text(outcome: &Outcome) -> Option<String> {
 
 fn extract_block_lines(body: &Value) -> Option<String> {
     let blocks = body.get("textBlocks").and_then(Value::as_array)?;
-    let mut lines: Vec<(usize, f64, f64, &str)> = blocks
+    let lines: Vec<(f64, f64, &str)> = blocks
         .iter()
         .filter_map(|block| {
             let text = block
@@ -44,16 +44,33 @@ fn extract_block_lines(body: &Value) -> Option<String> {
                 .unwrap_or(0.0);
             Some((y, x, text))
         })
-        .enumerate()
-        .map(|(idx, (y, x, text))| (idx, y, x, text))
         .collect();
-    otter_core::sort::by(&mut lines, &mut |a, b| {
-        a.1.total_cmp(&b.1)
-            .then_with(|| a.2.total_cmp(&b.2))
-            .then_with(|| a.0.cmp(&b.0))
+    match lines.as_slice() {
+        [] => return None,
+        [(_, _, text)] => return Some((*text).to_owned()),
+        _ => {}
+    }
+    // Preserve source order for equal geometry; emit directly in that order instead of
+    // permuting the records, collecting a second list and copying the joined text again.
+    let order = otter_core::sort::indices_by(lines.len(), &mut |a, b| {
+        lines[a]
+            .0
+            .total_cmp(&lines[b].0)
+            .then_with(|| lines[a].1.total_cmp(&lines[b].1))
+            .then_with(|| a.cmp(&b))
     });
-    let joined: Vec<&str> = lines.into_iter().map(|(_, _, _, text)| text).collect();
-    non_blank(&joined.join("\n"))
+    let len = lines
+        .iter()
+        .try_fold(lines.len() - 1, |n, line| n.checked_add(line.2.len()))?;
+    let mut joined = String::new();
+    joined.try_reserve_exact(len).ok()?;
+    for i in order {
+        if !joined.is_empty() {
+            joined.push('\n');
+        }
+        joined.push_str(lines[i].2);
+    }
+    Some(joined)
 }
 
 fn extract_attachment_text(outcome: &Outcome) -> Option<String> {
@@ -95,6 +112,22 @@ pub(super) fn extract_text(outcome: &Outcome) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn equal_or_missing_coordinates_keep_source_order_and_whitespace() {
+        let body = json!({"textBlocks": [
+            {"text": "\n一  "}, {"text": " \t"}, {"text": "  二\r\n"}, {"text": "三\n四"}
+        ]});
+        assert_eq!(
+            extract_block_lines(&body).as_deref(),
+            Some("一  \n  二\n三\n四")
+        );
+        assert_eq!(extract_block_lines(&json!({"textBlocks": []})), None);
+        assert_eq!(
+            extract_block_lines(&json!({"textBlocks": [{"text":"\n a \r"}]})).as_deref(),
+            Some(" a ")
+        );
+    }
 
     #[test]
     fn block_fallback_sorts_by_top_then_left_and_ignores_blank_entries() {

@@ -40,8 +40,8 @@ DOMAIN_RULES = (
     (("native/src/tile_", "native/src/desktop/tile_"), "tile_"),
     (("native/src/native_menu",), "native_menu"),
     # Side panels share capture/keyboard routing with the native cascade.
-    (("native/src/desktop/tray_library_flyout", "native/src/desktop/popup_menu",
-      "native/src/desktop/context_menu"), "native_menu"),
+    (("native/src/desktop/tray_library_flyout", "native/src/desktop/scrollbar_motion",
+      "native/src/desktop/popup_menu", "native/src/desktop/context_menu"), "native_menu"),
     (("native/src/desktop/loom_mcp_pointer",), "loom_mcp|mcp_context"),
     (("native/src/desktop/pin_settings_target", "native/src/desktop/pin_targets_"),
      "projection_|device_"),

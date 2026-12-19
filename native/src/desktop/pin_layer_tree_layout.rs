@@ -170,6 +170,31 @@ fn scrollbar_press_drag_and_lock_column_stay_disjoint_when_overflowing() {
     );
 }
 
+// At 400% scaling this narrow viewport leaves a one-pixel thumb travel.
+// Capture can continue beyond the window when dragging across several monitors.
+#[test]
+fn short_tree_long_drag_clamps_to_the_direction_of_motion() {
+    let layout = compute_layout(
+        RECT {
+            left: 0,
+            top: 0,
+            right: 400,
+            bottom: 121,
+        },
+        384,
+    );
+    let (_, _, max, travel) = scrollbar_metrics(&layout, 4096, 0, 384).unwrap();
+    assert_eq!(travel, 1);
+    assert_eq!(
+        scrollbar_drag_to(&layout, 4096, (50, 0), 8250, 384),
+        Some(max)
+    );
+    assert_eq!(
+        scrollbar_drag_to(&layout, 4096, (50, max), -8150, 384),
+        Some(0)
+    );
+}
+
 pub(in crate::desktop) fn scrollbar_metrics(
     layout: &Layout,
     row_count: usize,
@@ -242,10 +267,7 @@ pub(in crate::desktop) fn scrollbar_drag_to(
     dpi: u32,
 ) -> Option<i32> {
     let (_, _, max_s, travel) = scrollbar_metrics(layout, row_count, start_s, dpi)?;
-    (travel > 0).then(|| {
-        let delta = ((i64::from(y - start_y) * i64::from(max_s)) / i64::from(travel)) as i32;
-        (start_s + delta).clamp(0, max_s)
-    })
+    crate::desktop::scrollbar_motion::offset(start_y, start_s, y, max_s, travel)
 }
 
 pub(in crate::desktop) fn hit_test(

@@ -118,10 +118,13 @@ pub(super) unsafe fn on_mouse_move(hwnd: HWND, state: &State, lp: LPARAM) {
     }
     if let Some((start_y, start_scroll)) = state.grid.borrow().scroll_drag {
         if let Some((_, _, travel)) = metrics.scrollbar_metrics(state.scroll.get()) {
-            if travel > 0 {
-                let delta = ((i64::from(pt.y - start_y) * i64::from(metrics.max_scroll))
-                    / i64::from(travel)) as i32;
-                let next = (start_scroll + delta).clamp(0, metrics.max_scroll);
+            if let Some(next) = crate::desktop::scrollbar_motion::offset(
+                start_y,
+                start_scroll,
+                pt.y,
+                metrics.max_scroll,
+                travel,
+            ) {
                 if state.scroll.replace(next) != next {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }

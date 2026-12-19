@@ -269,10 +269,9 @@ pub(super) unsafe extern "system" fn node_proc(
                         dpi,
                     )
                 {
-                    if travel > 0 {
-                        let delta = ((i64::from(pt.y - start_y) * i64::from(max_s))
-                            / i64::from(travel)) as i32;
-                        let next = (start_s + delta).clamp(0, max_s);
+                    if let Some(next) = crate::desktop::scrollbar_motion::offset(
+                        start_y, start_s, pt.y, max_s, travel,
+                    ) {
                         if host.scroll.replace(next) != next {
                             let _ = InvalidateRect(Some(hwnd), None, false);
                         }

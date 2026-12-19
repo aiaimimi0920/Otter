@@ -175,6 +175,17 @@ fn extra_from_mask<E: serde::de::Error>(
 /// - `def "wireKey" => field: Type`: optional key; defaults to `Default::default()` (or `[default expr]`) when omitted.
 /// - Optional modifiers inside `[...]`: `with path`, `seed expr`, `default expr`, `with path, default expr`, `seed expr, default expr`.
 /// - Optional trailing `skip { f1, f2 }` initializes skipped non-wire fields to `Default::default()`.
+///
+/// A newly added field must be declared by the decoder (or explicitly skipped).
+/// ```compile_fail
+/// struct Pair { x: u8, y: u8 }
+/// otter_core::impl_json_object! { for Pair (deny_unknown) { req "x" => x: u8 } }
+/// ```
+/// Field types must match the actual struct rather than just the wire declaration.
+/// ```compile_fail
+/// struct Count { n: i32 }
+/// otter_core::impl_json_object! { for Count (deny_unknown) { req "n" => n: u32 } }
+/// ```
 #[macro_export]
 macro_rules! impl_json_object {
     (
@@ -219,6 +230,12 @@ macro_rules! impl_json_object {
                             $( $( pub(super) const $skip: usize = E::$skip as usize; )* )?
                             pub(super) const TOTAL: usize = E::__End as usize;
                         }
+                        // Check the full, aligned field layout without ever referencing uninitialized memory.
+                        // This closure is only type-checked; it is never invoked.
+                        let _ = |value: &mut Self::Value| {
+                            let $name { $( $field, )* $( $( $skip, )* )? } = value;
+                            let _ = ($( $field, )* $( $( $skip, )* )?);
+                        };
                         const ALL_KEYS: &[&str] = &[ $( $key ),* ];
                         const _: () = assert!(__idx::TOTAL <= 64);
                         const REQUIRED_MASK: u64 = 0u64 $( | $crate::impl_json_object!(@req_bit $kind __idx::$field) )*;
@@ -267,7 +284,8 @@ macro_rules! impl_json_object {
                                 $(
                                     __idx::$field => {
                                         let slot = unsafe {
-                                            &mut *(&raw mut (*base).$field).cast::<::core::mem::MaybeUninit<$ty>>()
+                                            let field_ptr: *mut $ty = &raw mut (*base).$field;
+                                            &mut *field_ptr.cast::<::core::mem::MaybeUninit<$ty>>()
                                         };
                                         $crate::impl_json_object!(
                                             @read $lt_tok map, slot, g.present, __idx::$field, $key, $ty, [$($($opt)*)?]

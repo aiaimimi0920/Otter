@@ -290,11 +290,14 @@ impl Model {
             WM_MOUSEMOVE => {
                 if let Some((start_y, start_scroll)) = self.scroll_drag {
                     if let Some(sb) = self.scrollbar() {
-                        if sb.travel_px > 0 {
-                            let delta = ((i64::from(p.y - start_y) * i64::from(sb.max_scroll))
-                                / i64::from(sb.travel_px))
-                                as i32;
-                            self.scroll = (start_scroll + delta).clamp(0, sb.max_scroll);
+                        if let Some(next) = crate::desktop::scrollbar_motion::offset(
+                            start_y,
+                            start_scroll,
+                            p.y,
+                            sb.max_scroll,
+                            sb.travel_px,
+                        ) {
+                            self.scroll = next;
                         }
                     } else {
                         self.scroll_drag = None;

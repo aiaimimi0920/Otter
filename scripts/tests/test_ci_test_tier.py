@@ -83,6 +83,7 @@ class TierDecisionTests(unittest.TestCase):
     def test_side_panels_include_their_non_desktop_contracts(self):
         for module, dependency in (
             ("tray_library_flyout_input", "native_menu"),
+            ("scrollbar_motion", "native_menu"),
             ("loom_mcp_pointer_prompt", "loom_mcp|mcp_context"),
             ("pin_targets_entries", "projection_|device_"),
         ):

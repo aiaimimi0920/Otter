@@ -308,6 +308,7 @@ mod rotate_input;
 mod rotation_handle;
 mod scale_handle;
 mod screen_color;
+mod scrollbar_motion;
 mod selection;
 mod selection_hit;
 mod sensitive_review;
