@@ -2,7 +2,7 @@
 use crate::{loom_extension_snapshot::Snapshot, unit_attachment::Attachment};
 use serde::Serialize;
 use serde_json::{value::RawValue, Map, Value};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc};
 const MAX: u64 = crate::loom_extension_snapshot::MAX_INTEGER;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -47,8 +47,8 @@ impl Stamp {
 }
 impl Stored {
     fn parse(mut value: Value) -> Result<Self, Error> {
-        let attachment = Attachment::parse(value.clone()).map_err(|_| Error::Invalid)?;
         let fields = value.as_object_mut().ok_or(Error::Invalid)?;
+        let attachment = Attachment::take_from_object(fields).map_err(|_| Error::Invalid)?;
         let visible = fields
             .remove("overlayVisible")
             .map(|v| v.as_bool().ok_or(Error::Invalid))
@@ -69,20 +69,7 @@ impl Stored {
                 return Err(Error::Invalid);
             }
         }
-        for key in [
-            "attachmentId",
-            "typeId",
-            "schemaVersion",
-            "revision",
-            "pluginId",
-            "pluginVersion",
-            "rendererId",
-            "payload",
-            "resourceRefs",
-            "priorRevision",
-        ] {
-            fields.remove(key);
-        }
+        fields.remove("priorRevision");
         Ok(Self {
             attachment,
             digest,
@@ -108,10 +95,14 @@ impl Stored {
         };
         fields.extend(attachment);
         if let Some(digest) = &self.digest {
-            fields.insert("payloadDigest".into(), Value::String(digest.to_string()));
+            otter_core::btree::json_put(
+                &mut fields,
+                "payloadDigest",
+                Value::String(digest.to_string()),
+            );
         }
         if let Some(visible) = self.visible {
-            fields.insert("overlayVisible".into(), visible.into());
+            otter_core::btree::json_put(&mut fields, "overlayVisible", visible.into());
         }
         Ok(Value::Object(fields))
     }
@@ -151,11 +142,12 @@ impl Store {
         if items.len() > 64 {
             return Err(Error::Limit);
         }
-        let items = items
-            .into_iter()
-            .map(Stored::parse)
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut ids = BTreeSet::new();
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            parsed.push(Stored::parse(item)?);
+        }
+        let items = parsed;
+        let mut ids = HashSet::new();
         if items.iter().any(|item| !ids.insert(item.attachment.id())) {
             return Err(Error::Invalid);
         }
@@ -231,8 +223,8 @@ impl Store {
             .and_then(|v| v.as_u64())
             .filter(|v| *v < MAX)
             .ok_or(Error::Invalid)?;
-        fields.insert("pluginId".into(), owner.plugin.into());
-        fields.insert("pluginVersion".into(), owner.version.into());
+        otter_core::btree::json_put(fields, "pluginId", owner.plugin.into());
+        otter_core::btree::json_put(fields, "pluginVersion", owner.version.into());
         fields.remove("overlayVisible");
         fields.remove("payloadDigest");
         let mut item = Stored::parse(value)?;
@@ -309,21 +301,17 @@ impl Store {
             }
             Data::Ready(r) => {
                 let mut fields = (*r.extra).clone();
-                fields.insert("schemaVersion".into(), 1.into());
-                fields.insert("revision".into(), r.revision.into());
-                fields.insert(
-                    "attachments".into(),
-                    Value::Array(
-                        r.items
-                            .iter()
-                            .map(Stored::value)
-                            .collect::<Result<_, _>>()?,
-                    ),
-                );
+                otter_core::btree::json_put(&mut fields, "schemaVersion", 1.into());
+                otter_core::btree::json_put(&mut fields, "revision", r.revision.into());
+                let mut encoded = Vec::with_capacity(r.items.len());
+                for item in &r.items {
+                    encoded.push(item.value()?);
+                }
+                otter_core::btree::json_put(&mut fields, "attachments", Value::Array(encoded));
                 Value::Object(fields)
             }
         };
-        fields.insert("extensionState".into(), value);
+        otter_core::btree::json_put(fields, "extensionState", value);
         Ok(())
     }
 }

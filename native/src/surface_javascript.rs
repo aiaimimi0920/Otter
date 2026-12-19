@@ -65,8 +65,7 @@ pub struct Session {
     viewport: Option<crate::surface_viewport::Viewport>,
     dispatcher: Option<Box<dyn services::Dispatcher>>,
     allow_results: bool,
-    canvas_cache:
-        std::collections::BTreeMap<String, ([u32; 2], String, crate::image_decode::Image)>,
+    canvas_cache: std::collections::HashMap<String, ([u32; 2], String, crate::image_decode::Image)>,
 }
 fn snapshot(value: &Value) -> io::Result<(Scene, u64)> {
     let bytes = wire::encode(value)?;
@@ -113,31 +112,18 @@ impl Session {
         viewport: Option<crate::surface_viewport::Viewport>,
         stopped: &impl Fn() -> bool,
     ) -> io::Result<(Self, Frame)> {
-        Self::mount_with_viewport(
-            binding,
-            source,
-            value,
-            assets,
-            viewport,
-            stopped,
-            |endpoint, deadline| {
-                let suffix = if cfg!(test) {
-                    " --exact surface_javascript_worker::tests::javascript_worker_entry --ignored --nocapture"
-                } else {
-                    " --native-javascript-worker"
-                };
-                worker::start(
-                    endpoint,
-                    deadline,
-                    stopped,
-                    worker::Policy {
-                        suffix,
-                        maximum: CHILD_LIMIT,
-                        pool: &CAPACITY,
-                        environment: worker::Environment::SystemRoot,
-                    },
-                )
+        Self::mount_worker(
+            services::Mount {
+                binding,
+                source,
+                snapshot: value,
+                resources: assets,
+                images: Vec::new(),
+                viewport,
+                dispatcher: None,
+                allow_results: false,
             },
+            stopped,
         )
     }
     #[cfg(test)]
@@ -151,6 +137,7 @@ impl Session {
     ) -> io::Result<(Self, Frame)> {
         Self::mount_with_viewport(binding, source, value, assets, None, stopped, spawn)
     }
+    #[cfg(test)]
     fn mount_with_viewport(
         binding: Binding,
         source: String,
@@ -345,11 +332,15 @@ impl Session {
             .result
             .map(|request| request.resolve(&images))
             .transpose()?;
-        let events = output
-            .events
-            .iter()
-            .map(|value| event::encode(value, &self.authority, &self.binding, self.revision))
-            .collect::<io::Result<_>>()?;
+        let mut events = Vec::with_capacity(output.events.len());
+        for value in &output.events {
+            events.push(event::encode(
+                value,
+                &self.authority,
+                &self.binding,
+                self.revision,
+            )?);
+        }
         if Instant::now() >= deadline || stopped() {
             return Err(wire::invalid());
         }

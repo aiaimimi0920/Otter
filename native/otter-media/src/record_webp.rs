@@ -1,7 +1,7 @@
 //! Lossless delta animation. Only a completed private staging stream is returned;
 //! seeking is used to extend holds without emitting identical frames.
 use crate::{
-    anim_quantize::{changed_bounds_opaque, opaque_bgra, Rect},
+    anim_quantize::{changed_bounds_opaque, opaque_bgra},
     byte_budget::Lease,
     pixels::{self, Pixels},
 };
@@ -35,13 +35,17 @@ impl OpaqueFrame {
         Ok(Self(pixels))
     }
 }
+#[derive(Default)]
+struct DeltaEncoder {
+    rgb: Vec<u8>,
+    still: Vec<u8>,
+    rgb_lease: Option<Lease>,
+}
 pub struct Webp<'a, W> {
     out: W,
     size: [u16; 2],
     last: Option<Pixels>,
-    rgb: Vec<u8>,
-    still: Vec<u8>,
-    rgb_lease: Option<Lease>,
+    delta: DeltaEncoder,
     duration_pos: u64,
     held_ms: u32,
     total_ms: u32,
@@ -69,9 +73,7 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             out,
             size,
             last: None,
-            rgb: Vec::new(),
-            still: Vec::new(),
-            rgb_lease: None,
+            delta: DeltaEncoder::default(),
             duration_pos: 0,
             held_ms: 0,
             total_ms: 0,
@@ -132,18 +134,65 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             .checked_add(ms)
             .filter(|&t| ms != 0 && t <= MAX_DURATION_MS)
             .ok_or_else(|| io::Error::other("invalid WebP duration"))?;
-        let rect = changed_bounds_opaque(self.size, self.last.as_deref(), &current, || {
-            self.stop.load(Ordering::Acquire)
-        })
-        .map_err(|e| io::Error::other(format!("WebP frame: {e:?}")))?;
-        let Some(rect) = rect else {
+        let header = self
+            .delta
+            .encode(self.size, self.last.as_deref(), &current, ms, self.stop)?;
+        let Some(header) = header else {
             self.held_ms += ms;
             self.patch(self.duration_pos, &u24(self.held_ms))?;
             return Ok(self);
         };
-        self.encode_delta(current, ms, rect)
+        self.append(&header)?;
+        self.duration_pos = self.end - 4;
+        self.held_ms = ms;
+        Self::write_bytes(
+            &mut self.out,
+            &mut self.end,
+            self.quota,
+            self.stop,
+            &self.delta.still[12..],
+        )?;
+        self.last = Some(current);
+        Ok(self)
     }
-    fn encode_delta(mut self, current: Pixels, ms: u32, rect: Rect) -> io::Result<Self> {
+    pub fn finish(mut self) -> io::Result<W> {
+        if self.last.is_none() {
+            return Err(io::Error::other("empty WebP recording"));
+        }
+        // Release frame and scratch allocations before waiting for disk I/O.
+        drop(self.last.take());
+        drop(std::mem::take(&mut self.delta));
+        let riff_len = u32::try_from(self.end - 8)
+            .map_err(|_| io::Error::other("WebP RIFF container limit exceeded"))?;
+        self.patch(4, &riff_len.to_le_bytes())?;
+        self.out.flush()?;
+        self.check()?;
+        Ok(self.out)
+    }
+}
+
+impl DeltaEncoder {
+    // Keep pixel processing shared by buffered recording and file export.
+    // None means extend the previous hold without emitting another chunk.
+    #[inline(never)]
+    fn encode(
+        &mut self,
+        size: [u16; 2],
+        previous: Option<&[u8]>,
+        current: &[u8],
+        ms: u32,
+        stop: &AtomicBool,
+    ) -> io::Result<Option<[u8; 24]>> {
+        let Some(rect) = changed_bounds_opaque(
+            size,
+            previous,
+            current,
+            otter_core::blur::cancel_check(stop),
+        )
+        .map_err(|e| io::Error::other(format!("WebP frame: {e:?}")))?
+        else {
+            return Ok(None);
+        };
         // ANMF offsets are in pairs of pixels. Expand left/top using only
         // pixels from this same flattened frame, never the capture source.
         let x = rect.x & !1;
@@ -166,8 +215,7 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
                 .map_err(|_| io::Error::other("WebP RGB allocation"))?;
         }
         self.rgb.resize(need, 0);
-        let stop = self.stop;
-        let stride = usize::from(self.size[0]) * 4;
+        let stride = usize::from(size[0]) * 4;
         let row_bytes = usize::from(w) * 4;
         let rgb_row = usize::from(w) * 3;
         for (row_idx, dst_row) in self.rgb[..need].chunks_exact_mut(rgb_row).enumerate() {
@@ -194,41 +242,19 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             .filter(|c| c.starts_with(b"VP8L"))
             .ok_or_else(|| io::Error::other("expected lossless WebP chunk"))?
             .len();
-        self.append(b"ANMF")?;
-        self.append(&(16 + chunk_len as u32).to_le_bytes())?;
-        for v in [x / 2, y / 2, w - 1, h - 1] {
-            self.append(&u24(v.into()))?;
+        // One quota-checked write for the chunk prefix and fixed ANMF header.
+        let mut header = [0; 24];
+        header[..4].copy_from_slice(b"ANMF");
+        header[4..8].copy_from_slice(&(16 + chunk_len as u32).to_le_bytes());
+        for (field, v) in header[8..20]
+            .chunks_exact_mut(3)
+            .zip([x / 2, y / 2, w - 1, h - 1])
+        {
+            field.copy_from_slice(&u24(v.into()));
         }
-        self.duration_pos = self.end;
-        self.held_ms = ms;
-        self.append(&u24(ms))?;
-        self.append(&[2])?; // replace this rect; retain canvas after display
-        Self::write_bytes(
-            &mut self.out,
-            &mut self.end,
-            self.quota,
-            self.stop,
-            &self.still[12..],
-        )?;
-        self.last = Some(current);
-        Ok(self)
-    }
-    pub fn finish(mut self) -> io::Result<W> {
-        if self.last.is_none() {
-            return Err(io::Error::other("empty WebP recording"));
-        }
-        // Finalization only needs container metadata. Free frame and scratch
-        // allocations before returning their budget or waiting for disk I/O.
-        drop(self.last.take());
-        drop(std::mem::take(&mut self.rgb));
-        drop(std::mem::take(&mut self.still));
-        drop(self.rgb_lease.take());
-        let riff_len = u32::try_from(self.end - 8)
-            .map_err(|_| io::Error::other("WebP RIFF container limit exceeded"))?;
-        self.patch(4, &riff_len.to_le_bytes())?;
-        self.out.flush()?;
-        self.check()?;
-        Ok(self.out)
+        header[20..23].copy_from_slice(&u24(ms));
+        header[23] = 2; // replace this rect; retain canvas after display
+        Ok(Some(header))
     }
 }
 #[cfg(test)]

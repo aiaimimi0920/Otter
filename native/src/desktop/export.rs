@@ -197,7 +197,13 @@ fn compose_frame(
         image
     };
     let hydrated = (layout.is_none() && source_resolution::source_blur::needs_hydration(editor))
-        .then(|| source_resolution::source_blur::hydrate_for_export(image, editor, || false))
+        .then(|| {
+            source_resolution::source_blur::hydrate_for_export(
+                image,
+                editor,
+                &crate::blur::NEVER_CANCEL,
+            )
+        })
         .transpose()?;
     let editor = hydrated.as_ref().unwrap_or(editor);
     if checked_image_bytes(image.width, image.height) != Some(image.pixels.len()) {

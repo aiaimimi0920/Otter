@@ -1,10 +1,12 @@
 //! Serial configure/claim/ACK inside the original Live control worker; share the keyboard/mouse actor cursor without extra network threads.
 use super::*;
-use crate::art_live_trigger::{
-    queue::{Command, Registration},
-    Status,
+use crate::{
+    art_live_trigger::{
+        queue::{Command, Registration},
+        Status,
+    },
+    live_relay_http::art_prepare::viewer::{ConfigureBody, TriggerOp},
 };
-use serde_json::json;
 impl Sender {
     pub(super) fn drive_local_trigger(
         &mut self,
@@ -35,7 +37,10 @@ impl Sender {
             &target.proof,
             &r.scope,
             &r.condition,
-            json!({"kind":"stop","scope":r.scope}),
+            TriggerOp::ScopeOnly {
+                kind: "stop",
+                scope: &r.scope,
+            },
             true,
         ) {
             Ok(reply) if reply.status == Status::Stopped && !reply.enabled => Ok(()),
@@ -70,9 +75,22 @@ impl Sender {
                     if before != self.cursor {
                         return Err(HttpError::Cursor);
                     }
-                    let sent=control.local_art_trigger(owner.identity(),&target.proof,&r.scope,&r.condition,
-                        json!({"kind":"configure","configuration":{"scope":r.scope,"consent":"automatic_local_callback",
-                            "condition":r.condition,"sequence":next}}),false);
+                    let sent = control.local_art_trigger(
+                        owner.identity(),
+                        &target.proof,
+                        &r.scope,
+                        &r.condition,
+                        TriggerOp::Configure {
+                            kind: "configure",
+                            configuration: ConfigureBody {
+                                scope: &r.scope,
+                                consent: "automatic_local_callback",
+                                condition: &r.condition,
+                                sequence: next,
+                            },
+                        },
+                        false,
+                    );
                     let (after, _) = control.trigger_snapshot(owner.identity())?;
                     let reply = match sent {
                         Ok(reply) => Some(reply),
@@ -87,7 +105,10 @@ impl Sender {
                                 &target.proof,
                                 &r.scope,
                                 &r.condition,
-                                json!({"kind":"inspect","scope":r.scope}),
+                                TriggerOp::ScopeOnly {
+                                    kind: "inspect",
+                                    scope: &r.scope,
+                                },
                                 true,
                             )
                             .ok(),
@@ -116,7 +137,12 @@ impl Sender {
                 &target.proof,
                 &r.scope,
                 &r.condition,
-                json!({"kind":"ack","scope":r.scope,"deliveryId":delivery_id,"receipt":receipt}),
+                TriggerOp::Ack {
+                    kind: "ack",
+                    scope: &r.scope,
+                    delivery_id,
+                    receipt: &receipt,
+                },
                 false,
             )?;
             if !reply.confirms_ack(delivery_id, &receipt) {
@@ -137,7 +163,10 @@ impl Sender {
             &target.proof,
             &r.scope,
             &r.condition,
-            json!({"kind":"claim","scope":r.scope}),
+            TriggerOp::ScopeOnly {
+                kind: "claim",
+                scope: &r.scope,
+            },
             false,
         )?;
         match (reply.status, reply.delivery) {

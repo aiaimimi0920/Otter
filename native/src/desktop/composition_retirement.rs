@@ -1,9 +1,7 @@
 //! DComp-only retirement worker; GPU/D2D owners stay on the UI thread until explicit confirmation.
+use otter_core::channel::{self as mpsc, Receiver, TryRecvError};
 use std::{
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
-    },
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 use windows::{

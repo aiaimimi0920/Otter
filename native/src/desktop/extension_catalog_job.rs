@@ -8,12 +8,10 @@ use crate::{
     loom_extension_session::{Error as ExchangeError, Session},
     loom_extension_snapshot::Snapshot,
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
-    thread::{self, JoinHandle},
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
 };
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -101,43 +99,41 @@ impl Job {
         let completed = ready.clone();
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let updates = mailbox.clone();
-        let worker = thread::Builder::new()
-            .name("otter-extension-catalog".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify.clone());
-                let _permit = permit;
-                let _published = Published(updates.clone());
+        let worker = spawn_typed("otter-extension-catalog", move || {
+            let _completion = CompletionSignal::new(completed, notify.clone());
+            let _permit = permit;
+            let _published = Published(updates.clone());
+            if signal.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let identity = match source {
+                Source::Discovery(config) => config.load().map_err(Error::Discovery)?,
+                Source::Fixed(identity) => identity,
+            };
+            let mut session = Session::open(&identity, &signal).map_err(Error::Exchange)?;
+            let interrupt = session.interrupt().map_err(Error::Exchange)?;
+            {
+                let mut mailbox = updates.lock().unwrap_or_else(|e| e.into_inner());
+                if signal.load(Ordering::Acquire) {
+                    let _ = interrupt.cancel();
+                    return Err(Error::Cancelled);
+                }
+                mailbox.interrupt = Some(interrupt);
+            }
+            loop {
                 if signal.load(Ordering::Acquire) {
                     return Err(Error::Cancelled);
                 }
-                let identity = match source {
-                    Source::Discovery(config) => config.load().map_err(Error::Discovery)?,
-                    Source::Fixed(identity) => identity,
-                };
-                let mut session = Session::open(&identity, &signal).map_err(Error::Exchange)?;
-                let interrupt = session.interrupt().map_err(Error::Exchange)?;
-                {
-                    let mut mailbox = updates.lock().unwrap_or_else(|e| e.into_inner());
-                    if signal.load(Ordering::Acquire) {
-                        let _ = interrupt.cancel();
-                        return Err(Error::Cancelled);
-                    }
-                    mailbox.interrupt = Some(interrupt);
-                }
-                loop {
-                    if signal.load(Ordering::Acquire) {
-                        return Err(Error::Cancelled);
-                    }
-                    let snapshot = session
-                        .snapshot_handle()
-                        .ok_or(Error::Exchange(ExchangeError::Closed))?;
-                    updates.lock().unwrap_or_else(|e| e.into_inner()).snapshot = Some(snapshot);
-                    // Do not notify while holding mailbox locks; outer Wake coalesces messages instead of queuing a catalog for every push.
-                    notify();
-                    session.wait_update(&signal).map_err(Error::Exchange)?;
-                }
-            })
-            .map_err(Error::Spawn)?;
+                let snapshot = session
+                    .snapshot_handle()
+                    .ok_or(Error::Exchange(ExchangeError::Closed))?;
+                updates.lock().unwrap_or_else(|e| e.into_inner()).snapshot = Some(snapshot);
+                // Do not notify while holding mailbox locks; outer Wake coalesces messages instead of queuing a catalog for every push.
+                notify();
+                session.wait_update(&signal).map_err(Error::Exchange)?;
+            }
+        })
+        .map_err(Error::Spawn)?;
         self.running = Some(Running {
             ready,
             cancel,

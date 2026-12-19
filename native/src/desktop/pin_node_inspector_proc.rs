@@ -19,7 +19,7 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::*,
             Shell::{DefSubclassProc, RemoveWindowSubclass},
-            WindowsAndMessaging::*,
+            WindowsAndMessaging::{self as wm, *},
         },
     },
 };
@@ -196,6 +196,7 @@ pub(super) unsafe extern "system" fn node_proc(
     }
     let host = &*(raw as *const NodeHost);
     match msg {
+        WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
         WM_ERASEBKGND => return LRESULT(1),
         WM_CTLCOLOREDIT => {
             let hdc = HDC(wp.0 as *mut _);
@@ -243,6 +244,31 @@ pub(super) unsafe extern "system" fn node_proc(
                 x: (lp.0 as i16) as i32,
                 y: ((lp.0 >> 16) as i16) as i32,
             };
+            if let Some((start_y, start_s)) = host.scroll_drag.get() {
+                let mut cr = RECT::default();
+                let _ = GetClientRect(hwnd, &mut cr);
+                let dpi = GetDpiForWindow(hwnd).max(96);
+                let count = host.snapshot.borrow().rows.len();
+                let layout = compute_layout(cr, count, dpi);
+                if let Some((_, _, max_s, travel)) =
+                    crate::desktop::pin_node_inspector_layout::scrollbar_metrics(
+                        &layout,
+                        count,
+                        host.scroll.get(),
+                        dpi,
+                    )
+                {
+                    if travel > 0 {
+                        let delta = ((i64::from(pt.y - start_y) * i64::from(max_s))
+                            / i64::from(travel)) as i32;
+                        let next = (start_s + delta).clamp(0, max_s);
+                        if host.scroll.replace(next) != next {
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
             if actions::update_scrub(hwnd, host, pt.x) {
                 return LRESULT(0);
             }
@@ -283,6 +309,43 @@ pub(super) unsafe extern "system" fn node_proc(
                 x: (lp.0 as i16) as i32,
                 y: ((lp.0 >> 16) as i16) as i32,
             };
+            {
+                let mut cr = RECT::default();
+                let _ = GetClientRect(hwnd, &mut cr);
+                let dpi = GetDpiForWindow(hwnd).max(96);
+                let count = host.snapshot.borrow().rows.len();
+                let layout = compute_layout(cr, count, dpi);
+                if let Some((track, thumb, max_s, _)) =
+                    crate::desktop::pin_node_inspector_layout::scrollbar_metrics(
+                        &layout,
+                        count,
+                        host.scroll.get(),
+                        dpi,
+                    )
+                    .filter(|(t, _, _, _)| {
+                        pt.x >= t.left && pt.x < t.right && pt.y >= t.top && pt.y < t.bottom
+                    })
+                {
+                    host.pressed.set(None);
+                    host.hover.set(None);
+                    if pt.y >= thumb.top && pt.y < thumb.bottom {
+                        host.scroll_drag.set(Some((pt.y, host.scroll.get())));
+                        let _ = SetCapture(hwnd);
+                    } else {
+                        let page = (layout.list.bottom - layout.list.top).max(layout.row_stride);
+                        let cur = host.scroll.get();
+                        let next = if pt.y < thumb.top {
+                            cur.saturating_sub(page)
+                        } else {
+                            cur.saturating_add(page)
+                        }
+                        .clamp(0, max_s);
+                        host.scroll.set(next);
+                    }
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    return LRESULT(0);
+                }
+            }
             let hit = current_hit(hwnd, host, pt);
             host.pressed.set(hit);
             let _ = SetCapture(hwnd);
@@ -297,11 +360,14 @@ pub(super) unsafe extern "system" fn node_proc(
                 x: (lp.0 as i16) as i32,
                 y: ((lp.0 >> 16) as i16) as i32,
             };
+            // Extract gesture state before ReleaseCapture synchronously dispatches WM_CAPTURECHANGED.
+            let was_scroll_drag = host.scroll_drag.replace(None).is_some();
+            let down = host.pressed.replace(None);
+            let scrubbed = actions::finish_scrub(host);
             if GetCapture() == hwnd {
                 let _ = ReleaseCapture();
             }
-            let down = host.pressed.replace(None);
-            if actions::finish_scrub(host) {
+            if was_scroll_drag || scrubbed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
                 return LRESULT(0);
             }
@@ -334,6 +400,16 @@ pub(super) unsafe extern "system" fn node_proc(
                 let _ = ClientToScreen(hwnd, &mut sp);
                 actions::handle_right_click(hwnd, host, idx, sp);
             }
+            return LRESULT(0);
+        }
+        wm::WM_CANCELMODE | wm::WM_CAPTURECHANGED => {
+            host.scroll_drag.set(None);
+            host.pressed.set(None);
+            let _ = actions::finish_scrub(host);
+            if msg == wm::WM_CANCELMODE && GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
+            let _ = InvalidateRect(Some(hwnd), None, false);
             return LRESULT(0);
         }
         _ => {}

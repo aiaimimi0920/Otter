@@ -1,17 +1,24 @@
 //! Wall-view identity/revision contracts without fabricated ordinary Surface Bindings; independent action owners recheck input permission.
 use crate::tile_wire::{self as wall, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
 #[path = "tile_surface_snapshot.rs"]
 mod snapshot;
 pub(crate) use snapshot::Snapshot;
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Binding {
     pub endpoint_id: String,
     pub lease_id: String,
     pub revision: u64,
+}
+otter_core::impl_json_object! {
+    for Binding (deny_unknown) {
+        req "endpointId" => endpoint_id: String,
+        req "leaseId" => lease_id: String,
+        req "revision" => revision: u64,
+    }
 }
 impl From<&crate::tile_shared::Key> for Binding {
     fn from(k: &crate::tile_shared::Key) -> Self {
@@ -22,12 +29,34 @@ impl From<&crate::tile_shared::Key> for Binding {
         }
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct View {
     pub binding: Binding,
     pub instance_id: String,
     pub attachment_id: String,
+}
+otter_core::impl_json_object! {
+    for View (deny_unknown) {
+        req "binding" => binding: Binding,
+        req "instanceId" => instance_id: String,
+        req "attachmentId" => attachment_id: String,
+    }
+}
+impl View {
+    fn from_json_value(v: &Value) -> Option<Self> {
+        let obj = v.as_object().filter(|m| m.len() == 3)?;
+        let b_obj = obj.get("binding")?.as_object().filter(|m| m.len() == 3)?;
+        Some(Self {
+            binding: Binding {
+                endpoint_id: b_obj.get("endpointId")?.as_str()?.to_owned(),
+                lease_id: b_obj.get("leaseId")?.as_str()?.to_owned(),
+                revision: b_obj.get("revision")?.as_u64()?,
+            },
+            instance_id: obj.get("instanceId")?.as_str()?.to_owned(),
+            attachment_id: obj.get("attachmentId")?.as_str()?.to_owned(),
+        })
+    }
 }
 pub(crate) struct State {
     pub view: View,
@@ -95,10 +124,9 @@ impl State {
         previous: Option<&Self>,
     ) -> Result<Self> {
         require(bytes.len() <= 10 * 1024 * 1024)?;
-        let v: Value = serde_json::from_slice(bytes).map_err(|_| "tile_surface_json")?;
+        let v: Value = crate::json_utf8::from_slice(bytes).map_err(|_| "tile_surface_json")?;
         bounded(&v)?;
-        let view: View =
-            serde_json::from_value(v["view"].clone()).map_err(|_| "tile_surface_view")?;
+        let view = View::from_json_value(&v["view"]).ok_or("tile_surface_view")?;
         require(
             v["protocolVersion"] == wall::PROTOCOL
                 && view.binding == *binding

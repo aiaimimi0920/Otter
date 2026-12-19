@@ -208,9 +208,10 @@ unsafe fn refresh(hwnd: HWND, state: &State) {
 unsafe fn report(hwnd: HWND, error: &str) {
     crate::desktop::modal_message::show(
         Some(hwnd),
-        &HSTRING::from(crate::ui_text::format(
+        &HSTRING::from(crate::ui_text::format1(
             "action-resize-failed",
-            &[("error", error.to_string().into())],
+            "error",
+            error,
         )),
         w!("Otter"),
         MB_OK | MB_ICONERROR,

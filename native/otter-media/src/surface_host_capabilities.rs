@@ -1,6 +1,6 @@
 //! Bounded wire contract for Surface host-capability reports; no default full capability set, and callers may list only actual implementations.
 use serde::Serialize;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Runtime {
     #[default]
@@ -8,6 +8,14 @@ pub enum Runtime {
     Javascript,
     Shader,
     LoomRemote,
+}
+otter_core::impl_json_enum! {
+    for Runtime {
+        "declarative" => Declarative,
+        "javascript" => Javascript,
+        "shader" => Shader,
+        "loom_remote" => LoomRemote,
+    }
 }
 #[derive(Clone, Copy, Default, Serialize)]
 pub struct Input {

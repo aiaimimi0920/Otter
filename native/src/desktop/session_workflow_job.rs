@@ -4,7 +4,8 @@ use crate::{
     desktop::{loom_execution_signal::CompletionSignal, session_asset_root::Root},
     session_source::Source,
 };
-use std::{sync::Arc, thread::JoinHandle};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::Arc;
 #[path = "session_workflow_archive_job.rs"]
 pub mod archive;
 #[path = "session_workflow_sync.rs"]
@@ -112,12 +113,10 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-workflow-prepare".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                work(&signal)
-            })?;
+        let worker = spawn_typed("otter-workflow-prepare", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            work(&signal)
+        })?;
         Ok(Self {
             cancel,
             ready,

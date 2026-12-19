@@ -2,51 +2,62 @@
 use super::*;
 use serde_json::value::RawValue;
 use std::{borrow::Cow, collections::BTreeMap};
-#[derive(Deserialize)]
-pub(super) struct Entries<'a>(#[serde(borrow, deserialize_with = "entries")] pub Vec<&'a RawValue>);
-fn entries<'de: 'a, 'a, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Vec<&'a RawValue>, D::Error> {
-    crate::session_document::bounded::<D, &'a RawValue, MAX_PER_UNIT>(decoder)
+pub(super) struct Entries<'a>(pub Vec<&'a RawValue>);
+impl<'de: 'a, 'a> serde::Deserialize<'de> for Entries<'a> {
+    #[inline]
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        crate::session_document::bounded::<D, &'a RawValue, MAX_PER_UNIT>(decoder).map(Self)
+    }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Legacy<'a> {
-    #[serde(borrow)]
     link: LegacyLink<'a>,
-    #[serde(borrow)]
     target: LegacyTarget<'a>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Legacy<'a> (allow_unknown) {
+        req "link" => link: LegacyLink<'a>,
+        req "target" => target: LegacyTarget<'a>,
+    }
+}
 struct LegacyLink<'a> {
-    #[serde(borrow)]
     role: Cow<'a, str>,
-    #[serde(borrow)]
     local_unit_id: Cow<'a, str>,
-    #[serde(borrow)]
     envelope: &'a RawValue,
     revision: u64,
-    #[serde(borrow)]
     digest: Cow<'a, str>,
     linked: bool,
-    #[serde(borrow)]
     offline_transport: Option<Offline<'a>>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for LegacyLink<'a> (allow_unknown) {
+        req "role" => role: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "localUnitId" => local_unit_id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "envelope" => envelope: &'a RawValue,
+        req "revision" => revision: u64,
+        req "digest" => digest: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "linked" => linked: bool,
+        def "offlineTransport" => offline_transport: Option<Offline<'a>>,
+    }
+}
 struct Offline<'a> {
-    #[serde(borrow)]
     origin: Cow<'a, str>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Offline<'a> (allow_unknown) {
+        req "origin" => origin: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+    }
+}
 struct LegacyTarget<'a> {
-    #[serde(borrow)]
     device_id: Cow<'a, str>,
-    #[serde(borrow)]
     name: Cow<'a, str>,
-    #[serde(borrow)]
     peer_id: Option<Cow<'a, str>>,
+}
+otter_core::impl_json_object! {
+    for LegacyTarget<'a> (allow_unknown) {
+        req "deviceId" => device_id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "name" => name: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        def "peerId" => peer_id: Option<Cow<'a, str>> [seed otter_core::json_obj::BorrowOptCow::new()],
+    }
 }
 pub(super) struct Key {
     pub envelope: Envelope,

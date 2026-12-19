@@ -1,27 +1,20 @@
 //! Bounded copies of connected display values; charge before allocation, not after cloning large remote strings/containers.
 use crate::graph_image::Output;
 use serde_json::{Map, Value};
-use std::io::{self, Write};
 
 struct Budget {
-    bytes: usize,
+    bytes: crate::json_utf8::JsonByteLimit<'static>,
     nodes: usize,
 }
-impl Write for Budget {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.bytes = self
-            .bytes
-            .checked_sub(bytes.len())
-            .ok_or_else(|| io::Error::other("display value budget"))?;
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
 impl Budget {
+    fn new(bytes: usize, nodes: usize) -> Self {
+        Self {
+            bytes: crate::json_utf8::JsonByteLimit::count(bytes),
+            nodes,
+        }
+    }
     fn charge(&mut self, value: impl serde::Serialize) -> Result<(), ()> {
-        serde_json::to_writer(self, &value).map_err(|_| ())
+        self.bytes.write_json(&value).map_err(|_| ())
     }
     fn copy(&mut self, value: Output<'_>, depth: usize) -> Result<Option<Value>, ()> {
         if depth > 32 {
@@ -72,12 +65,12 @@ impl Budget {
         if values.len() > self.nodes {
             return Err(());
         }
-        self.write_all(b"[]").map_err(|_| ())?;
+        self.bytes.charge_raw(2).map_err(|_| ())?;
         let mut result = Vec::new();
         result.try_reserve(values.len()).map_err(|_| ())?;
         for (index, value) in values.enumerate() {
             if index > 0 {
-                self.write_all(b",").map_err(|_| ())?;
+                self.bytes.charge_raw(1).map_err(|_| ())?;
             }
             match self.copy(value, depth + 1)? {
                 Some(value) => result.push(value),
@@ -97,7 +90,7 @@ impl Budget {
         if values.len() > 128 || values.len() > self.nodes {
             return Err(());
         }
-        self.write_all(b"{}").map_err(|_| ())?;
+        self.bytes.charge_raw(2).map_err(|_| ())?;
         let mut result = Map::new();
         for (key, value) in values {
             if key.len() > 256 || result.contains_key(key) {
@@ -107,10 +100,10 @@ impl Budget {
                 continue;
             }
             if !result.is_empty() {
-                self.write_all(b",").map_err(|_| ())?;
+                self.bytes.charge_raw(1).map_err(|_| ())?;
             }
             self.charge(key)?;
-            self.write_all(b":").map_err(|_| ())?;
+            self.bytes.charge_raw(1).map_err(|_| ())?;
             if let Some(value) = self.copy(value, depth + 1)? {
                 result.insert(key.into(), value);
             }
@@ -121,10 +114,7 @@ impl Budget {
 pub(super) fn capture<'a>(
     values: impl Iterator<Item = (&'a str, Option<Output<'a>>)>,
 ) -> Result<Map<String, Value>, &'static str> {
-    let mut budget = Budget {
-        bytes: crate::loom_parameter_state::MAX_BYTES,
-        nodes: 4096,
-    };
+    let mut budget = Budget::new(crate::loom_parameter_state::MAX_BYTES, 4096);
     let mut result = Map::new();
     for (index, (name, value)) in values.enumerate() {
         if index >= 128 || name.is_empty() || name.len() > 256 || name.chars().any(char::is_control)
@@ -184,10 +174,7 @@ mod tests {
     #[test]
     fn oversized_borrowed_string_is_rejected_before_copy() {
         let value = "x".repeat(crate::loom_parameter_state::MAX_BYTES);
-        let mut budget = Budget {
-            bytes: 16,
-            nodes: 4096,
-        };
+        let mut budget = Budget::new(16, 4096);
         assert!(budget.copy(Output::Image(&value), 0).is_err());
         assert!(capture([("", Some(Output::Null))].into_iter()).is_err());
     }

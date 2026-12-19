@@ -184,6 +184,19 @@ unsafe fn verify_captions(panel: HWND, state: &State) -> Result<()> {
 }
 
 pub(super) unsafe fn create(owner: HWND, state: &State, visible: bool) -> Result<Window> {
+    create_with_mode(owner, state, visible, true)
+}
+
+pub(super) unsafe fn create_deferred(owner: HWND, state: &State) -> Result<Window> {
+    create_with_mode(owner, state, false, false)
+}
+
+unsafe fn create_with_mode(
+    owner: HWND,
+    state: &State,
+    visible: bool,
+    eager_workspace_controls: bool,
+) -> Result<Window> {
     if state.canvas.borrow().pinned {
         return strip::create(owner, state, visible);
     }
@@ -253,8 +266,8 @@ pub(super) unsafe fn create(owner: HWND, state: &State, visible: bool) -> Result
     })?;
     crate::desktop::pin_click_through::panels::bind(panel.0, owner, state, false)?;
     state.tool_panel.set(panel.0);
-    // Ordinary workspaces retain advance preparation; hidden pins create BUTTON only on first use.
-    if visible || !state.canvas.borrow().pinned {
+    // Ordinary workspaces retain advance preparation; hidden pins and empty resident hosts create BUTTONs on first show.
+    if visible || (eager_workspace_controls && !state.canvas.borrow().pinned) {
         prepare(panel.0, state)?;
     }
     if visible {

@@ -59,7 +59,7 @@ impl Document {
         let original = fields
             .remove("annotationState")
             .filter(|value| !value.is_null())
-            .map(|value| serde_json::value::to_raw_value(&value))
+            .map(|value| otter_core::json_utf8::to_raw_value(&value))
             .transpose()
             .map_err(|_| crate::session_write::Error::Window)?;
         check()?;
@@ -75,12 +75,12 @@ impl Document {
                     .map(|metrics| metrics.baseline_from_top)
                     .map_err(|_| Error::Geometry)
             },
-            || cancel.load(Ordering::Acquire),
+            crate::blur::cancel_check(cancel),
         );
         check()?;
         let bytes = bytes.map_err(|_| crate::session_write::Error::Window)?;
-        let value =
-            serde_json::from_slice(&bytes).map_err(|_| crate::session_write::Error::Window)?;
+        let value = crate::json_utf8::from_slice(&bytes)
+            .map_err(|_| crate::session_write::Error::Window)?;
         check()?;
         fields.insert("annotationState".into(), value);
         Ok(fields)

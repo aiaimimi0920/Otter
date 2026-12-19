@@ -35,9 +35,9 @@ enum Command {
 pub(crate) struct PaintFrame {
     commands: Vec<Command>,
     clips: crate::surface_round_clip::Clips,
-    select_ink: std::collections::BTreeMap<String, Color>,
-    edit_colors: std::collections::BTreeMap<String, [Color; 2]>,
-    controls: std::collections::BTreeMap<String, crate::surface_embedded_control::Paint>,
+    select_ink: std::collections::HashMap<String, Color>,
+    edit_colors: std::collections::HashMap<String, [Color; 2]>,
+    controls: std::collections::HashMap<String, crate::surface_embedded_control::Paint>,
 }
 impl Drop for PaintFrame {
     fn drop(&mut self) {
@@ -59,15 +59,15 @@ impl PaintFrame {
         font: impl Fn(&Node) -> Option<f32>,
         image: impl Fn(&Node) -> Option<std::rc::Rc<crate::surface_image_paint::Bitmap>>,
     ) -> Self {
-        let texts: std::collections::BTreeMap<_, _> = text
+        let texts: std::collections::HashMap<&str, usize> = text
             .items()
             .iter()
             .enumerate()
             .map(|(i, item)| (item.node_id(), i))
             .collect();
         let mut colors = Vec::with_capacity(tree.nodes().len());
-        let mut select_ink = std::collections::BTreeMap::new();
-        let mut edit_colors = std::collections::BTreeMap::new();
+        let mut select_ink = std::collections::HashMap::new();
+        let mut edit_colors = std::collections::HashMap::new();
         let clips = surface_clip::ancestors_with_border(tree, |node| {
             crate::surface_box::borders(
                 node,

@@ -118,15 +118,17 @@ pub(super) fn start(
         let now = crate::desktop::surface_windows::now_ms()
             .map_err(|_| crate::ui_text::text("app-system-time-invalid").to_owned())?;
         let lease = owner.lease(origin, now).map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-authorization-required-detail",
-                &[("error", format!("{e:?}").into())],
+                "error",
+                format!("{e:?}"),
             )
         })?;
         let config = config(origin).map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-configuration-invalid-detail",
-                &[("error", format!("{e:?}").into())],
+                "error",
+                format!("{e:?}"),
             )
         })?;
         match request {
@@ -161,10 +163,7 @@ pub(super) fn start(
             }
         }
         .map_err(|e| {
-            crate::ui_text::format(
-                "app-projection-task-start-failed",
-                &[("error", e.to_string().into())],
-            )
+            crate::ui_text::format1("app-projection-task-start-failed", "error", e.to_string())
         })
     })();
     let started = result.is_ok();
@@ -275,13 +274,14 @@ impl Application {
                 if let profile::Owner::Ready { policy, .. } = &mut self.projection_profile {
                     policy.schedule.inbox(&view.projection.entries);
                 }
-                view.projection.status = crate::ui_text::format(
+                view.projection.status = crate::ui_text::format1(
                     if offline {
                         "app-projection-inbox-count-offline"
                     } else {
                         "app-projection-inbox-count"
                     },
-                    &[("count", view.projection.entries.len().into())],
+                    "count",
+                    view.projection.entries.len(),
                 );
             }
             Ok(Output::Rejected) => {
@@ -334,9 +334,10 @@ impl Application {
                     JobError::AcceptBusyUnapplied => {
                         crate::ui_text::text("app-projection-loom-busy-unapplied").into()
                     }
-                    _ => crate::ui_text::format(
+                    _ => crate::ui_text::format1(
                         "app-projection-operation-failed",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     ),
                 };
             }

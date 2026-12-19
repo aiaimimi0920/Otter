@@ -1,6 +1,6 @@
 //! Prepare hook-live snapshots from saved sessions; no saving, baking, network sends, or inferred authorization.
 use crate::session_window::Window;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const WORKFLOW_ID: &str = "hook-live";
@@ -115,7 +115,8 @@ pub(super) fn prepare_from(
     {
         return Err(Error::Revision);
     }
-    let mut root: Map<String, Value> = serde_json::from_slice(saved).map_err(|_| Error::Session)?;
+    let mut root: Map<String, Value> =
+        crate::json_utf8::from_slice(saved).map_err(|_| Error::Session)?;
     let Some(Value::Array(records)) = root.remove("stickers") else {
         return Err(Error::Session);
     };
@@ -157,20 +158,26 @@ pub(super) fn prepare_from(
             return Err(Error::Content);
         }
         let mut data = prepared.image;
-        data.insert(
-            "label".into(),
+        otter_core::btree::put_json(
+            &mut data,
+            "label",
             window.art_id.as_deref().unwrap_or("Node").into(),
         );
         if window.is_art() {
-            data.insert("artId".into(), window.art_id.as_deref().unwrap().into());
+            otter_core::btree::put_json(
+                &mut data,
+                "artId",
+                window.art_id.as_deref().unwrap().into(),
+            );
         }
-        data.insert("params".into(), prepared.parameters.into());
-        data.insert(
-            "outputs".into(),
+        otter_core::btree::put_json(&mut data, "params", prepared.parameters.into());
+        otter_core::btree::put_json(
+            &mut data,
+            "outputs",
             fields.remove("outputs").unwrap_or(Value::Null),
         );
-        data.insert("w".into(), window.w.into());
-        data.insert("h".into(), window.h.into());
+        otter_core::btree::put_json(&mut data, "w", window.w.into());
+        otter_core::btree::put_json(&mut data, "h", window.h.into());
         for key in [
             "minified",
             "savedRect",
@@ -180,7 +187,7 @@ pub(super) fn prepare_from(
             "executionConfig",
         ] {
             if let Some(value) = fields.remove(key) {
-                data.insert(key.into(), value);
+                otter_core::btree::put_json(&mut data, key, value);
             }
         }
         // Large image fields already own String; move directly into Value instead of reserializing/copying through json!.
@@ -189,22 +196,28 @@ pub(super) fn prepare_from(
         } else {
             "sticker"
         };
-        nodes.push(Value::Object(Map::from_iter([
-            ("id".into(), window.id.as_str().into()),
-            ("type".into(), kind.into()),
-            ("position".into(), json!({"x":window.x,"y":window.y})),
-            ("data".into(), Value::Object(data)),
-            (
-                "measured".into(),
-                json!({"width":window.w,"height":window.h}),
-            ),
-        ])));
+        nodes.push(otter_core::json_obj_lit! {
+            "id" => window.id.as_str(),
+            "type" => kind,
+            "position" => otter_core::json_obj_lit! { "x" => window.x, "y" => window.y },
+            "data" => Value::Object(data),
+            "measured" => otter_core::json_obj_lit! { "width" => window.w, "height" => window.h },
+        });
     }
-    let edges: Vec<_> = document.workspace.links().iter().map(|link| json!({
-        "id":link.id.as_str(),"source":link.from_unit.as_str(),"target":link.to_unit.as_str(),
-        "sourceHandle":if link.from_port.is_empty(){"output"}else{link.from_port.as_str()},
-        "targetHandle":if link.to_port.is_empty(){"input"}else{link.to_port.as_str()}
-    })).collect();
+    let edges: Vec<_> = document
+        .workspace
+        .links()
+        .iter()
+        .map(|link| {
+            otter_core::json_obj_lit! {
+                "id" => link.id.as_str(),
+                "source" => link.from_unit.as_str(),
+                "target" => link.to_unit.as_str(),
+                "sourceHandle" => if link.from_port.is_empty() { "output" } else { link.from_port.as_str() },
+                "targetHandle" => if link.to_port.is_empty() { "input" } else { link.to_port.as_str() },
+            }
+        })
+        .collect();
     check(cancel)?;
     Ok(Snapshot {
         source_digest: {
@@ -212,16 +225,18 @@ pub(super) fn prepare_from(
             sha2::Sha256::digest(saved).into()
         },
         revision: expected_revision,
-        value: Value::Object(Map::from_iter([
-            ("nodes".into(), Value::Array(nodes)),
-            ("edges".into(), Value::Array(edges)),
-            ("viewport".into(), json!({"x":0,"y":0,"zoom":1})),
-            ("documentSchemaVersion".into(), 1.into()),
-            ("documentRevision".into(), expected_revision.into()),
-        ])),
+        value: otter_core::json_obj_lit! {
+            "nodes" => Value::Array(nodes),
+            "edges" => Value::Array(edges),
+            "viewport" => otter_core::json_obj_lit! { "x" => 0, "y" => 0, "zoom" => 1 },
+            "documentSchemaVersion" => 1,
+            "documentRevision" => expected_revision,
+        },
     })
 }
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+use serde_json::json;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_workflow_snapshot_tests.rs"]
 mod tests;

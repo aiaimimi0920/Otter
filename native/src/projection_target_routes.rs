@@ -35,14 +35,10 @@ impl Route {
         })
     }
 }
-#[derive(Deserialize)]
-#[serde(tag = "route", rename_all = "snake_case")]
 pub(super) enum Wire {
     SharedLoom {
-        #[serde(flatten)]
-        extra: serde_json::Map<String, serde_json::Value>,
+        has_peer_id: bool,
     },
-    #[serde(rename_all = "camelCase")]
     OfflinePeer {
         peer_id: String,
         peer_name: String,
@@ -52,11 +48,70 @@ pub(super) enum Wire {
         unavailable_reason: Option<String>,
     },
 }
+impl<'de> Deserialize<'de> for Wire {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error as _, IgnoredAny};
+        use std::borrow::Cow;
+        fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+            IgnoredAny::deserialize(d).map(|_| true)
+        }
+        struct RouteTag<'a> {
+            route: Cow<'a, str>,
+            peer_id: bool,
+        }
+        otter_core::impl_json_object! {
+            for RouteTag<'a> (allow_unknown) {
+                req "route" => route: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+                def "peerId" => peer_id: bool [with present],
+            }
+        }
+        struct OfflinePeerRaw {
+            peer_id: String,
+            peer_name: String,
+            remote_device_id: String,
+            delivery_available: bool,
+            transfer_protocol: Option<String>,
+            unavailable_reason: Option<String>,
+        }
+        otter_core::impl_json_object! {
+            for OfflinePeerRaw (allow_unknown) {
+                req "peerId" => peer_id: String,
+                req "peerName" => peer_name: String,
+                req "remoteDeviceId" => remote_device_id: String,
+                req "deliveryAvailable" => delivery_available: bool,
+                def "transferProtocol" => transfer_protocol: Option<String>,
+                def "unavailableReason" => unavailable_reason: Option<String>,
+            }
+        }
+        let raw = <&'de serde_json::value::RawValue>::deserialize(deserializer)?;
+        let s = raw.get();
+        let tag = serde_json::from_str::<RouteTag<'_>>(s).map_err(D::Error::custom)?;
+        match tag.route.as_ref() {
+            "shared_loom" => Ok(Self::SharedLoom {
+                has_peer_id: tag.peer_id,
+            }),
+            "offline_peer" => serde_json::from_str::<OfflinePeerRaw>(s)
+                .map(|v| Self::OfflinePeer {
+                    peer_id: v.peer_id,
+                    peer_name: v.peer_name,
+                    remote_device_id: v.remote_device_id,
+                    delivery_available: v.delivery_available,
+                    transfer_protocol: v.transfer_protocol,
+                    unavailable_reason: v.unavailable_reason,
+                })
+                .map_err(D::Error::custom),
+            other => Err(D::Error::unknown_variant(
+                other,
+                &["shared_loom", "offline_peer"],
+            )),
+        }
+    }
+}
 impl Wire {
     pub(super) fn validate(self, id: &str) -> Result<Route, Error> {
         match self {
-            Self::SharedLoom { extra } => {
-                if id.starts_with("peer-target:") || extra.contains_key("peerId") {
+            Self::SharedLoom { has_peer_id } => {
+                if id.starts_with("peer-target:") || has_peer_id {
                     return Err(Error::Entry);
                 }
                 Ok(Route::SharedLoom)

@@ -4,7 +4,7 @@ use crate::{
     tile_surface_wire::{State, View},
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -48,7 +48,7 @@ pub(crate) struct Queue {
     pub(super) pending: VecDeque<Command>,
     held: Option<pending::Held>,
     pub states: BTreeMap<String, Arc<State>>,
-    pub accepted: BTreeMap<String, Accepted>,
+    pub accepted: HashMap<String, Accepted>,
     /// A locale resource ID or an unchanged machine diagnostic; resolve only at presentation.
     pub notice: &'static str,
     pub origin: String,
@@ -428,7 +428,9 @@ impl Command {
     fn bytes(&self) -> usize {
         self.anchor.bytes()
             + match &self.kind {
-                Kind::Event(v) => serde_json::to_vec(v).map_or(usize::MAX / 128, |v| v.len()),
+                Kind::Event(v) => {
+                    otter_core::json_utf8::to_vec(v).map_or(usize::MAX / 128, |v| v.len())
+                }
                 Kind::Decision {
                     confirmation: c, ..
                 } => c.payload.as_ref().map_or(0, |v| v.to_string().len()) + 2048,

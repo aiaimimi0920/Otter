@@ -72,8 +72,9 @@ fn run_with_idle(idle: Duration) -> io::Result<()> {
             }
         };
         let deadline = Instant::now() + TIMEOUT;
+        let never = otter_core::blur::cancel_check(&otter_core::blur::NEVER_CANCEL);
         let prepared = request.with_request(|value| {
-            super::WarmEngine::prepare(&mut engine, value, request.backend, &|| false, deadline)
+            super::WarmEngine::prepare(&mut engine, value, request.backend, &never, deadline)
         });
         // Release request input pixels before allocating the CPU readback buffer to preserve the 4K 256MiB peak boundary.
         drop(request);
@@ -81,7 +82,7 @@ fn run_with_idle(idle: Duration) -> io::Result<()> {
             &prepared,
             Err(Error::Api { .. } | Error::TimedOut | Error::Cancelled | Error::Isolation)
         );
-        let result = prepared.and_then(|ready| ready.finish(&|| false, deadline));
+        let result = prepared.and_then(|ready| ready.finish(&never, deadline));
         let fatal = fatal
             || matches!(
                 &result,
@@ -273,10 +274,7 @@ pub(super) fn reclaim_idle() {
 
 fn park(entry: Parked) {
     park_with(entry, || {
-        std::thread::Builder::new()
-            .name("otter-hlsl-idle-reap".into())
-            .spawn(reap_loop)
-            .map(|_| ())
+        otter_core::unwind::spawn_named("otter-hlsl-idle-reap", reap_loop).map(|_| ())
     });
 }
 

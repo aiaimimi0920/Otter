@@ -88,7 +88,7 @@ impl Engine {
                 id,
                 result,
             };
-            let json = serde_json::to_string(&reply).map_err(|_| wire::invalid())?;
+            let json = otter_core::json_utf8::to_string(&reply).map_err(|_| wire::invalid())?;
             self.context
                 .with(|ctx| {
                     self.bridge

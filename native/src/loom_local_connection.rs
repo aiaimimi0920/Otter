@@ -5,8 +5,9 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rustls::{pki_types::CertificateDer, RootCertStore};
-use serde::Deserialize;
-use serde_json::{json, Value};
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+use serde_json::json;
+use serde_json::{Map, Value};
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
@@ -71,21 +72,31 @@ pub(crate) fn remember(connected: &Connected) -> Result<(), Error> {
     }
     Ok(())
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Device {
     id: String,
     public_key: Option<String>,
     approval: String,
     enabled: bool,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Device (allow_unknown) {
+        req "id" => id: String,
+        def "publicKey" => public_key: Option<String>,
+        req "approval" => approval: String,
+        req "enabled" => enabled: bool,
+    }
+}
 struct Registry {
     devices: Vec<Device>,
     pending: Vec<Device>,
 }
-fn own_device(value: Value, public: &str) -> Result<Option<Device>, Error> {
-    let registry: Registry = serde_json::from_value(value).map_err(|_| Error::Response)?;
+otter_core::impl_json_object! {
+    for Registry (allow_unknown) {
+        req "devices" => devices: Vec<Device>,
+        req "pending" => pending: Vec<Device>,
+    }
+}
+fn own_device(registry: Registry, public: &str) -> Result<Option<Device>, Error> {
     let mut devices = registry
         .devices
         .into_iter()
@@ -190,7 +201,7 @@ fn connect_discovered_local(
         )
         .map_err(|_| Error::Tls)?;
     cancel.clear();
-    let remote: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Response)?;
+    let remote: Value = crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Response)?;
     if status != 200
         || remote["protocolVersion"] != "loom.connection.v1"
         || remote["loomId"] != loom_id
@@ -208,23 +219,32 @@ fn connect_discovered_local(
         store.load_or_create().map_err(|_| Error::Store)?
     };
     let public = loaded.identity().public_key().map_err(|_| Error::Store)?;
-    let registry = local.request("/v1/devices", None, cancel)?;
+    let registry = local.request_typed("/v1/devices", None, cancel)?;
     let device = match own_device(registry, &public)? {
         Some(device) if device.approval == "approved" => device,
         // A saved endpoint may now belong to another Loom installation. Only
         // independently approved local pairing permits automatic recovery here.
         _ if require_existing_approval => return Err(Error::DeviceDenied),
         Some(device) => {
-            let registry = local.request(
+            let registry = local.request_typed(
                 &format!("/v1/devices/{}/approve", device.id),
-                Some(json!({})),
+                Some(Value::Object(Map::new())),
                 cancel,
             )?;
             own_device(registry, &public)?.ok_or(Error::Response)?
         }
         None => {
             let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Otter".into());
-            let registry = local.request("/v1/devices", Some(json!({"name":name,"kind":"computer","address":"otter://local","publicKey":public})), cancel)?;
+            let registry = local.request_typed(
+                "/v1/devices",
+                Some(otter_core::json_obj_lit! {
+                    "name" => name,
+                    "kind" => "computer",
+                    "address" => "otter://local",
+                    "publicKey" => public.as_str(),
+                }),
+                cancel,
+            )?;
             own_device(registry, &public)?.ok_or(Error::Response)?
         }
     };

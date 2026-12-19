@@ -1,14 +1,20 @@
 //! LAN sharing carries stable source Loom IDs; receive requests always target the currently authenticated Loom.
 use super::{envelope, Envelope, Error, Invitation};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 const LINK: &str = "otter://projection/lan#";
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Link {
     pub source_loom_id: String,
     pub envelope: Envelope,
+}
+otter_core::impl_json_object! {
+    for Link (deny_unknown) {
+        req "sourceLoomId" => source_loom_id: String,
+        req "envelope" => envelope: Envelope,
+    }
 }
 pub(crate) fn loom_id(value: &str) -> bool {
     value.strip_prefix("loom-").is_some_and(envelope::digest)
@@ -18,10 +24,10 @@ pub fn encode(envelope: &Envelope, source_loom_id: &str) -> Result<String, Error
     if !loom_id(source_loom_id) {
         return Err(Error::Entry);
     }
-    let bytes = serde_json::to_vec(&Link {
-        source_loom_id: source_loom_id.into(),
-        envelope: envelope.clone(),
-    })
+    let bytes = otter_core::json_vec_obj! {
+        "sourceLoomId" => source_loom_id,
+        "envelope" => envelope,
+    }
     .map_err(|_| Error::Json)?;
     Ok(format!("{LINK}{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
@@ -33,7 +39,7 @@ pub fn parse(text: &str) -> Result<Link, Error> {
     let bytes = URL_SAFE_NO_PAD
         .decode(payload)
         .map_err(|_| Error::Envelope)?;
-    let link: Link = serde_json::from_slice(&bytes).map_err(|_| Error::Json)?;
+    let link: Link = super::decode_enveloped(&bytes)?;
     link.envelope.validate(link.envelope.origin())?;
     if !loom_id(&link.source_loom_id) {
         return Err(Error::Entry);
@@ -54,8 +60,6 @@ impl Import {
         !self.cancel.load(Ordering::Acquire)
     }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Preview<'a> {
     envelope: Envelope,
     revision: u64,
@@ -66,7 +70,6 @@ struct Preview<'a> {
     receiver_device_id: Option<String>,
     receiver_unit_id: Option<String>,
     source_name: Option<String>,
-    #[serde(borrow)]
     snapshot: super::sender::snapshot::Wire<'a>,
     delivery: Option<Delivery>,
     route: Option<String>,
@@ -74,11 +77,34 @@ struct Preview<'a> {
     offline_transport: Option<serde_json::Value>,
     source_loom_id: Option<String>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Preview<'a> (allow_unknown) {
+        req "envelope" => envelope: Envelope,
+        req "revision" => revision: u64,
+        req "digest" => digest: String,
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "linked" => linked: bool,
+        def "receiverDeviceId" => receiver_device_id: Option<String>,
+        def "receiverUnitId" => receiver_unit_id: Option<String>,
+        def "sourceName" => source_name: Option<String>,
+        req "snapshot" => snapshot: super::sender::snapshot::Wire<'a>,
+        def "delivery" => delivery: Option<Delivery>,
+        def "route" => route: Option<String>,
+        def "peerId" => peer_id: Option<String>,
+        def "offlineTransport" => offline_transport: Option<serde_json::Value>,
+        def "sourceLoomId" => source_loom_id: Option<String>,
+    }
+}
 struct Delivery {
     target_device_id: String,
     status: String,
+}
+otter_core::impl_json_object! {
+    for Delivery (allow_unknown) {
+        req "targetDeviceId" => target_device_id: String,
+        req "status" => status: String,
+    }
 }
 #[cfg(test)]
 pub(crate) fn inspected(
@@ -102,7 +128,7 @@ pub(crate) fn inspected_from(
     if bytes.len() > super::accept::MAX_RESPONSE {
         return Err(Error::Limit);
     }
-    let wire: Preview<'_> = serde_json::from_slice(bytes).map_err(|_| Error::Response)?;
+    let wire: Preview<'_> = super::decode_enveloped(bytes).map_err(|_| Error::Response)?;
     let offline = if wire.route.as_deref() == Some("offline_peer") {
         let source = source_loom_id.ok_or(Error::Response)?;
         if wire.peer_id.as_deref() != Some(source) || wire.delivery.is_none() {

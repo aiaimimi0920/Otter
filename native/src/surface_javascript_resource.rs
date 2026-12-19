@@ -22,11 +22,15 @@ impl MountedSurface {
         if self.snapshot.get().len() > crate::surface_scene::MAX_BYTES {
             return Err(ResourceError::Limit);
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Header {
             runtime: Runtime,
             entry_resource_id: String,
+        }
+        otter_core::impl_json_object! {
+            for Header (allow_unknown) {
+                req "runtime" => runtime: Runtime,
+                req "entryResourceId" => entry_resource_id: String,
+            }
         }
         let header: Header =
             serde_json::from_str(self.snapshot.get()).map_err(|_| ResourceError::Input)?;

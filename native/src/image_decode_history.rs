@@ -39,7 +39,7 @@ impl Image {
                 &source,
                 super::SizePolicy::Any,
                 (crate::capture_history::image::EDGE.pow(2) * 4) as usize,
-                &|| false,
+                &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
             )?;
             let reusable_png = unscaled
                 && declared_png

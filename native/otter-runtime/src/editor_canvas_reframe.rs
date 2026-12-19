@@ -1,7 +1,10 @@
 //! Outward-expanding / mixed canvas reframe transaction (`ReframePlan`): synthesizes four-edge padded
 //! `Layers`, translates all vector strokes and callout anchors by `(-L, -T)`, and commits via `Entry::document`.
 use super::super::*;
-use super::strip::{extract_visible, map_strip_error, recompute_blurs, StripFill};
+use super::strip::{
+    extract_visible, extract_visible_atomic, map_strip_error, recompute_blurs,
+    recompute_blurs_atomic, StripFill,
+};
 use crate::{
     blur::BlurError,
     edit_history::Document,
@@ -41,6 +44,63 @@ impl ReframePlan {
         self.rect
             .dimensions()
             .is_none_or(|(w, h)| (in_px + u64::from(w) * u64::from(h)) * layers > 8_388_608)
+    }
+
+    #[inline(never)]
+    pub fn compute_atomic(
+        mut self,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, BlurError> {
+        use std::sync::atomic::Ordering;
+        if cancel.load(Ordering::Acquire) {
+            return Err(BlurError::Cancelled);
+        }
+        let check = crate::blur::cancel_check(cancel);
+        let (vis_size, vis_base, vis_ann) =
+            extract_visible_atomic(&self.source, self.view, cancel)?;
+        let colors = match self.fill {
+            StripFill::Sampled => EdgeColors::sample_direct(&vis_base, vis_size, self.rect),
+            StripFill::Solid(bgra) => EdgeColors::uniform(bgra),
+            StripFill::Transparent => EdgeColors::uniform([0, 0, 0, 0]),
+        };
+        let (new_size, new_base) =
+            raster_reframe::reframe(&vis_base, vis_size, self.rect, colors, &check)
+                .map_err(map_strip_error)?;
+        let new_ann = vis_ann
+            .as_ref()
+            .map(|(ann, ann_size)| {
+                raster_reframe::reframe(
+                    ann,
+                    *ann_size,
+                    self.rect,
+                    EdgeColors::uniform([0, 0, 0, 0]),
+                    &check,
+                )
+                .map_err(map_strip_error)
+            })
+            .transpose()?;
+        let (annotation_size, annotations) = match new_ann {
+            Some((ann_size, pixels)) => ((ann_size != new_size).then_some(ann_size), Some(pixels)),
+            None => (None, None),
+        };
+        let new_layers = Layers {
+            annotation_size,
+            size: new_size,
+            base: new_base,
+            annotations,
+        };
+        self.result_spotlight_blur = recompute_blurs_atomic(
+            &new_layers,
+            &mut self.result_elements,
+            self.spotlight_blur_px,
+            cancel,
+        )?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(BlurError::Cancelled);
+        }
+        self.result_layers = Some(new_layers);
+        self.prepared = true;
+        Ok(self)
     }
 
     pub fn compute(mut self, cancelled: impl Fn() -> bool) -> Result<Self, BlurError> {

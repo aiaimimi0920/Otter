@@ -5,38 +5,21 @@ use crate::desktop::{
     open_image,
     paste_input::{self, Snapshot},
 };
-use std::{
-    os::windows::io::AsRawHandle,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn compose(
     stamp: DocumentStamp,
     stack: LayerStack,
     stop: &AtomicBool,
 ) -> Result<Prepared> {
-    Prepared::compose(stamp, stack, || stop.load(Ordering::Acquire)).map_err(failure)
+    Prepared::compose(stamp, stack, crate::blur::cancel_check(stop)).map_err(failure)
 }
 
-pub(super) unsafe fn run<T: Send + 'static>(
-    d: &DocumentWindow,
-    work: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,
-) -> Result<T> {
-    let _guard = file_dialog::Guard::begin(&d.state.file_dialog).ok_or_else(stale)?;
-    let permit = crate::edit_worker_budget::Permit::acquire_output()
-        .ok_or_else(|| failure(LayerError::Budget))?;
-    let stop = std::sync::Arc::new(AtomicBool::new(false));
-    let cancelled = stop.clone();
-    let thread = std::thread::Builder::new()
-        .name("otter-layer-composite".into())
-        .spawn(move || {
-            let _permit = permit;
-            work(&cancelled)
-        })
-        .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
-    let handles = [HANDLE(thread.as_raw_handle())];
+#[inline(never)]
+unsafe fn pump_modal_wait(d: &DocumentWindow, raw_thread: HANDLE, stop: &AtomicBool) {
+    let handles = [raw_thread];
     let mut msg = MSG::default();
-    while !thread.is_finished() {
+    loop {
         let event = MsgWaitForMultipleObjectsEx(
             Some(&handles),
             u32::MAX,
@@ -63,6 +46,25 @@ pub(super) unsafe fn run<T: Send + 'static>(
             break;
         }
     }
+}
+
+pub(super) unsafe fn run<T: Send + 'static>(
+    d: &DocumentWindow,
+    work: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let _guard = file_dialog::Guard::begin(&d.state.file_dialog).ok_or_else(stale)?;
+    let permit = crate::edit_worker_budget::Permit::acquire_output()
+        .ok_or_else(|| failure(LayerError::Budget))?;
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let cancelled = stop.clone();
+    let thread = otter_core::unwind::spawn_typed("otter-layer-composite", move || {
+        let _permit = permit;
+        work(&cancelled)
+    })
+    .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+    if !thread.is_finished() {
+        pump_modal_wait(d, HANDLE(thread.as_raw_handle()), &stop);
+    }
     let joined = thread.join().map_err(|_| Error::from(E_FAIL))?;
     if stop.load(Ordering::Acquire) || !d.is_alive() || d.state.session_end.paused() {
         return Err(stale());
@@ -88,7 +90,7 @@ pub(super) unsafe fn import(
     let label = tr("pin-layer-imported").to_owned();
     run(d, move |stop| {
         let _apt = crate::desktop::Apartment::new()?;
-        let cancelled = || stop.load(Ordering::Acquire);
+        let cancelled = crate::blur::cancel_check(stop);
         let image = match snapshot {
             Snapshot::Png(bytes)
                 if otter_media::anim_container_sniff::sniff_animated(&bytes).is_none() =>

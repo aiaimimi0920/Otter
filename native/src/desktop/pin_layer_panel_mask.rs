@@ -119,7 +119,7 @@ fn polygon(
         a = b;
     }
     for (y, mut crossings) in rows.into_iter().enumerate() {
-        crossings.sort_unstable();
+        otter_core::sort::i32s(&mut crossings);
         for pair in crossings.chunks_exact(2) {
             fill(y as i32, pair[0], pair[1])?;
         }

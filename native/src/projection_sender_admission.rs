@@ -38,8 +38,7 @@ impl Binding {
         {
             return Err(Error::Limit);
         }
-        let destinations: std::collections::BTreeSet<_> =
-            selections.iter().map(Selection::destination).collect();
+        let destinations = otter_core::btree::set(selections.iter().map(Selection::destination));
         if destinations.len() != selections.len() {
             return Err(Error::Changed);
         }

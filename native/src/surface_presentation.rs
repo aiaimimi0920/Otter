@@ -10,7 +10,7 @@ use crate::{
 use windows::core::Result;
 /// Only for UI pixels already validated against current-scene sources; indexed by node ID, not a cross-revision cache.
 pub type Images =
-    std::collections::BTreeMap<String, std::rc::Rc<crate::surface_image_paint::Bitmap>>;
+    std::collections::HashMap<String, std::rc::Rc<crate::surface_image_paint::Bitmap>>;
 #[path = "surface_focus_navigation.rs"]
 mod focus_navigation;
 #[path = "surface_scroll_frame.rs"]

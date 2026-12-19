@@ -28,6 +28,8 @@ struct Press {
 #[derive(Default)]
 pub(super) struct GridState {
     pub hover: Option<Hit>,
+    pub scroll_hover: bool,
+    pub scroll_drag: Option<(i32, i32)>,
     pub focus: Focus,
     pub selected: Vec<Arc<()>>,
     pub(super) anchor: Option<usize>,
@@ -106,13 +108,35 @@ pub(super) unsafe fn on_mouse_move(hwnd: HWND, state: &State, lp: LPARAM) {
     let Ok(metrics) = Metrics::compute(hwnd, state) else {
         return;
     };
-    let hit = hit_test(&metrics, state, pt);
-    // ReleaseCapture synchronously reenters WM_CAPTURECHANGED. Retire the press first.
-    let release =
-        GetKeyState(VK_LBUTTON.0 as i32) >= 0 && state.grid.borrow_mut().press.take().is_some();
+    // ReleaseCapture synchronously reenters WM_CAPTURECHANGED. Retire press/scroll_drag first.
+    let release = GetKeyState(VK_LBUTTON.0 as i32) >= 0 && {
+        let mut g = state.grid.borrow_mut();
+        g.press.take().is_some() || g.scroll_drag.take().is_some()
+    };
     if release && GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }
+    if let Some((start_y, start_scroll)) = state.grid.borrow().scroll_drag {
+        if let Some((_, _, travel)) = metrics.scrollbar_metrics(state.scroll.get()) {
+            if travel > 0 {
+                let delta = ((i64::from(pt.y - start_y) * i64::from(metrics.max_scroll))
+                    / i64::from(travel)) as i32;
+                let next = (start_scroll + delta).clamp(0, metrics.max_scroll);
+                if state.scroll.replace(next) != next {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
+        }
+        return;
+    }
+    let on_bar = metrics
+        .scrollbar_metrics(state.scroll.get())
+        .is_some_and(|(track, _, _)| PtInRect(&track, pt).as_bool());
+    let hit = if on_bar {
+        None
+    } else {
+        hit_test(&metrics, state, pt)
+    };
     let mut start_drag_rank = None;
     let hover_changed = {
         let mut grid = state.grid.borrow_mut();
@@ -128,8 +152,9 @@ pub(super) unsafe fn on_mouse_move(hwnd: HWND, state: &State, lp: LPARAM) {
                 start_drag_rank = Some(rank);
             }
         }
-        let changed = grid.hover != hit;
+        let changed = grid.hover != hit || grid.scroll_hover != on_bar;
         grid.hover = hit;
+        grid.scroll_hover = on_bar;
         changed
     };
     if let Some(rank) = start_drag_rank {
@@ -148,7 +173,8 @@ pub(super) unsafe fn on_mouse_leave(hwnd: HWND, state: &State) {
     let changed = {
         let mut grid = state.grid.borrow_mut();
         grid.tracking_leave = false;
-        grid.hover.take().is_some()
+        let bar = std::mem::replace(&mut grid.scroll_hover, false);
+        grid.hover.take().is_some() || bar
     };
     if changed {
         let _ = InvalidateRect(Some(hwnd), None, false);
@@ -167,6 +193,33 @@ pub(super) unsafe fn on_lbutton_down(hwnd: HWND, state: &State, lp: LPARAM) {
     if pt.y >= metrics.header_bottom {
         let _ = SetFocus(Some(hwnd));
     }
+    if let Some((_track, thumb, _)) = metrics
+        .scrollbar_metrics(state.scroll.get())
+        .filter(|(track, _, _)| PtInRect(track, pt).as_bool())
+    {
+        let mut g = state.grid.borrow_mut();
+        g.press = None;
+        g.hover = None;
+        g.scroll_hover = true;
+        if pt.y >= thumb.top && pt.y < thumb.bottom {
+            g.scroll_drag = Some((pt.y, state.scroll.get()));
+            drop(g);
+            SetCapture(hwnd);
+        } else {
+            drop(g);
+            let page = (metrics.footer_top - metrics.header_bottom).max(metrics.scale(68));
+            let cur = state.scroll.get();
+            let next = if pt.y < thumb.top {
+                cur.saturating_sub(page)
+            } else {
+                cur.saturating_add(page)
+            }
+            .clamp(0, metrics.max_scroll);
+            state.scroll.set(next);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        return;
+    }
     if let Some(hit) = hit_test(&metrics, state, pt) {
         state.grid.borrow_mut().press = Some(Press { point: pt, hit });
         SetCapture(hwnd);
@@ -174,25 +227,40 @@ pub(super) unsafe fn on_lbutton_down(hwnd: HWND, state: &State, lp: LPARAM) {
 }
 
 pub(super) unsafe fn on_lbutton_up(hwnd: HWND, state: &State, lp: LPARAM) {
-    let press = state.grid.borrow_mut().press.take();
+    let (was_scroll_drag, press) = {
+        let mut g = state.grid.borrow_mut();
+        (g.scroll_drag.take().is_some(), g.press.take())
+    };
     if GetCapture() == hwnd {
         let _ = ReleaseCapture();
+    }
+    let Ok(metrics) = Metrics::compute(hwnd, state) else {
+        return;
+    };
+    let pt = point(lp);
+    if was_scroll_drag {
+        let on_bar = metrics
+            .scrollbar_metrics(state.scroll.get())
+            .is_some_and(|(track, _, _)| PtInRect(&track, pt).as_bool());
+        state.grid.borrow_mut().scroll_hover = on_bar;
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        return;
     }
     let Some(press) = press else {
         return;
     };
-    let Ok(metrics) = Metrics::compute(hwnd, state) else {
-        return;
-    };
-    if hit_test(&metrics, state, point(lp)) != Some(press.hit) {
+    if hit_test(&metrics, state, pt) != Some(press.hit) {
         return;
     }
     activate_hit(hwnd, state, press.hit);
 }
 
 pub(super) unsafe fn cancel_pointer(hwnd: HWND, state: &State) {
-    let pressed = state.grid.borrow_mut().press.take().is_some();
-    if pressed && GetCapture() == hwnd {
+    let active = {
+        let mut g = state.grid.borrow_mut();
+        g.press.take().is_some() || g.scroll_drag.take().is_some()
+    };
+    if active && GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }
 }

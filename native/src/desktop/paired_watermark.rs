@@ -2,23 +2,34 @@
 pub(crate) mod profile;
 
 use super::export::watermark::Settings;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub(crate) const PROTOCOL: &str = "neuro.otter.watermark.v1";
 pub(crate) const MAX_JSON: usize = 8 * 1024;
 pub(crate) const TTL: u64 = 15_000;
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Mark {
-    enabled: bool,
-    pattern: String,
-    position: u8,
-    angle: i16,
-    step: [u32; 2],
-    size: u8,
-    rgb: u32,
-    opacity: u8,
+    pub(in crate::desktop::paired_watermark) enabled: bool,
+    pub(in crate::desktop::paired_watermark) pattern: String,
+    pub(in crate::desktop::paired_watermark) position: u8,
+    pub(in crate::desktop::paired_watermark) angle: i16,
+    pub(in crate::desktop::paired_watermark) step: [u32; 2],
+    pub(in crate::desktop::paired_watermark) size: u8,
+    pub(in crate::desktop::paired_watermark) rgb: u32,
+    pub(in crate::desktop::paired_watermark) opacity: u8,
+}
+otter_core::impl_json_object! {
+    for Mark (deny_unknown) {
+        req "enabled" => enabled: bool,
+        req "pattern" => pattern: String,
+        req "position" => position: u8,
+        req "angle" => angle: i16,
+        req "step" => step: [u32; 2],
+        req "size" => size: u8,
+        req "rgb" => rgb: u32,
+        req "opacity" => opacity: u8,
+    }
 }
 
 impl From<&Settings> for Mark {
@@ -67,8 +78,7 @@ pub(crate) struct Outcome {
     pub applied_revision: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug)]
 pub(crate) struct Intent {
     pub request_id: String,
     receiver_generation: String,
@@ -76,15 +86,32 @@ pub(crate) struct Intent {
     pub valid_for_ms: u64,
     pub mark: Mark,
 }
+otter_core::impl_json_object! {
+    for Intent (deny_unknown) {
+        req "requestId" => request_id: String,
+        req "receiverGeneration" => receiver_generation: String,
+        req "expectedRevision" => expected_revision: String,
+        req "validForMs" => valid_for_ms: u64,
+        req "mark" => mark: Mark,
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug)]
 pub(crate) struct Delivery {
     protocol: String,
     loom_id: String,
     device_id: String,
     pub receiver_generation: String,
     pub request: Option<Intent>,
+}
+otter_core::impl_json_object! {
+    for Delivery (deny_unknown) {
+        req "protocol" => protocol: String,
+        req "loomId" => loom_id: String,
+        req "deviceId" => device_id: String,
+        req "receiverGeneration" => receiver_generation: String,
+        def "request" => request: Option<Intent>,
+    }
 }
 
 impl Delivery {
@@ -95,7 +122,7 @@ impl Delivery {
         generation: Option<&str>,
     ) -> Option<Self> {
         use crate::loom_locale_protocol::identifier;
-        let value: Self = serde_json::from_slice(bytes).ok()?;
+        let value: Self = crate::json_utf8::from_slice(bytes).ok()?;
         (value.protocol == PROTOCOL
             && value.loom_id == loom
             && value.device_id == device

@@ -15,9 +15,10 @@ impl Windows {
             return;
         }; // Consume/release stale results instead of permanently occupying Ready-queue capacity.
         if let Err(error) = window.install_resource(ready, now) {
-            window.record_image_error(&crate::ui_text::format(
+            window.record_image_error(&crate::ui_text::format1(
                 "integration-image-install-failed",
-                &[("error", format!("{error:?}").into())],
+                "error",
+                format!("{error:?}"),
             ));
         }
     }
@@ -39,9 +40,10 @@ impl Windows {
                     Ok(Some(request)) => request,
                     Ok(None) => break,
                     Err(error) => {
-                        window.record_image_error(&crate::ui_text::format(
+                        window.record_image_error(&crate::ui_text::format1(
                             "integration-image-request-invalid",
-                            &[("error", format!("{error:?}").into())],
+                            "error",
+                            format!("{error:?}"),
                         ));
                         continue;
                     }

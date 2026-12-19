@@ -21,17 +21,24 @@ pub(super) fn largest(
         events.push((y, x, right, 1));
         events.push((y + item.frame.height, x, right, -1));
     }
-    columns.sort_unstable();
+    crate::sort::u32s(&mut columns);
     columns.dedup();
-    events.sort_unstable_by_key(|event| event.0);
+    let mut order: Vec<u64> = events
+        .iter()
+        .enumerate()
+        .map(|(idx, event)| ((event.0 as u64) << 32) | (idx as u64))
+        .collect();
+    crate::sort::u64s(&mut order);
     let mut changes = vec![0i32; columns.len()];
     let mut heights = vec![0u32; columns.len().saturating_sub(1)];
     let mut stack = Vec::with_capacity(heights.len());
     let mut best = (0, 0, 0, 0);
     let mut i = 0;
-    while let Some(&(y, ..)) = events.get(i) {
+    while let Some(&first) = order.get(i) {
+        let y = (first >> 32) as u32;
         check(cancel)?;
-        while let Some(&(_, x, right, delta)) = events.get(i).filter(|event| event.0 == y) {
+        while let Some(&key) = order.get(i).filter(|&&k| (k >> 32) as u32 == y) {
+            let (_, x, right, delta) = events[key as u32 as usize];
             let start = columns
                 .binary_search(&x)
                 .expect("frame starts at a column boundary");
@@ -42,9 +49,10 @@ pub(super) fn largest(
             changes[end] -= delta;
             i += 1;
         }
-        let Some(&(bottom, ..)) = events.get(i) else {
+        let Some(&next) = order.get(i) else {
             break;
         };
+        let bottom = (next >> 32) as u32;
         let mut active = 0;
         for (height, change) in heights.iter_mut().zip(&changes) {
             active += change;

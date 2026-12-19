@@ -52,7 +52,7 @@ impl Ticket {
         self.wake();
     }
     pub(crate) fn wake(&self) {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.notify)()));
+        otter_core::unwind::catch_notify(&*self.notify);
     }
 }
 #[derive(Default)]

@@ -130,32 +130,33 @@ fn thumbnail_layers(
         source: view.base.source,
         target: small,
     };
-    let base = crate::raster_projection::project_region(
+    let never = &crate::blur::NEVER_CANCEL;
+    let base = crate::raster_projection::project_region_atomic(
         &image.pixels,
         (image.width, image.height),
         (width, height),
         mapping,
-        || false,
+        never,
     )
     .ok()?;
     let layers = canvas.editor.layers()?;
     let pixels = if let Some(ann) = &layers.annotations {
-        let ann = crate::raster_projection::project(
+        let ann = crate::raster_projection::project_atomic(
             ann,
             layers.annotation_dimensions(),
             (width, height),
             small,
-            || false,
+            never,
         )
         .ok()?;
-        crate::raster_source::compose(
+        crate::raster_source::compose_atomic(
             &crate::erase_layers::Layers {
                 size: (width, height),
                 base,
                 annotations: Some(ann),
                 annotation_size: None,
             },
-            || false,
+            never,
         )
         .ok()?
     } else {

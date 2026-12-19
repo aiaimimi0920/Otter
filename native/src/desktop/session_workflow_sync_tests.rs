@@ -28,7 +28,7 @@ fn completion_does_not_join_sync_notification_tail_or_lose_report() {
 fn admission_is_per_request_and_dropped_reply_denies() {
     for allow in [Some(true), Some(false), None] {
         let (tx, rx) = mpsc::sync_channel(1);
-        let (wake, notified) = mpsc::channel();
+        let (wake, notified) = mpsc::sync_channel(4);
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             wake.send(()).unwrap();
         });
@@ -52,7 +52,7 @@ fn cancellation_and_disconnected_ui_cannot_authorize_send() {
     let (tx, rx) = mpsc::sync_channel(1);
     let cancel = Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
-    let (wake, notified) = mpsc::channel();
+    let (wake, notified) = mpsc::sync_channel(4);
     let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         wake.send(()).unwrap();
     });

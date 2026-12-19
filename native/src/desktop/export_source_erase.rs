@@ -61,7 +61,7 @@ fn apply(
     strokes: &[serde_json::Value],
     cancel: &AtomicBool,
 ) -> Result<Image> {
-    let cancelled = || cancel.load(Ordering::Acquire);
+    let cancelled = crate::blur::cancel_check(cancel);
     let mut output = image.clone();
     let mut total = 0usize;
     for stroke in strokes {
@@ -119,13 +119,13 @@ fn apply(
             });
         }
         if !empty {
-            output.pixels = crate::erase::apply_history_in_frame(
+            output.pixels = crate::erase::frame::apply_history_in_frame_atomic(
                 &output.pixels,
                 (output.width, output.height),
                 &path,
                 width,
                 frame,
-                cancelled,
+                cancel,
             )
             .map_err(|error| {
                 Error::new(

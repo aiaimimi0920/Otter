@@ -139,12 +139,12 @@ fn render(
     let (mut geometry, _) = geometry
         .with_beautify(&target.edit)?
         .for_projection(image, editor)?;
-    let flipped = crate::raster_flip::image_axes(
+    let flipped = crate::raster_flip::image_axes_atomic(
         &image.pixels,
         (image.width, image.height),
         input.flip.0,
         input.flip.1,
-        || cancel.load(std::sync::atomic::Ordering::Acquire),
+        cancel,
     )
     .map_err(|error| {
         Error::new(

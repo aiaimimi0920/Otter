@@ -5,7 +5,6 @@ use crate::{
     device_session_client::Client,
     loom_bridge_stream::Interrupt,
 };
-use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const PATH: &str = "/v1/devices/requests";
@@ -34,10 +33,13 @@ impl Request {
             return Err(Error::Name);
         }
         let public = identity.public_key().map_err(|_| Error::Key)?;
-        let body = serde_json::to_vec(&serde_json::json!({
-            "name": name, "kind": "computer", "address": format!("hook://{name}"),
-            "publicKey": public,
-        }))
+        let address = format!("hook://{name}");
+        let body = otter_core::json_vec_obj! {
+            "name" => name,
+            "kind" => "computer",
+            "address" => address,
+            "publicKey" => public,
+        }
         .map_err(|_| Error::Json)?;
         Ok(Self { public, body })
     }
@@ -48,21 +50,27 @@ impl Request {
         if !(200..300).contains(&status) {
             return Err(Error::Http(status));
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Device {
             id: String,
-            #[serde(default)]
             public_key: Option<String>,
         }
-        #[derive(Deserialize)]
+        otter_core::impl_json_object! {
+            for Device (allow_unknown) {
+                req "id" => id: String,
+                def "publicKey" => public_key: Option<String>,
+            }
+        }
         struct Registry {
-            #[serde(default)]
             devices: Vec<Device>,
-            #[serde(default)]
             pending: Vec<Device>,
         }
-        let registry: Registry = serde_json::from_slice(body).map_err(|_| Error::Json)?;
+        otter_core::impl_json_object! {
+            for Registry (allow_unknown) {
+                def "devices" => devices: Vec<Device>,
+                def "pending" => pending: Vec<Device>,
+            }
+        }
+        let registry: Registry = crate::json_utf8::from_slice(body).map_err(|_| Error::Json)?;
         let mut selected = None;
         for device in registry.pending.into_iter().chain(registry.devices) {
             if device.public_key.as_deref() != Some(self.public.as_str()) {

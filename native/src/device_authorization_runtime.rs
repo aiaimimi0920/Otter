@@ -3,14 +3,14 @@ use crate::{
     device_approval, device_identity_store::Store, device_pairing, device_request_cancel::Cancel,
     device_session_attempt::Session, device_session_client::Client,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
-    os::windows::io::{AsHandle, BorrowedHandle},
+    os::windows::io::BorrowedHandle,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -107,12 +107,10 @@ impl Runtime {
         let slot = Slot::acquire()?;
         let cancel = Arc::new(Cancel::new());
         let retired = Clear(cancel.clone());
-        let thread = std::thread::Builder::new()
-            .name("otter-device-auth".into())
-            .spawn(move || {
-                let _retired = retired;
-                work(&_retired.0)
-            })?;
+        let thread = spawn_typed("otter-device-auth", move || {
+            let _retired = retired;
+            work(&_retired.0)
+        })?;
         Ok(Self {
             cancel,
             thread: Some(thread),

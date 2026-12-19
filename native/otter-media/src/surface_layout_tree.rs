@@ -166,19 +166,17 @@ impl<'a> Tree<'a> {
         ) {
             return Err(Error::Unsupported);
         }
-        let mut measured = node
-            .visible_children()
-            .map(|child| {
-                let value = measure
-                    .measure(child, available(child), context)
-                    .map_err(|_| Error::Measurement)?;
-                Ok(surface_container::Measured {
-                    id: child.id(),
-                    size: value.size,
-                    baseline: value.baseline,
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+        let mut measured = Vec::new();
+        for child in node.visible_children() {
+            let value = measure
+                .measure(child, available(child), context)
+                .map_err(|_| Error::Measurement)?;
+            measured.push(surface_container::Measured {
+                id: child.id(),
+                size: value.size,
+                baseline: value.baseline,
+            });
+        }
         let mut grid_cells = None;
         let boxes = if node.kind() == Kind::Grid {
             let initial = crate::surface_grid::layout(

@@ -182,9 +182,10 @@ unsafe extern "system" fn procedure(
         let _ = SetDlgItemTextW(
             hwnd,
             ERROR,
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format1(
                 "dialog-input-invalid",
-                &[("hint", input.spec.hint().into())],
+                "hint",
+                input.spec.hint(),
             )),
         );
     }

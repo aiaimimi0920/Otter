@@ -16,11 +16,17 @@ pub(super) fn sorted(names: Vec<String>) -> Result<Vec<String>> {
         ],
     )?;
     // Names come from fixed GDI LOGFONTW fields; preencoding avoids repeated allocations in comparison hot paths.
-    let mut names: Vec<_> = names
-        .into_iter()
-        .map(|name| (name.encode_utf16().collect::<Vec<_>>(), name))
+    let encoded: Vec<Vec<u16>> = names
+        .iter()
+        .map(|name| name.encode_utf16().collect())
         .collect();
-    // stable sort preserves original order for equal base weights, matching JS Array.sort.
-    names.sort_by(|(left, _), (right, _)| collator.compare(left, right));
-    Ok(names.into_iter().map(|(_, name)| name).collect())
+    // Explicit index tie-breaker preserves original order for equal base weights without driftsort scratch allocation.
+    let mut order = otter_core::sort::indices_by(encoded.len(), &mut |ia, ib| {
+        collator
+            .compare(&encoded[ia], &encoded[ib])
+            .then_with(|| ia.cmp(&ib))
+    });
+    let mut names = names;
+    otter_core::sort::apply_permutation(&mut names, &mut order);
+    Ok(names)
 }

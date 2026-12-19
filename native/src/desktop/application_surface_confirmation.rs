@@ -42,9 +42,10 @@ impl Application {
                         .map_err(|error| {
                             Error::new(
                                 E_ABORT,
-                                crate::ui_text::format(
+                                crate::ui_text::format1(
                                     "app-current-authorization-unavailable",
-                                    &[("error", format!("{error:?}").into())],
+                                    "error",
+                                    format!("{error:?}"),
                                 ),
                             )
                         })?;
@@ -55,9 +56,10 @@ impl Application {
                         .map_err(|error| {
                             Error::new(
                                 E_FAIL,
-                                crate::ui_text::format(
+                                crate::ui_text::format1(
                                     "app-configuration-invalid-detail",
-                                    &[("error", format!("{error:?}").into())],
+                                    "error",
+                                    format!("{error:?}"),
                                 ),
                             )
                         })?;
@@ -119,10 +121,9 @@ impl Application {
                 }
             });
         self.authorization.borrow_mut().status = match result {
-            Err(error) => crate::ui_text::format(
-                "app-decision-not-started",
-                &[("error", error.to_string().into())],
-            ),
+            Err(error) => {
+                crate::ui_text::format1("app-decision-not-started", "error", error.to_string())
+            }
             Ok(true) => crate::ui_text::text("app-surface-decision-submitting").into(),
             Ok(false) => failure.unwrap_or_else(|| {
                 crate::ui_text::text("app-surface-decision-not-submitted").into()

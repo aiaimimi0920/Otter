@@ -129,7 +129,10 @@ impl LayerStack {
                 if !active.visible || !lower.visible {
                     return Err(LayerError::Boundary);
                 }
-                let pixels = self.compose_part(&self.layers[i - 1..=i], || false)?;
+                let pixels = self.compose_part(
+                    &self.layers[i - 1..=i],
+                    &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+                )?;
                 let plane = Plane {
                     size: self.size,
                     pixels,
@@ -154,7 +157,7 @@ impl LayerStack {
                 let visible = Plane {
                     size: self.size,
                     offset: (0, 0),
-                    pixels: self.compose(|| false)?,
+                    pixels: self.compose(crate::blur::cancel_check(&crate::blur::NEVER_CANCEL))?,
                 };
                 let selected = match edit {
                     Edit::CopyRect {

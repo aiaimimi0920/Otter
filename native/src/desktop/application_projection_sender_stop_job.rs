@@ -1,10 +1,8 @@
 //! Single-slot background revocation/metadata patch/ack; hold no HWNDs and recheck current canonical and Record allocation before installing results.
 use super::*;
 use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify};
-use std::{
-    sync::{atomic::AtomicBool, Arc},
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{atomic::AtomicBool, Arc};
 pub(super) enum Work {
     Begin,
     Patch {
@@ -33,38 +31,36 @@ impl Job {
         let worker = request.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let signal = ready.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-sender-stop".into())
-            .spawn(move || {
-                let cancel = Arc::new(AtomicBool::new(false));
-                let _done = CompletionSignal::new(signal, notify);
-                match work {
-                    Work::Begin => {
-                        worker.request_stop()?;
-                        Ok(Output::Begun)
-                    }
-                    Work::Patch {
-                        context,
-                        binding,
-                        remove,
-                    } => {
-                        if !worker.stop_requested() || (remove && !worker.published_unlinked()) {
-                            return Err(SenderError::Changed);
-                        }
-                        let source = crate::projection_delivery::sender::binding::stop::prepare(
-                            &context.canonical,
-                            &binding,
-                            remove,
-                            &cancel,
-                        )?;
-                        Ok(Output::Patched(context, source))
-                    }
-                    Work::Ack(proof) => {
-                        worker.acknowledge_stop(&proof)?;
-                        Ok(Output::Acknowledged)
-                    }
+        let thread = spawn_typed("otter-sender-stop", move || {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let _done = CompletionSignal::new(signal, notify);
+            match work {
+                Work::Begin => {
+                    worker.request_stop()?;
+                    Ok(Output::Begun)
                 }
-            })?;
+                Work::Patch {
+                    context,
+                    binding,
+                    remove,
+                } => {
+                    if !worker.stop_requested() || (remove && !worker.published_unlinked()) {
+                        return Err(SenderError::Changed);
+                    }
+                    let source = crate::projection_delivery::sender::binding::stop::prepare(
+                        &context.canonical,
+                        &binding,
+                        remove,
+                        &cancel,
+                    )?;
+                    Ok(Output::Patched(context, source))
+                }
+                Work::Ack(proof) => {
+                    worker.acknowledge_stop(&proof)?;
+                    Ok(Output::Acknowledged)
+                }
+            }
+        })?;
         Ok(Self {
             request,
             begin,

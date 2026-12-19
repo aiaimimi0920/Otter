@@ -6,6 +6,7 @@ use crate::live_relay_viewer_identity::{Identity, Snapshot};
 mod interaction;
 #[path = "art_live_trigger_http.rs"]
 mod trigger;
+pub(crate) use trigger::{ConfigureBody, TriggerOp};
 
 pub(crate) const PROTOCOL: &str = "loom.art.local.live-viewer.v1";
 pub(crate) struct Proof {
@@ -34,7 +35,7 @@ impl Prepared {
         let proof = Arc::new(Proof {
             grant_id,
             binding: self.request.binding.clone(),
-            envelope: serde_json::from_slice(&self.envelope).ok()?,
+            envelope: crate::json_utf8::from_slice(&self.envelope).ok()?,
             lease: self.lease.clone(),
             permit: self.permit.clone(),
             original_deadline,
@@ -91,11 +92,14 @@ impl LiveControl<'_> {
         {
             return Err(LiveError::Input);
         }
-        let body = serde_json::to_vec(&serde_json::json!({
-            "protocolVersion":PROTOCOL,"binding":proof.binding,"grant":proof.envelope,
-            "envelope":self.viewer_ack(expected, sequence)?,
-            "requireExistingMembership":require_existing
-        }))
+        let ack = self.viewer_ack(expected, sequence)?;
+        let body = otter_core::json_vec_obj! {
+            "binding" => proof.binding,
+            "envelope" => ack,
+            "grant" => proof.envelope,
+            "protocolVersion" => PROTOCOL,
+            "requireExistingMembership" => require_existing,
+        }
         .map_err(|_| LiveError::Input)?;
         if body.len() > 32 * 1024 {
             return Err(LiveError::Input);

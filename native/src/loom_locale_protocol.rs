@@ -1,14 +1,13 @@
 //! Bounded display-language wire values; remote requests never carry arbitrary settings or paths.
 use crate::display_language::DisplayLanguage;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::time::{Duration, Instant};
 
 pub const MAX_REVISION: u64 = 9_007_199_254_740_991;
 pub const MAX_JSON: usize = 16 * 1024;
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug)]
 pub struct Request {
     pub request_id: String,
     pub expected_revision: u64,
@@ -16,6 +15,16 @@ pub struct Request {
     pub receiver_generation: String,
     pub expires_at: u64,
     pub valid_for_ms: u64,
+}
+otter_core::impl_json_object! {
+    for Request (deny_unknown) {
+        req "requestId" => request_id: String,
+        req "expectedRevision" => expected_revision: u64,
+        req "language" => language: String,
+        req "receiverGeneration" => receiver_generation: String,
+        req "expiresAt" => expires_at: u64,
+        req "validForMs" => valid_for_ms: u64,
+    }
 }
 
 impl Request {
@@ -59,16 +68,20 @@ pub struct Report<'a> {
     pub result: Option<&'a Receipt>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Envelope {
     loom_id: String,
     device_id: String,
     locale: Snapshot,
 }
+otter_core::impl_json_object! {
+    for Envelope (allow_unknown) {
+        req "loomId" => loom_id: String,
+        req "deviceId" => device_id: String,
+        req "locale" => locale: Snapshot,
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct Snapshot {
     pub receiver_generation: String,
     pub language: String,
@@ -76,6 +89,16 @@ pub struct Snapshot {
     pub supported_languages: Vec<String>,
     pub active: bool,
     pub request: Option<Request>,
+}
+otter_core::impl_json_object! {
+    for Snapshot (allow_unknown) {
+        req "receiverGeneration" => receiver_generation: String,
+        req "language" => language: String,
+        req "revision" => revision: u64,
+        req "supportedLanguages" => supported_languages: Vec<String>,
+        req "active" => active: bool,
+        def "request" => request: Option<Request>,
+    }
 }
 
 impl Snapshot {
@@ -89,7 +112,7 @@ impl Snapshot {
             return Err("locale_response_limit");
         }
         let value: Envelope =
-            serde_json::from_slice(bytes).map_err(|_| "locale_response_invalid")?;
+            crate::json_utf8::from_slice(bytes).map_err(|_| "locale_response_invalid")?;
         let snapshot = value.locale;
         if value.loom_id != loom
             || value.device_id != device

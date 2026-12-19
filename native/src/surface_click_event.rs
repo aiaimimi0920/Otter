@@ -3,7 +3,6 @@ use crate::{surface_click_route::ClickAction, surface_live_binding::Binding};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{ser::SerializeMap, Serialize, Serializer};
-use std::io::{self, Write};
 
 pub const MAX_EVENT_BYTES: usize = 64 * 1024;
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -240,32 +239,11 @@ pub(crate) fn encode_identity<P: Serialize>(
         modifiers: declaration.modifiers,
         payload: declaration.payload,
     };
-    let mut output = Bounded(Vec::new());
-    serde_json::to_writer(&mut output, &wire).map_err(|_| Error::Encoding)?;
-    Ok((id, output.0))
-}
-struct Bounded(Vec<u8>);
-impl Write for Bounded {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_EVENT_BYTES.saturating_sub(self.0.len()) {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let needed = self.0.len() + bytes.len();
-        if needed > self.0.capacity() {
-            // Bounded geometric growth prevents small serializer writes from triggering byte-by-byte reallocations.
-            let capacity = needed
-                .max(self.0.capacity().saturating_mul(2))
-                .clamp(512, MAX_EVENT_BYTES);
-            self.0
-                .try_reserve_exact(capacity - self.0.len())
-                .map_err(|_| io::ErrorKind::OutOfMemory)?;
-        }
-        self.0.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
+    let mut output = Vec::new();
+    crate::json_utf8::JsonByteLimit::vec(MAX_EVENT_BYTES, &mut output)
+        .write_json(&wire)
+        .map_err(|_| Error::Encoding)?;
+    Ok((id, output))
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]

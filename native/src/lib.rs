@@ -191,6 +191,8 @@ pub mod surface_batch_decision_runtime;
 pub mod surface_click_event;
 pub mod surface_click_route;
 pub mod surface_confirmation;
+#[cfg(windows)]
+mod surface_control_connection;
 pub mod surface_convergence;
 pub mod surface_decision_runtime;
 pub mod surface_embedded_control;

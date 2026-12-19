@@ -13,6 +13,7 @@ use {compose::Stationary, otter_core::record_burnin_model::BurninSnapshot};
 type FrameReader = Box<dyn FnMut(&AtomicBool) -> io::Result<Candidate>>;
 type OpenReader = Box<dyn Fn() -> io::Result<FrameReader>>;
 
+#[inline(never)]
 fn make_reader_factory(
     rect: RECT,
     w: u32,
@@ -67,184 +68,184 @@ pub(super) fn worker(
     fps: u32,
     flags: Arc<Controls>,
 ) -> io::Result<CaptureJob<Recording>> {
-    CaptureJob::spawn(move |cancel| {
-        let _burn = flags.burn.lifetime();
-        let _proof = flags.proof.guard();
-        let (w, h) =
-            otter_runtime::capture_target::dimensions(rect).map_err(|e| format!("{e:?}"))?;
-        let size = [
-            w.try_into().map_err(|_| "width")?,
-            h.try_into().map_err(|_| "height")?,
-        ];
-        flags
-            .live_origin
-            .store(pack_origin(rect.left, rect.top), Ordering::Release);
-        let open = make_reader_factory(rect, w, h, window, &flags)?;
-        if cancel.load(Ordering::Acquire) {
-            return Err("recording cancelled".into());
+    CaptureJob::spawn(move |cancel| run_recording_worker(rect, window, fps, flags, cancel))
+}
+
+#[inline(never)]
+fn run_recording_worker(
+    rect: RECT,
+    window: Option<WindowTarget>,
+    fps: u32,
+    flags: Arc<Controls>,
+    cancel: &AtomicBool,
+) -> std::result::Result<Recording, String> {
+    let _burn = flags.burn.lifetime();
+    let _proof = flags.proof.guard();
+    let (w, h) = otter_runtime::capture_target::dimensions(rect).map_err(|e| format!("{e:?}"))?;
+    let size = [
+        w.try_into().map_err(|_| "width")?,
+        h.try_into().map_err(|_| "height")?,
+    ];
+    flags
+        .live_origin
+        .store(pack_origin(rect.left, rect.top), Ordering::Release);
+    let open = make_reader_factory(rect, w, h, window, &flags)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err("recording cancelled".into());
+    }
+    use otter_runtime::record_session::audio;
+    let mut source = source_lifetime::Source::default();
+    let sources = flags.effective_audio_sources();
+    let direct = flags.direct_mp4.load(Ordering::Acquire);
+    let mut sound = audio::Input::open_sources(sources, direct, flags.live_mix.clone())
+        .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
+    use otter_runtime::record_webp::{MAX_DURATION_MS, MAX_RECORD_BYTES as quota};
+    let mut s = if direct {
+        Session::direct_mp4_with_fps(
+            &std::env::temp_dir(),
+            size,
+            fps,
+            quota,
+            0,
+            cancel,
+            sources.any(),
+        )
+    } else {
+        Session::start(
+            &std::env::temp_dir(),
+            size,
+            fps,
+            u64::from(MAX_DURATION_MS),
+            quota,
+            0,
+            cancel,
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    let epoch = sound
+        .as_ref()
+        .map(|_| audio::now())
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(0);
+    let (start, dpi_scale, timer) = (
+        Instant::now(),
+        flags.dpi_scale(),
+        otter_runtime::record_session::wait_timer::WaitTimer::new(),
+    );
+    let mut last_gen = flags.pause.generation();
+    let (mut audio_paused, mut next_size_sample) = (false, 0);
+    let mut compositor = FrameCompositor::default();
+    loop {
+        let generation = flags.pause.generation();
+        if generation != last_gen {
+            last_gen = generation;
+            compositor.reset();
         }
-        use otter_runtime::record_session::audio;
-        let mut source = source_lifetime::Source::default();
-        let sources = flags.effective_audio_sources();
-        let direct = flags.direct_mp4.load(Ordering::Acquire);
-        let mut sound = audio::Input::open_sources(sources, direct, flags.live_mix.clone())
-            .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
-        use otter_runtime::record_webp::{MAX_DURATION_MS, MAX_RECORD_BYTES as quota};
-        let mut s = if direct {
-            Session::direct_mp4_with_fps(
-                &std::env::temp_dir(),
-                size,
-                fps,
-                quota,
-                0,
-                cancel,
-                sources.any(),
-            )
-        } else {
-            Session::start(
-                &std::env::temp_dir(),
-                size,
-                fps,
-                u64::from(MAX_DURATION_MS),
-                quota,
-                0,
-                cancel,
-            )
-        }
-        .map_err(|e| e.to_string())?;
-        let epoch = sound
-            .as_ref()
-            .map(|_| audio::now())
-            .transpose()
-            .map_err(|e| e.to_string())?
-            .unwrap_or(0);
-        let (start, dpi_scale, timer) = (
-            Instant::now(),
-            flags.dpi_scale(),
-            otter_runtime::record_session::wait_timer::WaitTimer::new(),
-        );
-        let mut last_gen = flags.pause.generation();
-        let (mut audio_paused, mut next_size_sample) = (false, 0);
-        let mut compositor = FrameCompositor::default();
-        loop {
-            let generation = flags.pause.generation();
-            if generation != last_gen {
-                last_gen = generation;
-                compositor.reset();
+        source.retire(generation);
+        let tick_start = Instant::now();
+        let mut ended = false;
+        let stamp = if let Some(a) = &mut sound {
+            let (stamp, edges) = {
+                let mut q = flags
+                    .edges
+                    .lock()
+                    .map_err(|_| "record control unavailable")?;
+                (audio::now().map_err(e_str)?, std::mem::take(&mut *q))
+            };
+            for (time, edge) in edges {
+                let ms = time.max(epoch).saturating_sub(epoch) / 10_000;
+                audio_paused = edge != Edge::Resume;
+                s = s.pause(ms, audio_paused).map_err(|e| e.to_string())?;
+                a.update(time.max(epoch), &mut s, !audio_paused, cancel)
+                    .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
+                if edge == Edge::Stop {
+                    ended = true;
+                    break;
+                }
             }
-            source.retire(generation);
-            let tick_start = Instant::now();
-            let mut ended = false;
-            let stamp = if let Some(a) = &mut sound {
-                let (stamp, edges) = {
-                    let mut q = flags
+            stamp
+        } else {
+            0
+        };
+        let now = if sound.is_some() {
+            stamp
+                .checked_sub(epoch)
+                .ok_or("recording clock regressed")?
+                / 10_000
+        } else {
+            start.elapsed().as_millis() as u64
+        };
+        let paused = if sound.is_some() {
+            audio_paused
+        } else {
+            flags.pause.load(Ordering::Acquire)
+        };
+        s = s.pause(now, paused).map_err(|e| e.to_string())?;
+        let done = (if sound.is_some() {
+            ended
+        } else {
+            flags.finish.load(Ordering::Acquire)
+        }) || s.at_limit();
+        if let Some(a) = &mut sound {
+            a.update(stamp, &mut s, !paused && !done, cancel)
+                .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
+        }
+        if done {
+            flags.burn.end();
+            drop(_proof);
+            let track = sound
+                .map(|a| a.finish(&mut s))
+                .transpose()
+                .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?
+                .flatten();
+            return s
+                .finish(now)
+                .map(|r| r.with_audio(track))
+                .map_err(|e| e.to_string());
+        }
+        let ticket = flags.proof.ticket();
+        let previous = s.admitted_frames();
+        s = s
+            .tick_if(now, || {
+                let valid = || {
+                    flags.pause.generation() == generation
+                        && !flags.finish.load(Ordering::Acquire)
+                        && !cancel.load(Ordering::Acquire)
+                };
+                let Some(polled) = source.poll(generation, valid, &open, |read| read(cancel))?
+                else {
+                    return Ok(None);
+                };
+                if sound.is_some()
+                    && !flags
                         .edges
                         .lock()
-                        .map_err(|_| "record control unavailable")?;
-                    (audio::now().map_err(e_str)?, std::mem::take(&mut *q))
-                };
-                for (time, edge) in edges {
-                    let ms = time.max(epoch).saturating_sub(epoch) / 10_000;
-                    audio_paused = edge != Edge::Resume;
-                    s = s.pause(ms, audio_paused).map_err(|e| e.to_string())?;
-                    a.update(time.max(epoch), &mut s, !audio_paused, cancel)
-                        .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
-                    if edge == Edge::Stop {
-                        ended = true;
-                        break;
-                    }
+                        .map_err(|_| io::Error::other("record control unavailable"))?
+                        .is_empty()
+                {
+                    return Ok(None);
                 }
-                stamp
-            } else {
-                0
-            };
-            let now = if sound.is_some() {
-                stamp
-                    .checked_sub(epoch)
-                    .ok_or("recording clock regressed")?
-                    / 10_000
-            } else {
-                start.elapsed().as_millis() as u64
-            };
-            let paused = if sound.is_some() {
-                audio_paused
-            } else {
-                flags.pause.load(Ordering::Acquire)
-            };
-            s = s.pause(now, paused).map_err(|e| e.to_string())?;
-            let done = (if sound.is_some() {
-                ended
-            } else {
-                flags.finish.load(Ordering::Acquire)
-            }) || s.at_limit();
-            if let Some(a) = &mut sound {
-                a.update(stamp, &mut s, !paused && !done, cancel)
-                    .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
-            }
-            if done {
-                flags.burn.end();
-                drop(_proof);
-                let track = sound
-                    .map(|a| a.finish(&mut s))
-                    .transpose()
-                    .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?
-                    .flatten();
-                return s
-                    .finish(now)
-                    .map(|r| r.with_audio(track))
-                    .map_err(|e| e.to_string());
-            }
-            let ticket = flags.proof.ticket();
-            let previous = s.admitted_frames();
-            s = s
-                .tick_if(now, || {
-                    let valid = || {
-                        flags.pause.generation() == generation
-                            && !flags.finish.load(Ordering::Acquire)
-                            && !cancel.load(Ordering::Acquire)
-                    };
-                    let Some(polled) =
-                        source.poll(generation, valid, &open, |read| read(cancel))?
-                    else {
-                        return Ok(None);
-                    };
-                    if sound.is_some()
-                        && !flags
-                            .edges
-                            .lock()
-                            .map_err(|_| io::Error::other("record control unavailable"))?
-                            .is_empty()
-                    {
-                        return Ok(None);
-                    }
-                    Ok(
-                        compose::admit_candidate(
-                            &mut compositor,
-                            polled,
-                            &flags,
-                            [w, h],
-                            dpi_scale,
-                        )
+                Ok(
+                    compose::admit_candidate(&mut compositor, polled, &flags, [w, h], dpi_scale)
                         .filter(|_| valid()),
-                    )
-                })
-                .map_err(|e| e.to_string())?;
-            if s.admitted_frames() != previous {
-                flags.proof.admitted(ticket);
-            }
-            if s.admitted_frames() > 0 {
-                if let Some(a) = &mut sound {
-                    a.first_frame(s.elapsed_ms());
-                }
-            }
-            flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
-            sample_staged(&mut next_size_sample, now, &flags.staged, || {
-                s.staged_bytes()
-            });
-            timer
-                .wait(Duration::from_millis(s.next_wake_ms()).saturating_sub(tick_start.elapsed()));
+                )
+            })
+            .map_err(|e| e.to_string())?;
+        if s.admitted_frames() != previous {
+            flags.proof.admitted(ticket);
         }
-    })
+        if s.admitted_frames() > 0 {
+            if let Some(a) = &mut sound {
+                a.first_frame(s.elapsed_ms());
+            }
+        }
+        flags.elapsed.store(s.elapsed_ms(), Ordering::Release);
+        sample_staged(&mut next_size_sample, now, &flags.staged, || {
+            s.staged_bytes()
+        });
+        timer.wait(Duration::from_millis(s.next_wake_ms()).saturating_sub(tick_start.elapsed()));
+    }
 }
 
 fn e_str(e: impl std::fmt::Display) -> String {

@@ -118,8 +118,13 @@ impl Config {
                 .as_millis(),
         )
         .map_err(|_| Error::Clock)?;
-        crate::art_offline_store::Slot::invalidate_origin(&self.root, &self.origin, now, &|| false)
-            .map_err(|_| Error::Credential)
+        crate::art_offline_store::Slot::invalidate_origin(
+            &self.root,
+            &self.origin,
+            now,
+            &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )
+        .map_err(|_| Error::Credential)
     }
     pub(super) fn prepare(self, action: Action, cancel: &Cancel) -> Result<Task, Error> {
         let now = u64::try_from(

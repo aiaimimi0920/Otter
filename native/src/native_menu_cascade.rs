@@ -53,7 +53,24 @@ pub struct SidePanel {
     pub commands: std::ops::Range<usize>,
     pub anchor: Option<(usize, RECT)>,
     pub bounds: Option<RECT>,
-    pub event: Option<(u32, usize, POINT)>,
+    pub events: std::collections::VecDeque<(u32, usize, POINT)>,
+    pub dragging: bool,
+}
+impl SidePanel {
+    pub(super) fn push(&mut self, msg: u32, w: usize, p: POINT) {
+        if msg == WM_MOUSEMOVE && matches!(self.events.back(), Some((WM_MOUSEMOVE, _, _))) {
+            self.events.pop_back();
+        }
+        if self.events.len() < 64 {
+            self.events.push_back((msg, w, p));
+        }
+    }
+    pub fn clear(&mut self) {
+        self.anchor = None;
+        self.bounds = None;
+        self.events.clear();
+        self.dragging = false;
+    }
 }
 pub struct Cascade {
     pub side: SidePanel,
@@ -298,8 +315,7 @@ impl Cascade {
             return Ok(());
         }
         if level == 0 {
-            self.side.anchor = None;
-            self.side.bounds = None;
+            self.side.clear();
         }
         self.pages.truncate(level + 1);
         if self.pages[level].layout.columns != 3 {

@@ -3,13 +3,14 @@
 //! and reuses the last validated frame when the desktop or window is stationary.
 use super::super::{device, factory, lifetime, pending};
 use crate::{capture_readback::Region, pixels};
+use otter_core::channel as mpsc;
 use std::{
     io,
     marker::PhantomData,
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        Arc,
     },
     time::{Duration, Instant},
 };

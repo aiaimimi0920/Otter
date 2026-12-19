@@ -5,10 +5,8 @@ use crate::{
     tile_surface_wire::{id, integer, View},
     tile_wire::Result,
 };
-use serde::Deserialize;
 use serde_json::Value;
-#[derive(Clone, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Confirmation {
     pub protocol_version: String,
     pub confirmation_id: String,
@@ -22,6 +20,22 @@ pub(crate) struct Confirmation {
     pub risk: Risk,
     pub expires_at_ms: u64,
     pub payload: Option<Value>,
+}
+otter_core::impl_json_object! {
+    for Confirmation (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "confirmationId" => confirmation_id: String,
+        req "instanceId" => instance_id: String,
+        req "attachmentId" => attachment_id: String,
+        req "deviceId" => device_id: String,
+        req "hookNodeId" => hook_node_id: String,
+        req "eventId" => event_id: String,
+        req "requestId" => request_id: String,
+        req "actionId" => action_id: String,
+        req "risk" => risk: Risk,
+        req "expiresAtMs" => expires_at_ms: u64,
+        def "payload" => payload: Option<Value>,
+    }
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_activity_tests.rs"]
@@ -48,17 +62,15 @@ impl Activity {
             return Err("tile_surface_activity_limit");
         }
         let mut result = Self::default();
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = std::collections::HashSet::new();
         for value in confirmations {
-            if serde_json::to_vec(value)
-                .map_err(|_| "tile_surface_confirmation")?
-                .len()
-                > crate::surface_confirmation::MAX_BYTES
-            {
+            let encoded =
+                crate::json_utf8::to_vec(value).map_err(|_| "tile_surface_confirmation")?;
+            if encoded.len() > crate::surface_confirmation::MAX_BYTES {
                 return Err("tile_surface_confirmation_limit");
             }
             let c: Confirmation =
-                serde_json::from_value(value.clone()).map_err(|_| "tile_surface_confirmation")?;
+                crate::json_utf8::from_slice(&encoded).map_err(|_| "tile_surface_confirmation")?;
             if c.protocol_version != "loom.surface.v1"
                 || c.instance_id != view.instance_id
                 || c.attachment_id != view.attachment_id
@@ -83,7 +95,7 @@ impl Activity {
         ids.clear();
         for value in pending {
             let event = id(&value["ack"]["eventId"])?;
-            let bytes = serde_json::to_vec(&value["ack"]).map_err(|_| "tile_surface_ack")?;
+            let bytes = crate::json_utf8::to_vec(&value["ack"]).map_err(|_| "tile_surface_ack")?;
             let ack = Ack::parse_identity(&bytes, &view.instance_id, event)
                 .map_err(|_| "tile_surface_ack")?;
             if !ack.accepted()

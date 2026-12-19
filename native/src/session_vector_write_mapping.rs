@@ -1,43 +1,107 @@
 //! Editor -> window DIPs -> physical pixels -> session-local logical units; the window-geometry owner writes screen position separately.
 use super::*;
-pub(super) fn callout(
+use crate::text_annotation::TextAnnotation;
+
+// Only font measurement is caller-specific. Keep the serialized fields shared.
+pub(super) fn write_text(
+    object: &mut Fields,
+    style: &mut Fields,
+    stroke: &Stroke,
+    a: Point,
+    b: Point,
+    baseline: &mut dyn FnMut(&TextAnnotation) -> Result<f32, Error>,
+) -> Result<(), Error> {
+    let text = stroke.text.as_ref().ok_or(Error::Shape)?;
+    if let Some(tip) = stroke.serial_arrow_tip {
+        otter_core::btree::put_json(object, "serialArrowTip", point_value(tip)?);
+        otter_core::btree::put_json(object, "bold", text.bold().into());
+    }
+    if text.geometry().is_some() && stroke.tool != Tool::Text {
+        return Err(Error::Unsupported);
+    }
+    // Validate the unscaled box before asking the host to measure its baseline.
+    dimensions(object, text)?;
+    if text.geometry().is_some() {
+        callout(object, text, Ok)?;
+        otter_core::btree::put_json(object, "bold", text.bold().into());
+    } else if stroke.tool == Tool::Text && text.bold() {
+        return Err(Error::Unsupported);
+    }
+    if stroke.tool == Tool::Text {
+        text_alignment(object, text);
+        anchor(object, text, a, baseline)?;
+    } else {
+        let radius = (b.x - a.x) / 2.0;
+        if (b.y - a.y - radius * 2.0).abs() > 0.001 {
+            return Err(Error::Geometry);
+        }
+        if !(0.0..=1_000_000.0).contains(&radius) {
+            return Err(Error::Unsupported);
+        }
+        otter_core::btree::put_json(style, "cornerRadius", finite(radius)?);
+        otter_core::btree::put_json(object, "x", finite(a.x)?);
+        otter_core::btree::put_json(object, "y", finite(a.y + text.font_size() / 2.0 + radius)?);
+    }
+    otter_core::btree::put_json(object, "text", text.content().into());
+    otter_core::btree::put_json(object, "fontFamily", text.family().into());
+    otter_core::btree::put_json(object, "rotation", finite(stroke.rotation)?);
+    Ok(())
+}
+
+fn dimensions(object: &mut Fields, text: &TextAnnotation) -> Result<(), Error> {
+    otter_core::btree::put_json(object, "fontSize", finite(text.font_size())?);
+    if let Some(b) = text.geometry() {
+        otter_core::btree::put_json(object, "boxWidth", finite(b.width())?);
+        if b.min_height() > 0.0 {
+            otter_core::btree::put_json(object, "boxHeight", finite(b.min_height())?);
+        }
+        otter_core::btree::put_json(object, "boxPadding", finite(b.padding())?);
+    }
+    Ok(())
+}
+
+fn anchor(
+    object: &mut Fields,
+    text: &TextAnnotation,
+    start: Point,
+    baseline: &mut dyn FnMut(&TextAnnotation) -> Result<f32, Error>,
+) -> Result<(), Error> {
+    let base = baseline(text)?;
+    if !base.is_finite() || base < 0.0 {
+        return Err(Error::Geometry);
+    }
+    otter_core::btree::put_json(object, "x", finite(start.x + text.padding())?);
+    otter_core::btree::put_json(object, "y", finite(start.y + base)?);
+    Ok(())
+}
+
+fn callout(
     object: &mut Map<String, Value>,
     text: &crate::text_annotation::TextAnnotation,
     transform: impl Fn(Point) -> Result<Point, Error>,
 ) -> Result<(), Error> {
-    let encode = |p| -> Result<Value, Error> {
-        let p = transform(p)?;
-        Ok(json!({"x":finite(p.x)?,"y":finite(p.y)?}))
-    };
+    let encode = |p| point_value(transform(p)?);
     if let Some(tip) = text.callout() {
-        object.insert("calloutTip".into(), encode(tip)?);
+        otter_core::btree::put_json(object, "calloutTip", encode(tip)?);
         if let Some((rgb, alpha)) = text.leader_color() {
-            object.insert("leaderColor".into(), color(rgb, alpha).into());
+            otter_core::btree::put_json(object, "leaderColor", color(rgb, alpha).into());
         }
         if !text.curve().is_empty() {
-            object.insert(
-                "calloutCurve".into(),
-                Value::Array(
-                    text.curve()
-                        .iter()
-                        .copied()
-                        .map(encode)
-                        .collect::<Result<_, _>>()?,
-                ),
-            );
+            let mut curve = Vec::with_capacity(text.curve().len());
+            for &point in text.curve() {
+                curve.push(encode(point)?);
+            }
+            otter_core::btree::put_json(object, "calloutCurve", Value::Array(curve));
         }
     }
     Ok(())
 }
-pub(super) fn text_alignment(
-    object: &mut Map<String, Value>,
-    text: &crate::text_annotation::TextAnnotation,
-) {
+fn text_alignment(object: &mut Map<String, Value>, text: &crate::text_annotation::TextAnnotation) {
     if text.align_h() != crate::text_annotation::TextAlignH::Left {
-        object.insert("alignH".into(), text.align_h().as_str().into());
+        otter_core::btree::put_json(object, "alignH", text.align_h().as_str().into());
     }
     if text.align_v() != crate::text_annotation::TextAlignV::Top {
-        object.insert("alignV".into(), text.align_v().as_str().into());
+        otter_core::btree::put_json(object, "alignV", text.align_v().as_str().into());
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -51,9 +115,9 @@ impl Mapping {
         if scale <= 0.0 {
             return Err(Error::Geometry);
         }
-        finite(scale)?;
-        finite(offset.x)?;
-        finite(offset.y)?;
+        validate(scale)?;
+        validate(offset.x)?;
+        validate(offset.y)?;
         Ok(Self { scale, offset })
     }
     pub fn components(self) -> (f32, Point) {
@@ -106,20 +170,13 @@ impl Mapping {
         if sx as f32 != sy as f32 {
             return Err(Error::Unsupported);
         }
-        let mapping = Self {
-            scale: sx as f32,
-            offset: Point {
+        Self::from_components(
+            sx as f32,
+            Point {
                 x: (-frame.x * sx) as f32,
                 y: (-frame.y * sy) as f32,
             },
-        };
-        if mapping.scale <= 0.0 {
-            return Err(Error::Geometry);
-        }
-        finite(mapping.scale)?;
-        finite(mapping.offset.x)?;
-        finite(mapping.offset.y)?;
-        Ok(mapping)
+        )
     }
     pub fn from_viewport(
         view: crate::viewport::Viewport,
@@ -135,33 +192,27 @@ impl Mapping {
             return Err(Error::Geometry);
         }
         let factor = f64::from(dpi) / 96.0 / space.scale;
-        let mapping = Self {
-            scale: (f64::from(view.scale) * factor) as f32,
-            offset: Point {
+        Self::from_components(
+            (f64::from(view.scale) * factor) as f32,
+            Point {
                 x: (f64::from(view.origin.x) * factor) as f32,
                 y: (f64::from(view.origin.y) * factor) as f32,
             },
-        };
-        if mapping.scale <= 0.0 {
-            return Err(Error::Geometry);
-        }
-        finite(mapping.scale)?;
-        finite(mapping.offset.x)?;
-        finite(mapping.offset.y)?;
-        Ok(mapping)
+        )
     }
     pub fn point(self, point: Point) -> Result<Point, Error> {
         let p = Point {
             x: point.x * self.scale + self.offset.x,
             y: point.y * self.scale + self.offset.y,
         };
-        finite(p.x)?;
-        finite(p.y)?;
+        validate(p.x)?;
+        validate(p.y)?;
         Ok(p)
     }
     pub(super) fn apply(
         self,
         stroke: &Stroke,
+        start: Point,
         value: &mut Value,
         baseline: &mut impl FnMut(&crate::text_annotation::TextAnnotation) -> Result<f32, Error>,
         cancelled: &impl Fn() -> bool,
@@ -181,27 +232,23 @@ impl Mapping {
                 field(point, "y", self.scale, self.offset.y)?;
             }
         }
+        self.finish(stroke, start, object, baseline)
+    }
+
+    fn finish(
+        self,
+        stroke: &Stroke,
+        start: Point,
+        object: &mut Fields,
+        baseline: &mut dyn FnMut(&TextAnnotation) -> Result<f32, Error>,
+    ) -> Result<(), Error> {
         if let Some(text) = &stroke.text {
             callout(object, text, |p| self.point(p))?;
             let text = text.scaled(self.scale).ok_or(Error::Unsupported)?;
-            object.insert("fontSize".into(), finite(text.font_size())?);
-            if let Some(b) = text.geometry() {
-                object.insert("boxWidth".into(), finite(b.width())?);
-                if b.min_height() > 0.0 {
-                    object.insert("boxHeight".into(), finite(b.min_height())?);
-                }
-                object.insert("boxPadding".into(), finite(b.padding())?);
-            }
+            dimensions(object, &text)?;
             if stroke.tool == Tool::Text {
                 // Mainline text's 4px anchor offset is not document content and must not repeatedly grow with canvas scaling.
-                let (start, _) = bounds(&stroke.points)?;
-                let start = self.point(start)?;
-                let base = baseline(&text)?;
-                if !base.is_finite() || base < 0.0 {
-                    return Err(Error::Geometry);
-                }
-                object.insert("x".into(), finite(start.x + text.padding())?);
-                object.insert("y".into(), finite(start.y + base)?);
+                anchor(object, &text, self.point(start)?, baseline)?;
             }
         }
         let style = object
@@ -240,7 +287,7 @@ impl Mapping {
 }
 fn number(value: &Value) -> Result<f32, Error> {
     let value = value.as_f64().ok_or(Error::Geometry)? as f32;
-    finite(value)?;
+    validate(value)?;
     Ok(value)
 }
 fn field(object: &mut Map<String, Value>, key: &str, scale: f32, offset: f32) -> Result<(), Error> {

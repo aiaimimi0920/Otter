@@ -1,6 +1,6 @@
 //! Optional source extension for native scrolling captures; preserve unknown axes, with direction from accepted displacement rather than wheel hints.
-use serde::{Deserialize, Serialize};
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+use serde::Serialize;
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     Up,
@@ -8,12 +8,27 @@ pub enum Direction {
     Left,
     Right,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Direction {
+        "up" => Up,
+        "down" => Down,
+        "left" => Left,
+        "right" => Right,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Recording {
     pub frame_count: usize,
     pub direction: Option<Direction>,
     pub spatial_position: Option<[i64; 2]>,
+}
+otter_core::impl_json_object! {
+    for Recording (deny_unknown) {
+        req "frameCount" => frame_count: usize,
+        def "direction" => direction: Option<Direction>,
+        def "spatialPosition" => spatial_position: Option<[i64; 2]>,
+    }
 }
 impl Recording {
     pub(super) fn valid(&self, kind: Option<super::Kind>, axis: Option<super::Axis>) -> bool {

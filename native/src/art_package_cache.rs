@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::io;
 fn key(source_key: &[u8; 32], resource: &Resource, chunk: usize) -> [u8; 32] {
     Sha256::digest(
-        serde_json::to_vec(&("art-package-resource.v1", source_key, resource, chunk))
+        otter_core::json_utf8::to_vec(&("art-package-resource.v1", source_key, resource, chunk))
             .expect("bounded resource key"),
     )
     .into()

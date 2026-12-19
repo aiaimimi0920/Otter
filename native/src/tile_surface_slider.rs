@@ -192,7 +192,7 @@ impl Drag {
                 Ok(Command {
                     anchor: anchor.clone(),
                     kind: Action::Event(
-                        serde_json::from_slice(&bytes)
+                        crate::json_utf8::from_slice(&bytes)
                             .map_err(|_| "tile-art-slider-encode-failed")?,
                     ),
                     until: Instant::now() + Duration::from_millis(1500),

@@ -2,7 +2,7 @@
 use super::{invalid, HoverInput, PointerInput, TextInput};
 use serde::{Deserialize, Serialize};
 use std::io;
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(
     tag = "kind",
     content = "event",
@@ -14,6 +14,41 @@ pub(crate) enum LocalInput {
     Keyboard(KeyboardInput),
     Pointer(PointerInput),
     Hover(HoverInput),
+}
+impl<'de> Deserialize<'de> for LocalInput {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        struct RawLocalInput<'a> {
+            kind: std::borrow::Cow<'a, str>,
+            event: &'a serde_json::value::RawValue,
+        }
+        otter_core::impl_json_object! {
+            for RawLocalInput<'a> (deny_unknown) {
+                req "kind" => kind: std::borrow::Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+                req "event" => event: &'a serde_json::value::RawValue,
+            }
+        }
+        let raw = RawLocalInput::deserialize(deserializer)?;
+        let event = raw.event.get();
+        match raw.kind.as_ref() {
+            "text" => serde_json::from_str(event)
+                .map(Self::Text)
+                .map_err(D::Error::custom),
+            "keyboard" => serde_json::from_str(event)
+                .map(Self::Keyboard)
+                .map_err(D::Error::custom),
+            "pointer" => serde_json::from_str(event)
+                .map(Self::Pointer)
+                .map_err(D::Error::custom),
+            "hover" => serde_json::from_str(event)
+                .map(Self::Hover)
+                .map_err(D::Error::custom),
+            other => Err(otter_core::json_obj::unknown_variant(
+                other,
+                &["text", "keyboard", "pointer", "hover"],
+            )),
+        }
+    }
 }
 impl LocalInput {
     pub fn validate(&self) -> io::Result<()> {
@@ -38,19 +73,32 @@ impl From<KeyboardInput> for LocalInput {
         Self::Keyboard(value)
     }
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum KeyPhase {
     Keydown,
     Keyup,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for KeyPhase {
+        "keydown" => Keydown,
+        "keyup" => Keyup,
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct KeyboardInput {
     pub target: String,
     pub phase: KeyPhase,
     /// bit0 keyup, bit1 repeat, bit2 ctrl, bit3 shift, bit4 alt, bit5 meta, bit6 numpad。
     pub flags: u32,
+}
+otter_core::impl_json_object! {
+    for KeyboardInput (deny_unknown) {
+        req "target" => target: String,
+        req "phase" => phase: KeyPhase,
+        req "flags" => flags: u32,
+    }
 }
 impl KeyboardInput {
     pub fn validate(&self) -> io::Result<()> {

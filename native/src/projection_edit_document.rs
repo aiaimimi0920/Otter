@@ -1,11 +1,17 @@
 //! Deliver authoritative documents only after complete validation; HTTP success cannot replace fixed basis/session/monotonic-version checks.
 use super::*;
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Basis {
     digest: String,
     width: u32,
     height: u32,
+}
+otter_core::impl_json_object! {
+    for Basis (deny_unknown) {
+        req "digest" => digest: String,
+        req "width" => width: u32,
+        req "height" => height: u32,
+    }
 }
 impl Basis {
     pub fn new(digest: &str, width: u32, height: u32) -> Result<Self, Error> {
@@ -32,11 +38,16 @@ impl Basis {
             && u64::from(self.width) * u64::from(self.height) <= 16_777_216
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Object {
     revision: u64,
     value: serde_json::Value,
+}
+otter_core::impl_json_object! {
+    for Object (deny_unknown) {
+        req "revision" => revision: u64,
+        req "value" => value: serde_json::Value,
+    }
 }
 impl Object {
     pub fn revision(&self) -> u64 {
@@ -46,8 +57,8 @@ impl Object {
         &self.value
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Document {
     schema: String,
     session_id: String,
@@ -58,6 +69,19 @@ pub struct Document {
     receipt_count: u16,
     mode: Mode,
     objects: BTreeMap<String, Object>,
+}
+otter_core::impl_json_object! {
+    for Document (deny_unknown) {
+        req "schema" => schema: String,
+        req "sessionId" => session_id: String,
+        req "basis" => basis: Basis,
+        req "revision" => revision: u64,
+        req "modeRevision" => mode_revision: u64,
+        req "checkpointRevision" => checkpoint_revision: u64,
+        req "receiptCount" => receipt_count: u16,
+        req "mode" => mode: Mode,
+        req "objects" => objects: BTreeMap<String, Object>,
+    }
 }
 impl Document {
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
@@ -82,7 +106,7 @@ impl Document {
         }
         if self.receipt_count > 256
             || self.objects.len() > 256
-            || serde_json::to_vec(self).map_or(true, |v| v.len() > MAX_BYTES)
+            || otter_core::json_utf8::to_vec(self).map_or(true, |v| v.len() > MAX_BYTES)
         {
             return Err(Error::Limit);
         }
@@ -121,11 +145,12 @@ impl Document {
         &self.objects
     }
     pub fn live_objects(&self) -> Objects {
-        self.objects
-            .iter()
-            .filter(|(_, v)| !v.value.is_null())
-            .map(|(k, v)| (k.clone(), v.value.clone()))
-            .collect()
+        otter_core::btree::map(
+            self.objects
+                .iter()
+                .filter(|(_, v)| !v.value.is_null())
+                .map(|(k, v)| (k.clone(), v.value.clone())),
+        )
     }
     pub fn follows(&self, previous: &Self) -> Result<(), Error> {
         if self.session_id != previous.session_id {

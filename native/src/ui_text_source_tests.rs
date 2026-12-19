@@ -104,10 +104,13 @@ fn references(source: &str) -> Vec<(&str, bool)> {
     let mut references = Vec::new();
     for i in 0..tokens.len() {
         let (mut argument, static_only) = match &tokens[i..] {
-            [W("ui_text"), P(b':'), P(b':'), W(name @ ("text" | "format" | "text_for" | "format_for")), P(b'('), ..] =>
-            {
+            [W("ui_text"), P(b':'), P(b':'), W(
+                name @ ("text" | "format" | "format_owned" | "format1" | "format2" | "format3"
+                | "format4" | "text_for" | "format_for" | "format_for_owned"
+                | "format_for1" | "format_for3"),
+            ), P(b'('), ..] => {
                 let mut argument = i + 5;
-                if name.ends_with("_for") {
+                if name.ends_with("_for") || name.starts_with("format_for") {
                     while argument < tokens.len() && tokens[argument] != P(b',') {
                         argument += 1;
                     }
@@ -185,6 +188,7 @@ fn reference_scanner_ignores_comments_raw_strings_and_unrelated_values() {
         let ordinary = "ui_text::text(\"ignored-quoted\")";
         crate::ui_text::text("common-save");
         ui_text::format("parameter-incomplete", &[]);
+        ui_text::format1("export-original-failed", "error", "e".into());
         ui_text::text_for(language, "common-close");
         Caption::plain("parameter-title");
         Caption::message("parameter-incomplete", &[]);
@@ -195,6 +199,7 @@ fn reference_scanner_ignores_comments_raw_strings_and_unrelated_values() {
         vec![
             ("common-save", true),
             ("parameter-incomplete", false),
+            ("export-original-failed", false),
             ("common-close", true),
             ("parameter-title", true),
             ("parameter-incomplete", false),

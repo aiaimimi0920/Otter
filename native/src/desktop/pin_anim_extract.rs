@@ -57,7 +57,7 @@ impl Still {
         self,
         cancel: &AtomicBool,
     ) -> Result<super::open_image::PreparedDocument> {
-        let stopped = || cancel.load(Ordering::Acquire);
+        let stopped = crate::blur::cancel_check(cancel);
         if stopped() {
             return Err(Error::from(E_ABORT));
         }

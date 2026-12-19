@@ -26,7 +26,7 @@ unsafe fn authorize(app: &mut Application) -> String {
         assert!(
             Instant::now() < until,
             "{}",
-            app.authorization.borrow().status
+            app.authorization.borrow().status_text()
         );
         std::thread::sleep(Duration::from_millis(2));
     }

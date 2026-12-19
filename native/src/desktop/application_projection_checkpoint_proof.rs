@@ -25,27 +25,21 @@ fn same(a: &crate::image_decode::Image, b: &crate::image_decode::Image) -> bool 
 }
 pub(super) unsafe fn capture(app: &Application, index: Option<&Index>) -> Documents {
     let index = index?;
-    app.documents
-        .iter()
-        .filter(|doc| index.for_unit(doc.state.unit_id.as_str()).is_some())
-        .map(|doc| {
-            let guard = restore_batch::guard::Document::capture(doc)?;
-            let canvas = doc.state.canvas.borrow();
-            Ok(Document {
-                id: doc.state.unit_id.clone(),
-                guard,
-                image: canvas
-                    .image
-                    .as_ref()
-                    .ok_or_else(|| Error::new(E_ABORT, "Missing checkpoint display"))?
-                    .clone(),
-                source: source(&canvas)
-                    .ok_or_else(|| Error::new(E_ABORT, "Missing checkpoint source"))?
-                    .clone(),
-            })
-        })
-        .collect::<Result<Vec<_>>>()
-        .ok()
+    let mut out = Vec::new();
+    for doc in &app.documents {
+        if index.for_unit(doc.state.unit_id.as_str()).is_none() {
+            continue;
+        }
+        let guard = restore_batch::guard::Document::capture(doc).ok()?;
+        let canvas = doc.state.canvas.borrow();
+        out.push(Document {
+            id: doc.state.unit_id.clone(),
+            guard,
+            image: canvas.image.as_ref()?.clone(),
+            source: source(&canvas)?.clone(),
+        });
+    }
+    Some(out)
 }
 impl Owner {
     pub(in crate::desktop::application) unsafe fn projection_model_current(

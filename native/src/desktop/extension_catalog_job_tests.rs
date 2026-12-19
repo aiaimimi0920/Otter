@@ -4,6 +4,7 @@ use crate::loom_extension_session::test_peer as peer;
 use serde_json::json;
 use std::{
     sync::{atomic::AtomicUsize, mpsc},
+    thread,
     time::{Duration, Instant},
 };
 

@@ -1,16 +1,16 @@
 //! Fully validate inbox metadata before merging; offline origin comes only from initiating requests, without truncating cross-route ID conflicts/oversized lists.
 use super::*;
 use serde_json::value::RawValue;
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct WireInbox<'a> {
-    #[serde(borrow)]
     invitations: Vec<WireEntry<'a>>,
-    #[serde(default)]
     offline_peers: bool,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for WireInbox<'a> (allow_unknown) {
+        req "invitations" => invitations: Vec<WireEntry<'a>>,
+        def "offlinePeers" => offline_peers: bool,
+    }
+}
 struct WireEntry<'a> {
     envelope: Envelope,
     revision: u64,
@@ -18,16 +18,30 @@ struct WireEntry<'a> {
     source_name: Option<String>,
     delivery: Delivery,
     receive_policy: Option<InboxPolicy>,
-    #[serde(default, borrow, deserialize_with = "receive_route::some")]
     route: Option<&'a RawValue>,
-    #[serde(default, borrow, deserialize_with = "receive_route::some")]
     peer_id: Option<&'a RawValue>,
-    #[serde(default, borrow, deserialize_with = "receive_route::some")]
     offline_transport: Option<&'a RawValue>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for WireEntry<'a> (allow_unknown) {
+        req "envelope" => envelope: Envelope,
+        req "revision" => revision: u64,
+        req "digest" => digest: String,
+        def "sourceName" => source_name: Option<String>,
+        req "delivery" => delivery: Delivery,
+        def "receivePolicy" => receive_policy: Option<InboxPolicy>,
+        def "route" => route: Option<&'a RawValue> [with receive_route::some],
+        def "peerId" => peer_id: Option<&'a RawValue> [with receive_route::some],
+        def "offlineTransport" => offline_transport: Option<&'a RawValue> [with receive_route::some],
+    }
+}
 struct Delivery {
     status: String,
+}
+otter_core::impl_json_object! {
+    for Delivery (allow_unknown) {
+        req "status" => status: String,
+    }
 }
 impl Inbox {
     pub fn parse(bytes: &[u8], origin: &str) -> Result<Self, Error> {
@@ -41,12 +55,12 @@ impl Inbox {
             return Err(Error::Limit);
         }
         let origin = envelope::canonical_origin(origin)?;
-        let wire: WireInbox<'_> = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let wire: WireInbox<'_> = super::decode_enveloped(bytes)?;
         if wire.invitations.len() > MAX_INVITATIONS {
             return Err(Error::Limit);
         }
         let mut entries = Vec::with_capacity(wire.invitations.len());
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = std::collections::HashSet::new();
         for entry in wire.invitations {
             let routing = if offline {
                 if !receive_route::text(entry.route, "offline_peer") {
@@ -114,7 +128,7 @@ impl Inbox {
         if self.entries.len() + other.entries.len() > MAX_INVITATIONS {
             return Err(Error::Limit);
         }
-        let mut ids: std::collections::BTreeSet<_> = self
+        let mut ids: std::collections::HashSet<&str> = self
             .entries
             .iter()
             .map(|entry| entry.envelope().projection_id())

@@ -17,14 +17,20 @@ mod route_binding;
 pub(crate) mod stop;
 pub const MAX_PER_UNIT: usize = 8;
 pub(super) const MAX_BINDING_BYTES: usize = 16 * 1024;
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Binding {
     link: Link,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<Target>,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+otter_core::impl_json_object! {
+    for Binding (allow_unknown) {
+        req "link" => link: Link,
+        def "target" => target: Option<Target>,
+    }
+}
+#[derive(Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Link {
     role: String,
@@ -34,34 +40,64 @@ struct Link {
     digest: String,
     linked: bool,
     otter_native_send: Marker,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     stop_pending: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     stopped: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     offline_transport: Option<route_binding::Origin>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     receiver_device_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     receiver_unit_id: Option<String>,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Link (allow_unknown) {
+        req "role" => role: String,
+        req "localUnitId" => local_unit_id: String,
+        req "envelope" => envelope: Envelope,
+        req "revision" => revision: u64,
+        req "digest" => digest: String,
+        req "linked" => linked: bool,
+        req "otterNativeSend" => otter_native_send: Marker,
+        def "stopPending" => stop_pending: bool,
+        def "stopped" => stopped: bool,
+        def "offlineTransport" => offline_transport: Option<route_binding::Origin>,
+        def "receiverDeviceId" => receiver_device_id: Option<String>,
+        def "receiverUnitId" => receiver_unit_id: Option<String>,
+    }
+}
+#[derive(Clone, Serialize, PartialEq, Eq)]
 struct Marker {
     version: u32,
     scope: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     invitation: bool,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+otter_core::impl_json_object! {
+    for Marker (deny_unknown) {
+        req "version" => version: u32,
+        req "scope" => scope: String,
+        def "target" => target: Option<String>,
+        def "invitation" => invitation: bool,
+    }
+}
+#[derive(Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Target {
     device_id: String,
     name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     peer_id: Option<String>,
+}
+otter_core::impl_json_object! {
+    for Target (allow_unknown) {
+        req "deviceId" => device_id: String,
+        req "name" => name: String,
+        def "peerId" => peer_id: Option<String>,
+    }
 }
 pub struct Candidate {
     expected: Source,

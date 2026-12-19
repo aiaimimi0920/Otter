@@ -29,7 +29,7 @@ pub struct RestoredPinLayers {
 
 impl RestoredPinLayers {
     pub fn compose(stack: LayerStack, stop: impl Fn() -> bool) -> Result<Self, LayerError> {
-        let composite = stack.compose(&stop)?;
+        let composite = stack.compose_ref(&stop)?;
         if stop() {
             return Err(LayerError::Cancelled);
         }
@@ -142,10 +142,12 @@ impl Editor {
 
     pub fn restore_pin_layers(&mut self, stack: LayerStack) -> Result<(), EditError> {
         let expected = self.pin_restore_base(stack.size)?;
-        let base = stack.compose(|| false).map_err(|e| match e {
-            LayerError::Budget => EditError::BudgetExceeded,
-            _ => EditError::InvalidPoint,
-        })?;
+        let base = stack
+            .compose(crate::blur::cancel_check(&crate::blur::NEVER_CANCEL))
+            .map_err(|e| match e {
+                LayerError::Budget => EditError::BudgetExceeded,
+                _ => EditError::InvalidPoint,
+            })?;
         if &base != expected {
             return Err(EditError::InvalidPoint);
         }
@@ -265,9 +267,18 @@ impl Prepared {
             list.retain(|id| !matches!(id, SceneNodeId::Layer(_)));
         }
         candidate.reconcile_scene_tree();
-        if let Some(roots) = candidate.scene.children.get_mut(&SceneNodeId::Root) {
-            roots.sort_by_key(|id| !matches!(id, SceneNodeId::Layer(_)));
-        }
+        // Reconciliation appends the fresh layers as one run, then promotes
+        // orphans. Move just that run before existing roots, preserving both orders.
+        let roots = candidate
+            .scene
+            .children
+            .get_mut(&SceneNodeId::Root)
+            .expect("prepared layers");
+        let first = roots
+            .iter()
+            .position(|id| matches!(id, SceneNodeId::Layer(_)))
+            .expect("nonempty stack");
+        roots[..first + layers.len()].rotate_left(first);
         self
     }
 
@@ -367,9 +378,10 @@ mod tests {
 
     #[test]
     fn preserving_annotations_excluding_keeps_scene_and_undo_restores_pixels_and_controls() {
-        use scene_tree::SceneNodeId::Annotation;
+        use scene_tree::SceneNodeId::{Annotation, Layer, Root};
         let mut e = annotated();
         let consumed = e.elements[0].annotation_id().to_owned();
+        e.select_scene_node(Root);
         for tool in [Tool::Mosaic, Tool::Brush] {
             e.begin(tool, Point::default()).unwrap();
             assert!(e.commit());
@@ -379,13 +391,17 @@ mod tests {
         e.toggle_scene_node_locked(&kept).unwrap();
         e.select_scene_node_modified(Annotation(consumed.clone()), false, false, &[]);
         let old = e.layers().unwrap().base.clone();
-        let next =
+        let mut next =
             LayerStack::from_base((1, 2), [0, 0, 0, 255].repeat(2).into(), "baked".into()).unwrap();
+        let mut second = next.layers[0].clone();
+        second.id = 7;
+        next.layers.push(second);
         let plan = Prepared::compose(e.document_stamp(), next, || false)
             .unwrap()
             .preserving_annotations_excluding(&e, std::slice::from_ref(&consumed));
         assert!(e.commit_pin_layers(plan));
         assert_eq!(e.elements.len(), 1);
+        assert_eq!(e.scene.children[&Root], [Layer(1), Layer(7), kept.clone()]);
         assert!(e.node_effective_locked(&kept));
         let removed = Annotation(consumed);
         assert!(!e.scene.meta.contains_key(&removed));

@@ -132,7 +132,7 @@ fn in_flight_job_is_cancelled_immediately_on_expiry_or_sequence_change() {
                 bundle: None,
                 sequence: 17,
                 expires,
-                worker: Some(std::thread::spawn(move || {
+                worker: Some(otter_core::unwind::spawn_typed_unnamed(move || {
                     let _ = rx.recv_timeout(Duration::from_secs(5));
                     Err(std::io::Error::new(
                         std::io::ErrorKind::Interrupted,

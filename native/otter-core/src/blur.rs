@@ -22,6 +22,20 @@ pub enum BlurError {
     Cancelled,
 }
 
+pub static NEVER_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Share one concrete callback type across raster jobs without dynamic dispatch in row loops.
+/// Non-cancelling callers pass `cancel_check(&NEVER_CANCEL)` so every call site shares this exact RPIT opaque type.
+#[inline]
+pub fn cancel_check(flag: &std::sync::atomic::AtomicBool) -> impl Fn() -> bool + Copy + '_ {
+    move || flag.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[inline]
+pub fn never_cancel() -> impl Fn() -> bool + Copy {
+    cancel_check(&NEVER_CANCEL)
+}
+
 pub(crate) fn allocate<T: Default + Clone>(
     count: usize,
 ) -> Result<(Vec<T>, crate::byte_budget::Lease), BlurError> {
@@ -63,19 +77,54 @@ pub fn region_precise(
     sigma: f32,
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixels, BlurError> {
+    region_precise_ref(source, size, area, sigma, &cancelled)
+}
+
+pub fn region_precise_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    area: Region,
+    sigma: f32,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    if !sigma.is_finite() || !(1.0..=64.0).contains(&sigma) {
+        return Err(BlurError::InvalidInput);
+    }
+    region_axes_atomic(source, size, area, (sigma, sigma), false, cancel)
+}
+
+#[inline(never)]
+pub(crate) fn region_axes_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    area: Region,
+    sigma: (f32, f32),
+    spotlight: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    region_axes(source, size, area, sigma, spotlight, &cancel_check(cancel))
+}
+
+pub(crate) fn region_precise_ref<F: Fn() -> bool>(
+    source: &Pixels,
+    size: (u32, u32),
+    area: Region,
+    sigma: f32,
+    cancelled: &F,
+) -> Result<Pixels, BlurError> {
     if !sigma.is_finite() || !(1.0..=64.0).contains(&sigma) {
         return Err(BlurError::InvalidInput);
     }
     region_axes(source, size, area, (sigma, sigma), false, cancelled)
 }
 
-fn region_axes(
+fn region_axes<F: Fn() -> bool>(
     source: &Pixels,
     size: (u32, u32),
     area: Region,
     sigma: (f32, f32),
     spotlight: bool,
-    cancelled: impl Fn() -> bool,
+    cancelled: &F,
 ) -> Result<Pixels, BlurError> {
     let (width, height) = size;
     let count = checked_image_bytes(area.width, area.height).ok_or(BlurError::InvalidInput)?;
@@ -188,8 +237,18 @@ fn region_axes(
                 let mut sum = [0.0f32; 16];
                 for (tap, &weight) in weights.iter().enumerate() {
                     let win = &src_row[px_base + tap * 4..px_base + tap * 4 + 16];
-                    for i in 0..16 {
-                        sum[i] += win[i] as f32 * weight;
+                    // Keep independent channels together even in size-optimized builds. Never
+                    // reassociate taps: their order determines the final rounded byte.
+                    for (pixel, src) in sum
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(win.as_chunks::<4>().0)
+                    {
+                        pixel[0] += src[0] as f32 * weight;
+                        pixel[1] += src[1] as f32 * weight;
+                        pixel[2] += src[2] as f32 * weight;
+                        pixel[3] += src[3] as f32 * weight;
                     }
                 }
                 dst16.copy_from_slice(&sum);
@@ -236,12 +295,21 @@ fn region_axes(
             let mut sum = [0.0f32; 64];
             for &(weight, row_offset) in &tap_rows {
                 let src = &horizontal[row_offset + col..row_offset + col + 64];
-                for i in 0..64 {
-                    sum[i] += src[i] * weight;
+                for (pixel, src) in sum
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(src.as_chunks::<4>().0)
+                {
+                    pixel[0] += src[0] * weight;
+                    pixel[1] += src[1] * weight;
+                    pixel[2] += src[2] * weight;
+                    pixel[3] += src[3] * weight;
                 }
             }
             for i in 0..64 {
-                dst64[i] = (sum[i] * row_factor).round().clamp(0.0, 255.0) as u8;
+                // Float-to-u8 casts already saturate at both endpoints.
+                dst64[i] = (sum[i] * row_factor).round() as u8;
             }
             col += 64;
         }
@@ -256,7 +324,7 @@ fn region_axes(
                 }
             }
             for i in 0..len {
-                rem[i] = (sum[i] * row_factor).round().clamp(0.0, 255.0) as u8;
+                rem[i] = (sum[i] * row_factor).round() as u8;
             }
         }
         if spotlight {
@@ -291,180 +359,5 @@ fn preserve_coverage(source: &[u8], row: &mut [u8]) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn fractional_kernel_matches_independent_impulse_reference() {
-        let mut bytes = vec![0; 17 * 17 * 4];
-        bytes[(8 * 17 + 8) * 4..(8 * 17 + 8) * 4 + 4].fill(255);
-        let source: Pixels = bytes.into();
-        let area = Region {
-            x: 0,
-            y: 0,
-            width: 17,
-            height: 17,
-        };
-        let sigma = 1.4f64;
-        let radius = (3.0 * sigma).ceil() as i32;
-        let weight = |x: i32| (-(x as f64).powi(2) / (2.0 * sigma * sigma)).exp();
-        let total: f64 = (-radius..=radius).map(weight).sum();
-        let result = region_precise(&source, (17, 17), area, sigma as f32, || false).unwrap();
-        for y in -radius..=radius {
-            for x in -radius..=radius {
-                let expected = (255.0 * weight(x) * weight(y) / (total * total)).round() as u8;
-                let index = (((8 + y) * 17 + 8 + x) * 4) as usize;
-                assert_eq!(result[index], expected);
-            }
-        }
-        let rounded = region(&source, (17, 17), area, 1, || false).unwrap();
-        assert_ne!(&result[..], &rounded[..]);
-        for sigma in [f32::NAN, f32::INFINITY, 0.5, 65.0] {
-            assert!(matches!(
-                region_precise(&source, (17, 17), area, sigma, || false),
-                Err(BlurError::InvalidInput)
-            ));
-        }
-    }
-    #[test]
-    fn rolling_rows_match_independent_single_row_evaluation_after_wraparound() {
-        let source: Pixels = (0..17 * 80)
-            .flat_map(|i| {
-                let alpha = (i % 256) as u8;
-                [alpha / 3, alpha / 2, alpha, alpha]
-            })
-            .collect::<Vec<_>>()
-            .into();
-        let area = Region {
-            x: 3,
-            y: 7,
-            width: 9,
-            height: 60,
-        };
-        for sigma in [1, 3, 16, 64] {
-            let full = region(&source, (17, 80), area, sigma, || false).unwrap();
-            for row in [0, 1, 7, 13, 31, 59] {
-                let independent = region(
-                    &source,
-                    (17, 80),
-                    Region {
-                        y: area.y + row,
-                        height: 1,
-                        ..area
-                    },
-                    sigma,
-                    || false,
-                )
-                .unwrap();
-                let start = row as usize * 9 * 4;
-                assert_eq!(
-                    &full[start..start + 36],
-                    &independent[..],
-                    "sigma={sigma} row={row}"
-                );
-            }
-        }
-    }
-    #[test]
-    fn impulse_spreads_symmetrically_and_preserves_premultiplied_channels() {
-        let mut bytes = vec![0; 15 * 15 * 4];
-        bytes[(7 * 15 + 7) * 4..(7 * 15 + 7) * 4 + 4].copy_from_slice(&[32, 64, 128, 128]);
-        let source: Pixels = bytes.into();
-        let result = region(
-            &source,
-            (15, 15),
-            Region {
-                x: 0,
-                y: 0,
-                width: 15,
-                height: 15,
-            },
-            1,
-            || false,
-        )
-        .unwrap();
-        let alpha = |x: usize, y: usize| result[(y * 15 + x) * 4 + 3];
-        assert!(alpha(7, 7) > alpha(6, 7) && alpha(6, 7) > 0);
-        assert_eq!(alpha(6, 7), alpha(8, 7));
-        assert_eq!(alpha(7, 6), alpha(7, 8));
-        assert!(result
-            .chunks_exact(4)
-            .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
-        assert_eq!(source[(7 * 15 + 7) * 4 + 3], 128);
-    }
-    #[test]
-    fn region_uses_source_halo_and_matches_full_frame_crop() {
-        let source: Pixels = (0..32 * 20)
-            .flat_map(|i| [(i % 200) as u8, 40, 80, 255])
-            .collect::<Vec<_>>()
-            .into();
-        let full = region(
-            &source,
-            (32, 20),
-            Region {
-                x: 0,
-                y: 0,
-                width: 32,
-                height: 20,
-            },
-            3,
-            || false,
-        )
-        .unwrap();
-        let part = region(
-            &source,
-            (32, 20),
-            Region {
-                x: 7,
-                y: 5,
-                width: 13,
-                height: 9,
-            },
-            3,
-            || false,
-        )
-        .unwrap();
-        for y in 0..9 {
-            assert_eq!(
-                &part[y * 13 * 4..(y + 1) * 13 * 4],
-                &full[((y + 5) * 32 + 7) * 4..((y + 5) * 32 + 20) * 4]
-            );
-        }
-        assert!(full[3] < 255); // Outside images is transparent, not infinitely replicated edge pixels.
-    }
-    #[test]
-    fn cancellation_and_invalid_regions_do_not_modify_source() {
-        let source: Pixels = vec![255; 16 * 16 * 4].into();
-        let area = Region {
-            x: 0,
-            y: 0,
-            width: 16,
-            height: 16,
-        };
-        assert_eq!(
-            region(&source, (16, 16), area, 0, || false),
-            Err(BlurError::InvalidInput)
-        );
-        assert_eq!(
-            region(
-                &source,
-                (16, 16),
-                Region {
-                    x: u32::MAX,
-                    ..area
-                },
-                1,
-                || false
-            ),
-            Err(BlurError::InvalidInput)
-        );
-        let calls = std::cell::Cell::new(0);
-        assert_eq!(
-            region(&source, (16, 16), area, 2, || {
-                calls.set(calls.get() + 1);
-                calls.get() > 4
-            }),
-            Err(BlurError::Cancelled)
-        );
-        assert!(source.iter().all(|b| *b == 255));
-    }
-}
+#[path = "blur_tests.rs"]
+mod tests;

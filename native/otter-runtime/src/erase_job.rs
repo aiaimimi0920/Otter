@@ -5,13 +5,13 @@ use crate::{
     erase_layers::{Layers, Mode},
     viewport::Point,
 };
+use otter_core::channel::{self as mpsc, Receiver};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
         Arc,
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
 };
 
 #[derive(Clone)]
@@ -67,7 +67,7 @@ impl Job {
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
-        let handle = thread::spawn(move || {
+        let handle = otter_core::unwind::spawn_unnamed(move || {
             gate.wait(&signal);
             let _ = sender.send(Err(JobError::Compute(EraseError::Cancelled)));
         });
@@ -131,33 +131,28 @@ impl Job {
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
-        let handle = thread::Builder::new()
-            .name("otter-erase".into())
-            .spawn(move || {
-                let result = request
-                    .source
-                    .erase_in_frames(
-                        request.mode,
-                        &request.points,
-                        request.width,
-                        request.base_projection,
-                        request.annotation_frame,
-                        || signal.load(Ordering::Acquire),
-                    )
-                    .map_err(JobError::Compute)
-                    .and_then(|layers| {
-                        let refresh = plan
-                            .map(|plan| {
-                                plan.with_candidate(layers.clone())?
-                                    .compute(|| signal.load(Ordering::Acquire))
-                            })
-                            .transpose()
-                            .map_err(JobError::Refresh)?;
-                        Ok((layers, refresh))
-                    });
-                let _ = sender.send(result);
-            })
-            .map_err(JobError::Spawn)?;
+        let handle = otter_core::unwind::spawn_named("otter-erase", move || {
+            let result = request
+                .source
+                .erase_in_frames_atomic(
+                    request.mode,
+                    &request.points,
+                    request.width,
+                    request.base_projection,
+                    request.annotation_frame,
+                    &signal,
+                )
+                .map_err(JobError::Compute)
+                .and_then(|layers| {
+                    let refresh = plan
+                        .map(|plan| plan.with_candidate(layers.clone())?.compute_atomic(&signal))
+                        .transpose()
+                        .map_err(JobError::Refresh)?;
+                    Ok((layers, refresh))
+                });
+            let _ = sender.send(result);
+        })
+        .map_err(JobError::Spawn)?;
         self.running = Some(Running {
             _permit: permit,
             source,
@@ -215,6 +210,7 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
     fn request() -> Request {
         Request {
             preview_identity: Arc::new(()),

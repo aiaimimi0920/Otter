@@ -12,23 +12,47 @@ impl Control<'_> {
         state: &State,
     ) -> Result<Ack, Error> {
         let a = &command.anchor;
+        let pixel = otter_core::json_raw_obj! { "x" => a.pixel[0], "y" => a.pixel[1] }
+            .map_err(|_| Error::Input)?;
         let (path, body, event) = match &command.kind {
-            Kind::Event(event) => (
-                "/v1/walls/surfaces/event",
-                serde_json::json!({"view":a.view,"placementId":a.placement,"pixel":{"x":a.pixel[0],"y":a.pixel[1]},"sequence":state.sequence.checked_add(1).filter(|n| *n <= wire::MAX_SAFE).ok_or(Error::Input)?,"event":event}),
-                event["eventId"].as_str().ok_or(Error::Input)?,
-            ),
+            Kind::Event(event) => {
+                let seq = state
+                    .sequence
+                    .checked_add(1)
+                    .filter(|n| *n <= wire::MAX_SAFE)
+                    .ok_or(Error::Input)?;
+                (
+                    "/v1/walls/surfaces/event",
+                    otter_core::json_vec_obj! {
+                        "event" => event,
+                        "pixel" => pixel,
+                        "placementId" => a.placement,
+                        "sequence" => seq,
+                        "view" => a.view,
+                    },
+                    event["eventId"].as_str().ok_or(Error::Input)?,
+                )
+            }
             Kind::Decision {
                 confirmation: c,
                 approved,
             } => (
                 "/v1/walls/surfaces/confirmation",
-                serde_json::json!({"view":a.view,"placementId":a.placement,"pixel":{"x":a.pixel[0],"y":a.pixel[1]},"confirmationId":c.confirmation_id,"approved":approved}),
+                otter_core::json_vec_obj! {
+                    "approved" => approved,
+                    "confirmationId" => c.confirmation_id,
+                    "pixel" => pixel,
+                    "placementId" => a.placement,
+                    "view" => a.view,
+                },
                 c.event_id.as_str(),
             ),
             Kind::Cancel { request, event } => (
                 "/v1/walls/surfaces/cancel",
-                serde_json::json!({"view":a.view,"requestId":request}),
+                otter_core::json_vec_obj! {
+                    "requestId" => request,
+                    "view" => a.view,
+                },
                 event.as_str(),
             ),
         };

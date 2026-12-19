@@ -36,8 +36,7 @@ pub enum Error {
     Remote { status: u16, code: Option<String> },
 }
 /// No account credentials; account deviceId and local Otter Device actor are distinct identities.
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone)]
 pub struct Context {
     pub status: String,
     pub protocol: String,
@@ -49,12 +48,25 @@ pub struct Context {
     pub expires_at_ms: u64,
     pub policy: serde_json::Value,
 }
+otter_core::impl_json_object! {
+    for Context (deny_unknown) {
+        req "status" => status: String,
+        req "protocol" => protocol: String,
+        req "projectionProtocol" => projection_protocol: String,
+        req "origin" => origin: String,
+        req "accountId" => account_id: String,
+        req "deviceId" => device_id: String,
+        req "deviceName" => device_name: String,
+        req "expiresAtMs" => expires_at_ms: u64,
+        req "policy" => policy: serde_json::Value,
+    }
+}
 impl Context {
     fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > 16 * 1024 {
             return Err(Error::Response);
         }
-        let value: Self = serde_json::from_slice(bytes).map_err(|_| Error::Response)?;
+        let value: Self = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Response)?;
         if value.status != "signed_in"
             || value.protocol != "neuro.loom-account.v1"
             || value.projection_protocol != PROTOCOL
@@ -144,7 +156,7 @@ impl<'a> Account<'a> {
     ) -> Result<Self, Error> {
         let bytes = endpoint.request("GET", "/v1/otter/identity", &[], None, cancel, 16 * 1024)?;
         let identity: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Identity)?;
+            crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Identity)?;
         if identity["protocolVersion"] != "loom.connection.v1"
             || (!endpoint.authenticates(session.origin())
                 && identity["endpoint"] != session.origin())

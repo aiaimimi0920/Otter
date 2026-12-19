@@ -6,7 +6,7 @@ use crate::{
     editor::Editor,
     image_stitch::{Flat, Layout as Stitch, Options},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use windows::Win32::{Graphics::Imaging::*, System::Com::*};
 pub(super) const BASE: usize = 0x21d5;
 #[path = "pin_stitch_dialog.rs"]
@@ -166,7 +166,7 @@ impl Source {
         cancel: &AtomicBool,
         wic: &IWICImagingFactory,
     ) -> Result<Flat> {
-        let stopped = || cancel.load(Ordering::Acquire);
+        let stopped = crate::blur::cancel_check(cancel);
         let source = self;
         if stopped() {
             return Err(Error::from(E_ABORT));
@@ -214,7 +214,7 @@ impl Source {
 }
 impl Job {
     pub(in crate::desktop) fn render(self, cancel: &AtomicBool) -> Result<Image> {
-        let stopped = || cancel.load(Ordering::Acquire);
+        let stopped = crate::blur::cancel_check(cancel);
         let wic: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
         let mut flats = Vec::with_capacity(self.sources.len());

@@ -7,7 +7,7 @@ use crate::{
     surface_live_binding::Binding,
     surface_scene::{Kind, Node},
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use windows::{
     core::{Error, Result},
     Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND, RECT},
@@ -22,7 +22,7 @@ pub struct Session {
     number_selection: Option<(u32, u32)>,
     user_limit: usize,
     draft: Draft,
-    pending: BTreeMap<String, Ticket>,
+    pending: HashMap<String, Ticket>,
     unsent: Option<Ticket>,
     composing: bool,
     composition_reserved: bool,
@@ -104,7 +104,7 @@ impl Session {
             number_selection: None,
             user_limit: user_limit(node),
             draft,
-            pending: BTreeMap::new(),
+            pending: HashMap::new(),
             unsent: None,
             composing: false,
             composition_reserved: false,

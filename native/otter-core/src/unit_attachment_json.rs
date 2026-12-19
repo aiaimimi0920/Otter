@@ -23,7 +23,7 @@ pub fn bounded(value: &Value, bytes: usize) -> Result<(), ()> {
         Ok(())
     }
     visit(value, 0, &mut 0, bytes.div_ceil(2))?;
-    if serde_json::to_vec(value).map_err(|_| ())?.len() > bytes {
+    if crate::json_utf8::to_vec(value).map_err(|_| ())?.len() > bytes {
         return Err(());
     }
     Ok(())
@@ -36,7 +36,7 @@ fn number(value: &serde_json::Number) -> String {
     if value == 0.0 {
         return "0".into();
     }
-    let raw = serde_json::to_string(&value.abs()).expect("finite JSON number");
+    let raw = crate::json_utf8::to_string(&value.abs()).expect("finite JSON number");
     let (mantissa, exponent) = raw.split_once('e').map_or((raw.as_str(), 0), |(m, e)| {
         (m, e.parse::<i32>().expect("serializer exponent"))
     });
@@ -78,6 +78,14 @@ fn number(value: &serde_json::Number) -> String {
     result
 }
 pub fn canonical(value: &Value) -> Vec<u8> {
+    fn write_entry(index: usize, key: &str, val: &Value, out: &mut Vec<u8>) {
+        if index != 0 {
+            out.push(b',');
+        }
+        serde_json::to_writer(&mut *out, key).expect("JSON object keys are serializable");
+        out.push(b':');
+        write(val, out);
+    }
     fn write(value: &Value, out: &mut Vec<u8>) {
         match value {
             Value::Array(items) => {
@@ -91,17 +99,29 @@ pub fn canonical(value: &Value) -> Vec<u8> {
                 out.push(b']');
             }
             Value::Object(items) => {
-                let mut keys: Vec<_> = items.keys().collect();
-                keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
                 out.push(b'{');
-                for (index, key) in keys.iter().enumerate() {
-                    if index != 0 {
-                        out.push(b',');
+                // UTF-8 byte order on U+0000..=U+D7FF (all UTF-8 bytes < 0xEE) is isomorphic to UTF-16 code-unit order.
+                if items.keys().all(|k| k.as_bytes().iter().all(|&b| b < 0xEE)) {
+                    for (index, (key, val)) in items.iter().enumerate() {
+                        write_entry(index, key, val, out);
                     }
-                    serde_json::to_writer(&mut *out, key)
-                        .expect("JSON object keys are serializable");
-                    out.push(b':');
-                    write(&items[*key], out);
+                } else {
+                    let mut entries: Vec<(&String, &Value)> = Vec::with_capacity(items.len());
+                    for (key, val) in items {
+                        let pos = if entries
+                            .last()
+                            .is_none_or(|(last, _)| !key.encode_utf16().lt(last.encode_utf16()))
+                        {
+                            entries.len()
+                        } else {
+                            entries
+                                .partition_point(|(k, _)| k.encode_utf16().lt(key.encode_utf16()))
+                        };
+                        entries.insert(pos, (key, val));
+                    }
+                    for (index, (key, val)) in entries.into_iter().enumerate() {
+                        write_entry(index, key, val, out);
+                    }
                 }
                 out.push(b'}');
             }

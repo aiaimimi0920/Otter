@@ -1,6 +1,5 @@
 //! Ordinary captures settle immediately through original preparation-thread handles; closure exits nested pumps and application reclaims decoders.
 use super::*;
-use std::os::windows::io::AsRawHandle;
 use windows::Win32::System::Threading::INFINITE;
 
 pub(super) unsafe fn finish(hwnd: HWND, state: &State) -> Result<()> {

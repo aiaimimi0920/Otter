@@ -137,9 +137,10 @@ impl Application {
                     if IsWindow(Some(source)).as_bool() {
                         crate::desktop::modal_message::show(
                             Some(source),
-                            &HSTRING::from(crate::ui_text::format(
+                            &HSTRING::from(crate::ui_text::format1(
                                 "action-hotkey-failed",
-                                &[("error", error.to_string().into())],
+                                "error",
+                                error.to_string(),
                             )),
                             w!("Otter"),
                             MB_OK | MB_ICONWARNING,
@@ -153,7 +154,7 @@ impl Application {
                 if let Some(d) = self.documents.iter().find(|d| d.is_alive()) {
                     self.save_message(
                         &d.state.unit_id,
-                        &crate::ui_text::format("archive-failed", &[("error", e.into())]),
+                        &crate::ui_text::format1("archive-failed", "error", e),
                         true,
                     );
                 }
@@ -184,6 +185,11 @@ impl Application {
         if !self.clear_pins.replace(false) {
             return false;
         }
+        self.execute_clear_pins()
+    }
+
+    #[inline(never)]
+    unsafe fn execute_clear_pins(&mut self) -> bool {
         self.cancel_live_freeze();
         for session in &mut self.live_sessions {
             session.stop();

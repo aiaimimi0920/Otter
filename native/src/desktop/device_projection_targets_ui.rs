@@ -125,25 +125,18 @@ pub(super) unsafe fn append_menu(
                     MF_GRAYED
                 },
             super::sender::STOP_BASE + index,
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format2(
                 "integration-stop-delivery",
-                &[
-                    (
-                        "name",
-                        label(if binding.name().is_empty() {
-                            binding
-                                .target()
-                                .unwrap_or(crate::ui_text::text("integration-share-invitation"))
-                        } else {
-                            binding.name()
-                        })
-                        .into(),
-                    ),
-                    (
-                        "stopping",
-                        if binding.stopped() { "yes" } else { "no" }.into(),
-                    ),
-                ],
+                "name",
+                label(if binding.name().is_empty() {
+                    binding
+                        .target()
+                        .unwrap_or(crate::ui_text::text("integration-share-invitation"))
+                } else {
+                    binding.name()
+                }),
+                "stopping",
+                if binding.stopped() { "yes" } else { "no" },
             )),
         )?;
     }
@@ -168,10 +161,7 @@ pub(super) unsafe fn append_menu(
                     advertised_available: true,
                     peer_name,
                     ..
-                } => crate::ui_text::format(
-                    "integration-offline-peer",
-                    &[("name", label(peer_name).into())],
-                ),
+                } => crate::ui_text::format1("integration-offline-peer", "name", label(peer_name)),
                 Route::OfflinePeer {
                     advertised_available: false,
                     ..
@@ -213,13 +203,14 @@ pub(super) unsafe fn append_menu(
                         MF_GRAYED
                     },
                 super::sender::groups::BASE + index,
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format3(
                     "integration-send-group",
-                    &[
-                        ("name", label(group.name()).into()),
-                        ("count", group.target_ids().len().into()),
-                        ("unavailable", group.unavailable_count().into()),
-                    ],
+                    "name",
+                    label(group.name()),
+                    "count",
+                    group.target_ids().len(),
+                    "unavailable",
+                    group.unavailable_count(),
                 )),
             )?;
             AppendMenuW(
@@ -231,9 +222,10 @@ pub(super) unsafe fn append_menu(
                         MF_GRAYED
                     },
                 super::sender::groups::STOP_BASE + index,
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "integration-stop-group",
-                    &[("name", label(group.name()).into())],
+                    "name",
+                    label(group.name()),
                 )),
             )?;
         }
@@ -255,11 +247,11 @@ pub(in crate::desktop) fn status(directory: &Directory) -> String {
         Status::Busy => crate::ui_text::text("integration-offline-directory-busy"),
         Status::Unavailable => crate::ui_text::text("integration-offline-directory-unavailable"),
     };
-    crate::ui_text::format(
+    crate::ui_text::format2(
         "integration-target-count",
-        &[
-            ("count", directory.targets().len().into()),
-            ("suffix", suffix.into()),
-        ],
+        "count",
+        directory.targets().len(),
+        "suffix",
+        suffix,
     )
 }

@@ -5,12 +5,10 @@ use crate::{
     editor::{Editor, RasterRefreshPlan},
     erase_layers::Layers,
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::JoinHandle;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use windows::{
     core::{w, HSTRING},
@@ -30,7 +28,7 @@ pub(super) struct Job {
     _permit: Permit<'static>,
     request: Request,
     cancel: Arc<AtomicBool>,
-    worker: Option<JoinHandle<Result<RasterRefreshPlan, String>>>,
+    worker: Option<otter_core::unwind::JoinHandle<Result<RasterRefreshPlan, String>>>,
 }
 impl Job {
     #[cfg(test)]
@@ -42,7 +40,7 @@ impl Job {
         let permit = Permit::acquire().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = std::thread::spawn(move || {
+        let worker = otter_core::unwind::spawn_typed_unnamed(move || {
             gate.wait(&signal);
             Err("Rasterization cancelled".into())
         });
@@ -106,25 +104,23 @@ fn spawn(mut request: Request, snapshot: Editor) -> Result<Job, String> {
     let source = request.source.clone();
     let cancel = Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
-    let worker = std::thread::Builder::new()
-        .name("otter-rasterize".into())
-        .spawn(move || {
-            if signal.load(Ordering::Acquire) {
-                return Err("Rasterization cancelled".into());
-            }
-            let result =
-                super::rasterize::render_snapshot(&source, &snapshot).map_err(|e| e.to_string());
-            if signal.load(Ordering::Acquire) {
-                Err("Rasterization cancelled".into())
-            } else {
-                let layers = result?;
-                refresh
-                    .with_candidate(layers)
-                    .and_then(|plan| plan.compute(|| signal.load(Ordering::Acquire)))
-                    .map_err(|error| format!("{error:?}"))
-            }
-        })
-        .map_err(|e| e.to_string())?;
+    let worker = otter_core::unwind::spawn_typed("otter-rasterize", move || {
+        if signal.load(Ordering::Acquire) {
+            return Err("Rasterization cancelled".into());
+        }
+        let result =
+            super::rasterize::render_snapshot(&source, &snapshot).map_err(|e| e.to_string());
+        if signal.load(Ordering::Acquire) {
+            Err("Rasterization cancelled".into())
+        } else {
+            let layers = result?;
+            refresh
+                .with_candidate(layers)
+                .and_then(|plan| plan.compute_atomic(&signal))
+                .map_err(|error| format!("{error:?}"))
+        }
+    })
+    .map_err(|e| e.to_string())?;
     Ok(Job {
         _permit: permit,
         request,
@@ -256,9 +252,10 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
 unsafe fn report(hwnd: HWND, error: &str) {
     crate::desktop::modal_message::show(
         Some(hwnd),
-        &HSTRING::from(crate::ui_text::format(
+        &HSTRING::from(crate::ui_text::format1(
             "action-rasterize-failed",
-            &[("error", error.to_string().into())],
+            "error",
+            error,
         )),
         w!("Otter"),
         MB_OK | MB_ICONERROR,

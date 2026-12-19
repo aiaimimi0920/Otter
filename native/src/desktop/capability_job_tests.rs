@@ -1,7 +1,6 @@
 //! Completion notification is not thread exit: the UI must not join while notification is blocked; cancellation/failure still deliver only once.
 use super::*;
 use std::{
-    os::windows::io::AsRawHandle,
     sync::{mpsc, Mutex},
     time::Duration,
 };
@@ -75,7 +74,7 @@ fn unfinished_catalog_has_no_reap_deadline_and_panic_remains_worker_failure() {
     let (notify, noticed) = mpsc::channel();
     let ready = Arc::new(AtomicBool::new(false));
     let completed = ready.clone();
-    let worker = thread::spawn(move || {
+    let worker = otter_core::unwind::spawn_typed_unnamed(move || -> Result<Loaded, Error> {
         let _signal = CompletionSignal::new(
             completed,
             Arc::new(move || {

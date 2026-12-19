@@ -1,6 +1,6 @@
 //! Mainline plugin shortcut declarations mapped to bounded native keys; only projects a trusted catalog, without registering hotkeys or granting resource access.
 use super::*;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Chord {
     pub key: u32,
     /// Stable Win32 MOD_ALT/CONTROL/SHIFT/WIN bit values; excludes runtime MOD_NOREPEAT.
@@ -83,16 +83,23 @@ fn reserved(c: Chord) -> bool {
 impl Snapshot {
     /// For ordered conflicts, accept only the first entry; explicitly reject beyond the native 128-entry budget, without silent truncation or taking core keys.
     pub fn shortcuts(&self) -> Result<Vec<Shortcut>, Error> {
-        let mut items: Vec<_> = self.0.contributions["shortcuts"].iter().collect();
-        items.sort_by(|a, b| {
-            a.order
-                .unwrap_or(0)
-                .cmp(&b.order.unwrap_or(0))
-                .then(a.id.cmp(&b.id))
-        });
-        let mut occupied = BTreeSet::new();
+        let items = &self.0.contributions["shortcuts"];
+        let mut keys: Vec<(u64, &str, usize)> = items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                (
+                    otter_core::sort::i32_key(item.order.unwrap_or(0)) as u64,
+                    item.id.as_str(),
+                    i,
+                )
+            })
+            .collect();
+        otter_core::sort::by_u64_str(&mut keys);
+        let mut occupied = std::collections::HashSet::new();
         let mut bindings = Vec::new();
-        for item in items {
+        for (_, _, idx) in keys {
+            let item = &items[idx];
             if self.owner(&item.scope_id).is_none() {
                 continue;
             }

@@ -24,11 +24,17 @@ pub(super) struct Record {
     pub(super) stop: Option<Stop>,
 }
 /// Only explicit stable unlink uses this; retain confirmed facts until exact canonical-metadata ACK.
-#[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Stop {
     Requested,
     Unlinked,
+}
+otter_core::impl_json_enum! {
+    for Stop {
+        "requested" => Requested,
+        "unlinked" => Unlinked,
+    }
 }
 impl Serialize for Record {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

@@ -57,39 +57,19 @@ pub(crate) fn encode_png(image: &Image) -> Result<crate::pixels::Pixels, String>
         lease: crate::pixels::reserve(1).ok_or("History original budget exhausted")?,
     };
     {
-        let mut encoder = png::Encoder::new(&mut out, image.width, image.height);
+        let mut encoder = png::Encoder::new(&mut out as &mut dyn Write, image.width, image.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
         let mut stream = writer.stream_writer().map_err(|e| e.to_string())?;
         for src_row in image.pixels.chunks_exact(row_len) {
-            for (src, dst) in src_row.chunks_exact(4).zip(row.chunks_exact_mut(4)) {
-                unpremultiply_bgra_to_rgba(src, dst);
-            }
+            otter_core::pixel_alpha::unpremultiply_pbgra_to_rgba_row(src_row, &mut row);
             stream.write_all(&row).map_err(|e| e.to_string())?;
         }
         stream.finish().map_err(|e| e.to_string())?;
     }
     Ok(crate::pixels::Pixels::from_reserved(out.bytes, out.lease))
-}
-
-fn unpremultiply_bgra_to_rgba(src: &[u8], dst: &mut [u8]) {
-    let a = src[3];
-    if a == 255 {
-        dst[0] = src[2];
-        dst[1] = src[1];
-        dst[2] = src[0];
-        dst[3] = 255;
-    } else if a == 0 {
-        dst.fill(0);
-    } else {
-        let alpha = u32::from(a);
-        dst[0] = ((u32::from(src[2]) * 255 + alpha / 2) / alpha).min(255) as u8;
-        dst[1] = ((u32::from(src[1]) * 255 + alpha / 2) / alpha).min(255) as u8;
-        dst[2] = ((u32::from(src[0]) * 255 + alpha / 2) / alpha).min(255) as u8;
-        dst[3] = a;
-    }
 }
 
 /// Convert a compact `<= 256 px` premultiplied-BGRA thumbnail into straight-alpha BGRA for OLE drag previews.
@@ -100,18 +80,7 @@ pub(crate) fn straight_bgra_preview(image: &Image) -> Result<crate::pixels::Pixe
     let lease =
         crate::pixels::reserve(total).ok_or("History drag preview pixel budget exhausted")?;
     let mut out = vec![0u8; total];
-    for (src, dst) in image.pixels.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-        let a = src[3];
-        if a == 255 || a == 0 {
-            dst.copy_from_slice(src);
-        } else {
-            let alpha = u32::from(a);
-            dst[0] = ((u32::from(src[0]) * 255 + alpha / 2) / alpha).min(255) as u8;
-            dst[1] = ((u32::from(src[1]) * 255 + alpha / 2) / alpha).min(255) as u8;
-            dst[2] = ((u32::from(src[2]) * 255 + alpha / 2) / alpha).min(255) as u8;
-            dst[3] = a;
-        }
-    }
+    otter_core::pixel_alpha::unpremultiply_bgra_row(&image.pixels, &mut out);
     Ok(crate::pixels::Pixels::from_reserved(out, lease))
 }
 

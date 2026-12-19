@@ -7,7 +7,7 @@ use crate::{
     loom_extension_snapshot::Snapshot,
 };
 use otter_core::silent_ocr_tiling::{Band, Plan};
-use serde_json::json;
+use serde_json::{Map, Value};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -184,9 +184,9 @@ impl Runner<'_> {
         };
         let upload = tile.as_ref().unwrap_or(self.image);
         let input = if quick {
-            json!({ "mode": "quick" })
+            otter_core::json_obj_lit! { "mode" => "quick" }
         } else {
-            json!({})
+            Value::Object(Map::new())
         };
         let res = self.session.as_mut().expect("open session").invoke(
             extension_command_route::OCR,

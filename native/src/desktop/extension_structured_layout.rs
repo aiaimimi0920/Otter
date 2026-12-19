@@ -169,12 +169,12 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
     SetDlgItemTextW(
         h,
         31,
-        &HSTRING::from(crate::ui_text::format(
+        &HSTRING::from(crate::ui_text::format2(
             "ocr-structured-page",
-            &[
-                ("index", ((i + 1) as i64).into()),
-                ("count", (d.blocks.len() as i64).into()),
-            ],
+            "index",
+            (i + 1) as i64,
+            "count",
+            d.blocks.len() as i64,
         )),
     )?;
     repaint_child_bg(h, 31);
@@ -210,9 +210,10 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
             SetDlgItemTextW(
                 h,
                 id,
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "ocr-grid-column",
-                    &[("column", ((offset + slot + 1) as i64).into())],
+                    "column",
+                    (offset + slot + 1) as i64,
                 )),
             )?;
         } else {
@@ -267,14 +268,13 @@ pub(super) unsafe fn status(h: HWND, d: &Dialog<'_>) -> Result<()> {
             |r: usize, c: usize, b: usize, e: usize| format!("{}–{} × {}–{}", r + 1, b, c + 1, e);
         let page = span(r, c, (r + grid::PAGE).min(rows), (c + grid::PAGE).min(cols));
         let selection = if let Some([row, col]) = s.corner {
-            crate::ui_text::format(
+            crate::ui_text::format2(
                 "ocr-grid-opposite",
-                &[
-                    ("row", ((row + 1) as i64).into()),
-                    ("column", ((col + 1) as i64).into()),
-                ],
+                "row",
+                (row + 1) as i64,
+                "column",
+                (col + 1) as i64,
             )
-            .to_string()
         } else if !s.ready() {
             text("ocr-grid-incomplete").to_owned()
         } else if let Some([r, c, b, e]) = s.range {
@@ -282,14 +282,13 @@ pub(super) unsafe fn status(h: HWND, d: &Dialog<'_>) -> Result<()> {
         } else {
             text("ocr-grid-all").to_owned()
         };
-        crate::ui_text::format(
+        crate::ui_text::format2(
             "ocr-grid-status",
-            &[
-                ("page", page.as_str().into()),
-                ("selection", selection.as_str().into()),
-            ],
+            "page",
+            page.as_str(),
+            "selection",
+            selection.as_str(),
         )
-        .to_string()
     } else if matches!(d.blocks[d.index.get()], Block::Plain(_)) {
         text("ocr-grid-text-fallback").to_owned()
     } else {

@@ -1,7 +1,7 @@
 //! Device-filtered Surface message batches; bounded parsing does not mean the current attachment permits applying the messages.
 use serde::{
     de::{Error as _, SeqAccess, Visitor},
-    Deserialize, Deserializer,
+    Deserializer,
 };
 use serde_json::value::RawValue;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -21,14 +21,19 @@ pub struct Batch {
     reset: bool,
     messages: Vec<Box<RawValue>>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Wire {
     protocol_version: String,
     next: Option<u64>,
     reset: bool,
-    #[serde(default, deserialize_with = "messages")]
     messages: Vec<Box<RawValue>>,
+}
+otter_core::impl_json_object! {
+    for Wire (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        def "next" => next: Option<u64>,
+        req "reset" => reset: bool,
+        def "messages" => messages: Vec<Box<RawValue>> [with messages],
+    }
 }
 fn messages<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Box<RawValue>>, D::Error> {
     struct Bounded;
@@ -55,7 +60,7 @@ impl Batch {
         if bytes.is_empty() || bytes.len() > MAX_BYTES {
             return Err(Error::Limit);
         }
-        let wire: Wire = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let wire: Wire = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)?;
         if wire.protocol_version != "loom.surface-stream.v1" {
             return Err(Error::Protocol);
         }

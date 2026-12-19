@@ -11,7 +11,10 @@ use std::sync::Arc;
 
 #[path = "editor_strip_compute.rs"]
 mod compute;
-pub(in crate::editor) use compute::{extract_visible, map_strip_error, recompute_blurs};
+pub(in crate::editor) use compute::{
+    extract_visible, extract_visible_atomic, map_strip_error, recompute_blurs,
+    recompute_blurs_atomic,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StripFill {
@@ -119,12 +122,12 @@ impl Editor {
             let pixels = if let Some(pixels) = sampled.get(&key) {
                 crate::pixels::Pixels::clone(pixels)
             } else {
-                let pixels = crate::raster_projection::project(
+                let pixels = crate::raster_projection::project_atomic(
                     image.pixels(),
                     (image.width(), image.height()),
                     size,
                     frame,
-                    || false,
+                    &crate::blur::NEVER_CANCEL,
                 )?;
                 sampled.insert(key, pixels.clone());
                 pixels
@@ -163,12 +166,12 @@ impl Editor {
             let pixels = if let Some(pixels) = sampled.get(&key) {
                 crate::pixels::Pixels::clone(pixels)
             } else {
-                crate::raster_projection::project(
+                crate::raster_projection::project_atomic(
                     image.pixels(),
                     (image.width(), image.height()),
                     size,
                     frame,
-                    || false,
+                    &crate::blur::NEVER_CANCEL,
                 )?
             };
             let small = BlurImage::with_strength(size.0, size.1, pixels, image.strength())

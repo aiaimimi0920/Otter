@@ -56,7 +56,7 @@ impl File {
             ));
         }
         let _apartment = Apartment::new()?;
-        let stopped = || cancel.load(Ordering::Acquire);
+        let stopped = crate::blur::cancel_check(cancel);
         let image = Image::from_encoded_container(&bytes, container, &stopped)?;
         if stopped() {
             return Err(Error::new(E_ABORT, "Encoded Art file cancelled"));

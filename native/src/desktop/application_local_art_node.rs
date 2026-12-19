@@ -9,7 +9,7 @@ impl Application {
         node: &str,
         config: Config,
     ) -> std::result::Result<(), String> {
-        unsafe { self.open_local_art_inner(origin, art, node, config, false, |_| true) }
+        unsafe { self.open_local_art_inner(origin, art, node, config, None) }
             .map_err(|error| error.message())
     }
     pub(super) fn open_local_art_child(
@@ -20,7 +20,7 @@ impl Application {
         config: Config,
         current: impl Fn(&Self) -> bool,
     ) -> Result<()> {
-        unsafe { self.open_local_art_inner(origin, art, node, config, true, current) }
+        unsafe { self.open_local_art_inner(origin, art, node, config, Some(&current)) }
     }
     unsafe fn open_local_art_inner(
         &mut self,
@@ -28,8 +28,7 @@ impl Application {
         art: String,
         node: &str,
         config: Config,
-        always_create: bool,
-        current: impl Fn(&Self) -> bool,
+        child_current: Option<&dyn Fn(&Self) -> bool>,
     ) -> Result<()> {
         let fail = |message: &str| Error::new(E_ABORT, message);
         if self.modals.blocked()
@@ -38,7 +37,7 @@ impl Application {
             || self.restore_job.is_some()
             || self.save_job.is_some()
             || config.origin() != origin
-            || !current(self)
+            || child_current.is_some_and(|current| !current(self))
         {
             return Err(fail(crate::ui_text::text("app-art-workspace-busy")));
         }
@@ -59,7 +58,8 @@ impl Application {
                 })
                 == Some(art.as_str());
             drop(selection);
-            if !always_create && source.state.is_art() && same_art {
+            // Only a direct open can reuse the source. Child requests must also survive reentry below.
+            if child_current.is_none() && source.state.is_art() && same_art {
                 return self
                     .start_local_art(origin, art, node, config)
                     .map_err(|message| fail(&message));
@@ -140,7 +140,7 @@ impl Application {
             || self.exit_requested.get()
             || self.save_job.is_some()
             || self.restore_job.is_some()
-            || !current(self)
+            || child_current.is_some_and(|current| !current(self))
             || !source.current(self)
         {
             return Err(fail(crate::ui_text::text("app-art-source-node-changed")));

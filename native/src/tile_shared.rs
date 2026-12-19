@@ -343,10 +343,11 @@ impl Shared {
                 key: candidate.key.clone(),
                 layout: candidate.layout.clone(),
                 size: candidate.size,
-                images: candidate
-                    .images
-                    .map(|(id, image)| (id.clone(), image.clone()))
-                    .collect(),
+                images: otter_core::btree::map(
+                    candidate
+                        .images
+                        .map(|(id, image)| (id.clone(), image.clone())),
+                ),
                 arts: candidate.arts.clone(),
                 live_until: candidate.until,
             }));

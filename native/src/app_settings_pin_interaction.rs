@@ -6,40 +6,70 @@ use serde::{Deserialize, Serialize};
 
 const KEY: &str = "pinInteraction";
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PinInteractionSettings {
     pub revision: u64,
     pub policy: PinInteractionPolicy,
     last_request: Option<Identity>,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct Identity {
     source: String,
     id: String,
+}
+otter_core::impl_json_object! {
+    for Identity (deny_unknown) {
+        req "source" => source: String,
+        req "id" => id: String,
+    }
 }
 impl Identity {
     fn valid(&self) -> bool {
         valid_request_field(&self.source, 2048) && identifier(&self.id)
     }
 }
+struct WireSettings {
+    revision: u64,
+    policy: WirePolicy,
+    last_request: Option<Identity>,
+}
+otter_core::impl_json_object! {
+    for WireSettings (deny_unknown) {
+        req "revision" => revision: u64,
+        req "policy" => policy: WirePolicy,
+        def "lastRequest" => last_request: Option<Identity>,
+    }
+}
+struct WirePolicy {
+    double_click_action: otter_core::pin_interaction_policy::PinDoubleClickAction,
+    force_redaction: bool,
+}
+otter_core::impl_json_object! {
+    for WirePolicy (deny_unknown) {
+        req "doubleClickAction" => double_click_action: otter_core::pin_interaction_policy::PinDoubleClickAction,
+        def "forceRedaction" => force_redaction: bool [with present_bool],
+    }
+}
+fn present_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    bool::deserialize(d)
+}
 impl Document {
     pub fn pin_interaction(&self) -> Result<PinInteractionSettings, String> {
-        let Some(value) = self.root.get(KEY) else {
+        let Some(raw) = self.root.get(KEY) else {
             return Ok(PinInteractionSettings::default());
         };
-        // Migrate only the pre-privacy local profile. A missing or malformed
-        // wire field must never turn off protection by deserialization default.
-        let mut stored = value.clone();
-        if let Some(policy) = stored
-            .get_mut("policy")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            policy.entry("forceRedaction").or_insert(false.into());
-        }
-        let settings: PinInteractionSettings =
-            serde_json::from_value(stored).map_err(|e| e.to_string())?;
+        // Migrate only the pre-privacy local profile. A present null or malformed
+        // wire field fails closed through `present_bool` rather than defaulting off.
+        let wire: WireSettings = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+        let settings = PinInteractionSettings {
+            revision: wire.revision,
+            policy: PinInteractionPolicy {
+                double_click_action: wire.policy.double_click_action,
+                force_redaction: wire.policy.force_redaction,
+            },
+            last_request: wire.last_request,
+        };
         if settings.revision > MAX_REVISION
             || settings.last_request.as_ref().is_some_and(|id| !id.valid())
             || (settings.revision == 0) != settings.last_request.is_none()
@@ -80,9 +110,10 @@ impl Document {
             policy,
             last_request: Some(identity),
         };
-        self.root.insert(
-            KEY.into(),
-            serde_json::to_value(next).map_err(|_| "settings_invalid")?,
+        otter_core::btree::raw_put(
+            &mut self.root,
+            KEY,
+            super::raw_value(&next).map_err(|_| "settings_invalid")?,
         );
         Ok(revision)
     }

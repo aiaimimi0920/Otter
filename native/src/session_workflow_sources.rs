@@ -4,15 +4,19 @@ use crate::{
     graph_image::{Graph, Kind, Node, Output, Port},
     loom_capability::Capability,
 };
-use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::sync::atomic::AtomicBool;
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default)]
 struct Propagation {
     accept_upstream: Option<bool>,
     locally_edited: Option<bool>,
+}
+otter_core::impl_json_object! {
+    for Propagation (allow_unknown) {
+        def "acceptUpstream" => accept_upstream: Option<bool>,
+        def "locallyEdited" => locally_edited: Option<bool>,
+    }
 }
 /// References remain valid until consumer callbacks finish; borrowed paths grant no cross-stage read authority.
 pub fn with_sources<T>(
@@ -36,18 +40,17 @@ pub(crate) fn with_document_sources<T>(
 ) -> Result<T, Error> {
     check(cancel)?;
     // Session decoding already retains each window's original propagation fields; do not rescan the entire JSON with inline images.
-    let flags = document
-        .windows
-        .iter()
-        .map(|window| {
-            check(cancel)?;
+    let mut flags = Vec::with_capacity(document.windows.len());
+    for window in &document.windows {
+        check(cancel)?;
+        flags.push(
             window
                 .sticker_edit_propagation
                 .map(|raw| serde_json::from_str::<Propagation>(raw.get()))
                 .transpose()
-                .map_err(|_| Error::Content)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+                .map_err(|_| Error::Content)?,
+        );
+    }
     // Parameters/committed outputs may carry inline images; retain a bounded byte budget for this extra JSON view.
     let bytes = document
         .windows

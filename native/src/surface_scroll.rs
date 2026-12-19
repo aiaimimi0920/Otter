@@ -4,7 +4,7 @@ use crate::{
     surface_layout_tree::Tree,
     surface_overflow::{self, Mode},
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 #[path = "surface_scrollbar.rs"]
 mod scrollbar;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
@@ -17,7 +17,7 @@ pub(crate) use keyboard::Command;
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Scroll {
-    nodes: std::sync::Arc<BTreeMap<String, Entry>>,
+    nodes: std::sync::Arc<HashMap<String, Entry>>,
 }
 #[derive(Clone, PartialEq)]
 struct Entry {
@@ -46,7 +46,7 @@ impl Scroll {
                 std::array::from_fn(|a| p.origin[a] + p.size[a] - [b.right, b.bottom][a])
             })
             .collect();
-        let mut next = BTreeMap::new();
+        let mut next = HashMap::new();
         for i in (0..nodes.len()).rev() {
             let p = &nodes[i];
             let border = border(p.node);

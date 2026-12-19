@@ -19,10 +19,47 @@ impl BlurImage {
         projection: Option<crate::image_projection::Projection>,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self, crate::blur::BlurError> {
+        Self::prepare_spotlight_ref(source, size, strength, projection, &cancelled)
+    }
+
+    pub fn prepare_spotlight_atomic(
+        source: &Pixels,
+        size: (u32, u32),
+        strength: f32,
+        projection: Option<crate::image_projection::Projection>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, crate::blur::BlurError> {
         let (sx, sy) = projection
             .and_then(|p| p.density_for(size))
             .unwrap_or((1., 1.));
-        let pixels = crate::blur::spotlight_scaled(
+        let pixels = crate::blur::scaled::spotlight_scaled_atomic(
+            source,
+            size,
+            strength,
+            (sx as f32, sy as f32),
+            cancel,
+        )?;
+        let area = crate::blur::Region {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        Self::from_working_raster(size, area, pixels, strength, projection)
+            .ok_or(crate::blur::BlurError::InvalidInput)
+    }
+
+    pub fn prepare_spotlight_ref<F: Fn() -> bool>(
+        source: &Pixels,
+        size: (u32, u32),
+        strength: f32,
+        projection: Option<crate::image_projection::Projection>,
+        cancelled: &F,
+    ) -> Result<Self, crate::blur::BlurError> {
+        let (sx, sy) = projection
+            .and_then(|p| p.density_for(size))
+            .unwrap_or((1., 1.));
+        let pixels = crate::blur::scaled::spotlight_scaled_ref(
             source,
             size,
             strength,
@@ -47,10 +84,47 @@ impl BlurImage {
         projection: Option<crate::image_projection::Projection>,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self, crate::blur::BlurError> {
+        Self::prepare_ref(source, size, area, strength, projection, &cancelled)
+    }
+
+    pub fn prepare_atomic(
+        source: &Pixels,
+        size: (u32, u32),
+        area: crate::blur::Region,
+        strength: f32,
+        projection: Option<crate::image_projection::Projection>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, crate::blur::BlurError> {
         use crate::blur::{self, BlurError};
         let density = projection.and_then(|p| p.density_for(size).map(|scale| (p.target, scale)));
         let pixels = if let Some((_, (x, y))) = density {
-            blur::region_scaled(
+            blur::scaled::region_scaled_atomic(
+                source,
+                size,
+                area,
+                strength,
+                (x as f32, y as f32),
+                cancel,
+            )?
+        } else {
+            blur::region_precise_atomic(source, size, area, strength, cancel)?
+        };
+        Self::from_working_raster(size, area, pixels, strength, projection)
+            .ok_or(BlurError::InvalidInput)
+    }
+
+    pub fn prepare_ref<F: Fn() -> bool>(
+        source: &Pixels,
+        size: (u32, u32),
+        area: crate::blur::Region,
+        strength: f32,
+        projection: Option<crate::image_projection::Projection>,
+        cancelled: &F,
+    ) -> Result<Self, crate::blur::BlurError> {
+        use crate::blur::{self, BlurError};
+        let density = projection.and_then(|p| p.density_for(size).map(|scale| (p.target, scale)));
+        let pixels = if let Some((_, (x, y))) = density {
+            blur::scaled::region_scaled_ref(
                 source,
                 size,
                 area,
@@ -59,7 +133,7 @@ impl BlurImage {
                 cancelled,
             )?
         } else {
-            blur::region_precise(source, size, area, strength, cancelled)?
+            blur::region_precise_ref(source, size, area, strength, cancelled)?
         };
         Self::from_working_raster(size, area, pixels, strength, projection)
             .ok_or(BlurError::InvalidInput)

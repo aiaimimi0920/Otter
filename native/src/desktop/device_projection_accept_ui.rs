@@ -7,17 +7,16 @@ pub(super) unsafe fn confirm(hwnd: HWND, state: &State, command: usize) -> Resul
     confirm_with(hwnd, state, command, |entry| {
         crate::desktop::modal_message::show(
             Some(hwnd),
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format4(
                 "integration-accept-delivery-confirm",
-                &[
-                    (
-                        "accepted",
-                        if entry.accepted() { "yes" } else { "no" }.into(),
-                    ),
-                    ("source", entry.source_name().into()),
-                    ("origin", entry.envelope().origin().into()),
-                    ("id", entry.envelope().projection_id().into()),
-                ],
+                "accepted",
+                if entry.accepted() { "yes" } else { "no" },
+                "source",
+                entry.source_name(),
+                "origin",
+                entry.envelope().origin(),
+                "id",
+                entry.envelope().projection_id(),
             )),
             &windows::core::HSTRING::from(crate::ui_text::text("integration-accept-delivery")),
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,

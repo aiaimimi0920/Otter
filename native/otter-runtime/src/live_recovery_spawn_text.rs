@@ -71,12 +71,23 @@ pub(super) fn environment(command: &Command) -> io::Result<Option<Vec<u16>>> {
             values.push((key.to_owned(), value.to_owned()));
         }
     }
-    values.sort_by_key(|(key, _)| key.to_string_lossy().to_uppercase());
+    let keyed: Vec<_> = values
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (k, v))| (k.to_string_lossy().to_uppercase(), idx, k, v))
+        .collect();
+    let mut keys: Vec<(u64, &str, usize)> = keyed
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (0, e.0.as_str(), i))
+        .collect();
+    otter_core::sort::by_u64_str(&mut keys);
     let mut block = Vec::new();
-    for (key, value) in values {
-        block.extend(wide(&key)?);
+    for (_, _, idx) in keys {
+        let (_, _, ref key, ref value) = keyed[idx];
+        block.extend(wide(key)?);
         block.push(61);
-        block.extend(wide(&value)?);
+        block.extend(wide(value)?);
         block.push(0);
         if block.len() > 1_048_576 {
             return Err(invalid());

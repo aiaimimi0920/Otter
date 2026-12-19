@@ -33,7 +33,7 @@ pub(super) fn annotation(id: &str, v: &Value) -> bool {
     if !identifier(id)
         || v.get("id").and_then(Value::as_str) != Some(id)
         || !v.get("zIndex").is_some_and(coordinate)
-        || serde_json::to_vec(v).map_or(true, |v| v.len() > 16 * 1024)
+        || crate::json_utf8::to_vec(v).map_or(true, |v| v.len() > 16 * 1024)
     {
         return false;
     }
@@ -117,7 +117,8 @@ pub(super) fn annotation(id: &str, v: &Value) -> bool {
         })
 }
 pub(super) fn validate(values: &Objects) -> Result<(), Error> {
-    if values.len() > 256 || serde_json::to_vec(values).map_or(true, |v| v.len() > MAX_BYTES) {
+    if values.len() > 256 || crate::json_utf8::to_vec(values).map_or(true, |v| v.len() > MAX_BYTES)
+    {
         return Err(Error::Limit);
     }
     if values.iter().any(|(id, v)| !annotation(id, v)) {

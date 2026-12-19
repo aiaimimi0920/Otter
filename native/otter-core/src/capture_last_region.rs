@@ -24,17 +24,21 @@ pub fn covered(rect: Bounds, monitors: &[Bounds]) -> bool {
     for r in &tiles {
         xs.extend([r[0], r[2]]);
     }
-    xs.sort_unstable();
+    crate::sort::i32s(&mut xs);
     xs.dedup();
     xs.windows(2).all(|span| {
-        let mut intervals: Vec<_> = tiles
+        let mut intervals: Vec<u64> = tiles
             .iter()
             .filter(|r| r[0] <= span[0] && r[2] >= span[1])
-            .map(|r| (r[1], r[3]))
+            .map(|r| {
+                ((crate::sort::i32_key(r[1]) as u64) << 32) | (crate::sort::i32_key(r[3]) as u64)
+            })
             .collect();
-        intervals.sort_unstable();
+        crate::sort::u64s(&mut intervals);
         let mut end = rect[1];
-        for (lo, hi) in intervals {
+        for key in intervals {
+            let lo = crate::sort::key_i32((key >> 32) as u32);
+            let hi = crate::sort::key_i32(key as u32);
             if lo > end {
                 return false;
             }
@@ -57,7 +61,14 @@ impl Last {
         {
             return None;
         }
-        topology.sort_unstable();
+        let mut keys: Vec<u128> = topology
+            .iter()
+            .map(|&r| crate::sort::pack_bounds(r))
+            .collect();
+        crate::sort::u128s(&mut keys);
+        for (slot, key) in topology.iter_mut().zip(keys) {
+            *slot = crate::sort::unpack_bounds(key);
+        }
         Some(Self { rect, topology })
     }
     pub fn restore(&self, monitors: &[Bounds]) -> Option<Bounds> {

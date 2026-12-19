@@ -7,7 +7,9 @@ use crate::desktop::{
 };
 use crate::live_relay_http::art_prepare::Prepared;
 use crate::surface_javascript::signed::runtime::Content;
-use serde_json::{json, Map, Value};
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+use serde_json::json;
+use serde_json::{Map, Value};
 
 #[derive(Default)]
 pub(super) struct Images {
@@ -124,13 +126,33 @@ fn content(batch: &PreparedBatch) -> Result<Content, &'static str> {
             height,
             png,
         });
-        inputs.insert(port.into(), json!({"kind":"image","resourceId":id,"mimeType":"image/png","width":width,"height":height}));
+        otter_core::btree::put_json(
+            &mut inputs,
+            port.into(),
+            otter_core::json_obj_lit! {
+                "kind" => "image",
+                "resourceId" => id,
+                "mimeType" => "image/png",
+                "width" => width,
+                "height" => height,
+            },
+        );
     }
     let resources = Value::Object(resources);
     crate::surface_javascript::resources(&resources)
         .map_err(|_| crate::ui_text::text("integration-art-image-channel-budget"))?;
     Ok(Content {
-        snapshot: json!({"revision":1,"scene":{"id":"root","type":"column","children":[]},"state":{"inputs":inputs}}),
+        snapshot: otter_core::json_obj_lit! {
+            "revision" => 1,
+            "scene" => otter_core::json_obj_lit! {
+                "id" => "root",
+                "type" => "column",
+                "children" => Value::Array(Vec::new()),
+            },
+            "state" => otter_core::json_obj_lit! {
+                "inputs" => Value::Object(inputs),
+            },
+        },
         resources,
         images,
     })

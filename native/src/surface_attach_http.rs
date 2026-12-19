@@ -22,8 +22,13 @@ impl Control<'_> {
         if !protocol::identifier(art) || !protocol::identifier(node) {
             return Err(Error::Input);
         }
-        let body = serde_json::to_vec(&serde_json::json!({"artId":art,"hookNodeId":node,
-            "deviceId":self.session.device_id(),"capabilities":report,"persistence":persistence}))
+        let body = otter_core::json_vec_obj! {
+            "artId" => art,
+            "hookNodeId" => node,
+            "deviceId" => self.session.device_id(),
+            "capabilities" => report,
+            "persistence" => persistence,
+        }
         .map_err(|_| Error::Input)?;
         let bytes = self.send(
             "POST",
@@ -46,28 +51,42 @@ pub(super) fn validate(
     art: &str,
     report: &Report,
 ) -> Result<(), Error> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
     struct Art {
         art_id: String,
     }
-    #[derive(serde::Deserialize)]
+    otter_core::impl_json_object! {
+        for Art (allow_unknown) {
+            req "artId" => art_id: String,
+        }
+    }
     struct Response {
         instance: Instance,
     }
-    #[derive(serde::Deserialize)]
+    otter_core::impl_json_object! {
+        for Response (allow_unknown) {
+            req "instance" => instance: Instance,
+        }
+    }
     struct Instance {
         descriptor: Art,
     }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    otter_core::impl_json_object! {
+        for Instance (allow_unknown) {
+            req "descriptor" => descriptor: Art,
+        }
+    }
     struct Scene {
         art_id: String,
-        #[serde(default)]
         runtime: crate::surface_host_capabilities::Runtime,
     }
-    let outer: Response =
-        serde_json::from_slice(bytes).map_err(|_| Error::SurfaceBinding(BindingError::Json))?;
+    otter_core::impl_json_object! {
+        for Scene (allow_unknown) {
+            req "artId" => art_id: String,
+            def "runtime" => runtime: crate::surface_host_capabilities::Runtime,
+        }
+    }
+    let outer: Response = crate::json_utf8::from_slice(bytes)
+        .map_err(|_| Error::SurfaceBinding(BindingError::Json))?;
     let returned: Scene = serde_json::from_str(mounted.snapshot.get())
         .map_err(|_| Error::SurfaceBinding(BindingError::Json))?;
     if returned.art_id != art

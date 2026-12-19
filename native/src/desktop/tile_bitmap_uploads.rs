@@ -1,6 +1,9 @@
 //! Tile bitmap ownership is scoped to one render target; each upload holds its own budget lease.
 use crate::{byte_budget::Lease, image_decode::Image, pixels::Storage};
-use std::{collections::BTreeMap, sync::Weak};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Weak,
+};
 use windows::{
     core::{Error, Result},
     Win32::{
@@ -20,7 +23,7 @@ struct Upload {
 }
 
 #[derive(Default)]
-pub(super) struct Cache(BTreeMap<String, Upload>);
+pub(super) struct Cache(HashMap<String, Upload>);
 impl Cache {
     pub(super) fn get(&self, id: &str) -> Option<&ID2D1Bitmap> {
         self.0.get(id).map(|upload| &upload.bitmap)

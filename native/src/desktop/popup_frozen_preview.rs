@@ -191,7 +191,7 @@ pub(in crate::desktop) fn image(uri: &str, cancel: &AtomicBool) -> Option<Thumbn
     let bytes = crate::desktop::loom_output_inline::decode_bytes(mime, encoded, cancel).ok()?;
     let _com = crate::desktop::Apartment::new().ok()?;
     let image =
-        crate::image_decode::Image::from_menu_thumbnail(&bytes, &|| cancel.load(Ordering::Acquire))
+        crate::image_decode::Image::from_menu_thumbnail(&bytes, &crate::blur::cancel_check(cancel))
             .ok()?;
     Thumbnail::from_image(&image).ok()
 }

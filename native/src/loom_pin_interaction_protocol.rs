@@ -3,7 +3,7 @@ use crate::loom_locale_protocol::{identifier, Receipt};
 use otter_core::pin_interaction_policy::{
     PinDoubleClickAction, PinInteractionPolicy, MAX_REVISION,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub const PROTOCOL: &str = "neuro.otter.pin-interaction.v2";
 pub const MAX_JSON: usize = 8 * 1024;
@@ -21,8 +21,7 @@ pub struct Report {
     pub supported_double_click_actions: [PinDoubleClickAction; 5],
     pub result: Option<Receipt>,
 }
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug)]
 pub struct Request {
     pub request_id: String,
     pub expected_revision: u64,
@@ -31,14 +30,32 @@ pub struct Request {
     pub valid_for_ms: u64,
     pub policy: PinInteractionPolicy,
 }
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Request (deny_unknown) {
+        req "requestId" => request_id: String,
+        req "expectedRevision" => expected_revision: u64,
+        req "receiverGeneration" => receiver_generation: String,
+        req "expiresAt" => expires_at: u64,
+        req "validForMs" => valid_for_ms: u64,
+        req "policy" => policy: PinInteractionPolicy,
+    }
+}
+#[derive(Debug)]
 pub struct Snapshot {
     protocol: String,
     loom_id: String,
     device_id: String,
     pub receiver_generation: String,
     pub request: Option<Request>,
+}
+otter_core::impl_json_object! {
+    for Snapshot (deny_unknown) {
+        req "protocol" => protocol: String,
+        req "loomId" => loom_id: String,
+        req "deviceId" => device_id: String,
+        req "receiverGeneration" => receiver_generation: String,
+        def "request" => request: Option<Request>,
+    }
 }
 
 impl Snapshot {
@@ -53,7 +70,7 @@ impl Snapshot {
             return Err("pin_interaction_response_limit");
         }
         let s: Self =
-            serde_json::from_slice(bytes).map_err(|_| "pin_interaction_response_invalid")?;
+            crate::json_utf8::from_slice(bytes).map_err(|_| "pin_interaction_response_invalid")?;
         if s.protocol != PROTOCOL
             || s.loom_id != loom
             || s.device_id != device

@@ -1,7 +1,8 @@
 //! Persist recovery metadata after exit reaping; file I/O runs in the background while UI continues pumping messages during waits.
 use super::*;
 use crate::{surface_event_record::Record as EventRecord, surface_recovery_record::Record};
-use std::{io, path::PathBuf, thread::JoinHandle};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{io, path::PathBuf};
 
 impl Application {
     pub(in crate::desktop::application) fn persist_surface_recovery(&mut self) -> Result<()> {
@@ -108,37 +109,33 @@ fn save(
     records: Vec<Record>,
     events: Vec<crate::surface_event_record::Record>,
 ) -> Result<PathBuf> {
-    let thread = std::thread::Builder::new()
-        .name("otter-surface-journal".into())
-        .spawn(move || {
-            // Both file categories have their own quotas and append independently; partial writes must still report errors.
-            let attachment = (!records.is_empty())
-                .then(|| crate::surface_recovery_store::save(&root, &records))
-                .transpose();
-            let event = (!events.is_empty())
-                .then(|| crate::surface_recovery_store::save_events(&root, &events))
-                .transpose();
-            match (attachment, event) {
-                (Ok(attachment), Ok(event)) => event
-                    .or(attachment)
-                    .ok_or_else(|| io::ErrorKind::InvalidInput.into()),
-                (Err(attachment), Err(event)) => Err(io::Error::new(
-                    attachment.kind(),
-                    format!(
-                        "Surface attachment journal: {attachment}; Surface event journal: {event}"
-                    ),
-                )),
-                (Err(error), Ok(_)) => Err(io::Error::new(
-                    error.kind(),
-                    format!("Surface attachment journal: {error}"),
-                )),
-                (Ok(_), Err(error)) => Err(io::Error::new(
-                    error.kind(),
-                    format!("Surface event journal: {error}"),
-                )),
-            }
-        })
-        .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+    let thread = spawn_typed("otter-surface-journal", move || {
+        // Both file categories have their own quotas and append independently; partial writes must still report errors.
+        let attachment = (!records.is_empty())
+            .then(|| crate::surface_recovery_store::save(&root, &records))
+            .transpose();
+        let event = (!events.is_empty())
+            .then(|| crate::surface_recovery_store::save_events(&root, &events))
+            .transpose();
+        match (attachment, event) {
+            (Ok(attachment), Ok(event)) => event
+                .or(attachment)
+                .ok_or_else(|| io::ErrorKind::InvalidInput.into()),
+            (Err(attachment), Err(event)) => Err(io::Error::new(
+                attachment.kind(),
+                format!("Surface attachment journal: {attachment}; Surface event journal: {event}"),
+            )),
+            (Err(error), Ok(_)) => Err(io::Error::new(
+                error.kind(),
+                format!("Surface attachment journal: {error}"),
+            )),
+            (Ok(_), Err(error)) => Err(io::Error::new(
+                error.kind(),
+                format!("Surface event journal: {error}"),
+            )),
+        }
+    })
+    .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
     let mut writer = Writer(Some(thread));
     let mut quit = Quit(None);
     while !writer.0.as_ref().unwrap().is_finished() {

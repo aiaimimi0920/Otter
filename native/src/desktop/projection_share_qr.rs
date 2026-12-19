@@ -2,7 +2,8 @@
 use super::*;
 use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify};
 use crate::ui_text::text as tr;
-use std::{io::Read, path::PathBuf, thread::JoinHandle};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{io::Read, path::PathBuf};
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "projection_share_qr_tests.rs"]
 mod tests;
@@ -45,13 +46,11 @@ impl Decode {
         let signal = cancel.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let complete = ready.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-share-qr".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(complete, notify);
-                decode(path, &signal)
-            })
-            .map_err(|_| Error::new(E_FAIL, "Cannot start QR decoder"))?;
+        let thread = spawn_typed("otter-share-qr", move || {
+            let _completion = CompletionSignal::new(complete, notify);
+            decode(path, &signal)
+        })
+        .map_err(|_| Error::new(E_FAIL, "Cannot start QR decoder"))?;
         *target.decode_cancel.borrow_mut() = Some(cancel.clone());
         Ok(Self {
             thread: Some(thread),

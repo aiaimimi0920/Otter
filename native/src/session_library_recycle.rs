@@ -42,6 +42,32 @@ impl Serialize for Updated<'_> {
         map.end()
     }
 }
+// Keep original order and reserve a slot only for a new, non-expired entry.
+// Without an age cutoff the retained tail can be selected before allocating.
+pub(super) fn retained<'a>(
+    entries: &[super::Entry<'a>],
+    policy: policy::Policy,
+    now_ms: i64,
+    adding: bool,
+) -> Vec<&'a RawValue> {
+    let limit = match policy.recycle_bin_max_entries {
+        0 => usize::MAX,
+        n => n - usize::from(adding),
+    };
+    if policy.recycle_bin_retention_days == 0 {
+        return entries[entries.len().saturating_sub(limit)..]
+            .iter()
+            .map(|entry| entry.original)
+            .collect();
+    }
+    let mut retained: Vec<_> = entries
+        .iter()
+        .filter(|entry| policy.retains(&entry.created_at, now_ms))
+        .map(|entry| entry.original)
+        .collect();
+    retained.drain(..retained.len().saturating_sub(limit));
+    retained
+}
 pub fn prepare(
     original: &[u8],
     request: Request<'_>,
@@ -66,16 +92,7 @@ pub fn prepare(
         request.created_at,
     )?;
     let next = policy.retains(request.created_at, now_ms).then_some(next);
-    let mut retained: Vec<_> = library
-        .entries()
-        .iter()
-        .filter(|entry| policy.retains(&entry.created_at, now_ms))
-        .map(|entry| entry.original)
-        .collect();
-    let count = retained.len() + usize::from(next.is_some());
-    if policy.recycle_bin_max_entries != 0 {
-        retained.drain(..count.saturating_sub(policy.recycle_bin_max_entries));
-    }
+    let retained = retained(library.entries(), policy, now_ms, next.is_some());
     if retained.len() + usize::from(next.is_some()) > MAX_ENTRIES {
         return Err("Recycle library exceeds hard entry budget".into());
     }

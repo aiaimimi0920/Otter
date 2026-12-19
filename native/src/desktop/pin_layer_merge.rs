@@ -6,7 +6,7 @@ use crate::{
     },
     editor::scene_tree::{LayerClipboardPayload, SceneNodeId},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use windows::Win32::{
     Foundation::{E_INVALIDARG, HWND},
     Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory, WICRect},
@@ -56,7 +56,7 @@ fn compose_merge_payload(
     stop: &AtomicBool,
 ) -> Result<Plane> {
     let (editor, stack) = sub.standalone(tr("pin-layer-base")).map_err(failure)?;
-    let staged = Prepared::scene(stamp, editor, stack, || stop.load(Ordering::Acquire))
+    let staged = Prepared::scene(stamp, editor, stack, crate::blur::cancel_check(stop))
         .map_err(failure)?
         .into_new_document();
     let r = staged.layers().ok_or_else(stale)?;
@@ -80,6 +80,7 @@ fn compose_merge_payload(
     })
 }
 
+#[inline(never)]
 pub(super) unsafe fn delete_nodes(
     app: &Application,
     hwnd: HWND,
@@ -92,11 +93,12 @@ pub(super) unsafe fn delete_nodes(
         let stack = candidate
             .remove_scene_payload(&captured, tr("pin-layer-base"))
             .map_err(failure)?;
-        Prepared::scene(stamp, candidate, stack, || stop.load(Ordering::Acquire)).map_err(failure)
+        Prepared::scene(stamp, candidate, stack, crate::blur::cancel_check(stop)).map_err(failure)
     })?;
     payload::commit(app, hwnd, plan)
 }
 
+#[inline(never)]
 pub(super) unsafe fn merge_all(app: &Application, hwnd: HWND) -> Result<()> {
     let d = document(app, hwnd)?;
     if !display_snapshot::ready(&d.state) {
@@ -127,14 +129,18 @@ pub(super) unsafe fn merge_all(app: &Application, hwnd: HWND) -> Result<()> {
         )
         .map_err(failure)?;
         stack.layers[0].locked = true;
-        Prepared::scene(stamp, Editor::default(), stack, || {
-            stop.load(Ordering::Acquire)
-        })
+        Prepared::scene(
+            stamp,
+            Editor::default(),
+            stack,
+            crate::blur::cancel_check(stop),
+        )
         .map_err(failure)
     })?;
     payload::commit(app, hwnd, plan)
 }
 
+#[inline(never)]
 pub(super) unsafe fn merge_selected(
     app: &Application,
     hwnd: HWND,
@@ -174,7 +180,7 @@ pub(super) unsafe fn merge_selected(
                 plane,
             )
             .map_err(failure)?;
-        Prepared::scene(stamp, candidate, stack, || stop.load(Ordering::Acquire)).map_err(failure)
+        Prepared::scene(stamp, candidate, stack, crate::blur::cancel_check(stop)).map_err(failure)
     })?;
     payload::commit(app, hwnd, plan)
 }

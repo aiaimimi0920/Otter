@@ -131,9 +131,15 @@ pub(super) fn normalize_if_needed(
     }
     let mut output = source.to_owned();
     // All ranges come from original content; replace only individual attributes/insert after QName without deleting whole parent-child element regions.
-    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
-    for (range, value) in edits {
-        output.replace_range(range, &value);
+    let mut order: Vec<u128> = edits
+        .iter()
+        .enumerate()
+        .map(|(idx, (range, _))| (((!range.start as u64) as u128) << 64) | (idx as u128))
+        .collect();
+    otter_core::sort::u128s(&mut order);
+    for key in order {
+        let (range, value) = &edits[key as usize];
+        output.replace_range(range.clone(), value);
     }
     let end = name_end(&output, root)?;
     output.insert_str(

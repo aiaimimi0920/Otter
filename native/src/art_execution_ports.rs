@@ -1,6 +1,8 @@
 //! Strict port DTOs for the current package; the old v2 reader remains only in tests verifying signature-domain separation.
 use super::*;
-use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use serde::Deserialize;
+use serde::Serialize;
 #[cfg(test)]
 pub(crate) const PROTOCOL: &str = "loom.art.local.package.v2";
 #[cfg(test)]
@@ -8,18 +10,28 @@ pub(crate) const DOMAIN: &[u8] = b"loom.art.local.package.v2\0";
 #[path = "art_local_ports_record.rs"]
 mod record;
 pub(crate) use record::Record;
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Port {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Port (deny_unknown) {
+        req "name" => name: String,
+        req "type" => kind: String,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Ports {
     pub inputs: Vec<Port>,
     pub outputs: Vec<Port>,
+}
+otter_core::impl_json_object! {
+    for Ports (deny_unknown) {
+        req "inputs" => inputs: Vec<Port>,
+        req "outputs" => outputs: Vec<Port>,
+    }
 }
 fn text(value: &str, max: usize) -> bool {
     !value.is_empty()
@@ -69,7 +81,7 @@ pub(crate) struct Package {
 impl Package {
     pub(crate) fn verify(bytes: &[u8], issuer: Issuer<'_>) -> Result<Self, Error> {
         let payload = signed_payload(bytes, issuer, DOMAIN)?;
-        let package: Self = serde_json::from_slice(&payload).map_err(|_| Error::Wire)?;
+        let package: Self = crate::json_utf8::from_slice(&payload).map_err(|_| Error::Wire)?;
         if package.protocol_version != PROTOCOL {
             return Err(Error::Wire);
         }

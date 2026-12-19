@@ -4,12 +4,10 @@ use crate::{
     desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify},
     projection_receive_policy::Change,
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 pub(super) struct Job {
@@ -23,12 +21,10 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-receive-policy".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                file.prepare(change, &signal)
-            })?;
+        let worker = spawn_typed("otter-receive-policy", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            file.prepare(change, &signal)
+        })?;
         Ok(Self {
             cancel,
             ready,

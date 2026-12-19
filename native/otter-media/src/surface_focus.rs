@@ -3,7 +3,7 @@ use crate::{
     surface_geometry::Geometry,
     surface_scene::{Kind, Node, Scene},
 };
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 pub fn buttons(scene: &Scene, geometry: &Geometry) -> Vec<String> {
     let mut visible = Vec::new();
@@ -27,7 +27,7 @@ pub fn lists(scene: &Scene, geometry: &Geometry) -> (Vec<String>, Vec<String>) {
     (visible, navigation)
 }
 fn visit_candidates(scene: &Scene, geometry: &Geometry, mut visit: impl FnMut(&str, bool)) {
-    fn collect<'a>(node: &'a Node, ids: &mut BTreeSet<&'a str>) {
+    fn collect<'a>(node: &'a Node, ids: &mut HashSet<&'a str>) {
         if !node.visible() {
             return;
         }
@@ -48,7 +48,7 @@ fn visit_candidates(scene: &Scene, geometry: &Geometry, mut visit: impl FnMut(&s
             collect(child, ids);
         }
     }
-    let mut ids = BTreeSet::new();
+    let mut ids = HashSet::new();
     collect(scene.root(), &mut ids);
     for node in geometry.nodes() {
         if ids.contains(node.id()) && node.size().iter().all(|v| *v > 0.) {

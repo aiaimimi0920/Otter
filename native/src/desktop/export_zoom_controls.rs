@@ -46,23 +46,24 @@ impl Controls {
             (LABEL, crate::ui_text::text("export-scale-label").to_owned()),
             (
                 ORIGINAL,
-                crate::ui_text::format(
+                crate::ui_text::format2(
                     "export-scale-original",
-                    &[
-                        ("w", snapshot.natural_size.0.into()),
-                        ("h", snapshot.natural_size.1.into()),
-                    ],
+                    "w",
+                    snapshot.natural_size.0,
+                    "h",
+                    snapshot.natural_size.1,
                 ),
             ),
             (
                 CURRENT,
-                crate::ui_text::format(
+                crate::ui_text::format3(
                     "export-scale-current",
-                    &[
-                        ("pct", (snapshot.effective_zoom() * 100.0).round().into()),
-                        ("w", snapshot.display_size.0.into()),
-                        ("h", snapshot.display_size.1.into()),
-                    ],
+                    "pct",
+                    (snapshot.effective_zoom() * 100.0).round(),
+                    "w",
+                    snapshot.display_size.0,
+                    "h",
+                    snapshot.display_size.1,
                 ),
             ),
             (

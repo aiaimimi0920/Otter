@@ -1,6 +1,6 @@
 //! Dispatch target drafts only after confirmation; retain presentation during query gaps, and use fixed device IDs for confirmed batches.
 use super::*;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 #[path = "pin_targets_entries.rs"]
 mod directory;
 #[path = "pin_targets_window.rs"]
@@ -24,7 +24,7 @@ pub(super) struct Popup {
     kind: u16,
     origin: Option<String>,
     rows: Vec<Entry>,
-    draft: BTreeMap<String, bool>,
+    draft: HashMap<String, bool>,
     queue: VecDeque<(String, bool)>,
     inflight: Option<(String, bool)>,
     pub(super) applying: bool,
@@ -32,7 +32,7 @@ pub(super) struct Popup {
     target: crate::editor::DocumentStamp,
     mouse_down: bool,
 }
-fn merge_draft(draft: &mut BTreeMap<String, bool>, rows: &[Entry]) {
+fn merge_draft(draft: &mut HashMap<String, bool>, rows: &[Entry]) {
     draft.retain(|id, _| rows.iter().any(|row| &row.id == id));
     for row in rows {
         if !draft.contains_key(&row.id) {
@@ -40,12 +40,12 @@ fn merge_draft(draft: &mut BTreeMap<String, bool>, rows: &[Entry]) {
         }
     }
 }
-fn select_all(draft: &mut BTreeMap<String, bool>, rows: &[Entry]) {
+fn select_all(draft: &mut HashMap<String, bool>, rows: &[Entry]) {
     for row in rows.iter().filter(|r| r.enabled) {
         draft.insert(row.id.clone(), true);
     }
 }
-fn changes(draft: &BTreeMap<String, bool>, rows: &[Entry]) -> Vec<(String, bool)> {
+fn changes(draft: &HashMap<String, bool>, rows: &[Entry]) -> Vec<(String, bool)> {
     rows.iter()
         .filter_map(|r| {
             draft
@@ -67,7 +67,7 @@ impl Popup {
         {
             auth::execute(owner, state, auth::targets::REFRESH)?;
         }
-        let draft = rows.iter().map(|r| (r.id.clone(), r.checked)).collect();
+        let draft: HashMap<String, bool> = rows.iter().map(|r| (r.id.clone(), r.checked)).collect();
         if rows.is_empty() {
             menu.status(&directory_status(state));
         }

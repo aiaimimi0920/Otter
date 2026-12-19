@@ -17,7 +17,8 @@ pub(in crate::shader_hlsl) struct Owned {
     uniforms: Vec<(String, f32)>,
 }
 impl Owned {
-    pub fn with_request<T>(&self, run: impl FnOnce(&Request<'_>) -> T) -> T {
+    #[inline(never)]
+    fn borrow_parts(&self) -> (Vec<Texture<'_>>, Vec<Uniform<'_>>) {
         let textures = self
             .textures
             .iter()
@@ -27,7 +28,7 @@ impl Owned {
                 height: t.height,
                 rgba: &t.rgba,
             })
-            .collect::<Vec<_>>();
+            .collect();
         let uniforms = self
             .uniforms
             .iter()
@@ -35,7 +36,12 @@ impl Owned {
                 name,
                 value: *value,
             })
-            .collect::<Vec<_>>();
+            .collect();
+        (textures, uniforms)
+    }
+
+    pub fn with_request<T>(&self, run: impl FnOnce(&Request<'_>) -> T) -> T {
+        let (textures, uniforms) = self.borrow_parts();
         run(&Request {
             abi: ABI,
             source: &self.source,

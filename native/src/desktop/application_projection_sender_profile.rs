@@ -1,13 +1,13 @@
 //! Open sender outbox once in the background; recovery snapshots grant no resend authority, and durable canceled entries enter only the revocation queue.
 use super::*;
 use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify};
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 #[derive(Default)]
 pub(super) enum Profile {
@@ -36,18 +36,16 @@ impl Profile {
         let signal = cancel.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let done = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-sender-profile".into())
-            .spawn(move || {
-                let _done = CompletionSignal::new(done, notify);
-                let store = Store::open(&root, &signal)?;
-                let entries = store
-                    .pending(&signal)?
-                    .into_iter()
-                    .map(|intent| Request::new(intent, root.clone()))
-                    .collect();
-                Ok((root, store, entries))
-            });
+        let worker = spawn_typed("otter-sender-profile", move || {
+            let _done = CompletionSignal::new(done, notify);
+            let store = Store::open(&root, &signal)?;
+            let entries = store
+                .pending(&signal)?
+                .into_iter()
+                .map(|intent| Request::new(intent, root.clone()))
+                .collect();
+            Ok((root, store, entries))
+        });
         *self = match worker {
             Ok(thread) => Self::Opening(Opening {
                 cancel,

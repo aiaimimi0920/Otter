@@ -64,6 +64,7 @@ pub(super) struct NodeHost {
     pub edit_font: Cell<HFONT>,
     pub tooltip: Cell<HWND>,
     pub scroll: Cell<i32>,
+    pub scroll_drag: Cell<Option<(i32, i32)>>,
     pub hover: Cell<Option<HitPart>>,
     pub pressed: Cell<Option<HitPart>>,
     pub tracking_leave: Cell<bool>,
@@ -159,7 +160,10 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
             WINDOW_EX_STYLE::default(),
             w!("STATIC"),
             w!(""),
-            WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+            WS_CHILD
+                | WS_CLIPSIBLINGS
+                | WS_CLIPCHILDREN
+                | WINDOW_STYLE(windows::Win32::System::SystemServices::SS_NOTIFY.0),
             0,
             0,
             10,
@@ -216,6 +220,7 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
             edit_font: Cell::new(font),
             tooltip: Cell::new(tip),
             scroll: Cell::new(0),
+            scroll_drag: Cell::new(None),
             hover: Cell::new(None),
             pressed: Cell::new(None),
             tracking_leave: Cell::new(false),

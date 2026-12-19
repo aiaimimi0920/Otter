@@ -28,7 +28,7 @@ pub(super) fn render(
         .acquire(batch, inputs, cancel)
         .map_err(Error::Prepare)?;
     let frame = invocation
-        .render(&|| cancel.load(Ordering::Acquire))
+        .render(&crate::blur::cancel_check(cancel))
         .map_err(Error::Render)?;
     drop(invocation);
     let batch = super::shader_image::prepare(frame, cancel)

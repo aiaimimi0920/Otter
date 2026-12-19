@@ -28,17 +28,19 @@ pub(super) fn label(command: usize, state: &State) -> Option<String> {
     let name = crate::ui_text::text(ACTIONS.iter().find(|entry| entry.0 == command)?.1);
     let style = state.canvas.borrow().editor.style();
     Some(match command {
-        menu::WIDTH_DOWN | menu::WIDTH_UP => crate::ui_text::format(
+        menu::WIDTH_DOWN | menu::WIDTH_UP => crate::ui_text::format1(
             if command == menu::WIDTH_DOWN {
                 "tool-action-width-down-value"
             } else {
                 "tool-action-width-up-value"
             },
-            &[("width", format!("{:.2}", style.width()).into())],
+            "width",
+            format!("{:.2}", style.width()),
         ),
-        0x4F => crate::ui_text::format(
+        0x4F => crate::ui_text::format1(
             "tool-action-opacity-value",
-            &[("opacity", format!("{:.0}", style.opacity() * 100.0).into())],
+            "opacity",
+            format!("{:.0}", style.opacity() * 100.0),
         ),
         0x46 => crate::ui_text::text(if style.fill().is_some() {
             "tool-action-fill-on"

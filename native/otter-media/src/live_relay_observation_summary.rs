@@ -1,9 +1,7 @@
 //! Capability reports and observation summaries; missing capabilities are not an empty report, and summaries do not replace safety checks on individual observations.
 use super::{Error, Observations, State};
 use crate::live_relay_viewer_identity::parse;
-use serde::Deserialize;
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
     UiaTree,
     Invoke,
@@ -14,16 +12,35 @@ pub enum Capability {
     Adapter,
     Vision,
 }
+otter_core::impl_json_enum! {
+    for Capability {
+        "uia_tree" => UiaTree,
+        "invoke" => Invoke,
+        "range_value" => RangeValue,
+        "value" => Value,
+        "toggle" => Toggle,
+        "scroll" => Scroll,
+        "adapter" => Adapter,
+        "vision" => Vision,
+    }
+}
 #[derive(Clone)]
 pub struct Capabilities(Vec<Capability>);
-#[derive(Deserialize)]
 struct Snapshot {
     session: Session,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Snapshot (allow_unknown) {
+        req "session" => session: Session,
+    }
+}
 struct Session {
     observation_capabilities: Vec<Capability>,
+}
+otter_core::impl_json_object! {
+    for Session (allow_unknown) {
+        req "observationCapabilities" => observation_capabilities: Vec<Capability>,
+    }
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Summary<'a> {

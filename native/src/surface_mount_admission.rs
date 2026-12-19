@@ -65,17 +65,23 @@ impl Outcome {
         {
             return Err(AdmissionError::Identity);
         }
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Header<'a> {
             protocol_version: String,
             instance_id: String,
             attachment_id: String,
             revision: u64,
-            #[serde(default)]
             runtime: crate::surface_host_capabilities::Runtime,
-            #[serde(borrow)]
             scene: &'a serde_json::value::RawValue,
+        }
+        otter_core::impl_json_object! {
+            for Header<'a> (allow_unknown) {
+                req "protocolVersion" => protocol_version: String,
+                req "instanceId" => instance_id: String,
+                req "attachmentId" => attachment_id: String,
+                req "revision" => revision: u64,
+                def "runtime" => runtime: crate::surface_host_capabilities::Runtime,
+                req "scene" => scene: &'a serde_json::value::RawValue,
+            }
         }
         let header: Header<'_> =
             serde_json::from_str(raw.get()).map_err(|_| AdmissionError::Identity)?;

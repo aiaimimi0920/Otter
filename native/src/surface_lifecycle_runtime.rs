@@ -5,14 +5,15 @@ use crate::{
     device_session_client::Client,
     live_relay_control_runtime::Slot,
     live_relay_http::{Error as HttpError, MountedSurface},
+    surface_control_connection::Connection,
     surface_lifecycle_owner::Owner,
     surface_live_binding::Lifecycle,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
-    os::windows::io::{AsHandle, BorrowedHandle},
+    os::windows::io::BorrowedHandle,
     sync::{Arc, Mutex},
-    thread::JoinHandle,
 };
 pub enum Action {
     Transition(Lifecycle),
@@ -33,9 +34,22 @@ pub struct StartError {
     pub owner: Box<Owner>,
     pub error: io::Error,
 }
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
+#[inline(never)]
+fn run_lifecycle(
+    connection: Connection,
+    task: &Lease,
+    owner: &mut Owner,
+    action: Action,
+) -> Result<Option<MountedSurface>, Error> {
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    match action {
+        Action::Transition(state) => control.transition_surface(owner, state).map(|()| None),
+        Action::Recover => control.recover_surface(owner).map(Some),
+    }
+    .map_err(Error::Http)
 }
 pub struct Job {
     lease: Arc<Lease>,
@@ -79,42 +93,24 @@ impl Job {
         let worker = transfer.clone();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-lifecycle".into())
-            .spawn(move || {
-                let mut owner = worker
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .take()
-                    .expect("single owner transfer");
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let client = match connection {
-                        Connection::Prepared(client) => client,
-                        Connection::Configured(config) => {
-                            task.prepare_client(&config).map_err(Error::Preparation)?
-                        }
-                    };
-                    let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                    match action {
-                        Action::Transition(state) => {
-                            control.transition_surface(&mut owner, state).map(|()| None)
-                        }
-                        Action::Recover => control.recover_surface(&mut owner).map(Some),
-                    }
-                    .map_err(Error::Http)
-                }));
-                let result = match result {
-                    Ok(result) => result,
-                    Err(_) => {
-                        let _ = owner.begin_recovery();
-                        Err(Error::Panicked)
-                    }
-                };
-                Outcome { owner, result }
+        let thread = spawn_typed("otter-surface-lifecycle", move || {
+            let mut owner = worker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+                .expect("single owner transfer");
+            let result = otter_core::unwind::catch_once(|| {
+                run_lifecycle(connection, &task, &mut owner, action)
             });
+            let result = match result {
+                Ok(result) => result,
+                Err(_) => {
+                    let _ = owner.begin_recovery();
+                    Err(Error::Panicked)
+                }
+            };
+            Outcome { owner, result }
+        });
         match thread {
             Ok(thread) => Ok(Self {
                 lease,

@@ -55,13 +55,14 @@ pub(super) unsafe fn append(
     } else {
         style.corner_radius()
     };
-    let summary = HSTRING::from(crate::ui_text::format(
+    let summary = HSTRING::from(crate::ui_text::format3(
         "workspace-menu-dimensions",
-        &[
-            ("width", style.width().into()),
-            ("dimension", dimension.into()),
-            ("value", value.into()),
-        ],
+        "width",
+        style.width(),
+        "dimension",
+        dimension,
+        "value",
+        value,
     ));
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &summary)?;
     let labels = [

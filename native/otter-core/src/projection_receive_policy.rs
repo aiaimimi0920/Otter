@@ -1,15 +1,18 @@
 //! Device-level consent for new deliveries, independent of server InboxPolicy, without changing accepted-association lifecycles.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 pub const MAX_BYTES: usize = 1024;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Policy {
     Auto,
     #[default]
     Confirm,
     Reject,
+}
+crate::impl_json_enum! {
+    for Policy { "auto" => Auto, "confirm" => Confirm, "reject" => Reject }
 }
 #[derive(Clone, Copy)]
 pub enum Change {
@@ -27,10 +30,10 @@ impl From<Policy> for Change {
 pub struct Document(Map<String, Value>);
 impl Default for Document {
     fn default() -> Self {
-        Self(Map::from_iter([
-            ("version".into(), Value::from(1)),
-            ("policy".into(), Value::from("confirm")),
-        ]))
+        Self(crate::json_map_lit! {
+            "version" => 1,
+            "policy" => "confirm",
+        })
     }
 }
 impl Document {
@@ -39,7 +42,7 @@ impl Document {
             return Err("Receive policy exceeds 1 KiB");
         }
         let Value::Object(root) =
-            serde_json::from_slice(bytes).map_err(|_| "Invalid receive policy JSON")?
+            crate::json_utf8::from_slice(bytes).map_err(|_| "Invalid receive policy JSON")?
         else {
             return Err("Receive policy must be an object");
         };
@@ -50,10 +53,12 @@ impl Document {
     }
     /// Reject unreadable fields in existing files; only whole-file absence lets profile owners choose manual defaults.
     pub fn policy(&self) -> Policy {
-        self.0
-            .get("policy")
-            .and_then(|value| serde_json::from_value(value.clone()).ok())
-            .unwrap_or(Policy::Reject)
+        match self.0.get("policy").and_then(Value::as_str) {
+            Some("auto") => Policy::Auto,
+            Some("confirm") => Policy::Confirm,
+            Some("reject") => Policy::Reject,
+            _ => Policy::Reject,
+        }
     }
     pub fn with_policy(&self, policy: Policy) -> Result<Vec<u8>, &'static str> {
         self.with_change(Change::Policy(policy))
@@ -68,19 +73,21 @@ impl Document {
         let mut root = self.0.clone();
         match change {
             Change::Policy(policy) | Change::Selection(policy) => {
-                root.insert(
-                    "policy".into(),
-                    serde_json::to_value(policy).map_err(|_| "Invalid receive policy")?,
-                );
+                let code = match policy {
+                    Policy::Auto => "auto",
+                    Policy::Confirm => "confirm",
+                    Policy::Reject => "reject",
+                };
+                crate::btree::put_json(&mut root, "policy", Value::from(code));
                 if matches!(change, Change::Selection(_)) {
-                    root.insert("paused".into(), Value::Bool(false));
+                    crate::btree::put_json(&mut root, "paused", Value::Bool(false));
                 }
             }
             Change::Paused(paused) => {
-                root.insert("paused".into(), Value::Bool(paused));
+                crate::btree::put_json(&mut root, "paused", Value::Bool(paused));
             }
         }
-        let bytes = serde_json::to_vec(&root).map_err(|_| "Invalid receive policy JSON")?;
+        let bytes = crate::json_utf8::to_vec(&root).map_err(|_| "Invalid receive policy JSON")?;
         if bytes.len() > MAX_BYTES {
             return Err("Receive policy exceeds 1 KiB");
         }

@@ -78,7 +78,7 @@ impl ImageValue {
     pub(crate) fn png_base64(encoded: &str, cancel: &AtomicBool) -> Result<Self> {
         let png = super::loom_output_inline::decode_bytes("image/png", encoded, cancel)?;
         let _apartment = super::Apartment::new()?;
-        let image = Image::from_encoded_with_cancel(&png, &|| cancel.load(Ordering::Acquire));
+        let image = Image::from_encoded_with_cancel(&png, &crate::blur::cancel_check(cancel));
         check(cancel)?;
         Self::from_png(image?, png)
     }

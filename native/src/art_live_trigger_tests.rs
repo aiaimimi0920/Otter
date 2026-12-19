@@ -24,10 +24,10 @@ pub(crate) fn condition() -> Condition {
 }
 pub(crate) fn delivery() -> Delivery {
     let now = ticket::now().unwrap();
-    serde_json::from_value(json!({"deliveryId":"delivery:1","callback":"onLiveTrigger","conditionRevision":1,
+    serde_json::from_str(&json!({"deliveryId":"delivery:1","callback":"onLiveTrigger","conditionRevision":1,
         "sourceDeviceId":"source:1","expiresAtMs":now+30_000,"observation":{"observationId":"obs:1","sequence":2,
         "state":"stable","source":"app_adapter","confidence":"exact","observedAtMs":now,"stableSinceMs":now,
-        "locator":null,"value":{"text":"eight"},"reason":null}})).unwrap()
+        "locator":null,"value":{"text":"eight"},"reason":null}}).to_string()).unwrap()
 }
 pub(crate) fn ticket(binding: Binding) -> (std::sync::Arc<ticket::Authorization>, ticket::Ticket) {
     let gate = ticket::Authorization::new();

@@ -1,12 +1,17 @@
 //! Replay from the position immediately before this join event; do not blindly trust next or skip revocation events after joining.
 use super::events::Response;
 use super::{identifier, parse, Error, Snapshot, PROTOCOL};
-use serde::Deserialize;
-#[derive(Deserialize)]
 struct Joined {
     revision: u64,
     reason: Option<String>,
     viewers: Vec<String>,
+}
+otter_core::impl_json_object! {
+    for Joined (allow_unknown) {
+        req "revision" => revision: u64,
+        def "reason" => reason: Option<String>,
+        req "viewers" => viewers: Vec<String>,
+    }
 }
 pub fn join_cursor(attached: &Snapshot, device: &str, bytes: &[u8]) -> Result<u64, Error> {
     if !identifier(device) {

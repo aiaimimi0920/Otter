@@ -8,7 +8,7 @@ use otter_core::{
     capture_boolean_region::{apply_mask_bgra_cancellable, EvaluatedRegion, GapFill},
     capture_commit_intent::Intent,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use windows::Win32::Foundation::{HWND, RECT};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,7 +59,7 @@ pub(in crate::desktop) fn apply_mask_to_outcome(
         .pixels
         .as_mut_unique()
         .ok_or_else(|| "Boolean mask requires an owned capture frame".to_owned())?;
-    let cancelled = || cancel.load(Ordering::Acquire);
+    let cancelled = crate::blur::cancel_check(cancel);
     if !apply_mask_bgra_cancellable(
         &mask.0,
         pixels,

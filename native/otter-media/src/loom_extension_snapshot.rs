@@ -1,9 +1,8 @@
 //! Extension-catalog trust boundary: mainline budgets, scope ownership, and when conditions; the snapshot itself does not authorize resource reads.
 use crate::extension_when::{Context, Predicate};
-use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{HashMap, HashSet},
     io::{self, Write},
 };
 pub const PROTOCOL: &str = "loom.extension.v1";
@@ -33,54 +32,82 @@ pub enum Error {
     Predicate,
     Permission,
 }
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(PartialEq, Eq)]
 enum Trust {
     Trusted,
     UnsignedDeveloper,
     Revoked,
     Untrusted,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Trust {
+        "trusted" => Trusted,
+        "unsigned_developer" => UnsignedDeveloper,
+        "revoked" => Revoked,
+        "untrusted" => Untrusted,
+    }
+}
 struct Plugin {
     id: String,
     version: String,
     package_digest: String,
     trust_status: Trust,
     permission_grant_digest: String,
-    #[serde(default, deserialize_with = "permissions")]
     effective_permissions: Vec<String>,
     scope_id: String,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Plugin (deny_unknown) {
+        req "id" => id: String,
+        req "version" => version: String,
+        req "packageDigest" => package_digest: String,
+        req "trustStatus" => trust_status: Trust,
+        req "permissionGrantDigest" => permission_grant_digest: String,
+        def "effectivePermissions" => effective_permissions: Vec<String> [with permissions],
+        req "scopeId" => scope_id: String,
+    }
+}
 struct Contribution {
     id: String,
     plugin_id: String,
     scope_id: String,
-    #[serde(default, deserialize_with = "optional_text")]
     title: Option<String>,
-    #[serde(default, deserialize_with = "optional_text")]
     command_id: Option<String>,
-    #[serde(default, deserialize_with = "optional_text")]
     when: Option<String>,
-    #[serde(default, deserialize_with = "optional_text")]
     placement: Option<String>,
-    #[serde(default, deserialize_with = "optional_order")]
     order: Option<i32>,
     payload: Option<Value>,
-    #[serde(skip)]
     predicate: Option<Predicate>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Contribution (deny_unknown) {
+        req "id" => id: String,
+        req "pluginId" => plugin_id: String,
+        req "scopeId" => scope_id: String,
+        def "title" => title: Option<String> [seed otter_core::json_obj::SomeValue::<String>::new()],
+        def "commandId" => command_id: Option<String> [seed otter_core::json_obj::SomeValue::<String>::new()],
+        def "when" => when: Option<String> [seed otter_core::json_obj::SomeValue::<String>::new()],
+        def "placement" => placement: Option<String> [seed otter_core::json_obj::SomeValue::<String>::new()],
+        def "order" => order: Option<i32> [seed otter_core::json_obj::SomeValue::<i32>::new()],
+        def "payload" => payload: Option<Value>,
+    }
+    skip { predicate }
+}
 struct Wire {
     protocol: String,
     api_version: String,
     generation: u64,
     plugins: Vec<Plugin>,
-    contributions: BTreeMap<String, Vec<Contribution>>,
+    contributions: HashMap<String, Vec<Contribution>>,
+}
+otter_core::impl_json_object! {
+    for Wire (deny_unknown) {
+        req "protocol" => protocol: String,
+        req "apiVersion" => api_version: String,
+        req "generation" => generation: u64,
+        req "plugins" => plugins: Vec<Plugin>,
+        req "contributions" => contributions: HashMap<String, Vec<Contribution>>,
+    }
 }
 pub struct Snapshot(Wire, [u8; 32]);
 #[path = "loom_extension_declarations.rs"]
@@ -108,13 +135,7 @@ fn digest(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 fn permissions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    Ok(Option::<Vec<String>>::deserialize(d)?.unwrap_or_default())
-}
-fn optional_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
-}
-fn optional_order<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i32>, D::Error> {
-    i32::deserialize(d).map(Some)
+    Ok(<Option<Vec<String>> as serde::Deserialize>::deserialize(d)?.unwrap_or_default())
 }
 // Feed the same compact JSON byte stream to SHA-256 without storing it a second time.
 struct CatalogDigest {
@@ -135,12 +156,12 @@ impl Write for CatalogDigest {
     }
 }
 fn compact_fingerprint(bytes: &[u8]) -> Result<[u8; 32], Error> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| Error::Encoding)?;
+    let value: Value = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Encoding)?;
     let mut digest = CatalogDigest {
         context: ring::digest::Context::new(&ring::digest::SHA256),
         remaining: Some(MAX_BYTES),
     };
-    serde_json::to_writer(&mut digest, &value).map_err(|_| match digest.remaining {
+    crate::json_utf8::to_dyn_writer(&mut digest, &value).map_err(|_| match digest.remaining {
         None => Error::Budget,
         Some(_) => Error::Encoding,
     })?;
@@ -155,7 +176,7 @@ impl Snapshot {
         let fingerprint = compact_fingerprint(bytes)?;
         // The original bytes retain duplicate typed fields that Value would collapse.
         let mut result = Self(
-            serde_json::from_slice(bytes).map_err(|_| Error::Encoding)?,
+            crate::json_utf8::from_slice(bytes).map_err(|_| Error::Encoding)?,
             fingerprint,
         );
         let version: Vec<_> = result.0.api_version.split('.').collect();
@@ -181,7 +202,7 @@ impl Snapshot {
         {
             return Err(Error::Budget);
         }
-        let mut scopes = BTreeMap::new();
+        let mut scopes = HashMap::new();
         for plugin in &self.0.plugins {
             if !text(&plugin.id, 384)
                 || !text(&plugin.version, 128)
@@ -194,7 +215,7 @@ impl Snapshot {
             {
                 return Err(Error::Identity);
             }
-            let mut permissions = BTreeSet::new();
+            let mut permissions = HashSet::new();
             if plugin.effective_permissions.len() > 64
                 || plugin
                     .effective_permissions
@@ -204,7 +225,7 @@ impl Snapshot {
                 return Err(Error::Permission);
             }
         }
-        let mut ids = BTreeSet::new();
+        let mut ids = HashSet::new();
         let mut total = 0;
         for list in self.0.contributions.values_mut() {
             total += list.len();

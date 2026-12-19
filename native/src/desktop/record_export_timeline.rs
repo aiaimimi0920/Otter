@@ -14,7 +14,7 @@ pub(in crate::desktop::record_entry::export_dialog) fn preview_tag(
         ScrubFocus::End => "record-preview-end-tag",
         ScrubFocus::Playhead(_) => "record-preview-play-tag",
     };
-    ui_text::format(key, &[("time", format_timecode(ms).into())])
+    ui_text::format1(key, "time", format_timecode(ms))
 }
 
 unsafe fn draw_segment_block(

@@ -4,9 +4,14 @@ use std::collections::HashSet;
 fn require(v: bool) -> Result<()> {
     v.then_some(()).ok_or("tile_state_invalid")
 }
-fn unique<'a>(values: impl Iterator<Item = &'a str>) -> bool {
+fn unique<'a>(values: &mut dyn Iterator<Item = &'a str>) -> bool {
     let mut seen = HashSet::new();
-    values.into_iter().all(|v| seen.insert(v))
+    for v in values {
+        if !seen.insert(v) {
+            return false;
+        }
+    }
+    true
 }
 fn rect(r: &Rect) -> bool {
     [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite())
@@ -25,7 +30,7 @@ fn rect(r: &Rect) -> bool {
 }
 fn choices(values: &[String], allowed: &[&str]) -> bool {
     values.len() <= allowed.len()
-        && unique(values.iter().map(String::as_str))
+        && unique(&mut values.iter().map(String::as_str))
         && values.iter().all(|v| allowed.contains(&v.as_str()))
 }
 fn endpoint(e: &Endpoint) -> bool {
@@ -60,11 +65,12 @@ pub(super) fn state(s: &State) -> Result<()> {
     )?;
     require(s.revision > 0 || (s.endpoints.is_empty() && s.layouts.is_empty()))?;
     require(
-        unique(s.layouts.iter().map(|l| l.wall_id.as_str()))
-            && unique(s.endpoints.iter().map(|e| e.endpoint.endpoint_id.as_str())),
+        unique(&mut s.layouts.iter().map(|l| l.wall_id.as_str()))
+            && unique(&mut s.endpoints.iter().map(|e| e.endpoint.endpoint_id.as_str())),
     )?;
     require(unique(
-        s.layouts
+        &mut s
+            .layouts
             .iter()
             .flat_map(|l| l.tiles.iter().map(|t| t.endpoint_id.as_str())),
     ))?;
@@ -78,8 +84,8 @@ pub(super) fn state(s: &State) -> Result<()> {
                 && rect(&l.bounds)
                 && l.tiles.len() <= 64
                 && l.placements.len() <= 256
-                && unique(l.tiles.iter().map(|t| t.tile_id.as_str()))
-                && unique(l.placements.iter().map(|p| p.placement_id.as_str())),
+                && unique(&mut l.tiles.iter().map(|t| t.tile_id.as_str()))
+                && unique(&mut l.placements.iter().map(|p| p.placement_id.as_str())),
         )?;
         for (i, t) in l.tiles.iter().enumerate() {
             require(
@@ -108,7 +114,9 @@ pub(super) fn state(s: &State) -> Result<()> {
             )?;
         }
     }
-    require(unique(s.presentations.iter().map(|p| p.wall_id.as_str())))?;
+    require(unique(
+        &mut s.presentations.iter().map(|p| p.wall_id.as_str()),
+    ))?;
     for p in &s.presentations {
         require(
             s.layouts.iter().any(|l| l.wall_id == p.wall_id)
@@ -122,7 +130,7 @@ pub(super) fn state(s: &State) -> Result<()> {
                 && t.server_time_ms > 0
                 && t.server_time_ms <= MAX_SAFE
                 && t.scenes.len() == s.layouts.len()
-                && unique(t.scenes.iter().map(|scene| scene.wall_id.as_str())),
+                && unique(&mut t.scenes.iter().map(|scene| scene.wall_id.as_str())),
         )?;
         for scene in &t.scenes {
             require(

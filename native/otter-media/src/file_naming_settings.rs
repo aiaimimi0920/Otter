@@ -1,18 +1,30 @@
 //! Runtime naming-settings model matches mainline fields without automatic mainline-configuration-directory I/O.
-use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+use serde::Serialize;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CollisionPolicy {
     Increment,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+otter_core::impl_json_enum! {
+    for CollisionPolicy { "increment" => Increment }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub sticker_save_pattern: String,
     pub drag_export_pattern: String,
     pub clipboard_file_pattern: String,
     pub title_max_length: usize,
     pub collision_policy: CollisionPolicy,
+}
+otter_core::impl_json_object! {
+    for Settings (allow_unknown) {
+        def "stickerSavePattern" => sticker_save_pattern: String [default crate::file_naming::DEFAULT_SAVE_PATTERN.into()],
+        def "dragExportPattern" => drag_export_pattern: String [default "{label}_{shortId}_{date}_{time}".into()],
+        def "clipboardFilePattern" => clipboard_file_pattern: String [default "Otter_{kind}_{date}_{time}".into()],
+        def "titleMaxLength" => title_max_length: usize [default 80],
+        def "collisionPolicy" => collision_policy: CollisionPolicy [default CollisionPolicy::Increment],
+    }
 }
 impl Default for Settings {
     fn default() -> Self {

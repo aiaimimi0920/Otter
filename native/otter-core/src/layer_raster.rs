@@ -31,7 +31,11 @@ pub struct Plane {
 }
 
 pub fn blank(size: Size) -> Outcome<Pixels> {
-    initialized(size, None, &|| false)
+    initialized(
+        size,
+        None,
+        &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+    )
 }
 
 fn initialized(size: Size, base: Option<&Plane>, stop: &impl Fn() -> bool) -> Outcome<Pixels> {
@@ -214,12 +218,24 @@ pub fn is_premultiplied(bytes: &[u8]) -> bool {
 }
 
 fn blend_row(row: &[u8], target: &mut [u8], opacity: u8) {
+    source_over::<true>(row, target, opacity);
+}
+
+// Effect snapshots preserve the supplied BGRA channels even above alpha.
+// Only layer planes sanitize them. Share the exact SIMD multiply and tails
+// without cloning the pixel loop for every effect cancellation callback.
+#[inline(never)]
+pub(crate) fn blend_effect_row(row: &[u8], target: &mut [u8]) {
+    source_over::<false>(row, target, 255);
+}
+
+fn source_over<const SANITIZE: bool>(row: &[u8], target: &mut [u8], opacity: u8) {
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     let (row, target) = if row.len() >= 32 && is_x86_feature_detected!("avx2") {
         let (src, row) = row.as_chunks::<32>();
         let (dst, target) = target.as_chunks_mut::<32>();
         // SAFETY: same runtime guard as validation; tails use the baseline kernels.
-        unsafe { wide::blend(src, dst, opacity) };
+        unsafe { wide::blend::<SANITIZE>(src, dst, opacity) };
         (row, target)
     } else {
         (row, target)
@@ -228,16 +244,18 @@ fn blend_row(row: &[u8], target: &mut [u8], opacity: u8) {
     let (row, target) = {
         let (src, row) = row.as_chunks::<16>();
         let (dst, target) = target.as_chunks_mut::<16>();
-        x64::blend(src, dst, opacity);
+        x64::blend::<SANITIZE>(src, dst, opacity);
         (row, target)
     };
     for (s, d) in row.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
-        if s[3] == 0 {
+        let empty = if SANITIZE { s[3] == 0 } else { s == [0; 4] };
+        if empty {
             continue;
         }
         let a = mul(s[3], opacity);
         for i in 0..4 {
-            d[i] = mul(s[i].min(s[3]), opacity).saturating_add(mul(d[i], 255 - a));
+            let front = if SANITIZE { s[i].min(s[3]) } else { s[i] };
+            d[i] = mul(front, opacity).saturating_add(mul(d[i], 255 - a));
         }
     }
 }
@@ -279,17 +297,18 @@ mod x64 {
         }
     }
 
-    pub(super) fn blend(src: &[[u8; 16]], dst: &mut [[u8; 16]], opacity: u8) {
+    pub(super) fn blend<const SANITIZE: bool>(src: &[[u8; 16]], dst: &mut [[u8; 16]], opacity: u8) {
         // SAFETY: each load/store stays inside its 16-byte array. Cropping
         // may misalign both slices, and the mutable destination is exclusive.
         unsafe {
             for (s, d) in src.iter().zip(dst) {
                 let p = _mm_loadu_si128(s.as_ptr().cast());
                 let a = alpha(p);
-                if _mm_movemask_epi8(_mm_cmpeq_epi8(a, _mm_setzero_si128())) == 0xffff {
+                let visible = if SANITIZE { a } else { p };
+                if _mm_movemask_epi8(_mm_cmpeq_epi8(visible, _mm_setzero_si128())) == 0xffff {
                     continue;
                 }
-                let clean = _mm_min_epu8(p, a);
+                let clean = if SANITIZE { _mm_min_epu8(p, a) } else { p };
                 let (front, coverage) = if opacity == 255 {
                     (clean, a)
                 } else {
@@ -342,17 +361,18 @@ mod wide {
     }
 
     #[target_feature(enable = "avx2")]
-    pub(super) fn blend(src: &[[u8; 32]], dst: &mut [[u8; 32]], opacity: u8) {
+    pub(super) fn blend<const SANITIZE: bool>(src: &[[u8; 32]], dst: &mut [[u8; 32]], opacity: u8) {
         for (s, d) in src.iter().zip(dst) {
             // SAFETY: arrays bound every load/store, including unaligned crops;
             // the destination is exclusive and is never read across a row end.
             unsafe {
                 let p = _mm256_loadu_si256(s.as_ptr().cast());
                 let a = alpha(p);
-                if _mm256_testz_si256(a, a) != 0 {
+                let visible = if SANITIZE { a } else { p };
+                if _mm256_testz_si256(visible, visible) != 0 {
                     continue;
                 }
-                let clean = _mm256_min_epu8(p, a);
+                let clean = if SANITIZE { _mm256_min_epu8(p, a) } else { p };
                 let (front, coverage) = if opacity == 255 {
                     (clean, a)
                 } else {

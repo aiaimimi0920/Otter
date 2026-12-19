@@ -1,18 +1,20 @@
 //! Two-phase control-stream validation: prepare the complete batch, then commit the cursor only after business validation/application succeeds.
 use super::{parse, Error, Identity, PROTOCOL};
-use serde::Deserialize;
 use std::sync::Arc;
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Response {
     pub(super) protocol_version: String,
     pub(super) next: u64,
-    #[serde(rename = "reset")]
     reset: bool,
     pub(super) events: Vec<ControlEvent>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Response (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "next" => next: u64,
+        req "reset" => reset: bool,
+        req "events" => events: Vec<ControlEvent>,
+    }
+}
 pub struct ControlEvent {
     pub(super) protocol_version: String,
     pub(super) session_id: String,
@@ -20,6 +22,16 @@ pub struct ControlEvent {
     pub(super) sequence: u64,
     pub(super) message_type: String,
     pub(super) payload: Box<serde_json::value::RawValue>,
+}
+otter_core::impl_json_object! {
+    for ControlEvent (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "sessionId" => session_id: String,
+        req "epoch" => epoch: u64,
+        req "sequence" => sequence: u64,
+        req "messageType" => message_type: String,
+        req "payload" => payload: Box<serde_json::value::RawValue>,
+    }
 }
 impl ControlEvent {
     pub fn sequence(&self) -> u64 {

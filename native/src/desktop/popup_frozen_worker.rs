@@ -1,64 +1,161 @@
 //! Bounded modal workers; their owner retains cancelled tasks until thread exit.
 use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify};
+use otter_core::unwind::{AnyResult, AnyThread};
 use std::{
     cell::RefCell,
     io,
+    marker::PhantomData,
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::Instant,
 };
 
-pub(super) struct Slot<T>(Rc<RefCell<State<T>>>, Option<Notify>);
-enum State<T> {
+#[derive(Clone)]
+struct RawSlot(Rc<RefCell<RawState>>, Option<Notify>);
+enum RawState {
     Idle,
     Active,
-    Retired(Thread<T>),
+    Retired(RawThread),
 }
-struct Thread<T> {
-    handle: Option<JoinHandle<T>>,
+struct RawThread {
+    handle: Option<AnyThread>,
     ready: Arc<AtomicBool>,
 }
+struct RawJob {
+    slot: RawSlot,
+    thread: Option<RawThread>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Default for RawSlot {
+    fn default() -> Self {
+        Self(Rc::new(RefCell::new(RawState::Idle)), None)
+    }
+}
+impl RawSlot {
+    fn is_idle(&self) -> bool {
+        matches!(*self.0.borrow(), RawState::Idle)
+    }
+    #[inline(never)]
+    fn reap(&self) {
+        let mut state = self.0.borrow_mut();
+        if matches!(&*state, RawState::Retired(thread) if thread.is_finished()) {
+            // Only a terminated worker is joined during the application pump.
+            *state = RawState::Idle;
+        }
+    }
+    fn deadline(&self) -> Option<Instant> {
+        match &*self.0.borrow() {
+            RawState::Retired(thread) => reap_deadline(&thread.ready),
+            _ => None,
+        }
+    }
+    #[inline(never)]
+    fn start_boxed(
+        &self,
+        name: &str,
+        notify: Option<Notify>,
+        work: Box<dyn FnOnce(&AtomicBool) -> AnyResult + Send>,
+    ) -> io::Result<Option<RawJob>> {
+        self.reap();
+        let mut state = self.0.borrow_mut();
+        if !matches!(*state, RawState::Idle) {
+            return Ok(None);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let signal = ready.clone();
+        let handle = AnyThread::spawn_named(
+            name,
+            Box::new(move || {
+                let _completion = notify.map(|notify| CompletionSignal::new(signal, notify));
+                work(&stop)
+            }),
+        )?;
+        *state = RawState::Active;
+        Ok(Some(RawJob {
+            slot: self.clone(),
+            thread: Some(RawThread {
+                handle: Some(handle),
+                ready,
+            }),
+            cancel,
+        }))
+    }
+}
+impl RawJob {
+    fn deadline(&self) -> Option<Instant> {
+        self.thread.as_ref().and_then(|t| reap_deadline(&t.ready))
+    }
+    fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_some_and(RawThread::is_finished)
+    }
+    #[inline(never)]
+    fn poll_any(&mut self) -> Option<std::thread::Result<AnyResult>> {
+        if !self.is_finished() {
+            return None;
+        }
+        let result = self.thread.take().unwrap().handle.take().unwrap().join();
+        *self.slot.0.borrow_mut() = RawState::Idle;
+        Some(result)
+    }
+}
+impl Drop for RawJob {
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            self.cancel.store(true, Ordering::Release);
+            *self.slot.0.borrow_mut() = RawState::Retired(thread);
+        }
+    }
+}
+impl RawThread {
+    fn is_finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(AnyThread::is_finished)
+    }
+}
+impl Drop for RawThread {
+    fn drop(&mut self) {
+        // Normal reaping checks is_finished. If the whole owner dies, drain the
+        // cancelled worker here rather than detaching it.
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+pub(super) struct Slot<T>(RawSlot, PhantomData<fn() -> T>);
 pub(super) struct Job<T> {
-    slot: Slot<T>,
-    thread: Option<Thread<T>>,
+    raw: RawJob,
     pub cancel: Arc<AtomicBool>,
+    _marker: PhantomData<fn() -> T>,
 }
 
 impl<T> Default for Slot<T> {
     fn default() -> Self {
-        Self(Rc::new(RefCell::new(State::Idle)), None)
+        Self(RawSlot::default(), PhantomData)
     }
 }
 impl<T> Clone for Slot<T> {
     fn clone(&self) -> Self {
-        Self(self.0.clone(), self.1.clone())
+        Self(self.0.clone(), PhantomData)
     }
 }
 impl<T> Slot<T> {
     pub(super) fn bind_notify(&mut self, notify: Notify) {
-        self.1 = Some(notify);
+        self.0 .1 = Some(notify);
     }
-
     pub(super) fn is_idle(&self) -> bool {
-        matches!(*self.0.borrow(), State::Idle)
+        self.0.is_idle()
     }
-
     pub fn reap(&self) {
-        let mut state = self.0.borrow_mut();
-        if matches!(&*state, State::Retired(thread) if thread.is_finished()) {
-            // Only a terminated worker is joined during the application pump.
-            *state = State::Idle;
-        }
+        self.0.reap();
     }
     pub fn deadline(&self) -> Option<Instant> {
-        match &*self.0.borrow() {
-            State::Retired(thread) => reap_deadline(&thread.ready),
-            _ => None,
-        }
+        self.0.deadline()
     }
 }
 impl<T: Send + 'static> Slot<T> {
@@ -68,30 +165,21 @@ impl<T: Send + 'static> Slot<T> {
         notify: Option<Notify>,
         work: impl FnOnce(&AtomicBool) -> T + Send + 'static,
     ) -> io::Result<Option<Job<T>>> {
-        self.reap();
-        let mut state = self.0.borrow_mut();
-        if !matches!(*state, State::Idle) {
-            return Ok(None);
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ready = Arc::new(AtomicBool::new(false));
-        let stop = cancel.clone();
-        let signal = ready.clone();
-        let handle = std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                let _completion = notify.map(|notify| CompletionSignal::new(signal, notify));
-                work(&stop)
-            })?;
-        *state = State::Active;
-        Ok(Some(Job {
-            slot: self.clone(),
-            thread: Some(Thread {
-                handle: Some(handle),
-                ready,
-            }),
-            cancel,
-        }))
+        Ok(self
+            .0
+            .start_boxed(
+                name,
+                notify,
+                Box::new(move |stop| Box::new(work(stop)) as AnyResult),
+            )?
+            .map(|raw| {
+                let cancel = raw.cancel.clone();
+                Job {
+                    raw,
+                    cancel,
+                    _marker: PhantomData,
+                }
+            }))
     }
 }
 impl<T: Send + 'static> Slot<windows::core::Result<T>> {
@@ -104,7 +192,7 @@ impl<T: Send + 'static> Slot<windows::core::Result<T>> {
         use windows::{core::Error, Win32::Foundation::E_FAIL};
         let permit = crate::edit_worker_budget::Permit::acquire_output()
             .ok_or_else(|| Error::from(E_FAIL))?;
-        self.start(name, self.1.clone(), move |stop| {
+        self.start(name, self.0 .1.clone(), move |stop| {
             let _permit = permit;
             work(stop)
         })
@@ -112,42 +200,20 @@ impl<T: Send + 'static> Slot<windows::core::Result<T>> {
         .ok_or_else(|| Error::from(E_FAIL))
     }
 }
+impl<T: Send + 'static> Job<T> {
+    pub fn poll(&mut self) -> Option<std::thread::Result<T>> {
+        self.raw
+            .poll_any()
+            .map(|res| res.map(|any| *any.downcast::<T>().expect("modal worker output")))
+    }
+}
 impl<T> Job<T> {
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.thread.as_ref().and_then(|t| reap_deadline(&t.ready))
+        self.raw.deadline()
     }
+    #[cfg(test)]
     pub fn is_finished(&self) -> bool {
-        self.thread.as_ref().is_some_and(Thread::is_finished)
-    }
-    pub fn poll(&mut self) -> Option<std::thread::Result<T>> {
-        if !self.is_finished() {
-            return None;
-        }
-        let result = self.thread.take().unwrap().handle.take().unwrap().join();
-        *self.slot.0.borrow_mut() = State::Idle;
-        Some(result)
-    }
-}
-impl<T> Drop for Job<T> {
-    fn drop(&mut self) {
-        if let Some(thread) = self.thread.take() {
-            self.cancel.store(true, Ordering::Release);
-            *self.slot.0.borrow_mut() = State::Retired(thread);
-        }
-    }
-}
-impl<T> Thread<T> {
-    fn is_finished(&self) -> bool {
-        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
-    }
-}
-impl<T> Drop for Thread<T> {
-    fn drop(&mut self) {
-        // Normal reaping checks is_finished. If the whole owner dies, drain the
-        // cancelled worker here rather than detaching it.
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
+        self.raw.is_finished()
     }
 }
 
@@ -159,7 +225,7 @@ impl<T: Send + 'static> Slot<T> {
         gate: std::sync::mpsc::Receiver<()>,
     ) -> Arc<AtomicBool> {
         let job = self
-            .start("test-retired-modal", self.1.clone(), move |stop| {
+            .start("test-retired-modal", self.0 .1.clone(), move |stop| {
                 gate.recv_timeout(std::time::Duration::from_secs(5))
                     .unwrap();
                 assert!(stop.load(Ordering::Acquire));

@@ -1,6 +1,5 @@
 //! Borrow target geometry/propagation fields in background; materialize only small editing fields actually needed by the current step.
 use super::*;
-use serde::Deserialize;
 use serde_json::{value::RawValue, Map, Value};
 use std::borrow::Cow;
 #[path = "export_projection_content.rs"]
@@ -8,26 +7,37 @@ mod content;
 #[path = "export_projection_erase.rs"]
 mod erase;
 
-#[derive(Deserialize)]
 struct Envelope<'a> {
-    #[serde(borrow, deserialize_with = "units")]
     stickers: Vec<&'a RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Envelope<'a> (allow_unknown) {
+        req "stickers" => stickers: Vec<&'a RawValue> [with units],
+    }
+}
 struct Unit<'a> {
-    #[serde(borrow)]
     id: Cow<'a, str>,
     x: Option<f64>,
     y: Option<f64>,
-    #[serde(default, borrow)]
     image_edit_state: Option<&'a RawValue>,
-    #[serde(default, borrow)]
     sticker_edit_propagation: Option<&'a RawValue>,
     w: Option<f64>,
     h: Option<f64>,
     minified: Option<bool>,
     saved_rect: Option<crate::session_window::Rect>,
+}
+otter_core::impl_json_object! {
+    for Unit<'a> (allow_unknown) {
+        req "id" => id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        def "x" => x: Option<f64>,
+        def "y" => y: Option<f64>,
+        def "imageEditState" => image_edit_state: Option<&'a RawValue>,
+        def "stickerEditPropagation" => sticker_edit_propagation: Option<&'a RawValue>,
+        def "w" => w: Option<f64>,
+        def "h" => h: Option<f64>,
+        def "minified" => minified: Option<bool>,
+        def "savedRect" => saved_rect: Option<crate::session_window::Rect>,
+    }
 }
 pub(super) struct Target<'a> {
     id: Cow<'a, str>,
@@ -65,7 +75,7 @@ fn read_selected<'a>(
     if source.len() > crate::session_document::MAX_SESSION_BYTES {
         return Err(invalid());
     }
-    let envelope: Envelope<'_> = serde_json::from_slice(source).map_err(|_| invalid())?;
+    let envelope: Envelope<'_> = crate::json_utf8::from_slice(source).map_err(|_| invalid())?;
     let mut selected = None;
     for raw in envelope.stickers {
         let candidate: Unit<'_> = serde_json::from_str(raw.get()).map_err(|_| invalid())?;

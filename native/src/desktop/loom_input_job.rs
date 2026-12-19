@@ -6,12 +6,10 @@ use crate::{
     pixels::Pixels,
     workspace_id::UnitId,
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
-    },
-    thread::{self, JoinHandle},
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc,
 };
 #[path = "loom_input_batch.rs"]
 mod batch;
@@ -87,14 +85,12 @@ impl Job {
         let signal = cancel.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
-        let worker = thread::Builder::new()
-            .name("otter-loom-input".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                let _permit = permit;
-                batch::prepare(target, stamp, sources, &signal)
-            })
-            .map_err(Error::Spawn)?;
+        let worker = spawn_typed("otter-loom-input", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            let _permit = permit;
+            batch::prepare(target, stamp, sources, &signal)
+        })
+        .map_err(Error::Spawn)?;
         self.running = Some(Running {
             ready,
             cancel,

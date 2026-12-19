@@ -49,10 +49,10 @@ pub(crate) fn prepare_from(
             {
                 return Err(Error::Content);
             }
-            Map::from_iter([
-                ("src".into(), src.into()),
-                ("rasterizedAnnotationLayerSrc".into(), Value::Null),
-            ])
+            otter_core::json_map_lit! {
+                "src" => src,
+                "rasterizedAnnotationLayerSrc" => Value::Null,
+            }
         } else {
             direct_image(window)
         };
@@ -76,10 +76,9 @@ pub(super) fn parameters(
         let capability = Capability::new(definition).ok_or(Error::Content)?;
         let values = crate::session_parameters::restore(&capability, window.params)
             .map_err(|_| Error::Content)?;
-        return Ok(values
-            .entries()
-            .filter_map(|(id, value)| value.map(|value| (id.into(), value.clone())))
-            .collect());
+        return Ok(otter_core::btree::json_map(values.entries().filter_map(
+            |(id, value)| value.map(|value| (id.into(), value.clone())),
+        )));
     }
     let mut parameters =
         crate::sticker_image_params::read(window.params).map_err(|_| Error::Content)?;
@@ -94,14 +93,14 @@ pub(super) fn parameters(
 fn direct_image(window: &Window<'_>) -> Map<String, Value> {
     let mut image = Map::new();
     if let Some(src) = &window.src {
-        image.insert("src".into(), src.as_ref().into());
+        otter_core::btree::put_json(&mut image, "src", src.as_ref().into());
     }
     let file = window
         .file_path
         .as_deref()
         .filter(|value| !value.is_empty());
     if let Some(file) = file {
-        image.insert("filePath".into(), file.into());
+        otter_core::btree::put_json(&mut image, "filePath", file.into());
     }
     if file.is_none() {
         if let Some(preview) = window
@@ -109,11 +108,12 @@ fn direct_image(window: &Window<'_>) -> Map<String, Value> {
             .as_deref()
             .filter(|value| !value.is_empty() && Some(*value) != window.src.as_deref())
         {
-            image.insert("previewSrc".into(), preview.into());
+            otter_core::btree::put_json(&mut image, "previewSrc", preview.into());
         }
     }
-    image.insert(
-        "rasterizedAnnotationLayerSrc".into(),
+    otter_core::btree::put_json(
+        &mut image,
+        "rasterizedAnnotationLayerSrc",
         window
             .rasterized_annotation_layer_src
             .as_deref()

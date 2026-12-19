@@ -75,7 +75,7 @@ impl Session<'_> {
                 }
                 Event::Preview { revision, value } => {
                     let stale = revision <= preview_revision;
-                    let outputs = serde_json::json!({"preview":value});
+                    let outputs = otter_core::json_obj_lit! { "preview" => value };
                     match self.prepare(&outputs, None, stale) {
                         Ok(delivery) => {
                             if self.cancel.load(Ordering::Acquire) {

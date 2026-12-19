@@ -7,7 +7,7 @@ use std::{
     collections::VecDeque,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, LazyLock, Mutex, Weak,
+        Arc, Mutex, OnceLock, Weak,
     },
 };
 use windows::{
@@ -25,8 +25,30 @@ struct Entry {
     png: Arc<[u8]>,
 }
 
-static CACHE: LazyLock<Mutex<VecDeque<Entry>>> =
-    LazyLock::new(|| Mutex::new(VecDeque::with_capacity(MAX_ENTRIES)));
+static CACHE: OnceLock<Mutex<VecDeque<Entry>>> = OnceLock::new();
+
+fn cache() -> &'static Mutex<VecDeque<Entry>> {
+    CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_ENTRIES)))
+}
+
+#[inline(never)]
+fn retain_live(guard: &mut VecDeque<Entry>, replace: Option<((u32, u32), &Weak<Storage>)>) {
+    guard.retain(|entry| {
+        entry.source.strong_count() > 0
+            && !replace
+                .is_some_and(|(size, key)| entry.size == size && Weak::ptr_eq(&entry.source, key))
+    });
+}
+
+/// Drop cached PNGs whose source `Pixels` have no live owner; keep all live pin entries warm.
+#[inline(never)]
+pub(in crate::desktop) fn prune_dead() {
+    if let Some(cache) = CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            retain_live(&mut guard, None);
+        }
+    }
+}
 
 /// Cache residency and an in-flight save have separate budgets. Keep the save
 /// lease attached to its shared bytes even if the LRU evicts the entry first.
@@ -56,8 +78,8 @@ pub(super) fn encode_cached(
         return Err(Error::new(E_ABORT, "Session image encoding cancelled"));
     }
     let key = pixels.downgrade();
-    if let Ok(mut guard) = CACHE.lock() {
-        guard.retain(|entry| entry.source.strong_count() > 0);
+    if let Ok(mut guard) = cache().lock() {
+        retain_live(&mut guard, None);
         if let Some(pos) = guard
             .iter()
             .position(|entry| entry.size == size && Weak::ptr_eq(&entry.source, &key))
@@ -82,11 +104,8 @@ pub(super) fn encode_cached(
     }
     if encoded.len() <= MAX_CACHED_BYTES / 2 {
         let shared: Arc<[u8]> = Arc::from(&encoded[..]);
-        if let Ok(mut guard) = CACHE.lock() {
-            guard.retain(|entry| {
-                entry.source.strong_count() > 0
-                    && !(entry.size == size && Weak::ptr_eq(&entry.source, &key))
-            });
+        if let Ok(mut guard) = cache().lock() {
+            retain_live(&mut guard, Some((size, &key)));
             let mut total: usize = guard.iter().map(|entry| entry.png.len()).sum();
             while guard.len() >= MAX_ENTRIES || total + shared.len() > MAX_CACHED_BYTES {
                 let Some(evicted) = guard.pop_front() else {
@@ -121,7 +140,7 @@ fn checkpoint_cache_shares_png_and_keeps_save_lease_after_eviction() {
     assert_eq!(encode().err().unwrap().code(), E_ABORT);
 
     let key = source.downgrade();
-    CACHE
+    cache()
         .lock()
         .unwrap()
         .retain(|entry| !Weak::ptr_eq(&entry.source, &key));
@@ -135,4 +154,53 @@ fn checkpoint_cache_shares_png_and_keeps_save_lease_after_eviction() {
     assert_eq!(weak.strong_count(), 1);
     drop(b);
     assert_eq!(weak.strong_count(), 0);
+}
+
+#[test]
+fn prune_dead_releases_dropped_pin_pngs_while_retaining_live_entries() {
+    let _apartment = crate::desktop::Apartment::new().unwrap();
+    let cancel = AtomicBool::new(false);
+    let live_source: Pixels = [17, 99, 201, 255].repeat(6).into();
+    let closed_source: Pixels = [240, 31, 88, 255].repeat(8).into();
+
+    let _ = encode_cached((3, 2), &live_source, &cancel).unwrap();
+    let live_hit = encode_cached((3, 2), &live_source, &cancel).unwrap();
+    let Owner::Shared { png: live_png, .. } = &live_hit.0 else {
+        panic!("expected shared cache hit for live source")
+    };
+    let live_weak = Arc::downgrade(live_png);
+    drop(live_hit);
+
+    let _ = encode_cached((4, 2), &closed_source, &cancel).unwrap();
+    let closed_hit = encode_cached((4, 2), &closed_source, &cancel).unwrap();
+    let Owner::Shared {
+        png: closed_png, ..
+    } = &closed_hit.0
+    else {
+        panic!("expected shared cache hit for closed source")
+    };
+    let closed_weak = Arc::downgrade(closed_png);
+    drop(closed_hit);
+
+    assert_eq!(live_weak.strong_count(), 1);
+    assert_eq!(closed_weak.strong_count(), 1);
+
+    drop(closed_source);
+    assert_eq!(closed_weak.strong_count(), 1);
+    prune_dead();
+    assert_eq!(closed_weak.strong_count(), 0);
+    assert_eq!(live_weak.strong_count(), 1);
+
+    let again = encode_cached((3, 2), &live_source, &cancel).unwrap();
+    let Owner::Shared { png: again_png, .. } = &again.0 else {
+        panic!("expected live entry to remain warm after prune_dead")
+    };
+    assert!(std::ptr::eq(
+        live_weak.upgrade().unwrap().as_ref(),
+        again_png.as_ref()
+    ));
+    drop(again);
+    drop(live_source);
+    prune_dead();
+    assert_eq!(live_weak.strong_count(), 0);
 }

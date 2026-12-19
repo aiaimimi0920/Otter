@@ -138,9 +138,7 @@ impl Snapshot {
         let prepared = if let Some(translation) = &self.translation {
             source_blur::prepare_translation(translation, editor, None, stop)?
         } else if source_blur::needs_hydration(editor) {
-            Some(source_blur::hydrate_for_export(image, editor, || {
-                stop.load(std::sync::atomic::Ordering::Acquire)
-            })?)
+            Some(source_blur::hydrate_for_export(image, editor, stop)?)
         } else {
             None
         };

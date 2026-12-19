@@ -19,8 +19,7 @@ pub(in crate::desktop) struct Layer<'a> {
     pub clock: &'a Clock,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(in crate::desktop) struct Settings {
     pub enabled: bool,
     pub pattern: String,
@@ -30,8 +29,20 @@ pub(in crate::desktop) struct Settings {
     pub size: u8,
     pub rgb: u32,
     pub opacity: u8,
-    #[serde(default)]
     pub invisible: otter_core::invisible_watermark::Config,
+}
+otter_core::impl_json_object! {
+    for Settings (deny_unknown) {
+        req "enabled" => enabled: bool,
+        req "pattern" => pattern: String,
+        req "position" => position: u8,
+        req "angle" => angle: i16,
+        req "step" => step: [u32; 2],
+        req "size" => size: u8,
+        req "rgb" => rgb: u32,
+        req "opacity" => opacity: u8,
+        def "invisible" => invisible: otter_core::invisible_watermark::Config,
+    }
 }
 impl Default for Settings {
     fn default() -> Self {

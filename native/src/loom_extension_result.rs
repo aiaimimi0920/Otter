@@ -1,30 +1,37 @@
 //! Deliver only complete successful results matching requests; effects remain reviewable data, not network-layer system/document operations.
 use super::{catalog, Error};
-use serde::Deserialize;
 use serde_json::Value;
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum EffectKind {
-    #[serde(rename = "attachment.upsert")]
     AttachmentUpsert,
-    #[serde(rename = "attachment.remove")]
     AttachmentRemove,
-    #[serde(rename = "notice.show")]
     NoticeShow,
-    #[serde(rename = "clipboard.writeText")]
     ClipboardWriteText,
-    #[serde(rename = "external.openUrl")]
     ExternalOpenUrl,
-    #[serde(rename = "overlay.invalidate")]
     OverlayInvalidate,
-    #[serde(rename = "resource.publish")]
     ResourcePublish,
 }
-#[derive(Debug, Deserialize)]
+otter_core::impl_json_enum! {
+    for EffectKind {
+        "attachment.upsert" => AttachmentUpsert,
+        "attachment.remove" => AttachmentRemove,
+        "notice.show" => NoticeShow,
+        "clipboard.writeText" => ClipboardWriteText,
+        "external.openUrl" => ExternalOpenUrl,
+        "overlay.invalidate" => OverlayInvalidate,
+        "resource.publish" => ResourcePublish,
+    }
+}
+#[derive(Debug)]
 pub struct Effect {
-    #[serde(rename = "type")]
     kind: EffectKind,
-    #[serde(default)]
     payload: Value,
+}
+otter_core::impl_json_object! {
+    for Effect (allow_unknown) {
+        req "type" => kind: EffectKind,
+        def "payload" => payload: Value,
+    }
 }
 impl Effect {
     pub fn kind(&self) -> &EffectKind {
@@ -34,23 +41,35 @@ impl Effect {
         &self.payload
     }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Wire {
     protocol: String,
     api_version: String,
     request_id: String,
     status: String,
-    #[serde(default)]
     output: Value,
     effects: Vec<Effect>,
-    #[serde(default)]
     error: Option<Remote>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Wire (allow_unknown) {
+        req "protocol" => protocol: String,
+        req "apiVersion" => api_version: String,
+        req "requestId" => request_id: String,
+        req "status" => status: String,
+        def "output" => output: Value,
+        req "effects" => effects: Vec<Effect>,
+        def "error" => error: Option<Remote>,
+    }
+}
 struct Remote {
     code: String,
     message: String,
+}
+otter_core::impl_json_object! {
+    for Remote (allow_unknown) {
+        req "code" => code: String,
+        req "message" => message: String,
+    }
 }
 #[derive(Debug)]
 pub struct Outcome {
@@ -76,6 +95,7 @@ impl Outcome {
     pub fn effects(&self) -> &[Effect] {
         &self.effects
     }
+    #[cfg(test)]
     pub(super) fn parse(
         value: Value,
         expected: &str,
@@ -83,7 +103,16 @@ impl Outcome {
         scope: String,
         generation: u64,
     ) -> Result<Self, Error> {
-        let result: Wire = serde_json::from_value(value).map_err(|_| Error::Wire)?;
+        Self::parse_str(&value.to_string(), expected, plugin, scope, generation)
+    }
+    pub(super) fn parse_str(
+        raw: &str,
+        expected: &str,
+        plugin: String,
+        scope: String,
+        generation: u64,
+    ) -> Result<Self, Error> {
+        let result: Wire = serde_json::from_str(raw).map_err(|_| Error::Wire)?;
         if result.protocol != catalog::PROTOCOL
             || result.api_version != catalog::API
             || result.request_id != expected

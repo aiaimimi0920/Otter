@@ -1,19 +1,40 @@
 //! The synchronously upgraded native product requests only current v3; no discovery negotiation, legacy-route probes, or failure replay.
 use super::*;
-fn encode(mut request: serde_json::Value) -> Result<Vec<u8>, Error> {
-    request["protocolVersion"] = grant::package::visibility::PREPARE.into();
-    let body = serde_json::to_vec(&request).map_err(|_| Error::Input)?;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::live_relay_http::art_prepare) struct PrepareBody<'a> {
+    pub protocol_version: &'static str,
+    pub binding: &'a wire::Binding,
+    pub permissions: &'a [wire::Permission],
+    pub services: &'a [String],
+    pub known_source_digest: &'a str,
+}
+
+fn encode_body(request: &PrepareBody<'_>) -> Result<Vec<u8>, Error> {
+    let body = crate::json_utf8::to_vec(request).map_err(|_| Error::Input)?;
     if body.len() > 16 * 1024 {
         return Err(Error::Limit);
     }
     Ok(body)
 }
+
+#[cfg(test)]
+fn encode(mut request: serde_json::Value) -> Result<Vec<u8>, Error> {
+    request["protocolVersion"] = grant::package::visibility::PREPARE.into();
+    let body = crate::json_utf8::to_vec(&request).map_err(|_| Error::Input)?;
+    if body.len() > 16 * 1024 {
+        return Err(Error::Limit);
+    }
+    Ok(body)
+}
+
 pub(in crate::live_relay_http::art_prepare) fn fetch(
     client: &Client,
     lease: &Lease,
-    request: serde_json::Value,
+    request: &PrepareBody<'_>,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, Error> {
-    let body = encode(request)?;
+    let body = encode_body(request)?;
     lease
         .control(client)
         .map_err(|_| Error::Lease)?
@@ -26,13 +47,14 @@ pub(in crate::live_relay_http::art_prepare) fn fetch(
         )
         .map_err(Error::Http)
 }
+
 pub(in crate::live_relay_http::art_prepare) fn renew(
     client: &Client,
     lease: &Lease,
-    request: serde_json::Value,
+    request: &PrepareBody<'_>,
     deadline: std::time::Instant,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, Error> {
-    let body = encode(request)?;
+    let body = encode_body(request)?;
     lease
         .execution_control(client)
         .map_err(|_| Error::Lease)?

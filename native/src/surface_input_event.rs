@@ -90,7 +90,7 @@ fn encode_using<T>(
         },
         _ => return Err(Error::Value),
     };
-    let payload = serde_json::json!({"value":value});
+    let payload = otter_core::json_obj_lit! { "value" => value };
     encoder(Declaration {
         node_id: node.id(),
         event,

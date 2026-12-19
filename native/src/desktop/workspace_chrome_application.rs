@@ -156,9 +156,10 @@ impl Application {
             let _guard = desktop::file_dialog::Guard::begin(&flag);
             crate::desktop::modal_message::show(
                 Some(hwnd),
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "workspace-chrome-unavailable",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,

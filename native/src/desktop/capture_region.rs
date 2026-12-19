@@ -423,9 +423,10 @@ unsafe extern "system" fn procedure(
                     }
                 }
                 Some(Err(error)) => {
-                    let text = HSTRING::from(crate::ui_text::format(
+                    let text = HSTRING::from(crate::ui_text::format1(
                         "capture-copy-failed",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     ));
                     crate::desktop::modal_message::show(
                         Some(hwnd),

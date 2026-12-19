@@ -81,7 +81,7 @@ impl Mailbox {
     }
     fn notify(&self) {
         // Callbacks may only post briefly; exceptions must neither lose published completion state nor escape to the UI.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.notify)()));
+        otter_core::unwind::catch_notify(&*self.notify);
     }
     pub fn finish(&self) {
         self.completed.store(true, Ordering::Release);

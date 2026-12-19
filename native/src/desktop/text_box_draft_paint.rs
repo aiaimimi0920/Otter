@@ -112,9 +112,10 @@ pub(super) unsafe fn paint(v: &View, msg: u32, wp: WPARAM) -> LRESULT {
             eprintln!("native-boxed-text-paint: {e}");
             let mut rect = RECT::default();
             if GetClientRect(v.cover, &mut rect).is_ok() {
-                let mut text: Vec<_> = crate::ui_text::format(
+                let mut text: Vec<_> = crate::ui_text::format1(
                     "action-text-draft-unavailable",
-                    &[("error", e.to_string().into())],
+                    "error",
+                    e.to_string(),
                 )
                 .encode_utf16()
                 .collect();

@@ -5,7 +5,7 @@ pub(super) fn poll(
     lease: &Lease,
     input: &interaction::Queue,
     owner: &mut Owner,
-    consume: &mut impl FnMut(&[ControlEvent]) -> Result<(), ()>,
+    consume: &mut dyn FnMut(&[ControlEvent]) -> Result<(), ()>,
     wait: u16,
 ) -> Result<crate::live_relay_control_owner::Applied, Exit> {
     let mut attempts = 0;

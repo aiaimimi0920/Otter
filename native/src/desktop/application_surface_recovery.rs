@@ -24,10 +24,7 @@ fn request(record: &Record, origin: &str, device: &str) -> std::result::Result<R
         Input::default(),
     )
     .map_err(|error| {
-        crate::ui_text::format(
-            "app-recovery-config-invalid",
-            &[("error", format!("{error:?}").into())],
-        )
+        crate::ui_text::format1("app-recovery-config-invalid", "error", format!("{error:?}"))
     })?;
     // Art/node context for GET queries only; never pass this request to start_attach.
     Request::new(
@@ -55,24 +52,27 @@ pub(super) fn query(
     }
     let now = crate::desktop::surface_windows::now_ms().map_err(|error| error.to_string())?;
     let lease = auth.lease(record.origin(), now).map_err(|error| {
-        crate::ui_text::format(
+        crate::ui_text::format1(
             "app-authorization-required-detail",
-            &[("error", format!("{error:?}").into())],
+            "error",
+            format!("{error:?}"),
         )
     })?;
     let request = request(record, record.origin(), lease.device_id())?;
     let config = config(record.origin()).map_err(|error| {
-        crate::ui_text::format(
+        crate::ui_text::format1(
             "app-configuration-invalid-detail",
-            &[("error", format!("{error:?}").into())],
+            "error",
+            format!("{error:?}"),
         )
     })?;
     sessions
         .query_surface_recovery(config, lease, Arc::new(request))
         .map_err(|error| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-recovery-query-start-failed",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             )
         })
 }
@@ -83,17 +83,19 @@ impl Application {
             if !view.closed {
                 match result {
                     Ok(records) => {
-                        view.recovery_status = crate::ui_text::format(
+                        view.recovery_status = crate::ui_text::format1(
                             "app-recovery-record-count",
-                            &[("count", records.len().into())],
+                            "count",
+                            records.len(),
                         );
                         view.recovery = records.into_iter().map(Arc::new).collect();
                     }
                     Err(error) => {
                         view.recovery.clear();
-                        view.recovery_status = crate::ui_text::format(
+                        view.recovery_status = crate::ui_text::format1(
                             "app-recovery-file-invalid",
-                            &[("error", error.to_string().into())],
+                            "error",
+                            error.to_string(),
                         );
                     }
                 }
@@ -129,9 +131,10 @@ impl Application {
                         crate::ui_text::text("app-recovery-candidate-not-found").into()
                 }
                 Err(error) => {
-                    view.recovery_status = crate::ui_text::format(
+                    view.recovery_status = crate::ui_text::format1(
                         "app-recovery-query-incomplete",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     )
                 }
             }

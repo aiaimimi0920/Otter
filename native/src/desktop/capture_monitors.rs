@@ -46,7 +46,14 @@ pub(super) unsafe fn snapshot() -> Result<Vec<Bounds>> {
     {
         return Err(Error::new(E_FAIL, "Cannot determine capture monitors"));
     }
-    displays.sort_unstable();
+    let mut keys: Vec<u128> = displays
+        .iter()
+        .map(|&r| otter_core::sort::pack_bounds(r))
+        .collect();
+    otter_core::sort::u128s(&mut keys);
+    for (slot, key) in displays.iter_mut().zip(keys) {
+        *slot = otter_core::sort::unpack_bounds(key);
+    }
     Ok(displays)
 }
 

@@ -14,7 +14,7 @@ impl Control<'_> {
         }
         self.wall_post(
             "/v1/walls/surfaces/open",
-            serde_json::json!({"binding":binding,"instanceId":instance}),
+            otter_core::json_vec_obj! { "binding" => binding, "instanceId" => instance },
             Duration::from_secs(4),
             10 * 1024 * 1024,
         )
@@ -26,7 +26,7 @@ impl Control<'_> {
     ) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.wall_post(
             "/v1/walls/surfaces/state",
-            serde_json::json!({"view":view,"snapshotRevision":revision}),
+            otter_core::json_vec_obj! { "snapshotRevision" => revision, "view" => view },
             Duration::from_secs(4),
             10 * 1024 * 1024,
         )
@@ -34,7 +34,7 @@ impl Control<'_> {
     pub(crate) fn wall_surface_close(&self, view: &View) -> Result<(), Error> {
         wall_ack(&self.wall_post(
             "/v1/walls/surfaces/close",
-            serde_json::json!({"view":view}),
+            otter_core::json_vec_obj! { "view" => view },
             Duration::from_secs(1),
             4096,
         )?)
@@ -49,7 +49,7 @@ impl Control<'_> {
         }
         let bytes = self.wall_post(
             "/v1/walls/surfaces/image",
-            serde_json::json!({"view":view,"resourceId":id}),
+            otter_core::json_vec_obj! { "resourceId" => id, "view" => view },
             Duration::from_secs(8),
             24 * 1024 * 1024,
         )?;

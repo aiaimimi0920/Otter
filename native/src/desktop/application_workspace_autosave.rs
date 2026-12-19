@@ -135,12 +135,12 @@ impl Application {
                 if let Some((path, error)) = published.retained_recovery {
                     return Err(Error::new(
                         E_FAIL,
-                        crate::ui_text::format(
+                        crate::ui_text::format2(
                             "app-workspace-recovery-retained",
-                            &[
-                                ("path", path.display().to_string().into()),
-                                ("error", error.to_string().into()),
-                            ],
+                            "path",
+                            path.display().to_string(),
+                            "error",
+                            error.to_string(),
                         ),
                     ));
                 }

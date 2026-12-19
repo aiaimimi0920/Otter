@@ -6,12 +6,10 @@ use super::{
     loom_output_batch::Batch,
 };
 use crate::{graph_requests::Request, workspace_id::UnitId};
-use std::{
-    sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
-    },
-    thread::{self, JoinHandle},
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc,
 };
 
 pub struct Execution {
@@ -86,7 +84,7 @@ impl Job {
                     .prepare_cached(inputs, cancel)
                     .map_err(Error::Prepare)?;
                 let frame = invocation
-                    .render(&|| cancel.load(Ordering::Acquire))
+                    .render(&crate::blur::cancel_check(cancel))
                     .map_err(Error::Render)?;
                 drop(invocation);
                 super::shader_image::prepare(frame, cancel)
@@ -106,7 +104,7 @@ impl Job {
             move |cancel| {
                 let frame = execution
                     .shader
-                    .render(&|| cancel.load(Ordering::Acquire))
+                    .render(&crate::blur::cancel_check(cancel))
                     .map_err(Error::Render)?;
                 super::shader_image::prepare(frame, cancel)
                     .map_err(Error::Image)?
@@ -151,28 +149,26 @@ impl Job {
         let stopped = cancel.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
-        let worker = thread::Builder::new()
-            .name("otter-shader-execution".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                let _permit = permit;
-                let prepared = inputs;
-                // On early cancellation the runner is uncalled; still release its captured textures before publishing completion.
-                let run = run;
-                if stopped.load(Ordering::Acquire) {
-                    return Err(Error::Cancelled);
-                }
-                let batch = run(&prepared, &stopped)?;
-                if stopped.load(Ordering::Acquire) {
-                    return Err(Error::Cancelled);
-                }
-                Ok(Completion {
-                    unit,
-                    request,
-                    batch: Some(batch),
-                })
+        let worker = spawn_typed("otter-shader-execution", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            let _permit = permit;
+            let prepared = inputs;
+            // On early cancellation the runner is uncalled; still release its captured textures before publishing completion.
+            let run = run;
+            if stopped.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let batch = run(&prepared, &stopped)?;
+            if stopped.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            Ok(Completion {
+                unit,
+                request,
+                batch: Some(batch),
             })
-            .map_err(Error::Spawn)?;
+        })
+        .map_err(Error::Spawn)?;
         self.running = Some(Running {
             ready,
             cancel,

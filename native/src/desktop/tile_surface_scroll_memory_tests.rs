@@ -8,10 +8,10 @@ fn fixture() -> crate::tile_surface_actions::tests::Fixture {
         {"id":"last","type":"button","layout":{"height":20,"minHeight":20}}]}),
     )
 }
-fn prepare(cache: &mut BTreeMap<String, Prepared>, frame: Option<&Frame>) {
+fn prepare(cache: &mut HashMap<String, Prepared>, frame: Option<&Frame>) {
     super::super::super::prepare(cache, frame).unwrap();
 }
-fn top(cache: &BTreeMap<String, Prepared>) -> f32 {
+fn top(cache: &HashMap<String, Prepared>) -> f32 {
     cache["art"]
         .presentation
         .geometry()
@@ -23,8 +23,8 @@ fn top(cache: &BTreeMap<String, Prepared>) -> f32 {
 }
 fn scrolled(
     f: &crate::tile_surface_actions::tests::Fixture,
-) -> (Memory, BTreeMap<String, Prepared>) {
-    let mut cache = BTreeMap::new();
+) -> (Memory, HashMap<String, Prepared>) {
+    let mut cache = HashMap::new();
     prepare(&mut cache, Some(&f.frame));
     let scroll = cache["art"]
         .presentation

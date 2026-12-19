@@ -125,12 +125,12 @@ pub(super) unsafe fn append_stops(menu: HMENU, view: &AuthorizationView) -> Resu
                     MF_ENABLED
                 },
             STOP_BASE + index,
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format2(
                 "integration-stop-viewing",
-                &[
-                    ("name", label(entry.key.session()).into()),
-                    ("status", status.into()),
-                ],
+                "name",
+                label(entry.key.session()),
+                "status",
+                status,
             )),
         )?;
     }

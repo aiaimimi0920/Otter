@@ -63,20 +63,17 @@ impl Runtime {
         art.notify_revocation(Arc::new(move || revoked.stop()));
         let (token, image_token, state) = (lease.clone(), images.clone(), shared.clone());
         let art_token = art.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-tile-presenter".into())
-            .spawn(move || {
-                let run = || -> Result<(), &'static str> {
-                    let client = prepare(&token)?;
-                    let assets =
-                        Assets::start(client.clone(), image_token, art_token, state.clone())
-                            .map_err(|_| "tile-image-thread-start-failed")?;
-                    presenter::run(&client, &token, &state, &assets, output)
-                };
-                if let Err(reason) = run() {
-                    state.lock().clear(reason);
-                }
-            })?;
+        let thread = otter_core::unwind::spawn_named("otter-tile-presenter", move || {
+            let run = || -> Result<(), &'static str> {
+                let client = prepare(&token)?;
+                let assets = Assets::start(client.clone(), image_token, art_token, state.clone())
+                    .map_err(|_| "tile-image-thread-start-failed")?;
+                presenter::run(&client, &token, &state, &assets, output)
+            };
+            if let Err(reason) = run() {
+                state.lock().clear(reason);
+            }
+        })?;
         Ok(Self {
             shared,
             lease,

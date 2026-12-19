@@ -1,10 +1,8 @@
 //! Single-slot account tasks: borrow socket cancellation and completion signals from the original Device Lease; start no subsequent chain before reaping.
 use super::*;
 use crate::{device_authorization_lease::Lease, projection_account as account};
-use std::{
-    sync::{atomic::AtomicBool, Arc},
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{atomic::AtomicBool, Arc};
 
 pub(super) struct Job {
     lease: Arc<Lease>,
@@ -22,16 +20,14 @@ impl Job {
         let worker_lease = lease.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-account-projection".into())
-            .spawn(move || {
-                let _completion =
-                    crate::desktop::loom_execution_signal::CompletionSignal::new(completed, notify);
-                let lease = worker_lease;
-                let _com = crate::desktop::Apartment::new()?;
-                work(&lease)
-            })
-            .map_err(|e| Error::new(E_FAIL, format!("Account projection worker: {e}")))?;
+        let worker = spawn_typed("otter-account-projection", move || {
+            let _completion =
+                crate::desktop::loom_execution_signal::CompletionSignal::new(completed, notify);
+            let lease = worker_lease;
+            let _com = crate::desktop::Apartment::new()?;
+            work(&lease)
+        })
+        .map_err(|e| Error::new(E_FAIL, format!("Account projection worker: {e}")))?;
         Ok(Self {
             lease,
             ready,

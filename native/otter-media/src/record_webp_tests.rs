@@ -28,11 +28,15 @@ fn decoder_reads_lossless_odd_offset_deltas_and_stationary_duration() {
     while pos < data.len() {
         let len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
         if &data[pos..pos + 4] == b"ANMF" {
+            assert_eq!(data[pos + 23], 2);
+            assert_eq!(&data[pos + 24..pos + 28], b"VP8L");
             frames.push(data[pos + 8..pos + 20].to_vec());
         }
         pos += 8 + len + len % 2;
     }
     assert_eq!(pos, data.len());
+    assert_eq!(frames.len(), 3);
+    assert_eq!(&data[44 + 20..44 + 23], &u24(17));
     // Changed pixel (3,3) has correctly rounded offset (2,2), extent 2x2.
     assert_eq!(frames[1], [1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0]);
     let mut dec = WebPDecoder::new(Cursor::new(data)).unwrap();
@@ -62,6 +66,14 @@ fn rejects_invalid_target_quota_duration_alpha_and_cancel_without_returning_stre
     assert!(start(1024).unwrap().finish().is_err());
     let p = || vec![2, 3, 7, 255].into();
     assert!(start(44).unwrap().frame(p(), 1).is_err());
+    // A header must fit in full; even a complete header is not a frame.
+    for quota in [44 + 23, 44 + 24] {
+        let mut out = Cursor::new(Vec::new());
+        let writer = Webp::start(&mut out, [1, 1], quota, &stop).unwrap();
+        let err = writer.frame(p(), 1).err().unwrap();
+        assert_eq!(err.to_string(), "WebP output quota exceeded");
+        assert_eq!(out.position(), if quota == 67 { 44 } else { 68 });
+    }
     assert!(start(1024).unwrap().frame(p(), 0).is_err());
     assert!(start(1024)
         .unwrap()

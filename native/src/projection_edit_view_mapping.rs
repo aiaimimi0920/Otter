@@ -170,10 +170,11 @@ fn object(value: &Value, scale: Scale, previous: Option<(&Value, &Value)>) -> Re
 }
 pub(super) fn forward(objects: &Objects, basis: &Basis, size: Size) -> Result<Objects, Error> {
     let scale = Scale::new(basis, size, false);
-    objects
-        .iter()
-        .map(|(id, v)| Ok((id.clone(), object(v, scale, None)?)))
-        .collect()
+    otter_core::btree::try_map(
+        objects
+            .iter()
+            .map(|(id, v)| Ok((id.clone(), object(v, scale, None)?))),
+    )
 }
 pub(super) fn inverse(
     local: &Objects,
@@ -183,11 +184,8 @@ pub(super) fn inverse(
     size: Size,
 ) -> Result<Objects, Error> {
     let scale = Scale::new(basis, size, true);
-    local
-        .iter()
-        .map(|(id, v)| {
-            let prior = originals.get(id).zip(expected.get(id));
-            Ok((id.clone(), object(v, scale, prior)?))
-        })
-        .collect()
+    otter_core::btree::try_map(local.iter().map(|(id, v)| {
+        let prior = originals.get(id).zip(expected.get(id));
+        Ok((id.clone(), object(v, scale, prior)?))
+    }))
 }

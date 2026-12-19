@@ -167,20 +167,25 @@ unsafe fn sort_z_order(targets: &mut [Target]) {
     if targets.len() < 2 {
         return;
     }
-    struct Order {
-        hwnds: Vec<HWND>,
+    struct Order<'a> {
+        targets: &'a mut [Target],
+        matched: usize,
     }
     unsafe extern "system" fn visit(hwnd: HWND, arg: LPARAM) -> windows::core::BOOL {
-        (&mut *(arg.0 as *mut Order)).hwnds.push(hwnd);
-        true.into()
+        // EnumWindows calls synchronously. Finalize only matches in this local
+        // snapshot; missing HWNDs retain their original order at the end.
+        let order = &mut *(arg.0 as *mut Order<'_>);
+        for i in order.matched..order.targets.len() {
+            if order.targets[i].hwnd == hwnd {
+                order.targets[order.matched..=i].rotate_right(1);
+                order.matched += 1;
+            }
+        }
+        (order.matched < order.targets.len()).into()
     }
-    let mut order = Order { hwnds: Vec::new() };
+    let mut order = Order {
+        targets,
+        matched: 0,
+    };
     let _ = EnumWindows(Some(visit), LPARAM(&mut order as *mut _ as isize));
-    targets.sort_by_key(|t| {
-        order
-            .hwnds
-            .iter()
-            .position(|&h| h == t.hwnd)
-            .unwrap_or(usize::MAX)
-    });
 }

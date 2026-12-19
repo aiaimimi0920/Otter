@@ -54,7 +54,7 @@ impl Store {
     }
     pub fn save(&mut self, data: &Data) -> Result<Vec<std::sync::Arc<()>>, String> {
         // Root extensions come from at most 8MiB input; with two 24-entry candidates, peak encoding memory remains bounded.
-        let bytes = serde_json::to_vec(data).map_err(|e| e.to_string())?;
+        let bytes = otter_core::json_utf8::to_vec(data).map_err(|e| e.to_string())?;
         if bytes.len() > MAX_BYTES {
             return Err("History output exceeds 8 MiB; original preserved".into());
         }

@@ -4,7 +4,6 @@ use crate::{
     surface_click_event::ClickEvent,
     surface_live_binding::Binding,
 };
-use serde::Deserialize;
 use serde_json::value::RawValue;
 pub const MAX_BYTES: usize = 64 * 1024;
 #[path = "surface_confirmation_decision.rs"]
@@ -18,15 +17,19 @@ pub enum Error {
     State,
     Expired,
 }
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Risk {
     Low,
     Medium,
     High,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_enum! {
+    for Risk {
+        "low" => Low,
+        "medium" => Medium,
+        "high" => High,
+    }
+}
 struct Wire {
     protocol_version: String,
     confirmation_id: String,
@@ -40,6 +43,22 @@ struct Wire {
     risk: Risk,
     expires_at_ms: u64,
     payload: Option<Box<RawValue>>,
+}
+otter_core::impl_json_object! {
+    for Wire (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "confirmationId" => confirmation_id: String,
+        req "instanceId" => instance_id: String,
+        req "attachmentId" => attachment_id: String,
+        req "deviceId" => device_id: String,
+        req "hookNodeId" => hook_node_id: String,
+        req "eventId" => event_id: String,
+        req "requestId" => request_id: String,
+        req "actionId" => action_id: String,
+        req "risk" => risk: Risk,
+        req "expiresAtMs" => expires_at_ms: u64,
+        def "payload" => payload: Option<Box<RawValue>>,
+    }
 }
 pub struct Request {
     wire: Wire,
@@ -61,12 +80,16 @@ impl Request {
         {
             return Ok(None);
         }
-        #[derive(Deserialize)]
         struct Event<'a> {
             action: &'a str,
         }
+        otter_core::impl_json_object! {
+            for Event<'a> (allow_unknown) {
+                req "action" => action: &'a str,
+            }
+        }
         let expected: Event<'_> =
-            serde_json::from_slice(event.bytes()).map_err(|_| Error::Protocol)?;
+            crate::json_utf8::from_slice(event.bytes()).map_err(|_| Error::Protocol)?;
         if !ack.matches_event(event)
             || wire.attachment_id != event.binding().attachment()
             || wire.device_id != event.binding().device()

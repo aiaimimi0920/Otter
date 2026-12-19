@@ -100,9 +100,10 @@ impl FailedAdmission {
         self.lifecycle.as_mut()?.take_inactive()
     }
     pub(in crate::desktop) fn failed_start(&mut self, error: StartError) {
-        self.reason = crate::ui_text::format(
+        self.reason = crate::ui_text::format1(
             "integration-attachment-stop-not-started",
-            &[("error", error.error.to_string().into())],
+            "error",
+            error.error.to_string(),
         );
         if let Some(lifecycle) = &mut self.lifecycle {
             if let Err(owner) = lifecycle.restore(*error.owner) {
@@ -127,9 +128,10 @@ impl FailedAdmission {
             }));
         }
         if let Err(error) = result {
-            self.reason = crate::ui_text::format(
+            self.reason = crate::ui_text::format1(
                 "integration-attachment-stop-incomplete",
-                &[("error", format!("{error:?}").into())],
+                "error",
+                format!("{error:?}"),
             );
         }
         Ok(())

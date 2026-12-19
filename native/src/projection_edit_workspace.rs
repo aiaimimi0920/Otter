@@ -5,7 +5,7 @@ use super::{
     Code, Document, Objects, Route,
 };
 use crate::session_projection_scope::Scope;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 #[path = "projection_edit_workspace_record.rs"]
 mod record;
@@ -15,20 +15,32 @@ pub const FIELD: &str = "otterNativeProjectionEdit";
 pub const MAX_RECORD: usize = super::MAX_BYTES * 3;
 pub const MAX_ENTRIES: usize = 64;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Source,
     Receiver,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+otter_core::impl_json_enum! {
+    for Role {
+        "source" => Source,
+        "receiver" => Receiver,
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Suspension {
     BasisChanged,
     UnsupportedLocal,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Suspension {
+        "basis_changed" => BasisChanged,
+        "unsupported_local" => UnsupportedLocal,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     schema: String,
     context: Context,
@@ -41,14 +53,37 @@ pub struct Snapshot {
     suspended: Option<Suspension>,
     layout: Layout,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Snapshot (deny_unknown) {
+        req "schema" => schema: String,
+        req "context" => context: Context,
+        req "projectionId" => projection_id: String,
+        req "route" => route: Route,
+        req "role" => role: Role,
+        req "document" => document: Document,
+        req "visible" => visible: Objects,
+        def "conflict" => conflict: Option<Code>,
+        def "suspended" => suspended: Option<Suspension>,
+        req "layout" => layout: Layout,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 struct Layout {
     width: f64,
     height: f64,
     scale: f32,
     offset_x: f32,
     offset_y: f32,
+}
+otter_core::impl_json_object! {
+    for Layout (deny_unknown) {
+        req "width" => width: f64,
+        req "height" => height: f64,
+        req "scale" => scale: f32,
+        req "offsetX" => offset_x: f32,
+        req "offsetY" => offset_y: f32,
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -108,7 +143,7 @@ impl Snapshot {
         // The actual-sized view fully validated visible already; no need for another fixed 1x1 copy.
         self.editor_view()?;
         self.to_view()?;
-        if serde_json::to_vec(self).map_or(true, |v| v.len() > MAX_RECORD - 128) {
+        if otter_core::json_utf8::to_vec(self).map_or(true, |v| v.len() > MAX_RECORD - 128) {
             return Err(Error::Limit);
         }
         Ok(())

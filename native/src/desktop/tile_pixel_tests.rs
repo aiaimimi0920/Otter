@@ -86,7 +86,7 @@ pub(super) unsafe fn render_local(
         .sync(&target, Some(&frame.images), crate::pixels::reserve)
         .unwrap();
     target.BeginDraw();
-    let mut arts = BTreeMap::new();
+    let mut arts = HashMap::new();
     art::prepare(&mut arts, Some(frame)).unwrap();
     art::local::apply(&mut arts, Some(frame), rows).unwrap();
     let geometry = Geometry::project(frame).unwrap();
@@ -202,7 +202,8 @@ fn bitmap_uploads_retain_unchanged_sources_release_removed_and_do_not_overbook_r
         height: 1,
         pixels: vec![v, 0, 0, 255].into(),
     };
-    let mut images = BTreeMap::from([("still".into(), image(1)), ("live".into(), image(2))]);
+    let mut images =
+        std::collections::BTreeMap::from([("still".into(), image(1)), ("live".into(), image(2))]);
     let mut cache = uploads::Cache::default();
     cache.sync(&target, Some(&images), reserve).unwrap();
     let still = cache.get("still").unwrap().clone();

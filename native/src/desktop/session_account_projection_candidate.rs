@@ -27,15 +27,20 @@ pub(in crate::desktop) fn prepare(
         &png,
         value.width(),
         value.height(),
-        &|| cancel.load(Ordering::Acquire),
+        &crate::blur::cancel_check(cancel),
     )?;
     let encoded = crate::loom_base64::encode_png_data_url(&png, cancel)
         .map_err(|_| Error::new(E_INVALIDARG, "Cannot encode account projection source"))?;
-    let serde_json::Value::Object(mut fields) = serde_json::json!({
-        "id":binding.unit(),"type":"sticker","x":rect.x,"y":rect.y,"w":rect.w,"h":rect.h,
-        "params":{},"opacityNormal":1.0,"opacityMini":0.9
-    }) else {
-        unreachable!()
+    let mut fields = otter_core::json_map_lit! {
+        "id" => binding.unit(),
+        "type" => "sticker",
+        "x" => rect.x,
+        "y" => rect.y,
+        "w" => rect.w,
+        "h" => rect.h,
+        "params" => otter_core::json_obj_lit!(),
+        "opacityNormal" => 1.0,
+        "opacityMini" => 0.9,
     };
     fields.insert(
         crate::projection_account::scene::FIELD.into(),

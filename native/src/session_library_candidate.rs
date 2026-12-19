@@ -1,7 +1,7 @@
 //! Side-effect-free frozen-snapshot instantiation; output is only single-window preparation, never a whole-workspace replacement command.
 use super::{Entry, Kind};
 use crate::{session_document::Document, workspace_id::UnitId};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::value::RawValue;
 use std::{
     borrow::Cow,
@@ -27,10 +27,13 @@ struct Envelope<'a> {
     otter_native_coordinate_space: Option<&'a RawValue>,
 }
 
-#[derive(Deserialize)]
 struct Coordinates<'a> {
-    #[serde(default, borrow, rename = "otterNativeCoordinateSpace")]
     value: Option<&'a RawValue>,
+}
+otter_core::impl_json_object! {
+    for Coordinates<'a> (allow_unknown) {
+        def "otterNativeCoordinateSpace" => value: Option<&'a RawValue>,
+    }
 }
 
 pub(super) use crate::session_json_fields::fields;
@@ -86,23 +89,23 @@ pub(crate) fn encode_selected(
     ] {
         fields.remove(key);
     }
-    for (key, value) in [
-        ("id", serde_json::json!(unit.as_str())),
-        ("type", serde_json::json!("sticker")),
-        ("x", serde_json::json!(x)),
-        ("y", serde_json::json!(y)),
-        ("params", serde_json::json!({})),
+    for (key, raw) in [
+        ("id", otter_core::json_utf8::to_raw_value(&unit.as_str())),
+        ("type", otter_core::json_utf8::to_raw_value(&"sticker")),
+        ("x", otter_core::json_utf8::to_raw_value(&x)),
+        ("y", otter_core::json_utf8::to_raw_value(&y)),
+        (
+            "params",
+            serde_json::value::RawValue::from_string("{}".into()),
+        ),
     ] {
-        fields.insert(
-            key.into(),
-            Cow::Owned(serde_json::value::to_raw_value(&value).map_err(|error| error.to_string())?),
-        );
+        fields.insert(key.into(), Cow::Owned(raw.map_err(|e| e.to_string())?));
     }
     if !x.is_finite() || !y.is_finite() {
         return Err("Invalid frozen copy position".into());
     }
     let root: Coordinates =
-        serde_json::from_slice(source.original_json()).map_err(|error| error.to_string())?;
+        crate::json_utf8::from_slice(source.original_json()).map_err(|error| error.to_string())?;
     let envelope = Envelope {
         document_schema_version: 1,
         document_revision: 0,

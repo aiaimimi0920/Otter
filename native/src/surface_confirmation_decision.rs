@@ -46,7 +46,7 @@ impl Decision {
             device_id: &request.wire.device_id,
             approved: choice == Choice::Approve,
         };
-        let bytes = match serde_json::to_vec(&wire) {
+        let bytes = match otter_core::json_utf8::to_vec(&wire) {
             Ok(bytes) => bytes,
             Err(_) => {
                 return Err(Box::new(PrepareError {

@@ -72,26 +72,22 @@ pub(super) unsafe fn append_menu(menu: HMENU, view: &AuthorizationView) -> Resul
         if view.origin.as_deref() != Some(entry.origin()) {
             continue;
         }
-        let label = crate::ui_text::format(
+        let label = crate::ui_text::format2(
             "integration-detach-delivery-label",
-            &[
-                (
-                    "saved",
-                    if view
-                        .projection
-                        .recovery
-                        .saved
-                        .iter()
-                        .any(|saved| Arc::ptr_eq(saved, entry))
-                    {
-                        "yes"
-                    } else {
-                        "no"
-                    }
-                    .into(),
-                ),
-                ("id", (&entry.envelope().projection_id()[11..19]).into()),
-            ],
+            "saved",
+            if view
+                .projection
+                .recovery
+                .saved
+                .iter()
+                .any(|saved| Arc::ptr_eq(saved, entry))
+            {
+                "yes"
+            } else {
+                "no"
+            },
+            "id",
+            &entry.envelope().projection_id()[11..19],
         );
         AppendMenuW(
             menu,
@@ -139,12 +135,12 @@ pub(super) unsafe fn confirm(hwnd: HWND, state: &State, command: usize) -> Resul
     confirm_with(hwnd, state, command, |entry| {
         crate::desktop::modal_message::show(
             Some(hwnd),
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format2(
                 "integration-detach-delivery-confirm",
-                &[
-                    ("origin", entry.envelope().origin().into()),
-                    ("id", entry.envelope().projection_id().into()),
-                ],
+                "origin",
+                entry.envelope().origin(),
+                "id",
+                entry.envelope().projection_id(),
             )),
             &windows::core::HSTRING::from(crate::ui_text::text("integration-detach-delivery")),
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,

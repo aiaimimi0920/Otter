@@ -4,13 +4,15 @@ use crate::ui_text::text;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 const FILE: &str = "static-export-policy.json";
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Styles {
-    #[serde(default)]
     watermark: bool,
-    #[serde(default)]
     template: Option<Mark>,
+}
+otter_core::impl_json_object! {
+    for Styles (deny_unknown) {
+        def "watermark" => watermark: bool,
+        def "template" => template: Option<Mark>,
+    }
 }
 pub(in crate::desktop) struct Preference {
     pub(in crate::desktop) mark: Mark,
@@ -55,7 +57,7 @@ impl Preference {
             mark: Mark::default(),
         };
         let Some(bytes) = bytes else { return Ok(state) };
-        let styles: Styles = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let styles: Styles = crate::json_utf8::from_slice(bytes).map_err(|e| e.to_string())?;
         if let Some(mark) = styles.template {
             if !mark.valid() {
                 return Err(text("watermark-invalid").into());

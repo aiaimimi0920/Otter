@@ -6,11 +6,11 @@ use super::{
     *,
 };
 use crate::{desktop::image::Image, live_frames::Observer, live_texture::Texture};
+use otter_core::channel::{self as mpsc, Receiver, SyncSender, TryRecvError};
 use std::{
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
         Arc,
     },
 };
@@ -43,18 +43,16 @@ fn worker() -> Option<SyncSender<Job>> {
         .ok()?;
     let permit = Permit;
     let (tx, rx) = mpsc::sync_channel::<Job>(1);
-    std::thread::Builder::new()
-        .name("region-board-preview".into())
-        .spawn(move || {
-            let _permit = permit;
-            while let Ok(Job(work, stop, reply)) = rx.recv() {
-                let image = work.render(&stop).and_then(|image| thumbnail(&image));
-                if !stop.load(Ordering::Acquire) {
-                    let _ = reply.try_send(image);
-                }
+    otter_core::unwind::spawn_named("region-board-preview", move || {
+        let _permit = permit;
+        while let Ok(Job(work, stop, reply)) = rx.recv() {
+            let image = work.render(&stop).and_then(|image| thumbnail(&image));
+            if !stop.load(Ordering::Acquire) {
+                let _ = reply.try_send(image);
             }
-        })
-        .ok()?;
+        }
+    })
+    .ok()?;
     Some(tx)
 }
 fn thumbnail(image: &Image) -> Option<Image> {

@@ -1,7 +1,7 @@
 //! Legacy regions of validated pixel owners; reuse propagation frames and replace only natural-pixel-to-logical-frame sampling.
 use super::*;
 use crate::{editor::CropView, session_window::Window};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 impl Frame {
     pub(in crate::desktop) fn with_legacy_pixels(
@@ -16,11 +16,16 @@ impl Frame {
         // Use the full image as a temporary legacy region, taking propagation bounds/target orientation from original with_content.
         // Actual source bounds already reference post-flip pixels; never reflect again using canonical data.
         let modern = view.is_some_and(|view| view.legacy_pixel_region().is_none());
-        let layout = json!({
-            "cropRect": {"x":0,"y":0,"w":image.width,"h":image.height},
-            "flippedX": !modern && edit["flippedX"].as_bool() == Some(true),
-            "flippedY": !modern && edit["flippedY"].as_bool() == Some(true),
-        });
+        let layout = otter_core::json_obj_lit! {
+            "cropRect" => otter_core::json_obj_lit! {
+                "x" => 0,
+                "y" => 0,
+                "w" => image.width,
+                "h" => image.height,
+            },
+            "flippedX" => !modern && edit["flippedX"].as_bool() == Some(true),
+            "flippedY" => !modern && edit["flippedY"].as_bool() == Some(true),
+        };
         let mut frame = self.with_content(image, window, None, &layout)?;
         let Sampling::Region(projection) = frame.sampling else {
             return Err(Error::new(E_INVALIDARG, "Invalid legacy content frame"));

@@ -1,10 +1,13 @@
 //! Prepare admitted pin displays off-thread; the comparison HWND only presents the result.
 use super::*;
 use crate::image_stitch::Flat;
-use otter_core::image_diff::{self, Alignment};
+use otter_core::{
+    channel as mpsc,
+    image_diff::{self, Alignment},
+};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
+    Arc,
 };
 use windows::Win32::{Graphics::Imaging::*, System::Com::*};
 pub(super) struct View {
@@ -28,26 +31,24 @@ impl View {
         let (tx, events) = mpsc::sync_channel(1);
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
-        std::thread::Builder::new()
-            .name("otter-display-compare".into())
-            .spawn(move || {
-                let run = || -> Result<Arc<[Flat; 2]>> {
-                    let _apt = crate::desktop::Apartment::new()?;
-                    let wic: IWICImagingFactory = unsafe {
-                        CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?
-                    };
-                    let [a, b] = sources;
-                    let a = a.flatten(&cancel, &wic)?;
-                    let b = b.flatten(&cancel, &wic)?;
-                    let result = match node {
-                        Some(node) => node.dispatch([("before", &a), ("after", &b)], &cancel)?,
-                        None => b,
-                    };
-                    Ok(Arc::new([a, result]))
+        otter_core::unwind::spawn_named("otter-display-compare", move || {
+            let run = || -> Result<Arc<[Flat; 2]>> {
+                let _apt = crate::desktop::Apartment::new()?;
+                let wic: IWICImagingFactory = unsafe {
+                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?
                 };
-                let _ = tx.send(run());
-            })
-            .map_err(|_| Error::from(E_OUTOFMEMORY))?;
+                let [a, b] = sources;
+                let a = a.flatten(&cancel, &wic)?;
+                let b = b.flatten(&cancel, &wic)?;
+                let result = match node {
+                    Some(node) => node.dispatch([("before", &a), ("after", &b)], &cancel)?,
+                    None => b,
+                };
+                Ok(Arc::new([a, result]))
+            };
+            let _ = tx.send(run());
+        })
+        .map_err(|_| Error::from(E_OUTOFMEMORY))?;
         let mut view = Self::empty();
         view.events = Some(events);
         view.stop = stop;

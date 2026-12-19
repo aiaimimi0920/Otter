@@ -88,7 +88,7 @@ impl Decoder for Webp<'_> {
             .read_image(&mut rectangle)
             .map_err(io::Error::other)?;
         check_cancel(stop)?;
-        let pixels = present(self.budget, &mut self.canvas, keep, false, |out| {
+        let pixels = present(self.budget, &mut self.canvas, keep, false, &mut |out| {
             let canvas = out.expect("non-previous frame");
             for (y, row) in rectangle
                 .chunks_exact(info.area.size[0] as usize * stride)

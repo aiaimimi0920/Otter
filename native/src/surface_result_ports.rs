@@ -15,24 +15,26 @@ pub enum Value<'a> {
     Resource { resource: Resource<'a> },
     Stream { stream: Stream<'a> },
 }
-#[derive(Deserialize)]
 struct Wire<'a> {
-    #[serde(borrow)]
     kind: Cow<'a, str>,
-    #[serde(default, borrow, deserialize_with = "present_raw")]
     value: Option<&'a RawValue>,
-    #[serde(borrow)]
     resource: Option<Resource<'a>>,
-    #[serde(borrow)]
     stream: Option<Stream<'a>>,
+}
+otter_core::impl_json_object! {
+    for Wire<'a> (allow_unknown) {
+        req "kind" => kind: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        def "value" => value: Option<&'a RawValue> [with present_raw],
+        def "resource" => resource: Option<Resource<'a>>,
+        def "stream" => stream: Option<Stream<'a>>,
+    }
 }
 fn present_raw<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<&'de RawValue>, D::Error> {
     <&RawValue>::deserialize(decoder).map(Some)
 }
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceKind {
     Image,
     Audio,
@@ -40,28 +42,48 @@ pub enum ResourceKind {
     File,
     Binary,
 }
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_enum! {
+    for ResourceKind {
+        "image" => Image,
+        "audio" => Audio,
+        "video" => Video,
+        "file" => File,
+        "binary" => Binary,
+    }
+}
+#[derive(Debug)]
 pub struct Resource<'a> {
-    #[serde(borrow)]
     pub resource_id: Cow<'a, str>,
     pub kind: ResourceKind,
-    #[serde(borrow)]
     pub mime: Cow<'a, str>,
     pub size: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
 }
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Resource<'a> (allow_unknown) {
+        req "resourceId" => resource_id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "kind" => kind: ResourceKind,
+        req "mime" => mime: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "size" => size: u64,
+        def "width" => width: Option<u32>,
+        def "height" => height: Option<u32>,
+    }
+}
+#[derive(Debug)]
 pub struct Stream<'a> {
-    #[serde(borrow)]
     pub stream_id: Cow<'a, str>,
-    #[serde(borrow)]
     pub item_type: Cow<'a, str>,
-    #[serde(borrow)]
     pub mime: Option<Cow<'a, str>>,
     pub sequence: u64,
+}
+otter_core::impl_json_object! {
+    for Stream<'a> (allow_unknown) {
+        req "streamId" => stream_id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "itemType" => item_type: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        def "mime" => mime: Option<Cow<'a, str>> [seed otter_core::json_obj::BorrowOptCow::new()],
+        req "sequence" => sequence: u64,
+    }
 }
 impl Value<'_> {
     fn valid(&self) -> bool {

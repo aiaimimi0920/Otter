@@ -3,12 +3,13 @@ use super::*;
 #[path = "surface_image_orientation.rs"]
 mod orientation;
 #[path = "surface_webp_decode.rs"]
-mod webp;
+pub(super) mod webp;
 #[path = "surface_image_worker_client.rs"]
 mod worker_client;
 const MAX_PIXELS: usize = 64 * 1024 * 1024;
 impl Image {
     /// Surface installation retains logical dimensions; generic Image carries only the raster and cannot determine SVG layout.
+    #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
     pub(crate) fn from_surface_sized(
         bytes: &[u8],
         mime: &str,
@@ -17,12 +18,23 @@ impl Image {
     ) -> Result<(Self, [f32; 2])> {
         Self::from_surface_sized_scoped(None, bytes, mime, dimensions, stopped)
     }
+    #[inline]
     pub(crate) fn from_surface_sized_scoped(
         scope: Option<&str>,
         bytes: &[u8],
         mime: &str,
         dimensions: Option<(u32, u32)>,
         stopped: impl Fn() -> bool,
+    ) -> Result<(Self, [f32; 2])> {
+        Self::from_surface_sized_scoped_dyn(scope, bytes, mime, dimensions, &stopped)
+    }
+
+    fn from_surface_sized_scoped_dyn(
+        scope: Option<&str>,
+        bytes: &[u8],
+        mime: &str,
+        dimensions: Option<(u32, u32)>,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(Self, [f32; 2])> {
         // Pool-key capacity is only an optimization admission gate and must not narrow the original inline-image decoding contract.
         let scope =
@@ -38,16 +50,7 @@ impl Image {
                 )
                 .map_err(|e| Error::new(E_INVALIDARG, format!("Surface SVG decode: {e}")));
             }
-            return worker_client::run_sized(
-                bytes,
-                crate::surface_image_worker_wire::Codec::Svg,
-                None,
-                &stopped,
-                |endpoint, deadline| {
-                    crate::surface_image_worker_process::spawn_svg(endpoint, deadline, &stopped)
-                },
-            )
-            .map_err(|e| Error::new(E_INVALIDARG, format!("Surface SVG decode: {e}")));
+            return decode_svg(bytes, stopped);
         }
         if let Some(origin) = scope {
             if bytes.len() <= 16 * 1024 * 1024
@@ -67,16 +70,27 @@ impl Image {
                 .map_err(|e| Error::new(E_INVALIDARG, format!("Surface WebP decode: {e}")));
             }
         }
-        Self::from_surface(bytes, mime, dimensions, stopped).map(|image| {
+        Self::from_surface_dyn(bytes, mime, dimensions, stopped).map(|image| {
             let size = [image.width as f32, image.height as f32];
             (image, size)
         })
     }
+
+    #[inline]
     pub(crate) fn from_surface(
         bytes: &[u8],
         mime: &str,
         dimensions: Option<(u32, u32)>,
         stopped: impl Fn() -> bool,
+    ) -> Result<Self> {
+        Self::from_surface_dyn(bytes, mime, dimensions, &stopped)
+    }
+
+    fn from_surface_dyn(
+        bytes: &[u8],
+        mime: &str,
+        dimensions: Option<(u32, u32)>,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self> {
         if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 || stopped() {
             return Err(Error::new(
@@ -87,9 +101,17 @@ impl Image {
         if mime == "application/x-neuro-rgba8" {
             return rgba(bytes, dimensions, stopped);
         }
+        Self::decode_surface_container(bytes, mime, stopped)
+    }
+    // Keep the per-row RGBA cancellation check statically dispatched. Only the
+    // encoded formats share this entry across Surface, Tile and smoke callers.
+    fn decode_surface_container(
+        bytes: &[u8],
+        mime: &str,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         if crate::surface_image_format::svg(mime) {
-            return Self::from_surface_sized(bytes, mime, dimensions, stopped)
-                .map(|(image, _)| image);
+            return decode_svg(bytes, stopped).map(|(image, _)| image);
         }
         // Ordinary Surface containers are determined by verified bytes, not Tile/Wall's strict declared-MIME matching contract.
         let mime = crate::surface_image_format::encoded_mime(bytes, mime)
@@ -136,7 +158,7 @@ impl Image {
                 &source,
                 super::SizePolicy::Any,
                 MAX_PIXELS,
-                &stopped,
+                stopped,
             )?;
             if stopped() {
                 return Err(Error::new(E_INVALIDARG, "Surface image decode cancelled"));
@@ -145,7 +167,19 @@ impl Image {
         }
     }
 }
-fn rgba(bytes: &[u8], dimensions: Option<(u32, u32)>, stopped: impl Fn() -> bool) -> Result<Image> {
+fn decode_svg(bytes: &[u8], stopped: &dyn Fn() -> bool) -> Result<(Image, [f32; 2])> {
+    worker_client::run_sized(
+        bytes,
+        crate::surface_image_worker_wire::Codec::Svg,
+        None,
+        &stopped,
+        |endpoint, deadline| {
+            crate::surface_image_worker_process::spawn_svg(endpoint, deadline, &stopped)
+        },
+    )
+    .map_err(|e| Error::new(E_INVALIDARG, format!("Surface SVG decode: {e}")))
+}
+fn rgba(bytes: &[u8], dimensions: Option<(u32, u32)>, stopped: &dyn Fn() -> bool) -> Result<Image> {
     let (width, height) =
         dimensions.ok_or_else(|| Error::new(E_INVALIDARG, "Missing RGBA dimensions"))?;
     let count = checked_image_bytes(width, height)
@@ -159,13 +193,7 @@ fn rgba(bytes: &[u8], dimensions: Option<(u32, u32)>, stopped: impl Fn() -> bool
         if stopped() {
             return Err(Error::new(E_INVALIDARG, "Surface RGBA decode cancelled"));
         }
-        for (src, dst) in input.chunks_exact(4).zip(output.chunks_exact_mut(4)) {
-            let alpha = u16::from(src[3]);
-            for (to, from) in [(0, 2), (1, 1), (2, 0)] {
-                dst[to] = ((u16::from(src[from]) * alpha + 127) / 255) as u8;
-            }
-            dst[3] = src[3];
-        }
+        otter_core::pixel_alpha::premultiply_rgba_to_pbgra(input, output);
     }
     Ok(Image {
         width,

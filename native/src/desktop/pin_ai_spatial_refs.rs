@@ -167,7 +167,13 @@ pub(in crate::desktop) fn capture_pin_layers_draft(
     let stamp = doc.state.canvas.try_borrow().ok()?.editor.document_stamp();
     let base_name = tr("pin-layer-base");
     let (editor, stack) = payload.standalone(base_name).ok()?;
-    let prepared = PreparedPinLayers::scene(stamp, editor, stack, || false).ok()?;
+    let prepared = PreparedPinLayers::scene(
+        stamp,
+        editor,
+        stack,
+        crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+    )
+    .ok()?;
     let preview = prepared.preview();
     let image = Image {
         width: preview.size.0,

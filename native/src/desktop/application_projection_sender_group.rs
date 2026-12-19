@@ -161,9 +161,9 @@ impl Batch {
         let mut view = app.authorization.borrow_mut();
         view.sender.group_stopping = false;
         view.sender.group_unit = Some(self.selection.unit.clone());
-        view.sender.group_results = vec![crate::ui_text::format(
+        view.sender.group_results = vec![crate::ui_text::format_owned(
             "app-projection-send-group-summary",
-            &[
+            &mut [
                 ("group", group.name().into()),
                 ("saved", saved.into()),
                 ("failed", failed.into()),
@@ -194,9 +194,12 @@ impl Batch {
                 } else {
                     target.name()
                 };
-                crate::ui_text::format(
+                crate::ui_text::format2(
                     "app-projection-target-result",
-                    &[("target", name.into()), ("status", status.into())],
+                    "target",
+                    name,
+                    "status",
+                    status,
                 )
             }));
     }

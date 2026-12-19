@@ -1,6 +1,6 @@
 //! Outer-box resizing, step translation, and BGRA gap masking for orthogonal boolean regions.
 use super::{BooleanOp, EvaluatedRegion, GapFill, Occupancy, Step};
-use std::{collections::BTreeMap, ops::Range};
+use std::ops::Range;
 
 pub(super) fn clip_rect(r: [i32; 4], limit: [i32; 2]) -> Option<[i32; 4]> {
     let [l, t, rx, b] = [0, 1, 2, 3].map(|i| r[i].clamp(0, limit[i & 1].max(0)));
@@ -104,6 +104,15 @@ pub fn gap_rows(
     size: (u32, u32),
     mut band: impl FnMut(Range<usize>, &[Range<usize>]) -> bool,
 ) -> bool {
+    gap_rows_dyn(eval, size, &mut band)
+}
+
+#[inline(never)]
+fn gap_rows_dyn(
+    eval: &EvaluatedRegion,
+    size: (u32, u32),
+    band: &mut dyn FnMut(Range<usize>, &[Range<usize>]) -> bool,
+) -> bool {
     let Some([ox, oy, or, ob]) = eval.outer_bounds else {
         return false;
     };
@@ -125,26 +134,47 @@ pub fn gap_rows(
         events.push(((t - oy) as usize, true, l, r));
         events.push(((b - oy) as usize, false, l, r));
     }
-    events.sort_unstable();
-    let mut edges = BTreeMap::new();
+    let mut order: Vec<u128> = events
+        .iter()
+        .enumerate()
+        .map(|(idx, &(y, start, l, _))| {
+            ((y as u128) << 96) | ((u128::from(start)) << 64) | ((l as u128) << 32) | (idx as u128)
+        })
+        .collect();
+    crate::sort::u128s(&mut order);
+    let mut edges = Vec::<(usize, usize)>::new();
     let mut gaps = Vec::new();
-    let mut iter = events.into_iter().peekable();
+    let mut pos = 0;
     let mut y = 0;
     while y < h {
-        while let Some((_, start, left, right)) = iter.next_if(|e| e.0 == y) {
-            let valid = if start {
-                edges.insert(left, right).is_none()
-            } else {
-                edges.remove(&left) == Some(right)
+        while let Some(&key) = order.get(pos) {
+            let ev = events[key as u32 as usize];
+            if ev.0 != y {
+                break;
+            }
+            pos += 1;
+            let (_, start, left, right) = ev;
+            let valid = match edges.binary_search_by_key(&left, |&(l, _)| l) {
+                Err(i) if start => {
+                    edges.insert(i, (left, right));
+                    true
+                }
+                Ok(i) if !start && edges[i].1 == right => {
+                    edges.remove(i);
+                    true
+                }
+                _ => false,
             };
             if !valid {
                 return false;
             }
         }
-        let end = iter.peek().map_or(h, |e| e.0);
+        let end = order
+            .get(pos)
+            .map_or(h, |&key| events[key as u32 as usize].0);
         let mut x = 0;
         gaps.clear();
-        for (&l, &r) in &edges {
+        for &(l, r) in &edges {
             if l < x {
                 return false;
             }
@@ -170,7 +200,13 @@ pub fn apply_mask_bgra(
     size: (u32, u32),
     gap: GapFill,
 ) -> bool {
-    apply_mask_bgra_cancellable(eval, pixels, size, gap, || false)
+    apply_mask_bgra_cancellable(
+        eval,
+        pixels,
+        size,
+        gap,
+        crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+    )
 }
 
 pub fn apply_mask_bgra_cancellable(

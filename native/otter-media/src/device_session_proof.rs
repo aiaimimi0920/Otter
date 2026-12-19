@@ -5,7 +5,6 @@ use base64::{
     Engine,
 };
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -16,12 +15,17 @@ pub enum Error {
     Random,
     Sign,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Challenge {
     challenge_id: String,
     device_id: String,
     challenge: String,
+}
+otter_core::impl_json_object! {
+    for Challenge (allow_unknown) {
+        req "challengeId" => challenge_id: String,
+        req "deviceId" => device_id: String,
+        req "challenge" => challenge: String,
+    }
 }
 
 pub fn create(identity: &Identity, body: &[u8]) -> Result<Vec<u8>, Error> {
@@ -35,7 +39,7 @@ fn create_with_nonce(identity: &Identity, body: &[u8], nonce: &str) -> Result<Ve
     if body.len() > 256 * 1024 {
         return Err(Error::Limit);
     }
-    let challenge: Challenge = serde_json::from_slice(body).map_err(|_| Error::Json)?;
+    let challenge: Challenge = crate::json_utf8::from_slice(body).map_err(|_| Error::Json)?;
     let device = identity.device_id().ok_or(Error::Identity)?;
     if device != challenge.device_id {
         return Err(Error::Identity);
@@ -51,10 +55,12 @@ fn create_with_nonce(identity: &Identity, body: &[u8], nonce: &str) -> Result<Ve
         challenge.challenge_id, challenge.challenge
     );
     let signature = identity.sign(message.as_bytes()).map_err(|_| Error::Sign)?;
-    serde_json::to_vec(
-        &serde_json::json!({"deviceId":device,"challengeId":challenge.challenge_id,
-        "clientNonce":nonce,"signature":STANDARD.encode(signature)}),
-    )
+    otter_core::json_utf8::to_vec(&otter_core::json_obj_lit! {
+        "deviceId" => device,
+        "challengeId" => challenge.challenge_id,
+        "clientNonce" => nonce,
+        "signature" => STANDARD.encode(signature),
+    })
     .map_err(|_| Error::Json)
 }
 

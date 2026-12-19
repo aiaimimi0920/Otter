@@ -99,7 +99,7 @@ impl View {
         // Web tolerance applies in current local space; basis-space rounding must not discard small edits visible at high scale.
         let expected = self.resized(current.size).local_objects()?;
         let local = current.local_objects()?;
-        let ids: BTreeSet<_> = expected.keys().chain(local.keys()).collect();
+        let ids = otter_core::btree::set(expected.keys().chain(local.keys()));
         Ok(ids
             .into_iter()
             .filter(|id| !equal_optional(expected.get(*id), local.get(*id)))
@@ -202,24 +202,9 @@ fn safe_tree(value: &Value, left: u8) -> bool {
     }
 }
 fn serialized_bound(value: &impl serde::Serialize, limit: usize) -> Result<(), Error> {
-    struct Count {
-        bytes: usize,
-        limit: usize,
-    }
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.bytes = self
-                .bytes
-                .checked_add(bytes.len())
-                .filter(|v| *v <= self.limit)
-                .ok_or_else(|| std::io::Error::other("edit view budget"))?;
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    serde_json::to_writer(&mut Count { bytes: 0, limit }, value).map_err(|_| Error::Limit)
+    crate::json_utf8::JsonByteLimit::count(limit)
+        .write_json(value)
+        .map_err(|_| Error::Limit)
 }
 
 #[cfg(all(test, windows))]

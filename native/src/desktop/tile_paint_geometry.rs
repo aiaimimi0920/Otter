@@ -56,12 +56,21 @@ impl Geometry {
                 })
             })
             .collect();
-        projected.sort_by(|a, b| {
-            let (a, b) = (&placements[a.index], &placements[b.index]);
-            a.z_index
-                .cmp(&b.z_index)
-                .then(a.placement_id.cmp(&b.placement_id))
-        });
+        let mut keys: Vec<(u64, &str, usize)> = projected
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let pl = &placements[p.index];
+                (
+                    otter_core::sort::i32_key(pl.z_index) as u64,
+                    pl.placement_id.as_str(),
+                    i,
+                )
+            })
+            .collect();
+        otter_core::sort::by_u64_str(&mut keys);
+        let mut order: Vec<usize> = keys.into_iter().map(|(_, _, i)| i).collect();
+        otter_core::sort::apply_permutation(&mut projected, &mut order);
         Ok(Self::Placed(projected))
     }
 }

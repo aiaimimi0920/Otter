@@ -9,7 +9,7 @@ use super::{
     translation_overrides::Table,
     State,
 };
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::Arc;
 use windows::{
     core::{Error, Result},
     Win32::{
@@ -108,7 +108,7 @@ impl Owner {
                     &input.blocks,
                     input.map,
                     input.table.load(&input.blocks.key),
-                    || stop.load(Ordering::Acquire),
+                    crate::blur::cancel_check(stop),
                 )
             }) {
             Ok(Some(job)) => self.running = self.waiting.take().map(|r| (r, job)),

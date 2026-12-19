@@ -26,12 +26,10 @@ pub(super) unsafe fn update(h: HWND, s: &State) {
     segments_ui::sync_plan_trim(s, span);
     segments_ui::update_segment_controls(h, s);
     let summary = span.map_or_else(String::new, |[a, b]| {
-        ui_text::format(
+        ui_text::format1(
             "record-trim-summary",
-            &[(
-                "seconds",
-                format!("{:.2}", f64::from(b - a) / 1000.0).into(),
-            )],
+            "seconds",
+            format!("{:.2}", f64::from(b - a) / 1000.0),
         )
     });
     let _ = SetDlgItemTextW(h, 39, &HSTRING::from(summary));
@@ -123,9 +121,10 @@ pub(super) unsafe fn init_dialog(h: HWND, s: &State) -> Result<()> {
     let _ = SetDlgItemTextW(
         h,
         37,
-        &HSTRING::from(ui_text::format(
+        &HSTRING::from(ui_text::format1(
             "record-trim-total",
-            &[("ms", s.preview.duration.into())],
+            "ms",
+            s.preview.duration,
         )),
     );
     SendMessageW(h, DM_SETDEFID, Some(WPARAM(1)), None);
@@ -213,12 +212,10 @@ pub(super) unsafe fn commit_choice(
 
 pub(super) unsafe fn request_discard(h: HWND, s: &State) {
     if IsWindowVisible(h).as_bool() && s.preview.duration >= 3_000 {
-        let prompt = ui_text::format(
+        let prompt = ui_text::format1(
             "record-discard-confirm",
-            &[(
-                "seconds",
-                s.preview.duration.div_ceil(1000).to_string().into(),
-            )],
+            "seconds",
+            s.preview.duration.div_ceil(1000).to_string(),
         );
         if crate::desktop::modal_message::show(
             Some(h),

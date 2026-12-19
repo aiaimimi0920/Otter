@@ -38,7 +38,7 @@ impl Visibility {
             next.remove(name);
         }
         if next.len() > MAX_PORTS
-            || serde_json::to_vec(&next)
+            || otter_core::json_utf8::to_vec(&next)
                 .map_err(|_| Error::Allocation)?
                 .len()
                 > MAX_BYTES
@@ -69,7 +69,7 @@ impl<'de> Deserialize<'de> for Visibility {
                     }
                     values.insert(key, map.next_value::<bool>()?);
                 }
-                if serde_json::to_vec(&values)
+                if otter_core::json_utf8::to_vec(&values)
                     .map_err(de::Error::custom)?
                     .len()
                     > MAX_BYTES

@@ -1,13 +1,17 @@
 //! Shared validation for snapshots and deltas; a transaction copy clones at most 256 Arcs, not large observation values.
 use super::*;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 #[derive(Clone, Default)]
 pub struct Observations {
-    values: BTreeMap<String, Arc<Observation>>,
+    values: HashMap<String, Arc<Observation>>,
 }
-#[derive(Deserialize)]
 struct Snapshot {
     observations: Vec<Observation>,
+}
+otter_core::impl_json_object! {
+    for Snapshot (allow_unknown) {
+        req "observations" => observations: Vec<Observation>,
+    }
 }
 impl Observations {
     /// Only for authenticated attach snapshots; missing observations are not an empty snapshot.

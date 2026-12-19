@@ -49,7 +49,8 @@ pub(crate) fn source_node(node: &Node) -> Option<Value> {
     }
 }
 pub(crate) fn stamp(node: &Node) -> [u8; 32] {
-    let bytes = serde_json::to_vec(&node.props().get("value")).expect("JSON value encoding");
+    let bytes =
+        otter_core::json_utf8::to_vec(&node.props().get("value")).expect("JSON value encoding");
     ring::digest::digest(&ring::digest::SHA256, &bytes)
         .as_ref()
         .try_into()

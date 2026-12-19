@@ -22,7 +22,7 @@ fn extract_clipboard_text(outcome: &Outcome) -> Option<String> {
 
 fn extract_block_lines(body: &Value) -> Option<String> {
     let blocks = body.get("textBlocks").and_then(Value::as_array)?;
-    let mut lines: Vec<(f64, f64, &str)> = blocks
+    let mut lines: Vec<(usize, f64, f64, &str)> = blocks
         .iter()
         .filter_map(|block| {
             let text = block
@@ -44,9 +44,15 @@ fn extract_block_lines(body: &Value) -> Option<String> {
                 .unwrap_or(0.0);
             Some((y, x, text))
         })
+        .enumerate()
+        .map(|(idx, (y, x, text))| (idx, y, x, text))
         .collect();
-    lines.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-    let joined: Vec<&str> = lines.into_iter().map(|(_, _, text)| text).collect();
+    otter_core::sort::by(&mut lines, &mut |a, b| {
+        a.1.total_cmp(&b.1)
+            .then_with(|| a.2.total_cmp(&b.2))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let joined: Vec<&str> = lines.into_iter().map(|(_, _, _, text)| text).collect();
     non_blank(&joined.join("\n"))
 }
 

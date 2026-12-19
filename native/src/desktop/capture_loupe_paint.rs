@@ -51,7 +51,7 @@ fn loupe_gdi_grid_preserves_center_color_and_draws_contrasting_edges() {
             .unwrap(),
         );
         let hud = Hud::new(owner.0).unwrap();
-        let hwnd = hud.hwnd();
+        let hwnd = hud.ensure_window().unwrap();
         let dpi = GetDpiForWindow(hwnd);
         let s = |v| scale(v, dpi);
         let dib = crate::software_dib::Bitmap::new(

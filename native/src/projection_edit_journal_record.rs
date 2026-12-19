@@ -1,14 +1,23 @@
 //! Persistent local-edit transaction shape without device tokens/private keys; per-item/total encoding budgets measure actual bytes.
 use super::*;
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Pending {
     pub route: Route,
     pub request: Request,
     pub previous: Option<Document>,
     pub view: Objects,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rejected: Option<super::super::Code>,
+}
+otter_core::impl_json_object! {
+    for Pending (deny_unknown) {
+        req "route" => route: Route,
+        req "request" => request: Request,
+        def "previous" => previous: Option<Document>,
+        req "view" => view: Objects,
+        def "rejected" => rejected: Option<super::super::Code>,
+    }
 }
 impl Pending {
     pub(super) fn validate(&self) -> Result<(), Error> {
@@ -66,21 +75,36 @@ impl Pending {
         Ok(())
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Entry {
     pub context: Context,
     pub generation: u64,
     pub document: Option<Document>,
     pub pending: Option<Pending>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<super::super::source::Frozen>,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Entry (deny_unknown) {
+        req "context" => context: Context,
+        req "generation" => generation: u64,
+        def "document" => document: Option<Document>,
+        def "pending" => pending: Option<Pending>,
+        def "source" => source: Option<super::super::source::Frozen>,
+    }
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Ledger {
     schema_version: u32,
     pub entries: Vec<Entry>,
+}
+otter_core::impl_json_object! {
+    for Ledger (deny_unknown) {
+        req "schemaVersion" => schema_version: u32,
+        req "entries" => entries: Vec<Entry>,
+    }
 }
 impl Ledger {
     pub(super) fn new(entries: Vec<Entry>) -> Self {
@@ -111,7 +135,7 @@ impl Ledger {
             {
                 return Err(Error::Format);
             }
-            if serde_json::to_vec(entry).map_or(true, |v| v.len() > MAX_ENTRY) {
+            if otter_core::json_utf8::to_vec(entry).map_or(true, |v| v.len() > MAX_ENTRY) {
                 return Err(Error::Limit);
             }
             if let Some(doc) = &entry.document {

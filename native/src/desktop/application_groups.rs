@@ -8,10 +8,7 @@ use crate::{
 fn model(error: ModelError) -> Error {
     Error::new(
         E_INVALIDARG,
-        crate::ui_text::format(
-            "app-group-change-failed",
-            &[("error", format!("{error:?}").into())],
-        ),
+        crate::ui_text::format1("app-group-change-failed", "error", format!("{error:?}")),
     )
 }
 impl Application {

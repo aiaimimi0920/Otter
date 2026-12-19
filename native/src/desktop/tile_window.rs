@@ -381,95 +381,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut paint);
-            // Hidden-window WM_PAINT only validates update regions; software submission may lack a valid DC and cannot confirm presentation.
-            if !IsWindowVisible(hwnd).as_bool() {
-                state.shared.trace.observe(Stage::HiddenPaint);
-                state.painted.set(false);
-                if state.closed.get() || state.changed.get() {
-                    state.renderer.borrow_mut().take();
-                }
-                let _ = EndPaint(hwnd, &paint);
-                return LRESULT(0);
-            }
-            let mut renderer = state.renderer.borrow_mut().take();
-            let (frame, marker) = {
-                let s = state.shared.lock();
-                let marker = (!s.stopped && s.until.is_some_and(|v| Instant::now() < v))
-                    .then(|| s.identification.marker(Instant::now()))
-                    .flatten();
-                (
-                    s.visible(Instant::now()).then(|| s.frame.clone()).flatten(),
-                    marker,
-                )
-            };
-            let slider = match &*state.pressed.borrow() {
-                actions::Gesture::Slider(drag) => Some((**drag).clone()),
-                _ => state.slider_preview.borrow().clone(),
-            };
-            let result = if let Some(r) = &mut renderer {
-                r.synchronize_scroll(&state.shared.lock());
-                r.text_previews(state.text_preview.borrow().clone());
-                r.local_values(state.local.borrow().snapshot());
-                r.focus(keyboard::visual(state));
-                r.paint(frame.as_ref(), marker.as_deref(), hwnd, slider.as_ref())
-            } else {
-                state.shared.trace.observe(Stage::RendererMissing);
-                Ok(false)
-            };
-            // Drawing/submission may reenter closure; the outer Window owner still holds the original pointer, so never reattach resources.
-            if !state.closed.get() && !state.changed.get() {
-                *state.renderer.borrow_mut() = renderer;
-            }
-            if result.is_err() {
-                state.shared.trace.observe(Stage::PaintFailed);
-            } else if matches!(&result, Ok(false)) {
-                state
-                    .shared
-                    .trace
-                    .observe(if frame.is_some() && marker.is_none() {
-                        Stage::FramePaintUnconfirmed
-                    } else {
-                        Stage::PaintUnconfirmed
-                    });
-            } else if state.closed.get() || state.changed.get() {
-                state.shared.trace.observe(Stage::WindowRetiredDuringPaint);
-            } else if !IsWindowVisible(hwnd).as_bool() {
-                state.shared.trace.observe(Stage::HiddenAfterPaint);
-            }
-            if matches!(&result, Ok(true))
-                && !state.closed.get()
-                && !state.changed.get()
-                && IsWindowVisible(hwnd).as_bool()
-            {
-                state.painted.set(true);
-                *state.displayed_marker.borrow_mut() = marker.clone();
-                if let Some(marker) = &marker {
-                    let mut s = state.shared.lock();
-                    if !s.stopped && s.until.is_some_and(|v| Instant::now() < v) {
-                        s.identification.confirm(marker, Instant::now());
-                    }
-                } else if let Some(f) = &frame {
-                    state.shared.confirm(f, Instant::now());
-                } else {
-                    state.shared.confirm_black(Instant::now());
-                }
-            }
-            if let Err(error) = result {
-                *state.error.borrow_mut() = Some(error);
-                state.shared.stop();
-                if !state.closed.get() {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
-            }
-            if dc.0.is_null() {
-                state.shared.stop();
-            }
-            let _ = EndPaint(hwnd, &paint);
-            LRESULT(0)
-        }
+        WM_PAINT => paint_tile_window(hwnd, state),
         WM_DESTROY => {
             local::clear(state);
             state.closed.set(true);
@@ -489,6 +401,97 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+#[inline(never)]
+unsafe fn paint_tile_window(hwnd: HWND, state: &State) -> LRESULT {
+    let mut paint = PAINTSTRUCT::default();
+    let dc = BeginPaint(hwnd, &mut paint);
+    // Hidden-window WM_PAINT only validates update regions; software submission may lack a valid DC and cannot confirm presentation.
+    if !IsWindowVisible(hwnd).as_bool() {
+        state.shared.trace.observe(Stage::HiddenPaint);
+        state.painted.set(false);
+        if state.closed.get() || state.changed.get() {
+            state.renderer.borrow_mut().take();
+        }
+        let _ = EndPaint(hwnd, &paint);
+        return LRESULT(0);
+    }
+    let mut renderer = state.renderer.borrow_mut().take();
+    let (frame, marker) = {
+        let s = state.shared.lock();
+        let marker = (!s.stopped && s.until.is_some_and(|v| Instant::now() < v))
+            .then(|| s.identification.marker(Instant::now()))
+            .flatten();
+        (
+            s.visible(Instant::now()).then(|| s.frame.clone()).flatten(),
+            marker,
+        )
+    };
+    let slider = match &*state.pressed.borrow() {
+        actions::Gesture::Slider(drag) => Some((**drag).clone()),
+        _ => state.slider_preview.borrow().clone(),
+    };
+    let result = if let Some(r) = &mut renderer {
+        r.synchronize_scroll(&state.shared.lock());
+        r.text_previews(state.text_preview.borrow().clone());
+        r.local_values(state.local.borrow().snapshot());
+        r.focus(keyboard::visual(state));
+        r.paint(frame.as_ref(), marker.as_deref(), hwnd, slider.as_ref())
+    } else {
+        state.shared.trace.observe(Stage::RendererMissing);
+        Ok(false)
+    };
+    // Drawing/submission may reenter closure; the outer Window owner still holds the original pointer, so never reattach resources.
+    if !state.closed.get() && !state.changed.get() {
+        *state.renderer.borrow_mut() = renderer;
+    }
+    if result.is_err() {
+        state.shared.trace.observe(Stage::PaintFailed);
+    } else if matches!(&result, Ok(false)) {
+        state
+            .shared
+            .trace
+            .observe(if frame.is_some() && marker.is_none() {
+                Stage::FramePaintUnconfirmed
+            } else {
+                Stage::PaintUnconfirmed
+            });
+    } else if state.closed.get() || state.changed.get() {
+        state.shared.trace.observe(Stage::WindowRetiredDuringPaint);
+    } else if !IsWindowVisible(hwnd).as_bool() {
+        state.shared.trace.observe(Stage::HiddenAfterPaint);
+    }
+    if matches!(&result, Ok(true))
+        && !state.closed.get()
+        && !state.changed.get()
+        && IsWindowVisible(hwnd).as_bool()
+    {
+        state.painted.set(true);
+        *state.displayed_marker.borrow_mut() = marker.clone();
+        if let Some(marker) = &marker {
+            let mut s = state.shared.lock();
+            if !s.stopped && s.until.is_some_and(|v| Instant::now() < v) {
+                s.identification.confirm(marker, Instant::now());
+            }
+        } else if let Some(f) = &frame {
+            state.shared.confirm(f, Instant::now());
+        } else {
+            state.shared.confirm_black(Instant::now());
+        }
+    }
+    if let Err(error) = result {
+        *state.error.borrow_mut() = Some(error);
+        state.shared.stop();
+        if !state.closed.get() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    if dc.0.is_null() {
+        state.shared.stop();
+    }
+    let _ = EndPaint(hwnd, &paint);
+    LRESULT(0)
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]

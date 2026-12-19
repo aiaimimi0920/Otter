@@ -6,7 +6,7 @@ use crate::{
     projection_delivery::accept::{MAX_PIXELS, MAX_PNG},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -17,13 +17,19 @@ pub(crate) struct Snapshot {
     pub(crate) height: u32,
     pub(crate) digest: String,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Wire<'a> {
-    #[serde(borrow)]
     pub(crate) image_base64: &'a str,
     pub(crate) width: u32,
     pub(crate) height: u32,
+}
+otter_core::impl_json_object! {
+    for Wire<'a> (deny_unknown) {
+        req "imageBase64" => image_base64: &'a str,
+        req "width" => width: u32,
+        req "height" => height: u32,
+    }
 }
 impl Snapshot {
     pub(crate) fn from_png(
@@ -74,7 +80,7 @@ impl Snapshot {
             }
         }
         let _apartment = Apartment;
-        let stopped = || cancel.load(Ordering::Acquire);
+        let stopped = crate::blur::cancel_check(cancel);
         let decoded = crate::image_decode::Image::from_projection_png(png, width, height, &stopped)
             .map_err(|_| {
                 if stopped() {

@@ -11,15 +11,14 @@ impl Document {
             return Ok(None);
         };
         let parsed: SavedToolProfiles =
-            serde_json::from_value(raw.clone()).map_err(|e| format!("{KEY}: {e}"))?;
+            serde_json::from_str(raw.get()).map_err(|e| format!("{KEY}: {e}"))?;
         parsed.validate().map_err(|e| format!("{KEY}: {e}"))?;
         Ok(Some(parsed))
     }
 
     pub fn set_last_tool_profiles(&mut self, value: &SavedToolProfiles) -> Result<(), String> {
         value.validate().map_err(|e| format!("{KEY}: {e}"))?;
-        let json = serde_json::to_value(value).map_err(|e| e.to_string())?;
-        self.root.insert(KEY.into(), json);
+        otter_core::btree::raw_put(&mut self.root, KEY, super::raw_value(value)?);
         Ok(())
     }
 }

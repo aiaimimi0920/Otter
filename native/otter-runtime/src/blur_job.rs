@@ -6,13 +6,13 @@ use crate::{
     erase_layers::Layers,
     pixels::Pixels,
 };
+use otter_core::channel::{self as mpsc, Receiver};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
         Arc,
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
 };
 
 #[derive(Clone)]
@@ -61,7 +61,7 @@ impl Job {
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
-        let handle = thread::spawn(move || {
+        let handle = otter_core::unwind::spawn_unnamed(move || {
             gate.wait(&signal);
             let _ = sender.send(Err(BlurError::Cancelled));
         });
@@ -122,46 +122,43 @@ impl Job {
         let worker_cancel = cancel.clone();
         let work = request.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
-        let handle = thread::Builder::new()
-            .name("otter-blur".into())
-            .spawn(move || {
-                // Composition and convolution share one cancellable worker; UI holds shared snapshots only.
-                let cancelled = || worker_cancel.load(Ordering::Acquire);
-                let result = if work.size != work.source.size {
-                    Err(BlurError::InvalidInput)
-                } else {
-                    crate::raster_source::compose_in_frames(
-                        &work.source,
-                        work.base_projection,
-                        work.annotation_frame,
-                        cancelled,
-                    )
-                    .and_then(|source| {
-                        use crate::blur_image::BlurImage;
-                        if spotlight {
-                            BlurImage::prepare_spotlight(
-                                &source,
-                                work.size,
-                                work.sigma,
-                                work.base_projection,
-                                cancelled,
-                            )
-                        } else {
-                            BlurImage::prepare(
-                                &source,
-                                work.size,
-                                work.area,
-                                work.sigma,
-                                work.base_projection,
-                                cancelled,
-                            )
-                        }
-                        .map(|image| image.pixels().clone())
-                    })
-                };
-                let _ = sender.send(result);
-            })
-            .map_err(JobError::Spawn)?;
+        let handle = otter_core::unwind::spawn_named("otter-blur", move || {
+            // Composition and convolution share one cancellable worker; UI holds shared snapshots only.
+            let result = if work.size != work.source.size {
+                Err(BlurError::InvalidInput)
+            } else {
+                crate::raster_source::compose_in_frames_atomic(
+                    &work.source,
+                    work.base_projection,
+                    work.annotation_frame,
+                    &worker_cancel,
+                )
+                .and_then(|source| {
+                    use crate::blur_image::BlurImage;
+                    if spotlight {
+                        BlurImage::prepare_spotlight_atomic(
+                            &source,
+                            work.size,
+                            work.sigma,
+                            work.base_projection,
+                            &worker_cancel,
+                        )
+                    } else {
+                        BlurImage::prepare_atomic(
+                            &source,
+                            work.size,
+                            work.area,
+                            work.sigma,
+                            work.base_projection,
+                            &worker_cancel,
+                        )
+                    }
+                    .map(|image| image.pixels().clone())
+                })
+            };
+            let _ = sender.send(result);
+        })
+        .map_err(JobError::Spawn)?;
         self.running = Some(Running {
             permit,
             request,
@@ -228,6 +225,7 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
     fn request(revision: u64) -> Request {
         Request {
             stamp: crate::editor::Editor::default().document_stamp(),

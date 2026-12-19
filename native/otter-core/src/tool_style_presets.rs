@@ -17,13 +17,21 @@ const COLORS: [Color; SLOT_COUNT] = [
     Color(245, 158, 11),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Paint {
     pub color: Color,
     pub fill: Option<Color>,
     pub stroke_alpha: f32,
     pub fill_alpha: f32,
+}
+crate::impl_json_object! {
+    for Paint (deny_unknown) {
+        req "color" => color: Color,
+        def "fill" => fill: Option<Color>,
+        req "strokeAlpha" => stroke_alpha: f32,
+        req "fillAlpha" => fill_alpha: f32,
+    }
 }
 impl Paint {
     pub fn capture(style: StrokeStyle) -> Self {
@@ -46,8 +54,8 @@ impl Paint {
         PaintAlpha::new(self.stroke_alpha, self.fill_alpha).is_some()
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Geometry {
     pub paint: Paint,
     pub width: f32,
@@ -58,8 +66,20 @@ pub struct Geometry {
     pub arrow_mode: bool,
     pub smoothing: u8,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+crate::impl_json_object! {
+    for Geometry (deny_unknown) {
+        req "paint" => paint: Paint,
+        req "width" => width: f32,
+        req "radius" => radius: f32,
+        req "dash" => dash: DashPattern,
+        req "opacity" => opacity: f32,
+        req "glow" => glow: bool,
+        req "arrowMode" => arrow_mode: bool,
+        req "smoothing" => smoothing: u8,
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CalloutSerial {
     pub bubble: Paint,
     pub leader_color: Color,
@@ -69,8 +89,19 @@ pub struct CalloutSerial {
     pub serial_style: Paint,
     pub serial_radius: f32,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+crate::impl_json_object! {
+    for CalloutSerial (deny_unknown) {
+        req "bubble" => bubble: Paint,
+        req "leaderColor" => leader_color: Color,
+        req "leaderAlpha" => leader_alpha: f32,
+        req "radius" => radius: f32,
+        req "curvedCallout" => curved_callout: bool,
+        req "serialStyle" => serial_style: Paint,
+        req "serialRadius" => serial_radius: f32,
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Text {
     pub paint: Paint,
     pub radius: f32,
@@ -80,14 +111,34 @@ pub struct Text {
     pub align_h: u8,
     pub align_v: u8,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+crate::impl_json_object! {
+    for Text (deny_unknown) {
+        req "paint" => paint: Paint,
+        req "radius" => radius: f32,
+        def "boxStyle" => box_style: Option<[f32; 3]>,
+        req "fontSize" => font_size: f32,
+        req "bold" => bold: bool,
+        req "alignH" => align_h: u8,
+        req "alignV" => align_v: u8,
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Redact {
     pub solid_redact: bool,
     pub solid_color: Color,
     pub blur_strength: f32,
     pub effect_rect: bool,
     pub width: f32,
+}
+crate::impl_json_object! {
+    for Redact (deny_unknown) {
+        req "solidRedact" => solid_redact: bool,
+        req "solidColor" => solid_color: Color,
+        req "blurStrength" => blur_strength: f32,
+        req "effectRect" => effect_rect: bool,
+        req "width" => width: f32,
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StylePresetSlot {
@@ -135,13 +186,21 @@ impl StylePresetSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct ToolStylePresets(Banks);
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Banks {
     stroke_and_shape: [Geometry; SLOT_COUNT],
     callout_and_serial: [CalloutSerial; SLOT_COUNT],
     text: [Text; SLOT_COUNT],
     redact: [Redact; SLOT_COUNT],
+}
+crate::impl_json_object! {
+    for Banks (deny_unknown) {
+        req "strokeAndShape" => stroke_and_shape: [Geometry; SLOT_COUNT],
+        req "calloutAndSerial" => callout_and_serial: [CalloutSerial; SLOT_COUNT],
+        req "text" => text: [Text; SLOT_COUNT],
+        req "redact" => redact: [Redact; SLOT_COUNT],
+    }
 }
 impl<'de> Deserialize<'de> for ToolStylePresets {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

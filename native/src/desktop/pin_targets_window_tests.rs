@@ -286,7 +286,7 @@ fn picker_preserves_native_selection_during_idle_refresh_and_emits_only_draft_ev
         )
         .as_bool());
         for _ in 0..16 {
-            menu.update_draft(&rows, Some(&BTreeMap::new()), false, true, false);
+            menu.update_draft(&rows, Some(&HashMap::new()), false, true, false);
         }
         let removed = RemoveWindowSubclass(list, Some(count_selection_queries), 2);
         assert!(removed.as_bool());

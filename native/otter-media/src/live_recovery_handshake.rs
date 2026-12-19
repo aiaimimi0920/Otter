@@ -1,10 +1,10 @@
 //! Session handshake over an authenticated private pipe; Hello/Ready are strictly separate from business requests and carry no recovery records.
 //! Reads do not implement timeouts themselves; the transport owner must provide deadline-bound I/O, with no registration or hiding before Ready.
 use crate::live_recovery_wire::{read_payload, write_payload, SCHEMA};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io::{self, Read, Write};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(tag = "stage", rename_all = "camelCase", deny_unknown_fields)]
 enum Message {
     Hello { schema: u8, session: [u8; 16] },
@@ -17,8 +17,31 @@ fn invalid() -> io::Error {
     )
 }
 fn read(reader: &mut impl Read) -> io::Result<Message> {
+    struct Wire<'a> {
+        stage: std::borrow::Cow<'a, str>,
+        schema: u8,
+        session: [u8; 16],
+    }
+    otter_core::impl_json_object! {
+        for Wire<'a> (deny_unknown) {
+            req "stage" => stage: std::borrow::Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+            req "schema" => schema: u8,
+            req "session" => session: [u8; 16],
+        }
+    }
     let bytes = read_payload(reader)?.ok_or_else(invalid)?;
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
+    let wire: Wire<'_> = crate::json_utf8::from_slice(&bytes).map_err(|_| invalid())?;
+    match wire.stage.as_ref() {
+        "hello" => Ok(Message::Hello {
+            schema: wire.schema,
+            session: wire.session,
+        }),
+        "ready" => Ok(Message::Ready {
+            schema: wire.schema,
+            session: wire.session,
+        }),
+        _ => Err(invalid()),
+    }
 }
 pub fn write_hello(writer: &mut impl Write, session: [u8; 16]) -> io::Result<()> {
     if session == [0; 16] {

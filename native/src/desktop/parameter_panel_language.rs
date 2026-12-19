@@ -38,12 +38,12 @@ impl Caption {
         let text = if self.arguments.is_empty() {
             crate::ui_text::text(self.id).to_owned()
         } else {
-            let arguments = self
+            let mut arguments = self
                 .arguments
                 .iter()
                 .map(|(id, value)| (*id, value.as_str().into()))
                 .collect::<Vec<_>>();
-            crate::ui_text::format(self.id, &arguments)
+            crate::ui_text::format_owned(self.id, &mut arguments)
         };
         match self.checked {
             Some(checked) => format!("{} {text}", if checked { "☑" } else { "☐" }),

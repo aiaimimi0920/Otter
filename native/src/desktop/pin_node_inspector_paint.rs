@@ -259,25 +259,20 @@ pub(in crate::desktop) unsafe fn paint(
             }
         }
 
-        let list_h = (layout.list.bottom - layout.list.top).max(1);
-        let content_h = (snap.rows.len() as i32) * layout.row_stride;
-        if content_h > list_h {
-            let thumb_h = ((list_h as f32 / content_h as f32) * list_h as f32)
-                .round()
-                .max(16.0 * s) as i32;
-            let max_scroll = (content_h - list_h).max(1);
-            let thumb_y = layout.scroll_track.top
-                + (((scroll.clamp(0, max_scroll) as f32) / (max_scroll as f32))
-                    * ((list_h - thumb_h).max(0) as f32))
-                    .round() as i32;
+        if let Some((_, thumb, _, _)) = super::pin_node_inspector_layout::scrollbar_metrics(
+            &layout,
+            snap.rows.len(),
+            scroll,
+            dpi,
+        ) {
             brush.SetColor(&d2d_color(SCROLL_THUMB, 0.92));
             rt.FillRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
-                        left: layout.scroll_track.left as f32,
-                        top: thumb_y as f32,
-                        right: layout.scroll_track.right as f32,
-                        bottom: (thumb_y + thumb_h) as f32,
+                        left: thumb.left as f32,
+                        top: thumb.top as f32,
+                        right: thumb.right as f32,
+                        bottom: thumb.bottom as f32,
                     },
                     radiusX: 1.5 * s,
                     radiusY: 1.5 * s,

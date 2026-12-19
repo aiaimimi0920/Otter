@@ -1,6 +1,5 @@
 //! Read cached full text for the settings panel; independent of overlay visibility or online catalogs, without executing extension commands.
 use crate::{extension_visual as visual, unit_attachment_store::Store};
-use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::sync::Arc;
 
@@ -18,11 +17,15 @@ pub struct Legacy {
 impl Legacy {
     // Parse legacy sessions only at the background recovery boundary; preserve original text without rewriting persisted data or registering legacy extensions.
     pub fn restore(ocr: Option<&RawValue>, translation: Option<&RawValue>) -> Self {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Cached {
             full_text: Option<String>,
             source_revision: Option<u64>,
+        }
+        otter_core::impl_json_object! {
+            for Cached (allow_unknown) {
+                def "fullText" => full_text: Option<String>,
+                def "sourceRevision" => source_revision: Option<u64>,
+            }
         }
         let parse = |raw: Option<&RawValue>| {
             raw.filter(|r| r.get().len() <= 20 * 1024 * 1024)

@@ -1,6 +1,5 @@
 //! Mainline OCR-renderer transitions/unavailable placeholders; project validated data only, without commands or relaxed resource permissions.
 use super::*;
-use serde_json::json;
 
 /// Internal presentation provenance; external JSON cannot request translation of its content.
 #[derive(Debug, Eq, PartialEq)]
@@ -36,7 +35,11 @@ fn available(catalog: &Snapshot, item: &Stored) -> bool {
         .any(|d| d.plugin == item.attachment.plugin() && d.id == item.attachment.type_id())
 }
 pub(super) fn scene_unavailable() -> Value {
-    json!({"id":"extension-unavailable","type":"text","props":{"text":"Extension view unavailable"}})
+    otter_core::json_obj_lit! {
+        "id" => "extension-unavailable",
+        "type" => "text",
+        "props" => otter_core::json_obj_lit! { "text" => "Extension view unavailable" },
+    }
 }
 pub(super) fn unavailable(
     catalog: Option<&Snapshot>,
@@ -69,14 +72,42 @@ pub(super) fn unavailable(
             )
         })
         .collect();
-    let children: Vec<_> = labels.iter().enumerate().map(|(index, label)| {
-        json!({"id":format!("unavailable-{index}"),"type":"text",
-            "props":{"text":format!("Extension data unavailable · {label}"),"selectable":false},
-            "layout":{"width":"100%","height":24,"minHeight":24,"paddingLeft":7,"paddingRight":7,
-                "paddingTop":4,"paddingBottom":4,"overflowX":"hidden","overflowY":"hidden"},
-            "style":{"fontSize":11,"lineHeight":1.25,"whiteSpace":"nowrap","textOverflow":"ellipsis",
-                "background":"#0d1117","color":"#42c8de","borderColor":"rgba(66,200,222,0.58)","borderWidth":1,"borderRadius":3}})
-    }).collect();
+    let children: Vec<_> = labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            otter_core::json_obj_lit! {
+                "id" => format!("unavailable-{index}"),
+                "type" => "text",
+                "props" => otter_core::json_obj_lit! {
+                    "text" => format!("Extension data unavailable · {label}"),
+                    "selectable" => false,
+                },
+                "layout" => otter_core::json_obj_lit! {
+                    "width" => "100%",
+                    "height" => 24,
+                    "minHeight" => 24,
+                    "paddingLeft" => 7,
+                    "paddingRight" => 7,
+                    "paddingTop" => 4,
+                    "paddingBottom" => 4,
+                    "overflowX" => "hidden",
+                    "overflowY" => "hidden",
+                },
+                "style" => otter_core::json_obj_lit! {
+                    "fontSize" => 11,
+                    "lineHeight" => 1.25,
+                    "whiteSpace" => "nowrap",
+                    "textOverflow" => "ellipsis",
+                    "background" => "#0d1117",
+                    "color" => "#42c8de",
+                    "borderColor" => "rgba(66,200,222,0.58)",
+                    "borderWidth" => 1,
+                    "borderRadius" => 3,
+                },
+            }
+        })
+        .collect();
     if children.is_empty() {
         return None;
     }
@@ -85,8 +116,12 @@ pub(super) fn unavailable(
         attachment: String::new(),
         descriptor: "extension-attachment-placeholders".into(),
         bounds: Bounds::UnitInset(6.),
-        scene: json!({"id":"extension-attachment-placeholders","type":"column",
-            "layout":{"width":"100%","gap":4},"children":children}),
+        scene: otter_core::json_obj_lit! {
+            "id" => "extension-attachment-placeholders",
+            "type" => "column",
+            "layout" => otter_core::json_obj_lit! { "width" => "100%", "gap" => 4 },
+            "children" => children,
+        },
         command: None,
         local_copy: false,
         generation: 0,

@@ -1,6 +1,6 @@
 //! Read-only UIA tree for explicitly shared sources; MTA use only inside constrained children, with no COM interfaces crossing processes/threads.
 use crate::live_relay_observation::Locator;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use windows::{
     core::*,
@@ -10,12 +10,19 @@ use windows::{
 pub mod process;
 #[path = "live_source_uia_sample.rs"]
 pub mod sample;
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sample {
     pub id: String,
     pub locator: Locator,
     pub value: std::result::Result<serde_json::Value, String>,
+}
+otter_core::impl_json_object! {
+    for Sample (deny_unknown) {
+        req "id" => id: String,
+        req "locator" => locator: Locator,
+        req "value" => value: std::result::Result<serde_json::Value, String>,
+    }
 }
 pub fn root_error(reason: &str) -> Sample {
     Sample {

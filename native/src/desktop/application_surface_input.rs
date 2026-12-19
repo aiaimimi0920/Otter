@@ -47,10 +47,8 @@ impl Application {
                             })
                     });
             if let Err(error) = window.sync_input(editing, requested, now) {
-                self.authorization.borrow_mut().status = crate::ui_text::format(
-                    "app-input-state-failed",
-                    &[("error", error.to_string().into())],
-                );
+                self.authorization.borrow_mut().status =
+                    crate::ui_text::format1("app-input-state-failed", "error", error.to_string());
             }
         }
         let Some(origin) = origin else { return };
@@ -98,9 +96,10 @@ impl Application {
             let (config, lease, now) = match prepared {
                 Ok(value) => value,
                 Err(error) => {
-                    status = Some(crate::ui_text::format(
+                    status = Some(crate::ui_text::format1(
                         "app-input-not-prepared",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     ));
                     continue;
                 }
@@ -154,9 +153,10 @@ impl Application {
                 Ok(false) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(error) => {
-                    status = Some(crate::ui_text::format(
+                    status = Some(crate::ui_text::format1(
                         "app-input-not-started",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     ))
                 }
             }

@@ -89,7 +89,7 @@ impl LayerStack {
         {
             return Err(LayerError::Invalid);
         }
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = std::collections::HashSet::new();
         if self.layers.iter().any(|l| !l.valid() || !ids.insert(l.id)) {
             return Err(LayerError::Invalid);
         }
@@ -112,10 +112,13 @@ impl LayerStack {
             .map(|l| l.id)
     }
     pub fn compose(&self, stop: impl Fn() -> bool) -> Outcome<Pixels> {
+        self.compose_ref(&stop)
+    }
+    pub fn compose_ref<F: Fn() -> bool>(&self, stop: &F) -> Outcome<Pixels> {
         self.validate()?;
         self.compose_part(&self.layers, stop)
     }
-    fn compose_part(&self, layers: &[Layer], stop: impl Fn() -> bool) -> Outcome<Pixels> {
+    fn compose_part<F: Fn() -> bool>(&self, layers: &[Layer], stop: &F) -> Outcome<Pixels> {
         let visible = layers
             .iter()
             .filter(|l| l.visible && l.opacity != 0)
@@ -145,7 +148,10 @@ impl LayerStack {
             }
             return Ok((plane, source.opacity));
         }
-        let pixels = self.compose_part(std::slice::from_ref(source), || false)?;
+        let pixels = self.compose_part(
+            std::slice::from_ref(source),
+            &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )?;
         let plane = Plane {
             size: self.size,
             offset: (0, 0),

@@ -96,7 +96,7 @@ impl Watch {
         let notify = state.notify.take();
         drop(state); // Callbacks may reenter authorization; do not hold the Watch lock or propagate notification panics through destruction.
         if let Some(notify) = notify {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notify()));
+            otter_core::unwind::catch_notify(&*notify);
         }
     }
     pub(super) fn notify(&self, notify: Arc<dyn Fn() + Send + Sync>) {
@@ -106,6 +106,6 @@ impl Watch {
             return;
         }
         drop(state);
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notify()));
+        otter_core::unwind::catch_notify(&*notify);
     }
 }

@@ -14,7 +14,7 @@ fn model(script: &str) {
     );
     assert_ne!(factory, counted);
     // Compare projections of the same scene without flushing Canvas commands early inside mount's JS call stack.
-    let bootstrap = BOOTSTRAP.replacen(factory, &counted, 1).replacen(
+    let bootstrap = RAW_BOOTSTRAP.replacen(factory, &counted, 1).replacen(
         "    collect: () => protocol.encode(",
         "    projectScene: () => protocol.encode(project(root)), collect: () => protocol.encode(",
         1,

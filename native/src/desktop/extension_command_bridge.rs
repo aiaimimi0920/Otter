@@ -5,10 +5,10 @@ use crate::{
     loom_extension_session::{Error, Outcome},
     unit_attachment_store::Store,
 };
+use otter_core::channel::{self as mpsc, SyncSender};
 use serde_json::Value;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, SyncSender},
     Arc, Mutex,
 };
 pub(super) enum Request {

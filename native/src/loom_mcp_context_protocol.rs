@@ -4,7 +4,7 @@ use otter_core::mcp_context_policy::{
     clean_note, digest_matches, make_handle, ContextLeaseTtl, MAX_OCR, MAX_PNG, MAX_RECEIPT,
     MAX_REQUEST, PROTOCOL,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::time::UNIX_EPOCH;
 use zeroize::Zeroizing;
@@ -107,8 +107,6 @@ impl Push {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Receipt {
     protocol: String,
     loom_id: String,
@@ -116,6 +114,16 @@ struct Receipt {
     mcp_handle: String,
     png_sha256: String,
     expires_at_ms: u64,
+}
+otter_core::impl_json_object! {
+    for Receipt (deny_unknown) {
+        req "protocol" => protocol: String,
+        req "loomId" => loom_id: String,
+        req "contextId" => context_id: String,
+        req "mcpHandle" => mcp_handle: String,
+        req "pngSha256" => png_sha256: String,
+        req "expiresAtMs" => expires_at_ms: u64,
+    }
 }
 
 pub(crate) fn receipt(
@@ -128,7 +136,7 @@ pub(crate) fn receipt(
     if data.len() > MAX_RECEIPT {
         return None;
     }
-    let r = serde_json::from_slice::<Receipt>(data).ok()?;
+    let r = crate::json_utf8::from_slice::<Receipt>(data).ok()?;
     let handle = make_handle(&r.context_id)?;
     let window = u64::from(lease.parameters().0) * 1000;
     // Ten seconds of clock tolerance is sufficient for the established transport budget.

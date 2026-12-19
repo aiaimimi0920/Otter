@@ -5,11 +5,11 @@ use crate::{
     art_execution_grant::wire::Binding, device_authorization_lease::Lease,
     live_relay_control_runtime::Slot,
 };
+use otter_core::unwind::JoinHandle;
 use std::{
     io,
     os::windows::io::{AsHandle, BorrowedHandle},
     sync::Arc,
-    thread::JoinHandle,
     time::Instant,
 };
 #[path = "surface_javascript_signed_mailbox.rs"]
@@ -35,7 +35,7 @@ pub struct Runtime {
     lease: Arc<Lease>,
     deadline: Deadline,
     mailbox: Arc<Mailbox>,
-    thread: Option<JoinHandle<Result<(), Error>>>,
+    thread: Option<otter_core::unwind::JoinHandle<Result<(), Error>>>,
     slot: Option<Slot>,
     pending: bool,
     sequence: u64,
@@ -135,7 +135,7 @@ impl Runtime {
                         online,
                         viewport,
                         Some(observer),
-                        &|| false,
+                        &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
                     )
                     .map_err(Error::Mount)
             },
@@ -187,26 +187,25 @@ impl Runtime {
         let worker_lease = lease.clone();
         let worker_deadline = deadline.clone();
         let current = binding.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-signed-art".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    worker::run(
-                        mount,
-                        &current,
-                        &worker_lease,
-                        &worker_deadline,
-                        online,
-                        renewal,
-                        &worker_mailbox,
-                    )
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                // Local/child are destroyed before exit; neither thread termination nor revocation may leave claimable stale frames.
-                worker_lease.revoke();
-                worker_mailbox.finish();
-                result
-            })?;
+        let mount: Box<dyn FnOnce() -> Result<(Local, Frame), Error> + Send> = Box::new(mount);
+        let thread = otter_core::unwind::spawn_typed("otter-signed-art", move || {
+            let result = otter_core::unwind::catch_once(|| {
+                worker::run(
+                    mount,
+                    &current,
+                    &worker_lease,
+                    &worker_deadline,
+                    online,
+                    renewal,
+                    &worker_mailbox,
+                )
+            })
+            .unwrap_or(Err(Error::Panicked));
+            // Local/child are destroyed before exit; neither thread termination nor revocation may leave claimable stale frames.
+            worker_lease.revoke();
+            worker_mailbox.finish();
+            result
+        })?;
         Ok(Self {
             binding,
             lease,

@@ -16,7 +16,11 @@ fn refresh(
 ) -> Result<(), Error> {
     let minimum = mailbox.observed_wall();
     local
-        .refresh(current, online, &|| false)
+        .refresh(
+            current,
+            online,
+            &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )
         .map_err(Error::Local)?;
     let observed = local
         .permit
@@ -70,8 +74,9 @@ fn wake_after(
     Ok(budget)
 }
 
+#[inline(never)]
 pub(super) fn run(
-    mount: impl FnOnce() -> Result<(Local, Frame), Error>,
+    mount: Box<dyn FnOnce() -> Result<(Local, Frame), Error> + Send>,
     current: &Binding,
     lease: &Lease,
     deadline: &Deadline,
@@ -129,37 +134,38 @@ pub(super) fn run(
             deadline,
             &mut renewal,
         )?;
+        let never = crate::blur::cancel_check(&crate::blur::NEVER_CANCEL);
         let frame = match operation {
             #[cfg(test)]
-            Operation::Click(target) => local.click(current, online, &target, &|| false),
-            Operation::Suspend => local.suspend(current, online, &|| false),
+            Operation::Click(target) => local.click(current, online, &target, &never),
+            Operation::Suspend => local.suspend(current, online, &never),
             #[cfg(test)]
-            Operation::Resume => local.resume(current, online, &|| false),
+            Operation::Resume => local.resume(current, online, &never),
             Operation::Viewport(viewport) => {
-                local.scheduled(current, online, viewport, None, &|| false)
+                local.scheduled(current, online, viewport, None, &never)
             }
             Operation::SelectView(view_id, viewport) => {
-                local.select_view(current, online, &view_id, viewport, &|| false)
+                local.select_view(current, online, &view_id, viewport, &never)
             }
             Operation::Animation(viewport) => {
-                local.scheduled(current, online, viewport, Some(true), &|| false)
+                local.scheduled(current, online, viewport, Some(true), &never)
             }
             Operation::Timer(viewport) => {
-                local.scheduled(current, online, viewport, Some(false), &|| false)
+                local.scheduled(current, online, viewport, Some(false), &never)
             }
             Operation::Input(input, viewport) => local.input(
                 current,
                 online,
                 super::super::Interaction::Input(input),
                 viewport,
-                &|| false,
+                &never,
             ),
             Operation::ClickAt(target, viewport) => local.input(
                 current,
                 online,
                 super::super::Interaction::Click(target),
                 viewport,
-                &|| false,
+                &never,
             ),
             Operation::LiveTrigger(ticket, viewport) => {
                 local.live_trigger(current, online, ticket, viewport)

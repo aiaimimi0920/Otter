@@ -39,7 +39,7 @@ fn prepare(
     stack: LayerStack,
     stop: &AtomicBool,
 ) -> Result<Prepared> {
-    Prepared::scene(stamp, editor, stack, || stop.load(Ordering::Acquire)).map_err(failure)
+    Prepared::scene(stamp, editor, stack, crate::blur::cancel_check(stop)).map_err(failure)
 }
 
 pub(super) unsafe fn commit(app: &Application, hwnd: HWND, plan: Prepared) -> Result<()> {
@@ -55,6 +55,7 @@ pub(super) unsafe fn commit(app: &Application, hwnd: HWND, plan: Prepared) -> Re
     Ok(())
 }
 
+#[inline(never)]
 pub(super) unsafe fn extract(
     app: &mut Application,
     hwnd: HWND,
@@ -158,6 +159,7 @@ pub(in crate::desktop) fn paste_layer_payload_into_pin(
     paste_at(app, target_hwnd, payload, drop_screen_pt, Node::Root)
 }
 
+#[inline(never)]
 pub(super) fn paste_at(
     app: &Application,
     target_hwnd: HWND,
@@ -193,6 +195,7 @@ unsafe fn target_center(
     }
 }
 
+#[inline(never)]
 pub(super) unsafe fn import(
     app: &mut Application,
     hwnd: HWND,
@@ -229,7 +232,7 @@ pub(in crate::desktop) fn decode(paths: Vec<PathBuf>, stop: &AtomicBool) -> Resu
             .filter(|c| !c.is_control())
             .take(128)
             .collect();
-        let image = Image::open_with_cancel(&path, &|| stop.load(Ordering::Acquire))?;
+        let image = Image::open_with_cancel(&path, &crate::blur::cancel_check(stop))?;
         let plane = Plane {
             size: (image.width, image.height),
             pixels: image.pixels,
@@ -241,6 +244,7 @@ pub(in crate::desktop) fn decode(paths: Vec<PathBuf>, stop: &AtomicBool) -> Resu
     Ok(Payload::from_images((0, 0), layers))
 }
 
+#[inline(never)]
 pub(super) unsafe fn copy_clipboard(app: &Application, hwnd: HWND, nodes: &[Node]) -> Result<()> {
     let seq = windows::Win32::System::DataExchange::GetClipboardSequenceNumber();
     copy_with_publisher(app, hwnd, nodes, |formats| {

@@ -2,9 +2,7 @@
 use super::{Tasks, Work};
 use crate::desktop::loom_execution_signal::Notify;
 use std::{
-    os::windows::io::AsRawHandle,
     sync::{mpsc, Arc, Mutex},
-    thread::JoinHandle,
     time::Duration,
 };
 use windows::Win32::{
@@ -37,7 +35,7 @@ impl Gate {
     }
 }
 
-pub(crate) fn wait_finished<T>(worker: &JoinHandle<T>) {
+pub(crate) fn wait_finished(worker: &impl std::os::windows::io::AsRawHandle) {
     assert_eq!(
         unsafe { WaitForSingleObject(HANDLE(worker.as_raw_handle()), 5_000) },
         WAIT_OBJECT_0,

@@ -14,7 +14,7 @@ fn completion_tail_keeps_job_until_exit_and_preserves_each_result_once() {
         let completed = ready.clone();
         let notify = gate.notify.clone();
         let (start, waiting) = mpsc::channel();
-        let worker = thread::spawn(move || {
+        let worker = otter_core::unwind::spawn_typed_unnamed(move || {
             let _signal = CompletionSignal::new(completed, notify);
             waiting.recv_timeout(WAIT).unwrap();
             match outcome {
@@ -71,7 +71,7 @@ fn panicking_request_notification_discards_packet_before_completion_notification
         notify: Arc::new(|| panic!("injected request notification panic")),
     };
     let worker_port = port.clone();
-    let worker = thread::spawn(move || {
+    let worker = otter_core::unwind::spawn_typed_unnamed(move || {
         let _signal = CompletionSignal::new(completed, notify);
         let _published = Published(worker_port.mailbox.clone());
         worker_port

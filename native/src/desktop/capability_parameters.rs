@@ -30,11 +30,11 @@ impl Edit {
         })
     }
     fn text(&self) -> Result<String> {
-        let value: Map<String, Value> = self
-            .candidate
-            .entries()
-            .filter_map(|(id, value)| value.map(|v| (id.into(), v.clone())))
-            .collect();
+        let value = otter_core::btree::json_map(
+            self.candidate
+                .entries()
+                .filter_map(|(id, value)| value.map(|v| (id.into(), v.clone()))),
+        );
         // Use compact JSON so formatting whitespace cannot inflate accepted state beyond the input limit.
         let text = serde_json::to_string(&value).map_err(|_| invalid())?;
         if text.len() > MAX_TEXT {

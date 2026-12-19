@@ -4,8 +4,8 @@ use crate::{session_projection_scope::Scope, session_source::Source, workspace_i
 #[path = "projection_account_scene_patch.rs"]
 mod patch;
 pub const FIELD: &str = "otterNativeAccountProjection";
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Binding {
     schema: u32,
     scope: Scope,
@@ -16,6 +16,19 @@ pub struct Binding {
     revision: u64,
     digest: String,
     stopped: bool,
+}
+otter_core::impl_json_object! {
+    for Binding (deny_unknown) {
+        req "schema" => schema: u32,
+        req "scope" => scope: Scope,
+        req "loomOrigin" => loom_origin: String,
+        req "accountDevice" => account_device: String,
+        req "localUnit" => local_unit: String,
+        req "envelope" => envelope: Envelope,
+        req "revision" => revision: u64,
+        req "digest" => digest: String,
+        req "stopped" => stopped: bool,
+    }
 }
 impl Binding {
     pub fn sent(
@@ -230,7 +243,7 @@ impl Index {
             .ok_or(Error::Response)?
             .scope();
         let root: std::collections::BTreeMap<&str, &serde_json::value::RawValue> =
-            serde_json::from_slice(source).map_err(|_| Error::Response)?;
+            crate::json_utf8::from_slice(source).map_err(|_| Error::Response)?;
         let rows: Vec<&serde_json::value::RawValue> =
             serde_json::from_str(root.get("stickers").ok_or(Error::Response)?.get())
                 .map_err(|_| Error::Response)?;

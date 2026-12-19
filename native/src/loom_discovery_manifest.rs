@@ -1,6 +1,5 @@
 //! Bounded discovery-manifest parsing; return only validated bridge identity, without discovery-path trust or public credential serialization.
 use crate::loom_bridge_identity::Identity;
-use serde::Deserialize;
 use std::{collections::HashSet, net::IpAddr};
 pub const MAX_BYTES: usize = 1024 * 1024;
 #[derive(Debug, PartialEq)]
@@ -15,8 +14,6 @@ pub enum Error {
 }
 
 // Do not derive Debug/Serialize: raw manifests contain bridge tokens and HTTP bearer credentials.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Manifest {
     schema_version: u32,
     app_id: String,
@@ -25,21 +22,36 @@ struct Manifest {
     pid: Option<u32>,
     started_at: Option<serde_json::Value>,
     transport: Transport,
-    #[serde(default)]
     capabilities: Vec<String>,
     hook_bridge: Option<Bridge>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Manifest (allow_unknown) {
+        req "schemaVersion" => schema_version: u32,
+        req "appId" => app_id: String,
+        req "displayName" => display_name: String,
+        req "version" => version: String,
+        def "pid" => pid: Option<u32>,
+        def "startedAt" => started_at: Option<serde_json::Value>,
+        req "transport" => transport: Transport,
+        def "capabilities" => capabilities: Vec<String>,
+        def "hookBridge" => hook_bridge: Option<Bridge>,
+    }
+}
 struct Transport {
-    #[serde(rename = "type")]
     kind: String,
     base_url: String,
     auth: Option<String>,
     auth_token: Option<String>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Transport (allow_unknown) {
+        req "type" => kind: String,
+        req "baseUrl" => base_url: String,
+        def "auth" => auth: Option<String>,
+        def "authToken" => auth_token: Option<String>,
+    }
+}
 struct Bridge {
     protocol: String,
     instance_id: String,
@@ -47,6 +59,16 @@ struct Bridge {
     certificate_der_base64: String,
     certificate_sha256: String,
     auth_token: String,
+}
+otter_core::impl_json_object! {
+    for Bridge (allow_unknown) {
+        req "protocol" => protocol: String,
+        req "instanceId" => instance_id: String,
+        req "endpoint" => endpoint: String,
+        req "certificateDerBase64" => certificate_der_base64: String,
+        req "certificateSha256" => certificate_sha256: String,
+        req "authToken" => auth_token: String,
+    }
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Identity, Error> {
@@ -83,7 +105,7 @@ fn validated(bytes: &[u8]) -> Result<Manifest, Error> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::TooLarge);
     }
-    let manifest: Manifest = serde_json::from_slice(bytes).map_err(|_| Error::Parse)?;
+    let manifest: Manifest = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Parse)?;
     if manifest.schema_version != 1
         || manifest.app_id != "loom"
         || manifest.display_name.trim().is_empty()

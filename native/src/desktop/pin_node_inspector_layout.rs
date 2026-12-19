@@ -158,3 +158,37 @@ pub(in crate::desktop) fn hit_test(
     }
     Some(HitPart::RowBody(idx))
 }
+
+pub(in crate::desktop) fn scrollbar_metrics(
+    layout: &Layout,
+    row_count: usize,
+    scroll: i32,
+    dpi: u32,
+) -> Option<(RECT, RECT, i32, i32)> {
+    let list_h = (layout.list.bottom - layout.list.top).max(1);
+    let content_h = (row_count as i32) * layout.row_stride;
+    if content_h <= list_h {
+        return None;
+    }
+    let min_thumb = px(16, dpi).min(list_h);
+    let thumb_h = ((i64::from(list_h) * i64::from(list_h)) / i64::from(content_h))
+        .clamp(i64::from(min_thumb), i64::from(list_h)) as i32;
+    let max_scroll = (content_h - list_h).max(1);
+    let travel = (list_h - thumb_h).max(0);
+    let thumb_y = layout.scroll_track.top
+        + ((i64::from(scroll.clamp(0, max_scroll)) * i64::from(travel)) / i64::from(max_scroll))
+            as i32;
+    let hit_track = RECT {
+        left: layout.list.right,
+        top: layout.scroll_track.top,
+        right: layout.scroll_track.right,
+        bottom: layout.scroll_track.bottom,
+    };
+    let thumb = RECT {
+        left: layout.scroll_track.left,
+        top: thumb_y,
+        right: layout.scroll_track.right,
+        bottom: thumb_y + thumb_h,
+    };
+    Some((hit_track, thumb, max_scroll, travel))
+}

@@ -44,7 +44,7 @@ pub fn run(command: Command) -> Result<()> {
         let outputs = crate::tile_outputs::enumerate().map_err(fail)?;
         println!(
             "{}",
-            serde_json::to_string(&outputs).map_err(|_| fail("Tile output JSON"))?
+            otter_core::json_utf8::to_string(&outputs).map_err(|_| fail("Tile output JSON"))?
         );
         return Ok(());
     }

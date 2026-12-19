@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn palette_rank_preserves_tied_colors_and_remainder_priority() {
+    for n in 0..=CLUSTERS {
+        for mut pattern in 0..3_usize.pow(n as u32) {
+            let mut rows = Vec::new();
+            for i in 0..n {
+                rows.push((i, pattern % 3));
+                pattern /= 3;
+            }
+            let mut expected = rows.clone();
+            expected.sort_by_key(|&(_, weight)| std::cmp::Reverse(weight));
+            rank(&mut rows, |&(_, weight)| weight);
+            assert_eq!(rows, expected);
+        }
+    }
+    let equal = [Cluster {
+        count: 1,
+        ..Cluster::default()
+    }; 6];
+    assert_eq!(shares(&equal, 100), [17, 17, 17, 17, 16, 16]);
+    assert_eq!(shares(&equal, 1000), [167, 167, 167, 167, 166, 166]);
+}
+
+#[test]
 fn palette_oklab_extracts_six_real_colors_without_transparent_padding_or_noise() {
     let expected = [
         ([15, 23, 42], 34),

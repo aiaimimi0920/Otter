@@ -24,7 +24,7 @@ fn cancelled_worker_keeps_single_owner_without_blocking_input_or_releasing_new_c
         let (release, wait_release) = mpsc::channel();
         let timed_out = Arc::new(AtomicBool::new(false));
         let observed = timed_out.clone();
-        let worker = std::thread::spawn(move || {
+        let worker = otter_core::unwind::spawn_typed_unnamed(move || {
             if wait_release.recv_timeout(Duration::from_secs(5)).is_err() {
                 observed.store(true, Ordering::Release);
             }
@@ -80,7 +80,7 @@ fn destroy_cancels_but_leaves_unfinished_worker_for_owner_transfer() {
         let state = state();
         let signal = Arc::new(AtomicBool::new(false));
         let (release, wait_release) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
+        let worker = otter_core::unwind::spawn_typed_unnamed(move || {
             let _ = wait_release.recv_timeout(Duration::from_secs(5));
             Ok(None)
         });

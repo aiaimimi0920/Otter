@@ -50,6 +50,25 @@ pub fn unpremultiply_bgra_row(source: &[u8], target: &mut [u8]) {
     }
 }
 
+/// Convert a row of premultiplied BGRA8 pixels into straight RGBA8 pixels (for streaming PNG encoding).
+/// Transparent pixels (`a == 0`) clear RGB to `0` so stale premultiplied residuals never leak.
+#[inline(never)]
+pub fn unpremultiply_pbgra_to_rgba_row(source: &[u8], target: &mut [u8]) {
+    for (src, dst) in source.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
+        let a = src[3];
+        if a == 255 {
+            dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
+        } else if a == 0 {
+            dst.copy_from_slice(&[0, 0, 0, 0]);
+        } else {
+            dst[0] = unpremultiply_channel(src[2], a);
+            dst[1] = unpremultiply_channel(src[1], a);
+            dst[2] = unpremultiply_channel(src[0], a);
+            dst[3] = a;
+        }
+    }
+}
+
 /// Convert premultiplied BGRA8 pixels in place into straight RGBA8 pixels (for lossless PNG encoding).
 /// Transparent pixels (`a == 0`) clear RGB to `0` so stale premultiplied residuals never leak.
 pub fn unpremultiply_pbgra_to_rgba_in_place(pixels: &mut [u8]) {
@@ -127,7 +146,10 @@ mod tests {
     fn in_place_rgba_pbgra_conversions_preserve_valid_premultiplied_values() {
         let mut buf = vec![0, 0, 0, 0, 10, 20, 30, 255, 25, 50, 100, 128];
         let original = buf.clone();
+        let mut row_out = vec![99u8; original.len()];
+        unpremultiply_pbgra_to_rgba_row(&original, &mut row_out);
         unpremultiply_pbgra_to_rgba_in_place(&mut buf);
+        assert_eq!(row_out, buf);
         assert_eq!(&buf[0..4], &[0, 0, 0, 0]);
         assert_eq!(&buf[4..8], &[30, 20, 10, 255]);
         premultiply_rgba_to_pbgra_in_place(&mut buf);

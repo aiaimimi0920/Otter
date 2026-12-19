@@ -110,7 +110,11 @@ impl Prepared {
             None
         } else {
             let value = serde_json::to_value(self.attachments).map_err(|_| Error::Wire)?;
-            if serde_json::to_vec(&value).map_err(|_| Error::Wire)?.len() > catalog::MAX_BYTES {
+            if otter_core::json_utf8::to_vec(&value)
+                .map_err(|_| Error::Wire)?
+                .len()
+                > catalog::MAX_BYTES
+            {
                 return Err(Error::Limit);
             }
             Some(value)

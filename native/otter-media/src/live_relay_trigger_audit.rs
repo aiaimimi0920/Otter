@@ -3,7 +3,6 @@ use crate::{
     live_relay_observation::Source,
     live_relay_viewer_identity::{identifier, parse},
 };
-use serde::Deserialize;
 use std::{collections::VecDeque, sync::Arc};
 pub const MAX_AUDITS: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,15 +11,16 @@ pub enum Error {
     Invalid,
     Limit,
 }
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Fired,
     Skipped,
     Failed,
 }
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Outcome { "fired" => Fired, "skipped" => Skipped, "failed" => Failed }
+}
+#[derive(Debug, PartialEq, Eq)]
 pub struct Audit {
     pub trigger_id: String,
     pub binding_id: String,
@@ -35,6 +35,23 @@ pub struct Audit {
     pub authorized_by: String,
     pub action_request_id: Option<String>,
     pub reason: Option<String>,
+}
+otter_core::impl_json_object! {
+    for Audit (deny_unknown) {
+        req "triggerId" => trigger_id: String,
+        req "bindingId" => binding_id: String,
+        req "conditionRevision" => condition_revision: u64,
+        req "observationId" => observation_id: String,
+        req "observationSequence" => observation_sequence: u64,
+        req "sourceDeviceId" => source_device_id: String,
+        req "observationSource" => observation_source: Source,
+        req "idempotencyKey" => idempotency_key: String,
+        req "outcome" => outcome: Outcome,
+        req "evaluatedAtMs" => evaluated_at_ms: u64,
+        req "authorizedBy" => authorized_by: String,
+        def "actionRequestId" => action_request_id: Option<String>,
+        def "reason" => reason: Option<String>,
+    }
 }
 impl Audit {
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
@@ -78,12 +95,14 @@ impl Audit {
 pub struct Audits {
     values: VecDeque<Arc<Audit>>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Snapshot {
     // Compatible with mainline: older services may omit audit snapshots, but null/wrong types still fail.
-    #[serde(default)]
     trigger_audits: Vec<Audit>,
+}
+otter_core::impl_json_object! {
+    for Snapshot (allow_unknown) {
+        def "triggerAudits" => trigger_audits: Vec<Audit>,
+    }
 }
 impl Audits {
     pub fn from_snapshot(bytes: &[u8]) -> Result<Self, Error> {

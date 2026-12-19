@@ -48,11 +48,12 @@ fn prepare_with(
     reserve: impl Fn(usize) -> Option<Lease>,
     encode: impl FnOnce(u32, u32, &Pixels, &AtomicBool) -> Result<Pixels>,
 ) -> Result<Prepared> {
-    let (image, straight) = convert(frame, &|| cancel.load(Ordering::Acquire), reserve)?;
+    let stopped = crate::blur::cancel_check(cancel);
+    let (image, straight) = convert(frame, &stopped, reserve)?;
     let png = encode(image.width, image.height, &straight, cancel)?;
     drop(straight);
     // Check again after WIC returns: late cancellation must publish neither half a result nor a successful PNG.
-    check(&|| cancel.load(Ordering::Acquire))?;
+    check(&stopped)?;
     Ok(Prepared { image, png })
 }
 

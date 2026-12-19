@@ -23,7 +23,7 @@ impl<'a> PreparedScene<'a> {
         self.passes
     }
 }
-fn equivalent(a: &BTreeMap<String, Intrinsic>, b: &BTreeMap<String, Intrinsic>) -> bool {
+fn equivalent(a: &HashMap<String, Intrinsic>, b: &HashMap<String, Intrinsic>) -> bool {
     a.len() == b.len()
         && a.iter().all(|(id, a)| {
             b.get(id).is_some_and(|b| {
@@ -69,7 +69,7 @@ impl<'scene> NativeMeasure<'scene, '_> {
                 .map_err(|_| Error::new(E_FAIL, "Surface tree layout failed"))?;
             let text = self.text_frame(&tree)?;
             let images = self.image_feedback(&tree, context)?;
-            let next = text
+            let next: HashMap<String, Intrinsic> = text
                 .items()
                 .iter()
                 .map(|item| {

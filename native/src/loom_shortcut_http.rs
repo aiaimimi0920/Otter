@@ -8,7 +8,7 @@ impl Control<'_> {
         report: &crate::loom_pin_interaction_protocol::Report,
     ) -> Result<crate::loom_pin_interaction_protocol::Snapshot, Error> {
         use crate::loom_pin_interaction_protocol::{Snapshot, ENDPOINT, HTTP_TIMEOUT, MAX_JSON};
-        let body = serde_json::to_vec(report).map_err(|_| Error::Input)?;
+        let body = crate::json_utf8::to_vec(report).map_err(|_| Error::Input)?;
         if body.len() > MAX_JSON {
             return Err(Error::Input);
         }
@@ -30,7 +30,7 @@ impl Control<'_> {
     }
 
     pub(crate) fn report_shortcuts(&self, loom: &str, report: &Report) -> Result<Snapshot, Error> {
-        let body = serde_json::to_vec(report).map_err(|_| Error::Input)?;
+        let body = crate::json_utf8::to_vec(report).map_err(|_| Error::Input)?;
         if body.len() > MAX_JSON {
             return Err(Error::Input);
         }

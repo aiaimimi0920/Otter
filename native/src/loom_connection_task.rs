@@ -1,10 +1,10 @@
 //! Shared task-reclamation boundary for connect/disconnect; completion notices neither deliver credentials nor prove thread exit.
 use super::{Cancel, Error};
 use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify};
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
     sync::{atomic::AtomicBool, Arc},
-    thread::JoinHandle,
     time::Instant,
 };
 
@@ -19,7 +19,7 @@ impl<T> Drop for Task<T> {
     fn drop(&mut self) {
         if let Some(thread) = self.thread.take() {
             self.cancel.cancel();
-            let _ = thread.join();
+            let _ = thread.join_any();
         }
     }
 }
@@ -34,20 +34,18 @@ impl<T: Send + 'static> Task<T> {
         let stop = cancel.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
-        let thread = std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                // Clean up registered sockets; FnOnce credentials and connection-local resources are also destroyed before notification.
-                struct Clear<'a>(&'a Cancel);
-                impl Drop for Clear<'_> {
-                    fn drop(&mut self) {
-                        self.0.clear();
-                    }
+        let thread = spawn_typed(name, move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            // Clean up registered sockets; FnOnce credentials and connection-local resources are also destroyed before notification.
+            struct Clear<'a>(&'a Cancel);
+            impl Drop for Clear<'_> {
+                fn drop(&mut self) {
+                    self.0.clear();
                 }
-                let _clear = Clear(&stop);
-                work(&stop)
-            })?;
+            }
+            let _clear = Clear(&stop);
+            work(&stop)
+        })?;
         Ok(Self {
             cancel,
             ready,
@@ -56,16 +54,19 @@ impl<T: Send + 'static> Task<T> {
     }
 }
 
-impl<T> Task<T> {
-    pub(super) fn deadline(&self) -> Option<Instant> {
-        self.thread.as_ref()?;
-        reap_deadline(&self.ready)
-    }
+impl<T: 'static> Task<T> {
     pub(super) fn poll(&mut self) -> Option<Result<T, Error>> {
         if !self.thread.as_ref()?.is_finished() {
             return None;
         }
         Some(self.thread.take()?.join().unwrap_or(Err(Error::Worker)))
+    }
+}
+
+impl<T> Task<T> {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.thread.as_ref()?;
+        reap_deadline(&self.ready)
     }
     #[cfg(test)]
     pub(super) fn test_wait_finished(&self) {

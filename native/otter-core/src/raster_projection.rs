@@ -2,9 +2,51 @@
 use crate::{
     blur::BlurError,
     crop_geometry::Rect,
+    image_projection::{covered_pixels, Projection, Sampling},
     pixels::{self, Pixels},
     viewport::checked_image_bytes,
 };
+
+pub fn project_atomic(
+    source: &Pixels,
+    source_size: (u32, u32),
+    target_size: (u32, u32),
+    placement: Rect,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    project_region_atomic(
+        source,
+        source_size,
+        target_size,
+        crate::image_projection::Projection {
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: source_size.0 as f64,
+                height: source_size.1 as f64,
+            },
+            target: placement,
+        },
+        cancel,
+    )
+}
+
+#[inline(never)]
+pub fn project_region_atomic(
+    source: &Pixels,
+    source_size: (u32, u32),
+    target_size: (u32, u32),
+    mapping: crate::image_projection::Projection,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    project_region_ref(
+        source,
+        source_size,
+        target_size,
+        mapping,
+        &crate::blur::cancel_check(cancel),
+    )
+}
 
 pub fn project(
     source: &Pixels,
@@ -38,7 +80,17 @@ pub fn project_region(
     mapping: crate::image_projection::Projection,
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixels, BlurError> {
-    use crate::image_projection::{Projection, Sampling};
+    project_region_ref(source, source_size, target_size, mapping, &cancelled)
+}
+
+#[inline(never)]
+pub fn project_region_ref(
+    source: &Pixels,
+    source_size: (u32, u32),
+    target_size: (u32, u32),
+    mapping: crate::image_projection::Projection,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Pixels, BlurError> {
     let bytes = checked_image_bytes(target_size.0, target_size.1).ok_or(BlurError::InvalidInput)?;
     if checked_image_bytes(source_size.0, source_size.1) != Some(source.len())
         || [mapping.source, mapping.target].iter().any(|r| {
@@ -89,24 +141,96 @@ pub fn project_region(
     let Sampling::Region(projection) = projection else {
         return Ok(Pixels::from_reserved(output, lease));
     };
-    let placement = projection.target;
-    let region = projection.source;
-    let (width, height) = target_size;
-    let (sw, sh) = source_size;
-    let right_edge = placement.x + placement.width;
-    let bottom_edge = placement.y + placement.height;
-    let cols = crate::image_projection::covered_pixels(placement.x, right_edge, width);
-    let rows = if cols.is_empty() {
-        0..0
-    } else {
-        crate::image_projection::covered_pixels(placement.y, bottom_edge, height)
-    };
-    // Performance audit optimization:
-    // Column sample coordinates `(x0, x1, fx)` and horizontal edge coverage `(right - left)` are invariant across
-    // all rows `y`, but IEEE-754 floating-point rules prevented LLVM from hoisting `/ placement.width` (~8.29M `divsd`
-    // instructions per 4K frame). Precompute a budgeted column table like `raster_flip_resize`, falling back to inline
-    // evaluation if the pixel budget is tight so saves/projections never fail prematurely.
-    let col_sample = |x: u32| -> Option<(usize, usize, f64, f64)> {
+    sample_into::<false>(
+        source,
+        source_size,
+        &mut output,
+        target_size,
+        projection,
+        cancelled,
+    )?;
+    Ok(Pixels::from_reserved(output, lease))
+}
+
+// Both callers validate their own geometry and buffer sizes. A projection
+// writes into transparent black; a framed effect blends over a base copy.
+pub(crate) fn sample_into<const OVER: bool>(
+    source: &[u8],
+    source_size: (u32, u32),
+    output: &mut [u8],
+    target_size: (u32, u32),
+    projection: Projection,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), BlurError> {
+    let plan = Plan::new(source_size, target_size, projection);
+    let stride = target_size.0 as usize * 4;
+    for y in plan.rows.clone() {
+        if cancelled() {
+            return Err(BlurError::Cancelled);
+        }
+        let start = y as usize * stride;
+        plan.paint_row::<OVER>(source, y, &mut output[start..start + stride]);
+    }
+    if cancelled() {
+        return Err(BlurError::Cancelled);
+    }
+    Ok(())
+}
+
+type Column = (usize, usize, f64, f64);
+struct Plan {
+    size: (u32, u32),
+    mapping: Projection,
+    cols: std::ops::Range<u32>,
+    rows: std::ops::Range<u32>,
+    table: Option<(Vec<Option<Column>>, crate::byte_budget::Lease)>,
+}
+
+impl Plan {
+    // Keep allocation and sampling independent of the caller's stop callback.
+    #[inline(never)]
+    fn new(size: (u32, u32), target: (u32, u32), mapping: Projection) -> Self {
+        let r = mapping.target;
+        let cols = covered_pixels(r.x, r.x + r.width, target.0);
+        let rows = if cols.is_empty() {
+            0..0
+        } else {
+            covered_pixels(r.y, r.y + r.height, target.1)
+        };
+        let mut plan = Self {
+            size,
+            mapping,
+            cols,
+            rows,
+            table: None,
+        };
+        if !plan.rows.is_empty() {
+            plan.table = plan.cache_columns();
+        }
+        plan
+    }
+
+    // Optional cache only: a tight shared budget falls back to the exact same
+    // coordinate calculation, without allocating an intermediate scaled image.
+    fn cache_columns(&self) -> Option<(Vec<Option<Column>>, crate::byte_budget::Lease)> {
+        let bytes = size_of::<Option<Column>>();
+        let mut lease = pixels::reserve(self.cols.len() * bytes)?;
+        let mut table = Vec::new();
+        table.try_reserve_exact(self.cols.len()).ok()?;
+        if !lease.grow_to(table.capacity() * bytes) {
+            return None;
+        }
+        table.extend(self.cols.clone().map(|x| self.column(x)));
+        Some((table, lease))
+    }
+
+    fn column(&self, x: u32) -> Option<Column> {
+        let sw = self.size.0;
+        let Projection {
+            source: region,
+            target: placement,
+        } = self.mapping;
+        let right_edge = placement.x + placement.width;
         let left = (x as f64).max(placement.x);
         let right = (x as f64 + 1.0).min(right_edge);
         if right <= left {
@@ -123,35 +247,22 @@ pub fn project_region(
             sx - x0 as f64,
             right - left,
         ))
-    };
-    let table_bytes = cols.len() * std::mem::size_of::<Option<(usize, usize, f64, f64)>>();
-    let x_table = (!rows.is_empty() && table_bytes > 0)
-        .then(|| {
-            let mut table_lease = pixels::reserve(table_bytes)?;
-            let mut vec = Vec::new();
-            vec.try_reserve_exact(cols.len()).ok()?;
-            if !table_lease
-                .grow_to(vec.capacity() * std::mem::size_of::<Option<(usize, usize, f64, f64)>>())
-            {
-                return None;
-            }
-            for x in cols.clone() {
-                vec.push(col_sample(x));
-            }
-            Some((vec, table_lease))
-        })
-        .flatten();
-    let sw_bytes = sw as usize * 4;
-    let out_stride = width as usize * 4;
-    for y in rows {
-        if cancelled() {
-            return Err(BlurError::Cancelled);
-        }
+    }
+
+    #[inline(never)]
+    fn paint_row<const OVER: bool>(&self, source: &[u8], y: u32, out_row: &mut [u8]) {
+        let (sw, sh) = self.size;
+        let sw_bytes = sw as usize * 4;
+        let Projection {
+            source: region,
+            target: placement,
+        } = self.mapping;
+        let bottom_edge = placement.y + placement.height;
         let top = (y as f64).max(placement.y);
         let bottom = (y as f64 + 1.0).min(bottom_edge);
         let height_cov = bottom - top;
         if height_cov <= 0.0 {
-            continue;
+            return;
         }
         let sy = (region.y
             + ((top + bottom) * 0.5 - placement.y) * region.height / placement.height
@@ -163,11 +274,12 @@ pub fn project_region(
         let wy0 = 1.0 - fy;
         let row0 = &source[y0 * sw_bytes..(y0 + 1) * sw_bytes];
         let row1 = &source[y1 * sw_bytes..(y1 + 1) * sw_bytes];
-        let out_row = &mut output[y as usize * out_stride..(y as usize + 1) * out_stride];
-        for (idx, x) in cols.clone().enumerate() {
-            let sample = match &x_table {
+        let pixels =
+            &mut out_row.as_chunks_mut::<4>().0[self.cols.start as usize..self.cols.end as usize];
+        for (idx, dst) in pixels.iter_mut().enumerate() {
+            let sample = match &self.table {
                 Some((vec, _)) => vec[idx],
-                None => col_sample(x),
+                None => self.column(self.cols.start + idx as u32),
             };
             let Some((x0_b, x1_b, fx, width_cov)) = sample else {
                 continue;
@@ -178,23 +290,71 @@ pub fn project_region(
             let p10 = &row0[x1_b..x1_b + 4];
             let p01 = &row1[x0_b..x0_b + 4];
             let p11 = &row1[x1_b..x1_b + 4];
-            let dst = &mut out_row[x as usize * 4..x as usize * 4 + 4];
+            let mut sampled = [0u8; 4];
             for channel in 0..4 {
                 let a = p00[channel] as f64 * wx0 + p10[channel] as f64 * fx;
                 let b = p01[channel] as f64 * wx0 + p11[channel] as f64 * fx;
-                dst[channel] = ((a * wy0 + b * fy) * coverage).round().clamp(0.0, 255.0) as u8;
+                sampled[channel] = ((a * wy0 + b * fy) * coverage).round() as u8;
+            }
+            if OVER {
+                if sampled == [0; 4] {
+                    continue;
+                }
+                let keep = 255 - sampled[3];
+                for i in 0..4 {
+                    dst[i] = sampled[i].saturating_add(crate::layer_raster::mul(dst[i], keep));
+                }
+            } else {
+                *dst = sampled;
             }
         }
     }
-    if cancelled() {
-        return Err(BlurError::Cancelled);
-    }
-    Ok(Pixels::from_reserved(output, lease))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uncached_sampling_preserves_fractional_edges_and_source_over() {
+        let mapping = Projection {
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 2.0,
+                height: 1.0,
+            },
+            target: Rect {
+                x: 0.5,
+                y: 0.0,
+                width: 2.0,
+                height: 1.0,
+            },
+        };
+        let mut plan = Plan::new((2, 1), (4, 1), mapping);
+        assert!(plan.table.is_some());
+        let source = [0, 0, 48, 64, 80, 40, 0, 128];
+        for cached in [true, false] {
+            if !cached {
+                // Simulate denied column storage without exhausting the shared pool.
+                plan.table = None;
+            }
+            let mut projected = [0; 16];
+            plan.paint_row::<false>(&source, 0, &mut projected);
+            assert_eq!(
+                projected,
+                [0, 0, 24, 32, 40, 20, 24, 96, 40, 20, 0, 64, 0, 0, 0, 0],
+                "cached={cached}"
+            );
+            let mut blended = [255; 16];
+            plan.paint_row::<true>(&source, 0, &mut blended);
+            assert_eq!(
+                blended,
+                [223, 223, 247, 255, 199, 179, 183, 255, 231, 211, 191, 255, 255, 255, 255, 255],
+                "cached={cached}"
+            );
+        }
+    }
+
     #[test]
     fn identity_shares_storage_and_letterbox_remains_transparent() {
         let source: Pixels = [20, 40, 60, 128].repeat(4).into();

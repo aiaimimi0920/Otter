@@ -16,14 +16,12 @@ pub(super) fn load_inputs(
                     let Some(file) = local_clipboard_file(&path) else {
                         continue;
                     };
-                    if let Ok(Some(animation)) =
-                        super::decode::animation_from_file(file, &|| cancel.load(Ordering::Acquire))
+                    let stopped = crate::blur::cancel_check(cancel);
+                    if let Ok(Some(animation)) = super::decode::animation_from_file(file, &stopped)
                     {
-                        return super::decode::decoded(animation, || {
-                            cancel.load(Ordering::Acquire)
-                        })
-                        .map(|pin| Some(vec![pin]))
-                        .map_err(|error| error.to_string());
+                        return super::decode::decoded(animation, stopped)
+                            .map(|pin| Some(vec![pin]))
+                            .map_err(|error| error.to_string());
                     }
                 }
             }

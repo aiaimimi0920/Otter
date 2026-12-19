@@ -1,11 +1,11 @@
 //! Single-task owner for drag-out snapshots; no HWND/clipboard operations, and unpublished staging is reclaimed on cancellation/Drop.
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 
 struct DeferredHistoryOriginal {
@@ -144,9 +144,7 @@ impl Job {
             .ok_or("Native output worker limit reached")?;
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-drag-prepare".into())
-            .spawn(move || prepare(input, &signal))
+        let worker = spawn_typed("otter-drag-prepare", move || prepare(input, &signal))
             .map_err(|error| error.to_string())?;
         Ok(Self {
             _permit: permit,

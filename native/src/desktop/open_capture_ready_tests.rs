@@ -31,7 +31,7 @@ fn image() -> super::super::super::image::Image {
 fn install(state: &State, wait_for_cancel: bool) -> Arc<AtomicBool> {
     let cancel = Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = otter_core::unwind::spawn_typed_unnamed(move || {
         let deadline = Instant::now() + Duration::from_secs(3);
         while wait_for_cancel && !signal.load(Ordering::Acquire) {
             assert!(Instant::now() < deadline, "worker was not cancelled");

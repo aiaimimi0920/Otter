@@ -5,29 +5,30 @@ pub(crate) struct VideoPolicy {
     pub h264_allowed: bool,
     pub keyframe_sequence: u64,
 }
-#[derive(serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum Wire {
-    VideoPolicy {
-        epoch: u64,
-        h264_allowed: bool,
-        keyframe_sequence: u64,
-    },
+struct Wire<'a> {
+    kind: std::borrow::Cow<'a, str>,
+    epoch: u64,
+    h264_allowed: bool,
+    keyframe_sequence: u64,
+}
+otter_core::impl_json_object! {
+    for Wire<'a> (deny_unknown) {
+        req "type" => kind: std::borrow::Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "epoch" => epoch: u64,
+        req "h264_allowed" => h264_allowed: bool,
+        req "keyframe_sequence" => keyframe_sequence: u64,
+    }
 }
 impl VideoPolicy {
     pub(super) fn parse(text: &str) -> Option<Self> {
         if text.len() > 256 {
             return None;
         }
-        let Wire::VideoPolicy {
-            epoch,
-            h264_allowed,
-            keyframe_sequence,
-        } = serde_json::from_str(text).ok()?;
-        (epoch > 0).then_some(Self {
-            epoch,
-            h264_allowed,
-            keyframe_sequence,
+        let wire: Wire<'_> = serde_json::from_str(text).ok()?;
+        (wire.kind == "video_policy" && wire.epoch > 0).then_some(Self {
+            epoch: wire.epoch,
+            h264_allowed: wire.h264_allowed,
+            keyframe_sequence: wire.keyframe_sequence,
         })
     }
 }

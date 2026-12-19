@@ -1,11 +1,17 @@
 //! Private text-input carrier containing only bounded values/targets/phases, never remote actions, credentials, or HWNDs.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io;
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum InputPhase {
     Input,
     Change,
+}
+otter_core::impl_json_enum! {
+    for InputPhase {
+        "input" => Input,
+        "change" => Change,
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -38,12 +44,18 @@ mod tests {
         }
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct TextInput {
     pub target: String,
     pub phase: InputPhase,
     pub value: String,
+}
+otter_core::impl_json_object! {
+    for TextInput (deny_unknown) {
+        req "target" => target: String,
+        req "phase" => phase: InputPhase,
+        req "value" => value: String,
+    }
 }
 impl TextInput {
     pub fn validate(&self) -> io::Result<()> {

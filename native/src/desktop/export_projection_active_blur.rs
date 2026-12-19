@@ -174,7 +174,7 @@ fn prepare_spec(
         width: geometry.logical.width,
         height: geometry.logical.height,
     });
-    let composed = crate::raster_source::compose_in_frame(
+    let composed = crate::raster_source::compose_in_frame_atomic(
         &crate::erase_layers::Layers {
             size: output,
             base: sampled.pixels,
@@ -187,7 +187,7 @@ fn prepare_spec(
             width: visible.width * sx,
             height: visible.height * sy,
         }),
-        || cancel.load(Ordering::Acquire),
+        cancel,
     )
     .map_err(failure)?;
     // clip constrains all sampled colors, not only the base; otherwise raster annotations outside clip convolve into it.
@@ -221,12 +221,11 @@ fn prepare_spec(
     } else {
         composed
     };
-    let cancelled = || cancel.load(Ordering::Acquire);
     let scale = (sx as f32, sy as f32);
     let pixels = if spotlight {
-        crate::blur::spotlight_scaled(&composed, output, strength, scale, cancelled)
+        crate::blur::scaled::spotlight_scaled_atomic(&composed, output, strength, scale, cancel)
     } else {
-        crate::blur::region_scaled(
+        crate::blur::scaled::region_scaled_atomic(
             &composed,
             output,
             crate::blur::Region {
@@ -237,7 +236,7 @@ fn prepare_spec(
             },
             strength,
             scale,
-            cancelled,
+            cancel,
         )
     }
     .map_err(failure)?;

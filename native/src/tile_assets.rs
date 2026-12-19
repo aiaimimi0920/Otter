@@ -7,11 +7,12 @@ use crate::{
 };
 #[path = "tile_assets_live.rs"]
 pub(crate) mod live;
+use otter_core::channel as mpsc;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        Arc,
     },
     thread::JoinHandle,
 };
@@ -57,49 +58,47 @@ impl Assets {
         let interrupts = crate::tile_live_socket::Interrupts::default();
         let revoked = interrupts.clone();
         let ended = shared.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-tile-images".into())
-            .spawn(move || {
-                use windows::Win32::System::Com::*;
-                if let Err(error) = initialize().ok() {
-                    let _ = ready.send(Err(error));
-                    return;
-                }
-                struct Com;
-                impl Drop for Com {
-                    fn drop(&mut self) {
-                        unsafe {
-                            CoUninitialize();
-                        }
+        let thread = otter_core::unwind::spawn_named("otter-tile-images", move || {
+            use windows::Win32::System::Com::*;
+            if let Err(error) = initialize().ok() {
+                let _ = ready.send(Err(error));
+                return;
+            }
+            struct Com;
+            impl Drop for Com {
+                fn drop(&mut self) {
+                    unsafe {
+                        CoUninitialize();
                     }
                 }
-                let _com = Com;
-                if ready.send(Ok(())).is_err() {
-                    return;
+            }
+            let _com = Com;
+            if ready.send(Ok(())).is_err() {
+                return;
+            }
+            let mut cache = BTreeMap::new();
+            while let Ok(job) = receiver.recv() {
+                if shared.lock().stopped {
+                    break;
                 }
-                let mut cache = BTreeMap::new();
-                while let Ok(job) = receiver.recv() {
-                    if shared.lock().stopped {
-                        break;
-                    }
-                    let result = live::run(
-                        &client,
-                        &token,
-                        &art_token,
-                        &shared,
-                        &job,
-                        &mut cache,
-                        &interrupts,
-                    );
-                    if let Err(reason) = result {
-                        shared.unavailable(job.generation, &job.key, reason);
-                    }
-                    active.store(false, Ordering::Release);
-                    if result.is_err() && !shared.wait(std::time::Duration::from_secs(2)) {
-                        break;
-                    }
+                let result = live::run(
+                    &client,
+                    &token,
+                    &art_token,
+                    &shared,
+                    &job,
+                    &mut cache,
+                    &interrupts,
+                );
+                if let Err(reason) = result {
+                    shared.unavailable(job.generation, &job.key, reason);
                 }
-            })?;
+                active.store(false, Ordering::Release);
+                if result.is_err() && !shared.wait(std::time::Duration::from_secs(2)) {
+                    break;
+                }
+            }
+        })?;
         // Only the background presenter waits for COM initialization; reap failed threads first without starting Wall network requests.
         if let Err(error) = startup
             .recv()

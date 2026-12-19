@@ -53,41 +53,48 @@ impl<'a> Entry<'a> {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Envelope<'a> {
-    #[serde(default)]
     document_schema_version: u32,
-    #[serde(default)]
     otter_native_layer_format: u32,
-    #[serde(default, borrow)]
     recycle_bin: Option<&'a RawValue>,
-    #[serde(default, borrow)]
     reference_library: Option<&'a RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Envelope<'a> (allow_unknown) {
+        def "documentSchemaVersion" => document_schema_version: u32,
+        def "otterNativeLayerFormat" => otter_native_layer_format: u32,
+        def "recycleBin" => recycle_bin: Option<&'a RawValue>,
+        def "referenceLibrary" => reference_library: Option<&'a RawValue>,
+    }
+}
 struct Record<'a> {
-    #[serde(borrow)]
     entry_id: Cow<'a, str>,
-    #[serde(borrow)]
     source_sticker_id: Cow<'a, str>,
-    #[serde(borrow)]
     created_at: Cow<'a, str>,
-    #[serde(borrow)]
     snapshot: &'a RawValue,
 }
-#[derive(Deserialize)]
-struct Records<'a>(#[serde(borrow, deserialize_with = "records")] Vec<&'a RawValue>);
-fn records<'de: 'a, 'a, D: Deserializer<'de>>(decoder: D) -> Result<Vec<&'a RawValue>, D::Error> {
-    crate::session_document::bounded::<D, &'a RawValue, MAX_ENTRIES>(decoder)
+otter_core::impl_json_object! {
+    for Record<'a> (allow_unknown) {
+        req "entryId" => entry_id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "sourceStickerId" => source_sticker_id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "createdAt" => created_at: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        req "snapshot" => snapshot: &'a RawValue,
+    }
+}
+struct Records<'a>(Vec<&'a RawValue>);
+impl<'de: 'a, 'a> Deserialize<'de> for Records<'a> {
+    #[inline]
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        crate::session_document::bounded::<D, &'a RawValue, MAX_ENTRIES>(decoder).map(Self)
+    }
 }
 
 pub fn decode(bytes: &[u8], kind: Kind) -> Result<Library<'_>, String> {
     if bytes.len() > crate::session_document::MAX_SESSION_BYTES {
         return Err("Frozen library session exceeds byte budget".into());
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let envelope: Envelope =
+        crate::json_utf8::from_slice(bytes).map_err(|error| error.to_string())?;
     if !crate::session_document::pin_layers::supported(
         envelope.document_schema_version,
         envelope.otter_native_layer_format,

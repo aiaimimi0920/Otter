@@ -1,12 +1,12 @@
 //! Single background decoding task; COM stays thread-local, result commits validate document identity/revision, and idle periods do not poll.
 use super::{open_image::PreparedDocument, Apartment, State};
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 use windows::{
     core::{w, Error, Result, HSTRING, PCWSTR},
@@ -281,34 +281,31 @@ pub(super) unsafe fn start_positioned(
             let _ = KillTimer(Some(hwnd), OPEN_TIMER);
         },
         |worker_cancel| {
-            std::thread::Builder::new()
-                .name("otter-open".into())
-                .spawn(move || {
-                    let outcome = (|| {
-                        let mut result = load_inputs(input, pinned, &worker_cancel)?;
-                        if let (Some(documents), Some((cursor, request))) = (&mut result, position)
-                        {
-                            for document in documents {
-                                document.paste_origin = Some(cursor);
-                                document.placement = request.clone();
-                            }
+            spawn_typed("otter-open", move || {
+                let outcome = (|| {
+                    let mut result = load_inputs(input, pinned, &worker_cancel)?;
+                    if let (Some(documents), Some((cursor, request))) = (&mut result, position) {
+                        for document in documents {
+                            document.paste_origin = Some(cursor);
+                            document.placement = request.clone();
                         }
-                        Ok(result)
-                    })();
-                    // Best-effort wake: an early poll still sees an unfinished thread.
-                    // The reserved timer will retry without blocking the message loop.
-                    if !worker_cancel.load(Ordering::Acquire) {
-                        let _ = unsafe {
-                            PostMessageW(
-                                Some(HWND(wake_hwnd as *mut _)),
-                                WM_TIMER,
-                                WPARAM(OPEN_TIMER),
-                                LPARAM(0),
-                            )
-                        };
                     }
-                    outcome
-                })
+                    Ok(result)
+                })();
+                // Best-effort wake: an early poll still sees an unfinished thread.
+                // The reserved timer will retry without blocking the message loop.
+                if !worker_cancel.load(Ordering::Acquire) {
+                    let _ = unsafe {
+                        PostMessageW(
+                            Some(HWND(wake_hwnd as *mut _)),
+                            WM_TIMER,
+                            WPARAM(OPEN_TIMER),
+                            LPARAM(0),
+                        )
+                    };
+                }
+                outcome
+            })
         },
     )?;
     *state.open_job.borrow_mut() = Some(OpenJob {
@@ -363,7 +360,7 @@ pub(super) fn install_gated(
         || true,
         || unreachable!(),
         |_| {
-            std::thread::Builder::new().spawn(move || {
+            Ok(otter_core::unwind::spawn_typed_unnamed(move || {
                 gate.recv_timeout(std::time::Duration::from_secs(5))
                     .map_err(|error| error.to_string())?;
                 let image = super::image::Image {
@@ -374,7 +371,7 @@ pub(super) fn install_gated(
                 PreparedDocument::from_image(image, new_pin)
                     .map(|document| Some(vec![document]))
                     .map_err(|error| error.to_string())
-            })
+            }))
         },
     )
     .unwrap();

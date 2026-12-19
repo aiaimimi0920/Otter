@@ -250,3 +250,84 @@ fn drag_from_selected_card_collects_the_batch_but_unselected_card_drags_alone() 
         drop(window);
     }
 }
+
+#[test]
+fn scrollbar_track_click_and_thumb_drag_scroll_history_window_without_card_action() {
+    with_private_input_desktop(|| unsafe {
+        let _com = crate::desktop::Apartment::new().unwrap();
+        let (_restore, mut keys) = clear_keys();
+        let source = make_source();
+        let shared: Shared = Default::default();
+        for rank in 0..12 {
+            screenshot(
+                &shared,
+                &format!("sb-{rank}"),
+                &sample_image(64, 48, [30, 90, 210, 255]),
+                rank as u64 + 1,
+            );
+        }
+        let mut window = Window::new(source.0, origin("sb"), shared.clone()).unwrap();
+        decode_all(&shared);
+        window.update().unwrap();
+        let hwnd = window.handle().unwrap();
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            400,
+            220,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+
+        let m = layout::Metrics::compute(hwnd, &window.state).unwrap();
+        let (track, thumb, travel) = m
+            .scrollbar_metrics(0)
+            .expect("overflowing grid has scrollbar");
+        let x = (track.left + track.right) / 2;
+
+        // Track click below thumb pages down and invokes no card action.
+        click_rect(
+            hwnd,
+            layout::rect(x - 1, track.bottom - 6, x + 1, track.bottom - 2),
+        );
+        let paged = window.state.scroll.get();
+        assert!(paged > 0 && paged < m.max_scroll);
+        assert!(shared.borrow().action.is_none());
+
+        // Dragging thumb all the way down reaches max_scroll and releases capture cleanly.
+        window.state.scroll.set(0);
+        let (_, thumb, _) = m.scrollbar_metrics(0).unwrap();
+        let start_y = (thumb.top + thumb.bottom) / 2;
+        keys[VK_LBUTTON.0 as usize] = 0x80;
+        SetKeyboardState(&keys).unwrap();
+        let pack =
+            |px: i32, py: i32| LPARAM(((py as u16 as u32) << 16 | px as u16 as u32) as isize);
+        SendMessageW(
+            hwnd,
+            WM_LBUTTONDOWN,
+            Some(WPARAM(1)),
+            Some(pack(x, start_y)),
+        );
+        assert_eq!(GetCapture(), hwnd);
+        SendMessageW(
+            hwnd,
+            WM_MOUSEMOVE,
+            Some(WPARAM(1)),
+            Some(pack(x - 40, start_y + travel + 30)),
+        );
+        assert_eq!(window.state.scroll.get(), m.max_scroll);
+        keys[VK_LBUTTON.0 as usize] = 0;
+        SetKeyboardState(&keys).unwrap();
+        SendMessageW(
+            hwnd,
+            WM_LBUTTONUP,
+            Some(WPARAM(0)),
+            Some(pack(x - 40, start_y + travel)),
+        );
+        assert_ne!(GetCapture(), hwnd);
+        assert!(shared.borrow().action.is_none());
+        drop(window);
+    });
+}

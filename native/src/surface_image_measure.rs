@@ -80,8 +80,8 @@ impl NativeMeasure<'_, '_> {
         &self,
         tree: &crate::surface_layout_tree::Tree<'_>,
         context: Context,
-    ) -> Result<BTreeMap<String, Intrinsic>> {
-        let mut next = BTreeMap::new();
+    ) -> Result<HashMap<String, Intrinsic>> {
+        let mut next = HashMap::new();
         for placed in tree.nodes().iter().filter(|p| p.node.kind() == Kind::Image) {
             let node = placed.node;
             if node.canvas_size().is_some_and(|size| size.contains(&0)) {
@@ -148,7 +148,7 @@ impl NativeMeasure<'_, '_> {
         Ok(next)
     }
 }
-pub(super) fn equivalent(a: &BTreeMap<String, Intrinsic>, b: &BTreeMap<String, Intrinsic>) -> bool {
+pub(super) fn equivalent(a: &HashMap<String, Intrinsic>, b: &HashMap<String, Intrinsic>) -> bool {
     a.len() == b.len()
         && a.iter().all(|(id, a)| {
             b.get(id)

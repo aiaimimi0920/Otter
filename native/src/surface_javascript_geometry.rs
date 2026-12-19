@@ -159,7 +159,7 @@ impl Geometry {
             .as_ref()
             .and_then(|c| c.boxes.get(target))
             .ok_or_else(wire::invalid)?;
-        serde_json::to_string(value).map_err(|_| wire::invalid())
+        otter_core::json_utf8::to_string(value).map_err(|_| wire::invalid())
     }
     #[cfg(test)]
     fn mark(&mut self, stage: &'static str) {

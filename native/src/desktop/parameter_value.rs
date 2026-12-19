@@ -54,7 +54,7 @@ impl Spec {
         let text = match value {
             None | Some(Value::Null) => String::new(),
             Some(Value::String(text)) if !self.number => text.clone(),
-            Some(value) if self.json => serde_json::to_string_pretty(value).ok()?,
+            Some(value) if self.json => otter_core::json_utf8::to_string_pretty(value).ok()?,
             _ => super::parameter_display_value::text(value),
         };
         (text.encode_utf16().count() <= MAX_TEXT).then_some(text)
@@ -104,33 +104,23 @@ impl Spec {
     }
     pub fn hint(&self) -> String {
         if self.number {
-            crate::ui_text::format(
+            crate::ui_text::format2(
                 "parameter-number-hint",
-                &[
-                    (
-                        "minimum",
-                        self.min
-                            .map_or_else(
-                                || crate::ui_text::text("parameter-unlimited").into(),
-                                |n| n.to_string(),
-                            )
-                            .into(),
-                    ),
-                    (
-                        "maximum",
-                        self.max
-                            .map_or_else(
-                                || crate::ui_text::text("parameter-unlimited").into(),
-                                |n| n.to_string(),
-                            )
-                            .into(),
-                    ),
-                ],
+                "minimum",
+                self.min.map_or_else(
+                    || crate::ui_text::text("parameter-unlimited").into(),
+                    |n| n.to_string(),
+                ),
+                "maximum",
+                self.max.map_or_else(
+                    || crate::ui_text::text("parameter-unlimited").into(),
+                    |n| n.to_string(),
+                ),
             )
         } else if self.json {
-            crate::ui_text::format("parameter-json-hint", &[("limit", MAX_TEXT.into())])
+            crate::ui_text::format1("parameter-json-hint", "limit", MAX_TEXT)
         } else {
-            crate::ui_text::format("parameter-text-hint", &[("limit", MAX_TEXT.into())])
+            crate::ui_text::format1("parameter-text-hint", "limit", MAX_TEXT)
         }
     }
 }

@@ -21,9 +21,10 @@ pub(crate) fn report() -> Result<Report, String> {
         },
     )
     .map_err(|e| {
-        crate::ui_text::format(
+        crate::ui_text::format1(
             "integration-host-capability-invalid",
-            &[("error", format!("{e:?}").into())],
+            "error",
+            format!("{e:?}"),
         )
     })
 }

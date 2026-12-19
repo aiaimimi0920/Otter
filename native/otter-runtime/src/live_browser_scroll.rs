@@ -77,11 +77,10 @@ impl Worker {
             pool: &CAPACITY,
             environment: bounded::Environment::SystemRoot,
         };
+        let never = crate::blur::cancel_check(&crate::blur::NEVER_CANCEL);
         let child = match executable {
-            Some(path) => {
-                bounded::start_at(endpoint.into_handle(), deadline, &|| false, policy, path)
-            }
-            None => bounded::start(endpoint.into_handle(), deadline, &|| false, policy),
+            Some(path) => bounded::start_at(endpoint.into_handle(), deadline, &never, policy, path),
+            None => bounded::start(endpoint.into_handle(), deadline, &never, policy),
         }?;
         let mut channel = pipe.io(Some(deadline), Some(child.handle()));
         channel.write_all(b"OBS2")?;

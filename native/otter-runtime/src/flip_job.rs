@@ -4,12 +4,9 @@ use crate::{
     editor::flip::rotate90::Rotate90Plan,
     editor::{FlipError, FlipPlan, RasterRefreshPlan},
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::{self, JoinHandle},
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 #[derive(Debug)]
@@ -25,6 +22,10 @@ enum Kind {
     Flip,
     Rotate,
 }
+enum Plan {
+    Flip(FlipPlan),
+    Rotate(Rotate90Plan),
+}
 enum Output {
     Flip(RasterRefreshPlan),
     Rotate(Rotate90Plan),
@@ -33,7 +34,7 @@ struct Running {
     kind: Kind,
     _permit: Permit<'static>,
     cancel: Arc<AtomicBool>,
-    worker: JoinHandle<Result<Output, Error>>,
+    worker: otter_core::unwind::JoinHandle<Result<Output, Error>>,
 }
 #[derive(Default)]
 pub struct Job {
@@ -45,7 +46,7 @@ impl Job {
         let permit = Permit::acquire().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = thread::spawn(move || {
+        let worker = otter_core::unwind::spawn_typed_unnamed(move || {
             gate.wait(&signal);
             Err(Error::Cancelled)
         });
@@ -63,45 +64,28 @@ impl Job {
         self.running.is_some()
     }
     pub fn start(&mut self, plan: FlipPlan) -> Result<(), Error> {
-        if self.is_busy() {
-            return Err(Error::Busy);
-        }
-        let permit = Permit::acquire().ok_or(Error::Busy)?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let signal = cancel.clone();
-        let worker = thread::Builder::new()
-            .name("otter-flip".into())
-            .spawn(move || {
-                plan.compute(|| signal.load(Ordering::Acquire))
-                    .map(Output::Flip)
-                    .map_err(Error::Compute)
-            })
-            .map_err(Error::Spawn)?;
-        self.running = Some(Running {
-            kind: Kind::Flip,
-            _permit: permit,
-            cancel,
-            worker,
-        });
-        Ok(())
+        self.spawn_plan(Kind::Flip, "otter-flip", Plan::Flip(plan))
     }
     pub fn start_rotate(&mut self, plan: Rotate90Plan) -> Result<(), Error> {
+        self.spawn_plan(Kind::Rotate, "otter-rotate90", Plan::Rotate(plan))
+    }
+    fn spawn_plan(&mut self, kind: Kind, name: &str, plan: Plan) -> Result<(), Error> {
         if self.is_busy() {
             return Err(Error::Busy);
         }
         let permit = Permit::acquire().ok_or(Error::Busy)?;
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = thread::Builder::new()
-            .name("otter-rotate90".into())
-            .spawn(move || {
-                plan.compute(|| signal.load(Ordering::Acquire))
-                    .map(Output::Rotate)
-                    .map_err(Error::Compute)
-            })
-            .map_err(Error::Spawn)?;
+        let worker = otter_core::unwind::spawn_typed(name, move || {
+            match plan {
+                Plan::Flip(p) => p.compute_atomic(&signal).map(Output::Flip),
+                Plan::Rotate(p) => p.compute_atomic(&signal).map(Output::Rotate),
+            }
+            .map_err(Error::Compute)
+        })
+        .map_err(Error::Spawn)?;
         self.running = Some(Running {
-            kind: Kind::Rotate,
+            kind,
             _permit: permit,
             cancel,
             worker,
@@ -164,6 +148,7 @@ mod tests {
         raster_flip::Axis,
         viewport::Point,
     };
+    use std::thread;
     fn document() -> Editor {
         Editor::with_layers(Layers {
             annotation_size: None,

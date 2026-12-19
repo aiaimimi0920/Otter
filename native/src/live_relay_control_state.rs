@@ -1,9 +1,7 @@
 //! session_state from authenticated control flow; reason is an optional open string, not an invented removal-reason enum.
 use super::*;
 use crate::live_relay_viewer_identity::identifier;
-use serde::Deserialize;
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visibility {
     Visible,
     Unfocused,
@@ -14,14 +12,33 @@ pub enum Visibility {
     CaptureFailed,
     Closed,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Visibility {
+        "visible" => Visible,
+        "unfocused" => Unfocused,
+        "logical_minimized" => LogicalMinimized,
+        "logical_hidden" => LogicalHidden,
+        "restoring" => Restoring,
+        "capture_recovering" => CaptureRecovering,
+        "capture_failed" => CaptureFailed,
+        "closed" => Closed,
+    }
+}
 struct State {
     revision: u64,
     visibility: Visibility,
     viewers: Vec<String>,
     controller_device_id: Option<String>,
     reason: Option<String>,
+}
+otter_core::impl_json_object! {
+    for State (deny_unknown) {
+        req "revision" => revision: u64,
+        req "visibility" => visibility: Visibility,
+        req "viewers" => viewers: Vec<String>,
+        def "controllerDeviceId" => controller_device_id: Option<String>,
+        def "reason" => reason: Option<String>,
+    }
 }
 pub(super) struct Reduced {
     pub revision: u64,

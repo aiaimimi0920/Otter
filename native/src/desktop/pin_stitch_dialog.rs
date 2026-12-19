@@ -179,9 +179,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         let _ = SetDlgItemTextW(
             hwnd,
             23,
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format1(
                 "stitch-selection",
-                &[("count", (d.count as i64).into())],
+                "count",
+                d.count as i64,
             )),
         );
         SendDlgItemMessageW(hwnd, 7, 0x00C5, WPARAM(2), LPARAM(0));

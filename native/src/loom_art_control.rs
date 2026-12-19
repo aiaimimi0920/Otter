@@ -1,6 +1,8 @@
 //! Cancellation/resource-release control channel, at most 1 MiB per response; no threads or raw remote-text logging.
 use crate::{graph_requests::Request, loom_bridge_client::BridgeSocket, workspace_id::UnitId};
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 use std::time::{Duration, Instant};
 use tungstenite::Message;
 const MAX_BYTES: usize = 1024 * 1024;
@@ -52,19 +54,26 @@ pub fn release_message(
     {
         return Err(Error::InvalidHandles);
     }
-    Ok(json!({"method":"loom.hook.art.resources.release","params":{
-        "protocolVersion":"loom.hook.v1","requestId":release_id.as_str(),
-        "executionRequestId":execution.id.as_str(),"nodeId":unit.as_str(),
-        "generation":execution.generation,"deviceId":"device:local","handles":handles
-    }})
-    .to_string())
+    otter_core::json_str_obj! {
+        "method" => "loom.hook.art.resources.release",
+        "params" => otter_core::json_nested_obj! {
+            "protocolVersion" => "loom.hook.v1",
+            "requestId" => release_id.as_str(),
+            "executionRequestId" => execution.id.as_str(),
+            "nodeId" => unit.as_str(),
+            "generation" => execution.generation,
+            "deviceId" => "device:local",
+            "handles" => handles,
+        },
+    }
+    .map_err(|_| Error::InvalidHandles)
 }
 
 pub fn response(bytes: &[u8], request_id: &UnitId) -> Result<Option<Outcome>, Error> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::TooLarge);
     }
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+    let Ok(value) = crate::json_utf8::from_slice::<Value>(bytes) else {
         return Ok(None);
     };
     if value["protocolVersion"].as_str() != Some("loom.hook.v1")

@@ -1,6 +1,6 @@
 //! Explicit Source create/close for ordinary capture; only the second explicit menu intent advertises original window-message input capability.
 use super::*;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub struct Publication {
     session: String,
@@ -116,47 +116,86 @@ impl Publication {
             .as_ref()
             .map(|(id, pid)| (id.as_str(), *pid))
             .unwrap_or((&self.session, std::process::id()));
-        json!({
-                "sourceKind":if window {"window"} else {"region"},
-                "sourceWindowIdentity":{"windowId":id,"processId":pid},
-                "sourceRegion":{"x":0,"y":0,"width":self.width,"height":self.height},
-                "regionAnchor":if window {"window"} else {"screen"},
-                "frameStream":{"streamId":format!("stream:{}",self.session),
-                    "transport":"websocket_binary","endpoint":"/v1/live/media","codec":if self.h264 {"h264"} else {"raw_bgra"},
-                    "colorSpace":"srgb","width":self.width,"height":self.height,"targetFps":if self.h264 {30} else {60},
-                    "maxBufferedFrames":3,"keyframeInterval":if self.h264 {30} else {1}},
-                "interactionCapabilities":if self.interactive { vec!["pointer_move","pointer_button","double_click","drag","wheel","keyboard","cancel"] } else { vec![] },"observationCapabilities":if self.observing { vec!["uia_tree"] } else { vec![] },"triggerBindings":[],
-        })
+        otter_core::json_obj_lit! {
+            "sourceKind" => if window { "window" } else { "region" },
+            "sourceWindowIdentity" => otter_core::json_obj_lit! { "windowId" => id, "processId" => pid },
+            "sourceRegion" => otter_core::json_obj_lit! { "x" => 0, "y" => 0, "width" => self.width, "height" => self.height },
+            "regionAnchor" => if window { "window" } else { "screen" },
+            "frameStream" => otter_core::json_obj_lit! {
+                "streamId" => format!("stream:{}", self.session),
+                "transport" => "websocket_binary",
+                "endpoint" => "/v1/live/media",
+                "codec" => if self.h264 { "h264" } else { "raw_bgra" },
+                "colorSpace" => "srgb",
+                "width" => self.width,
+                "height" => self.height,
+                "targetFps" => if self.h264 { 30 } else { 60 },
+                "maxBufferedFrames" => 3,
+                "keyframeInterval" => if self.h264 { 30 } else { 1 },
+            },
+            "interactionCapabilities" => if self.interactive {
+                vec!["pointer_move", "pointer_button", "double_click", "drag", "wheel", "keyboard", "cancel"]
+            } else {
+                Vec::new()
+            },
+            "observationCapabilities" => if self.observing { vec!["uia_tree"] } else { Vec::new() },
+            "triggerBindings" => Vec::<Value>::new(),
+        }
     }
     fn body(&self, device: &str, now: u64) -> Value {
         let mut source = self.source_contract();
-        source["protocolVersion"] = json!(protocol::PROTOCOL);
-        source["sessionId"] = json!(self.session);
-        source["sourceDeviceId"] = json!(device);
-        source["sourceHookId"] = json!(self.hook);
-        source["viewerDevices"] = json!([]);
-        source["visibilityState"] = json!("visible");
-        let window = self.window.is_some();
-        source["captureStrategy"] = json!(if window {
-            "persistent_window_wgc"
-        } else {
-            "persistent_display_wgc"
-        });
-        source["renderPreservationStrategy"] = json!(if window {
-            "visible_offscreen"
-        } else {
-            "visible"
-        });
-        source["revision"] = json!(1);
-        source["createdAtMs"] = json!(now);
-        source["lastSeenAtMs"] = json!(now);
-        let mut body = json!({"surfaceInstanceId":null,"sourceAttachmentId":null,"envelope":{
-            "protocolVersion":protocol::PROTOCOL,"sessionId":self.session,"epoch":1,"sequence":1,
-            "messageType":"session_start","payload":{
-                "requestedByDeviceId":device,"requestNonce":format!("request:{}",self.session)}}});
-        body["envelope"]["payload"]["session"] = source;
+        if let Value::Object(map) = &mut source {
+            otter_core::btree::put_json(map, "protocolVersion", protocol::PROTOCOL.into());
+            otter_core::btree::put_json(map, "sessionId", self.session.as_str().into());
+            otter_core::btree::put_json(map, "sourceDeviceId", device.into());
+            otter_core::btree::put_json(map, "sourceHookId", self.hook.as_str().into());
+            otter_core::btree::put_json(map, "viewerDevices", Value::Array(Vec::new()));
+            otter_core::btree::put_json(map, "visibilityState", "visible".into());
+            let window = self.window.is_some();
+            otter_core::btree::put_json(
+                map,
+                "captureStrategy",
+                (if window {
+                    "persistent_window_wgc"
+                } else {
+                    "persistent_display_wgc"
+                })
+                .into(),
+            );
+            otter_core::btree::put_json(
+                map,
+                "renderPreservationStrategy",
+                (if window {
+                    "visible_offscreen"
+                } else {
+                    "visible"
+                })
+                .into(),
+            );
+            otter_core::btree::put_json(map, "revision", 1.into());
+            otter_core::btree::put_json(map, "createdAtMs", now.into());
+            otter_core::btree::put_json(map, "lastSeenAtMs", now.into());
+        }
+        let mut body = otter_core::json_obj_lit! {
+            "surfaceInstanceId" => Value::Null,
+            "sourceAttachmentId" => Value::Null,
+            "envelope" => otter_core::json_obj_lit! {
+                "protocolVersion" => protocol::PROTOCOL,
+                "sessionId" => self.session.as_str(),
+                "epoch" => 1,
+                "sequence" => 1,
+                "messageType" => "session_start",
+                "payload" => otter_core::json_obj_lit! {
+                    "requestedByDeviceId" => device,
+                    "requestNonce" => format!("request:{}", self.session),
+                    "session" => source,
+                },
+            },
+        };
         if let Some(viewer) = &self.direct_viewer {
-            body["directViewerDeviceId"] = json!(viewer);
+            if let Value::Object(map) = &mut body {
+                otter_core::btree::put_json(map, "directViewerDeviceId", viewer.as_str().into());
+            }
         }
         body
     }
@@ -167,7 +206,7 @@ impl Control<'_> {
         let bytes = self.send(
             "POST",
             "/v1/live/sessions",
-            &serde_json::to_vec(&expected).map_err(|_| Error::Input)?,
+            &crate::json_utf8::to_vec(&expected).map_err(|_| Error::Input)?,
             Duration::from_secs(10),
         )?;
         self.validate_source(
@@ -194,7 +233,7 @@ impl Control<'_> {
         {
             return Err(Error::Input);
         }
-        let actual: Value = serde_json::from_slice(bytes).map_err(|_| Error::Input)?;
+        let actual: Value = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Input)?;
         if actual["closed"] != false
             || (actual["directView"] == true) != publication.direct_viewer.is_some()
         {
@@ -275,17 +314,27 @@ impl Control<'_> {
             .load(std::sync::atomic::Ordering::Acquire)
             .checked_add(1)
             .ok_or(Error::Cursor)?;
-        let body = json!({"envelope":{"protocolVersion":protocol::PROTOCOL,
-            "sessionId":publication.session,"epoch":1,"sequence":sequence,"messageType":"session_end",
-            "payload":{"reason":"closed","endedByDeviceId":self.session.device_id(),
-                "detail":"Otter publisher stopped"}}});
+        let body = otter_core::json_obj_lit! {
+            "envelope" => otter_core::json_obj_lit! {
+                "protocolVersion" => protocol::PROTOCOL,
+                "sessionId" => publication.session.as_str(),
+                "epoch" => 1,
+                "sequence" => sequence,
+                "messageType" => "session_end",
+                "payload" => otter_core::json_obj_lit! {
+                    "reason" => "closed",
+                    "endedByDeviceId" => self.session.device_id(),
+                    "detail" => "Otter publisher stopped",
+                },
+            },
+        };
         let bytes = self.send(
             "POST",
             &path(publication.session(), Some("close"))?,
-            &serde_json::to_vec(&body).map_err(|_| Error::Input)?,
+            &crate::json_utf8::to_vec(&body).map_err(|_| Error::Input)?,
             Duration::from_secs(3),
         )?;
-        let actual: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Input)?;
+        let actual: Value = crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Input)?;
         if actual["closed"] != true
             || actual["epoch"] != 1
             || actual["session"]["sessionId"] != publication.session

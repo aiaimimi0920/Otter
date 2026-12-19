@@ -194,7 +194,7 @@ impl Operation<'_> {
                 projection_id: envelope.projection_id(),
             },
         };
-        serde_json::to_vec(&body)
+        otter_core::json_utf8::to_vec(&body)
             .map(Zeroizing::new)
             .map_err(|_| Error::Input)
     }

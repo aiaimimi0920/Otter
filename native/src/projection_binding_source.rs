@@ -2,12 +2,18 @@
 use super::*;
 use crate::image_decode::Image;
 use sha2::{Digest, Sha256};
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 pub(super) struct Proof {
     width: u32,
     height: u32,
     sha256: String,
+}
+otter_core::impl_json_object! {
+    for Proof (deny_unknown) {
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "sha256" => sha256: String,
+    }
 }
 impl Proof {
     pub(super) fn capture(image: &Image, mut cancelled: impl FnMut() -> bool) -> Option<Self> {

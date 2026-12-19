@@ -82,9 +82,10 @@ impl Application {
                         if visible && IsWindowVisible(owner).as_bool() {
                             crate::desktop::modal_message::show(
                                 Some(owner),
-                                &HSTRING::from(crate::ui_text::format(
+                                &HSTRING::from(crate::ui_text::format1(
                                     "action-live-control-failed",
-                                    &[("error", error.to_string().into())],
+                                    "error",
+                                    error.to_string(),
                                 )),
                                 w!("Otter"),
                                 MB_OK | MB_ICONWARNING,
@@ -101,9 +102,10 @@ impl Application {
                         }
                         crate::desktop::modal_message::show(
                             None,
-                            &HSTRING::from(crate::ui_text::format(
+                            &HSTRING::from(crate::ui_text::format1(
                                 "action-live-stopped",
-                                &[("error", error.to_string().into())],
+                                "error",
+                                error.to_string(),
                             )),
                             w!("Otter"),
                             MB_OK | MB_ICONWARNING,
@@ -132,9 +134,10 @@ impl Application {
             }
             crate::desktop::modal_message::show(
                 None,
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "action-live-retain-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,
@@ -190,9 +193,10 @@ impl Application {
                 }
                 crate::desktop::modal_message::show(
                     self.source_window(&source),
-                    &HSTRING::from(crate::ui_text::format(
+                    &HSTRING::from(crate::ui_text::format1(
                         "action-live-start-failed",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     )),
                     w!("Otter"),
                     MB_OK | MB_ICONWARNING,

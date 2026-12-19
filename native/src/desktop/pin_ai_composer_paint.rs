@@ -243,7 +243,7 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
             right: plus.left,
             bottom: pill.bottom,
         };
-        let cnt_txt = ui_text::format("pin-ai-layer-count", &[("count", u64::from(count).into())]);
+        let cnt_txt = ui_text::format1("pin-ai-layer-count", "count", u64::from(count));
         draw_txt(mem, &cnt_txt, mid, 0xe9ff8a, DT_CENTER);
     }
 

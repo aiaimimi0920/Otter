@@ -13,12 +13,12 @@ use otter_runtime::{
     record_anim_encode::Gif,
     record_apng_encode::Apng,
     record_mf_mp4::Mp4,
-    record_session::Recording,
+    record_session::{Recording, RecordingReader},
     record_webp::Webp,
 };
 use std::{
     fs::File,
-    io::{self, BufReader, Read, Seek, Write},
+    io::{self, Read, Seek, Write},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -143,7 +143,7 @@ pub(in crate::desktop) fn encode(
         return copy_recording(&mut source, out, stop);
     }
     let fps = source.fps();
-    let dec = image_webp::WebPDecoder::new(BufReader::new(source)).map_err(io::Error::other)?;
+    let dec = image_webp::WebPDecoder::new(source.buffered()).map_err(io::Error::other)?;
     let ((w, h), duration) = (dec.dimensions(), dec.loop_duration());
     if !dec.is_animated()
         || !(1..=u64::from(otter_runtime::record_webp::MAX_DURATION_MS)).contains(&duration)

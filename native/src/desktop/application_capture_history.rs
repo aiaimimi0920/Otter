@@ -42,6 +42,7 @@ impl Application {
                 && std::rc::Rc::ptr_eq(&document.state.file_dialog, &origin.lifetime)
         })
     }
+    #[inline(never)]
     unsafe fn open_history_window(&mut self, origin: Origin, visible: bool) {
         if self.session_end.paused() {
             return;
@@ -61,9 +62,10 @@ impl Application {
                 self.capture_history.poll();
             }
             Err(error) => {
-                self.capture_history.view.borrow_mut().status = Some(crate::ui_text::format(
+                self.capture_history.view.borrow_mut().status = Some(crate::ui_text::format1(
                     "app-history-open-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 ));
             }
         }
@@ -96,22 +98,25 @@ impl Application {
         let action = self.capture_history.view.borrow_mut().action.take();
         if let Some((origin, action)) = action {
             if let Err(error) = self.apply_history(&origin, action) {
-                self.capture_history.view.borrow_mut().status = Some(crate::ui_text::format(
+                self.capture_history.view.borrow_mut().status = Some(crate::ui_text::format1(
                     "app-history-operation-incomplete",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 ));
             }
         }
         if let Some(window) = &mut self.history_window {
             if let Err(error) = window.update() {
-                self.capture_history.view.borrow_mut().status = Some(crate::ui_text::format(
+                self.capture_history.view.borrow_mut().status = Some(crate::ui_text::format1(
                     "app-history-view-not-updated",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 ));
                 self.close_history_window();
             }
         }
     }
+    #[inline(never)]
     unsafe fn apply_history(&mut self, origin: &Origin, action: Action) -> Result<()> {
         self.apply_history_with(
             origin,

@@ -54,19 +54,28 @@ impl Control<'_> {
         }
         let sequence = pending.previous.checked_add(1).ok_or(Error::Cursor)?;
         if !pending.attempted {
-            let payload = serde_json::to_value(pending.value).map_err(|_| Error::Input)?;
-            let body = json!({"envelope":{"protocolVersion":protocol::PROTOCOL,"sessionId":publication.session,
-            "epoch":1,"sequence":sequence,"messageType":"observation","payload":payload}});
+            let body = otter_core::json_vec_obj! {
+                "envelope" => otter_core::json_nested_obj! {
+                    "protocolVersion" => protocol::PROTOCOL,
+                    "sessionId" => publication.session.as_str(),
+                    "epoch" => 1u32,
+                    "sequence" => sequence,
+                    "messageType" => "observation",
+                    "payload" => pending.value,
+                },
+            }
+            .map_err(|_| Error::Input)?;
             pending.attempted = true;
             let result = self.send(
                 "POST",
                 &path(publication.session(), Some("observations"))?,
-                &serde_json::to_vec(&body).map_err(|_| Error::Input)?,
+                &body,
                 Duration::from_secs(3),
             );
             match result {
                 Ok(bytes) => {
-                    let ack: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Input)?;
+                    let ack: Value =
+                        crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Input)?;
                     if ack["protocolVersion"] != protocol::PROTOCOL
                         || ack["acceptedSequence"] != sequence
                         || ack["acceptedObservationSequence"] != pending.value.sequence
@@ -96,7 +105,7 @@ impl Control<'_> {
                 return Err(Error::Cursor);
             };
             if matches.next().is_some()
-                || Observation::parse(&serde_json::to_vec(value).map_err(|_| Error::Input)?)
+                || Observation::parse(&crate::json_utf8::to_vec(value).map_err(|_| Error::Input)?)
                     .map_err(|_| Error::Input)?
                     != *pending.value
             {

@@ -46,7 +46,7 @@ pub(super) fn prepare(
     };
     let source = source_sample::readback(image, &layout, cancel)?;
     let strength = strength.round().max(1.0);
-    let pixels = crate::blur::region_scaled(
+    let pixels = crate::blur::scaled::region_scaled_atomic(
         &source.pixels,
         output,
         crate::blur::Region {
@@ -57,7 +57,7 @@ pub(super) fn prepare(
         },
         strength,
         (sx as f32, sy as f32),
-        || cancel.load(Ordering::Acquire),
+        cancel,
     )
     .map_err(failure)?;
     let frame = Rect {

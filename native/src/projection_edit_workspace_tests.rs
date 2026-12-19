@@ -146,6 +146,12 @@ fn authoritative_and_visible_basis_survive_exact_record_roundtrip_without_lexica
     let original = original.with_view(&edited).unwrap();
     let mut fields = window();
     original.install(&mut fields).unwrap();
+    // Independent v1 digest: normalized annotation JSON, absent imageEditState,
+    // length-prefixed src, and the original little-endian f64 dimensions.
+    assert_eq!(
+        fields[FIELD]["contentDigest"],
+        "c0a6028159a6e362ebdad50f9d5b2b9cf2fd6d99ff772125024eafeefcd71f4d"
+    );
     let restored = restore(fields, Some(original.context().scope()))
         .unwrap()
         .unwrap();

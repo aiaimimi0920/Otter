@@ -97,5 +97,137 @@ fn flyout_hwnd_neither_takes_focus_nor_capture() {
         .unwrap();
         assert_eq!((GetForegroundWindow(), GetCapture()), before);
         assert!(win.bounds.right > win.bounds.left);
+        let hit = SendMessageW(
+            win.handle(),
+            WM_NCHITTEST,
+            Some(WPARAM(0)),
+            Some(LPARAM(
+                ((win.bounds.top + 80) << 16 | (win.bounds.left + 80) & 0xffff) as isize,
+            )),
+        );
+        assert_eq!(hit.0, HTCLIENT as isize);
+        SendMessageW(
+            win.handle(),
+            WM_MOUSEWHEEL,
+            Some(WPARAM(((-120i16 as u16 as usize) << 16) as _)),
+            Some(LPARAM(0)),
+        );
+        assert_eq!(win.model.borrow().queued_wheel, -120);
     });
+}
+
+#[test]
+fn scrollbar_track_click_thumb_drag_and_parent_wheel_scroll_flyout() {
+    let mut m = Model::default();
+    m.lib = 2;
+    m.dpi = 144;
+    for i in 0..30 {
+        let name = format!("entry {i}");
+        m.entries.push(index::Entry {
+            id: i.to_string(),
+            source_unit: String::new(),
+            keywords: otter_core::library_search_filter::IndexText::favorite(&name, "", "", ""),
+            label: name,
+        });
+    }
+    m.filter();
+    let sb = m.scrollbar().expect("30 entries must show scrollbar");
+    let x = (sb.hit_track.left + sb.hit_track.right) / 2;
+
+    // Track click below thumb pages down without invoking any card.
+    assert_eq!(
+        m.input(
+            WM_LBUTTONDOWN,
+            0,
+            POINT {
+                x,
+                y: sb.hit_track.bottom - 4
+            },
+            false
+        ),
+        None
+    );
+    assert_eq!(
+        m.input(
+            WM_LBUTTONUP,
+            0,
+            POINT {
+                x,
+                y: sb.hit_track.bottom - 4
+            },
+            false
+        ),
+        None
+    );
+    assert!(m.scroll > 0 && m.scroll < sb.max_scroll);
+
+    // Track click above thumb pages back up to top.
+    let sb = m.scrollbar().unwrap();
+    m.input(
+        WM_LBUTTONDOWN,
+        0,
+        POINT {
+            x,
+            y: sb.hit_track.top + 2,
+        },
+        false,
+    );
+    m.input(
+        WM_LBUTTONUP,
+        0,
+        POINT {
+            x,
+            y: sb.hit_track.top + 2,
+        },
+        false,
+    );
+    assert_eq!(m.scroll, 0);
+
+    // Pressing thumb and dragging (even when cursor drifts outside x < 0) scrolls smoothly to max.
+    let sb = m.scrollbar().unwrap();
+    let thumb_mid = (sb.thumb.top + sb.thumb.bottom) / 2;
+    assert_eq!(
+        m.input(WM_LBUTTONDOWN, 0, POINT { x, y: thumb_mid }, false),
+        None
+    );
+    assert!(m.scroll_drag.is_some());
+    assert_eq!(
+        m.input(
+            WM_MOUSEMOVE,
+            1,
+            POINT {
+                x: -80,
+                y: thumb_mid + sb.travel_px + 20
+            },
+            false
+        ),
+        None
+    );
+    assert_eq!(m.scroll, sb.max_scroll);
+    assert_eq!(m.hot, None);
+    assert_eq!(
+        m.input(
+            WM_LBUTTONUP,
+            0,
+            POINT {
+                x: -80,
+                y: thumb_mid + sb.travel_px
+            },
+            false
+        ),
+        None
+    );
+    assert!(m.scroll_drag.is_none());
+
+    // Wheel routed while cursor is still on parent menu row (x < 0) scrolls the open flyout.
+    m.input(
+        WM_MOUSEWHEEL,
+        ((120i16 as u16 as usize) << 16) as _,
+        POINT {
+            x: -24,
+            y: m.px(80),
+        },
+        false,
+    );
+    assert!(m.scroll < sb.max_scroll);
 }

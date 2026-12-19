@@ -7,13 +7,13 @@ use crate::{
     tile_surface_actions::{Command, Kind},
     tile_surface_edit::Edit,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 pub(super) type Id = (String, String);
 pub(super) struct Slot {
     pub field: Field,
     pub session: Session,
     pub edit: Arc<Edit>,
-    events: BTreeSet<String>,
+    events: HashSet<String>,
     pub depth: u32,
     pub notified: bool,
     input: bool,
@@ -126,7 +126,7 @@ impl Owner {
                     field: field.clone(),
                     session,
                     edit,
-                    events: BTreeSet::new(),
+                    events: HashSet::new(),
                     depth: 0,
                     notified: false,
                     input: false,
@@ -242,7 +242,7 @@ impl Owner {
                     commands.push(Command {
                         anchor: a.clone(),
                         kind: Kind::Event(
-                            serde_json::from_slice(&bytes)
+                            crate::json_utf8::from_slice(&bytes)
                                 .map_err(|_| Error::new(E_INVALIDARG, "Tile text event"))?,
                         ),
                         until: Instant::now() + std::time::Duration::from_millis(1500),
@@ -304,7 +304,7 @@ impl Owner {
                 }
                 event["payload"]["surfaceValues"] = values.entries().clone().into();
             }
-            total += serde_json::to_vec(event)
+            total += otter_core::json_utf8::to_vec(event)
                 .map_err(|_| Error::new(E_INVALIDARG, "Tile form encoding"))?
                 .len();
         }

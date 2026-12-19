@@ -35,9 +35,10 @@ impl Application {
                 }
                 Err(error) => {
                     owner.fail_mark(now);
-                    self.authorization.borrow_mut().projection.status = crate::ui_text::format(
+                    self.authorization.borrow_mut().projection.status = crate::ui_text::format1(
                         "app-projection-unsettled-unsaved",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     );
                 }
             }

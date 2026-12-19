@@ -1,8 +1,8 @@
 //! Cross-process subscription owner: callbacks read only caches, transfer bounded evidence, and unregister before exiting COM apartments.
 use super::*;
+use otter_core::channel::{sync_channel, Receiver, SyncSender};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    mpsc::{sync_channel, Receiver, SyncSender},
     Arc,
 };
 use windows::core::{implement, Ref};

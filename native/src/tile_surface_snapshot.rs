@@ -2,7 +2,7 @@
 use super::*;
 use crate::surface_scene::{Kind, Node, Scene};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 pub(crate) struct Snapshot {
     pub revision: u64,
     pub digest: [u8; 32],
@@ -30,7 +30,7 @@ pub(super) fn parse(v: &Value, view: &View) -> Result<Snapshot> {
     let revision = integer(&v["revision"])?;
     let resources = v["resources"].as_array().ok_or("tile_surface_resources")?;
     require(resources.len() <= 64)?;
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     let mut descriptors = BTreeMap::new();
     for r in resources {
         let resource = id(&r["resourceId"])?;
@@ -54,7 +54,7 @@ pub(super) fn parse(v: &Value, view: &View) -> Result<Snapshot> {
             descriptors.insert(resource.to_owned(), dims);
         }
     }
-    let scene = serde_json::to_vec(&v["scene"]).map_err(|_| "tile_surface_scene")?;
+    let scene = crate::json_utf8::to_vec(&v["scene"]).map_err(|_| "tile_surface_scene")?;
     let model = Scene::parse(&scene).map_err(|_| "tile_surface_scene")?;
     let mut images = BTreeMap::new();
     fn visit(
@@ -76,7 +76,7 @@ pub(super) fn parse(v: &Value, view: &View) -> Result<Snapshot> {
             if let Some(resource) = n.props().get("resourceId") {
                 let resource = id(resource)?;
                 require(descriptors.contains_key(resource))?;
-                images.insert(n.id().to_owned(), resource.to_owned());
+                otter_core::btree::put_str(images, n.id(), resource.to_owned());
             }
         }
         for child in n.children() {
@@ -86,10 +86,10 @@ pub(super) fn parse(v: &Value, view: &View) -> Result<Snapshot> {
     }
     let mut nodes = 0;
     visit(model.root(), 0, &mut nodes, &mut images, &descriptors)?;
-    let wanted: BTreeSet<_> = images.values().cloned().collect();
+    let wanted: HashSet<String> = images.values().cloned().collect();
     descriptors.retain(|id, _| wanted.contains(id));
     require(descriptors.len() <= 16)?;
-    let raw = serde_json::to_vec(v).map_err(|_| "tile_surface_snapshot")?;
+    let raw = crate::json_utf8::to_vec(v).map_err(|_| "tile_surface_snapshot")?;
     Ok(Snapshot {
         revision,
         digest: Sha256::digest(raw).into(),

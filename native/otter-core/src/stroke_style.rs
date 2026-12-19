@@ -5,13 +5,16 @@ pub use paint_alpha::PaintAlpha;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Color(pub u8, pub u8, pub u8);
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DashPattern {
     #[default]
     Solid,
     Dash,
     DashDot,
+}
+crate::impl_json_enum! {
+    for DashPattern { "solid" => Solid, "dash" => Dash, "dash-dot" => DashDot }
 }
 impl DashPattern {
     /// Image-space lengths for legacy dash-1/dash-2, independent of stroke width.

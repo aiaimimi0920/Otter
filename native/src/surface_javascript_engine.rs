@@ -24,69 +24,13 @@ macro_rules! mark {
     };
 }
 // Pass factories only as arguments into private closures; never expose state/nodes or host bridges on globalThis.
-const BOOTSTRAP: &str = concat!(
-    "(",
-    include_str!("surface_javascript_bootstrap.js"),
-    ")(",
-    include_str!("surface_javascript_tree.js"),
-    ",",
-    include_str!("surface_javascript_attributes.js"),
-    ",",
-    include_str!("surface_javascript_selectors.js"),
-    ",",
-    include_str!("surface_javascript_markup.js"),
-    ",",
-    include_str!("surface_javascript_json.js"),
-    ",",
-    include_str!("surface_javascript_css_grid_tracks.js"),
-    ",",
-    include_str!("surface_javascript_css_grid.js"),
-    ",",
-    include_str!("surface_javascript_css_spatial.js"),
-    ",",
-    include_str!("surface_javascript_css_values.js"),
-    ",",
-    include_str!("surface_javascript_css_selectors.js"),
-    ",",
-    include_str!("surface_javascript_css_declarations.js"),
-    ",",
-    include_str!("surface_javascript_css_sheets.js"),
-    ",",
-    include_str!("surface_javascript_css_projection.js"),
-    ",",
-    include_str!("surface_javascript_geometry.js"),
-    ",",
-    include_str!("surface_javascript_animation.js"),
-    ",",
-    include_str!("surface_javascript_timers.js"),
-    ",",
-    include_str!("surface_javascript_resize.js"),
-    ",",
-    include_str!("surface_javascript_canvas.js"),
-    ",",
-    include_str!("surface_javascript_canvas_context.js"),
-    ",",
-    include_str!("surface_javascript_canvas_path.js"),
-    ",",
-    include_str!("surface_javascript_css_fonts.js"),
-    ",",
-    include_str!("surface_javascript_event_target.js"),
-    ",",
-    include_str!("surface_javascript_form.js"),
-    ",",
-    include_str!("surface_javascript_focus.js"),
-    ",",
-    include_str!("surface_javascript_hover.js"),
-    ",",
-    include_str!("surface_javascript_css_borders.js"),
-    ",",
-    include_str!("surface_javascript_services.js"),
-    ",",
-    include_str!("surface_javascript_result.js"),
-    ",",
-    include_str!("surface_javascript_images.js"),
-    ")"
-);
+// Build-time `js_bootstrap` strips comments and insignificant whitespace while asserting identical lexical tokens.
+const BOOTSTRAP: &str = include_str!(concat!(env!("OUT_DIR"), "/surface_javascript_bootstrap.js"));
+#[cfg(test)]
+const RAW_BOOTSTRAP: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/surface_javascript_bootstrap_raw.js"
+));
 pub(super) struct Engine {
     // Release Persistent/Context before Runtime; JS values must not leave this thread or process.
     bridge: Persistent<Object<'static>>,
@@ -217,8 +161,10 @@ impl Engine {
                 bridge
                     .get::<_, Function>("beginCanvas")?
                     .call::<_, ()>(())?;
-                begin.call::<_, ()>((serde_json::to_string(&viewport.map(|v| v.ratio()))
-                    .map_err(|_| rquickjs::Error::Unknown)?,))
+                begin.call::<_, ()>((otter_core::json_utf8::to_string(
+                    &viewport.map(|v| v.ratio()),
+                )
+                .map_err(|_| rquickjs::Error::Unknown)?,))
             })
             .map_err(|_| wire::invalid())?;
         let command = match command {

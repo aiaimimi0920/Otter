@@ -56,9 +56,7 @@ impl Job {
         now_ms: i64,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
-        let mut job = Self::start_library(notify, move |cancel| {
-            crate::session_library::prune::prepare(&source, policy, now_ms, cancel)
-        })?;
+        let mut job = Self::start_edit(source, super::LibraryEdit::Prune(policy, now_ms), notify)?;
         job.prune_policy = Some(policy);
         Ok(job)
     }

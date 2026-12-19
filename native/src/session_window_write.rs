@@ -55,11 +55,11 @@ pub fn merge(mut original: Value, state: Geometry, space: Space) -> Result<Value
         ("w", current.w),
         ("h", current.h),
     ] {
-        object.insert(key.into(), json!(value));
+        otter_core::btree::json_put(object, key, json!(value));
     }
-    object.insert("minified".into(), state.minified.into());
-    object.insert("opacityNormal".into(), json!(state.normal_opacity));
-    object.insert("opacityMini".into(), json!(state.mini_opacity));
+    otter_core::btree::json_put(object, "minified", state.minified.into());
+    otter_core::btree::json_put(object, "opacityNormal", json!(state.normal_opacity));
+    otter_core::btree::json_put(object, "opacityMini", json!(state.mini_opacity));
     if let Some(expanded) = expanded {
         let offset = Offset {
             x: current.x - expanded.x,
@@ -70,11 +70,21 @@ pub fn merge(mut original: Value, state: Geometry, space: Space) -> Result<Value
         {
             return Err(Error::Geometry);
         }
-        object.insert(
-            "savedRect".into(),
-            json!({"x":expanded.x,"y":expanded.y,"w":expanded.w,"h":expanded.h}),
+        otter_core::btree::json_put(
+            object,
+            "savedRect",
+            otter_core::json_obj_lit! {
+                "x" => expanded.x,
+                "y" => expanded.y,
+                "w" => expanded.w,
+                "h" => expanded.h,
+            },
         );
-        object.insert("cropOffset".into(), json!({"x":offset.x,"y":offset.y}));
+        otter_core::btree::json_put(
+            object,
+            "cropOffset",
+            otter_core::json_obj_lit! { "x" => offset.x, "y" => offset.y },
+        );
     } else {
         // Legacy minimized nodes without expanded frames retain that absence; do not reuse a previous stale savedRect.
         object.remove("savedRect");

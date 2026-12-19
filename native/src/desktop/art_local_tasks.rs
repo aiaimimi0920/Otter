@@ -11,10 +11,8 @@ use crate::{
     live_relay_http::art_prepare::{Prepared, Request},
     workspace_id::UnitId,
 };
-use std::{
-    sync::{atomic::AtomicBool, Arc},
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{atomic::AtomicBool, Arc};
 
 const MAX_JOBS: usize = 2;
 struct Job {
@@ -171,17 +169,15 @@ impl Tasks {
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
         let notify = self.notify.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-art-prepare".into())
-            .spawn(move || {
-                // Declare signal first so run and its captured resources drop before notification; panics also publish completion.
-                let _signal = CompletionSignal::new(completed, notify);
-                let run = run;
-                match run() {
-                    Ok(completion) => completion,
-                    Err(error) => Completion::failed(failure_unit, failure_token, error),
-                }
-            });
+        let worker = spawn_typed("otter-art-prepare", move || {
+            // Declare signal first so run and its captured resources drop before notification; panics also publish completion.
+            let _signal = CompletionSignal::new(completed, notify);
+            let run = run;
+            match run() {
+                Ok(completion) => completion,
+                Err(error) => Completion::failed(failure_unit, failure_token, error),
+            }
+        });
         match worker {
             Ok(worker) => self.jobs.push(Job {
                 unit,

@@ -9,12 +9,9 @@ use crate::{
     editor_strip::{StripFill, StripOp, StripPlan},
     raster_reframe::IntRect,
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::{self, JoinHandle},
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use windows::{
     core::{w, HSTRING},
@@ -30,11 +27,11 @@ pub(super) enum Pending {
 }
 
 impl Pending {
-    fn compute(self, cancelled: impl Fn() -> bool) -> Result<Self, BlurError> {
+    fn compute_atomic(self, cancel: &AtomicBool) -> Result<Self, BlurError> {
         match self {
-            Self::Refresh(plan) => plan.compute(cancelled).map(Self::Refresh),
-            Self::Strip(plan) => plan.compute(cancelled).map(Self::Strip),
-            Self::Reframe(plan) => plan.compute(cancelled).map(Self::Reframe),
+            Self::Refresh(plan) => plan.compute_atomic(cancel).map(Self::Refresh),
+            Self::Strip(plan) => plan.compute_atomic(cancel).map(Self::Strip),
+            Self::Reframe(plan) => plan.compute_atomic(cancel).map(Self::Reframe),
         }
     }
 }
@@ -42,7 +39,7 @@ impl Pending {
 pub(super) struct Job {
     _permit: Permit<'static>,
     cancel: Arc<AtomicBool>,
-    worker: Option<JoinHandle<Result<Pending, BlurError>>>,
+    worker: Option<otter_core::unwind::JoinHandle<Result<Pending, BlurError>>>,
 }
 
 impl Job {
@@ -55,22 +52,20 @@ impl Job {
             .ok_or_else(|| std::io::Error::other("Raster edit worker limit reached"))?;
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = thread::Builder::new()
-            .name("otter-crop".into())
-            .spawn(move || {
-                let out = plan.compute(|| signal.load(Ordering::Acquire));
-                if let Some(raw) = wake.filter(|_| !signal.load(Ordering::Acquire)) {
-                    unsafe {
-                        let _ = PostMessageW(
-                            Some(HWND(raw as *mut _)),
-                            WM_TIMER,
-                            WPARAM(TIMER),
-                            LPARAM(0),
-                        );
-                    }
+        let worker = otter_core::unwind::spawn_typed("otter-crop", move || {
+            let out = plan.compute_atomic(&signal);
+            if let Some(raw) = wake.filter(|_| !signal.load(Ordering::Acquire)) {
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(HWND(raw as *mut _)),
+                        WM_TIMER,
+                        WPARAM(TIMER),
+                        LPARAM(0),
+                    );
                 }
-                out
-            })?;
+            }
+            out
+        })?;
         Ok(Self {
             _permit: permit,
             cancel,
@@ -81,7 +76,9 @@ impl Job {
         self.cancel.store(true, Ordering::Release);
     }
     pub(super) fn is_finished(&self) -> bool {
-        self.worker.as_ref().is_some_and(JoinHandle::is_finished)
+        self.worker
+            .as_ref()
+            .is_some_and(otter_core::unwind::JoinHandle::is_finished)
     }
 }
 
@@ -95,7 +92,7 @@ pub(super) fn gated_job(
     Job {
         _permit: Permit::acquire().unwrap(),
         cancel,
-        worker: Some(thread::spawn(move || {
+        worker: Some(otter_core::unwind::spawn_typed_unnamed(move || {
             let _ = release.recv_timeout(std::time::Duration::from_secs(5));
             returned.send(signal.load(Ordering::Acquire)).unwrap();
             Err(BlurError::Cancelled)
@@ -117,7 +114,7 @@ fn stage_pending(canvas: &mut Canvas, pending: Pending, async_effect: bool, tag:
         canvas.crop_pending = Some(pending);
         return;
     }
-    match pending.compute(|| false) {
+    match pending.compute_atomic(&crate::blur::NEVER_CANCEL) {
         Ok(ready) => {
             if let Err(error) = accept(canvas, ready) {
                 eprintln!("{tag}: {error:?}");

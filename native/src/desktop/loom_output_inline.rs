@@ -25,7 +25,7 @@ pub fn decode(value: &Value, cancel: &AtomicBool) -> Result<Image> {
 pub(super) fn decode_base64(mime: &str, encoded: &str, cancel: &AtomicBool) -> Result<Image> {
     let bytes = decode_bytes(mime, encoded, cancel)?;
     let _apartment = Apartment::new()?;
-    let image = Image::from_encoded_with_cancel(&bytes, &|| cancel.load(Ordering::Acquire));
+    let image = Image::from_encoded_with_cancel(&bytes, &crate::blur::cancel_check(cancel));
     check_cancel(cancel)?;
     image
 }

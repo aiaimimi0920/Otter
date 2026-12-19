@@ -5,10 +5,7 @@ use super::{
     *,
 };
 use crate::{device_authorization_config::Config, live_relay_control_runtime::Slot};
-use std::{
-    os::windows::io::{AsHandle, BorrowedHandle},
-    thread::JoinHandle,
-};
+use std::os::windows::io::{AsHandle, BorrowedHandle};
 #[path = "surface_javascript_runtime_mailbox.rs"]
 mod mailbox;
 use mailbox::{Operation, Reply, Shared};
@@ -17,7 +14,7 @@ mod worker;
 pub struct Runtime {
     lease: Arc<Lease>,
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<Result<(), Error>>>,
+    thread: Option<otter_core::unwind::JoinHandle<Result<(), Error>>>,
     slot: Option<Slot>,
     pending: bool,
     sequence: u64,
@@ -73,17 +70,15 @@ impl Runtime {
         let shared = Arc::new(Shared::new(lease.expires_at_ms())?);
         let task = lease.clone();
         let mailbox = shared.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-javascript".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    worker::run(connection, task.clone(), current, viewport, &mailbox)
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                // Mounted/child are reaped before thread completion; the UI must not treat invalid replies as deliverable results.
-                task.revoke();
-                result
-            })?;
+        let thread = otter_core::unwind::spawn_typed("otter-surface-javascript", move || {
+            let result = otter_core::unwind::catch_once(|| {
+                worker::run(connection, task.clone(), current, viewport, &mailbox)
+            })
+            .unwrap_or(Err(Error::Panicked));
+            // Mounted/child are reaped before thread completion; the UI must not treat invalid replies as deliverable results.
+            task.revoke();
+            result
+        })?;
         Ok(Self {
             lease,
             shared,

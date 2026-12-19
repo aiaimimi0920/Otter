@@ -109,7 +109,7 @@ fn rejected_owner_and_late_worker_cancellation_remove_unpublished_hdr() {
     })
     .unwrap();
     let start = Instant::now();
-    while !job.worker.as_ref().unwrap().is_finished() {
+    while !job.is_finished() {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1));
     }

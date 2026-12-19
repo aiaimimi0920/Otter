@@ -174,7 +174,7 @@ impl Images {
             (source.width, source.height),
             size,
             placement,
-            || cancel.load(Ordering::Acquire),
+            crate::blur::cancel_check(cancel),
         )
         .map_err(|error| {
             Error::new(

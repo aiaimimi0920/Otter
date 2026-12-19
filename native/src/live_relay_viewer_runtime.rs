@@ -8,15 +8,15 @@ use crate::{
     live_relay_viewer_session::{Permit, ViewerSession},
     loom_bridge_stream::Interrupt,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
     net::SocketAddr,
-    os::windows::io::{AsHandle, BorrowedHandle},
+    os::windows::io::BorrowedHandle,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    thread::JoinHandle,
 };
 #[path = "live_relay_viewer_reconnect.rs"]
 mod reconnect;
@@ -187,20 +187,18 @@ impl Runtime {
             worker: Mutex::new(None),
         });
         let retired = Retire(control.clone());
-        let thread = std::thread::Builder::new()
-            .name("otter-live-network".into())
-            .spawn(move || {
-                let _slot = slot;
-                let _retired = retired;
-                *_retired.0.worker.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(std::thread::current());
-                let exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run(prepared, &addresses, &_retired.0, &budget, recovery)
-                }))
-                .unwrap_or(Exit::Panicked);
-                completed(exit);
-                exit
-            })?;
+        let thread = spawn_typed("otter-live-network", move || {
+            let _slot = slot;
+            let _retired = retired;
+            *_retired.0.worker.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(std::thread::current());
+            let exit = otter_core::unwind::catch_once(|| {
+                run(prepared, &addresses, &_retired.0, &budget, recovery)
+            })
+            .unwrap_or(Exit::Panicked);
+            completed(exit);
+            exit
+        })?;
         Ok(Self {
             control,
             thread: Some(thread),
@@ -229,6 +227,7 @@ impl Drop for Runtime {
     }
 }
 
+#[inline(never)]
 fn run(
     mut prepared: Prepared,
     addresses: &[SocketAddr],

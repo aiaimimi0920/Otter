@@ -194,11 +194,12 @@ impl Runtime {
         if self.bundle.is_none() != payload.is_native() {
             return Err(Error::Unsupported);
         }
-        let mut response_textures: std::collections::BTreeMap<_, _> = payload
-            .textures
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
+        let mut response_textures = otter_core::btree::map(
+            payload
+                .textures
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         // Install one snapshot using legacy parameter-override precedence, avoiding completion-order races between two asynchronous texture loads.
         for (name, uri) in &self.textures {
             response_textures.insert(name, uri);
@@ -336,7 +337,7 @@ fn decode(
         cancel,
     )?;
     decode_result(
-        crate::image_decode::shader::png(&bytes, remaining, &|| cancel.load(Ordering::Acquire)),
+        crate::image_decode::shader::png(&bytes, remaining, &crate::blur::cancel_check(cancel)),
         cancel,
     )
 }

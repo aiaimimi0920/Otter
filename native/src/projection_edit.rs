@@ -1,5 +1,5 @@
 //! Native collaborative-edit contracts/write-ahead transactions; no Loom merge authority or automatic product bidirectional entry enablement.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
 #[path = "projection_edit_document.rs"]
 mod document;
@@ -42,17 +42,29 @@ pub enum Error {
     Response,
     Stopped,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     OneWay,
     TwoWay,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+otter_core::impl_json_enum! {
+    for Mode {
+        "one_way" => OneWay,
+        "two_way" => TwoWay,
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Route {
     Shared,
     Offline,
+}
+otter_core::impl_json_enum! {
+    for Route {
+        "shared" => Shared,
+        "offline" => Offline,
+    }
 }
 impl Route {
     pub(crate) fn path(self) -> &'static str {
@@ -96,7 +108,7 @@ pub enum Failure {
     Journal(journal::Error),
     Rejected { status: u16, code: Code },
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
     NotFound,
@@ -112,6 +124,23 @@ pub enum Code {
     SnapshotLocked,
     Busy,
     Other,
+}
+otter_core::impl_json_enum! {
+    for Code {
+        "not_found" => NotFound,
+        "object_conflict" => ObjectConflict,
+        "mode_conflict" => ModeConflict,
+        "revision_conflict" => RevisionConflict,
+        "session_mismatch" => SessionMismatch,
+        "basis_conflict" => BasisConflict,
+        "read_only" => ReadOnly,
+        "log_full" => LogFull,
+        "object_budget" => ObjectBudget,
+        "operation_reused" => OperationReused,
+        "snapshot_locked" => SnapshotLocked,
+        "busy" => Busy,
+        "other" => Other,
+    }
 }
 impl Code {
     /// Only edit conflicts explicitly not accepted by servers; timeout/unknown/busy/identity errors grant no retirement eligibility.

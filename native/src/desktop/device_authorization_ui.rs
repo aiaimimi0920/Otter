@@ -105,6 +105,7 @@ pub(super) struct View {
     pub busy: bool,
     pub closed: bool,
     pub status: String,
+    pub local_disconnect_error: Option<crate::loom_local_connection::Error>,
     pub catalog_busy: bool,
     pub mount_busy: bool,
     pub catalog: Option<crate::live_relay_catalog_runtime::Catalog>,
@@ -115,6 +116,22 @@ pub(super) struct View {
     pub recovery_status: String,
     pub recovery_candidate: Option<std::sync::Arc<crate::live_relay_http::RecoveryCandidate>>,
 }
+impl View {
+    pub(super) fn status_text(&self) -> std::borrow::Cow<'_, str> {
+        if !self.status.is_empty() {
+            std::borrow::Cow::Borrowed(&self.status)
+        } else if let Some(error) = self.local_disconnect_error {
+            std::borrow::Cow::Owned(crate::ui_text::format1(
+                "app-loom-not-connected",
+                "error",
+                format!("{error:?}"),
+            ))
+        } else {
+            std::borrow::Cow::Borrowed("")
+        }
+    }
+}
+
 pub(super) fn handles(command: usize) -> bool {
     matches!(
         command,
@@ -177,8 +194,14 @@ unsafe fn append_connection(menu: HMENU, view: &View) -> Result<()> {
     };
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(label))?;
-    if !view.status.is_empty() {
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(&view.status))?;
+    let status = view.status_text();
+    if !status.is_empty() {
+        AppendMenuW(
+            menu,
+            MF_STRING | MF_GRAYED,
+            0,
+            &HSTRING::from(status.as_ref()),
+        )?;
     }
     append_actions(
         menu,

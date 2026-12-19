@@ -26,7 +26,7 @@ impl Results {
         ports
             .try_reserve_exact(result.outputs.len())
             .map_err(|_| Error::Allocation)?;
-        let mut bytes = Meter(0);
+        let mut bytes = Meter::new();
         for (name, value) in result.outputs {
             let value = match value {
                 ResolvedOutput::Image(image) => {
@@ -34,7 +34,7 @@ impl Results {
                     Output::Image(image)
                 }
                 ResolvedOutput::Value(value) => {
-                    serde_json::to_writer(&mut bytes, &value).map_err(|_| Error::Budget)?;
+                    bytes.write_value(&value)?;
                     Output::Value(value)
                 }
             };

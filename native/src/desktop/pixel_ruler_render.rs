@@ -47,27 +47,26 @@ fn label(m: &Mark, unit: f32) -> Result<Option<Label>> {
     let caption = if !m.valid() {
         String::from("—")
     } else if m.kind == Kind::Angle {
-        crate::ui_text::format(
+        crate::ui_text::format1(
             "pin-ruler-angle-reading",
-            &[("angle", format!("{:.1}", m.degrees()).into())],
+            "angle",
+            format!("{:.1}", m.degrees()),
         )
     } else {
         let size = m.size();
-        crate::ui_text::format(
+        crate::ui_text::format4(
             "pin-ruler-line-reading",
-            &[
-                ("width", size[0].into()),
-                ("height", size[1].into()),
-                (
-                    "distance",
-                    format!(
-                        "{:.1}",
-                        otter_core::pixel_rulers::distance(m.points[0], m.points[1])
-                    )
-                    .into(),
-                ),
-                ("angle", format!("{:.1}", m.degrees()).into()),
-            ],
+            "width",
+            size[0],
+            "height",
+            size[1],
+            "distance",
+            format!(
+                "{:.1}",
+                otter_core::pixel_rulers::distance(m.points[0], m.points[1])
+            ),
+            "angle",
+            format!("{:.1}", m.degrees()),
         )
     };
     let text =

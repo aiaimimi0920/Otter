@@ -89,7 +89,8 @@ pub(crate) fn prepare(
         if bytes > crate::surface_click_event::MAX_EVENT_BYTES {
             return Err("tile-art-click-batch-limit");
         }
-        let event = serde_json::from_slice(&wire).map_err(|_| "tile-art-click-encode-failed")?;
+        let event =
+            crate::json_utf8::from_slice(&wire).map_err(|_| "tile-art-click-encode-failed")?;
         result.push(Command {
             edit: None,
             anchor: anchor.clone(),

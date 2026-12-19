@@ -1,9 +1,8 @@
 //! Bounded identity validation for Surface action ACKs; receipt is not success, and success is not scene convergence.
 use crate::surface_click_event::ClickEvent;
-use serde::Deserialize;
 pub const MAX_ACK_BYTES: usize = 64 * 1024;
 
-#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Accepted,
@@ -17,17 +16,38 @@ pub enum Status {
     Interrupted,
     Unknown,
 }
+otter_core::impl_json_enum! {
+    for Status {
+        "accepted" => Accepted,
+        "awaiting_confirmation" => AwaitingConfirmation,
+        "queued" => Queued,
+        "running" => Running,
+        "cancel_requested" => CancelRequested,
+        "cancelled" => Cancelled,
+        "succeeded" => Succeeded,
+        "failed" => Failed,
+        "interrupted" => Interrupted,
+        "unknown" => Unknown,
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Limit,
     Json,
     Identity,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Failure {
     code: String,
     message: String,
     detail: Option<String>,
+}
+otter_core::impl_json_object! {
+    for Failure (allow_unknown) {
+        req "code" => code: String,
+        req "message" => message: String,
+        def "detail" => detail: Option<String>,
+    }
 }
 impl Failure {
     pub fn code(&self) -> &str {
@@ -41,8 +61,7 @@ impl Failure {
         self.detail.as_deref()
     }
 }
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 struct Wire {
     protocol_version: String,
     instance_id: String,
@@ -51,6 +70,17 @@ struct Wire {
     accepted: bool,
     status: Status,
     error: Option<Failure>,
+}
+otter_core::impl_json_object! {
+    for Wire (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "instanceId" => instance_id: String,
+        req "eventId" => event_id: String,
+        req "requestId" => request_id: String,
+        req "accepted" => accepted: bool,
+        req "status" => status: Status,
+        def "error" => error: Option<Failure>,
+    }
 }
 #[derive(Clone, Debug)]
 pub struct Ack(Wire);
@@ -67,7 +97,7 @@ impl Ack {
         if bytes.is_empty() || bytes.len() > MAX_ACK_BYTES {
             return Err(Error::Limit);
         }
-        let ack: Wire = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let ack: Wire = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)?;
         if ack.protocol_version != "loom.surface.v1"
             || ack.instance_id != instance
             || ack.event_id != event

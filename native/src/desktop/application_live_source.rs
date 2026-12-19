@@ -47,12 +47,12 @@ impl Application {
             }) {
                 source.publication_phase(phase);
             }
-            self.authorization.borrow_mut().live.status = crate::ui_text::format(
+            self.authorization.borrow_mut().live.status = crate::ui_text::format2(
                 "app-live-publication-ended",
-                &[
-                    ("outcome", format!("{:?}", event.outcome.exit).into()),
-                    ("cleanup", format!("{:?}", event.outcome.cleanup).into()),
-                ],
+                "outcome",
+                format!("{:?}", event.outcome.exit),
+                "cleanup",
+                format!("{:?}", event.outcome.cleanup),
             );
         }
         let live_count = self.live_sessions.len();
@@ -101,15 +101,17 @@ impl Application {
                     .ok_or(crate::ui_text::text("app-loom-authorization-required"))?;
                 let now = crate::desktop::surface_windows::now_ms().map_err(|e| e.to_string())?;
                 let lease = self.authorization_owner.lease(origin, now).map_err(|e| {
-                    crate::ui_text::format(
+                    crate::ui_text::format1(
                         "app-authorization-required-detail",
-                        &[("error", format!("{e:?}").into())],
+                        "error",
+                        format!("{e:?}"),
                     )
                 })?;
                 let config = config(origin).map_err(|e| {
-                    crate::ui_text::format(
+                    crate::ui_text::format1(
                         "app-configuration-invalid-detail",
-                        &[("error", format!("{e:?}").into())],
+                        "error",
+                        format!("{e:?}"),
                     )
                 })?;
                 let recipient = if matches!(publish, Request::PublishDirect) {
@@ -161,25 +163,28 @@ impl Application {
                 let (mut publication, consumer) = source.source_publication()?;
                 if let Some(recipient) = recipient {
                     publication.allow_direct_viewer(recipient).map_err(|e| {
-                        crate::ui_text::format(
+                        crate::ui_text::format1(
                             "app-projection-target-invalid",
-                            &[("error", format!("{e:?}").into())],
+                            "error",
+                            format!("{e:?}"),
                         )
                     })?;
                 }
                 let observation = if matches!(publish, Request::PublishObservations) {
                     let target = source.observation_target()?;
                     publication.allow_observation().map_err(|e| {
-                        crate::ui_text::format(
+                        crate::ui_text::format1(
                             "app-observation-publication-invalid",
-                            &[("error", format!("{e:?}").into())],
+                            "error",
+                            format!("{e:?}"),
                         )
                     })?;
                     let observation_lease =
                         self.authorization_owner.lease(origin, now).map_err(|e| {
-                            crate::ui_text::format(
+                            crate::ui_text::format1(
                                 "app-observation-authorization-unavailable",
-                                &[("error", format!("{e:?}").into())],
+                                "error",
+                                format!("{e:?}"),
                             )
                         })?;
                     Some(crate::live_relay_source_runtime::Observation::new(
@@ -194,16 +199,18 @@ impl Application {
                         return Err(crate::ui_text::text("app-live-control-unavailable").into());
                     }
                     publication.allow_interaction().map_err(|e| {
-                        crate::ui_text::format(
+                        crate::ui_text::format1(
                             "app-control-publication-invalid",
-                            &[("error", format!("{e:?}").into())],
+                            "error",
+                            format!("{e:?}"),
                         )
                     })?;
                     let control_lease =
                         self.authorization_owner.lease(origin, now).map_err(|e| {
-                            crate::ui_text::format(
+                            crate::ui_text::format1(
                                 "app-control-authorization-unavailable",
-                                &[("error", format!("{e:?}").into())],
+                                "error",
+                                format!("{e:?}"),
                             )
                         })?;
                     let bridge = source.reserve_remote_input()?;

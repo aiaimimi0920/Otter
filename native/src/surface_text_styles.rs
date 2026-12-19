@@ -5,7 +5,7 @@ use crate::{
     surface_text::{Engine, Layout, Style},
     surface_text_node::resolve_style,
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::rc::Rc;
 use windows::{
     core::{Error, Result},
@@ -17,7 +17,7 @@ struct Entry<'scene, 'font> {
     family: Option<Rc<str>>,
 }
 pub struct Styles<'scene, 'font> {
-    entries: BTreeMap<&'scene str, Entry<'scene, 'font>>,
+    entries: HashMap<&'scene str, Entry<'scene, 'font>>,
 }
 fn invalid() -> Error {
     Error::new(E_INVALIDARG, "Invalid Surface inherited text style")
@@ -48,7 +48,7 @@ impl<'scene, 'font> Styles<'scene, 'font> {
         if Length::Scalar(0., Unit::Px).resolve(context).is_none() {
             return Err(invalid());
         }
-        let mut entries = BTreeMap::new();
+        let mut entries = HashMap::new();
         let mut pending = vec![(scene.root(), base, None, 1)];
         while let Some((node, inherited, mut family, depth)) = pending.pop() {
             if depth > MAX_DEPTH || entries.len() >= MAX_NODES {

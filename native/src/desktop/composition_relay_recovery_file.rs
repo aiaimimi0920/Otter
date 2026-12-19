@@ -1,7 +1,8 @@
 //! Read files in background only after explicit user selection; share remote-task capacity/completion waits, without menu-callback disk I/O.
 use super::*;
 use crate::surface_recovery_record::Record;
-use std::{os::windows::io::AsHandle, path::PathBuf, thread::JoinHandle};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::path::PathBuf;
 pub(super) struct Job {
     thread: Option<JoinHandle<io::Result<Vec<Record>>>>,
     discarded: bool,
@@ -32,9 +33,9 @@ impl Sessions {
         if !path.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let thread = std::thread::Builder::new()
-            .name("otter-recovery-file".into())
-            .spawn(move || crate::surface_recovery_store::load(&path))?;
+        let thread = spawn_typed("otter-recovery-file", move || {
+            crate::surface_recovery_store::load(&path)
+        })?;
         self.recovery_file_job = Some(Job {
             thread: Some(thread),
             discarded: false,

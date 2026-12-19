@@ -143,9 +143,10 @@ impl Application {
                 if let Err(error) = result {
                     notify(
                         hwnd,
-                        &crate::ui_text::format(
+                        &crate::ui_text::format1(
                             "app-workflow-start-failed",
-                            &[("error", error.to_string().into())],
+                            "error",
+                            error.to_string(),
                         ),
                         true,
                     );
@@ -185,18 +186,19 @@ impl Application {
                 let mut message = if success {
                     crate::ui_text::text("app-workflow-sync-complete").to_owned()
                 } else {
-                    crate::ui_text::format(
+                    crate::ui_text::format1(
                         "app-workflow-incomplete",
-                        &[("error", format!("{:?}", outcome.sync).into())],
+                        "error",
+                        format!("{:?}", outcome.sync),
                     )
                 };
                 if let Some((path, error)) = recovery {
-                    message.push_str(&crate::ui_text::format(
+                    message.push_str(&crate::ui_text::format2(
                         "app-workflow-archive-recovery-retained",
-                        &[
-                            ("path", path.display().to_string().into()),
-                            ("error", error.to_string().into()),
-                        ],
+                        "path",
+                        path.display().to_string(),
+                        "error",
+                        error.to_string(),
                     ));
                 }
                 if let Some(doc) = self.documents.first() {
@@ -231,9 +233,10 @@ impl Application {
                     if let Some(doc) = self.documents.first() {
                         notify(
                             doc.window.0,
-                            &crate::ui_text::format(
+                            &crate::ui_text::format1(
                                 "app-workflow-after-save-failed",
-                                &[("error", error.to_string().into())],
+                                "error",
+                                error.to_string(),
                             ),
                             true,
                         );

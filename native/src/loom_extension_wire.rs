@@ -1,25 +1,39 @@
 //! Extension handshake/authorization responses and catalog pushes; fixed total deadline, with completion allowed only by matching requestId responses.
 use super::*;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{value::RawValue, Value};
 use tungstenite::Message;
 pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024;
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+fn default_null_raw() -> Box<RawValue> {
+    RawValue::from_string("null".into()).unwrap()
+}
 struct Response {
     protocol: String,
     api_version: String,
     request_id: String,
     status: String,
-    #[serde(default)]
-    data: Value,
-    #[serde(default, deserialize_with = "remote_error")]
+    data: Box<RawValue>,
     error: Option<Remote>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Response (allow_unknown) {
+        req "protocol" => protocol: String,
+        req "apiVersion" => api_version: String,
+        req "requestId" => request_id: String,
+        req "status" => status: String,
+        def "data" => data: Box<RawValue> [default default_null_raw()],
+        def "error" => error: Option<Remote> [with remote_error],
+    }
+}
 struct Remote {
     code: String,
     message: String,
+}
+otter_core::impl_json_object! {
+    for Remote (allow_unknown) {
+        req "code" => code: String,
+        req "message" => message: String,
+    }
 }
 fn remote_error<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Remote>, D::Error> {
     Remote::deserialize(d).map(Some)
@@ -49,8 +63,8 @@ pub(super) fn handshake(value: &Value) -> Result<(String, Snapshot, bool), Error
     {
         return Err(Error::Unsupported);
     }
-    let bytes =
-        serde_json::to_vec(value.get("snapshot").ok_or(Error::Wire)?).map_err(|_| Error::Wire)?;
+    let bytes = crate::json_utf8::to_vec(value.get("snapshot").ok_or(Error::Wire)?)
+        .map_err(|_| Error::Wire)?;
     Ok((
         id.into(),
         Snapshot::parse(&bytes).map_err(Error::Snapshot)?,
@@ -61,7 +75,7 @@ fn response(
     value: &str,
     expected: &str,
     snapshot: &mut Option<Arc<Snapshot>>,
-) -> Result<Option<Value>, Error> {
+) -> Result<Option<Box<RawValue>>, Error> {
     let envelope: Value = serde_json::from_str(value).map_err(|_| Error::Wire)?;
     if !envelope.is_object() {
         return Err(Error::Wire);
@@ -74,7 +88,8 @@ fn response(
         }
         if let Some(previous) = snapshot.as_ref() {
             let next = Snapshot::parse(
-                &serde_json::to_vec(&envelope["params"]["snapshot"]).map_err(|_| Error::Wire)?,
+                &crate::json_utf8::to_vec(&envelope["params"]["snapshot"])
+                    .map_err(|_| Error::Wire)?,
             )
             .map_err(Error::Snapshot)?;
             if next.generation() > previous.generation() {
@@ -119,7 +134,8 @@ pub(super) fn exchange(
     cancel: &AtomicBool,
 ) -> Result<Value, Error> {
     let deadline = Instant::now() + timeout;
-    exchange_text(socket, snapshot, id, request.to_string(), deadline, cancel)
+    let text = crate::json_utf8::to_string(&request).map_err(|_| Error::Wire)?;
+    exchange_text(socket, snapshot, id, text, deadline, cancel)
 }
 pub(super) fn exchange_text(
     socket: &mut BridgeSocket,
@@ -129,6 +145,17 @@ pub(super) fn exchange_text(
     deadline: Instant,
     cancel: &AtomicBool,
 ) -> Result<Value, Error> {
+    let raw = exchange_text_raw(socket, snapshot, id, request, deadline, cancel)?;
+    serde_json::from_str(raw.get()).map_err(|_| Error::Wire)
+}
+pub(super) fn exchange_text_raw(
+    socket: &mut BridgeSocket,
+    snapshot: &mut Option<Arc<Snapshot>>,
+    id: &str,
+    request: String,
+    deadline: Instant,
+    cancel: &AtomicBool,
+) -> Result<Box<RawValue>, Error> {
     if request.len() > MAX_BYTES {
         return Err(Error::Limit);
     }
@@ -182,7 +209,7 @@ fn receive(
     deadline: Instant,
     read_cap: Duration,
     cancel: &AtomicBool,
-) -> Result<Option<Value>, Error> {
+) -> Result<Option<Box<RawValue>>, Error> {
     remaining(socket, deadline, read_cap, cancel)?;
     match socket.read() {
         Ok(Message::Text(text)) => {

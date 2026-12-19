@@ -50,9 +50,14 @@ pub(in crate::desktop) unsafe fn hide_pin(host: HWND, state: &desktop::State) ->
             .into_iter()
             .map(|(hwnd, _)| hwnd),
     );
-    handles.sort_unstable_by_key(|hwnd| hwnd.0 as usize);
-    handles.dedup();
-    handles.retain(|hwnd| IsWindowVisible(*hwnd).as_bool());
+    let mut raw: Vec<u64> = handles.into_iter().map(|h| h.0 as usize as u64).collect();
+    otter_core::sort::u64s(&mut raw);
+    raw.dedup();
+    let handles: Vec<HWND> = raw
+        .into_iter()
+        .map(|v| HWND(v as usize as _))
+        .filter(|hwnd| IsWindowVisible(*hwnd).as_bool())
+        .collect();
     if handles.is_empty() {
         return Ok(());
     }

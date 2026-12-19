@@ -1,23 +1,24 @@
 //! Bounded local verification of v2 invitation signatures; valid signatures do not imply account authorization, enforced only by local Loom.
 use super::*;
+use crate::projection_delivery::envelope::{
+    Content as WireContent, RawWireEnvelope, RawWireEnvelopeRef, RawWireSourceRef, Signature,
+};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
 };
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Envelope {
     protocol: String,
     projection_id: String,
     server_origin: String,
     source: Source,
-    content: Content,
+    content: WireContent,
     expires_at_ms: u64,
     nonce: String,
     signature: Signature,
 }
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq)]
 struct Source {
     device_id: String,
     account_id: String,
@@ -26,18 +27,58 @@ struct Source {
     unit_id: String,
     revision: u64,
 }
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Content {
-    kind: String,
-    digest: String,
+impl Serialize for Envelope {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        RawWireEnvelopeRef {
+            protocol: &self.protocol,
+            projection_id: &self.projection_id,
+            server_origin: &self.server_origin,
+            source: RawWireSourceRef {
+                device_id: &self.source.device_id,
+                account_id: Some(&self.source.account_id),
+                public_key: Some(&self.source.public_key),
+                session_id: &self.source.session_id,
+                unit_id: &self.source.unit_id,
+                revision: self.source.revision,
+            },
+            content: &self.content,
+            expires_at_ms: self.expires_at_ms,
+            nonce: &self.nonce,
+            signature: &self.signature,
+        }
+        .serialize(serializer)
+    }
 }
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Signature {
-    algorithm: String,
-    key_id: String,
-    value: String,
+impl<'de> Deserialize<'de> for Envelope {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let raw = RawWireEnvelope::deserialize(deserializer)?;
+        let account_id = raw
+            .source
+            .account_id
+            .ok_or_else(|| D::Error::missing_field("accountId"))?;
+        let public_key = raw
+            .source
+            .public_key
+            .ok_or_else(|| D::Error::missing_field("publicKey"))?;
+        Ok(Self {
+            protocol: raw.protocol,
+            projection_id: raw.projection_id,
+            server_origin: raw.server_origin,
+            source: Source {
+                device_id: raw.source.device_id,
+                account_id,
+                public_key,
+                session_id: raw.source.session_id,
+                unit_id: raw.source.unit_id,
+                revision: raw.source.revision,
+            },
+            content: raw.content,
+            expires_at_ms: raw.expires_at_ms,
+            nonce: raw.nonce,
+            signature: raw.signature,
+        })
+    }
 }
 impl std::fmt::Debug for Envelope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -74,7 +115,7 @@ impl Envelope {
     }
     pub fn link(&self) -> Result<String, Error> {
         self.validate()?;
-        let json = serde_json::to_vec(self).map_err(|_| Error::Envelope)?;
+        let json = otter_core::json_utf8::to_vec(self).map_err(|_| Error::Envelope)?;
         if json.len() > 4096 {
             return Err(Error::Envelope);
         }

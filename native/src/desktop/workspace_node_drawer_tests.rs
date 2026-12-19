@@ -147,6 +147,11 @@ fn bottom_triangle_drawer_is_retired_and_tab_3_node_grid_controls_pin_and_art_se
         );
 
         let (root, inspector) = open_node_tab(&app);
+        assert_eq!(
+            SendMessageW(inspector, WM_NCHITTEST, Some(WPARAM(0)), Some(LPARAM(0))).0,
+            HTCLIENT as isize,
+            "node inspector STATIC window must be hittable for OS wheel and mouse routing"
+        );
         // Verify 3 pure icon-only Row-1 tabs fit on 1 row inside the exact 125 DIP panel width.
         let mut root_rc = RECT::default();
         GetWindowRect(root, &mut root_rc).unwrap();

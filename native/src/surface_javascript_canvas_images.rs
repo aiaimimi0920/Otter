@@ -5,7 +5,7 @@ use crate::{
     image_decode::Image,
     surface_javascript_wire::{self as wire, images, invalid},
 };
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::{collections::HashMap, io, sync::Arc};
 use windows::Win32::Graphics::{
     Direct2D::{Common::*, *},
     Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -16,12 +16,12 @@ struct Input {
     _lease: Lease,
 }
 #[derive(Default)]
-pub(super) struct Inputs(BTreeMap<String, Input>);
+pub(super) struct Inputs(HashMap<String, Input>);
 pub(super) struct Bitmap {
     bitmap: ID2D1Bitmap,
     _lease: Lease,
 }
-pub(super) type Bitmaps = BTreeMap<String, Bitmap>;
+pub(super) type Bitmaps = HashMap<String, Bitmap>;
 impl Inputs {
     pub(super) fn install(
         &mut self,
@@ -34,15 +34,20 @@ impl Inputs {
         combined.extend_from_slice(headers);
         // Input and service results share cumulative admission limits of 8 images / 8MiB PNG / 16MiB pixels; failures never change the old table.
         images::validate(&combined)?;
-        let mut pending = BTreeMap::new();
+        let mut pending = HashMap::new();
         for header in headers {
             let lease = budget
                 .reserve(wire::canvas::bytes(header.size)?)
                 .ok_or_else(invalid)?;
             let png = images::read(reader, header)?;
             // Recheck declared dimensions before WIC pixel allocation; PNG is not arbitrary media open to unrestricted sniffing.
-            let image = Image::from_projection_png(&png, header.size[0], header.size[1], &|| false)
-                .map_err(|_| invalid())?;
+            let image = Image::from_projection_png(
+                &png,
+                header.size[0],
+                header.size[1],
+                &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+            )
+            .map_err(|_| invalid())?;
             pending.insert(
                 header.id.clone(),
                 Input {

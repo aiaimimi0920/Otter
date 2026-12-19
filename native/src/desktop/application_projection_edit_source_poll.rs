@@ -38,9 +38,10 @@ impl Application {
                     Ok(Output::Edited(ready)) if valid => {
                         self.publish_projection_source(pending, ready, config)
                     }
-                    Err(error) => Err(crate::ui_text::format(
+                    Err(error) => Err(crate::ui_text::format1(
                         "app-projection-source-unconfirmed",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     )),
                     _ => Err(crate::ui_text::text("app-projection-source-response-expired").into()),
                 };
@@ -107,9 +108,10 @@ impl Application {
                             saved.guard.scheduled.as_deref(),
                             false,
                         );
-                        self.edit_error(&crate::ui_text::format(
+                        self.edit_error(&crate::ui_text::format1(
                             "app-projection-source-confirm-retry",
-                            &[("error", error.to_string().into())],
+                            "error",
+                            error.to_string(),
                         ));
                     }
                 }
@@ -139,9 +141,10 @@ impl Application {
                         Err(error) => format!("{error:?}"),
                         _ => crate::ui_text::text("app-projection-response-mismatch").into(),
                     };
-                    self.edit_error(&crate::ui_text::format(
+                    self.edit_error(&crate::ui_text::format1(
                         "app-projection-source-confirm-incomplete",
-                        &[("error", reason.to_string().into())],
+                        "error",
+                        reason,
                     ));
                 }
             }
@@ -223,9 +226,10 @@ impl Application {
         )
         .and_then(|candidate| candidate.apply(&mut canvas.editor, None))
         .map_err(|error| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-projection-source-candidate-unpublished",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             )
         })?;
         let snapshot = owner.capture(&canvas.editor);

@@ -45,16 +45,13 @@ pub(super) unsafe fn abort_error(
     id: &str,
     error: impl std::fmt::Display,
 ) {
-    *input.error.borrow_mut() = Some(crate::ui_text::format(
-        id,
-        &[("error", error.to_string().into())],
-    ));
+    *input.error.borrow_mut() = Some(crate::ui_text::format1(id, "error", error.to_string()));
     close(hwnd, input);
 }
 pub(super) unsafe fn status_error(hwnd: HWND, id: &str, error: impl std::fmt::Display) {
     status(
         hwnd,
-        &crate::ui_text::format(id, &[("error", error.to_string().into())]),
+        &crate::ui_text::format1(id, "error", error.to_string()),
     );
 }
 use crate::long_capture::{Error as CaptureError, Snapshot};
@@ -124,10 +121,7 @@ pub(super) unsafe fn capture_error(
         }
         other => status(
             hwnd,
-            &crate::ui_text::format(
-                "long-capture-finish-error",
-                &[("error", format!("{other:?}").into())],
-            ),
+            &crate::ui_text::format1("long-capture-finish-error", "error", format!("{other:?}")),
         ),
     }
 }
@@ -141,10 +135,7 @@ pub(super) unsafe fn frame_status(hwnd: HWND, input: &Input, count: usize) {
         } else {
             "long-capture-frame-count-manual"
         };
-        status(
-            hwnd,
-            &crate::ui_text::format(message, &[("count", count.into())]),
-        );
+        status(hwnd, &crate::ui_text::format1(message, "count", count));
     }
 }
 pub(super) unsafe fn controls(hwnd: HWND, input: &Input, busy: bool) {
@@ -211,7 +202,7 @@ pub(super) unsafe fn waiting(hwnd: HWND, input: &Input) {
             let count = input.job.borrow().snapshot().frame_count;
             status(
                 hwnd,
-                &crate::ui_text::format("long-capture-auto-progress", &[("count", count.into())]),
+                &crate::ui_text::format1("long-capture-auto-progress", "count", count),
             );
         } else {
             status(hwnd, crate::ui_text::text("long-capture-processing"));

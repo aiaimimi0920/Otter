@@ -101,7 +101,7 @@ impl<'a> Resources<'a> {
             .map(|crop| crop.source)
             .or_else(|| self.full_working_grid.then_some(self.frame))
             .and_then(|frame| frame.raster_density(size));
-        let image = BlurImage::prepare(
+        let image = BlurImage::prepare_atomic(
             &source.pixels,
             size,
             Region {
@@ -112,7 +112,7 @@ impl<'a> Resources<'a> {
             },
             strength,
             projection,
-            || self.cancel.load(Ordering::Acquire),
+            self.cancel,
         )
         .map_err(|error| match error {
             BlurError::Cancelled => Error::Cancelled,

@@ -5,13 +5,21 @@ use crate::{
     live_relay_http::BatchSubmission,
     surface_event_batch_runtime::{Error as BatchError, Observation, Outcome as BatchOutcome},
 };
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BatchHint {
     first_event_id: String,
     index: usize,
     count: usize,
     presentation: Stage,
+}
+otter_core::impl_json_object! {
+    for BatchHint (deny_unknown) {
+        req "firstEventId" => first_event_id: String,
+        req "index" => index: usize,
+        req "count" => count: usize,
+        req "presentation" => presentation: Stage,
+    }
 }
 impl Record {
     pub fn from_batch_outcome(outcome: &BatchOutcome) -> io::Result<Vec<Self>> {

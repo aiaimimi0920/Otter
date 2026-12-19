@@ -1,13 +1,12 @@
 //! Per-pin frame ownership and cancellable replay. No decoder or waiting thread at idle.
 use super::pin_anim_player::{COMPLETE, TIMER};
-use otter_core::anim_playback_model::Controller;
+use otter_core::{anim_playback_model::Controller, channel as mpsc};
 use otter_media::anim_sequence::{Frame, Sequence};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc, Arc,
+        Arc,
     },
-    thread,
     time::{Duration, Instant},
 };
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
@@ -119,22 +118,20 @@ impl Replay {
         let stop = cancel.clone();
         let raw = hwnd.0 as isize;
         let id = next_id();
-        thread::Builder::new()
-            .name("otter-pin-animation".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(|| {
-                    sequence.replay(index, backwards, &|| stop.load(Ordering::Acquire))
-                })
-                .map_err(|_| "Animation replay worker panicked".to_owned())
-                .and_then(|result| result.map_err(|error| error.to_string()));
-                if send.send(result).is_ok() {
-                    let _ = unsafe {
-                        PostMessageW(Some(HWND(raw as *mut _)), COMPLETE, WPARAM(id), LPARAM(0))
-                    };
-                }
-                drop(permit);
+        otter_core::unwind::spawn_named("otter-pin-animation", move || {
+            let result = otter_core::unwind::catch_once(|| {
+                sequence.replay(index, backwards, &crate::blur::cancel_check(&stop))
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|_| "Animation replay worker panicked".to_owned())
+            .and_then(|result| result.map_err(|error| error.to_string()));
+            if send.send(result).is_ok() {
+                let _ = unsafe {
+                    PostMessageW(Some(HWND(raw as *mut _)), COMPLETE, WPARAM(id), LPARAM(0))
+                };
+            }
+            drop(permit);
+        })
+        .map_err(|error| error.to_string())?;
         Ok(Self {
             id,
             index,

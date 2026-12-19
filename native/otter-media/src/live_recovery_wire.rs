@@ -6,8 +6,8 @@ pub const SCHEMA: u8 = 2;
 pub const MAX_FRAME_BYTES: usize = 4096;
 pub const MAX_RECORDS: usize = 16;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Record {
     pub hwnd: u64,
     pub process_id: u32,
@@ -15,8 +15,17 @@ pub struct Record {
     pub process_created: u64,
     pub restoration: Restoration,
 }
+otter_core::impl_json_object! {
+    for Record (deny_unknown) {
+        req "hwnd" => hwnd: u64,
+        req "processId" => process_id: u32,
+        req "threadId" => thread_id: u32,
+        req "processCreated" => process_created: u64,
+        req "restoration" => restoration: Restoration,
+    }
+}
 /// Mutually exclusive recovery responsibilities: menu hierarchy has no permission or fabricated fallback values for restoring position/visibility/layered attributes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "kind",
     content = "state",
@@ -27,8 +36,80 @@ pub enum Restoration {
     Window(WindowState),
     PopupLayer(PopupLayer),
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+impl<'de> Deserialize<'de> for Restoration {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RestorationVisitor;
+        impl<'de> serde::de::Visitor<'de> for RestorationVisitor {
+            type Value = Restoration;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("adjacently tagged Restoration")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                use serde::de::Error as _;
+                let mut kind: Option<bool> = None;
+                let mut decoded: Option<Restoration> = None;
+                let mut raw_state: Option<&'de serde_json::value::RawValue> = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "kind" => {
+                            if kind.is_some() {
+                                return Err(A::Error::duplicate_field("kind"));
+                            }
+                            let tag = map.next_value::<std::borrow::Cow<'de, str>>()?;
+                            kind = Some(match tag.as_ref() {
+                                "window" => true,
+                                "popupLayer" => false,
+                                other => {
+                                    return Err(A::Error::unknown_variant(
+                                        other,
+                                        &["window", "popupLayer"],
+                                    ))
+                                }
+                            });
+                        }
+                        "state" => {
+                            if decoded.is_some() || raw_state.is_some() {
+                                return Err(A::Error::duplicate_field("state"));
+                            }
+                            match kind {
+                                Some(true) => {
+                                    decoded = Some(Restoration::Window(map.next_value()?));
+                                }
+                                Some(false) => {
+                                    decoded = Some(Restoration::PopupLayer(map.next_value()?));
+                                }
+                                None => {
+                                    raw_state = Some(map.next_value()?);
+                                }
+                            }
+                        }
+                        other => return Err(A::Error::unknown_field(other, &["kind", "state"])),
+                    }
+                }
+                let is_window = kind.ok_or_else(|| A::Error::missing_field("kind"))?;
+                if let Some(value) = decoded {
+                    return Ok(value);
+                }
+                let raw = raw_state.ok_or_else(|| A::Error::missing_field("state"))?;
+                if is_window {
+                    serde_json::from_str(raw.get())
+                        .map(Restoration::Window)
+                        .map_err(A::Error::custom)
+                } else {
+                    serde_json::from_str(raw.get())
+                        .map(Restoration::PopupLayer)
+                        .map_err(A::Error::custom)
+                }
+            }
+        }
+        deserializer.deserialize_map(RestorationVisitor)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WindowState {
     pub rect: [i32; 4],
     pub placement_flags: u32,
@@ -41,9 +122,23 @@ pub struct WindowState {
     pub iconic: bool,
     pub visible: bool,
 }
+otter_core::impl_json_object! {
+    for WindowState (deny_unknown) {
+        req "rect" => rect: [i32; 4],
+        req "placementFlags" => placement_flags: u32,
+        req "showCommand" => show_command: u32,
+        req "minPosition" => min_position: [i32; 2],
+        req "maxPosition" => max_position: [i32; 2],
+        req "normalPosition" => normal_position: [i32; 4],
+        req "extendedStyle" => extended_style: i64,
+        def "layered" => layered: Option<Layered>,
+        req "iconic" => iconic: bool,
+        req "visible" => visible: bool,
+    }
+}
 /// Restore only the borrowed topmost bit; if the display instance differs, do not touch a reused window or restore position/visibility.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PopupLayer {
     pub owner: u64,
     pub root: u64,
@@ -52,12 +147,28 @@ pub struct PopupLayer {
     pub request: u64,
     pub instance: u64,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for PopupLayer (deny_unknown) {
+        req "owner" => owner: u64,
+        req "root" => root: u64,
+        req "cookie" => cookie: u64,
+        req "epoch" => epoch: u64,
+        req "request" => request: u64,
+        req "instance" => instance: u64,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Layered {
     pub color: u32,
     pub alpha: u8,
     pub flags: u32,
+}
+otter_core::impl_json_object! {
+    for Layered (deny_unknown) {
+        req "color" => color: u32,
+        req "alpha" => alpha: u8,
+        req "flags" => flags: u32,
+    }
 }
 
 impl Record {
@@ -114,20 +225,106 @@ impl WindowState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
     Register { id: u64, record: Record },
     Retire { id: u64 },
     Shutdown,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+impl<'de> Deserialize<'de> for Command {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CmdVisitor;
+        impl<'de> serde::de::Visitor<'de> for CmdVisitor {
+            type Value = Command;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                otter_core::json_obj::expect_object(f)
+            }
+            #[inline(never)]
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                use otter_core::json_obj as jo;
+                const ALL: &[&str] = &["op", "id", "record"];
+                fn lookup(k: &str) -> Option<usize> {
+                    match k {
+                        "op" => Some(0),
+                        "id" => Some(1),
+                        "record" => Some(2),
+                        _ => None,
+                    }
+                }
+                struct Slots {
+                    op: Option<String>,
+                    id: Option<u64>,
+                    record: Option<Record>,
+                }
+                let mut slots = Slots {
+                    op: None,
+                    id: None,
+                    record: None,
+                };
+                let mut seen = 0u64;
+                while let Some(idx) = jo::next_key_idx(&mut map, lookup, Some(ALL))? {
+                    match idx {
+                        0 => jo::set_field(&mut map, &mut slots.op, &mut seen, 0, "op")?,
+                        1 => jo::set_field(&mut map, &mut slots.id, &mut seen, 1, "id")?,
+                        2 => jo::set_field(&mut map, &mut slots.record, &mut seen, 2, "record")?,
+                        _ => unreachable!(),
+                    }
+                }
+                let Some(op) = slots.op.as_deref() else {
+                    return Err(jo::miss("op"));
+                };
+                match op {
+                    "register" => {
+                        jo::check_variant_mask(seen, 0b111, 0b111, ALL, ALL)?;
+                        match slots {
+                            Slots {
+                                id: Some(id),
+                                record: Some(record),
+                                ..
+                            } => Ok(Command::Register { id, record }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "retire" => {
+                        jo::check_variant_mask(seen, 0b011, 0b011, ALL, &["op", "id"])?;
+                        match slots {
+                            Slots { id: Some(id), .. } => Ok(Command::Retire { id }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "shutdown" => {
+                        jo::check_variant_mask(seen, 0b001, 0b001, ALL, &["op"])?;
+                        Ok(Command::Shutdown)
+                    }
+                    other => Err(jo::unknown_variant(
+                        other,
+                        &["register", "retire", "shutdown"],
+                    )),
+                }
+            }
+        }
+        deserializer.deserialize_map(CmdVisitor)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Request {
     pub schema: u8,
     pub session: [u8; 16],
     pub sequence: u64,
     pub command: Command,
+}
+otter_core::impl_json_object! {
+    for Request (deny_unknown) {
+        req "schema" => schema: u8,
+        req "session" => session: [u8; 16],
+        req "sequence" => sequence: u64,
+        req "command" => command: Command,
+    }
 }
 impl Request {
     pub fn validate(&self) -> io::Result<()> {
@@ -147,19 +344,30 @@ impl Request {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Accepted,
     Rejected,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Status { "accepted" => Accepted, "rejected" => Rejected }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Ack {
     pub schema: u8,
     pub session: [u8; 16],
     pub sequence: u64,
     pub status: Status,
+}
+otter_core::impl_json_object! {
+    for Ack (deny_unknown) {
+        req "schema" => schema: u8,
+        req "session" => session: [u8; 16],
+        req "sequence" => sequence: u64,
+        req "status" => status: Status,
+    }
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -182,7 +390,7 @@ pub fn read_payload(reader: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 pub fn write_payload(writer: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
-    let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+    let bytes = otter_core::json_utf8::to_vec(value).map_err(io::Error::other)?;
     if bytes.is_empty() || bytes.len() > MAX_FRAME_BYTES {
         return Err(invalid("Live recovery frame size exceeded"));
     }
@@ -194,7 +402,7 @@ pub fn read_request(reader: &mut impl Read) -> io::Result<Option<Request>> {
     let Some(bytes) = read_payload(reader)? else {
         return Ok(None);
     };
-    let value: Request = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let value: Request = crate::json_utf8::from_slice(&bytes).map_err(io::Error::other)?;
     value.validate()?;
     Ok(Some(value))
 }
@@ -205,7 +413,7 @@ pub fn write_request(writer: &mut impl Write, value: &Request) -> io::Result<()>
 pub fn read_ack(reader: &mut impl Read, session: [u8; 16], sequence: u64) -> io::Result<Ack> {
     let bytes =
         read_payload(reader)?.ok_or_else(|| invalid("Missing Live recovery acknowledgement"))?;
-    let value: Ack = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let value: Ack = crate::json_utf8::from_slice(&bytes).map_err(io::Error::other)?;
     if sequence == 0
         || session == [0; 16]
         || value.schema != SCHEMA

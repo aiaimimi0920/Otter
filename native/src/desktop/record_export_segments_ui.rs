@@ -87,14 +87,16 @@ pub(super) fn summary_info_text(s: &State, span: Option<[u32; 2]>, valid_stem: b
     let plan = s.plan.borrow();
     if plan.is_empty() {
         let est = (s.preview.bytes * u64::from(b - a)).div_ceil(u64::from(s.preview.duration));
-        return ui_text::format(
+        return ui_text::format4(
             "record-trim-info",
-            &[
-                ("selected", (b - a).to_string().into()),
-                ("total", s.preview.duration.to_string().into()),
-                ("bytes", s.preview.bytes.to_string().into()),
-                ("estimate", est.to_string().into()),
-            ],
+            "selected",
+            (b - a).to_string(),
+            "total",
+            s.preview.duration.to_string(),
+            "bytes",
+            s.preview.bytes.to_string(),
+            "estimate",
+            est.to_string(),
         );
     }
     if !plan.is_valid_export() {
@@ -102,13 +104,14 @@ pub(super) fn summary_info_text(s: &State, span: Option<[u32; 2]>, valid_stem: b
     }
     let raw = format!("{:.1}", f64::from(plan.raw_duration_ms()) / 1000.0);
     let out = format!("{:.1}", f64::from(plan.output_duration_ms()) / 1000.0);
-    ui_text::format(
+    ui_text::format3(
         "record-trim-plan-summary",
-        &[
-            ("raw", raw.into()),
-            ("out", out.into()),
-            ("saved", plan.saved_percent().to_string().into()),
-        ],
+        "raw",
+        raw,
+        "out",
+        out,
+        "saved",
+        plan.saved_percent().to_string(),
     )
 }
 

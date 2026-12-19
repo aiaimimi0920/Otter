@@ -7,17 +7,21 @@ use std::collections::{HashMap, HashSet};
 pub(crate) const FIELD: &str = "otterNativePinLayers";
 pub(crate) const FORMAT: &str = "otterNativeLayerFormat";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Manifest {
     pub size: (u32, u32),
     pub selected: u64,
-    #[serde(deserialize_with = "layers")]
     pub layers: Vec<Record>,
 }
+otter_core::impl_json_object! {
+    for Manifest (deny_unknown) {
+        req "size" => size: (u32, u32),
+        req "selected" => selected: u64,
+        req "layers" => layers: Vec<Record> [with layers],
+    }
+}
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Record {
     pub id: u64,
     pub name: String,
@@ -27,6 +31,18 @@ pub(crate) struct Record {
     pub locked: bool,
     pub opacity: u8,
     pub sha256: String,
+}
+otter_core::impl_json_object! {
+    for Record (deny_unknown) {
+        req "id" => id: u64,
+        req "name" => name: String,
+        req "size" => size: (u32, u32),
+        req "offset" => offset: (i32, i32),
+        req "visible" => visible: bool,
+        req "locked" => locked: bool,
+        req "opacity" => opacity: u8,
+        req "sha256" => sha256: String,
+    }
 }
 
 fn layers<'de, D: Deserializer<'de>>(decoder: D) -> Result<Vec<Record>, D::Error> {

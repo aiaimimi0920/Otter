@@ -3,7 +3,7 @@ use crate::{
     live_relay_observation::Confidence,
     live_relay_viewer_identity::{identifier, parse},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -11,7 +11,7 @@ pub enum Error {
     Invalid,
     Limit,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Operator {
     Equals,
@@ -22,8 +22,19 @@ pub enum Operator {
     LessOrEqual,
     Contains,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Operator {
+        "equals" => Equals,
+        "not_equals" => NotEquals,
+        "greater_than" => GreaterThan,
+        "greater_or_equal" => GreaterOrEqual,
+        "less_than" => LessThan,
+        "less_or_equal" => LessOrEqual,
+        "contains" => Contains,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Condition {
     pub condition_id: String,
     pub revision: u64,
@@ -35,6 +46,19 @@ pub struct Condition {
     pub rearm: bool,
     pub minimum_confidence: Confidence,
 }
+otter_core::impl_json_object! {
+    for Condition (deny_unknown) {
+        req "conditionId" => condition_id: String,
+        req "revision" => revision: u64,
+        req "observationId" => observation_id: String,
+        req "operator" => operator: Operator,
+        req "operand" => operand: Value,
+        req "stableForMs" => stable_for_ms: u32,
+        req "risingEdge" => rising_edge: bool,
+        req "rearm" => rearm: bool,
+        req "minimumConfidence" => minimum_confidence: Confidence,
+    }
+}
 impl Condition {
     pub fn validate(&self) -> Result<(), Error> {
         if !identifier(&self.condition_id)
@@ -44,7 +68,7 @@ impl Condition {
         {
             return Err(Error::Invalid);
         }
-        if serde_json::to_vec(&self.operand)
+        if otter_core::json_utf8::to_vec(&self.operand)
             .map_err(|_| Error::Json)?
             .len()
             > 4096
@@ -93,8 +117,8 @@ fn bounded(value: &Value, depth: usize, nodes: &mut usize) -> bool {
         _ => true,
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Target {
     pub surface_instance_id: String,
     pub surface_attachment_id: String,
@@ -102,8 +126,17 @@ pub struct Target {
     pub surface_event: String,
     pub surface_action: String,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Target (deny_unknown) {
+        req "surfaceInstanceId" => surface_instance_id: String,
+        req "surfaceAttachmentId" => surface_attachment_id: String,
+        req "surfaceNodeId" => surface_node_id: String,
+        req "surfaceEvent" => surface_event: String,
+        req "surfaceAction" => surface_action: String,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Binding {
     pub binding_id: String,
     pub observation_id: String,
@@ -111,8 +144,17 @@ pub struct Binding {
     pub authorized_by: String,
     pub enabled: bool,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Binding (deny_unknown) {
+        req "bindingId" => binding_id: String,
+        req "observationId" => observation_id: String,
+        req "conditionRevision" => condition_revision: u64,
+        req "authorizedBy" => authorized_by: String,
+        req "enabled" => enabled: bool,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Registration {
     pub binding: Binding,
     pub condition: Condition,
@@ -120,6 +162,16 @@ pub struct Registration {
     pub armed: bool,
     pub last_match: bool,
     pub pending_offline_match: bool,
+}
+otter_core::impl_json_object! {
+    for Registration (deny_unknown) {
+        req "binding" => binding: Binding,
+        req "condition" => condition: Condition,
+        req "target" => target: Target,
+        req "armed" => armed: bool,
+        req "lastMatch" => last_match: bool,
+        req "pendingOfflineMatch" => pending_offline_match: bool,
+    }
 }
 impl Registration {
     pub fn validate(&self) -> Result<(), Error> {
@@ -146,10 +198,13 @@ impl Registration {
         self.condition.validate()
     }
 }
-#[derive(Deserialize)]
 struct Snapshot {
-    #[serde(default)]
     triggers: Vec<Registration>,
+}
+otter_core::impl_json_object! {
+    for Snapshot (allow_unknown) {
+        def "triggers" => triggers: Vec<Registration>,
+    }
 }
 pub fn from_snapshot(bytes: &[u8]) -> Result<Vec<Registration>, Error> {
     let snapshot: Snapshot = parse(bytes).map_err(|_| Error::Json)?;

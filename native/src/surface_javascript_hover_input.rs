@@ -1,13 +1,20 @@
 //! Uncaptured mouse position; None means leaving the document and carries no window/remote permissions or host default actions.
 use super::invalid;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io;
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct HoverInput {
     pub target: Option<String>,
     pub client: [f64; 2],
     pub modifiers: u8,
+}
+otter_core::impl_json_object! {
+    for HoverInput (deny_unknown) {
+        def "target" => target: Option<String>,
+        req "client" => client: [f64; 2],
+        req "modifiers" => modifiers: u8,
+    }
 }
 impl HoverInput {
     pub fn validate(&self) -> io::Result<()> {

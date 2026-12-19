@@ -107,12 +107,12 @@ impl TextFrame {
         border: impl Fn(&Node) -> crate::surface_box::Insets,
     ) {
         let clips = crate::surface_clip::ancestors_with_border(tree, border);
-        let placed: BTreeMap<_, _> = tree
-            .nodes()
-            .iter()
-            .zip(clips)
-            .map(|(p, c)| (p.node.id(), (p, c)))
-            .collect();
+        let placed = otter_core::btree::map(
+            tree.nodes()
+                .iter()
+                .zip(clips)
+                .map(|(p, c)| (p.node.id(), (p, c))),
+        );
         for item in &mut self.items {
             if let Some((p, clip)) = placed.get(item.node_id.as_str()) {
                 item.origin = std::array::from_fn(|a| p.origin[a] + item.inset.start()[a]);

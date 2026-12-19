@@ -1,8 +1,7 @@
 //! Surface-viewer input contract; one serial lease owns dual actor cursors, and HTTP acceptance does not mean Source execution.
 use super::*;
 use crate::live_input::{Button, Event, MAX_SEQUENCE};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub(crate) enum LeaseChange {
     Applied,
@@ -10,28 +9,42 @@ pub(crate) enum LeaseChange {
     AlreadyReleased(RequesterCursor),
 }
 
-#[derive(Deserialize)]
 struct Denied {
     error: Denial,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Denied (allow_unknown) {
+        req "error" => error: Denial,
+    }
+}
 struct Denial {
     code: String,
+}
+otter_core::impl_json_object! {
+    for Denial (allow_unknown) {
+        req "code" => code: String,
+    }
 }
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Capabilities(u16);
 impl Capabilities {
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        #[derive(Deserialize)]
         struct Root {
             session: Fields,
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
+        otter_core::impl_json_object! {
+            for Root (allow_unknown) {
+                req "session" => session: Fields,
+            }
+        }
         struct Fields {
-            #[serde(default)]
             interaction_capabilities: Vec<String>,
+        }
+        otter_core::impl_json_object! {
+            for Fields (allow_unknown) {
+                def "interactionCapabilities" => interaction_capabilities: Vec<String>,
+            }
         }
         let root: Root = protocol::parse(bytes).map_err(Error::Protocol)?;
         let mut bits = 0;
@@ -90,7 +103,10 @@ pub(crate) fn event_payload(event: Event) -> Result<Value, Error> {
     }
     let (kind, data) = match event {
         Event::Character { .. } | Event::Hover { .. } | Event::Leave => return Err(Error::Input),
-        Event::Move { point: [x, y] } => ("mouse_move", json!({"x":x,"y":y})),
+        Event::Move { point: [x, y] } => (
+            "mouse_move",
+            otter_core::json_obj_lit! { "x" => x, "y" => y },
+        ),
         Event::Button {
             point: [x, y],
             button,
@@ -98,9 +114,17 @@ pub(crate) fn event_payload(event: Event) -> Result<Value, Error> {
             double,
         } => (
             "mouse_button",
-            json!({
-            "x":x,"y":y,"button":match button {Button::Left=>"left",Button::Middle=>"middle",Button::Right=>"right"},
-            "state":if down {"pressed"}else{"released"},"clickCount":if double {2}else{1}}),
+            otter_core::json_obj_lit! {
+                "x" => x,
+                "y" => y,
+                "button" => match button {
+                    Button::Left => "left",
+                    Button::Middle => "middle",
+                    Button::Right => "right",
+                },
+                "state" => if down { "pressed" } else { "released" },
+                "clickCount" => if double { 2 } else { 1 },
+            },
         ),
         Event::Wheel {
             point: [x, y],
@@ -108,16 +132,23 @@ pub(crate) fn event_payload(event: Event) -> Result<Value, Error> {
             horizontal,
         } => (
             "wheel",
-            json!({"x":x,"y":y,
-            "deltaX":if horizontal {delta}else{0},"deltaY":if horizontal {0}else{delta}}),
+            otter_core::json_obj_lit! {
+                "x" => x,
+                "y" => y,
+                "deltaX" => if horizontal { delta } else { 0 },
+                "deltaY" => if horizontal { 0 } else { delta },
+            },
         ),
         Event::Key { code, down } => (
             "key",
-            json!({"code":format!("vk:{code}"),
-            "state":if down {"pressed"}else{"released"},"modifiers":0}),
+            otter_core::json_obj_lit! {
+                "code" => format!("vk:{code}"),
+                "state" => if down { "pressed" } else { "released" },
+                "modifiers" => 0,
+            },
         ),
     };
-    Ok(json!({"kind":kind,"data":data}))
+    Ok(otter_core::json_obj_lit! { "kind" => kind, "data" => data })
 }
 impl Control<'_> {
     pub(crate) fn change_viewer_controller(
@@ -129,15 +160,31 @@ impl Control<'_> {
     ) -> Result<LeaseChange, Error> {
         valid_binding(&binding, sequence)?;
         let deadline = Instant::now() + Duration::from_secs(3);
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ControlLeaseBody<'a> {
+            protocol_version: &'static str,
+            surface_instance_id: &'a str,
+            attachment_id: &'a str,
+            epoch: u64,
+            sequence: u64,
+            action: &'static str,
+            lease_duration_ms: u64,
+        }
+        let body = crate::json_utf8::to_vec(&ControlLeaseBody {
+            protocol_version: protocol::PROTOCOL,
+            surface_instance_id: binding.surface,
+            attachment_id: binding.attachment,
+            epoch: identity.epoch(),
+            sequence,
+            action: if acquire { "acquire" } else { "release" },
+            lease_duration_ms: 30_000,
+        })
+        .map_err(|_| Error::Input)?;
         let (status, bytes) = self.exchange_until(
             "POST",
             &path(identity.session(), Some("control"))?,
-            &serde_json::to_vec(
-                &json!({"protocolVersion":protocol::PROTOCOL,"surfaceInstanceId":binding.surface,
-                "attachmentId":binding.attachment,"epoch":identity.epoch(),"sequence":sequence,
-                "action":if acquire {"acquire"}else{"release"},"leaseDurationMs":30_000}),
-            )
-            .map_err(|_| Error::Input)?,
+            &body,
             deadline,
             protocol::MAX_JSON,
             None,
@@ -177,14 +224,21 @@ impl Control<'_> {
         snapshot
             .renewal(identity, self.session.device_id())
             .map_err(Error::Protocol)?;
-        #[derive(Deserialize)]
         struct Root {
             session: Fields,
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
+        otter_core::impl_json_object! {
+            for Root (allow_unknown) {
+                req "session" => session: Fields,
+            }
+        }
         struct Fields {
             controller_device: Option<String>,
+        }
+        otter_core::impl_json_object! {
+            for Fields (allow_unknown) {
+                def "controllerDevice" => controller_device: Option<String>,
+            }
         }
         let actual: Root = protocol::parse(bytes).map_err(Error::Protocol)?;
         if actual.session.controller_device.as_deref() != acquire.then(|| self.session.device_id())
@@ -204,12 +258,23 @@ impl Control<'_> {
         if cursor.input == 0 || cursor.input > MAX_SEQUENCE {
             return Err(Error::Input);
         }
-        let body = json!({"surfaceInstanceId":binding.surface,"attachmentId":binding.attachment,
-            "envelope":self.window_input_envelope(identity, cursor, event)?});
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct InputBody<'a> {
+            surface_instance_id: &'a str,
+            attachment_id: &'a str,
+            envelope: Value,
+        }
+        let body = crate::json_utf8::to_vec(&InputBody {
+            surface_instance_id: binding.surface,
+            attachment_id: binding.attachment,
+            envelope: self.window_input_envelope(identity, cursor, event)?,
+        })
+        .map_err(|_| Error::Input)?;
         let bytes = self.send(
             "POST",
             &path(identity.session(), Some("input"))?,
-            &serde_json::to_vec(&body).map_err(|_| Error::Input)?,
+            &body,
             Duration::from_secs(3),
         )?;
         Self::validate_input_reply(&bytes)
@@ -227,18 +292,30 @@ impl Control<'_> {
         {
             return Err(Error::Cursor);
         }
-        Ok(
-            json!({"protocolVersion":protocol::PROTOCOL,"sessionId":identity.session(),"epoch":identity.epoch(),
-            "sequence":cursor.control,"messageType":"input_event","payload":{"inputSequence":cursor.input,
-            "issuedAtMs":now()?,"sourceDeviceId":self.session.device_id(),"kind":event_payload(event)?}}),
-        )
+        Ok(otter_core::json_obj_lit! {
+            "protocolVersion" => protocol::PROTOCOL,
+            "sessionId" => identity.session(),
+            "epoch" => identity.epoch(),
+            "sequence" => cursor.control,
+            "messageType" => "input_event",
+            "payload" => otter_core::json_obj_lit! {
+                "inputSequence" => cursor.input,
+                "issuedAtMs" => now()?,
+                "sourceDeviceId" => self.session.device_id(),
+                "kind" => event_payload(event)?,
+            },
+        })
     }
     pub(super) fn validate_input_reply(bytes: &[u8]) -> Result<u64, Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
         struct Ack {
             protocol_version: String,
             accepted_sequence: u64,
+        }
+        otter_core::impl_json_object! {
+            for Ack (deny_unknown) {
+                req "protocolVersion" => protocol_version: String,
+                req "acceptedSequence" => accepted_sequence: u64,
+            }
         }
         let ack: Ack = protocol::parse(bytes).map_err(Error::Protocol)?;
         if ack.protocol_version != protocol::PROTOCOL

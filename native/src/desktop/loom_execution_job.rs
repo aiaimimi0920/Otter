@@ -7,12 +7,12 @@ use crate::{
     graph_requests::Request, loom_bridge_identity::Identity, loom_bridge_stream::Interrupt,
     workspace_id::UnitId,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    thread::{self, JoinHandle},
     time::Duration,
 };
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -114,55 +114,51 @@ impl Job {
         let updates = mailbox.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
-        let worker = thread::Builder::new()
-            .name("otter-loom-execution".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify.clone());
-                let _permit = permit;
-                let inputs = execution.inputs;
-                // Early cancellation must also release trusted bundles/other captured resources before completion signaling.
-                let runtime = runtime;
-                let session = Session {
-                    identity: &execution.identity,
-                    unit: &execution.unit,
-                    request: &execution.request,
-                    cancel: &signal,
-                    timeout: execution.timeout,
-                };
-                let mut connected = false;
-                let mut result = session.run(
-                    execution.message,
-                    |interrupt| {
-                        connected = true;
-                        let mut mailbox = updates.lock().unwrap_or_else(|error| error.into_inner());
-                        if signal.load(Ordering::Acquire) {
-                            let _ = interrupt.cancel();
-                        }
-                        mailbox.interrupt = Some(interrupt);
-                    },
-                    |update| {
-                        if signal.load(Ordering::Acquire) {
-                            return false;
-                        }
-                        let mut mailbox = updates.lock().unwrap_or_else(|error| error.into_inner());
-                        match update {
-                            Update::Progress(value) => mailbox.progress = Some(value),
-                            preview => mailbox.preview = Some(preview),
-                        }
-                        drop(mailbox);
-                        notify();
-                        true
-                    },
-                );
-                updates
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .interrupt = None;
-                // Successful completion/explicit remote failure must not recancel; send local exceptions only if previously connected, never inventing cancellation.
-                let remote_cancel = if connected
-                    && result.is_err()
-                    && !matches!(&result, Err(Failure::Remote(_)))
-                {
+        let worker = spawn_typed("otter-loom-execution", move || {
+            let _completion = CompletionSignal::new(completed, notify.clone());
+            let _permit = permit;
+            let inputs = execution.inputs;
+            // Early cancellation must also release trusted bundles/other captured resources before completion signaling.
+            let runtime = runtime;
+            let session = Session {
+                identity: &execution.identity,
+                unit: &execution.unit,
+                request: &execution.request,
+                cancel: &signal,
+                timeout: execution.timeout,
+            };
+            let mut connected = false;
+            let mut result = session.run(
+                execution.message,
+                |interrupt| {
+                    connected = true;
+                    let mut mailbox = updates.lock().unwrap_or_else(|error| error.into_inner());
+                    if signal.load(Ordering::Acquire) {
+                        let _ = interrupt.cancel();
+                    }
+                    mailbox.interrupt = Some(interrupt);
+                },
+                |update| {
+                    if signal.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    let mut mailbox = updates.lock().unwrap_or_else(|error| error.into_inner());
+                    match update {
+                        Update::Progress(value) => mailbox.progress = Some(value),
+                        preview => mailbox.preview = Some(preview),
+                    }
+                    drop(mailbox);
+                    notify();
+                    true
+                },
+            );
+            updates
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .interrupt = None;
+            // Successful completion/explicit remote failure must not recancel; send local exceptions only if previously connected, never inventing cancellation.
+            let remote_cancel =
+                if connected && result.is_err() && !matches!(&result, Err(Failure::Remote(_))) {
                     Some(crate::loom_art_control::cancel_authenticated(
                         &execution.identity,
                         &execution.unit,
@@ -171,43 +167,38 @@ impl Job {
                 } else {
                     None
                 };
-                // After successful terminal state, local failure/cancellation must not cancel completed remote-code retrieval; failed leases still use original compensation.
-                let mut shader_recipe = None;
-                if let (Ok(final_result), Some(runtime)) = (&mut result, runtime) {
-                    match super::shader_fetch_render::render(
-                        final_result,
-                        &inputs,
-                        runtime,
-                        &signal,
-                    ) {
-                        Ok(recipe) => shader_recipe = recipe.map(Box::new),
-                        Err(error) => result = Err(Failure::Shader(error)),
-                    }
+            // After successful terminal state, local failure/cancellation must not cancel completed remote-code retrieval; failed leases still use original compensation.
+            let mut shader_recipe = None;
+            if let (Ok(final_result), Some(runtime)) = (&mut result, runtime) {
+                match super::shader_fetch_render::render(final_result, &inputs, runtime, &signal) {
+                    Ok(recipe) => shader_recipe = recipe.map(Box::new),
+                    Err(error) => result = Err(Failure::Shader(error)),
                 }
-                let mut wipe_frames = None;
-                if result.is_ok() {
-                    match inputs.decode_wipe_inputs(&signal) {
-                        Ok(frames) => wipe_frames = frames,
-                        Err(()) if signal.load(Ordering::Acquire) => {
-                            result = Err(Failure::Cancelled);
-                        }
-                        Err(()) => result = Err(Failure::CompareInputs),
+            }
+            let mut wipe_frames = None;
+            if result.is_ok() {
+                match inputs.decode_wipe_inputs(&signal) {
+                    Ok(frames) => wipe_frames = frames,
+                    Err(()) if signal.load(Ordering::Acquire) => {
+                        result = Err(Failure::Cancelled);
                     }
+                    Err(()) => result = Err(Failure::CompareInputs),
                 }
-                let mut completion = Completion {
-                    shader_recipe,
-                    wipe_frames,
-                    identity: execution.identity,
-                    unit: execution.unit,
-                    request: execution.request,
-                    result,
-                    remote_cancel,
-                    cleanup_retries: 0,
-                };
-                completion.retry_cleanup();
-                completion
-            })
-            .map_err(Error::Spawn)?;
+            }
+            let mut completion = Completion {
+                shader_recipe,
+                wipe_frames,
+                identity: execution.identity,
+                unit: execution.unit,
+                request: execution.request,
+                result,
+                remote_cancel,
+                cleanup_retries: 0,
+            };
+            completion.retry_cleanup();
+            completion
+        })
+        .map_err(Error::Spawn)?;
         self.running = Some(Running {
             ready,
             cancel,

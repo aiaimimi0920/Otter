@@ -114,8 +114,8 @@ impl Mount {
         &mut self,
         parent: HWND,
         presentation: &Presentation,
-        nodes: &BTreeMap<&str, &Node>,
-        contracts: &BTreeMap<&str, [u8; 32]>,
+        nodes: &HashMap<&str, &Node>,
+        contracts: &HashMap<&str, [u8; 32]>,
         dpi: u32,
     ) -> Result<()> {
         let old = self.sliders.len();

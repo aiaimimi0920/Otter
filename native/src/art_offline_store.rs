@@ -4,7 +4,7 @@ use crate::{
     art_source_cache::{directory, regular},
     art_source_cache_file,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
@@ -15,12 +15,19 @@ use std::{
 use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 const MAX_BYTES: usize = 32 * 1024;
 const MAX_ENTRIES: usize = 32;
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Record {
     schema_version: u32,
     observed_wall_ms: u64,
     pub ticket: Option<crate::art_execution_grant::wire::Envelope>,
+}
+otter_core::impl_json_object! {
+    for Record (deny_unknown) {
+        req "schemaVersion" => schema_version: u32,
+        req "observedWallMs" => observed_wall_ms: u64,
+        def "ticket" => ticket: Option<crate::art_execution_grant::wire::Envelope>,
+    }
 }
 pub(crate) struct Slot {
     root: PathBuf,
@@ -36,11 +43,15 @@ impl Slot {
         pin: &crate::live_relay_http::art_prepare::Pin,
         device_key: &str,
     ) -> io::Result<Self> {
-        let key = serde_json::to_vec(&(origin, art, &pin.key_id, pin.public_key, device_key))?;
+        let key =
+            crate::json_utf8::to_vec(&(origin, art, &pin.key_id, pin.public_key, device_key))?;
         Self::open_key(profile, &key)
     }
     fn for_origin(profile: &Path, origin: &str) -> io::Result<Self> {
-        Self::open_key(profile, &serde_json::to_vec(&("deny-origin", origin))?)
+        Self::open_key(
+            profile,
+            &crate::json_utf8::to_vec(&("deny-origin", origin))?,
+        )
     }
     fn open_key(profile: &Path, key: &[u8]) -> io::Result<Self> {
         if !profile.is_absolute() {
@@ -105,7 +116,7 @@ impl Slot {
         }
         let mut bytes = Vec::new();
         file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-        let record: Record = serde_json::from_slice(&bytes)?;
+        let record: Record = crate::json_utf8::from_slice(&bytes)?;
         if bytes.len() > MAX_BYTES || record.schema_version != 1 || record.observed_wall_ms == 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -153,12 +164,12 @@ impl Slot {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         record.observed_wall_ms = now;
-        let bytes = serde_json::to_vec(record.ticket.as_ref().unwrap())?;
+        let bytes = crate::json_utf8::to_vec(record.ticket.as_ref().unwrap())?;
         self.write(record, stopped)?;
         Ok(bytes)
     }
     fn write(&self, record: Record, stopped: &impl Fn() -> bool) -> io::Result<()> {
-        let bytes = serde_json::to_vec(&record)?;
+        let bytes = crate::json_utf8::to_vec(&record)?;
         if bytes.len() > MAX_BYTES || stopped() {
             return Err(io::ErrorKind::InvalidData.into());
         }

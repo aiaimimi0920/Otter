@@ -102,7 +102,10 @@ fn seed(
             revision: 1,
             observation_id: observation.observation_id.clone(),
             operator: Operator::Equals,
-            operand: serde_json::json!({"path":"/value/text","value":""}),
+            operand: otter_core::json_obj_lit! {
+                "path" => "/value/text",
+                "value" => "",
+            },
             stable_for_ms: 1000,
             rising_edge: true,
             rearm: true,
@@ -136,9 +139,10 @@ unsafe fn choose(hwnd: HWND, b: &crate::live_relay_viewer_business::Business) ->
             menu.0,
             MF_STRING,
             2 + i * 2,
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format1(
                 "integration-edit-trigger",
-                &[("id", r.binding.binding_id.as_str().into())],
+                "id",
+                r.binding.binding_id.as_str(),
             )),
         )?;
         AppendMenuW(
@@ -150,9 +154,10 @@ unsafe fn choose(hwnd: HWND, b: &crate::live_relay_viewer_business::Business) ->
                     MF_GRAYED
                 },
             3 + i * 2,
-            &HSTRING::from(crate::ui_text::format(
+            &HSTRING::from(crate::ui_text::format1(
                 "integration-disable-trigger",
-                &[("id", r.binding.binding_id.as_str().into())],
+                "id",
+                r.binding.binding_id.as_str(),
             )),
         )?;
     }
@@ -206,7 +211,7 @@ pub(super) unsafe fn handle(hwnd: HWND, state: &State, message: u32, wp: WPARAM)
         let command = if disable {
             Some(draft)
         } else {
-            serde_json::to_string_pretty(&draft)
+            otter_core::json_utf8::to_string_pretty(&draft)
                 .ok()
                 .and_then(|text| crate::desktop::shape_dialog::show_trigger(hwnd, text))
                 .and_then(|text| Command::parse(&text).ok())

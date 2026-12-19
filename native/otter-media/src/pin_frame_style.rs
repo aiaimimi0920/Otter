@@ -12,15 +12,17 @@ impl Style {
     pub fn read_raw(raw: Option<&serde_json::value::RawValue>) -> Result<Self, &'static str> {
         raw.map(|raw| {
             // Borrow only the three original entries; do not copy the whole Value, including unknown erase/extension arrays, just to read appearance.
-            #[derive(serde::Deserialize)]
-            #[serde(rename_all = "camelCase")]
             struct Fields<'a> {
-                #[serde(default, borrow)]
                 border_width: Option<&'a serde_json::value::RawValue>,
-                #[serde(default, borrow)]
                 border_color: Option<&'a serde_json::value::RawValue>,
-                #[serde(default, borrow)]
                 corner_radius: Option<&'a serde_json::value::RawValue>,
+            }
+            otter_core::impl_json_object! {
+                for Fields<'a> (allow_unknown) {
+                    def "borderWidth" => border_width: Option<&'a serde_json::value::RawValue>,
+                    def "borderColor" => border_color: Option<&'a serde_json::value::RawValue>,
+                    def "cornerRadius" => corner_radius: Option<&'a serde_json::value::RawValue>,
+                }
             }
             let fields: Option<Fields<'_>> =
                 serde_json::from_str(raw.get()).map_err(|_| "Invalid frame edit state")?;
@@ -37,7 +39,8 @@ impl Style {
                     if raw.get().len() > 386 {
                         return Err("Frame style field exceeds budget");
                     }
-                    values.insert(
+                    otter_core::btree::json_insert(
+                        &mut values,
                         key.into(),
                         serde_json::from_str(raw.get()).map_err(|_| "Invalid frame style field")?,
                     );

@@ -52,12 +52,19 @@ impl Control<'_> {
                 registrations,
             });
         }
-        let body = serde_json::to_vec(&serde_json::json!({
-            "bindingId":command.binding_id,"enabled":command.enabled,"target":command.target,
-            "envelope":{"protocolVersion":protocol::PROTOCOL,"sessionId":identity.session(),
-                "epoch":identity.epoch(),"sequence":next,"messageType":"trigger_condition",
-                "payload":command.condition}
-        }))
+        let body = otter_core::json_vec_obj! {
+            "bindingId" => command.binding_id,
+            "enabled" => command.enabled,
+            "target" => command.target,
+            "envelope" => otter_core::json_nested_obj! {
+                "protocolVersion" => protocol::PROTOCOL,
+                "sessionId" => identity.session(),
+                "epoch" => identity.epoch(),
+                "sequence" => next,
+                "messageType" => "trigger_condition",
+                "payload" => command.condition,
+            },
+        }
         .map_err(|_| Error::Input)?;
         let result = self.send(
             "POST",

@@ -104,7 +104,12 @@ impl DocumentWindow {
     }
 
     pub unsafe fn create(instance: HINSTANCE, state: State, visible_panel: bool) -> Result<Self> {
-        Self::create_inner(instance, state, visible_panel, None)
+        Self::create_inner(instance, state, visible_panel, None, true)
+    }
+
+    /// Empty resident tray/hotkey hosts stay hidden until shown; defer child BUTTON creation until first show.
+    pub unsafe fn create_empty_host(instance: HINSTANCE, state: State) -> Result<Self> {
+        Self::create_inner(instance, state, false, None, false)
     }
 
     pub(super) fn valid_physical_frame(frame: crate::pin_geometry::PinRect) -> bool {
@@ -129,7 +134,7 @@ impl DocumentWindow {
                 "Invalid restored physical window frame",
             ));
         }
-        Self::create_inner(instance, state, false, Some(frame))
+        Self::create_inner(instance, state, false, Some(frame), true)
     }
 
     unsafe fn create_inner(
@@ -137,6 +142,7 @@ impl DocumentWindow {
         state: State,
         visible_panel: bool,
         frame: Option<crate::pin_geometry::PinRect>,
+        eager_panel_controls: bool,
     ) -> Result<Self> {
         // Fix the address before registering HWND. On construction failure, reverse local destruction order satisfies the same lifetime constraints.
         let state = Box::new(state);
@@ -207,7 +213,11 @@ impl DocumentWindow {
             super::pin_window::fit(window.0, &state);
         }
         let panel = super::smoke_timing::run("document-panel", || {
-            tool_panel::create(window.0, &state, visible_panel)
+            if eager_panel_controls {
+                tool_panel::create(window.0, &state, visible_panel)
+            } else {
+                tool_panel::create_deferred(window.0, &state)
+            }
         })?;
         icons.attach(window.0);
         icons.attach(panel.0);

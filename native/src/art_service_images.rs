@@ -37,7 +37,7 @@ impl Uploads {
             call: &'a Request<'b>,
             images: &'a [Image],
         }
-        serde_json::to_vec(&Envelope {
+        otter_core::json_utf8::to_vec(&Envelope {
             protocol_version: protocol,
             call,
             images: &self.images,
@@ -81,10 +81,7 @@ impl Uploads {
                 .iter()
                 .map(|image| {
                     (
-                        crate::ui_text::format(
-                            "native-art-image",
-                            &[("id", image.id.as_str().into())],
-                        ),
+                        crate::ui_text::format1("native-art-image", "id", image.id.as_str()),
                         [image.width, image.height],
                     )
                 })

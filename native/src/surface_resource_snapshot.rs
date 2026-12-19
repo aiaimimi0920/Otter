@@ -8,7 +8,6 @@ pub enum Error {
 }
 #[cfg(windows)]
 use crate::live_relay_http::MountedSurface;
-use serde::Deserialize;
 use serde_json::value::RawValue;
 pub struct ResourceSnapshot {
     raw: Box<RawValue>,
@@ -29,13 +28,19 @@ impl ResourceSnapshot {
         if raw.get().len() > crate::surface_scene::MAX_BYTES {
             return Err(Error::Limit);
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Header {
             protocol_version: String,
             instance_id: String,
             attachment_id: String,
             revision: u64,
+        }
+        otter_core::impl_json_object! {
+            for Header (allow_unknown) {
+                req "protocolVersion" => protocol_version: String,
+                req "instanceId" => instance_id: String,
+                req "attachmentId" => attachment_id: String,
+                req "revision" => revision: u64,
+            }
         }
         let header: Header = serde_json::from_str(raw.get()).map_err(|_| Error::Input)?;
         if revision == 0

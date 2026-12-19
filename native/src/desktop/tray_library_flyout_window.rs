@@ -34,7 +34,8 @@ impl Window {
             WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             w!("STATIC"),
             None,
-            WS_POPUP,
+            // STATIC returns HTTRANSPARENT without SS_NOTIFY, causing Windows to route hover wheels behind the flyout.
+            WS_POPUP | WINDOW_STYLE(windows::Win32::System::SystemServices::SS_NOTIFY.0),
             anchor.left,
             anchor.top,
             1,
@@ -83,6 +84,10 @@ impl Window {
     pub unsafe fn redraw(&self) {
         let _ = InvalidateRect(Some(self.hwnd), None, false);
     }
+    #[cfg(test)]
+    pub(super) fn handle(&self) -> HWND {
+        self.hwnd
+    }
 }
 impl Drop for Window {
     fn drop(&mut self) {
@@ -101,8 +106,18 @@ unsafe extern "system" fn proc(
 ) -> LRESULT {
     let ptr = p as *const RefCell<Model>;
     match msg {
+        WM_NCHITTEST => return LRESULT(HTCLIENT as _),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEWHEEL => {
+            Rc::increment_strong_count(ptr);
+            let model = Rc::from_raw(ptr);
+            if let Ok(mut m) = model.try_borrow_mut() {
+                m.queued_wheel = m.queued_wheel.saturating_add((wp.0 >> 16) as i16 as i32);
+            }
+            let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
+            return LRESULT(0);
+        }
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(h, Some(proc), id);
             drop(Rc::from_raw(ptr))

@@ -48,9 +48,9 @@ impl Control<'_> {
                 break;
             }
             // Later per-item exceptions must not lose earlier received ACKs; the current event retains attempted.
-            let submitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let submitted = otter_core::unwind::catch_once(|| {
                 self.submit_surface_click_with_timeout(owner, current_revision, event, remaining)
-            }));
+            });
             let submitted = match submitted {
                 Ok(value) => value,
                 Err(_) => {

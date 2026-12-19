@@ -1,17 +1,23 @@
 //! Data contract for private Canvas drawing submissions; validate types, finite numbers, and capacity before any D2D call.
 use crate::surface_javascript_wire::{canvas, invalid};
-use serde::Deserialize;
 use std::io;
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[path = "surface_javascript_canvas_commands_decode.rs"]
+mod decode;
 pub(super) struct Batch {
     pub id: String,
     pub size: [u32; 2],
     pub reset: bool,
     pub commands: Vec<Draw>,
 }
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Batch (deny_unknown) {
+        req "id" => id: String,
+        req "size" => size: [u32; 2],
+        req "reset" => reset: bool,
+        req "commands" => commands: Vec<Draw>,
+    }
+}
+#[derive(Clone)]
 pub(super) struct State {
     pub transform: [f32; 6],
     pub color: String,
@@ -26,8 +32,22 @@ pub(super) struct State {
     pub align: String,
     pub baseline: String,
 }
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for State (deny_unknown) {
+        req "transform" => transform: [f32; 6],
+        req "color" => color: String,
+        req "alpha" => alpha: f32,
+        req "width" => width: f32,
+        req "cap" => cap: String,
+        req "join" => join: String,
+        req "miter" => miter: f32,
+        req "dash" => dash: Vec<f32>,
+        req "dashOffset" => dash_offset: f32,
+        req "font" => font: String,
+        req "align" => align: String,
+        req "baseline" => baseline: String,
+    }
+}
 pub(super) enum Segment {
     Move {
         point: [f32; 2],
@@ -47,8 +67,6 @@ pub(super) enum Segment {
     },
     Close,
 }
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Draw {
     Image {
         id: String,

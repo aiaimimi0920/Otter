@@ -6,7 +6,7 @@ use crate::{
     surface_scene::{Kind, Node},
     surface_text::{Align, Engine, Layout, Style, Whitespace},
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use windows::{
     core::{Error, Result},
     Win32::{
@@ -64,7 +64,7 @@ pub fn prepare<'a, 'font>(
     scene: &crate::surface_scene::Scene,
     markers: impl Iterator<Item = &'a Marker>,
     font: impl Fn(&str) -> Option<&'font ControlFont>,
-) -> Result<BTreeMap<String, Paint>> {
+) -> Result<HashMap<String, Paint>> {
     prepare_with(scene, markers, font, Engine::new)
 }
 fn prepare_with<'a, 'font>(
@@ -72,9 +72,9 @@ fn prepare_with<'a, 'font>(
     mut markers: impl Iterator<Item = &'a Marker>,
     font: impl Fn(&str) -> Option<&'font ControlFont>,
     create_engine: impl Fn() -> Result<Engine>,
-) -> Result<BTreeMap<String, Paint>> {
+) -> Result<HashMap<String, Paint>> {
     let Some(first) = markers.next() else {
-        return Ok(BTreeMap::new());
+        return Ok(HashMap::new());
     };
     // The scene guarantees unique IDs; borrow control nodes only within this batch without changing marker order or frame ownership.
     fn index<'a>(node: &'a Node, nodes: &mut HashMap<&'a str, &'a Node>) {

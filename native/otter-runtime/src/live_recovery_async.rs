@@ -1,10 +1,7 @@
 //! UI-owned single-task recovery owner: a worker exists only during operations, with no queue, idle threads, or timed polling.
 use super::*;
-use std::{
-    panic::{catch_unwind, AssertUnwindSafe},
-    sync::{Arc, Mutex},
-    thread::{self, JoinHandle},
-};
+use otter_core::unwind::JoinHandle;
+use std::sync::{Arc, Mutex};
 
 enum Phase {
     Starting(JoinHandle<io::Result<Client>>),
@@ -27,9 +24,7 @@ impl Owner {
     pub(super) fn start_with(
         start: impl FnOnce() -> io::Result<Client> + Send + 'static,
     ) -> io::Result<Self> {
-        let task = thread::Builder::new()
-            .name("otter-recovery-start".into())
-            .spawn(start)?;
+        let task = otter_core::unwind::spawn_typed("otter-recovery-start", start)?;
         Ok(Self {
             phase: Some(Phase::Starting(task)),
         })
@@ -84,22 +79,20 @@ impl Owner {
         // spawn failure drops the closure, so retain another slot owner to keep Client/recovery responsibility from being lost with it.
         let slot = Arc::new(Mutex::new(Some(client)));
         let input = slot.clone();
-        match thread::Builder::new()
-            .name("otter-recovery-request".into())
-            .spawn(move || {
-                let mut client = input
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .take()
-                    .unwrap();
-                // Keep Client outside the unwind boundary: unknown ACKs must not lose the original process handle.
-                let result = catch_unwind(AssertUnwindSafe(|| request(&mut client)))
-                    .unwrap_or_else(|_| {
-                        client.failed = true;
-                        Err(io::Error::other("Recovery request worker panicked"))
-                    });
-                (client, result)
-            }) {
+        match otter_core::unwind::spawn_typed("otter-recovery-request", move || {
+            let mut client = input
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take()
+                .unwrap();
+            // Keep Client outside the unwind boundary: unknown ACKs must not lose the original process handle.
+            let result =
+                otter_core::unwind::catch_once(|| request(&mut client)).unwrap_or_else(|_| {
+                    client.failed = true;
+                    Err(io::Error::other("Recovery request worker panicked"))
+                });
+            (client, result)
+        }) {
             Ok(task) => self.phase = Some(Phase::Running(task)),
             Err(error) => {
                 self.phase = slot

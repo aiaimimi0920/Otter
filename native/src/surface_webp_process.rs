@@ -71,13 +71,13 @@ pub fn spawn_session(
 pub fn start(
     endpoint: OwnedHandle,
     deadline: Instant,
-    stopped: &impl Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
     suffix: &str,
 ) -> io::Result<Child> {
     crate::bounded_worker_process::start_reclaiming(
         endpoint,
         deadline,
-        stopped,
+        &stopped,
         crate::bounded_worker_process::Policy {
             suffix,
             maximum: CHILD_LIMIT,

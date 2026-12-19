@@ -137,9 +137,10 @@ impl Application {
                 true
             }
             Err(error) => {
-                self.edit_error(&crate::ui_text::format(
+                self.edit_error(&crate::ui_text::format1(
                     "app-projection-source-start-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 ));
                 false
             }

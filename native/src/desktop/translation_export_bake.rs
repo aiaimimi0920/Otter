@@ -100,7 +100,13 @@ impl Data {
         map: Map,
         overrides: Option<&TranslationOverrides>,
     ) -> Result<Self> {
-        Self::prepare_cancellable(image, blocks, map, overrides, || false)
+        Self::prepare_cancellable(
+            image,
+            blocks,
+            map,
+            overrides,
+            crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )
     }
 
     pub(super) fn prepare_cancellable(
@@ -145,7 +151,7 @@ impl Data {
             map,
             identity: Arc::new(()),
         };
-        result.blocks = result.layout(blocks, overrides, check)?;
+        result.blocks = result.layout(blocks, overrides, &check)?;
         Ok(result)
     }
 
@@ -158,36 +164,34 @@ impl Data {
             base: self.base.clone(),
             theme: self.theme.clone(),
             map: self.map,
-            blocks: self.layout(blocks, overrides, || Ok(()))?,
+            blocks: self.layout(blocks, overrides, &|| Ok(()))?,
             identity: Arc::new(()),
         })
     }
 
+    #[inline(never)]
     fn layout(
         &self,
         blocks: &Blocks,
         overrides: Option<&TranslationOverrides>,
-        check: impl Fn() -> Result<()>,
+        check: &dyn Fn() -> Result<()>,
     ) -> Result<Vec<Arc<Rendered>>> {
-        blocks
-            .items
-            .iter()
-            .zip(self.theme.iter())
-            .enumerate()
-            .map(|(position, (item, theme))| {
-                check()?;
-                let text = overrides
-                    .and_then(|o| o.edit(item.index))
-                    .unwrap_or(&item.machine);
-                if let Some(old) = self.blocks.get(position).filter(|r| r.text == text) {
-                    return Ok(old.clone());
-                }
-                Ok(Arc::new(Rendered {
-                    text: text.into(),
-                    glyphs: Arc::new(paint::Glyphs::fit(item.rect, item.lines, theme.ink, text)?),
-                }))
-            })
-            .collect()
+        let mut out = Vec::with_capacity(blocks.items.len().min(self.theme.len()));
+        for (position, (item, theme)) in blocks.items.iter().zip(self.theme.iter()).enumerate() {
+            check()?;
+            let text = overrides
+                .and_then(|o| o.edit(item.index))
+                .unwrap_or(&item.machine);
+            if let Some(old) = self.blocks.get(position).filter(|r| r.text == text) {
+                out.push(old.clone());
+                continue;
+            }
+            out.push(Arc::new(Rendered {
+                text: text.into(),
+                glyphs: Arc::new(paint::Glyphs::fit(item.rect, item.lines, theme.ink, text)?),
+            }));
+        }
+        Ok(out)
     }
 
     pub(super) fn theme(&self, position: usize) -> Theme {

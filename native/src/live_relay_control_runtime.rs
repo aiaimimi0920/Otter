@@ -6,15 +6,16 @@ use crate::{
     live_relay_http::{Error as HttpError, Join, RequesterCursor},
     live_relay_viewer_identity::{ControlEvent, Identity},
     live_relay_viewer_session::{Permit, ViewerSession},
+    surface_control_connection::Connection,
 };
+use otter_core::{channel as mpsc, unwind::JoinHandle};
 use std::{
     io,
     os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        mpsc, Arc,
+        Arc,
     },
-    thread::JoinHandle,
     time::Duration,
 };
 use windows::Win32::{
@@ -109,10 +110,6 @@ pub enum Exit {
     Preparation(crate::device_authorization_config::Error),
     MediaStart(crate::device_authorization_lease::MediaError),
     Media(crate::live_relay_viewer_runtime::Exit),
-}
-enum Connection {
-    Prepared(Client),
-    Configured(crate::device_authorization_config::Config),
 }
 struct Retire(Arc<Lease>);
 impl Drop for Retire {
@@ -248,7 +245,17 @@ impl Runtime {
         lease: Lease,
         target: RequestTarget,
         budget: Option<Arc<crate::byte_budget::Budget>>,
-        mut consume: impl FnMut(&[ControlEvent]) -> Result<(), ()> + Send + 'static,
+        consume: impl FnMut(&[ControlEvent]) -> Result<(), ()> + Send + 'static,
+    ) -> io::Result<Self> {
+        Self::spawn_boxed(connection, lease, target, budget, Box::new(consume))
+    }
+    #[inline(never)]
+    fn spawn_boxed(
+        connection: Connection,
+        lease: Lease,
+        target: RequestTarget,
+        budget: Option<Arc<crate::byte_budget::Budget>>,
+        mut consume: Box<dyn FnMut(&[ControlEvent]) -> Result<(), ()> + Send>,
     ) -> io::Result<Self> {
         let slot = Slot::acquire()?;
         let event = unsafe { CreateEventW(None, true, false, None) }.map_err(io::Error::other)?;
@@ -261,29 +268,25 @@ impl Runtime {
         let commands = input.clone();
         #[cfg(test)]
         input.test_bind_control(Arc::downgrade(&lease));
-        let thread = std::thread::Builder::new()
-            .name("otter-live-control".into())
-            .spawn(move || {
-                let retired = retired;
-                let _finish = interaction::Finish(commands.clone());
-                let client = match connection {
-                    Connection::Prepared(client) => client,
-                    Connection::Configured(config) => match retired.0.prepare_client(&config) {
-                        Ok(client) => client,
-                        Err(_) if retired.0.is_revoked() => return Exit::Stopped,
-                        Err(error) => return Exit::Preparation(error),
-                    },
-                };
-                run(
-                    &client,
-                    &retired.0,
-                    target,
-                    (sender, notify),
-                    budget,
-                    &mut consume,
-                    commands,
-                )
-            })?;
+        let thread = otter_core::unwind::spawn_typed("otter-live-control", move || {
+            let retired = retired;
+            let _finish = interaction::Finish(commands.clone());
+            let client = match connection.into_client(&retired.0) {
+                Ok(client) => client,
+                Err(None) => return Exit::Stopped,
+                Err(Some(_)) if retired.0.is_revoked() => return Exit::Stopped,
+                Err(Some(error)) => return Exit::Preparation(error),
+            };
+            run(
+                &client,
+                &retired.0,
+                target,
+                (sender, notify),
+                budget,
+                &mut *consume,
+                commands,
+            )
+        })?;
         Ok(Self {
             input,
             lease,
@@ -332,13 +335,14 @@ impl Drop for Runtime {
         }
     }
 }
+#[inline(never)]
 fn run(
     client: &Client,
     lease: &Arc<Lease>,
     target: RequestTarget,
     notification: (mpsc::SyncSender<Ready>, Arc<OwnedHandle>),
     budget: Option<Arc<crate::byte_budget::Budget>>,
-    consume: &mut impl FnMut(&[ControlEvent]) -> Result<(), ()>,
+    consume: &mut dyn FnMut(&[ControlEvent]) -> Result<(), ()>,
     input: Arc<interaction::Queue>,
 ) -> Exit {
     let control = match lease.control(client) {

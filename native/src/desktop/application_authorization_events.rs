@@ -20,10 +20,7 @@ pub(super) fn refresh(owner: &mut Owner, view: &mut View) {
             ),
             Event::Failed { origin, error } => (
                 origin,
-                crate::ui_text::format(
-                    "app-authorization-failed",
-                    &[("error", format!("{error:?}").into())],
-                ),
+                crate::ui_text::format1("app-authorization-failed", "error", format!("{error:?}")),
             ),
         };
         if !view.closed && view.origin.as_ref() == Some(&origin) {

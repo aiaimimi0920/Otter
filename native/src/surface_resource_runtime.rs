@@ -5,14 +5,11 @@ use crate::{
     device_session_client::Client,
     live_relay_control_runtime::Slot,
     live_relay_http::{MountedSurface, ResourceError, ResourceLease},
+    surface_control_connection::Connection as RemoteConnection,
     surface_live_binding::Binding,
 };
-use std::{
-    io,
-    os::windows::io::{AsHandle, BorrowedHandle},
-    sync::Arc,
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{io, os::windows::io::BorrowedHandle, sync::Arc};
 #[path = "surface_resource_decode.rs"]
 mod decode;
 use decode::Decoded;
@@ -46,9 +43,30 @@ pub enum Error {
     Decode(i32),
 }
 enum Connection {
-    Configured(Config),
-    Prepared(Client),
+    Remote(RemoteConnection),
     Inline,
+}
+#[inline(never)]
+fn run_resource(connection: Connection, task: &Lease, request: Request) -> Result<Decoded, Error> {
+    if task.is_revoked() {
+        return Err(Error::Stopped);
+    }
+    let request = match request {
+        Request::Inline(request) => return decode::inline(request, task),
+        Request::Resource(request) => request,
+    };
+    let Connection::Remote(remote) = connection else {
+        return Err(Error::Stopped);
+    };
+    let client = remote
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let resource = task
+        .control(&client)
+        .map_err(|_| Error::Stopped)?
+        .fetch_image_resource(request)
+        .map_err(Error::Resource)?;
+    decode::decode(resource, task)
 }
 pub struct Ready {
     resource: Decoded,
@@ -152,7 +170,7 @@ pub struct Job {
 impl Job {
     pub fn start(config: Config, lease: Lease, request: ResourceLease) -> io::Result<Self> {
         Self::spawn(
-            Connection::Configured(config),
+            Connection::Remote(RemoteConnection::Configured(config)),
             lease,
             Request::Resource(request),
         )
@@ -163,7 +181,7 @@ impl Job {
         request: ResourceLease,
     ) -> io::Result<Self> {
         Self::spawn(
-            Connection::Prepared(client),
+            Connection::Remote(RemoteConnection::Prepared(client)),
             lease,
             Request::Resource(request),
         )
@@ -176,34 +194,10 @@ impl Job {
         let target = Target::from_request(&request);
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-resource".into())
-            .spawn(move || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let request = match request {
-                        Request::Inline(request) => return decode::inline(request, &task),
-                        Request::Resource(request) => request,
-                    };
-                    let client = match connection {
-                        Connection::Inline => return Err(Error::Stopped),
-                        Connection::Prepared(client) => client,
-                        Connection::Configured(config) => {
-                            // Trust files and resolved addresses may change at the same configured path.
-                            task.prepare_client(&config).map_err(Error::Preparation)?
-                        }
-                    };
-                    let resource = task
-                        .control(&client)
-                        .map_err(|_| Error::Stopped)?
-                        .fetch_image_resource(request)
-                        .map_err(Error::Resource)?;
-                    decode::decode(resource, &task)
-                }))
+        let thread = spawn_typed("otter-surface-resource", move || {
+            otter_core::unwind::catch_once(|| run_resource(connection, &task, request))
                 .unwrap_or(Err(Error::Panicked))
-            })?;
+        })?;
         Ok(Self {
             target,
             lease,

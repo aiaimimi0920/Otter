@@ -1,9 +1,9 @@
 //! WGC callbacks send only capacity-1 notifications; terminal state is stored independently so full queues cannot lose cancellation.
 use super::Error;
+use otter_core::channel::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender},
         Arc,
     },
     time::Instant,

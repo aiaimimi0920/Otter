@@ -16,8 +16,9 @@ pub struct Invocation {
     pub uniforms: Vec<(String, f32)>,
 }
 impl Invocation {
-    fn with_request<T>(&self, use_request: impl FnOnce(&hlsl::Request<'_>) -> T) -> T {
-        let textures: Vec<_> = self
+    #[inline(never)]
+    fn borrow_parts(&self) -> (Vec<hlsl::Texture<'_>>, Vec<hlsl::Uniform<'_>>) {
+        let textures = self
             .textures
             .iter()
             .map(|texture| hlsl::Texture {
@@ -27,7 +28,7 @@ impl Invocation {
                 rgba: &texture.rgba,
             })
             .collect();
-        let uniforms: Vec<_> = self
+        let uniforms = self
             .uniforms
             .iter()
             .map(|(name, value)| hlsl::Uniform {
@@ -35,6 +36,11 @@ impl Invocation {
                 value: *value,
             })
             .collect();
+        (textures, uniforms)
+    }
+
+    fn with_request<T>(&self, use_request: impl FnOnce(&hlsl::Request<'_>) -> T) -> T {
+        let (textures, uniforms) = self.borrow_parts();
         use_request(&hlsl::Request {
             abi: hlsl::ABI,
             source: &self.source,

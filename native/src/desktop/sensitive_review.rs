@@ -92,10 +92,7 @@ unsafe fn finish(hwnd: HWND, state: &State, lines: Vec<(Point, Point)>) -> Resul
         notice(
             hwnd,
             state,
-            &crate::ui_text::format(
-                "review-auto-masked-count",
-                &[("count", (lines.len() as u32).into())],
-            ),
+            &crate::ui_text::format1("review-auto-masked-count", "count", lines.len() as u32),
         )?;
     }
     Ok(())
@@ -186,7 +183,7 @@ unsafe fn run(hwnd: HWND, state: &State) -> Result<bool> {
     };
     let reason = tr("review-check-visible");
     // Neither an empty match list nor an unavailable OCR result is an all-clear.
-    let question = crate::ui_text::format("review-manual-check", &[("reason", reason.into())]);
+    let question = crate::ui_text::format1("review-manual-check", "reason", reason);
     let answer = modal_message::show(
         Some(hwnd),
         question,

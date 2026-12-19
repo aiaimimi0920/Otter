@@ -152,7 +152,7 @@ impl Mount {
         presentation: &'a Presentation,
         binding: &Binding,
         now: std::time::Instant,
-    ) -> Result<BTreeMap<&'a str, &'a Node>> {
+    ) -> Result<HashMap<&'a str, &'a Node>> {
         if self.binding.as_ref() != Some(binding) || !self.editing {
             return Err(Error::new(E_FAIL, "Surface edit binding inactive"));
         }
@@ -162,7 +162,7 @@ impl Mount {
             }
             return Err(Error::new(E_FAIL, "Surface edit queue expired"));
         }
-        let mut nodes = BTreeMap::new();
+        let mut nodes = HashMap::new();
         collect(presentation.scene().root(), &mut nodes);
         Ok(nodes)
     }

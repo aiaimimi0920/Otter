@@ -13,20 +13,31 @@ pub enum PaintItem {
 }
 
 impl Editor {
+    /// Only a detached transaction candidate may be modified before composition succeeds.
     pub(crate) fn order_scene_stack(
         &mut self,
-        mut stack: LayerStack,
-    ) -> Result<LayerStack, LayerError> {
+        stack: LayerStack,
+    ) -> Result<&LayerStack, LayerError> {
         stack.validate()?;
-        self.pin_layers = Some(Box::new(stack.clone()));
+        self.pin_layers = Some(Box::new(stack));
         self.reconcile_scene_tree();
         let order = self.back_to_front_layer_ids();
+        let stack = self.pin_layers.as_deref_mut().ok_or(LayerError::Invalid)?;
         if order.len() != stack.layers.len() {
             return Err(LayerError::Invalid);
         }
-        stack
-            .layers
-            .sort_by_key(|layer| order.iter().position(|&id| id == layer.id));
+        // IDs are unique and bounded by MAX_LAYERS. Consume the permutation
+        // directly, with no moves or rank searches for an already ordered stack.
+        for (i, id) in order.into_iter().enumerate() {
+            let rest = &mut stack.layers[i..];
+            if rest[0].id != id {
+                let at = rest
+                    .iter()
+                    .position(|l| l.id == id)
+                    .ok_or(LayerError::Invalid)?;
+                rest.swap(0, at);
+            }
+        }
         Ok(stack)
     }
 

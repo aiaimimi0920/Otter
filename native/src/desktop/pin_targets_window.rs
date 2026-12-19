@@ -157,7 +157,7 @@ impl Window {
     pub(super) unsafe fn update_draft(
         &self,
         rows: &[Entry],
-        draft: Option<&BTreeMap<String, bool>>,
+        draft: Option<&HashMap<String, bool>>,
         ready: bool,
         refresh: bool,
         applying: bool,

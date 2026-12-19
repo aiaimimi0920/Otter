@@ -107,7 +107,7 @@ pub fn extract_top_palette(
             );
         }
     }
-    colors.sort_unstable();
+    crate::sort::u32s(&mut colors);
     let seed = colors.chunk_by(|a, b| a == b).max_by_key(|run| run.len())?[0];
     let linear = std::array::from_fn(|i| linear_srgb(i as u8) as f32);
     let seed = unpack_rgb(seed);
@@ -131,14 +131,14 @@ pub fn extract_top_palette(
         .into_iter()
         .filter(|c| c.count != 0)
         .collect();
-    clusters.sort_by_key(|c| std::cmp::Reverse(c.count));
+    rank(&mut clusters, |c| c.count);
     while clusters.len() > 2 && clusters.last()?.count * 200 < samples.len() {
         let c = clusters.pop()?;
         let i = (0..clusters.len()).min_by(|&i, &j| {
             distance(c.lab, clusters[i].lab).total_cmp(&distance(c.lab, clusters[j].lab))
         })?;
         absorb(&mut clusters[i], c);
-        clusters.sort_by_key(|c| std::cmp::Reverse(c.count));
+        rank(&mut clusters, |c| c.count);
     }
     for i in 0..clusters.len() {
         let mut j = i + 1;
@@ -151,7 +151,7 @@ pub fn extract_top_palette(
             }
         }
     }
-    clusters.sort_by_key(|c| std::cmp::Reverse(c.count));
+    rank(&mut clusters, |c| c.count);
     clusters.truncate(6);
     let percent = shares(&clusters, 100);
     let permille = shares(&clusters, 1000);
@@ -189,6 +189,22 @@ pub fn extract_top_palette(
     })
 }
 
+// At most eight clusters or six remainders. Insert after equal keys: their
+// order decides both which colors survive a merge and who gets the last unit.
+fn rank<T: Copy>(items: &mut [T], weight: impl Fn(&T) -> usize) {
+    debug_assert!(items.len() <= CLUSTERS);
+    for i in 1..items.len() {
+        let item = items[i];
+        let key = weight(&item);
+        let mut j = i;
+        while j > 0 && weight(&items[j - 1]) < key {
+            items[j] = items[j - 1];
+            j -= 1;
+        }
+        items[j] = item;
+    }
+}
+
 fn absorb(target: &mut Cluster, c: Cluster) {
     let count = target.count + c.count;
     let weight = c.count as f32 / count as f32;
@@ -207,7 +223,7 @@ fn shares(clusters: &[Cluster], scale: usize) -> [u16; 6] {
         remainders[i] = (i, c.count * scale % total);
     }
     let left = scale - shares.iter().map(|&n| usize::from(n)).sum::<usize>();
-    remainders[..clusters.len()].sort_by_key(|&(_, r)| std::cmp::Reverse(r));
+    rank(&mut remainders[..clusters.len()], |&(_, r)| r);
     for &(i, _) in &remainders[..left] {
         shares[i] += 1;
     }

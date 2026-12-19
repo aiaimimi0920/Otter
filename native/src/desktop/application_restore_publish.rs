@@ -174,9 +174,10 @@ impl Application {
                 if let Some(document) = self.documents.first() {
                     crate::desktop::modal_message::show(
                         Some(document.window.0),
-                        &windows::core::HSTRING::from(crate::ui_text::format(
+                        &windows::core::HSTRING::from(crate::ui_text::format1(
                             "app-session-recovered",
-                            &[("path", path.display().to_string().into())],
+                            "path",
+                            path.display().to_string(),
                         )),
                         &windows::core::HSTRING::from(crate::ui_text::text(
                             "app-session-recovery-title",

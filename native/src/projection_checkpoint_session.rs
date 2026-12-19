@@ -6,10 +6,15 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 pub(super) type Object<'a> = BTreeMap<String, Cow<'a, RawValue>>;
 
-#[derive(Deserialize)]
-struct Stickers<'a>(#[serde(borrow, deserialize_with = "stickers")] Vec<&'a RawValue>);
-fn stickers<'de: 'a, 'a, D: Deserializer<'de>>(decoder: D) -> Result<Vec<&'a RawValue>, D::Error> {
-    crate::session_document::bounded::<D, &'a RawValue, { crate::workspace::MAX_UNITS }>(decoder)
+struct Stickers<'a>(Vec<&'a RawValue>);
+impl<'de: 'a, 'a> Deserialize<'de> for Stickers<'a> {
+    #[inline]
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        crate::session_document::bounded::<D, &'a RawValue, { crate::workspace::MAX_UNITS }>(
+            decoder,
+        )
+        .map(Self)
+    }
 }
 
 /// Hold only window slices/current-row field tables. If whole-row parsing fails, no index may use partial results.

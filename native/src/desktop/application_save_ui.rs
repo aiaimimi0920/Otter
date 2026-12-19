@@ -75,9 +75,10 @@ impl Application {
                             notify(
                                 self,
                                 &origin,
-                                &crate::ui_text::format(
+                                &crate::ui_text::format1(
                                     "app-workspace-saved-open-failed",
-                                    &[("error", error.to_string().into())],
+                                    "error",
+                                    error.to_string(),
                                 ),
                                 true,
                             );
@@ -89,18 +90,19 @@ impl Application {
                             if !exiting && !opening {
                                 self.queue_saved_workflow();
                             }
-                            let mut message = crate::ui_text::format(
+                            let mut message = crate::ui_text::format1(
                                 "app-workspace-saved",
-                                &[("path", published.destination.display().to_string().into())],
+                                "path",
+                                published.destination.display().to_string(),
                             );
                             let warning = published.retained_recovery.is_some();
                             if let Some((path, error)) = published.retained_recovery {
-                                message.push_str(&crate::ui_text::format(
+                                message.push_str(&crate::ui_text::format2(
                                     "app-workspace-recovery-not-cleaned",
-                                    &[
-                                        ("path", path.display().to_string().into()),
-                                        ("error", error.to_string().into()),
-                                    ],
+                                    "path",
+                                    path.display().to_string(),
+                                    "error",
+                                    error.to_string(),
                                 ));
                             }
                             if (!exiting && !opening) || warning {
@@ -110,9 +112,10 @@ impl Application {
                         Err(error) => notify(
                             self,
                             &origin,
-                            &crate::ui_text::format(
+                            &crate::ui_text::format1(
                                 "app-workspace-save-failed",
-                                &[("error", error.to_string().into())],
+                                "error",
+                                error.to_string(),
                             ),
                             true,
                         ),
@@ -150,10 +153,7 @@ impl Application {
             notify(
                 self,
                 &source,
-                &crate::ui_text::format(
-                    "app-workspace-cannot-save",
-                    &[("error", error.to_string().into())],
-                ),
+                &crate::ui_text::format1("app-workspace-cannot-save", "error", error.to_string()),
                 true,
             );
         }

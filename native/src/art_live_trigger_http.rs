@@ -4,7 +4,45 @@ use crate::{
     art_live_trigger::{self as trigger, Reply, Scope},
     live_relay_trigger_registration::Condition,
 };
-use serde_json::{json, Value};
+use serde::Serialize;
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum TriggerOp<'a> {
+    ScopeOnly {
+        kind: &'static str,
+        scope: &'a Scope,
+    },
+    Configure {
+        kind: &'static str,
+        configuration: ConfigureBody<'a>,
+    },
+    Ack {
+        kind: &'static str,
+        scope: &'a Scope,
+        #[serde(rename = "deliveryId")]
+        delivery_id: &'a str,
+        receipt: &'a trigger::Receipt,
+    },
+}
+
+#[derive(Serialize)]
+pub(crate) struct ConfigureBody<'a> {
+    pub scope: &'a Scope,
+    pub consent: &'static str,
+    pub condition: &'a Condition,
+    pub sequence: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TriggerBody<'a> {
+    protocol_version: &'static str,
+    binding: &'a crate::art_execution_grant::wire::Binding,
+    grant: &'a crate::art_execution_grant::wire::Envelope,
+    operation: TriggerOp<'a>,
+}
+
 impl LiveControl<'_> {
     pub(crate) fn local_art_trigger(
         &self,
@@ -12,7 +50,7 @@ impl LiveControl<'_> {
         proof: &Proof,
         scope: &Scope,
         condition: &Condition,
-        operation: Value,
+        operation: TriggerOp<'_>,
         reducing: bool,
     ) -> Result<Reply, LiveError> {
         if !scope.validate()
@@ -27,10 +65,12 @@ impl LiveControl<'_> {
         if !reducing {
             proof.validate()?;
         }
-        let body = serde_json::to_vec(
-            &json!({"protocolVersion":trigger::PROTOCOL,"binding":proof.binding,
-            "grant":proof.envelope,"operation":operation}),
-        )
+        let body = otter_core::json_utf8::to_vec(&TriggerBody {
+            protocol_version: trigger::PROTOCOL,
+            binding: &proof.binding,
+            grant: &proof.envelope,
+            operation,
+        })
         .map_err(|_| LiveError::Input)?;
         if body.len() > 32 * 1024 {
             return Err(LiveError::Input);

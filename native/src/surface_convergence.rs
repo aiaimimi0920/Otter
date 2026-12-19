@@ -4,7 +4,6 @@ use crate::{
     surface_click_event::ClickEvent,
     surface_stream::Batch,
 };
-use serde::Deserialize;
 use serde_json::value::RawValue;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -47,14 +46,16 @@ pub struct Tracker<'a> {
     commit: Option<crate::surface_result_commit::Commit>,
     confirmation: Option<crate::surface_confirmation::Request>,
 }
-#[derive(Deserialize)]
 struct Message<'a> {
     method: &'a str,
-    #[serde(borrow)]
     params: Option<&'a RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Message<'a> (allow_unknown) {
+        req "method" => method: &'a str,
+        def "params" => params: Option<&'a RawValue>,
+    }
+}
 struct Header<'a> {
     protocol_version: Option<&'a str>,
     instance_id: Option<&'a str>,
@@ -63,20 +64,41 @@ struct Header<'a> {
     generation: Option<u64>,
     revision: Option<u64>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Header<'a> (allow_unknown) {
+        def "protocolVersion" => protocol_version: Option<&'a str>,
+        def "instanceId" => instance_id: Option<&'a str>,
+        def "attachmentId" => attachment_id: Option<&'a str>,
+        def "eventId" => event_id: Option<&'a str>,
+        def "generation" => generation: Option<u64>,
+        def "revision" => revision: Option<u64>,
+    }
+}
 struct LifecycleState<'a> {
     state: Option<&'a str>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for LifecycleState<'a> (allow_unknown) {
+        def "state" => state: Option<&'a str>,
+    }
+}
 struct Delivery<'a> {
     generation: Option<u64>,
-    #[serde(borrow)]
     snapshot: &'a RawValue,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Delivery<'a> (allow_unknown) {
+        def "generation" => generation: Option<u64>,
+        req "snapshot" => snapshot: &'a RawValue,
+    }
+}
 struct Lifecycle<'a> {
-    #[serde(borrow)]
     event: &'a RawValue,
+}
+otter_core::impl_json_object! {
+    for Lifecycle<'a> (allow_unknown) {
+        req "event" => event: &'a RawValue,
+    }
 }
 impl<'a> Tracker<'a> {
     /// Borrow the event and copy bounded ACKs; construction failure does not consume the caller's execution evidence.
@@ -193,10 +215,13 @@ impl<'a> Tracker<'a> {
                     }
                 }
                 "loom.surface.result" => {
-                    #[derive(Deserialize)]
                     struct ResultDelivery<'a> {
-                        #[serde(borrow)]
                         commit: &'a RawValue,
+                    }
+                    otter_core::impl_json_object! {
+                        for ResultDelivery<'a> (allow_unknown) {
+                            req "commit" => commit: &'a RawValue,
+                        }
                     }
                     let delivery: ResultDelivery<'_> =
                         serde_json::from_str(params.get()).map_err(|_| Error::Protocol)?;

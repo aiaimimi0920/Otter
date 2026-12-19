@@ -1,23 +1,31 @@
 //! Built-in keyboard policy. Command identities are independent of the keys assigned to them.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub const MAX_REVISION: u64 = (1 << 53) - 1;
 pub const ALT: u8 = 1;
 pub const CTRL: u8 = 2;
 pub const SHIFT: u8 = 4;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     GamesOnly,
     AllFullscreen,
 }
+crate::impl_json_enum! {
+    for Scope { "games_only" => GamesOnly, "all_fullscreen" => AllFullscreen }
+}
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Fullscreen {
     pub enabled: bool,
     pub scope: Scope,
+}
+crate::impl_json_object! {
+    for Fullscreen (deny_unknown) {
+        req "enabled" => enabled: bool,
+        req "scope" => scope: Scope,
+    }
 }
 
 impl Default for Fullscreen {
@@ -29,11 +37,16 @@ impl Default for Fullscreen {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Chord {
     pub key: u8,
     pub modifiers: u8,
+}
+crate::impl_json_object! {
+    for Chord (deny_unknown) {
+        req "key" => key: u8,
+        req "modifiers" => modifiers: u8,
+    }
 }
 
 impl Chord {
@@ -127,20 +140,29 @@ pub fn canvas_command(id: &str) -> Option<usize> {
     })
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Binding {
     pub action: String,
     // Explicit null means unbound. Omission must not silently unbind a command.
-    #[serde(deserialize_with = "Option::deserialize")]
     pub chord: Option<Chord>,
 }
+crate::impl_json_object! {
+    for Binding (deny_unknown) {
+        req "action" => action: String,
+        req "chord" => chord: Option<Chord>,
+    }
+}
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Policy {
     pub bindings: Vec<Binding>,
     pub fullscreen: Fullscreen,
+}
+crate::impl_json_object! {
+    for Policy (deny_unknown) {
+        req "bindings" => bindings: Vec<Binding>,
+        req "fullscreen" => fullscreen: Fullscreen,
+    }
 }
 
 impl Policy {

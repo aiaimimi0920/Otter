@@ -28,7 +28,7 @@ pub fn load(mut file: File, cancel: &AtomicBool) -> Result<Image> {
     drop(file); // Release the handle immediately after reading; WIC decodes owned memory without reopening the path.
     check(cancel)?;
     let _apartment = Apartment::new()?;
-    let image = Image::from_encoded_with_cancel(&bytes, &|| cancel.load(Ordering::Acquire));
+    let image = Image::from_encoded_with_cancel(&bytes, &crate::blur::cancel_check(cancel));
     check(cancel)?;
     image
 }

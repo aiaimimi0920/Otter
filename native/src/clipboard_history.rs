@@ -103,14 +103,24 @@ pub(super) fn check(cancel: &AtomicBool, deadline: Instant) -> Result<()> {
 /// Synchronous WinRT calls themselves have no hard-timeout guarantee; retain the permit until the read truly returns.
 pub fn read(cancel: &AtomicBool) -> Result<Snapshot> {
     check(cancel, Instant::now() + Duration::from_secs(5))?;
-    read_with_permit(cancel, ReadPermit::acquire()?)
+    run_with_permit(Action::Read, cancel, ReadPermit::acquire()?)
 }
 
-fn read_with_permit(cancel: &AtomicBool, _permit: ReadPermit) -> Result<Snapshot> {
+enum Action {
+    Read,
+    Delete(String),
+}
+
+fn run_with_permit(action: Action, cancel: &AtomicBool, _permit: ReadPermit) -> Result<Snapshot> {
     let deadline = Instant::now() + Duration::from_secs(5);
     check(cancel, deadline)?;
     let _apartment = Apartment::new()?;
     let result = wait::operation!(Clipboard::GetHistoryItemsAsync()?, cancel, deadline)?;
+    // Both actions share the STA and permit, but only an explicit delete may
+    // change history. A denied deletion is an error, not an empty snapshot.
+    if let Action::Delete(id) = action {
+        return remove::remove(&id, &result, cancel, deadline);
+    }
     let status = result.Status()?;
     if status != ClipboardHistoryItemsResultStatus::Success {
         return Ok(Snapshot {

@@ -74,9 +74,10 @@ pub(super) unsafe fn start(hwnd: HWND, input: &Input) {
         Ok(_) => status(hwnd, crate::ui_text::text("long-capture-record-time-limit")),
         Err(error) => status(
             hwnd,
-            &crate::ui_text::format(
+            &crate::ui_text::format1(
                 "long-capture-record-start-failed",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             ),
         ),
     }
@@ -128,10 +129,7 @@ unsafe fn receive(hwnd: HWND, input: &Input, wheel: hook::Wheel) {
             state.stop();
             status(
                 hwnd,
-                &crate::ui_text::format(
-                    "long-capture-record-error",
-                    &[("error", error.to_string().into())],
-                ),
+                &crate::ui_text::format1("long-capture-record-error", "error", error.to_string()),
             );
             controls(hwnd, input, input.job.borrow().is_pending());
         }

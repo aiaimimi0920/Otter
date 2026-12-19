@@ -91,7 +91,7 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
         }
     };
     if !plan.requires_effect_compute() {
-        match plan.compute(|| false) {
+        match plan.compute_atomic(&crate::blur::NEVER_CANCEL) {
             Ok(plan) => {
                 let res = accept(&mut state.canvas.borrow_mut(), plan);
                 match res {
@@ -189,9 +189,10 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
 unsafe fn report(hwnd: HWND, error: &str) {
     crate::desktop::modal_message::show(
         Some(hwnd),
-        &HSTRING::from(crate::ui_text::format(
+        &HSTRING::from(crate::ui_text::format1(
             "action-rotate-failed",
-            &[("error", error.to_string().into())],
+            "error",
+            error,
         )),
         w!("Otter"),
         MB_OK | MB_ICONERROR,

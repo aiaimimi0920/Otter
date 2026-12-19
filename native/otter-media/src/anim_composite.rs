@@ -77,12 +77,13 @@ pub(crate) fn over(dst: &mut [u8], src: &[u8]) {
 
 /// Restore-previous does not mutate the baseline. Unrequested restore-previous frames
 /// still consume/validate their compressed stream, but need no full-frame copy.
+#[inline(never)]
 pub(crate) fn present(
     budget: &RasterBudget,
     canvas: &mut Pixels,
     keep: bool,
     previous: bool,
-    mut draw: impl FnMut(Option<&mut [u8]>) -> io::Result<()>,
+    draw: &mut dyn FnMut(Option<&mut [u8]>) -> io::Result<()>,
 ) -> io::Result<Option<Pixels>> {
     let bytes = canvas.len();
     if previous {

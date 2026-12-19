@@ -1,12 +1,10 @@
 //! Prerender contract for declarative scenes; parses data only, without executing scripts, reading resources, or claiming nodes are drawable.
-use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 pub const MAX_NODES: usize = 2048;
 pub const MAX_DEPTH: usize = 32;
 pub const MAX_BYTES: usize = 1024 * 1024;
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     View,
     Row,
@@ -28,41 +26,67 @@ pub enum Kind {
     Divider,
     Spacer,
 }
-#[derive(Debug, Deserialize)]
+otter_core::impl_json_enum! {
+    for Kind {
+        "view" => View,
+        "row" => Row,
+        "column" => Column,
+        "stack" => Stack,
+        "grid" => Grid,
+        "scroll" => Scroll,
+        "text" => Text,
+        "image" => Image,
+        "icon" => Icon,
+        "button" => Button,
+        "input" => Input,
+        "textarea" => Textarea,
+        "number" => Number,
+        "slider" => Slider,
+        "switch" => Switch,
+        "select" => Select,
+        "progress" => Progress,
+        "divider" => Divider,
+        "spacer" => Spacer,
+    }
+}
+#[derive(Debug)]
 pub struct Node {
     id: String,
-    #[serde(rename = "type")]
     kind: Kind,
-    #[serde(default, deserialize_with = "optional_map")]
     props: Map<String, Value>,
-    #[serde(default, deserialize_with = "optional_map")]
     layout: Map<String, Value>,
-    #[serde(default, deserialize_with = "optional_map")]
     style: Map<String, Value>,
-    #[serde(default, deserialize_with = "optional_map")]
     accessibility: Map<String, Value>,
-    #[serde(default)]
     events: BTreeMap<String, String>,
-    #[serde(default)]
     children: Vec<Node>,
-    #[serde(skip)]
     button_style: std::sync::OnceLock<Map<String, Value>>,
-    #[serde(skip)]
     textarea_style: std::sync::OnceLock<Map<String, Value>>,
     // Local presentation projection: hide unresolved resources; retain separate alternative content when an inline source exists without pixels.
-    #[serde(skip)]
     image_unresolved: bool,
-    #[serde(skip)]
     image_placeholder: bool,
     // Written only by explicit JS presentation frames after private dimension validation; ordinary declarative input cannot claim pixels already exist.
-    #[serde(skip)]
     canvas_size: Option<[u32; 2]>,
 }
 // Loom serializes four absent optional properties as null; treat only those as empty objects, without relaxing other types or collections.
-fn optional_map<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Map<String, Value>, D::Error> {
-    Ok(Option::<Map<String, Value>>::deserialize(deserializer)?.unwrap_or_default())
+struct OptionalMapSeed;
+impl<'de> serde::de::DeserializeSeed<'de> for OptionalMapSeed {
+    type Value = Map<String, Value>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        Ok(<Option<Map<String, Value>> as serde::Deserialize>::deserialize(d)?.unwrap_or_default())
+    }
+}
+otter_core::impl_json_object! {
+    for Node (allow_unknown) {
+        req "id" => id: String,
+        req "type" => kind: Kind,
+        def "props" => props: Map<String, Value> [seed OptionalMapSeed],
+        def "layout" => layout: Map<String, Value> [seed OptionalMapSeed],
+        def "style" => style: Map<String, Value> [seed OptionalMapSeed],
+        def "accessibility" => accessibility: Map<String, Value> [seed OptionalMapSeed],
+        def "events" => events: BTreeMap<String, String>,
+        def "children" => children: Vec<Node>,
+    }
+    skip { button_style, textarea_style, image_unresolved, image_placeholder, canvas_size }
 }
 impl Node {
     pub fn canvas_size(&self) -> Option<[u32; 2]> {
@@ -190,8 +214,8 @@ pub struct Scene {
     count: usize,
 }
 impl Scene {
-    pub fn set_canvas_sizes(&mut self, sizes: &BTreeMap<String, [u32; 2]>) {
-        fn visit(node: &mut Node, sizes: &BTreeMap<String, [u32; 2]>) {
+    pub fn set_canvas_sizes(&mut self, sizes: &HashMap<String, [u32; 2]>) {
+        fn visit(node: &mut Node, sizes: &HashMap<String, [u32; 2]>) {
             node.canvas_size = sizes.get(node.id()).copied();
             for child in &mut node.children {
                 visit(child, sizes);
@@ -219,8 +243,8 @@ impl Scene {
         if bytes.is_empty() || bytes.len() > MAX_BYTES {
             return Err(Error::Limit);
         }
-        let root: Node = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
-        let mut ids = BTreeSet::new();
+        let root: Node = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)?;
+        let mut ids = HashSet::new();
         let mut pending = vec![(&root, 1)];
         while let Some((node, depth)) = pending.pop() {
             if depth > MAX_DEPTH || ids.len() >= MAX_NODES {

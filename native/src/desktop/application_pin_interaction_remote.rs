@@ -134,29 +134,15 @@ impl Owner {
 }
 impl Application {
     pub(super) fn process_pin_interaction(&mut self) {
-        if !self.pin_interaction_remote.enabled {
-            return;
+        if self.pin_interaction_remote.enabled {
+            self.service_pin_interaction();
         }
+    }
+
+    #[inline(never)]
+    fn service_pin_interaction(&mut self) {
         let now = crate::desktop::surface_windows::now_ms().unwrap_or(u64::MAX);
-        let target = if self.exit_requested.get()
-            || self.exit_after_save
-            || self.exit_committed
-            || self.checkpoint_exit_waiting()
-            || self.session_end.paused()
-        {
-            None
-        } else {
-            let view = self.authorization.borrow();
-            view.origin
-                .as_ref()
-                .zip(view.loom_id.as_ref())
-                .filter(|(origin, _)| {
-                    !view.closed
-                        && view.connected
-                        && self.authorization_owner.token(origin, now).is_some()
-                })
-                .map(|(origin, loom)| (origin.clone(), loom.clone()))
-        };
+        let target = self.active_paired_remote_target(now);
         let mut owner = std::mem::take(&mut self.pin_interaction_remote);
         if owner.target != target {
             owner.reset();

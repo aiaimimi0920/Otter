@@ -8,11 +8,12 @@ use crate::{
     },
     editor::scene_tree::LayerClipboardPayload as Payload,
 };
+use otter_core::channel as mpsc;
 use std::{
     rc::{Rc, Weak},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        Arc,
     },
 };
 use windows::{
@@ -133,13 +134,11 @@ impl Hover {
         let files = self.files.clone();
         let stop = self.stop.clone();
         let (tx, rx) = mpsc::sync_channel(1);
-        if std::thread::Builder::new()
-            .name("otter-drop-preview".into())
-            .spawn(move || {
-                let _permit = permit;
-                let _ = tx.send(payload::decode(files, &stop));
-            })
-            .is_ok()
+        if otter_core::unwind::spawn_named("otter-drop-preview", move || {
+            let _permit = permit;
+            let _ = tx.send(payload::decode(files, &stop));
+        })
+        .is_ok()
         {
             self.rx = Some(rx);
             self.timer = SetTimer(None, 0, 16, Some(tick));

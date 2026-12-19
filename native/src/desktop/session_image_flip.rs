@@ -1,14 +1,16 @@
 //! Mainline stores base-image flips as flags, while raster annotations have materialized flips; handle only base images/previews here.
 use super::*;
 use crate::{raster_flip, session_window::Window};
-use serde::Deserialize;
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Flags {
-    #[serde(default)]
     flipped_x: Option<bool>,
-    #[serde(default)]
     flipped_y: Option<bool>,
+}
+otter_core::impl_json_object! {
+    for Flags (allow_unknown) {
+        def "flippedX" => flipped_x: Option<bool>,
+        def "flippedY" => flipped_y: Option<bool>,
+    }
 }
 impl Flags {
     pub(super) fn read(window: &Window<'_>) -> Result<Self> {
@@ -45,18 +47,21 @@ impl<'a> Cache<'a> {
         if let Some(cached) = self.0.get(&key) {
             return Ok(Some(cached.clone()));
         }
-        let pixels =
-            raster_flip::image_axes(&source.pixels, (source.width, source.height), x, y, || {
-                cancel.load(Ordering::Acquire)
-            })
-            .map_err(|error| {
-                let code = match error {
-                    raster_flip::Error::Cancelled => E_ABORT,
-                    raster_flip::Error::BudgetExceeded => E_OUTOFMEMORY,
-                    _ => E_INVALIDARG,
-                };
-                Error::new(code, "Cannot prepare restored flipped image")
-            })?;
+        let pixels = raster_flip::image_axes_atomic(
+            &source.pixels,
+            (source.width, source.height),
+            x,
+            y,
+            cancel,
+        )
+        .map_err(|error| {
+            let code = match error {
+                raster_flip::Error::Cancelled => E_ABORT,
+                raster_flip::Error::BudgetExceeded => E_OUTOFMEMORY,
+                _ => E_INVALIDARG,
+            };
+            Error::new(code, "Cannot prepare restored flipped image")
+        })?;
         check(cancel)?;
         let result = Image {
             width: source.width,

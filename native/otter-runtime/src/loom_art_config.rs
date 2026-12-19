@@ -175,7 +175,8 @@ impl Configuration {
                 continue;
             }
             json.field(name, &mut first)?;
-            let encoded = serde_json::to_string(value).map_err(|_| Error::InvalidValue)?;
+            let encoded =
+                otter_core::json_utf8::to_string(value).map_err(|_| Error::InvalidValue)?;
             json.raw(&encoded)?;
         }
         finish(

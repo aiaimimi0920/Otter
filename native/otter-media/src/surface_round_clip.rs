@@ -35,11 +35,10 @@ impl Clips {
             .is_some_and(|cache| cache.factory.as_raw() == factory.as_raw());
         if !same {
             // Replace the cache only after the whole batch succeeds; failure neither leaves partial geometry nor continues using old factory objects.
-            let geometries = self
-                .shapes
-                .iter()
-                .map(|shape| shape.geometry(&factory))
-                .collect::<Result<Vec<ID2D1Geometry>>>()?;
+            let mut geometries = Vec::with_capacity(self.shapes.len());
+            for shape in &self.shapes {
+                geometries.push(shape.geometry(&factory)?);
+            }
             *self.cache.borrow_mut() = Some(Cache {
                 factory,
                 geometries,

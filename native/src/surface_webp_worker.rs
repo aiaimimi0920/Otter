@@ -53,13 +53,16 @@ fn decode(bytes: &[u8]) -> io::Result<Decoded> {
         .read_image(&mut pixels[..len])
         .map_err(io::Error::other)?;
     color::apply(bytes, &mut pixels[..len], channels)?;
-    // Expand RGB from the tail or premultiply RGBA in place without another full-image PBGRA allocation.
-    for index in (0..count / 4).rev() {
-        let at = index * channels;
-        let (r, g, b) = (pixels[at], pixels[at + 1], pixels[at + 2]);
-        let alpha = if channels == 4 { pixels[at + 3] } else { 255 };
-        let premul = |c: u8| ((u16::from(c) * u16::from(alpha) + 127) / 255) as u8;
-        pixels[index * 4..index * 4 + 4].copy_from_slice(&[premul(b), premul(g), premul(r), alpha]);
+    if channels == 4 {
+        otter_core::pixel_alpha::premultiply_rgba_to_pbgra_in_place(&mut pixels);
+    } else {
+        // RGB is opaque. Read each triplet before expanding it backwards so the
+        // destination never overwrites an unread pixel in this same buffer.
+        for index in (0..count / 4).rev() {
+            let at = index * 3;
+            let (r, g, b) = (pixels[at], pixels[at + 1], pixels[at + 2]);
+            pixels[index * 4..index * 4 + 4].copy_from_slice(&[b, g, r, 255]);
+        }
     }
     Ok(Decoded {
         logical_size: [width as f32, height as f32],

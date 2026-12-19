@@ -26,10 +26,7 @@ impl Choice {
         let item = &self.set.items[self.item];
         neuro_mini_ui::PreviewCard {
             title: if item.title.is_empty() {
-                crate::ui_text::format(
-                    "parameter-candidate-number",
-                    &[("index", (item.index + 1).into())],
-                )
+                crate::ui_text::format1("parameter-candidate-number", "index", item.index + 1)
             } else {
                 item.title.clone()
             },

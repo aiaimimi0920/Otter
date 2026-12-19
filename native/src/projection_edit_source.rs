@@ -13,13 +13,21 @@ use std::sync::{atomic::AtomicBool, Arc};
 #[path = "projection_edit_source_wire.rs"]
 mod wire;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Layout {
     width: f64,
     height: f64,
     offset_x: f64,
     offset_y: f64,
+}
+otter_core::impl_json_object! {
+    for Layout (deny_unknown) {
+        req "width" => width: f64,
+        req "height" => height: f64,
+        req "offsetX" => offset_x: f64,
+        req "offsetY" => offset_y: f64,
+    }
 }
 impl Layout {
     pub(crate) fn new(

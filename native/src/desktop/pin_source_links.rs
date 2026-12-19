@@ -61,8 +61,19 @@ impl Registry {
                 break;
             }
         }
-        self.links
-            .sort_by_key(|l| (depths[&l.target_unit], l.link_id));
+        let mut keys: Vec<u128> = self
+            .links
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                ((depths[&l.target_unit] as u32 as u128) << 96)
+                    | ((l.link_id as u128) << 32)
+                    | (i as u128)
+            })
+            .collect();
+        otter_core::sort::u128s(&mut keys);
+        let mut order: Vec<usize> = keys.into_iter().map(|k| k as u32 as usize).collect();
+        otter_core::sort::apply_permutation(&mut self.links, &mut order);
     }
 }
 

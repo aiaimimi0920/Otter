@@ -28,7 +28,7 @@ impl Parameters {
         for (id, value) in &mut candidate.values {
             *value = values.remove(id);
         }
-        candidate.retained = values.into_iter().collect();
+        candidate.retained = otter_core::btree::map(values);
         Ok(candidate)
     }
 }

@@ -52,14 +52,24 @@ unsafe fn request_mode(hwnd: HWND, state: &State, assets: bool) -> Result<()> {
 
 impl Application {
     pub(super) unsafe fn pending_open_session(&mut self) {
+        if self.documents.iter().any(|d| {
+            d.state.open_session_requested.get() || d.state.open_session_assets_requested.get()
+        }) {
+            self.run_pending_open_session();
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn run_pending_open_session(&mut self) {
         if let Err(error) =
             self.pending_open_session_with(|app, hwnd, assets| app.choose_session(hwnd, assets))
         {
             crate::desktop::modal_message::show(
                 self.documents.first().map(|doc| doc.window.0),
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "app-workspace-open-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,

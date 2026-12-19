@@ -12,7 +12,7 @@ use std::{
 };
 #[path = "application_locale_job.rs"]
 mod job;
-pub(super) use job::{publish as publish_settings, Completed as SavedSettings};
+pub(super) use job::{spawn_settings_save, Completed as SavedSettings};
 #[path = "application_locale_refresh.rs"]
 mod refresh;
 
@@ -63,10 +63,14 @@ impl Owner {
 }
 impl Application {
     pub(super) fn display_language_status(&self) -> Status {
-        let last = self
+        let (last_request_id, last_request_source) = match self
             .naming_document
             .last_display_language_request()
-            .expect("settings document validated at admission");
+            .expect("settings document validated at admission")
+        {
+            Some((id, source)) => (Some(id), Some(source)),
+            None => (None, None),
+        };
         Status {
             language: self
                 .naming_document
@@ -76,8 +80,8 @@ impl Application {
                 .naming_document
                 .display_language_revision()
                 .expect("settings document validated at admission"),
-            last_request_id: last.map(|(id, _)| id.to_owned()),
-            last_request_source: last.map(|(_, source)| source.to_owned()),
+            last_request_id,
+            last_request_source,
         }
     }
     pub(super) fn request_display_language(
@@ -174,9 +178,18 @@ impl Application {
         self.locale.job.as_ref()?.deadline()
     }
     pub(super) unsafe fn process_display_language(&mut self) {
-        if self.modals.blocked() {
+        if self.modals.blocked()
+            || (self.locale.remote.is_none()
+                && self.locale.job.is_none()
+                && self.locale.local.get().is_none())
+        {
             return;
         }
+        self.service_display_language();
+    }
+
+    #[inline(never)]
+    unsafe fn service_display_language(&mut self) {
         if self.locale.remote.as_ref().is_some_and(|request| {
             request.cancel.load(Ordering::Acquire) || Instant::now() >= request.expires_at
         }) {

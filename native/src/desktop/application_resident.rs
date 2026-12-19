@@ -21,7 +21,7 @@ impl Application {
         self.finish_deleted_workspace()?;
         let state = State::new(None, false)?;
         let unit = state.unit_id.clone();
-        self.add_state(state, false)?;
+        self.add_empty_resident_state(state)?;
         if let Some(record) = self.restored_session.as_mut() {
             record.transient_host = Some(unit);
         }

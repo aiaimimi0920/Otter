@@ -3,7 +3,9 @@
 use super::super::*;
 use crate::{
     edit_history::Document,
-    editor::crop::strip::{extract_visible, recompute_blurs},
+    editor::crop::strip::{
+        extract_visible, extract_visible_atomic, recompute_blurs, recompute_blurs_atomic,
+    },
     editor::FlipError,
     erase_layers::Layers,
     raster_rotate90::{self, Turn90},
@@ -32,6 +34,44 @@ impl Rotate90Plan {
         self.result_elements.iter().any(|s| s.tool == Tool::Blur)
             || self.spotlight_blur_px > 0
             || px * 2 * layers > 8_388_608
+    }
+
+    #[inline(never)]
+    pub fn compute_atomic(
+        mut self,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, FlipError> {
+        use std::sync::atomic::Ordering;
+        if cancel.load(Ordering::Acquire) {
+            return Err(FlipError::Blur(crate::blur::BlurError::Cancelled));
+        }
+        let (vis_size, vis_base, vis_ann) =
+            extract_visible_atomic(&self.source, self.view, cancel).map_err(FlipError::Blur)?;
+        let (annotation_size, annotations) = match vis_ann {
+            Some((pixels, ann_size)) => ((ann_size != vis_size).then_some(ann_size), Some(pixels)),
+            None => (None, None),
+        };
+        let visible_layers = Layers {
+            annotation_size,
+            size: vis_size,
+            base: vis_base,
+            annotations,
+        };
+        let rotated = raster_rotate90::layers_atomic(&visible_layers, self.turn, cancel)
+            .map_err(map_rotate_err)?;
+        self.result_spotlight_blur = recompute_blurs_atomic(
+            &rotated,
+            &mut self.result_elements,
+            self.spotlight_blur_px,
+            cancel,
+        )
+        .map_err(FlipError::Blur)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(FlipError::Blur(crate::blur::BlurError::Cancelled));
+        }
+        self.result_layers = Some(rotated);
+        self.prepared = true;
+        Ok(self)
     }
 
     pub fn compute(mut self, cancelled: impl Fn() -> bool) -> Result<Self, FlipError> {

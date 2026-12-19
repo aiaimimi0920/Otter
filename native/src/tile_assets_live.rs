@@ -88,11 +88,12 @@ pub(super) fn run(
             return Err("tile-source-identity-conflict");
         }
     }
-    let ids: BTreeSet<_> = kinds
-        .iter()
-        .filter(|(_, k)| *k == "image")
-        .map(|(id, _)| id.clone())
-        .collect();
+    let ids = otter_core::btree::set(
+        kinds
+            .iter()
+            .filter(|(_, k)| *k == "image")
+            .map(|(id, _)| id.clone()),
+    );
     let live: Vec<_> = kinds
         .iter()
         .filter(|(_, k)| *k == "live")

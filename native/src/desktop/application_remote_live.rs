@@ -64,12 +64,12 @@ impl Application {
                 !windows.retains_resource(binding, revision)
             });
         for (origin, error) in self.remote_sessions.poll_surfaces() {
-            warnings.push(crate::ui_text::format(
+            warnings.push(crate::ui_text::format2(
                 "app-remote-surface-failed",
-                &[
-                    ("origin", origin.into()),
-                    ("error", format!("{error:?}").into()),
-                ],
+                "origin",
+                origin,
+                "error",
+                format!("{error:?}"),
             ));
         }
         self.poll_surface_recovery_ui();
@@ -77,22 +77,22 @@ impl Application {
             let mut view = self.authorization.borrow_mut();
             view.catalog_busy = false;
             view.catalog = None;
-            view.status = crate::ui_text::format(
-                "app-catalog-query-failed",
-                &[("error", format!("{error:?}").into())],
-            );
-            warnings.push(crate::ui_text::format(
+            view.status =
+                crate::ui_text::format1("app-catalog-query-failed", "error", format!("{error:?}"));
+            warnings.push(crate::ui_text::format1(
                 "app-remote-catalog-failed",
-                &[("error", format!("{error:?}").into())],
+                "error",
+                format!("{error:?}"),
             ));
         }
         if let Some(catalog) = self.remote_sessions.take_catalog() {
             let mut view = self.authorization.borrow_mut();
             if !view.closed && view.origin.as_deref() == Some(&catalog.origin) {
                 view.catalog_busy = false;
-                view.status = crate::ui_text::format(
+                view.status = crate::ui_text::format1(
                     "app-remote-catalog-count",
-                    &[("count", catalog.entries.len().into())],
+                    "count",
+                    catalog.entries.len(),
                 );
                 view.catalog = Some(catalog);
             }
@@ -109,12 +109,12 @@ impl Application {
             self.authorization.borrow_mut().live.status =
                 crate::ui_text::text("app-remote-viewing-ended").into();
             if let Some(error) = event.outcome.error_message() {
-                warnings.push(crate::ui_text::format(
+                warnings.push(crate::ui_text::format2(
                     "app-remote-viewing-stopped",
-                    &[
-                        ("origin", event.origin.into()),
-                        ("error", error.to_string().into()),
-                    ],
+                    "origin",
+                    event.origin,
+                    "error",
+                    error.to_string(),
                 ));
             }
         }

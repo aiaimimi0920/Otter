@@ -147,8 +147,16 @@ pub fn restore_with_resources(
             .ok_or(Error::Geometry)?;
         ordered.push((z, id, element));
     }
-    ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let layers = ordered.iter().map(|v| v.0).collect::<Vec<_>>();
+    let mut order: Vec<u128> = ordered
+        .iter()
+        .enumerate()
+        .map(|(i, v)| ((otter_core::sort::f64_total_key(v.0) as u128) << 64) | (i as u128))
+        .collect();
+    otter_core::sort::u128s(&mut order);
+    let layers = order
+        .iter()
+        .map(|&k| ordered[k as usize].0)
+        .collect::<Vec<_>>();
     let mut editor = Editor::default();
     if let Some(v) = value.get("spotlightPercent") {
         let value = v
@@ -169,7 +177,8 @@ pub fn restore_with_resources(
             .map_err(|_| Error::Style)?;
     }
     let mut ids = Vec::with_capacity(ordered.len());
-    for (_, id, element) in ordered {
+    for key in order {
+        let (_, id, element) = ordered[key as usize];
         let (kind, clip) = clipped_kind(element)?;
         if (element.get("calloutTip").is_some()
             || element.get("calloutCurve").is_some()
@@ -273,10 +282,21 @@ pub fn restore_with_resources(
         )?;
         if matches!(tool, Tool::Mosaic | Tool::Blur) {
             if matches!(kind, "solid" | "solid-rect") {
-                let [r, g, b]: [u8; 3] = serde_json::from_value(element["solidRgb"].clone())
-                    .map_err(|_| Error::Style)?;
-                restored_style =
-                    restored_style.with_solid_mask(Some(crate::stroke_style::Color(r, g, b)));
+                let rgb = element["solidRgb"]
+                    .as_array()
+                    .filter(|arr| arr.len() == 3)
+                    .ok_or(Error::Style)?;
+                let ch = |i: usize| {
+                    rgb[i]
+                        .as_u64()
+                        .and_then(|v| u8::try_from(v).ok())
+                        .ok_or(Error::Style)
+                };
+                restored_style = restored_style.with_solid_mask(Some(crate::stroke_style::Color(
+                    ch(0)?,
+                    ch(1)?,
+                    ch(2)?,
+                )));
             }
             let width = element
                 .get("brushWidth")

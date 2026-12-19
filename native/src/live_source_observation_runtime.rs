@@ -37,19 +37,17 @@ pub(super) fn start(
     observation: Arc<Observation>,
     signal: Arc<Signal>,
 ) -> io::Result<JoinHandle<Result<(), Error>>> {
-    std::thread::Builder::new()
-        .name("otter-live-observation".into())
-        .spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(&client, &publication, &observation, &signal)
-            }))
-            .unwrap_or(Err(Error::Panicked));
-            if result.is_err() {
-                signal.stop();
-            }
-            result
-        })
+    otter_core::unwind::spawn_typed("otter-live-observation", move || {
+        let result =
+            otter_core::unwind::catch_once(|| run(&client, &publication, &observation, &signal))
+                .unwrap_or(Err(Error::Panicked));
+        if result.is_err() {
+            signal.stop();
+        }
+        result
+    })
 }
+#[inline(never)]
 fn run(
     client: &Client,
     publication: &Publication,

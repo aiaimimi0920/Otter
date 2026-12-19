@@ -11,10 +11,9 @@ pub fn compile(root: &Path, out: &Path, version: &str) -> io::Result<()> {
     let resource = compile_with(root, out, version, |script, staged| {
         run_compiler(root, script, staged)
     })?;
-    println!(
-        "cargo:rustc-link-arg-bin=otter-native={}",
-        resource.display()
-    );
+    // Link PE icon and version resources into both otter-native.exe and package test binaries
+    // so runtime window icons read directly from .rsrc without duplicating icon.ico in .rdata.
+    println!("cargo:rustc-link-arg={}", resource.display());
     Ok(())
 }
 

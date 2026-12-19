@@ -97,10 +97,17 @@ impl Session {
             config.max_frame_size = Some(wire::MAX_BYTES);
         });
         let id = request_id()?;
-        let request = serde_json::json!({"method":"loom.extension.handshake", "params":{
-            "requestId":id, "hookSessionId":hook.session_id(), "protocol":catalog::PROTOCOL,
-            "apiVersion":catalog::API, "requiredFeatures":["contribution.snapshot", "command.invoke", "resource.authorization.v1"],
-            "optionalFeatures":["shortcut.registry", "menu.registry", "notice.effects", "ocr-text.v1"] }});
+        let request = otter_core::json_obj_lit! {
+            "method" => "loom.extension.handshake",
+            "params" => otter_core::json_obj_lit! {
+                "requestId" => id.as_str(),
+                "hookSessionId" => hook.session_id(),
+                "protocol" => catalog::PROTOCOL,
+                "apiVersion" => catalog::API,
+                "requiredFeatures" => vec!["contribution.snapshot", "command.invoke", "resource.authorization.v1"],
+                "optionalFeatures" => vec!["shortcut.registry", "menu.registry", "notice.effects", "ocr-text.v1"],
+            },
+        };
         let response = wire::exchange(
             &mut socket,
             &mut None,
@@ -168,9 +175,19 @@ impl Session {
             .ok_or(Error::Unavailable)?;
         let generation = snapshot.generation();
         let id = request_id()?;
-        let request = serde_json::json!({"method":"loom.extension.command.authorize", "params":{
-            "requestId":id, "sessionId":self.id, "pluginId":authority.plugin(), "commandId":authority.id(),
-            "snapshotGeneration":generation, "target":target, "checkOnly":true }});
+        let target_val = serde_json::to_value(target).map_err(|_| Error::Wire)?;
+        let request = otter_core::json_obj_lit! {
+            "method" => "loom.extension.command.authorize",
+            "params" => otter_core::json_obj_lit! {
+                "requestId" => id.as_str(),
+                "sessionId" => self.id.as_str(),
+                "pluginId" => authority.plugin(),
+                "commandId" => authority.id(),
+                "snapshotGeneration" => generation,
+                "target" => target_val,
+                "checkOnly" => true,
+            },
+        };
         let result = wire::exchange(
             self.socket.as_mut().ok_or(Error::Closed)?,
             &mut self.snapshot,

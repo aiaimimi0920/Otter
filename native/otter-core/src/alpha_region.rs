@@ -26,7 +26,13 @@ pub fn build_layers(
     pixels: &[u8],
     annotations: Option<&[u8]>,
 ) -> Option<AlphaRegion> {
-    build_layers_cancellable(width, height, pixels, annotations, || false)
+    build_layers_cancellable(
+        width,
+        height,
+        pixels,
+        annotations,
+        crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+    )
 }
 
 /// Background restoration checks cancellation per row; cancelled results never enter fragmentation-fallback scans.

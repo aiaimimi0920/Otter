@@ -1,11 +1,9 @@
 //! Single-task image preparation for explicit copy commands; cancellation/document changes prohibit late results from overwriting the system clipboard.
 use super::{canvas::Canvas, State};
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use windows::{
     core::{w, HSTRING},
@@ -69,7 +67,7 @@ pub(super) fn install_gated(
         ready_to_join: Default::default(),
         pending: None,
         permit: Some(crate::edit_worker_budget::Permit::acquire_output().unwrap()),
-        worker: Some(std::thread::spawn(move || {
+        worker: Some(otter_core::unwind::spawn_typed_unnamed(move || {
             let _ = release.recv_timeout(std::time::Duration::from_secs(5));
             returned
                 .send(worker_cancel.load(Ordering::Acquire))
@@ -144,67 +142,65 @@ fn prepare_with_plan(
     let prepared = ready_to_join.clone();
     #[cfg(test)]
     let gate = contention_tests::receipt_tests::take_encoder_gate();
-    let worker = std::thread::Builder::new()
-        .name("otter-copy".into())
-        .spawn(move || {
-            let outcome = (|| -> Output {
-                #[cfg(test)]
-                if let Some(gate) = gate {
-                    gate.wait()?;
-                }
-                if signal.load(Ordering::Acquire) {
-                    return Ok(None);
-                }
-                let frame_style = style.style;
-                let result = style
-                    .clipboard_cancellable(&image, &editor, opacity, &signal)
-                    .map_err(|error| error.to_string());
+    let worker = spawn_typed("otter-copy", move || {
+        let outcome = (|| -> Output {
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                gate.wait()?;
+            }
+            if signal.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            let frame_style = style.style;
+            let result = style
+                .clipboard_cancellable(&image, &editor, opacity, &signal)
+                .map_err(|error| error.to_string());
+            if signal.load(Ordering::Acquire) {
+                Ok(None)
+            } else {
+                let payload = result?;
+                let cache = plan
+                    .map(|plan| plan.stage(payload.png.clone(), &signal))
+                    .transpose()?;
                 if signal.load(Ordering::Acquire) {
                     Ok(None)
                 } else {
-                    let payload = result?;
-                    let cache = plan
-                        .map(|plan| plan.stage(payload.png.clone(), &signal))
-                        .transpose()?;
-                    if signal.load(Ordering::Acquire) {
-                        Ok(None)
-                    } else {
-                        let editable = preserve_edits.then(|| {
-                            Arc::new(super::clipboard_editable::Content {
-                                image,
-                                editor,
-                                opacity,
-                                frame_style,
-                                capture_source,
-                                origin: None,
-                            })
-                        });
-                        Ok(Some(Ready {
-                            payload,
-                            cache,
-                            editable,
-                        }))
-                    }
-                }
-            })();
-            // Nothing that can wait for the UI may follow this release. The
-            // posted wake is actionable even before JoinHandle::is_finished.
-            prepared.store(true, Ordering::Release);
-            if !signal.load(Ordering::Acquire) {
-                if let Some(raw) = wake_hwnd {
-                    let _ = unsafe {
-                        PostMessageW(
-                            Some(HWND(raw as *mut _)),
-                            WM_TIMER,
-                            WPARAM(TIMER),
-                            LPARAM(0),
-                        )
-                    };
+                    let editable = preserve_edits.then(|| {
+                        Arc::new(super::clipboard_editable::Content {
+                            image,
+                            editor,
+                            opacity,
+                            frame_style,
+                            capture_source,
+                            origin: None,
+                        })
+                    });
+                    Ok(Some(Ready {
+                        payload,
+                        cache,
+                        editable,
+                    }))
                 }
             }
-            outcome
-        })
-        .map_err(|error| error.to_string())?;
+        })();
+        // Nothing that can wait for the UI may follow this release. The
+        // posted wake is actionable even before JoinHandle::is_finished.
+        prepared.store(true, Ordering::Release);
+        if !signal.load(Ordering::Acquire) {
+            if let Some(raw) = wake_hwnd {
+                let _ = unsafe {
+                    PostMessageW(
+                        Some(HWND(raw as *mut _)),
+                        WM_TIMER,
+                        WPARAM(TIMER),
+                        LPARAM(0),
+                    )
+                };
+            }
+        }
+        outcome
+    })
+    .map_err(|error| error.to_string())?;
     Ok(Some(Job {
         zoom,
         ready_to_join,

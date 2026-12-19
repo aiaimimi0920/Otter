@@ -1,6 +1,6 @@
 //! Bounded whitelist projection for baseline ocr-text.v1; output named text/geometry only, not cross-plugin opaque state.
 use crate::{loom_extension_session::Error, unit_attachment_store::Store};
-use serde_json::{json, Value};
+use serde_json::Value;
 fn text(value: &Value) -> Result<&str, Error> {
     value
         .as_str()
@@ -49,29 +49,55 @@ pub(super) fn prepare(
     let full = text(&p["fullText"])?;
     let width = dimension(&p["sourceWidth"])?;
     let height = dimension(&p["sourceHeight"])?;
-    let blocks = p["textBlocks"]
+    let raw_blocks = p["textBlocks"]
         .as_array()
         .filter(|v| v.len() <= 128)
         .ok_or(Error::Limit)?;
-    let blocks = blocks.iter().map(|b| {
+    let mut blocks = Vec::with_capacity(raw_blocks.len());
+    for b in raw_blocks {
         let t = text(&b["text"])?;
-        let (x, y, w, h) = (number(&b["left"])?, number(&b["top"])?, number(&b["width"])?, number(&b["height"])?);
-        if x < 0. || y < 0. || w <= 0. || h <= 0. || x + w > width + 1. || y + h > height + 1. { return Err(Error::Wire); }
-        Ok(json!({"text":t,"left":x,"top":y,"width":w,"height":h,
-            "textColor":color(&b["textColor"], "#ffffff"), "backgroundColor":color(&b["backgroundColor"], "#111111")}))
-    }).collect::<Result<Vec<_>, Error>>()?;
-    let mut source =
-        json!({"attachmentId":item.attachment.id(), "revision":item.attachment.revision()});
+        let (x, y, w, h) = (
+            number(&b["left"])?,
+            number(&b["top"])?,
+            number(&b["width"])?,
+            number(&b["height"])?,
+        );
+        if x < 0. || y < 0. || w <= 0. || h <= 0. || x + w > width + 1. || y + h > height + 1. {
+            return Err(Error::Wire);
+        }
+        blocks.push(otter_core::json_obj_lit! {
+            "text" => t,
+            "left" => x,
+            "top" => y,
+            "width" => w,
+            "height" => h,
+            "textColor" => color(&b["textColor"], "#ffffff"),
+            "backgroundColor" => color(&b["backgroundColor"], "#111111"),
+        });
+    }
+    let mut source = otter_core::json_map_lit! {
+        "attachmentId" => item.attachment.id(),
+        "revision" => item.attachment.revision(),
+    };
     if let Some(digest) = &item.digest {
-        source["digest"] = digest.as_ref().into();
+        otter_core::btree::put_json(&mut source, "digest", digest.as_ref().into());
     }
-    let mut input = json!({"text":full, "targetLanguage":language, "sourceRevision":revision,
-        "sourceAttachment":source, "sourceWidth":width, "sourceHeight":height, "textBlocks":blocks});
+    let mut input = otter_core::json_map_lit! {
+        "text" => full,
+        "targetLanguage" => language,
+        "sourceRevision" => revision,
+        "sourceAttachment" => Value::Object(source),
+        "sourceWidth" => width,
+        "sourceHeight" => height,
+        "textBlocks" => blocks,
+    };
     if provider != "auto" {
-        input["providerMode"] = provider.into();
+        otter_core::btree::put_json(&mut input, "providerMode", provider.into());
     }
-    Ok(Some(input))
+    Ok(Some(Value::Object(input)))
 }
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+use serde_json::json;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "extension_ocr_input_tests.rs"]
 mod tests;

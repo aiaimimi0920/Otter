@@ -38,6 +38,25 @@ fn missing_null_unknown_duplicate_and_trailing_fields_are_not_accepted() {
         assert!(Request::parse(text.as_bytes()).is_err(), "{text}");
     }
     assert!(json::parse(br##"{"style":{"color":"#fff","color":"#000"}}"##, MAX_BYTES).is_err());
+    for escaped in [
+        r#"{"outer":[{"name":1,"na\u006de":2}]}"#,
+        r#"{"outer":[{"na\u006de":1,"name":2}]}"#,
+        r#"{"a\nb":1,"a\u000ab":2}"#,
+    ] {
+        assert_eq!(
+            json::parse(escaped.as_bytes(), MAX_BYTES),
+            Err(Error::Json),
+            "{escaped}"
+        );
+    }
+    let distinct = r#"{"节点":{"na\u006de":1,"name2":2},"name":3}"#;
+    assert_eq!(
+        json::parse(distinct.as_bytes(), MAX_BYTES).unwrap(),
+        json!({"节点":{"name":1,"name2":2},"name":3})
+    );
+    let invalid = b"{\"a\":\"\xff\"}";
+    assert_eq!(json::parse(invalid, invalid.len()), Err(Error::Json));
+    assert_eq!(json::parse(invalid, invalid.len() - 1), Err(Error::Limit));
     assert!(json::parse(b"{} {}", MAX_BYTES).is_err());
     for depth in [120, 130] {
         let value = format!("{}null{}", "[".repeat(depth), "]".repeat(depth));

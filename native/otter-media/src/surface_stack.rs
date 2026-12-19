@@ -62,24 +62,30 @@ pub(super) fn arrange<'a>(
     let y = cross::arrange(&vertical, inner[1], align).map_err(Error::Cross)?;
     let mut normal = 0;
     let border = crate::surface_box::borders(node, context);
-    node.visible_children()
-        .zip(measured)
-        .map(|(node, measure)| {
-            let mut child_context = context;
-            child_context.font = font(node).unwrap_or(context.font);
-            if positioning::absolute(node) {
-                return positioning::positioned(node, measure, parent, border, child_context);
-            }
-            let a = x.items[normal];
-            let b = y.items[normal];
-            normal += 1;
-            let mut result = Box {
+    let mut out = Vec::with_capacity(measured.len());
+    for (node, measure) in node.visible_children().zip(measured) {
+        let mut child_context = context;
+        child_context.font = font(node).unwrap_or(context.font);
+        if positioning::absolute(node) {
+            out.push(positioning::positioned(
                 node,
-                origin: [padding.left + a.offset, padding.top + b.offset],
-                size: [a.size, b.size],
-            };
-            positioning::relative(&mut result, inner, child_context);
-            Ok(result)
-        })
-        .collect()
+                measure,
+                parent,
+                border,
+                child_context,
+            )?);
+            continue;
+        }
+        let a = x.items[normal];
+        let b = y.items[normal];
+        normal += 1;
+        let mut result = Box {
+            node,
+            origin: [padding.left + a.offset, padding.top + b.offset],
+            size: [a.size, b.size],
+        };
+        positioning::relative(&mut result, inner, child_context);
+        out.push(result);
+    }
+    Ok(out)
 }

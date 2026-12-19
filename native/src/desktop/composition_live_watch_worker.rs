@@ -2,9 +2,9 @@
 //! Samples are private and short-lived: only a pulse crosses back to the UI.
 use super::*;
 use crate::{capture_color::SdrFrame, live_frames::Frame, live_texture::readback};
+use otter_core::channel::{sync_channel, SyncSender};
 use std::{
     os::windows::io::{AsHandle, BorrowedHandle},
-    sync::mpsc::{sync_channel, SyncSender},
     thread::{Builder, JoinHandle},
 };
 

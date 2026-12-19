@@ -1,16 +1,29 @@
 //! Mainline window-restore metadata; validate candidates only, without monitor access or HWND creation.
-use serde::Deserialize;
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
     pub w: f64,
     pub h: f64,
 }
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+otter_core::impl_json_object! {
+    for Rect (allow_unknown) {
+        req "x" => x: f64,
+        req "y" => y: f64,
+        req "w" => w: f64,
+        req "h" => h: f64,
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Offset {
     pub x: f64,
     pub y: f64,
+}
+otter_core::impl_json_object! {
+    for Offset (allow_unknown) {
+        req "x" => x: f64,
+        req "y" => y: f64,
+    }
 }
 impl Offset {
     fn valid(self) -> bool {
@@ -33,105 +46,97 @@ impl Rect {
             && self.h <= i32::MAX as f64
     }
 }
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct Window<'a> {
     pub id: String,
-    #[serde(default)]
     pub group_id: Option<String>,
-    #[serde(rename = "type", default)]
     pub node_type: Option<String>,
-    #[serde(default)]
     pub art_id: Option<String>,
-    #[serde(default)]
     pub otter_native_local_art: bool,
-    #[serde(default, borrow)]
     pub otter_native_local_art_ports: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow, deserialize_with = "present_projection_edit")]
     pub port_visibility: Option<&'a serde_json::value::RawValue>,
-    #[serde(default)]
     pub hide_collapsed_endpoints: Option<bool>,
     pub x: f64,
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    #[serde(default)]
     pub minified: Option<bool>,
-    #[serde(default)]
     pub saved_rect: Option<Rect>,
-    #[serde(default)]
     pub crop_offset: Option<Offset>,
-    #[serde(default)]
     pub opacity_normal: Option<f64>,
-    #[serde(default)]
     pub pin_locked: bool,
-    #[serde(default)]
     pub opacity_mini: Option<f64>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::session_assets::optional_text"
-    )]
     pub src: Option<std::borrow::Cow<'a, str>>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::session_assets::optional_text"
-    )]
     pub preview_src: Option<std::borrow::Cow<'a, str>>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::session_assets::optional_text"
-    )]
     pub rasterized_annotation_layer_src: Option<std::borrow::Cow<'a, str>>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::session_assets::optional_text"
-    )]
     pub file_path: Option<std::borrow::Cow<'a, str>>,
-    #[serde(default, borrow)]
     pub params: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub outputs: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub execution_config: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub image_edit_state: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub sticker_edit_propagation: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow, deserialize_with = "present_projection_edit")]
     pub extension_state: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub translation_user_edits: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub ocr_result: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub translation_result: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
     pub annotation_state: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow, deserialize_with = "present_projection_edit")]
     pub otter_native_projection_edit: Option<&'a serde_json::value::RawValue>,
-    #[serde(
-        default,
-        deserialize_with = "crate::session_document::pin_layers::present"
-    )]
     pub(crate) otter_native_pin_layers: Option<crate::session_document::pin_layers::Manifest>,
-    #[serde(default, borrow)]
     pub capture_meta: Option<&'a serde_json::value::RawValue>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::session_assets::optional_text"
-    )]
     pub otter_native_capture_original_src: Option<std::borrow::Cow<'a, str>>,
 }
+pub(crate) struct OptionalTextSeed<'a>(core::marker::PhantomData<&'a ()>);
+impl<'a> OptionalTextSeed<'a> {
+    pub(crate) const fn new() -> Self {
+        Self(core::marker::PhantomData)
+    }
+}
+impl<'de: 'a, 'a> serde::de::DeserializeSeed<'de> for OptionalTextSeed<'a> {
+    type Value = Option<std::borrow::Cow<'a, str>>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        crate::session_assets::optional_text(d)
+    }
+}
 // Missing fields support legacy ordinary workspaces; explicit null still reaches record validation rather than silently dropping collaboration identity.
-fn present_projection_edit<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<&'de serde_json::value::RawValue>, D::Error> {
-    <&serde_json::value::RawValue>::deserialize(decoder).map(Some)
+otter_core::impl_json_object! {
+    for Window<'a> (allow_unknown) {
+        req "id" => id: String,
+        def "groupId" => group_id: Option<String>,
+        def "type" => node_type: Option<String>,
+        def "artId" => art_id: Option<String>,
+        def "otterNativeLocalArt" => otter_native_local_art: bool,
+        def "otterNativeLocalArtPorts" => otter_native_local_art_ports: Option<&'a serde_json::value::RawValue>,
+        def "portVisibility" => port_visibility: Option<&'a serde_json::value::RawValue> [seed otter_core::json_obj::SomeValue::<&'a serde_json::value::RawValue>::new()],
+        def "hideCollapsedEndpoints" => hide_collapsed_endpoints: Option<bool>,
+        req "x" => x: f64,
+        req "y" => y: f64,
+        req "w" => w: f64,
+        req "h" => h: f64,
+        def "minified" => minified: Option<bool>,
+        def "savedRect" => saved_rect: Option<Rect>,
+        def "cropOffset" => crop_offset: Option<Offset>,
+        def "opacityNormal" => opacity_normal: Option<f64>,
+        def "pinLocked" => pin_locked: bool,
+        def "opacityMini" => opacity_mini: Option<f64>,
+        def "src" => src: Option<std::borrow::Cow<'a, str>> [seed OptionalTextSeed::new()],
+        def "previewSrc" => preview_src: Option<std::borrow::Cow<'a, str>> [seed OptionalTextSeed::new()],
+        def "rasterizedAnnotationLayerSrc" => rasterized_annotation_layer_src: Option<std::borrow::Cow<'a, str>> [seed OptionalTextSeed::new()],
+        def "filePath" => file_path: Option<std::borrow::Cow<'a, str>> [seed OptionalTextSeed::new()],
+        def "params" => params: Option<&'a serde_json::value::RawValue>,
+        def "outputs" => outputs: Option<&'a serde_json::value::RawValue>,
+        def "executionConfig" => execution_config: Option<&'a serde_json::value::RawValue>,
+        def "imageEditState" => image_edit_state: Option<&'a serde_json::value::RawValue>,
+        def "stickerEditPropagation" => sticker_edit_propagation: Option<&'a serde_json::value::RawValue>,
+        def "extensionState" => extension_state: Option<&'a serde_json::value::RawValue> [seed otter_core::json_obj::SomeValue::<&'a serde_json::value::RawValue>::new()],
+        def "translationUserEdits" => translation_user_edits: Option<&'a serde_json::value::RawValue>,
+        def "ocrResult" => ocr_result: Option<&'a serde_json::value::RawValue>,
+        def "translationResult" => translation_result: Option<&'a serde_json::value::RawValue>,
+        def "annotationState" => annotation_state: Option<&'a serde_json::value::RawValue>,
+        def "otterNativeProjectionEdit" => otter_native_projection_edit: Option<&'a serde_json::value::RawValue> [seed otter_core::json_obj::SomeValue::<&'a serde_json::value::RawValue>::new()],
+        def "otterNativePinLayers" => otter_native_pin_layers: Option<crate::session_document::pin_layers::Manifest> [with crate::session_document::pin_layers::present],
+        def "captureMeta" => capture_meta: Option<&'a serde_json::value::RawValue>,
+        def "otterNativeCaptureOriginalSrc" => otter_native_capture_original_src: Option<std::borrow::Cow<'a, str>> [seed OptionalTextSeed::new()],
+    }
 }
 impl Window<'_> {
     pub fn rect(&self) -> Rect {

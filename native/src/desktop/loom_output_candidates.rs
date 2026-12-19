@@ -111,7 +111,7 @@ fn preview(uri: &str, cancel: &AtomicBool, remaining: &mut usize) -> Option<Thum
     *remaining -= encoded.len();
     let bytes = loom_output_inline::decode_bytes(mime, encoded, cancel).ok()?;
     let _com = crate::desktop::Apartment::new().ok()?;
-    let image = Image::from_candidate_thumbnail(&bytes, &|| cancel.load(Ordering::Acquire)).ok()?;
+    let image = Image::from_candidate_thumbnail(&bytes, &crate::blur::cancel_check(cancel)).ok()?;
     Thumbnail::from_image(&image).ok()
 }
 

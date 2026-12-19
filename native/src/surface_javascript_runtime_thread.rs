@@ -5,6 +5,7 @@ use windows::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::WaitForMultipleObjects,
 };
+#[inline(never)]
 pub(super) fn run(
     connection: Connection,
     lease: Arc<Lease>,

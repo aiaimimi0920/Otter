@@ -51,9 +51,10 @@ impl Application {
                 Err(Job::Http(Http::ProjectionBusy)) => {
                     crate::ui_text::text("app-projection-send-loom-busy").to_owned()
                 }
-                Err(error) => crate::ui_text::format(
+                Err(error) => crate::ui_text::format1(
                     "app-projection-send-incomplete",
-                    &[("error", format!("{error:?}").into())],
+                    "error",
+                    format!("{error:?}"),
                 ),
                 Ok(_) => unreachable!("retry requires a failed send"),
             };

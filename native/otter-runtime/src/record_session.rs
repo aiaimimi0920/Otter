@@ -17,7 +17,7 @@ mod stage;
 mod stream;
 #[path = "record_wait_timer.rs"]
 pub mod wait_timer;
-pub use stage::Recording;
+pub use stage::{Recording, RecordingReader};
 
 pub struct Session<'a> {
     stream: stream::Stream<'a>,

@@ -145,7 +145,7 @@ impl Decoder for Gif<'_> {
             &mut self.canvas,
             keep,
             frame.dispose == 3,
-            |mut out| {
+            &mut |mut out| {
                 for y in 0..area.size[1] as usize {
                     check_cancel(stop)?;
                     let rect = WICRect {

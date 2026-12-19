@@ -5,26 +5,34 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Status<'a> {
     version: u8,
     request_id: &'a str,
     state: &'a str,
     error: Option<&'a str>,
     upstream_cancellation: Option<&'a str>,
-    #[serde(borrow)]
     result: Option<Output<'a>>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Status<'a> (deny_unknown) {
+        req "version" => version: u8,
+        req "requestId" => request_id: &'a str,
+        req "state" => state: &'a str,
+        def "error" => error: Option<&'a str>,
+        def "upstreamCancellation" => upstream_cancellation: Option<&'a str>,
+        def "result" => result: Option<Output<'a>>,
+    }
+}
 pub(super) struct Output<'a> {
     model: &'a str,
-    #[serde(borrow, deserialize_with = "images")]
     images: Vec<Asset<'a>>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Output<'a> (deny_unknown) {
+        req "model" => model: &'a str,
+        req "images" => images: Vec<Asset<'a>> [with images],
+    }
+}
 struct Asset<'a> {
     png: &'a str,
     width: u32,
@@ -33,6 +41,17 @@ struct Asset<'a> {
     opaque: bool,
     order: usize,
     sha256: &'a str,
+}
+otter_core::impl_json_object! {
+    for Asset<'a> (deny_unknown) {
+        req "png" => png: &'a str,
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "hasAlpha" => has_alpha: bool,
+        req "opaque" => opaque: bool,
+        req "order" => order: usize,
+        req "sha256" => sha256: &'a str,
+    }
 }
 
 fn images<'de, D: serde::Deserializer<'de>>(
@@ -62,7 +81,7 @@ fn images<'de, D: serde::Deserializer<'de>>(
 }
 
 pub(super) fn parse<'a>(data: &'a [u8], id: &str) -> Result<Option<Output<'a>>> {
-    let reply: Status = serde_json::from_slice(data).map_err(|_| Fault::Invalid)?;
+    let reply: Status = crate::json_utf8::from_slice(data).map_err(|_| Fault::Invalid)?;
     if reply.version != 1
         || reply.request_id != id
         || reply

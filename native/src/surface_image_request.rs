@@ -8,7 +8,7 @@ use crate::{
 pub(crate) mod data;
 #[path = "surface_image_inline.rs"]
 pub mod inline;
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     Resource(String),
     Node(String),

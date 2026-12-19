@@ -147,7 +147,7 @@ pub(super) unsafe fn paint(hdc: HDC, client: RECT, snap: &Snapshot, dpi: u32) {
         let view_h = (geom.tree.bottom - geom.tree.top).max(1);
         let has_scroll = content_h > view_h;
         let row_right = if has_scroll {
-            (geom.tree.right - px(5, dpi)).max(geom.tree.left + 8)
+            (geom.tree.right - px(6, dpi)).max(geom.tree.left + 8)
         } else {
             geom.tree.right
         };
@@ -176,19 +176,17 @@ pub(super) unsafe fn paint(hdc: HDC, client: RECT, snap: &Snapshot, dpi: u32) {
             };
             row_paint::draw_row_d2d(rt, &brush, rr, idx, row, snap, s, dpi);
         }
-        if has_scroll {
-            let thumb_h = ((view_h * view_h) / content_h).max(px(18, dpi)).min(view_h);
-            let max_scroll = (content_h - view_h).max(1);
-            let thumb_y = geom.tree.top
-                + ((view_h - thumb_h) * snap.scroll.clamp(0, max_scroll)) / max_scroll;
+        if let Some((_, thumb, _, _)) =
+            layout::scrollbar_metrics(&geom, snap.rows.len(), snap.scroll, dpi)
+        {
             brush.SetColor(&d2d_color(SCROLL_THUMB, 1.0));
             rt.FillRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
-                        left: (geom.tree.right - px(3, dpi)) as f32,
-                        top: thumb_y as f32,
-                        right: geom.tree.right as f32,
-                        bottom: (thumb_y + thumb_h) as f32,
+                        left: thumb.left as f32,
+                        top: thumb.top as f32,
+                        right: thumb.right as f32,
+                        bottom: thumb.bottom as f32,
                     },
                     radiusX: 1.5 * s,
                     radiusY: 1.5 * s,

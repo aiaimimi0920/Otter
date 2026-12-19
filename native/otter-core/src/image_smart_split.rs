@@ -22,7 +22,12 @@ pub struct Plan {
 }
 impl Page {
     pub fn plan(self, w: u32, h: u32, pixels: &[u8]) -> Result<Plan, Failure> {
-        self.plan_cancellable(w, h, pixels, || false)
+        self.plan_cancellable(
+            w,
+            h,
+            pixels,
+            crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )
     }
     pub fn plan_cancellable(
         self,

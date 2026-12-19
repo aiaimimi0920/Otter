@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 const SOURCE:&[u8]=br#"{"documentSchemaVersion":1,"documentRevision":7,"extension":{"keep":true},"recycleBin":[{"opaque":"retained"}],"stickers":[{"id":"a","x":0,"y":0,"w":20,"h":20,"groupId":"g","src":"opaque","extension":"a"},{"id":"b","x":30,"y":0,"w":20,"h":20,"extension":"b"}],"links":[{"id":"edge","fromUnitId":"a","fromPortId":"out","toUnitId":"b","toPortId":"in","extension":"edge"}],"groups":[{"id":"g","name":"group","hidden":false,"locked":false,"extension":"group"}]}"#;
 fn topology() -> Topology {
     Topology::capture(&decode(SOURCE).unwrap().workspace)
@@ -219,15 +220,47 @@ fn cancellation_before_and_during_build_returns_no_partial_candidate() {
 #[test]
 fn sink_enforces_budget_before_appending_and_observes_cancellation() {
     let cancel = AtomicBool::new(false);
+    // The sender journal has a smaller cap than a session. Count encoded bytes,
+    // including escaping, and reject oversize values before the output pass.
+    let value = json!({"note": "中文\n\""});
+    let expected = serde_json::to_vec(&value).unwrap();
+    assert_eq!(
+        &encode_with_limit(&value, &cancel, expected.len()).unwrap()[..],
+        expected
+    );
+    assert!(matches!(
+        encode_with_limit(&value, &cancel, expected.len() - 1),
+        Err(Error::Budget)
+    ));
+    struct Changing(std::cell::Cell<usize>);
+    impl serde::Serialize for Changing {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let call = self.0.get() + 1;
+            self.0.set(call);
+            serializer.serialize_str(if call == 1 { "a" } else { "ab" })
+        }
+    }
+    let changing = Changing(std::cell::Cell::new(0));
+    assert!(matches!(
+        encode_with_limit(&changing, &cancel, 3),
+        Err(Error::Budget)
+    ));
+    assert_eq!(changing.0.get(), 2);
+    changing.0.set(0);
+    assert!(matches!(
+        encode_with_limit(&changing, &cancel, 2),
+        Err(Error::Budget)
+    ));
+    assert_eq!(changing.0.get(), 1);
     let mut sink = Sink::new(MAX_SESSION_BYTES, &cancel, crate::pixels::reserve).unwrap();
     sink.bytes.resize(MAX_SESSION_BYTES - 1, 0);
-    assert!(sink.write_all(&[1, 2]).is_err());
+    assert!(sink.writer().write_all(&[1, 2]).is_err());
     assert_eq!(sink.bytes.len(), MAX_SESSION_BYTES - 1);
-    sink.write_all(&[1]).unwrap();
-    assert!(sink.write_all(&[2]).is_err());
+    sink.writer().write_all(&[1]).unwrap();
+    assert!(sink.writer().write_all(&[2]).is_err());
     let mut sink = Sink::new(1, &cancel, crate::pixels::reserve).unwrap();
     cancel.store(true, Ordering::Release);
-    assert!(sink.write_all(&[1]).is_err());
+    assert!(sink.writer().write_all(&[1]).is_err());
     assert!(sink.bytes.is_empty());
 }
 
@@ -242,9 +275,9 @@ fn output_budget_follows_shared_bytes_and_failed_admission_releases_it() {
     assert_eq!(budget.used(), 0);
     let mut sink = Sink::new(32, &cancel, |size| budget.reserve(size)).unwrap();
     let pointer = sink.bytes.as_ptr();
-    sink.write_all(&[1; 32]).unwrap();
+    sink.writer().write_all(&[1; 32]).unwrap();
     assert_eq!(pointer, sink.bytes.as_ptr());
-    assert!(sink.write_all(&[2]).is_err());
+    assert!(sink.writer().write_all(&[2]).is_err());
     let bytes = crate::pixels::Pixels::from_reserved(sink.bytes, sink.lease);
     assert_eq!(pointer, bytes.as_ptr());
     let clone = bytes.clone();

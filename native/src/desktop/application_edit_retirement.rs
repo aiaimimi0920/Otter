@@ -134,12 +134,17 @@ impl Retired {
     }
 
     pub(super) fn reap(&mut self) {
+        let had_retired =
+            !self.raster.is_empty() || !self.output.is_empty() || !self.opens.is_empty();
         self.output.reap();
         self.opens.retain(|worker| !worker.is_finished());
         self.raster.retain_mut(|jobs| {
             jobs.reap();
             jobs.busy()
         });
+        if had_retired {
+            save_snapshot::images::prune_dead_cache();
+        }
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {

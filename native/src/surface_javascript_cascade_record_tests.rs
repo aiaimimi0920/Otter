@@ -75,7 +75,11 @@ fn javascript_css_cascade_record_avoids_per_declaration_winner_map_intrinsics() 
       document.adoptedStyleSheets=[sheet];
       for(let i=0;i<64;i++){const n=document.createElement('div');n.className='row';root.append(n)}
     }});"#;
-    let (output, counts) = counted(BOOTSTRAP, source);
+    let (output, counts) = counted(RAW_BOOTSTRAP, source);
+    assert_eq!(
+        super::css_projection_tests::collect(BOOTSTRAP, source).as_ref(),
+        Some(&output)
+    );
     let nodes = output["scene"]["children"].as_array().unwrap();
     assert_eq!(nodes.len(), 64);
     for node in nodes {
@@ -86,7 +90,7 @@ fn javascript_css_cascade_record_avoids_per_declaration_winner_map_intrinsics() 
         counts,
         serde_json::json!({"nodes":65,"reads":0,"writes":0,"iterators":0})
     );
-    let (reference, counts) = counted(&map_winners(BOOTSTRAP), source);
+    let (reference, counts) = counted(&map_winners(RAW_BOOTSTRAP), source);
     assert_eq!(reference, output);
     assert_eq!(
         counts,
@@ -109,7 +113,11 @@ fn javascript_css_cascade_record_keys_ignore_inherited_accessors_and_enumeration
       Object.keys=Object.entries=Object.create=()=>{throw Error('public record intrinsic')};
       Map.prototype.get=Map.prototype.set=Map.prototype.entries=()=>{throw Error('public Map intrinsic')};
     }});"#;
-    let (output, _) = counted(BOOTSTRAP, source);
+    let (output, _) = counted(RAW_BOOTSTRAP, source);
+    assert_eq!(
+        super::css_projection_tests::collect(BOOTSTRAP, source).as_ref(),
+        Some(&output)
+    );
     let children = output["scene"]["children"].as_array().unwrap();
     assert_eq!(children[0]["style"]["opacity"], 0.75);
     assert_eq!(children[0]["style"]["color"], "green");
@@ -117,5 +125,5 @@ fn javascript_css_cascade_record_keys_ignore_inherited_accessors_and_enumeration
     assert_eq!(children[0]["layout"]["width"], "30px");
     assert_eq!(children[1]["style"]["color"], "blue");
     assert!(children[1]["style"].get("opacity").is_none());
-    assert_eq!(counted(&map_winners(BOOTSTRAP), source).0, output);
+    assert_eq!(counted(&map_winners(RAW_BOOTSTRAP), source).0, output);
 }

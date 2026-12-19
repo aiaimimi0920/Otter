@@ -1,9 +1,14 @@
 //! Offline senders preserve independent routes in Web-compatible metadata; native markers fix composite targets, and old readers cannot grant online eligibility from them.
 use super::*;
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Origin {
     pub(super) origin: String,
+}
+otter_core::impl_json_object! {
+    for Origin (deny_unknown) {
+        req "origin" => origin: String,
+    }
 }
 impl Binding {
     pub(crate) fn edit_route(&self) -> crate::projection_edit::Route {

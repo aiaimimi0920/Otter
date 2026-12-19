@@ -29,8 +29,18 @@ pub(super) struct Model {
     pressed: Option<Hit>,
     pub scroll: i32,
     wheel: i32,
+    pub queued_wheel: i32,
+    pub scroll_hot: bool,
+    pub scroll_drag: Option<(i32, i32)>,
     pub thumbs: Vec<(usize, Thumbnail)>,
     pub busy: bool,
+}
+#[derive(Clone, Copy)]
+pub(super) struct ScrollBar {
+    pub hit_track: RECT,
+    pub thumb: RECT,
+    pub max_scroll: i32,
+    pub travel_px: i32,
 }
 impl Model {
     pub fn px(&self, v: i32) -> i32 {
@@ -159,7 +169,53 @@ impl Model {
         self.selected.clear();
         self.scroll = 0;
         self.hot = None;
-        self.pressed = None
+        self.pressed = None;
+        self.scroll_hot = false;
+        self.scroll_drag = None
+    }
+    pub fn scrollbar(&self) -> Option<ScrollBar> {
+        let bottom = self.bottom();
+        let content_h = self.start() + self.slots.len().div_ceil(3) as i32 * 100;
+        if content_h <= bottom {
+            return None;
+        }
+        let max_scroll = (content_h - bottom).max(1);
+        let track_top = self.px(48);
+        let track_bottom = self.px(bottom - 4);
+        let track_h = (track_bottom - track_top).max(1);
+        let view_dip = (bottom - 44).max(1);
+        let total_dip = (content_h - 44).max(1);
+        let min_thumb = self.px(24).min(track_h);
+        let thumb_h = ((i64::from(view_dip) * i64::from(track_h)) / i64::from(total_dip))
+            .clamp(i64::from(min_thumb), i64::from(track_h)) as i32;
+        let travel_px = (track_h - thumb_h).max(0);
+        let offset_px = ((i64::from(self.scroll.clamp(0, max_scroll)) * i64::from(travel_px))
+            / i64::from(max_scroll)) as i32;
+        Some(ScrollBar {
+            hit_track: RECT {
+                left: self.px(347),
+                top: self.px(44),
+                right: self.px(356),
+                bottom: self.px(bottom),
+            },
+            thumb: RECT {
+                left: self.px(349),
+                top: track_top + offset_px,
+                right: self.px(353),
+                bottom: track_top + offset_px + thumb_h,
+            },
+            max_scroll,
+            travel_px,
+        })
+    }
+    pub fn apply_wheel(&mut self, delta: i32) {
+        if self.scroll_drag.is_some() {
+            return;
+        }
+        self.wheel += delta;
+        self.scroll -= self.wheel / 120 * 75;
+        self.wheel %= 120;
+        self.clamp();
     }
     fn clamp(&mut self) {
         let max = self.start() + self.slots.len().div_ceil(3) as i32 * 100 - self.bottom();
@@ -210,20 +266,68 @@ impl Model {
                     self.filter()
                 }
             }
-            WM_MOUSEWHEEL if self.rect_contains(p) => {
-                self.wheel += (w >> 16) as i16 as i32;
-                self.scroll -= self.wheel / 120 * 75;
-                self.wheel %= 120;
-                self.clamp();
+            WM_MOUSEWHEEL => {
+                self.apply_wheel((w >> 16) as i16 as i32);
                 self.pressed = None;
-                self.hot = self.hit(p)
+                let on_bar = self
+                    .scrollbar()
+                    .is_some_and(|sb| inside_rect(sb.hit_track, p));
+                self.scroll_hot = on_bar;
+                self.hot = if !on_bar && self.rect_contains(p) {
+                    self.hit(p)
+                } else {
+                    None
+                };
             }
-            WM_MOUSEMOVE => self.hot = self.hit(p),
+            WM_MOUSEMOVE => {
+                if let Some((start_y, start_scroll)) = self.scroll_drag {
+                    if let Some(sb) = self.scrollbar() {
+                        if sb.travel_px > 0 {
+                            let delta = ((i64::from(p.y - start_y) * i64::from(sb.max_scroll))
+                                / i64::from(sb.travel_px))
+                                as i32;
+                            self.scroll = (start_scroll + delta).clamp(0, sb.max_scroll);
+                        }
+                    } else {
+                        self.scroll_drag = None;
+                    }
+                    self.scroll_hot = self.scroll_drag.is_some();
+                    self.hot = None;
+                } else {
+                    let on_bar = self
+                        .scrollbar()
+                        .is_some_and(|sb| inside_rect(sb.hit_track, p));
+                    self.scroll_hot = on_bar;
+                    self.hot = if on_bar { None } else { self.hit(p) };
+                }
+            }
             WM_LBUTTONDOWN => {
-                self.pressed = self.hit(p);
-                self.focus = self.pressed == Some(Hit::Search)
+                if let Some(sb) = self.scrollbar().filter(|sb| inside_rect(sb.hit_track, p)) {
+                    self.pressed = None;
+                    self.focus = false;
+                    self.hot = None;
+                    self.scroll_hot = true;
+                    if p.y >= sb.thumb.top && p.y < sb.thumb.bottom {
+                        self.scroll_drag = Some((p.y, self.scroll));
+                    } else {
+                        let page = (self.bottom() - 44 - 25).max(100);
+                        self.scroll += if p.y < sb.thumb.top { -page } else { page };
+                        self.clamp();
+                    }
+                } else {
+                    self.scroll_drag = None;
+                    self.pressed = self.hit(p);
+                    self.focus = self.pressed == Some(Hit::Search);
+                }
             }
             WM_LBUTTONUP => {
+                if self.scroll_drag.take().is_some() {
+                    self.scroll_hot = self
+                        .scrollbar()
+                        .is_some_and(|sb| inside_rect(sb.hit_track, p));
+                    self.hot = if self.scroll_hot { None } else { self.hit(p) };
+                    return None;
+                }
                 let hit = self.pressed.take().filter(|h| Some(*h) == self.hit(p))?;
                 match hit {
                     Hit::Clear => {
@@ -249,4 +353,7 @@ impl Model {
     fn rect_contains(&self, p: POINT) -> bool {
         p.x >= 0 && p.x < self.px(356) && p.y >= 0 && p.y < self.px(390)
     }
+}
+fn inside_rect(r: RECT, p: POINT) -> bool {
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }

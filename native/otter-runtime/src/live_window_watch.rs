@@ -108,8 +108,7 @@ unsafe extern "system" fn on_event(
             && !entry.fired.replace(true)
         {
             // Without borrowing the registry, notification only closes the shared frame source to wake the worker; never join inside callbacks.
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (entry.notify)())).is_err()
-            {
+            if otter_core::unwind::catch_mut(&mut || (entry.notify)()).is_err() {
                 eprintln!("native-live-destroy-notify: callback panicked");
             }
         }

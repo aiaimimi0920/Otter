@@ -166,9 +166,9 @@ fn service_inner<S: Read + Write>(
             return Err(Error::Stopped);
         }
         socket
-            .send(Message::Text(
-                serde_json::json!({"type":kind,"epoch":epoch}).to_string(),
-            ))
+            .send(Message::Text(format!(
+                r#"{{"type":"{kind}","epoch":{epoch}}}"#
+            )))
             .map_err(|_| Error::Transport)?;
     }
     match socket.read() {

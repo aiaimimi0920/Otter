@@ -257,12 +257,12 @@ unsafe fn paint_ab(hwnd: HWND, owner_state: Option<&State>) {
                 let total_rev = sess.tasks.iter().filter(|t| t.is_review()).count();
                 let approved_rev = sess.tasks.iter().filter(|t| t.is_approved()).count();
                 let badge_a = tr("pin-ai-ab-before");
-                let badge_b = ui_text::format(
+                let badge_b = ui_text::format2(
                     "pin-ai-ab-after",
-                    &[
-                        ("approved", approved_rev.into()),
-                        ("total", total_rev.into()),
-                    ],
+                    "approved",
+                    approved_rev,
+                    "total",
+                    total_rev,
                 );
 
                 let pad = dip_px(6, dpi);

@@ -32,7 +32,16 @@ pub(super) unsafe fn run_window(
     } = runtime;
     let hidden_check = workspace_check || session.as_ref().is_some_and(|session| session.check);
     // Always create tray/hotkey hosts hidden; show real content only after restoration, avoiding empty-panel flashes.
-    let document = document_window::DocumentWindow::create(instance, state, false)?;
+    let empty_resident_host = !smoke
+        && !hidden_check
+        && session.is_none()
+        && !state.canvas.borrow().pinned
+        && state.canvas.borrow().image.is_none();
+    let document = if empty_resident_host {
+        document_window::DocumentWindow::create_empty_host(instance, state)?
+    } else {
+        document_window::DocumentWindow::create(instance, state, false)?
+    };
     #[cfg(any(debug_assertions, feature = "smoke-test"))]
     let document = if smoke {
         document.smoke_relocation()?

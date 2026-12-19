@@ -4,14 +4,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{
     WINCODEC_ERR_COMPONENTINITIALIZEFAILURE, WINCODEC_ERR_COMPONENTNOTFOUND,
 };
+fn check_cancel(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::new(
+            windows::Win32::Foundation::E_ABORT,
+            "Sticker decode cancelled",
+        ));
+    }
+    Ok(())
+}
 impl Image {
     pub(crate) fn from_sticker(bytes: &[u8], cancel: &AtomicBool) -> Result<Self> {
-        if cancel.load(Ordering::Acquire) {
-            return Err(Error::new(
-                windows::Win32::Foundation::E_ABORT,
-                "Sticker decode cancelled",
-            ));
-        }
+        check_cancel(cancel)?;
         sticker_result(bytes, cancel, Self::from_sticker_wic(bytes, cancel))
     }
     fn from_sticker_wic(bytes: &[u8], cancel: &AtomicBool) -> Result<Self> {
@@ -44,19 +48,14 @@ impl Image {
                 &frame.cast()?,
                 super::SizePolicy::Any,
                 400_000_000,
-                &|| cancel.load(Ordering::Acquire),
+                &crate::blur::cancel_check(cancel),
             )
         }
     }
 }
 
 fn sticker_result(bytes: &[u8], cancel: &AtomicBool, result: Result<Image>) -> Result<Image> {
-    if cancel.load(Ordering::Acquire) {
-        return Err(Error::new(
-            windows::Win32::Foundation::E_ABORT,
-            "Sticker decode cancelled",
-        ));
-    }
+    check_cancel(cancel)?;
     match result {
         Err(error)
             if matches!(
@@ -65,18 +64,11 @@ fn sticker_result(bytes: &[u8], cancel: &AtomicBool, result: Result<Image>) -> R
             ) && bytes.len() <= 16 * 1024 * 1024
                 && crate::surface_webp_header::inspect(bytes).is_ok() =>
         {
-            // WIC can report a missing/uninitializable component on some installations.
-            // Only those errors admit the existing restricted static WebP
-            // decoder. Larger/animated images keep the original WIC contract/error;
-            // neither Surface's Job/pixel limits nor Sticker's admission grows.
-            let decoded =
-                Image::from_surface(bytes, "image/webp", None, || cancel.load(Ordering::Acquire));
-            if cancel.load(Ordering::Acquire) {
-                return Err(Error::new(
-                    windows::Win32::Foundation::E_ABORT,
-                    "Sticker decode cancelled",
-                ));
-            }
+            // Only missing WIC codecs and verified static WebP reach this bounded worker.
+            // Keep the post-inspection cancellation gate without specializing the entire format router.
+            check_cancel(cancel)?;
+            let decoded = super::surface::webp::decode(bytes, &crate::blur::cancel_check(cancel));
+            check_cancel(cancel)?;
             decoded
         }
         other => other,
@@ -150,6 +142,20 @@ mod tests {
             );
         }
         cancel.store(true, Ordering::Release);
+        assert_eq!(
+            sticker_result(
+                &bytes,
+                &cancel,
+                Err(Error::new(
+                    WINCODEC_ERR_COMPONENTNOTFOUND,
+                    "codec unavailable"
+                ))
+            )
+            .err()
+            .unwrap()
+            .code(),
+            windows::Win32::Foundation::E_ABORT
+        );
         assert_eq!(
             Image::from_sticker(&bytes, &cancel).err().unwrap().code(),
             windows::Win32::Foundation::E_ABORT

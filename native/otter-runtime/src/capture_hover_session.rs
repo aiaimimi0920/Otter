@@ -4,10 +4,10 @@ use crate::{
     capture_uia_probe::{Request, Worker},
     rect_hierarchy::Rect,
 };
+use otter_core::channel::{self as mpsc, Receiver, SyncSender};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -77,47 +77,45 @@ impl Session {
         let (session, requests, results) = Self::channels();
         let cancel = session.stopped.clone();
         let ready = session.ready.clone();
-        std::thread::Builder::new()
-            .name("otter-capture-geometry".into())
-            .spawn(move || {
-                let _slot = slot;
-                let stopped = || cancel.load(Ordering::Acquire);
-                let Ok(mut child) = launch(&stopped) else {
-                    return;
-                };
-                ready.store(true, Ordering::Release);
-                while let Ok(work) = requests.recv() {
+        otter_core::unwind::spawn_named("otter-capture-geometry", move || {
+            let _slot = slot;
+            let stopped = || cancel.load(Ordering::Acquire);
+            let Ok(mut child) = launch(&stopped) else {
+                return;
+            };
+            ready.store(true, Ordering::Release);
+            while let Ok(work) = requests.recv() {
+                if stopped() {
+                    break;
+                }
+                let obsolete = || stopped() || work.obsolete.load(Ordering::Acquire);
+                if obsolete() || Instant::now() >= work.deadline {
+                    continue;
+                }
+                // Drain an already-started reply even when the pointer has
+                // moved. Killing and cold-starting COM on every move can
+                // starve refinement; generation and deadline still fence UI.
+                let answer = child.sample(work.req, work.deadline, &stopped);
+                // A timed-out reply cannot be consumed as the next response.
+                // Retire the child off the UI thread and leave the fallback active.
+                if let Ok(rects) = answer {
+                    work.finish(&results, rects, Instant::now());
+                } else {
+                    ready.store(false, Ordering::Release);
+                    drop(child);
                     if stopped() {
                         break;
                     }
-                    let obsolete = || stopped() || work.obsolete.load(Ordering::Acquire);
-                    if obsolete() || Instant::now() >= work.deadline {
-                        continue;
-                    }
-                    // Drain an already-started reply even when the pointer has
-                    // moved. Killing and cold-starting COM on every move can
-                    // starve refinement; generation and deadline still fence UI.
-                    let answer = child.sample(work.req, work.deadline, &stopped);
-                    // A timed-out reply cannot be consumed as the next response.
-                    // Retire the child off the UI thread and leave the fallback active.
-                    if let Ok(rects) = answer {
-                        work.finish(&results, rects, Instant::now());
-                    } else {
-                        ready.store(false, Ordering::Release);
-                        drop(child);
-                        if stopped() {
-                            break;
-                        }
-                        let Ok(next) = launch(&stopped) else {
-                            break;
-                        };
-                        child = next;
-                        ready.store(true, Ordering::Release);
-                    }
+                    let Ok(next) = launch(&stopped) else {
+                        break;
+                    };
+                    child = next;
+                    ready.store(true, Ordering::Release);
                 }
-                ready.store(false, Ordering::Release);
-            })
-            .map_err(|_| StartError::Unavailable)?;
+            }
+            ready.store(false, Ordering::Release);
+        })
+        .map_err(|_| StartError::Unavailable)?;
         Ok(session)
     }
     fn channels() -> (Self, Receiver<Work>, Latest) {

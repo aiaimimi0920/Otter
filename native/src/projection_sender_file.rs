@@ -80,37 +80,17 @@ impl Store {
         cancel: &AtomicBool,
     ) -> Result<(), Error> {
         check(cancel)?;
-        // The session encoder's 64 MiB limit does not replace this journal's 48 MiB limit; counting gates precede destination allocation.
+        // Enforce the stricter journal limit in the encoder's pre-allocation pass.
         let document = Document::new(&entries);
-        struct Count<'a>(usize, &'a AtomicBool);
-        impl std::io::Write for Count<'_> {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                if self.1.load(Ordering::Acquire) || bytes.len() > MAX_BYTES.saturating_sub(self.0)
-                {
-                    return Err(std::io::Error::other("Sender journal limit"));
+        let bytes = crate::session_write::encode_with_limit(&document, cancel, MAX_BYTES).map_err(
+            |_| {
+                if cancel.load(Ordering::Acquire) {
+                    Error::Stopped
+                } else {
+                    Error::Limit
                 }
-                self.0 += bytes.len();
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        serde_json::to_writer(&mut Count(0, cancel), &document).map_err(|_| {
-            if cancel.load(Ordering::Acquire) {
-                Error::Stopped
-            } else {
-                Error::Limit
-            }
-        })?;
-        check(cancel)?;
-        let bytes = crate::session_write::encode_bounded(&document, cancel).map_err(|_| {
-            if cancel.load(Ordering::Acquire) {
-                Error::Stopped
-            } else {
-                Error::Limit
-            }
-        })?;
+            },
+        )?;
         self.baseline(state, cancel)?;
         let retained = if let Some(expected) = &state.original {
             crate::session_file_replace::Replacement::prepare_bytes(

@@ -1,6 +1,5 @@
 //! Select current device/node Live bindings from authenticated mount responses; parsing is not authorization and creates no replacement IDs.
 use crate::live_relay_viewer_identity::identifier;
-use serde::Deserialize;
 use std::collections::BTreeMap;
 const MAX_RESPONSE: usize = 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,29 +24,47 @@ pub struct Binding {
     lifecycle_revision: u64,
     lifecycle: Lifecycle,
 }
-#[derive(Deserialize)]
 struct Mounted {
     instance: Instance,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Mounted (allow_unknown) {
+        req "instance" => instance: Instance,
+    }
+}
 struct Instance {
     descriptor: Descriptor,
     attachments: BTreeMap<String, Attachment>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Instance (allow_unknown) {
+        req "descriptor" => descriptor: Descriptor,
+        req "attachments" => attachments: BTreeMap<String, Attachment>,
+    }
+}
 struct Descriptor {
     instance_id: String,
     generation: u64,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Descriptor (allow_unknown) {
+        req "instanceId" => instance_id: String,
+        req "generation" => generation: u64,
+    }
+}
 struct Attachment {
     descriptor: AttachmentDescriptor,
     lifecycle: Lifecycle,
     lifecycle_revision: u64,
 }
-#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+otter_core::impl_json_object! {
+    for Attachment (allow_unknown) {
+        req "descriptor" => descriptor: AttachmentDescriptor,
+        req "lifecycle" => lifecycle: Lifecycle,
+        req "lifecycleRevision" => lifecycle_revision: u64,
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Lifecycle {
     Created,
@@ -57,13 +74,29 @@ pub enum Lifecycle {
     Suspended,
     Disposed,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_enum! {
+    for Lifecycle {
+        "created" => Created,
+        "mounted" => Mounted,
+        "active" => Active,
+        "inactive" => Inactive,
+        "suspended" => Suspended,
+        "disposed" => Disposed,
+    }
+}
 struct AttachmentDescriptor {
     attachment_id: String,
     instance_id: String,
     hook_node_id: String,
     device_id: String,
+}
+otter_core::impl_json_object! {
+    for AttachmentDescriptor (allow_unknown) {
+        req "attachmentId" => attachment_id: String,
+        req "instanceId" => instance_id: String,
+        req "hookNodeId" => hook_node_id: String,
+        req "deviceId" => device_id: String,
+    }
 }
 impl Binding {
     /// Host view for new local Art without fabricated remote attach/ACK; this value alone grants no JS execution or service permissions.
@@ -103,7 +136,7 @@ impl Binding {
         if bytes.len() > MAX_RESPONSE {
             return Err(Error::Limit);
         }
-        let ack: Attachment = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let ack: Attachment = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)?;
         let d = ack.descriptor;
         if d.instance_id != self.instance
             || d.attachment_id != self.attachment
@@ -131,7 +164,7 @@ impl Binding {
         if bytes.is_empty() || bytes.len() > MAX_RESPONSE {
             return Err(Error::Limit);
         }
-        let mounted: Mounted = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let mounted: Mounted = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)?;
         let instance = mounted.instance;
         if !identifier(&instance.descriptor.instance_id) {
             return Err(Error::Identity);

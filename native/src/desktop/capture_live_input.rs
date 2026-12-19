@@ -80,9 +80,10 @@ unsafe fn start_with(hwnd: HWND, state: &State, window: bool) {
         if IsWindow(Some(hwnd)).as_bool() {
             crate::desktop::modal_message::show(
                 Some(hwnd),
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "capture-live-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,

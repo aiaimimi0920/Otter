@@ -412,7 +412,7 @@ fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_r
     let (release, wait) = std::sync::mpsc::sync_channel(1);
     let slot = Slot::acquire().unwrap();
     let flag = Arc::new(AtomicBool::new(false));
-    let job = std::thread::spawn(move || {
+    let job = otter_core::unwind::spawn_typed_unnamed(move || {
         let _slot = slot;
         wait.recv_timeout(Duration::from_secs(15)).unwrap();
         Err("superseded draft must not surface".to_owned())
@@ -436,7 +436,7 @@ fn export_preview_reinstated_format_rejects_old_result_and_new_modal_waits_for_r
     a.job = Some((
         first,
         cancel.clone(),
-        std::thread::spawn(move || {
+        otter_core::unwind::spawn_typed_unnamed(move || {
             let _slot = old;
             wait.recv_timeout(Duration::from_secs(15)).unwrap();
             Err("closed modal must not surface".to_owned())

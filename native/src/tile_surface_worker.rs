@@ -9,13 +9,13 @@ use crate::{
     tile_shared::Shared,
     tile_surface_owner::{Art, Views},
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     collections::BTreeMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::Duration,
 };
 pub(crate) struct Prepared {
@@ -82,65 +82,63 @@ impl Worker {
             job.clone(),
             stop.clone(),
         );
-        let thread = std::thread::Builder::new()
-            .name("otter-tile-art".into())
-            .spawn(move || {
-                use windows::Win32::System::Com::*;
-                unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-                    .ok()
-                    .map_err(|_| "tile-art-thread-init-failed")?;
-                struct Com;
-                impl Drop for Com {
-                    fn drop(&mut self) {
-                        unsafe { CoUninitialize() };
+        let thread = spawn_typed("otter-tile-art", move || {
+            use windows::Win32::System::Com::*;
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+                .ok()
+                .map_err(|_| "tile-art-thread-init-failed")?;
+            struct Com;
+            impl Drop for Com {
+                fn drop(&mut self) {
+                    unsafe { CoUninitialize() };
+                }
+            }
+            let _com = Com;
+            let mut views = Views::new(&client, &lease);
+            // Revoke single-slot publication eligibility before bounded Views network cleanup; old preparation cannot revive during close.
+            let _retire = Retire {
+                shared: &shared,
+                job: &job,
+            };
+            while !ended.load(Ordering::Acquire) && !lease.is_revoked() {
+                // Do not let match's temporary MutexGuard survive into the Held branch; wait reacquires the same lock.
+                let mode = phase(&shared.lock(), &job);
+                match mode {
+                    Phase::Ended => break,
+                    Phase::Held => {
+                        views.poll_cancel(&shared, &job);
+                        shared.wait(Duration::from_millis(16));
+                        continue;
+                    }
+                    Phase::Active => {}
+                }
+                let result = views.poll(&ids, &shared, &job, other_pixels);
+                let mut s = shared.lock();
+                // Errors and snapshots obey the same generation; late state while frozen never changes the retained actually painted frame.
+                match phase(&s, &job) {
+                    Phase::Ended => break,
+                    Phase::Held => continue,
+                    Phase::Active => {
+                        result?;
                     }
                 }
-                let _com = Com;
-                let mut views = Views::new(&client, &lease);
-                // Revoke single-slot publication eligibility before bounded Views network cleanup; old preparation cannot revive during close.
-                let _retire = Retire {
-                    shared: &shared,
-                    job: &job,
+                if ended.load(Ordering::Acquire) {
+                    break;
+                }
+                let ready = Prepared {
+                    frames: views.frames(),
+                    pixels: views.pixels(),
                 };
-                while !ended.load(Ordering::Acquire) && !lease.is_revoked() {
-                    // Do not let match's temporary MutexGuard survive into the Held branch; wait reacquires the same lock.
-                    let mode = phase(&shared.lock(), &job);
-                    match mode {
-                        Phase::Ended => break,
-                        Phase::Held => {
-                            views.poll_cancel(&shared, &job);
-                            shared.wait(Duration::from_millis(16));
-                            continue;
-                        }
-                        Phase::Active => {}
-                    }
-                    let result = views.poll(&ids, &shared, &job, other_pixels);
-                    let mut s = shared.lock();
-                    // Errors and snapshots obey the same generation; late state while frozen never changes the retained actually painted frame.
-                    match phase(&s, &job) {
-                        Phase::Ended => break,
-                        Phase::Held => continue,
-                        Phase::Active => {
-                            result?;
-                        }
-                    }
-                    if ended.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let ready = Prepared {
-                        frames: views.frames(),
-                        pixels: views.pixels(),
-                    };
-                    if s.art.as_ref().is_none_or(|old| !old.same(&ready)) {
-                        s.art = Some(Arc::new(ready));
-                    }
-                    drop(s);
-                    shared.wait(Duration::from_millis(16));
+                if s.art.as_ref().is_none_or(|old| !old.same(&ready)) {
+                    s.art = Some(Arc::new(ready));
                 }
-                // Views closes trusted views before exiting COM; cancellation/revocation uses the original Lease without new cleanup credentials.
-                Ok(())
-            })
-            .map_err(|_| "tile-art-thread-start-failed")?;
+                drop(s);
+                shared.wait(Duration::from_millis(16));
+            }
+            // Views closes trusted views before exiting COM; cancellation/revocation uses the original Lease without new cleanup credentials.
+            Ok(())
+        })
+        .map_err(|_| "tile-art-thread-start-failed")?;
         Ok(Self {
             stop,
             thread: Some(thread),

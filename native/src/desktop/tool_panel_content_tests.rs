@@ -313,3 +313,36 @@ fn actual_showwindow_cancels_reentrant_display_then_retries_with_real_button_sta
             .all(|hwnd| !IsWindow(Some(hwnd)).as_bool()));
     }
 }
+
+#[test]
+fn empty_resident_host_defers_child_buttons_until_shown() {
+    unsafe {
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let state = State::new(None, false).unwrap();
+        let doc =
+            crate::desktop::document_window::DocumentWindow::create_empty_host(instance, state)
+                .unwrap();
+        let panel = doc.panel.0;
+        assert!(!IsWindowVisible(panel).as_bool());
+        assert!(!content::ready(panel));
+        assert!(
+            GetWindow(panel, GW_CHILD).is_err(),
+            "empty resident host allocated child BUTTONs before panel was shown"
+        );
+        SetWindowPos(
+            panel,
+            None,
+            -30000,
+            -30000,
+            220,
+            150,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+        assert!(IsWindowVisible(panel).as_bool());
+        assert!(content::ready(panel));
+        assert_eq!(handles(panel).len(), entries().count());
+        let _ = ShowWindow(panel, SW_HIDE);
+    }
+}

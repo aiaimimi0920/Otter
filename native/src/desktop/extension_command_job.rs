@@ -6,10 +6,8 @@ use super::{
     loom_execution_signal::{reap_deadline, CompletionSignal, Notify},
 };
 use crate::loom_extension_session::{Error, Session};
-use std::{
-    sync::{atomic::AtomicBool, Arc, Mutex},
-    thread::{self, JoinHandle},
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{atomic::AtomicBool, Arc, Mutex};
 pub(super) struct Job {
     port: Port,
     ready: Arc<AtomicBool>,
@@ -38,29 +36,27 @@ impl Job {
         let worker_port = port.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
-        let worker = thread::Builder::new()
-            .name("otter-extension-command".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                // Normal results and panics both clear mailbox requests first; completion notification must leave no stale Apply to collect.
-                let _published = Published(worker_port.mailbox.clone());
+        let worker = spawn_typed("otter-extension-command", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            // Normal results and panics both clear mailbox requests first; completion notification must leave no stale Apply to collect.
+            let _published = Published(worker_port.mailbox.clone());
+            worker_port.check()?;
+            let identity = match source {
+                Source::Fixed(identity) => identity,
+                Source::Discovery(config) => config.load().map_err(|_| Error::Unavailable)?,
+            };
+            let mut session = Session::open(&identity, &worker_port.cancel)?;
+            {
+                let mut mailbox = worker_port
+                    .mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 worker_port.check()?;
-                let identity = match source {
-                    Source::Fixed(identity) => identity,
-                    Source::Discovery(config) => config.load().map_err(|_| Error::Unavailable)?,
-                };
-                let mut session = Session::open(&identity, &worker_port.cancel)?;
-                {
-                    let mut mailbox = worker_port
-                        .mailbox
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    worker_port.check()?;
-                    mailbox.interrupt = Some(session.interrupt()?);
-                }
-                extension_command_flow::run(&mut session, spec, &worker_port)
-            })
-            .map_err(|e| e.to_string())?;
+                mailbox.interrupt = Some(session.interrupt()?);
+            }
+            extension_command_flow::run(&mut session, spec, &worker_port)
+        })
+        .map_err(|e| e.to_string())?;
         Ok(Self {
             port,
             ready,

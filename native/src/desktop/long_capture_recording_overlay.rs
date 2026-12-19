@@ -132,9 +132,10 @@ pub(super) unsafe fn refresh(hwnd: HWND) {
     let pointer = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER)) as *const Input;
     if let Some(input) = pointer.as_ref() {
         if let Err(error) = present(hwnd, input) {
-            *input.error.borrow_mut() = Some(crate::ui_text::format(
+            *input.error.borrow_mut() = Some(crate::ui_text::format1(
                 "long-capture-preview-update-failed",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             ));
             close(hwnd, input);
         }

@@ -62,8 +62,10 @@ use std::{
 use windows::{
     core::{w, Error, Result, HRESULT},
     Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{self as wm, *},
     },
 };
 struct State {
@@ -338,43 +340,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     }
     match message {
         WM_GETOBJECT if lp.0 as i32 == windows::Win32::UI::Accessibility::UiaRootObjectId => {
-            if state.closed.get() {
-                return LRESULT(0);
-            }
-            if state.uia.borrow().is_none() {
-                // Registration completes initialization and survives a temporary Host
-                // checkout during paint; a busy window still owns its UIA identity.
-                if state.accessibility_key.get() == 0 {
-                    return LRESULT(0);
-                }
-                match uia::Root::new(hwnd) {
-                    Ok(root) => {
-                        if let Err(error) = root.set_scene(
-                            state
-                                .accessibility
-                                .borrow()
-                                .as_ref()
-                                .and_then(|owner| owner.root()),
-                        ) {
-                            *state.error.borrow_mut() = Some(error);
-                            return LRESULT(0);
-                        }
-                        *state.uia.borrow_mut() = Some(root);
-                    }
-                    Err(error) => {
-                        *state.error.borrow_mut() = Some(error);
-                        return LRESULT(0);
-                    }
-                }
-            }
-            // Hold no RefCell borrow across UIA calls; the system may synchronously reenter and destroy windows.
-            let provider = state.uia.borrow().as_ref().map(uia::Root::provider);
-            return windows::Win32::UI::Accessibility::UiaReturnRawElementProvider(
-                hwnd,
-                wp,
-                lp,
-                provider.as_ref(),
-            );
+            return handle_uia_get_object(hwnd, state, wp, lp);
         }
         WM_GESTURE => {
             if gesture::message(hwnd, state, lp) {
@@ -412,43 +378,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             return DefWindowProcW(hwnd, message, wp, lp);
         }
-        WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            BeginPaint(hwnd, &mut paint);
-            // Drawing may synchronously reenter window messages; hold no RefCell borrow across D2D calls.
-            let focus = state.keyboard.borrow().indicator().map(str::to_owned);
-            let hover = state.pointer.borrow().hovered().map(str::to_owned);
-            let pressed = state
-                .keyboard
-                .borrow()
-                .pressed()
-                .map(str::to_owned)
-                .or_else(|| state.pointer.borrow().pressed_node().map(str::to_owned));
-            let result = state.run(|host| {
-                host.paint_with_visual(crate::surface_button_visual::State {
-                    focus: focus.as_deref(),
-                    hover: hover.as_deref(),
-                    pressed: pressed.as_deref(),
-                })
-            });
-            let _ = EndPaint(hwnd, &paint);
-            if let Err(error) = result {
-                *state.error.borrow_mut() = Some(error);
-            }
-            if !state.closed.get() && state.host.borrow().is_some() && state.deferred.replace(false)
-            {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-        }
-        WM_ACTIVATEAPP if wp.0 == 0 => {
-            pointer::invalidate(hwnd, state);
-        }
-        WM_ACTIVATE if wp.0 as u16 == WA_INACTIVE as u16 => {
-            pointer::invalidate(hwnd, state);
-        }
-        WM_SHOWWINDOW if wp.0 == 0 => {
-            pointer::invalidate(hwnd, state);
-        }
+        WM_PAINT => paint_surface_window(hwnd, state),
+        wm::WM_ACTIVATEAPP | wm::WM_SHOWWINDOW if wp.0 == 0 => pointer::invalidate(hwnd, state),
+        WM_ACTIVATE if wp.0 as u16 == WA_INACTIVE as u16 => pointer::invalidate(hwnd, state),
         WM_SIZE => {
             state
                 .viewport_epoch
@@ -499,6 +431,68 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         _ => return DefWindowProcW(hwnd, message, wp, lp),
     }
     LRESULT(0)
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn handle_uia_get_object(hwnd: HWND, state: &State, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if state.closed.get() {
+        return LRESULT(0);
+    }
+    if state.uia.borrow().is_none() {
+        if state.accessibility_key.get() == 0 {
+            return LRESULT(0);
+        }
+        match uia::Root::new(hwnd) {
+            Ok(root) => {
+                if let Err(error) = root.set_scene(
+                    state
+                        .accessibility
+                        .borrow()
+                        .as_ref()
+                        .and_then(|owner| owner.root()),
+                ) {
+                    *state.error.borrow_mut() = Some(error);
+                    return LRESULT(0);
+                }
+                *state.uia.borrow_mut() = Some(root);
+            }
+            Err(error) => {
+                *state.error.borrow_mut() = Some(error);
+                return LRESULT(0);
+            }
+        }
+    }
+    let provider = state.uia.borrow().as_ref().map(uia::Root::provider);
+    windows::Win32::UI::Accessibility::UiaReturnRawElementProvider(hwnd, wp, lp, provider.as_ref())
+}
+
+#[inline(never)]
+unsafe fn paint_surface_window(hwnd: HWND, state: &State) {
+    let mut paint = PAINTSTRUCT::default();
+    BeginPaint(hwnd, &mut paint);
+    let focus = state.keyboard.borrow().indicator().map(str::to_owned);
+    let hover = state.pointer.borrow().hovered().map(str::to_owned);
+    let pressed = state
+        .keyboard
+        .borrow()
+        .pressed()
+        .map(str::to_owned)
+        .or_else(|| state.pointer.borrow().pressed_node().map(str::to_owned));
+    let result = state.run(|host| {
+        host.paint_with_visual(crate::surface_button_visual::State {
+            focus: focus.as_deref(),
+            hover: hover.as_deref(),
+            pressed: pressed.as_deref(),
+        })
+    });
+    let _ = EndPaint(hwnd, &paint);
+    if let Err(error) = result {
+        *state.error.borrow_mut() = Some(error);
+    }
+    if !state.closed.get() && state.host.borrow().is_some() && state.deferred.replace(false) {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
 }
 #[cfg(test)]
 #[path = "surface_window_accessibility_tests.rs"]

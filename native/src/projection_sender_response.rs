@@ -1,47 +1,60 @@
 //! Sender responses validate original signed identity/target/monotonic version; collaborative documents bind matching digest/dimensions but remain explicitly rejected by ordinary sending.
 use super::*;
-use serde::Deserialize;
 use serde_json::value::RawValue;
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Wire<'a> {
-    #[serde(borrow)]
     envelope: &'a RawValue,
     revision: u64,
-    #[serde(borrow)]
     digest: &'a str,
     linked: bool,
-    #[serde(borrow)]
     receiver_device_id: Option<&'a str>,
-    #[serde(borrow)]
     receiver_unit_id: Option<&'a str>,
-    #[serde(borrow)]
     delivery: Option<Delivery<'a>>,
-    #[serde(borrow)]
     snapshot: Option<snapshot::Wire<'a>>,
-    #[serde(borrow)]
     editing: Option<&'a RawValue>,
-    #[serde(default, borrow, deserialize_with = "route::present")]
     route: Option<&'a RawValue>,
-    #[serde(default, borrow, deserialize_with = "route::present")]
     peer_id: Option<&'a RawValue>,
-    #[serde(default, borrow, deserialize_with = "route::present")]
     offline_transport: Option<&'a RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Wire<'a> (allow_unknown) {
+        req "envelope" => envelope: &'a RawValue,
+        req "revision" => revision: u64,
+        req "digest" => digest: &'a str,
+        req "linked" => linked: bool,
+        def "receiverDeviceId" => receiver_device_id: Option<&'a str>,
+        def "receiverUnitId" => receiver_unit_id: Option<&'a str>,
+        def "delivery" => delivery: Option<Delivery<'a>>,
+        def "snapshot" => snapshot: Option<snapshot::Wire<'a>>,
+        def "editing" => editing: Option<&'a RawValue>,
+        def "route" => route: Option<&'a RawValue> [with route::present],
+        def "peerId" => peer_id: Option<&'a RawValue> [with route::present],
+        def "offlineTransport" => offline_transport: Option<&'a RawValue> [with route::present],
+    }
+}
 struct Delivery<'a> {
-    #[serde(borrow)]
     target_device_id: &'a str,
     status: Status,
 }
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+otter_core::impl_json_object! {
+    for Delivery<'a> (allow_unknown) {
+        req "targetDeviceId" => target_device_id: &'a str,
+        req "status" => status: Status,
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     AwaitingConfirmation,
     Accepted,
     Displayed,
     Rejected,
+}
+otter_core::impl_json_enum! {
+    for Status {
+        "awaiting_confirmation" => AwaitingConfirmation,
+        "accepted" => Accepted,
+        "displayed" => Displayed,
+        "rejected" => Rejected,
+    }
 }
 pub struct Response {
     revision: u64,
@@ -80,7 +93,7 @@ impl Response {
         if bytes.len() > super::super::accept::MAX_RESPONSE {
             return Err(Error::Limit);
         }
-        let wire: Wire<'_> = serde_json::from_slice(bytes).map_err(|_| Error::Response)?;
+        let wire: Wire<'_> = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Response)?;
         if wire.envelope.get().len() > 8192 {
             return Err(Error::Limit);
         }

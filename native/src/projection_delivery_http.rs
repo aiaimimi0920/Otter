@@ -76,9 +76,10 @@ impl Control<'_> {
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Invitation, Error> {
         let envelope = &request.envelope;
-        let body = serde_json::to_vec(
-            &serde_json::json!({"sourceLoomId":request.source_loom_id,"envelope":envelope}),
-        )
+        let body = otter_core::json_vec_obj! {
+            "envelope" => envelope,
+            "sourceLoomId" => request.source_loom_id,
+        }
         .map_err(|_| Error::Input)?;
         let mut budget = crate::pixels::reserve(delivery::accept::MAX_RESPONSE.next_power_of_two())
             .ok_or(Error::Projection(delivery::Error::Budget))?;
@@ -128,9 +129,9 @@ impl Control<'_> {
         if ticket.device() != self.session.device_id() {
             return Err(Error::Input);
         }
-        let body = serde_json::to_vec(
-            &serde_json::json!({"projectionId":ticket.envelope().projection_id()}),
-        )
+        let body = crate::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "projectionId" => ticket.envelope().projection_id(),
+        })
         .map_err(|_| Error::Input)?;
         self.unlink_projection_body_at(&body, ticket.path(ReceiveOperation::Unlink))
     }
@@ -142,12 +143,16 @@ impl Control<'_> {
             Duration::from_secs(12),
             delivery::MAX_JSON,
         )?;
-        #[derive(serde::Deserialize)]
         struct Receipt {
             unlinked: bool,
         }
-        let receipt: Receipt =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Projection(delivery::Error::Json))?;
+        otter_core::impl_json_object! {
+            for Receipt (allow_unknown) {
+                req "unlinked" => unlinked: bool,
+            }
+        }
+        let receipt: Receipt = crate::json_utf8::from_slice(&bytes)
+            .map_err(|_| Error::Projection(delivery::Error::Json))?;
         if !receipt.unlinked {
             return Err(Error::Projection(delivery::Error::Receipt));
         }
@@ -174,9 +179,10 @@ impl Control<'_> {
         {
             return Err(Error::Input);
         }
-        let body = serde_json::to_vec(&serde_json::json!({
-            "projectionId":intent.envelope().projection_id(), "knownRevision":0
-        }))
+        let body = crate::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "projectionId" => intent.envelope().projection_id(),
+            "knownRevision" => 0,
+        })
         .map_err(|_| Error::Projection(delivery::Error::Json))?;
         self.projection_snapshot(
             intent.path(ReceiveOperation::Read),
@@ -208,8 +214,10 @@ impl Control<'_> {
     }
     /// Callers explicitly select participation policy; no automatic polling, receive enablement, invitation handling, or display claims.
     pub fn projection_inbox(&self, policy: InboxPolicy) -> Result<Inbox, Error> {
-        let body = serde_json::to_vec(&serde_json::json!({"policy":policy}))
-            .map_err(|_| Error::Projection(delivery::Error::Json))?;
+        let body = otter_core::json_vec_obj! {
+            "policy" => policy,
+        }
+        .map_err(|_| Error::Projection(delivery::Error::Json))?;
         let bytes =
             self.send_projection_limited("/v1/projections/inbox", &body, delivery::MAX_JSON)?;
         let mut inbox = Inbox::parse(&bytes, self.client.origin()).map_err(Error::Projection)?;
@@ -281,17 +289,23 @@ impl Control<'_> {
 }
 
 fn error_code(bytes: &[u8], expected: &str) -> bool {
-    #[derive(serde::Deserialize)]
     struct Failure<'a> {
-        #[serde(borrow)]
         error: Code<'a>,
     }
-    #[derive(serde::Deserialize)]
+    otter_core::impl_json_object! {
+        for Failure<'a> (allow_unknown) {
+            req "error" => error: Code<'a>,
+        }
+    }
     struct Code<'a> {
-        #[serde(borrow)]
         code: &'a str,
     }
+    otter_core::impl_json_object! {
+        for Code<'a> (allow_unknown) {
+            req "code" => code: &'a str,
+        }
+    }
     bytes.len() <= delivery::MAX_JSON
-        && serde_json::from_slice::<Failure<'_>>(bytes)
+        && crate::json_utf8::from_slice::<Failure<'_>>(bytes)
             .is_ok_and(|failure| failure.error.code == expected)
 }

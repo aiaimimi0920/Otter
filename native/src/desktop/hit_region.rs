@@ -94,7 +94,12 @@ impl HitRegion {
         annotations: Option<&crate::pixels::Pixels>,
         annotation_size: (u32, u32),
     ) -> Result<Self> {
-        Self::prepare_cancellable(image, annotations, annotation_size, || false)
+        Self::prepare_cancellable(
+            image,
+            annotations,
+            annotation_size,
+            crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )
     }
     pub(super) fn prepare_cancellable(
         image: &super::image::Image,

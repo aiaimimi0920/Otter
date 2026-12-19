@@ -26,9 +26,10 @@ impl Session {
             .ok_or(crate::ui_text::text("integration-source-not-window"))?;
         target.validate().map_err(|e| e.to_string())?;
         crate::live_window_target::input_security::preflight(target).map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "integration-window-observation-unavailable",
-                &[("error", format!("{e:?}").into())],
+                "error",
+                format!("{e:?}"),
             )
         })?;
         Ok(target.clone())
@@ -73,15 +74,17 @@ impl Session {
             window,
         )
         .map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "integration-publication-source-invalid",
-                &[("error", format!("{e:?}").into())],
+                "error",
+                format!("{e:?}"),
             )
         })?;
         let consumer = self.job.subscribe().map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "integration-live-subscription-failed",
-                &[("error", format!("{e:?}").into())],
+                "error",
+                format!("{e:?}"),
             )
         })?;
         Ok((publication, consumer))

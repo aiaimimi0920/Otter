@@ -218,6 +218,18 @@ fn response_verifies_real_png_and_never_equates_invited_with_accepted_or_display
         envelope: &envelope,
     };
     let value = wire(&envelope, Some(&image), 1, image.digest(), None);
+    let mut invalid = serde_json::to_vec(&value).unwrap();
+    let marker = b"\"imageBase64\":\"";
+    let at = invalid
+        .windows(marker.len())
+        .position(|v| v == marker)
+        .unwrap()
+        + marker.len();
+    invalid[at] = 0xff;
+    assert!(matches!(
+        response::parse(&invalid, &op, &context(RECEIVER), &AtomicBool::new(false)),
+        Err(Error::Response)
+    ));
     let State::Content(content) = parsed(&value, &op, &context(RECEIVER)).unwrap() else {
         panic!()
     };

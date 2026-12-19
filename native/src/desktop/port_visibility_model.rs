@@ -30,15 +30,12 @@ impl Model {
             for (index, name) in ports.iter().enumerate() {
                 rows.push(Row {
                     name: name.clone(),
-                    label: crate::ui_text::format(
+                    label: crate::ui_text::format1(
                         message,
-                        &[(
-                            "name",
-                            name.chars()
-                                .map(|c| if c.is_control() { ' ' } else { c })
-                                .collect::<String>()
-                                .into(),
-                        )],
+                        "name",
+                        name.chars()
+                            .map(|c| if c.is_control() { ' ' } else { c })
+                            .collect::<String>(),
                     ),
                     default_visible: defaults.get(index).copied().unwrap_or(true),
                 });

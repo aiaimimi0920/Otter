@@ -27,8 +27,13 @@ impl Control<'_> {
         let instance = binding.instance().to_owned();
         let attachment = binding.attachment().to_owned();
         let revision = owner.begin(state).map_err(Error::SurfaceLifecycle)?;
-        let body = serde_json::to_vec(&serde_json::json!({"protocolVersion":"loom.surface.v1",
-            "instanceId":instance,"attachmentId":attachment,"state":state,"revision":revision}))
+        let body = otter_core::json_vec_obj! {
+            "attachmentId" => attachment,
+            "instanceId" => instance,
+            "protocolVersion" => "loom.surface.v1",
+            "revision" => revision,
+            "state" => state,
+        }
         .map_err(|_| Error::Input)?;
         // Every error from here onward preserves unknown; do not infer remote commit status from HTTP errors.
         let bytes = self.send("POST", url.path(), &body, Duration::from_secs(10))?;

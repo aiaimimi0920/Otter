@@ -4,12 +4,10 @@ use super::{
     parameter_file_input::Request,
 };
 use crate::{workspace::TopologyStamp, workspace_id::UnitId};
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 pub(super) enum Loaded {
@@ -37,23 +35,21 @@ impl Job {
         let completed = ready.clone();
         let path = request.path.clone();
         let target = request.target.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-parameter-file".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                match target {
-                    super::parameter_file_input::Target::Parameter(_) => {
-                        crate::parameter_file::load(&path, &signal)
-                            .map(Loaded::Parameter)
-                            .map_err(|e| e.to_string())
-                    }
-                    super::parameter_file_input::Target::Sticker => {
-                        super::sticker_input::Asset::load(&path, &signal)
-                            .map(Loaded::Sticker)
-                            .map_err(|e| e.to_string())
-                    }
+        let worker = spawn_typed("otter-parameter-file", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            match target {
+                super::parameter_file_input::Target::Parameter(_) => {
+                    crate::parameter_file::load(&path, &signal)
+                        .map(Loaded::Parameter)
+                        .map_err(|e| e.to_string())
                 }
-            })?;
+                super::parameter_file_input::Target::Sticker => {
+                    super::sticker_input::Asset::load(&path, &signal)
+                        .map(Loaded::Sticker)
+                        .map_err(|e| e.to_string())
+                }
+            }
+        })?;
         Ok(Self {
             unit,
             request,

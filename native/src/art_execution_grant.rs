@@ -63,7 +63,7 @@ fn signed_payload(bytes: &[u8], issuer: Issuer<'_>, domain: &[u8]) -> Result<Vec
     if bytes.len() > wire::MAX_ENVELOPE {
         return Err(Error::Limit);
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
+    let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
     envelope_payload(&envelope, issuer, domain)
 }
 fn envelope_payload(
@@ -126,9 +126,9 @@ impl Permit {
         if bytes.len() > wire::MAX_ENVELOPE || source.len() > 1024 * 1024 {
             return Err(Error::Limit);
         }
-        let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
+        let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
         let payload = envelope_payload(&envelope, issuer, wire::DOMAIN)?;
-        let grant: Grant = serde_json::from_slice(&payload).map_err(|_| Error::Wire)?;
+        let grant: Grant = crate::json_utf8::from_slice(&payload).map_err(|_| Error::Wire)?;
         validate(&grant, &expected, source, now)?;
         let mut permit = Self::from_grant(grant, now);
         permit.envelope = Some(envelope);

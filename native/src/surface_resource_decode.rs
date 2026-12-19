@@ -20,6 +20,10 @@ fn now() -> Result<u64, Error> {
         .as_millis();
     u64::try_from(millis).map_err(|_| Error::Stopped)
 }
+// Both sources use the same concrete cancellation check, including inside the RGBA row loop.
+fn revoked(lease: &Lease) -> impl Fn() -> bool + '_ {
+    move || lease.is_revoked()
+}
 pub(super) fn decode(resource: VerifiedResource, lease: &Lease) -> Result<Decoded, Error> {
     let (request, bytes) = resource.into_parts();
     let validate = || {
@@ -38,7 +42,7 @@ pub(super) fn decode(resource: VerifiedResource, lease: &Lease) -> Result<Decode
         &bytes,
         request.mime(),
         request.dimensions(),
-        || lease.is_revoked(),
+        revoked(lease),
     );
     validate()?;
     let (image, logical_size) = decoded.map_err(|error| Error::Decode(error.code().0))?;
@@ -75,7 +79,7 @@ pub(super) fn inline(
         &bytes,
         request.mime(),
         None,
-        || lease.is_revoked(),
+        revoked(lease),
     );
     validate()?;
     let (image, logical_size) = image.map_err(|e| Error::Decode(e.code().0))?;

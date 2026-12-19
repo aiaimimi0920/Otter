@@ -1,6 +1,6 @@
 //! Independent client package-proof DTOs/signature verification; bind the same complete grant and bounded resources, never passing paths into local execution facilities.
 use super::*;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 #[path = "art_execution_ports.rs"]
 pub(crate) mod ports;
 #[path = "art_execution_visibility.rs"]
@@ -11,8 +11,8 @@ pub(crate) const DOMAIN: &[u8] = b"loom.art.local.package.v1\0";
 #[cfg(test)]
 pub(crate) const PREPARE: &str = "loom.art.local.prepare-package.v1";
 pub(crate) const RESOURCE: &str = "loom.art.local.resource.v1";
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Resource {
     pub id: String,
     pub mime_type: String,
@@ -20,13 +20,30 @@ pub struct Resource {
     pub digest: String,
     pub dimensions: [u32; 2],
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Resource (deny_unknown) {
+        req "id" => id: String,
+        req "mimeType" => mime_type: String,
+        req "size" => size: u64,
+        req "digest" => digest: String,
+        req "dimensions" => dimensions: [u32; 2],
+    }
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Package {
     pub protocol_version: String,
     pub grant: Grant,
     pub device_public_key: String,
     pub resources: Vec<Resource>,
+}
+otter_core::impl_json_object! {
+    for Package (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "grant" => grant: Grant,
+        req "devicePublicKey" => device_public_key: String,
+        req "resources" => resources: Vec<Resource>,
+    }
 }
 pub(crate) fn validate_resources(resources: &[Resource]) -> Result<(), Error> {
     if resources.len() > 16 {
@@ -79,7 +96,7 @@ impl Package {
     #[cfg(test)]
     pub(crate) fn verify(bytes: &[u8], issuer: Issuer<'_>) -> Result<Self, Error> {
         let payload = signed_payload(bytes, issuer, DOMAIN)?;
-        let package: Self = serde_json::from_slice(&payload).map_err(|_| Error::Wire)?;
+        let package: Self = crate::json_utf8::from_slice(&payload).map_err(|_| Error::Wire)?;
         package.validate()?;
         Ok(package)
     }

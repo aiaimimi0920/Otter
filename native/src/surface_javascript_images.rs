@@ -2,7 +2,7 @@
 //! Never reset Session deadlines; inputs, decoded pixels, and target bitmaps are charged separately to existing total Canvas budgets.
 use super::invalid;
 use crate::pixels::Pixels;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 pub(crate) const MAX_IMAGES: usize = 8;
@@ -18,13 +18,20 @@ pub struct ImageResource {
     pub height: u32,
     pub png: Pixels,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Header {
     pub id: String,
     pub size: [u32; 2],
     pub bytes: usize,
     pub digest: String,
+}
+otter_core::impl_json_object! {
+    for Header (deny_unknown) {
+        req "id" => id: String,
+        req "size" => size: [u32; 2],
+        req "bytes" => bytes: usize,
+        req "digest" => digest: String,
+    }
 }
 pub(crate) fn validate(headers: &[Header]) -> io::Result<()> {
     if headers.is_empty() || headers.len() > MAX_IMAGES {
@@ -92,10 +99,14 @@ pub(crate) fn read(reader: &mut impl Read, header: &Header) -> io::Result<Pixels
     }
     Ok(Pixels::from_reserved(bytes, lease))
 }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 pub(crate) struct Installed {
     pub sequence: u64,
+}
+otter_core::impl_json_object! {
+    for Installed (deny_unknown) {
+        req "sequence" => sequence: u64,
+    }
 }
 #[cfg(test)]
 #[path = "surface_javascript_images_tests.rs"]

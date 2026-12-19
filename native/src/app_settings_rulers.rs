@@ -2,26 +2,30 @@
 use super::Document;
 use otter_core::pixel_rulers::{Kind, Visibility};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct RulerOptions {
     pub kind: Kind,
     pub visibility: Visibility,
     pub single: bool,
 }
+otter_core::impl_json_object! {
+    for RulerOptions (deny_unknown) {
+        def "kind" => kind: Kind,
+        def "visibility" => visibility: Visibility,
+        def "single" => single: bool,
+    }
+}
 impl Document {
     pub fn ruler_options(&self) -> Result<RulerOptions, String> {
         self.root
             .get("rulers")
-            .map_or(Ok(RulerOptions::default()), |value| {
-                serde_json::from_value(value.clone()).map_err(|e| format!("Invalid rulers: {e}"))
+            .map_or(Ok(RulerOptions::default()), |raw| {
+                serde_json::from_str(raw.get()).map_err(|e| format!("Invalid rulers: {e}"))
             })
     }
     pub fn set_ruler_options(&mut self, options: RulerOptions) -> Result<(), String> {
-        self.root.insert(
-            "rulers".into(),
-            serde_json::to_value(options).map_err(|e| e.to_string())?,
-        );
+        otter_core::btree::raw_put(&mut self.root, "rulers", super::raw_value(&options)?);
         Ok(())
     }
 }
@@ -48,7 +52,7 @@ mod tests {
                 d.set_ruler_options(options).unwrap();
                 let reopened = Document::decode(&d.encode().unwrap()).unwrap();
                 assert_eq!(reopened.ruler_options().unwrap(), options);
-                assert_eq!(reopened.root["other"], serde_json::json!({"keep":7}));
+                assert_eq!(reopened.root["other"].get(), r#"{"keep":7}"#);
             }
         }
         for bytes in [

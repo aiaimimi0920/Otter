@@ -19,11 +19,17 @@ pub fn select(explicit: Option<Space>, embedded: Option<Space>) -> Result<Space,
         .map_err(|_| "Invalid session coordinate context")?;
     Ok(space)
 }
-#[derive(Deserialize)]
 pub struct Metadata {
     version: u32,
     origin: [i32; 2],
     scale: f64,
+}
+otter_core::impl_json_object! {
+    for Metadata (allow_unknown) {
+        req "version" => version: u32,
+        req "origin" => origin: [i32; 2],
+        req "scale" => scale: f64,
+    }
 }
 impl Metadata {
     pub fn space(&self) -> Option<Space> {
@@ -32,21 +38,28 @@ impl Metadata {
             scale: self.scale,
         })
     }
+    fn from_object(obj: &Map<String, Value>) -> Option<Self> {
+        let version = obj
+            .get("version")?
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())?;
+        let arr = obj.get("origin")?.as_array().filter(|a| a.len() == 2)?;
+        let origin = [
+            i32::try_from(arr[0].as_i64()?).ok()?,
+            i32::try_from(arr[1].as_i64()?).ok()?,
+        ];
+        let scale = obj.get("scale")?.as_f64()?;
+        Some(Self {
+            version,
+            origin,
+            scale,
+        })
+    }
 }
 
 /// Absence means old format; explicit null/bad types are not absence and cannot silently downgrade before overwriting.
 pub fn optional<'de, D: Deserializer<'de>>(decoder: D) -> Result<Option<Metadata>, D::Error> {
-    struct Object;
-    impl<'de> serde::de::Visitor<'de> for Object {
-        type Value = Option<Metadata>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a native coordinate metadata object")
-        }
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            Metadata::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Some)
-        }
-    }
-    decoder.deserialize_map(Object)
+    Metadata::deserialize(decoder).map(Some)
 }
 
 pub fn install(root: &mut Map<String, Value>, space: Space) -> Result<(), &'static str> {
@@ -54,11 +67,8 @@ pub fn install(root: &mut Map<String, Value>, space: Space) -> Result<(), &'stat
         return Err("Invalid native coordinate scale");
     }
     if let Some(value) = root.get(KEY) {
-        if !value.is_object() {
-            return Err("Invalid coordinate object");
-        }
-        let metadata =
-            Metadata::deserialize(value).map_err(|_| "Invalid existing coordinate metadata")?;
+        let obj = value.as_object().ok_or("Invalid coordinate object")?;
+        let metadata = Metadata::from_object(obj).ok_or("Invalid existing coordinate metadata")?;
         if metadata.space().is_none() {
             return Err("Unsupported existing coordinate metadata");
         }

@@ -1,8 +1,8 @@
 //! System-focus subscriptions filter self-started process PID first; no recording other applications' node identities or stealing foreground.
 use super::*;
+use otter_core::channel::{sync_channel, Receiver, SyncSender};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc::{sync_channel, Receiver, SyncSender},
     Arc,
 };
 use windows::core::{implement, Ref};

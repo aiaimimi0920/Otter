@@ -15,12 +15,10 @@ pub enum Input {
     File(std::path::PathBuf),
     Frozen(frozen::Input),
 }
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 pub struct Ready {
@@ -65,46 +63,39 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-session-prepare".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                let (restore, frozen) = match input {
-                    Input::Frozen(input) => {
-                        drop(root); // Frozen instances do not use external asset directories.
-                        let (restore, append) = input.prepare(catalog.as_ref(), &signal)?;
-                        (restore, Some(append))
-                    }
-                    Input::Bytes(bytes) => (
-                        PreparedRestore::prepare(bytes, root, catalog.as_ref(), &signal)
-                            .map_err(|error| error.to_string())?,
-                        None,
-                    ),
-                    Input::Checkpoint(bytes, path) => (
+        let worker = spawn_typed("otter-session-prepare", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            let (restore, frozen) = match input {
+                Input::Frozen(input) => {
+                    drop(root); // Frozen instances do not use external asset directories.
+                    let (restore, append) = input.prepare(catalog.as_ref(), &signal)?;
+                    (restore, Some(append))
+                }
+                Input::Bytes(bytes) => (
+                    PreparedRestore::prepare(bytes, root, catalog.as_ref(), &signal)
+                        .map_err(|error| error.to_string())?,
+                    None,
+                ),
+                Input::Checkpoint(bytes, path) => (
+                    PreparedRestore::prepare_at(bytes, root, catalog.as_ref(), &path, &signal)
+                        .map_err(|error| error.to_string())?,
+                    None,
+                ),
+                Input::File(path) => {
+                    let (bytes, recovery) =
+                        file::read_recovering(&path, &signal).map_err(|error| error.to_string())?;
+                    let mut restore =
                         PreparedRestore::prepare_at(bytes, root, catalog.as_ref(), &path, &signal)
-                            .map_err(|error| error.to_string())?,
-                        None,
-                    ),
-                    Input::File(path) => {
-                        let (bytes, recovery) = file::read_recovering(&path, &signal)
                             .map_err(|error| error.to_string())?;
-                        let mut restore = PreparedRestore::prepare_at(
-                            bytes,
-                            root,
-                            catalog.as_ref(),
-                            &path,
-                            &signal,
-                        )
-                        .map_err(|error| error.to_string())?;
-                        restore.vector.candidate.origin = Some(session_candidate::Origin {
-                            requested: path,
-                            recovery,
-                        });
-                        (restore, None)
-                    }
-                };
-                Ok(Ready { restore, frozen })
-            })?;
+                    restore.vector.candidate.origin = Some(session_candidate::Origin {
+                        requested: path,
+                        recovery,
+                    });
+                    (restore, None)
+                }
+            };
+            Ok(Ready { restore, frozen })
+        })?;
         Ok(Self {
             cancel,
             ready,

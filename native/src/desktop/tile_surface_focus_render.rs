@@ -2,7 +2,7 @@
 use super::*;
 use crate::tile_surface_focus::Focus;
 pub(in crate::desktop::tile_window::render) fn font(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     focus: &Focus,
 ) -> Option<crate::surface_presentation::ControlFont> {
@@ -15,7 +15,7 @@ pub(in crate::desktop::tile_window::render) fn font(
         .cloned()
 }
 pub(in crate::desktop::tile_window::render) fn at(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     pixel: [i32; 2],
 ) -> Option<Focus> {
@@ -28,24 +28,32 @@ pub(in crate::desktop::tile_window::render) fn at(
     crate::tile_surface_focus::at(frame, art, &p.presentation, pixel)
 }
 pub(in crate::desktop::tile_window::render) fn next(
-    cache: &mut BTreeMap<String, Prepared>,
+    cache: &mut HashMap<String, Prepared>,
     frame: &Frame,
     current: Option<&Focus>,
     reverse: bool,
 ) -> Result<Option<Focus>> {
-    let mut placements: Vec<_> = frame
+    let placements: Vec<_> = frame
         .layout
         .placements
         .iter()
         .filter(|p| p.interactive && p.source.kind == "surface")
         .collect();
-    placements.sort_by(|a, b| {
-        a.z_index
-            .cmp(&b.z_index)
-            .then(a.placement_id.cmp(&b.placement_id))
-    });
+    let mut keys: Vec<(u64, &str, usize)> = placements
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                otter_core::sort::i32_key(p.z_index) as u64,
+                p.placement_id.as_str(),
+                i,
+            )
+        })
+        .collect();
+    otter_core::sort::by_u64_str(&mut keys);
     let mut candidates = Vec::new();
-    for placement in placements {
+    for (_, _, idx) in keys {
+        let placement = placements[idx];
         let Some(p) = cache.get(&placement.source.id).filter(|p| {
             frame
                 .arts

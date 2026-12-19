@@ -6,7 +6,6 @@ use crate::{
     device_authorization_lease::Lease,
     live_relay_http::art_prepare::Request,
 };
-use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -16,14 +15,16 @@ pub enum Error {
     Http(super::Error),
     Contract(grant::Error),
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Response {
     protocol_version: String,
     descriptor: Package,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Response (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "descriptor" => descriptor: Package,
+    }
+}
 struct Package {
     art_id: String,
     art_version: String,
@@ -31,6 +32,16 @@ struct Package {
     sdk_version: String,
     permissions: Vec<wire::Permission>,
     services: Vec<String>,
+}
+otter_core::impl_json_object! {
+    for Package (deny_unknown) {
+        req "artId" => art_id: String,
+        req "artVersion" => art_version: String,
+        req "packageDigest" => package_digest: String,
+        req "sdkVersion" => sdk_version: String,
+        req "permissions" => permissions: Vec<wire::Permission>,
+        req "services" => services: Vec<String>,
+    }
 }
 pub struct Descriptor {
     package: Package,
@@ -46,8 +57,10 @@ impl Descriptor {
         lease
             .validate(client.origin(), now().map_err(Error::Http)?)
             .map_err(|_| Error::Lease)?;
-        let body =
-            serde_json::to_vec(&serde_json::json!({"artId":art})).map_err(|_| Error::Input)?;
+        let body = otter_core::json_vec_obj! {
+            "artId" => art,
+        }
+        .map_err(|_| Error::Input)?;
         let bytes = lease
             .control(client)
             .map_err(|_| Error::Lease)?
@@ -60,7 +73,7 @@ impl Descriptor {
         if bytes.len() > 16 * 1024 {
             return Err(Error::Wire);
         }
-        let response: Response = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
+        let response: Response = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
         if response.protocol_version != "loom.art.local.describe.v1"
             || response.descriptor.art_id != art
         {

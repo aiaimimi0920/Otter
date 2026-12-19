@@ -72,7 +72,7 @@ fn cancellation_at_multiple_stages_discards_output_and_keeps_editor() {
 fn output_stream_stops_before_append_when_cancelled() {
     use std::io::Write;
     let cancel = Cell::new(false);
-    let mut output = Bounded(Vec::new());
+    let mut output = Vec::new();
     {
         let check = || cancel.get();
         let mut sink = Cancellable {
@@ -81,7 +81,9 @@ fn output_stream_stops_before_append_when_cancelled() {
         };
         sink.write_all(b"before").unwrap();
         cancel.set(true);
+        sink.write_all(b"").unwrap();
+        assert!(sink.write(b"after").is_err());
         assert!(sink.write_all(b"after").is_err());
     }
-    assert_eq!(output.0, b"before");
+    assert_eq!(output, b"before");
 }

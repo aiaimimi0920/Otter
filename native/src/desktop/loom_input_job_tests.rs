@@ -3,6 +3,7 @@ use super::*;
 use crate::{editor::Tool, viewport::Point};
 use std::{
     sync::Mutex,
+    thread,
     time::{Duration, Instant},
 };
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());

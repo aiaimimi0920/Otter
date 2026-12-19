@@ -11,14 +11,23 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
 };
 const LIMIT: usize = 4 * 1024 * 1024;
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Intent {
     pub envelope: Envelope,
     pub unit: String,
     pub scope: crate::session_projection_scope::Scope,
     pub loom_origin: String,
     pub device: String,
+}
+otter_core::impl_json_object! {
+    for Intent (deny_unknown) {
+        req "envelope" => envelope: Envelope,
+        req "unit" => unit: String,
+        req "scope" => scope: crate::session_projection_scope::Scope,
+        req "loomOrigin" => loom_origin: String,
+        req "device" => device: String,
+    }
 }
 impl Intent {
     pub fn validate(&self) -> Result<(), Error> {
@@ -40,11 +49,16 @@ impl Intent {
             && self.device == binding.device()
     }
 }
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct Ledger {
     schema: u32,
     entries: Vec<Intent>,
+}
+otter_core::impl_json_object! {
+    for Ledger (deny_unknown) {
+        req "schema" => schema: u32,
+        req "entries" => entries: Vec<Intent>,
+    }
 }
 pub struct Store {
     path: PathBuf,
@@ -182,7 +196,8 @@ fn decode(bytes: &[u8]) -> Result<Vec<Intent>, Error> {
     if bytes.len() > LIMIT {
         return Err(Error::Budget);
     }
-    let ledger: Ledger = serde_json::from_slice(bytes).map_err(|_| Error::Response)?;
+    let ledger: Ledger =
+        crate::projection_delivery::decode_enveloped(bytes).map_err(|_| Error::Response)?;
     if ledger.schema != 1 || ledger.entries.len() > crate::workspace::MAX_UNITS {
         return Err(Error::Response);
     }

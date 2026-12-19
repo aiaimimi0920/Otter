@@ -6,7 +6,7 @@ use crate::{
     loom_local_connection::{http::Local, Error},
     pixels::{self, Pixels},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -46,7 +46,7 @@ impl Route {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Kind {
     Edit,
@@ -55,6 +55,16 @@ pub(crate) enum Kind {
     Extract,
     Layers,
     ExtractAndFill,
+}
+otter_core::impl_json_enum! {
+    for Kind {
+        "edit" => Edit,
+        "mask" => Mask,
+        "reference" => Reference,
+        "extract" => Extract,
+        "layers" => Layers,
+        "extractAndFill" => ExtractAndFill,
+    }
 }
 fn default_all_kinds() -> Vec<Kind> {
     use Kind::*;
@@ -88,17 +98,23 @@ pub(crate) struct PolishRequest {
     pub images: Vec<Image>,
     pub reviewed: bool,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PolishReply {
     version: u8,
     request_id: String,
     pub model: String,
     pub content: String,
 }
+otter_core::impl_json_object! {
+    for PolishReply (deny_unknown) {
+        req "version" => version: u8,
+        req "requestId" => request_id: String,
+        req "model" => model: String,
+        req "content" => content: String,
+    }
+}
 impl PolishReply {
     fn parse(data: &[u8], id: &str, caps: &Capabilities) -> Result<Self> {
-        let reply: Self = serde_json::from_slice(data).map_err(|_| Fault::Invalid)?;
+        let reply: Self = crate::json_utf8::from_slice(data).map_err(|_| Fault::Invalid)?;
         if reply.version != 1
             || reply.request_id != id
             || reply.content.trim().is_empty()
@@ -144,8 +160,7 @@ impl From<Error> for Fault {
     }
 }
 
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(PartialEq)]
 struct Limits {
     max_references: usize,
     max_side: u32,
@@ -157,8 +172,20 @@ struct Limits {
     max_layers: usize,
     formats: Vec<String>,
 }
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Limits (allow_unknown) {
+        req "maxReferences" => max_references: usize,
+        req "maxSide" => max_side: u32,
+        req "maxImageBytes" => max_image_bytes: usize,
+        req "maxInputBytes" => max_input_bytes: usize,
+        req "maxOutputBytes" => max_output_bytes: usize,
+        req "maxDecodedBytes" => max_decoded_bytes: usize,
+        req "maxPromptBytes" => max_prompt_bytes: usize,
+        req "maxLayers" => max_layers: usize,
+        req "formats" => formats: Vec<String>,
+    }
+}
+#[derive(PartialEq)]
 pub(crate) struct Capabilities {
     version: u8,
     config_id: String,
@@ -167,13 +194,27 @@ pub(crate) struct Capabilities {
     pub model: String,
     authorized: bool,
     configured: bool,
-    #[serde(default)]
     pub polish_model: String,
-    #[serde(default = "default_all_kinds")]
     pub operations: Vec<Kind>,
     verification: String,
     timeout_seconds: u64,
     limits: Limits,
+}
+otter_core::impl_json_object! {
+    for Capabilities (allow_unknown) {
+        req "version" => version: u8,
+        req "configId" => config_id: String,
+        req "channel" => channel: String,
+        def "baseUrl" => base_url: Option<String>,
+        req "model" => model: String,
+        req "authorized" => authorized: bool,
+        req "configured" => configured: bool,
+        def "polishModel" => polish_model: String,
+        def "operations" => operations: Vec<Kind> [default default_all_kinds()],
+        req "verification" => verification: String,
+        req "timeoutSeconds" => timeout_seconds: u64,
+        req "limits" => limits: Limits,
+    }
 }
 impl Capabilities {
     pub(crate) fn gateway(&self) -> &str {
@@ -279,9 +320,7 @@ impl Target {
 
     pub(crate) fn discover(cancel: &Cancel) -> Result<Self> {
         let (local, loom_id) = Self::local(cancel)?;
-        let caps: Capabilities =
-            serde_json::from_value(local.request("/v1/ai/images/capabilities", None, cancel)?)
-                .map_err(|_| Fault::Invalid)?;
+        let caps: Capabilities = local.request_typed("/v1/ai/images/capabilities", None, cancel)?;
         caps.validate()?;
         Ok(Self {
             local,

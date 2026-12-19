@@ -64,7 +64,7 @@ pub(super) fn replace(
         return Err(Error::Response);
     }
     let root: BTreeMap<&str, &RawValue> =
-        serde_json::from_slice(source).map_err(|_| Error::Response)?;
+        crate::json_utf8::from_slice(source).map_err(|_| Error::Response)?;
     let rows: Vec<&RawValue> =
         serde_json::from_str(root.get("stickers").ok_or(Error::Response)?.get())
             .map_err(|_| Error::Response)?;

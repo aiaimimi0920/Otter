@@ -210,9 +210,9 @@ impl AuthorizedWindow {
                     Some(existing) => existing,
                     None => crate::surface_image_paint::Bitmap::new(image)?,
                 };
-                Ok((id, bitmap))
+                Result::Ok((id, bitmap))
             })
-            .collect::<Result<_>>()?;
+            .collect::<Result<crate::surface_presentation::Images>>()?;
         self.window.replace_javascript_frame(frame.scene, images)?;
         if self
             .javascript

@@ -128,24 +128,24 @@ impl Geometry {
         })
     }
     fn sectors(&self, factory: &ID2D1Factory) -> Result<Vec<ID2D1Geometry>> {
-        (0..4)
-            .map(|side| {
-                let polygon = partition::polygon(self.outer.rect, self.width, side);
-                let path = unsafe { factory.CreatePathGeometry()? };
-                let sink = unsafe { path.Open()? };
-                let point = |[x, y]: [f32; 2]| D2D_POINT_2F { x, y };
-                unsafe {
-                    if let Some(first) = polygon.first() {
-                        sink.BeginFigure(point(*first), D2D1_FIGURE_BEGIN_FILLED);
-                        for p in &polygon[1..] {
-                            sink.AddLine(point(*p));
-                        }
-                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        let mut out = Vec::with_capacity(4);
+        for side in 0..4 {
+            let polygon = partition::polygon(self.outer.rect, self.width, side);
+            let path = unsafe { factory.CreatePathGeometry()? };
+            let sink = unsafe { path.Open()? };
+            let point = |[x, y]: [f32; 2]| D2D_POINT_2F { x, y };
+            unsafe {
+                if let Some(first) = polygon.first() {
+                    sink.BeginFigure(point(*first), D2D1_FIGURE_BEGIN_FILLED);
+                    for p in &polygon[1..] {
+                        sink.AddLine(point(*p));
                     }
-                    sink.Close()?;
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                 }
-                path.cast()
-            })
-            .collect()
+                sink.Close()?;
+            }
+            out.push(path.cast()?);
+        }
+        Ok(out)
     }
 }

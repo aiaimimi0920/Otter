@@ -40,27 +40,16 @@ impl Job {
         let worker = transfer.clone();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-batch-continuation".into())
-            .spawn(move || {
+        let thread =
+            otter_core::unwind::spawn_typed("otter-surface-batch-continuation", move || {
                 let mut input = worker
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .take()
                     .expect("single continuation transfer");
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let client = match connection {
-                        Connection::Prepared(client) => client,
-                        Connection::Configured(config) => {
-                            task.prepare_client(&config).map_err(Error::Preparation)?
-                        }
-                    };
-                    let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                    execute(&control, &mut input)
-                }))
+                let result = otter_core::unwind::catch_once(|| {
+                    run_continuation(connection, &task, &mut input)
+                })
                 .unwrap_or(Err(Error::Panicked));
                 Completed { input, result }
             });
@@ -116,6 +105,14 @@ impl Drop for Job {
         }
     }
 }
+#[inline(never)]
+fn run_continuation(connection: Connection, task: &Lease, input: &mut Input) -> Result<(), Error> {
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    execute(&control, input)
+}
 fn execute(control: &crate::live_relay_http::Control<'_>, input: &mut Input) -> Result<(), Error> {
     let receipt = &mut input.receipt;
     if input.revision != receipt.revision || receipt.continuation_boundary() != Some(input.next) {
@@ -145,10 +142,9 @@ fn execute(control: &crate::live_relay_http::Control<'_>, input: &mut Input) -> 
         .submit_surface_click_batch(&input.owner, input.revision, events)
         .map_err(Error::Batch)?;
     // Inner submission preserves per-item ACKs; handle observation failures separately without overwriting sent evidence or the original prefix.
-    let observation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        observation::observe(control, events, &mut tail)
-    }))
-    .unwrap_or(Err(Error::Panicked));
+    let observation =
+        otter_core::unwind::catch_once(|| observation::observe(control, events, &mut tail))
+            .unwrap_or(Err(Error::Panicked));
     match observation {
         Ok(mut tail_observed) => {
             observed.items.append(&mut tail_observed.items);

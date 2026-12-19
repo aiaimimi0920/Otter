@@ -8,7 +8,7 @@ impl Document {
     pub(crate) fn tool_style_presets(&self) -> Result<ToolStylePresets, String> {
         self.root.get(KEY).map_or_else(
             || Ok(ToolStylePresets::default()),
-            |value| serde_json::from_value(value.clone()).map_err(|e| format!("{KEY}: {e}")),
+            |raw| serde_json::from_str(raw.get()).map_err(|e| format!("{KEY}: {e}")),
         )
     }
 
@@ -23,8 +23,7 @@ impl Document {
         if !data.overwrite(index, slot) {
             return Err("Invalid personal style preset".into());
         }
-        let value = serde_json::to_value(data).map_err(|e| e.to_string())?;
-        self.root.insert(KEY.into(), value);
+        otter_core::btree::raw_put(&mut self.root, KEY, super::raw_value(&data)?);
         Ok(())
     }
 

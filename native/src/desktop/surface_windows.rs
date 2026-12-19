@@ -28,28 +28,32 @@ pub struct Windows {
 impl Windows {
     pub fn status(&self) -> Option<String> {
         if let Some(failure) = self.failures.last() {
-            return Some(crate::ui_text::format(
+            return Some(crate::ui_text::format1(
                 "integration-surface-not-open",
-                &[("reason", failure.reason.as_str().into())],
+                "reason",
+                failure.reason.as_str(),
             ));
         }
         if let Some(error) = self.entries.iter().find_map(|w| w.activation_error()) {
-            return Some(crate::ui_text::format(
+            return Some(crate::ui_text::format1(
                 "integration-surface-action-incomplete",
-                &[("error", error.into())],
+                "error",
+                error,
             ));
         }
         if let Some(error) = self.entries.iter().find_map(|w| w.image_error()) {
-            return Some(crate::ui_text::format(
+            return Some(crate::ui_text::format1(
                 "integration-surface-image-incomplete",
-                &[("error", error.into())],
+                "error",
+                error,
             ));
         }
         let shown = self.entries.iter().filter(|w| w.is_shown()).count();
         if shown > 0 {
-            return Some(crate::ui_text::format(
+            return Some(crate::ui_text::format1(
                 "integration-surface-open-count",
-                &[("count", shown.into())],
+                "count",
+                shown,
             ));
         }
         if self.entries.iter().any(|w| w.is_alive()) {
@@ -182,9 +186,10 @@ impl Windows {
                 }
             }
             Ok(Some(_)) => unreachable!("recovery result is returned before owner transfer"),
-            Err(error) => window.record_activation_error(crate::ui_text::format(
+            Err(error) => window.record_activation_error(crate::ui_text::format1(
                 "integration-lifecycle-incomplete",
-                &[("error", format!("{error:?}").into())],
+                "error",
+                format!("{error:?}"),
             )),
         }
         Ok(())
@@ -242,9 +247,10 @@ impl Windows {
         } else {
             authorize(&outcome).and_then(|lease| {
                 AuthorizedWindow::new(&outcome, lease, now_ms, [960, 640]).map_err(|error| {
-                    crate::ui_text::format(
+                    crate::ui_text::format1(
                         "integration-surface-scene-rejected",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     )
                 })
             })

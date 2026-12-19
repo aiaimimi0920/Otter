@@ -21,7 +21,7 @@ fn frame(kind: &str, value: serde_json::Value) -> Arc<Frame> {
     })
 }
 fn rows(frame: &Frame, value: Value) -> std::rc::Rc<Vec<crate::tile_surface_local::Entry>> {
-    let mut cache = BTreeMap::new();
+    let mut cache = HashMap::new();
     art::prepare(&mut cache, Some(frame)).unwrap();
     let focus = art::focus::at(&cache, frame, [10, 10]).unwrap();
     let mut c = Cache::default();

@@ -1,10 +1,7 @@
 //! Document public-parameter owner: validate bounded initialization/changes before commit, without retaining secrets or shared mutable catalogs.
 use crate::loom_capability::Capability;
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    io::{self, Write},
-};
+use std::collections::BTreeMap;
 pub const MAX_BYTES: usize = 1024 * 1024;
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -39,10 +36,11 @@ impl Parameters {
             disabled_values: BTreeMap::new(),
             art_id: capability.id.into(),
             revision: 0,
-            values: initial
-                .into_iter()
-                .map(|(id, value)| (id.into(), value.map(|v| v.into_owned())))
-                .collect(),
+            values: otter_core::btree::map(
+                initial
+                    .into_iter()
+                    .map(|(id, value)| (id.into(), value.map(|v| v.into_owned()))),
+            ),
         })
     }
     pub fn art_id(&self) -> &str {
@@ -127,20 +125,6 @@ impl Parameters {
         Ok(true)
     }
 }
-struct Meter(usize);
-impl Write for Meter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_add(bytes.len())
-            .filter(|size| *size <= MAX_BYTES)
-            .ok_or_else(|| io::Error::other("parameter budget"))?;
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
 fn structure(value: &Value, depth: usize, remaining: &mut usize) -> Result<(), Error> {
     if depth > 32 || *remaining == 0 {
         return Err(Error::Capacity);
@@ -164,16 +148,16 @@ fn structure(value: &Value, depth: usize, remaining: &mut usize) -> Result<(), E
 pub fn validate<'a>(
     entries: impl Iterator<Item = (&'a str, Option<&'a Value>)>,
 ) -> Result<(), Error> {
-    let mut meter = Meter(0);
+    let mut meter = crate::json_utf8::JsonByteLimit::count(MAX_BYTES);
     let mut remaining = 4096;
     for (index, (id, value)) in entries.enumerate() {
         if index >= 128 || id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
             return Err(Error::Capacity);
         }
-        serde_json::to_writer(&mut meter, id).map_err(|_| Error::Capacity)?;
+        meter.write_json(&id).map_err(|_| Error::Capacity)?;
         if let Some(value) = value {
             structure(value, 0, &mut remaining)?;
-            serde_json::to_writer(&mut meter, value).map_err(|_| Error::Capacity)?;
+            meter.write_json(value).map_err(|_| Error::Capacity)?;
         }
     }
     Ok(())

@@ -153,22 +153,20 @@ pub(super) unsafe fn append_menu(menu: HMENU, view: &AuthorizationView) -> Resul
                     },
                 ACCEPT_BASE + index,
                 &HSTRING::from(
-                    crate::ui_text::format(
+                    crate::ui_text::format4(
                         "integration-accept-delivery-label",
-                        &[
-                            (
-                                "offline",
-                                if entry.peer_id().is_some() {
-                                    "yes"
-                                } else {
-                                    "no"
-                                }
-                                .into(),
-                            ),
-                            ("name", name.as_str().into()),
-                            ("suffix", suffix.into()),
-                            ("id", (&entry.envelope().projection_id()[11..19]).into()),
-                        ],
+                        "offline",
+                        if entry.peer_id().is_some() {
+                            "yes"
+                        } else {
+                            "no"
+                        },
+                        "name",
+                        name.as_str(),
+                        "suffix",
+                        suffix,
+                        "id",
+                        &entry.envelope().projection_id()[11..19],
                     )
                     .replace('&', "&&"),
                 ),

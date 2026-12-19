@@ -9,11 +9,12 @@ use mf::{
     decode_sample, enum_activates, open_reader, read_attr_string, read_media_layout, ComMfGuard,
     FIRST_VIDEO_STREAM,
 };
+use otter_core::channel as mpsc;
 use std::{
     fmt, io,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
+        Arc, Mutex,
     },
     thread::{self, Thread},
     time::{Duration, Instant},
@@ -174,15 +175,13 @@ impl WebcamSession {
         let stop_bg = stop.clone();
         let latest_bg = latest.clone();
         latest.set_active(true);
-        let thread = thread::Builder::new()
-            .name("otter-webcam".into())
-            .spawn(move || {
-                let result = run(device, &latest_bg, &stop_bg);
-                if result.is_err() {
-                    latest_bg.disconnect_if_running(&stop_bg);
-                }
-            })
-            .inspect_err(|_| latest.set_active(false))?;
+        let thread = otter_core::unwind::spawn_named("otter-webcam", move || {
+            let result = run(device, &latest_bg, &stop_bg);
+            if result.is_err() {
+                latest_bg.disconnect_if_running(&stop_bg);
+            }
+        })
+        .inspect_err(|_| latest.set_active(false))?;
         Ok(Self {
             stop,
             latest,

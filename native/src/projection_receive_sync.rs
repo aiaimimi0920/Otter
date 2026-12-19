@@ -97,8 +97,12 @@ impl Request {
                     (self.expected.clone(), None, None, editing)
                 } else if editing.is_some() && value.digest() == self.expected.digest() {
                     (
-                        Binding::new_cancellable(&value, &ticket, || lease.is_revoked())
-                            .map_err(Error::Decode)?,
+                        Binding::new_cancellable(
+                            &value,
+                            &ticket,
+                            crate::blur::cancel_check(cancel),
+                        )
+                        .map_err(Error::Decode)?,
                         None,
                         None,
                         editing,
@@ -107,13 +111,18 @@ impl Request {
                     // Destructive local edits/old unproven persistent sources pause only pixel updates; read/terminal state can still converge.
                     if !self.replaceable
                         || !self.original.as_ref().is_some_and(|image| {
-                            self.expected.source_matches(image, || lease.is_revoked())
+                            self.expected
+                                .source_matches(image, crate::blur::cancel_check(cancel))
                         })
                     {
                         return Err(Error::Stopped);
                     }
-                    let next = Binding::new_cancellable(&value, &ticket, || lease.is_revoked())
-                        .map_err(Error::Decode)?;
+                    let next = Binding::new_cancellable(
+                        &value,
+                        &ticket,
+                        crate::blur::cancel_check(cancel),
+                    )
+                    .map_err(Error::Decode)?;
                     let image = value.image().clone();
                     let placement = fit(self.frame, (image.width, image.height));
                     let base = crate::raster_projection::project(
@@ -121,7 +130,7 @@ impl Request {
                         (image.width, image.height),
                         self.size,
                         placement,
-                        || lease.is_revoked(),
+                        crate::blur::cancel_check(cancel),
                     )
                     .map_err(|_| Error::Decode(crate::projection_delivery::Error::Snapshot))?;
                     let encoded = crate::loom_base64::encode_png_data_url(value.png(), cancel)
@@ -131,7 +140,7 @@ impl Request {
                         self.size.1,
                         &base,
                         None,
-                        || lease.is_revoked(),
+                        crate::blur::cancel_check(cancel),
                     )
                     .ok_or(Error::Decode(crate::projection_delivery::Error::Budget))?;
                     (

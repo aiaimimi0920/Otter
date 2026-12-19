@@ -140,18 +140,17 @@ pub(super) unsafe fn snapshot(
     }
     // The current history may have changed since the gesture. Reject the
     // entire request rather than pinning only the entries still present.
-    let items = items
-        .into_iter()
-        .map(|(key, fallback)| {
-            let shot = view.data.by_key(&key).ok_or_else(unavailable)?;
-            Ok(RestoreEntry {
-                digest: shot.original_digest.clone(),
-                pending: shot.pending_original.clone(),
-                origin: shot.capture_origin(),
-                fallback,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let mut entries = Vec::with_capacity(items.len());
+    for (key, fallback) in items {
+        let shot = view.data.by_key(&key).ok_or_else(unavailable)?;
+        entries.push(RestoreEntry {
+            digest: shot.original_digest.clone(),
+            pending: shot.pending_original.clone(),
+            origin: shot.capture_origin(),
+            fallback,
+        });
+    }
+    let items = entries;
     Ok(Batch {
         profile_root: view.profile_root.clone(),
         center,
@@ -199,7 +198,7 @@ impl Batch {
         self,
         cancel: &AtomicBool,
     ) -> std::result::Result<Option<Vec<PreparedDocument>>, String> {
-        let stopped = || cancel.load(Ordering::Acquire);
+        let stopped = crate::blur::cancel_check(cancel);
         let mut prepared = Vec::with_capacity(self.items.len());
         let mut used = Vec::with_capacity(self.items.len());
         for item in self.items {

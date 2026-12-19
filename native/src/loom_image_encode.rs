@@ -236,8 +236,14 @@ impl PolishRequest {
         if !lease.grow_to(bytes.capacity()) {
             return Err(Fault::Limit);
         }
-        let meta = serde_json::json!({"version":1,"configId":caps.config_id,"requestId":id,
-            "redactionReviewed":self.reviewed,"systemPrompt":self.system_prompt,"userPrompt":self.user_prompt});
+        let meta = otter_core::json_obj_lit! {
+            "version" => 1,
+            "configId" => caps.config_id.as_str(),
+            "requestId" => id,
+            "redactionReviewed" => self.reviewed,
+            "systemPrompt" => self.system_prompt.as_str(),
+            "userPrompt" => self.user_prompt.as_str(),
+        };
         serde_json::to_writer(&mut *bytes, &meta).map_err(|_| Fault::Invalid)?;
         if bytes.len() > 65000 {
             return Err(Fault::Limit);
@@ -262,7 +268,11 @@ impl PolishRequest {
     }
 }
 
-pub(super) fn png(image: &Image, dst: impl Write, mask: bool, cancel: &Cancel) -> Result<()> {
+pub(super) fn png(image: &Image, mut dst: impl Write, mask: bool, cancel: &Cancel) -> Result<()> {
+    png_dyn(image, &mut dst, mask, cancel)
+}
+
+fn png_dyn(image: &Image, dst: &mut dyn Write, mask: bool, cancel: &Cancel) -> Result<()> {
     let mut encoder = png::Encoder::new(dst, image.width, image.height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
@@ -275,21 +285,12 @@ pub(super) fn png(image: &Image, dst: impl Write, mask: bool, cancel: &Cancel) -
         if cancel.is_stopped() {
             return Err(Fault::Stopped);
         }
-        for (dst, src) in row.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
-            let a = u32::from(src[3]);
-            let straight = |c| ((u32::from(c) * 255 + a / 2) / a).min(255) as u8;
-            if a == 0 || mask {
-                dst.copy_from_slice(&[0, 0, 0, src[3]]);
-            } else if a == 255 {
-                dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
-            } else {
-                dst.copy_from_slice(&[
-                    straight(src[2]),
-                    straight(src[1]),
-                    straight(src[0]),
-                    src[3],
-                ]);
+        if mask {
+            for (dst_px, src_px) in row.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+                dst_px.copy_from_slice(&[0, 0, 0, src_px[3]]);
             }
+        } else {
+            otter_core::pixel_alpha::unpremultiply_pbgra_to_rgba_row(source, &mut row);
         }
         stream.write_all(&row).map_err(|_| Fault::Limit)?;
     }

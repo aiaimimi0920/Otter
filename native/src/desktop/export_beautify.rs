@@ -121,7 +121,7 @@ fn shadow(
     let source = crate::pixels::Pixels::from_reserved(bytes, lease);
     // WHATWG Canvas shadows: standard deviation is shadowBlur/2, and shadow-color alpha applies after convolution.
     let sigma = settings.shadow_sigma;
-    crate::blur::region_scaled(
+    crate::blur::scaled::region_scaled_atomic(
         &source,
         source_size,
         crate::blur::Region {
@@ -132,7 +132,7 @@ fn shadow(
         },
         1.0,
         (sigma, sigma),
-        || cancel.load(Ordering::Acquire),
+        cancel,
     )
     .map(Some)
     .map_err(|error| {
@@ -192,7 +192,7 @@ pub(in crate::desktop) fn compose_scaled(
                 &inner.pixels,
                 (inner.width, inner.height),
                 (width, height),
-                || cancel.load(Ordering::Acquire),
+                crate::blur::cancel_check(cancel),
             )
             .map_err(|error| {
                 Error::new(

@@ -1,7 +1,7 @@
 //! Independent allowlist for declarative extension scenes; no image/script/resource nodes, and events retain only the same declared command.
 use crate::loom_extension_snapshot::text;
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 pub(super) fn sanitize(
     value: &Value,
     command: Option<&str>,
@@ -12,7 +12,7 @@ pub(super) fn sanitize(
         nodes: usize,
         clicks: usize,
         bytes: usize,
-        ids: BTreeSet<String>,
+        ids: HashSet<String>,
     }
     fn visit(
         value: &Value,
@@ -37,8 +37,8 @@ pub(super) fn sanitize(
         }
         budget.nodes -= 1;
         let mut result = Map::new();
-        result.insert("id".into(), id.into());
-        result.insert("type".into(), kind.into());
+        otter_core::btree::put_json(&mut result, "id", id.into());
+        otter_core::btree::put_json(&mut result, "type", kind.into());
         for key in ["props", "layout", "style", "accessibility"] {
             if let Some(value) = source.get(key) {
                 if !value.is_null() && !value.is_object() {
@@ -46,8 +46,8 @@ pub(super) fn sanitize(
                 }
                 budget.bytes = budget
                     .bytes
-                    .checked_sub(serde_json::to_vec(value).ok()?.len())?;
-                result.insert(key.into(), value.clone());
+                    .checked_sub(otter_core::json_utf8::to_vec(value).ok()?.len())?;
+                otter_core::btree::put_json(&mut result, key, value.clone());
             }
         }
         let mut children = Vec::new();
@@ -56,7 +56,7 @@ pub(super) fn sanitize(
                 children.push(visit(child, command, depth + 1, budget)?);
             }
         }
-        result.insert("children".into(), children.into());
+        otter_core::btree::put_json(&mut result, "children", children.into());
         if let Some(click) = source
             .get("events")
             .and_then(|e| e.get("click"))
@@ -64,7 +64,11 @@ pub(super) fn sanitize(
             .filter(|s| Some(*s) == command && budget.clicks > 0)
         {
             budget.clicks -= 1;
-            result.insert("events".into(), serde_json::json!({"click":click}));
+            otter_core::btree::put_json(
+                &mut result,
+                "events",
+                otter_core::json_obj_lit! { "click" => click },
+            );
         }
         Some(Value::Object(result))
     }
@@ -72,12 +76,12 @@ pub(super) fn sanitize(
         nodes: if attached { 512 } else { 64 },
         clicks: if attached { 256 } else { 16 },
         bytes: if attached { 256 * 1024 } else { 16 * 1024 },
-        ids: BTreeSet::new(),
+        ids: HashSet::new(),
     };
     let mut scene = visit(value, command, 0, &mut budget)?;
     if let Some(visible) = visible {
         if !scene.get("props").is_some_and(Value::is_object) {
-            scene["props"] = serde_json::json!({});
+            scene["props"] = Value::Object(Map::new());
         }
         scene["props"]["visible"] = visible.into();
     }
@@ -99,12 +103,12 @@ pub(super) fn outline_ocr_blocks(scene: &mut Value) {
             continue;
         }
         if !child.get("style").is_some_and(Value::is_object) {
-            child["style"] = serde_json::json!({});
+            child["style"] = Value::Object(Map::new());
         }
         let style = child["style"].as_object_mut().unwrap();
         if style.get("borderColor").is_none_or(Value::is_null) {
-            style.insert("borderColor".into(), "rgba(66,200,222,0.58)".into());
-            style.insert("borderWidth".into(), 1.into());
+            otter_core::btree::put_json(style, "borderColor", "rgba(66,200,222,0.58)".into());
+            otter_core::btree::put_json(style, "borderWidth", 1.into());
         }
     }
 }

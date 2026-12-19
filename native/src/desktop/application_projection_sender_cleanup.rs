@@ -1,9 +1,9 @@
 //! Sender cleanup first persists revocation in the background, then unlinks through the original Job using current original device authorization; bounded failure backoff preserves all source content.
 use super::*;
 use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify};
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     sync::{atomic::AtomicBool, Arc},
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 struct Entry {
@@ -133,12 +133,10 @@ impl Owner {
                 let worker = request.clone();
                 let ready = Arc::new(AtomicBool::new(false));
                 let signal = ready.clone();
-                match std::thread::Builder::new()
-                    .name("otter-sender-cancel".into())
-                    .spawn(move || {
-                        let _done = CompletionSignal::new(signal, notify);
-                        worker.cancel()
-                    }) {
+                match spawn_typed("otter-sender-cancel", move || {
+                    let _done = CompletionSignal::new(signal, notify);
+                    worker.cancel()
+                }) {
                     Ok(thread) => {
                         self.mark = Some(Mark {
                             request,
@@ -310,7 +308,7 @@ impl Application {
 mod tests {
     use super::*;
     use crate::projection_delivery::sender::tests::{prepare, selection, setup};
-    use std::{os::windows::io::AsRawHandle, sync::mpsc};
+    use std::sync::mpsc;
     use windows::Win32::System::Threading::WaitForSingleObject;
 
     #[test]

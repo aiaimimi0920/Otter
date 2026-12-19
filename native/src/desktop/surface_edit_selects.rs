@@ -18,7 +18,7 @@ pub(super) struct Field {
     placement: Option<Placement>,
 }
 impl Mount {
-    fn retain_select_intents(&mut self, nodes: &BTreeMap<&str, &Node>) {
+    fn retain_select_intents(&mut self, nodes: &HashMap<&str, &Node>) {
         self.intents.retain(|id| {
             if nodes
                 .get(id)
@@ -36,8 +36,8 @@ impl Mount {
         &mut self,
         parent: HWND,
         presentation: &Presentation,
-        nodes: &BTreeMap<&str, &Node>,
-        contracts: &BTreeMap<&str, [u8; 32]>,
+        nodes: &HashMap<&str, &Node>,
+        contracts: &HashMap<&str, [u8; 32]>,
         dpi: u32,
     ) -> Result<()> {
         let previous_count = self.selects.len();
@@ -198,7 +198,7 @@ mod tests {
             switch_session::Session::new(old.root(), [0; 32]).unwrap(),
         );
         assert!(mount.intents.push("same", Phase::Change, "true"));
-        let mut nodes = BTreeMap::new();
+        let mut nodes = HashMap::new();
         collect(next.root(), &mut nodes);
         mount.retain_select_intents(&nodes);
         assert!(mount.intents.front().is_none());

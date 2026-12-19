@@ -1,7 +1,7 @@
 //! Traditional delivery contract; publish after complete validation without copying credentials, and receipt does not mean persistence/presentation.
 use serde::{Deserialize, Serialize};
 #[path = "projection_envelope.rs"]
-mod envelope;
+pub(crate) mod envelope;
 pub use envelope::Envelope;
 #[cfg(windows)]
 #[path = "projection_accept.rs"]
@@ -32,6 +32,13 @@ mod inbox_decode;
 pub const MAX_JSON: usize = 1024 * 1024;
 pub const MAX_INVITATIONS: usize = 64;
 
+/// Callers enforce their own wire limits first. Validate UTF-8 once and use the
+/// same borrowed JSON reader as stored envelopes, without copying inline images.
+pub(crate) fn decode_enveloped<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, Error> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::Json)?;
+    serde_json::from_str(text).map_err(|_| Error::Json)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Limit,
@@ -47,12 +54,19 @@ pub enum Error {
     Budget,
     Stopped,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InboxPolicy {
     Disabled,
     Confirm,
     Auto,
+}
+otter_core::impl_json_enum! {
+    for InboxPolicy {
+        "disabled" => Disabled,
+        "confirm" => Confirm,
+        "auto" => Auto,
+    }
 }
 #[derive(Clone, Debug)]
 pub struct Invitation {
@@ -91,9 +105,10 @@ impl Invitation {
             return Err(Error::AlreadyAccepted);
         }
         // Rejection grants no receive rights; expired invitations may still be recorded/cleaned by servers, without accept deadlines.
-        serde_json::to_vec(&serde_json::json!({
-            "projectionId":self.envelope.projection_id(), "status":"rejected"
-        }))
+        crate::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "projectionId" => self.envelope.projection_id(),
+            "status" => "rejected",
+        })
         .map_err(|_| Error::Json)
     }
 }
@@ -118,11 +133,15 @@ pub(crate) fn receipt(bytes: &[u8]) -> Result<(), Error> {
     if bytes.len() > MAX_JSON {
         return Err(Error::Limit);
     }
-    #[derive(Deserialize)]
     struct Receipt {
         recorded: bool,
     }
-    let receipt: Receipt = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+    otter_core::impl_json_object! {
+        for Receipt (allow_unknown) {
+            req "recorded" => recorded: bool,
+        }
+    }
+    let receipt: Receipt = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)?;
     if receipt.recorded {
         Ok(())
     } else {
@@ -132,8 +151,10 @@ pub(crate) fn receipt(bytes: &[u8]) -> Result<(), Error> {
 /// Unlink only reduces privileges; still bind original HTTPS origin strictly and let protocol owners uniformly validate envelopes.
 pub(crate) fn unlink_body(envelope: &Envelope, origin: &str) -> Result<Vec<u8>, Error> {
     envelope.validate(origin)?;
-    serde_json::to_vec(&serde_json::json!({"projectionId": envelope.projection_id()}))
-        .map_err(|_| Error::Json)
+    crate::json_utf8::to_vec(&otter_core::json_obj_lit! {
+        "projectionId" => envelope.projection_id(),
+    })
+    .map_err(|_| Error::Json)
 }
 #[cfg(windows)]
 pub(crate) fn displayed_body(
@@ -145,9 +166,10 @@ pub(crate) fn displayed_body(
     if intent.device() != device {
         return Err(Error::Response);
     }
-    serde_json::to_vec(&serde_json::json!({
-        "projectionId":intent.envelope().projection_id(), "status":"displayed"
-    }))
+    crate::json_utf8::to_vec(&otter_core::json_obj_lit! {
+        "projectionId" => intent.envelope().projection_id(),
+        "status" => "displayed",
+    })
     .map_err(|_| Error::Json)
 }
 #[cfg(test)]

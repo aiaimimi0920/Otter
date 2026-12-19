@@ -142,3 +142,23 @@ fn duplicate_call_arguments_are_rejected() {
             &[("name", "first".into()), ("name", "second".into())],
         );
 }
+
+#[test]
+fn embedded_catalogs_defer_chinese_bundle_until_requested() {
+    let embedded = Catalogs::embedded().unwrap();
+    assert!(!embedded.chinese_is_loaded());
+    let en = embedded.format(
+        DisplayLanguage::English,
+        "app-loom-not-connected",
+        &[("error", "Discovery".into())],
+    );
+    assert!(en.contains("Discovery"));
+    assert!(!embedded.chinese_is_loaded());
+    let zh = embedded.format(
+        DisplayLanguage::SimplifiedChinese,
+        "app-loom-not-connected",
+        &[("error", "Discovery".into())],
+    );
+    assert!(zh.contains("Discovery") && zh != en);
+    assert!(embedded.chinese_is_loaded());
+}

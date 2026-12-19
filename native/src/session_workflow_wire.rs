@@ -1,9 +1,6 @@
 //! Loom workflow-control request encoding; borrow large snapshot fields without sending or inferring connection permission.
 use super::{check, Error};
-use std::{
-    io::Write,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::AtomicBool;
 
 pub(super) fn validate_request_id(id: &str) -> Result<(), Error> {
     if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
@@ -51,47 +48,14 @@ pub(super) fn encode<T: serde::Serialize>(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, Error> {
-    struct Bounded<'a> {
-        bytes: Vec<u8>,
-        limit: usize,
-        cancel: &'a AtomicBool,
-    }
-    impl Write for Bounded<'_> {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if self.cancel.load(Ordering::Acquire)
-                || bytes.len() > self.limit.saturating_sub(self.bytes.len())
-            {
-                return Err(std::io::Error::other(
-                    "workflow request cancelled or over budget",
-                ));
-            }
-            let needed = self.bytes.len() + bytes.len();
-            if needed > self.bytes.capacity() {
-                // Bounded geometric growth avoids reallocating/copying large payloads for every short serde write.
-                let capacity = needed
-                    .max(self.bytes.capacity().saturating_mul(2).max(256))
-                    .min(self.limit);
-                self.bytes
-                    .try_reserve_exact(capacity - self.bytes.len())
-                    .map_err(std::io::Error::other)?;
-            }
-            self.bytes.extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
     check(cancel)?;
-    let mut writer = Bounded {
-        bytes: Vec::new(),
-        limit: limit.min(crate::session_document::MAX_SESSION_BYTES),
-        cancel,
-    };
-    let encoded = serde_json::to_writer(&mut writer, value);
+    let mut bytes = Vec::new();
+    let cap = limit.min(crate::session_document::MAX_SESSION_BYTES);
+    let encoded =
+        crate::json_utf8::JsonByteLimit::vec_cancellable(cap, &mut bytes, cancel).write_json(value);
     check(cancel)?;
     encoded.map_err(|_| Error::Budget)?;
-    Ok(writer.bytes)
+    Ok(bytes)
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]

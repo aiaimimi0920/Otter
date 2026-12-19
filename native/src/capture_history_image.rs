@@ -57,21 +57,15 @@ pub(crate) fn encode(image: &Image) -> Result<String, String> {
     }
     let _lease =
         crate::pixels::reserve(image.pixels.len()).ok_or("History encoding budget exhausted")?;
-    let mut rgba = vec![0u8; image.pixels.len()];
-    for (src, dst) in image.pixels.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
-        for (target, source) in [2, 1, 0].into_iter().enumerate() {
-            dst[target] = if src[3] == 0 {
-                0
-            } else {
-                ((u32::from(src[source]) * 255 + u32::from(src[3]) / 2) / u32::from(src[3]))
-                    .min(255) as u8
-            };
-        }
-        dst[3] = src[3];
-    }
+    let mut rgba = image.pixels.to_vec();
+    otter_core::pixel_alpha::unpremultiply_pbgra_to_rgba_in_place(&mut rgba);
     let mut bytes = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
+        let mut encoder = png::Encoder::new(
+            &mut bytes as &mut dyn std::io::Write,
+            image.width,
+            image.height,
+        );
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder

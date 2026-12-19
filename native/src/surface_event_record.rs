@@ -13,8 +13,8 @@ pub const MAX_RECORDS: usize = 32;
 #[path = "surface_event_batch_record.rs"]
 mod batch;
 pub use batch::BatchHint;
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Record {
     attachment: Attachment,
     event_id: String,
@@ -25,16 +25,38 @@ pub struct Record {
     presentation: Stage,
     result_revision: Option<u64>,
     decision: Option<DecisionHint>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     batch: Option<BatchHint>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Record (deny_unknown) {
+        req "attachment" => attachment: Attachment,
+        req "eventId" => event_id: String,
+        req "baseRevision" => base_revision: u64,
+        req "attempted" => attempted: bool,
+        def "ack" => ack: Option<AckHint>,
+        req "convergence" => convergence: Stage,
+        req "presentation" => presentation: Stage,
+        def "resultRevision" => result_revision: Option<u64>,
+        def "decision" => decision: Option<DecisionHint>,
+        def "batch" => batch: Option<BatchHint>,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DecisionHint {
     confirmation_id: String,
     approved: bool,
     attempted: bool,
     confirmed: bool,
+}
+otter_core::impl_json_object! {
+    for DecisionHint (deny_unknown) {
+        req "confirmationId" => confirmation_id: String,
+        req "approved" => approved: bool,
+        req "attempted" => attempted: bool,
+        req "confirmed" => confirmed: bool,
+    }
 }
 impl DecisionHint {
     fn from_decision(decision: &crate::surface_confirmation::Decision) -> Self {
@@ -58,14 +80,21 @@ impl DecisionHint {
         self.confirmed
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AckHint {
     request_id: String,
     accepted: bool,
     status: Status,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+otter_core::impl_json_object! {
+    for AckHint (deny_unknown) {
+        req "requestId" => request_id: String,
+        req "accepted" => accepted: bool,
+        req "status" => status: Status,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "state",
     content = "revision",
@@ -77,11 +106,66 @@ pub enum Stage {
     Failed,
     Succeeded(u64),
 }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+impl<'de> Deserialize<'de> for Stage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StageVisitor;
+        impl<'de> serde::de::Visitor<'de> for StageVisitor {
+            type Value = Stage;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("adjacently tagged Stage")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                use serde::de::Error as _;
+                let mut state: Option<std::borrow::Cow<'de, str>> = None;
+                let mut revision: Option<u64> = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "state" => {
+                            if state.replace(map.next_value()?).is_some() {
+                                return Err(A::Error::duplicate_field("state"));
+                            }
+                        }
+                        "revision" => {
+                            if revision.replace(map.next_value()?).is_some() {
+                                return Err(A::Error::duplicate_field("revision"));
+                            }
+                        }
+                        other => {
+                            return Err(A::Error::unknown_field(other, &["state", "revision"]))
+                        }
+                    }
+                }
+                let state = state.ok_or_else(|| A::Error::missing_field("state"))?;
+                match (state.as_ref(), revision) {
+                    ("notStarted", None) => Ok(Stage::NotStarted),
+                    ("failed", None) => Ok(Stage::Failed),
+                    ("notStarted" | "failed", Some(_)) => {
+                        Err(A::Error::unknown_field("revision", &["state"]))
+                    }
+                    ("succeeded", Some(rev)) => Ok(Stage::Succeeded(rev)),
+                    ("succeeded", None) => Err(A::Error::missing_field("revision")),
+                    (other, _) => Err(A::Error::unknown_variant(
+                        other,
+                        &["notStarted", "failed", "succeeded"],
+                    )),
+                }
+            }
+        }
+        deserializer.deserialize_map(StageVisitor)
+    }
+}
 struct Envelope {
     version: u32,
     records: Vec<Record>,
+}
+otter_core::impl_json_object! {
+    for Envelope (deny_unknown) {
+        req "version" => version: u32,
+        req "records" => records: Vec<Record>,
+    }
 }
 impl Record {
     fn new(event: &ClickEvent, ack: Option<&Ack>, convergence: Stage, presentation: Stage) -> Self {
@@ -232,10 +316,10 @@ pub fn encode(records: &[Record]) -> io::Result<Vec<u8>> {
         record.validate()?;
     }
     batch::validate_groups(records)?;
-    let bytes = serde_json::to_vec(&Envelope {
-        version: 1,
-        records: records.to_vec(),
-    })
+    let bytes = otter_core::json_vec_obj! {
+        "version" => 1u32,
+        "records" => records,
+    }
     .map_err(io::Error::other)?;
     if bytes.len() > MAX_BYTES {
         return Err(invalid());
@@ -246,7 +330,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Vec<Record>> {
     if bytes.len() > MAX_BYTES {
         return Err(invalid());
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(io::Error::other)?;
     if envelope.version != 1 || envelope.records.len() > MAX_RECORDS {
         return Err(invalid());
     }

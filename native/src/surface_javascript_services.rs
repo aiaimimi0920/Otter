@@ -30,6 +30,13 @@ pub(super) struct Options {
 impl Session {
     /// For authorized background owners only; this API verifies no signatures and creates no network/device credentials.
     pub fn mount_serviced(input: Mount, stopped: &impl Fn() -> bool) -> io::Result<(Self, Frame)> {
+        Self::mount_worker(input, stopped)
+    }
+    // Share the launch transaction across owners. The borrowed stop check is never stored in Session.
+    pub(super) fn mount_worker(
+        input: Mount,
+        stopped: &dyn Fn() -> bool,
+    ) -> io::Result<(Self, Frame)> {
         Self::mount_options(
             input.binding,
             input.source,
@@ -41,12 +48,12 @@ impl Session {
                 dispatcher: input.dispatcher,
                 allow_results: input.allow_results,
             },
-            stopped,
+            &stopped,
             |endpoint, deadline| {
                 worker::start(
                     endpoint,
                     deadline,
-                    stopped,
+                    &stopped,
                     worker::Policy {
                         suffix: if cfg!(test) {
                             " --exact surface_javascript_worker::tests::javascript_worker_entry --ignored --nocapture"

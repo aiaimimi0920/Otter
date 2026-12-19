@@ -13,7 +13,7 @@ use std::{
 #[cfg(test)]
 #[path = "surface_webp_wire_tests.rs"]
 mod wire_tests;
-pub(super) fn decode(bytes: &[u8], stopped: &impl Fn() -> bool) -> Result<Image> {
+pub(in crate::image_decode) fn decode(bytes: &[u8], stopped: &impl Fn() -> bool) -> Result<Image> {
     run(bytes, stopped).map_err(|e| Error::new(E_INVALIDARG, format!("Surface WebP decode: {e}")))
 }
 fn run(bytes: &[u8], stopped: &impl Fn() -> bool) -> io::Result<Image> {

@@ -37,9 +37,7 @@ pub(super) unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<bool> {
     if let Some(Ok(())) = &p.preview.result {
         p.settled_size_text = Some(p.preview.estimated_bytes.map_or_else(
             || crate::ui_text::text("export-preview-ready").into(),
-            |bytes| {
-                crate::ui_text::format("export-size-estimated", &[("bytes", (bytes as f64).into())])
-            },
+            |bytes| crate::ui_text::format1("export-size-estimated", "bytes", bytes as f64),
         ));
         p.pending_since = None;
     }
@@ -47,9 +45,7 @@ pub(super) unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<bool> {
         err.clone()
     } else {
         match &p.preview.result {
-            Some(Err(e)) => {
-                crate::ui_text::format("export-size-failed", &[("error", e.clone().into())])
-            }
+            Some(Err(e)) => crate::ui_text::format1("export-size-failed", "error", e.as_str()),
             Some(Ok(_)) => p.settled_size_text.clone().unwrap_or_default(),
             None => {
                 let debounce = p

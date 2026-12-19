@@ -21,7 +21,14 @@ impl Stamp {
             .map_err(|_| crate::ui_text::text("integration-art-input-id-failed"))?;
         units.extend(upstream.into_iter().cloned());
         // Sort only member indices; edge evidence retains the original workspace order.
-        units.sort_unstable();
+        let mut keys: Vec<(u64, &str, usize)> = units
+            .iter()
+            .enumerate()
+            .map(|(i, u)| (0, u.as_str(), i))
+            .collect();
+        otter_core::sort::by_u64_str(&mut keys);
+        let mut order: Vec<usize> = keys.into_iter().map(|(_, _, i)| i).collect();
+        otter_core::sort::apply_permutation(&mut units, &mut order);
         let count = workspace
             .links()
             .iter()

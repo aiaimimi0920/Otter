@@ -25,7 +25,7 @@ impl Read {
         }
         let invitation = ticket.invitation();
         invitation.validate_for(origin)?;
-        let wire: Wire<'_> = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let wire: Wire<'_> = super::super::decode_enveloped(bytes)?;
         wire.envelope.validate(ticket.envelope().origin())?;
         if &wire.envelope != ticket.envelope()
             || !invitation.response_route(

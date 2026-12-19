@@ -7,13 +7,46 @@ use crate::{
     viewport::checked_image_bytes,
 };
 
+#[inline(never)]
+pub fn compose_in_frame_atomic(
+    layers: &Layers,
+    frame: Option<Rect>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    compose_in_frame_ref(layers, frame, &crate::blur::cancel_check(cancel))
+}
+
+#[inline(never)]
+pub fn compose_in_frames_atomic(
+    layers: &Layers,
+    base_projection: Option<crate::image_projection::Projection>,
+    annotation_frame: Option<Rect>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    compose_in_frames_ref(
+        layers,
+        base_projection,
+        annotation_frame,
+        &crate::blur::cancel_check(cancel),
+    )
+}
+
 pub fn compose_in_frame(
     layers: &Layers,
     frame: Option<Rect>,
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixels, BlurError> {
+    compose_in_frame_ref(layers, frame, &cancelled)
+}
+
+#[inline(never)]
+pub fn compose_in_frame_ref(
+    layers: &Layers,
+    frame: Option<Rect>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Pixels, BlurError> {
     let Some(frame) = frame else {
-        return super::raster_source::compose(layers, cancelled);
+        return super::raster_source::compose_ref(layers, cancelled);
     };
     let bytes = checked_image_bytes(layers.size.0, layers.size.1).ok_or(BlurError::InvalidInput)?;
     if !layers.valid()
@@ -45,7 +78,7 @@ pub fn compose_in_frame(
                 height: layers.size.1 as f64,
             })
     {
-        return super::raster_source::compose(layers, cancelled);
+        return super::raster_source::compose_ref(layers, cancelled);
     }
     let mut lease = pixels::reserve(bytes).ok_or(BlurError::BudgetExceeded)?;
     let mut output = Vec::new();
@@ -56,110 +89,25 @@ pub fn compose_in_frame(
         return Err(BlurError::BudgetExceeded);
     }
     output.extend_from_slice(&layers.base);
-    let (width, height) = layers.size;
     let (aw, ah) = layers.annotation_dimensions();
-    let right_edge = frame.x + frame.width;
-    let bottom_edge = frame.y + frame.height;
-    let cols = crate::image_projection::covered_pixels(frame.x, right_edge, width);
-    let rows = if cols.is_empty() {
-        0..0
-    } else {
-        crate::image_projection::covered_pixels(frame.y, bottom_edge, height)
+    // Sample the whole annotation texture, not the base image's crop.
+    let projection = crate::image_projection::Projection {
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: f64::from(aw),
+            height: f64::from(ah),
+        },
+        target: frame,
     };
-    // Performance audit optimization:
-    // Precompute row-invariant column sample coordinates `(x0_b, x1_b, fx, right - left)` once under a temporary
-    // pixel-budget lease (with inline fallback on budget pressure) instead of executing `/ frame.width` per pixel.
-    let col_sample = |x: u32| -> Option<(usize, usize, f64, f64)> {
-        let left = (x as f64).max(frame.x);
-        let right = (x as f64 + 1.0).min(right_edge);
-        if right <= left {
-            return None;
-        }
-        let sx = (((left + right) * 0.5 - frame.x) * aw as f64 / frame.width - 0.5)
-            .clamp(0.0, aw as f64 - 1.0);
-        let x0 = sx.floor() as u32;
-        let x1 = (x0 + 1).min(aw - 1);
-        Some((
-            x0 as usize * 4,
-            x1 as usize * 4,
-            sx - x0 as f64,
-            right - left,
-        ))
-    };
-    let table_bytes = cols.len() * std::mem::size_of::<Option<(usize, usize, f64, f64)>>();
-    let x_table = (!rows.is_empty() && table_bytes > 0)
-        .then(|| {
-            let mut table_lease = pixels::reserve(table_bytes)?;
-            let mut vec = Vec::new();
-            vec.try_reserve_exact(cols.len()).ok()?;
-            if !table_lease
-                .grow_to(vec.capacity() * std::mem::size_of::<Option<(usize, usize, f64, f64)>>())
-            {
-                return None;
-            }
-            for x in cols.clone() {
-                vec.push(col_sample(x));
-            }
-            Some((vec, table_lease))
-        })
-        .flatten();
-    let aw_bytes = aw as usize * 4;
-    let out_stride = width as usize * 4;
-    for y in rows {
-        if cancelled() {
-            return Err(BlurError::Cancelled);
-        }
-        let top = (y as f64).max(frame.y);
-        let bottom = (y as f64 + 1.0).min(bottom_edge);
-        let height_cov = bottom - top;
-        if height_cov <= 0.0 {
-            continue;
-        }
-        let sy = (((top + bottom) * 0.5 - frame.y) * ah as f64 / frame.height - 0.5)
-            .clamp(0.0, ah as f64 - 1.0);
-        let y0 = sy.floor() as usize;
-        let y1 = (y0 + 1).min(ah as usize - 1);
-        let fy = sy - y0 as f64;
-        let wy0 = 1.0 - fy;
-        let row0 = &overlay[y0 * aw_bytes..(y0 + 1) * aw_bytes];
-        let row1 = &overlay[y1 * aw_bytes..(y1 + 1) * aw_bytes];
-        let base_row = &layers.base[y as usize * out_stride..(y as usize + 1) * out_stride];
-        let out_row = &mut output[y as usize * out_stride..(y as usize + 1) * out_stride];
-        for (idx, x) in cols.clone().enumerate() {
-            let sample = match &x_table {
-                Some((vec, _)) => vec[idx],
-                None => col_sample(x),
-            };
-            let Some((x0_b, x1_b, fx, width_cov)) = sample else {
-                continue;
-            };
-            let coverage = width_cov * height_cov;
-            let wx0 = 1.0 - fx;
-            let p00 = &row0[x0_b..x0_b + 4];
-            let p10 = &row0[x1_b..x1_b + 4];
-            let p01 = &row1[x0_b..x0_b + 4];
-            let p11 = &row1[x1_b..x1_b + 4];
-            let mut sampled = [0u32; 4];
-            for (channel, value) in sampled.iter_mut().enumerate() {
-                let a = p00[channel] as f64 * wx0 + p10[channel] as f64 * fx;
-                let b = p01[channel] as f64 * wx0 + p11[channel] as f64 * fx;
-                *value = ((a * wy0 + b * fy) * coverage).round().clamp(0.0, 255.0) as u32;
-            }
-            if sampled == [0; 4] {
-                continue;
-            }
-            let px_off = x as usize * 4;
-            let keep = 255 - sampled[3];
-            for channel in 0..4 {
-                out_row[px_off + channel] = (sampled[channel]
-                    + (base_row[px_off + channel] as u32 * keep + 127) / 255)
-                    .min(255) as u8;
-            }
-        }
-    }
-    if cancelled() {
-        return Err(BlurError::Cancelled);
-    }
+    crate::raster_projection::sample_into::<true>(
+        overlay,
+        (aw, ah),
+        &mut output,
+        layers.size,
+        projection,
+        cancelled,
+    )?;
     Ok(Pixels::from_reserved(output, lease))
 }
 
@@ -170,8 +118,18 @@ pub fn compose_in_frames(
     annotation_frame: Option<Rect>,
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixels, BlurError> {
+    compose_in_frames_ref(layers, base_projection, annotation_frame, &cancelled)
+}
+
+#[inline(never)]
+pub fn compose_in_frames_ref(
+    layers: &Layers,
+    base_projection: Option<crate::image_projection::Projection>,
+    annotation_frame: Option<Rect>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Pixels, BlurError> {
     let Some(frame) = base_projection else {
-        return compose_in_frame(layers, annotation_frame, cancelled);
+        return compose_in_frame_ref(layers, annotation_frame, cancelled);
     };
     if let Some((x, y)) = frame.density_for(layers.size) {
         let annotation_frame = annotation_frame.map(|r| Rect {
@@ -180,19 +138,19 @@ pub fn compose_in_frames(
             width: r.width * x,
             height: r.height * y,
         });
-        return compose_in_frame(layers, annotation_frame, cancelled);
+        return compose_in_frame_ref(layers, annotation_frame, cancelled);
     }
     if !layers.valid() {
         return Err(BlurError::InvalidInput);
     }
-    let base = crate::raster_projection::project_region(
+    let base = crate::raster_projection::project_region_ref(
         &layers.base,
         layers.size,
         layers.size,
         frame,
-        &cancelled,
+        cancelled,
     )?;
-    compose_in_frame(
+    compose_in_frame_ref(
         &Layers {
             base,
             ..layers.clone()

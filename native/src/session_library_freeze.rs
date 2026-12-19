@@ -28,7 +28,8 @@ pub(super) fn capture<'a>(
     if snapshot.len() > crate::session_document::MAX_SESSION_BYTES {
         return Err("Frozen sticker exceeds byte budget".into());
     }
-    let window: Window<'_> = serde_json::from_slice(snapshot).map_err(|error| error.to_string())?;
+    let window: Window<'_> =
+        crate::json_utf8::from_slice(snapshot).map_err(|error| error.to_string())?;
     if window.id != unit.as_str() || !window.valid() {
         return Err("Invalid frozen source identity or geometry".into());
     }

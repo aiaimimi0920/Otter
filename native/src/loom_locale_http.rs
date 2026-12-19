@@ -4,7 +4,7 @@ use crate::loom_locale_protocol::{Report, Snapshot, MAX_JSON};
 
 impl Control<'_> {
     pub(crate) fn report_locale(&self, loom: &str, report: &Report<'_>) -> Result<Snapshot, Error> {
-        let body = serde_json::to_vec(report).map_err(|_| Error::Input)?;
+        let body = otter_core::json_utf8::to_vec(report).map_err(|_| Error::Input)?;
         if body.len() > MAX_JSON {
             return Err(Error::Input);
         }

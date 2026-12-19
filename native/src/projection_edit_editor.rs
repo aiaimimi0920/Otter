@@ -5,7 +5,9 @@ use crate::{
     session_vectors::{self, TextMetrics},
     text_annotation::TextAnnotation,
 };
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 #[path = "projection_edit_editor_fields.rs"]
 mod fields;
 
@@ -55,7 +57,12 @@ fn prepare_in(
     mut measure: impl FnMut(&TextAnnotation) -> Result<TextMetrics, session_vectors::Error>,
 ) -> Result<Prepared, Error> {
     let local = view.local_objects().map_err(Error::View)?;
-    let raw = serde_json::value::to_raw_value(&json!({"serialCounter":target.serial_count(),"elements":local.values().collect::<Vec<_>>()})).map_err(|_| Error::Limit)?;
+    let elements = local.values().collect::<Vec<_>>();
+    let raw = otter_core::json_raw_obj! {
+        "elements" => elements,
+        "serialCounter" => target.serial_count(),
+    }
+    .map_err(|_| Error::Limit)?;
     let mut restored = session_vectors::restore_with_text(Some(&raw), &mut measure)
         .map_err(Error::Read)?
         .editor;
@@ -65,8 +72,12 @@ fn prepare_in(
             &mut measure,
             Some(mapping.inverse().map_err(Error::Write)?),
         )?;
-        let raw = serde_json::value::to_raw_value(&json!({"serialCounter":target.serial_count(),"elements":local.values().collect::<Vec<_>>()}))
-            .map_err(|_| Error::Limit)?;
+        let elements = local.values().collect::<Vec<_>>();
+        let raw = otter_core::json_raw_obj! {
+            "elements" => elements,
+            "serialCounter" => target.serial_count(),
+        }
+        .map_err(|_| Error::Limit)?;
         restored = session_vectors::restore_with_text(Some(&raw), &mut measure)
             .map_err(Error::Read)?
             .editor;
@@ -157,14 +168,14 @@ impl Bridge {
         let current = encoded(editor, &mut measure, self.mapping)?;
         let original = self.source.local_objects().map_err(Error::View)?;
         // Share canonical hierarchy plans; assign new values in actual Editor order and renumber all on overflow.
-        let order = crate::session_vector_write::OrderPlan::new(editor, original.values());
+        let mut order = crate::session_vector_write::order::layers(editor, original.values());
         let mut result = Objects::new();
         for (index, stroke) in editor.elements().iter().enumerate() {
             let id = stroke.annotation_id();
             let current = current.get(id).ok_or(Error::Identity)?;
             let mut value = fields::merge(original.get(id), self.expected.get(id), Some(current))
                 .ok_or(Error::Unsupported)?;
-            value["zIndex"] = order.value(id, index);
+            value["zIndex"] = order.take(index);
             fields::wire(&mut value)?;
             result.insert(id.to_owned(), value);
         }
@@ -208,18 +219,15 @@ fn encoded(
     if bytes.len() > super::MAX_BYTES * 4 {
         return Err(Error::Limit);
     }
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Unsupported)?;
-    value["elements"]
-        .as_array()
-        .ok_or(Error::Unsupported)?
-        .iter()
-        .map(|v| {
-            Ok((
-                v["id"].as_str().ok_or(Error::Unsupported)?.to_owned(),
-                v.clone(),
-            ))
-        })
-        .collect()
+    let mut value: Value = crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Unsupported)?;
+    let Value::Array(elements) = value.get_mut("elements").ok_or(Error::Unsupported)?.take() else {
+        return Err(Error::Unsupported);
+    };
+    otter_core::btree::try_map(
+        elements
+            .into_iter()
+            .map(|v| Ok((v["id"].as_str().ok_or(Error::Unsupported)?.to_owned(), v))),
+    )
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "projection_edit_editor_tests.rs"]

@@ -24,6 +24,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ME
 pub(super) const UPDATE: u32 = WM_APP + 0x663;
 pub(super) type Grid = [Option<[u8; 3]>; 225];
 pub(super) struct Hud {
+    owner: HWND,
+    window_created: Cell<bool>,
     sampler: OnceCell<Option<sampler::Sampler>>,
     samples: Arc<sampler::Shared>,
     picture: Rc<paint::Picture>,
@@ -35,6 +37,31 @@ pub(super) struct Hud {
 impl Hud {
     pub(super) unsafe fn new(owner: HWND) -> Result<Self> {
         let displays = super::capture_monitors::snapshot()?;
+        let samples = sampler::Shared::new();
+        let picture = Rc::new(paint::Picture::new(samples.clone()));
+        // Defer popup HWND + synchronous DWM WDA_EXCLUDEFROMCAPTURE setup until the
+        // user actually unhides the loupe (Z / W), keeping default overlay show free
+        // of an unused compositor round-trip while still protecting before first show.
+        Ok(Self {
+            owner,
+            window_created: Cell::new(false),
+            sampler: OnceCell::new(),
+            samples,
+            picture,
+            displays,
+            hidden: Cell::new(true),
+            queued: Cell::new(false),
+            lock_serial: Cell::new(0),
+        })
+    }
+    pub(super) unsafe fn ensure_window(&self) -> Result<HWND> {
+        let existing = self.picture.window.get();
+        if !existing.is_invalid() {
+            return Ok(existing);
+        }
+        if self.window_created.get() || !IsWindow(Some(self.owner)).as_bool() {
+            return Err(Error::new(E_ABORT, "Picker HUD owner closed"));
+        }
         let window = Window(CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
             w!("STATIC"),
@@ -44,7 +71,7 @@ impl Hud {
             0,
             1,
             1,
-            Some(owner),
+            Some(self.owner),
             None,
             None,
             None,
@@ -52,22 +79,14 @@ impl Hud {
         SetPropW(window.0, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
         SetWindowDisplayAffinity(window.0, WDA_EXCLUDEFROMCAPTURE)?;
         SetLayeredWindowAttributes(window.0, COLORREF(0), 255, LWA_ALPHA)?;
-        let samples = sampler::Shared::new();
-        let picture = Rc::new(paint::Picture::new(samples.clone()));
-        paint::attach(window.0, picture.clone())?;
-        picture.window.set(window.0);
+        paint::attach(window.0, self.picture.clone())?;
+        let hwnd = window.0;
+        self.picture.window.set(hwnd);
+        self.window_created.set(true);
         // WM_NCDESTROY clears the shared identity even if Windows destroys an
         // owned popup first. No later drop may destroy a recycled HWND.
         std::mem::forget(window);
-        Ok(Self {
-            sampler: OnceCell::new(),
-            samples,
-            picture,
-            displays,
-            hidden: Cell::new(true),
-            queued: Cell::new(false),
-            lock_serial: Cell::new(0),
-        })
+        Ok(hwnd)
     }
     pub(super) fn hwnd(&self) -> HWND {
         self.picture.window.get()
@@ -79,7 +98,10 @@ impl Hud {
     pub(super) unsafe fn hide(&self) {
         self.picture.placement.set(None);
         self.picture.pending.set(None);
-        let _ = ShowWindow(self.hwnd(), SW_HIDE);
+        let hwnd = self.hwnd();
+        if !hwnd.is_invalid() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
     }
     pub(super) fn show(&self) {
         self.hidden.set(false);
@@ -234,7 +256,7 @@ impl Hud {
             x: pointer.x.saturating_sub(7),
             y: pointer.y.saturating_sub(7),
         };
-        let hwnd = self.hwnd();
+        let hwnd = self.ensure_window()?;
         self.picture
             .placement
             .set(Some((monitor, pointer, selection)));
@@ -393,11 +415,17 @@ fn loupe_defaults_to_hidden_until_toggled() {
         );
         let hud = Hud::new(owner.0).unwrap();
         assert!(hud.hidden.get());
-        assert!(!IsWindowVisible(hud.hwnd()).as_bool());
+        assert!(hud.hwnd().is_invalid());
         hud.toggle();
         assert!(!hud.hidden.get());
+        let hwnd = hud.ensure_window().unwrap();
+        assert!(!IsWindowVisible(hwnd).as_bool());
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(hwnd, &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
         hud.toggle();
         assert!(hud.hidden.get());
+        assert!(!IsWindowVisible(hwnd).as_bool());
     }
 }
 

@@ -1,6 +1,8 @@
 //! One-shot command transaction: obtain remote one-time permission before reading host resources; hosts still check targets/commit complete results.
 use super::*;
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 struct Policy {
     access: Access,
     scope: String,
@@ -82,9 +84,19 @@ impl Session {
     ) -> Result<Outcome, Error> {
         let authorization = if policy.access.image || policy.access.attachments {
             let id = request_id()?;
-            let request = json!({"method":"loom.extension.command.authorize", "params":{
-                "requestId":id, "sessionId":self.id, "pluginId":policy.access.plugin, "commandId":policy.command,
-                "snapshotGeneration":generation, "target":target, "checkOnly":false }});
+            let target_val = serde_json::to_value(target).map_err(|_| Error::Wire)?;
+            let request = otter_core::json_obj_lit! {
+                "method" => "loom.extension.command.authorize",
+                "params" => otter_core::json_obj_lit! {
+                    "requestId" => id.as_str(),
+                    "sessionId" => self.id.as_str(),
+                    "pluginId" => policy.access.plugin.as_str(),
+                    "commandId" => policy.command.as_str(),
+                    "snapshotGeneration" => generation,
+                    "target" => target_val,
+                    "checkOnly" => false,
+                },
+            };
             let data = wire::exchange(
                 self.socket.as_mut().ok_or(Error::Closed)?,
                 &mut self.snapshot,
@@ -106,28 +118,52 @@ impl Session {
         self.check_generation(generation, cancel)?;
         let (input, images, attachments) = prepared.wire(&policy.access)?;
         let id = request_id()?;
-        let mut request = json!({"method":"loom.extension.command.invoke", "params":{
-            "sessionId":self.id, "invocation":{"protocol":catalog::PROTOCOL, "apiVersion":catalog::API,
-                "requestId":id, "pluginId":policy.access.plugin, "commandId":policy.command,
-                "snapshotGeneration":generation, "target":target, "input":input, "resourceRefs":[] }}});
-        if let Some(images) = images {
-            request["params"]["resourceUploads"] = images;
-        }
+        let target_val = serde_json::to_value(target).map_err(|_| Error::Wire)?;
+        let mut invocation = otter_core::json_map_lit! {
+            "protocol" => catalog::PROTOCOL,
+            "apiVersion" => catalog::API,
+            "requestId" => id.as_str(),
+            "pluginId" => policy.access.plugin.as_str(),
+            "commandId" => policy.command.as_str(),
+            "snapshotGeneration" => generation,
+            "target" => target_val,
+            "input" => input,
+            "resourceRefs" => Value::Array(Vec::new()),
+        };
         if let Some(attachments) = attachments {
-            request["params"]["invocation"]["unitAttachments"] = attachments;
-        }
-        if let Some(authorization) = authorization {
-            request["params"]["authorizationId"] = json!(authorization);
+            otter_core::btree::put_json(&mut invocation, "unitAttachments", attachments);
         }
         if policy.gesture {
-            request["params"]["invocation"]["userGestureToken"] = json!(gesture()?);
+            otter_core::btree::put_json(
+                &mut invocation,
+                "userGestureToken",
+                Value::from(gesture()?),
+            );
         }
+        let mut params = otter_core::json_map_lit! {
+            "sessionId" => self.id.as_str(),
+            "invocation" => Value::Object(invocation),
+        };
+        if let Some(images) = images {
+            otter_core::btree::put_json(&mut params, "resourceUploads", images);
+        }
+        if let Some(authorization) = authorization {
+            otter_core::btree::put_json(
+                &mut params,
+                "authorizationId",
+                Value::String(authorization),
+            );
+        }
+        let request = otter_core::json_obj_lit! {
+            "method" => "loom.extension.command.invoke",
+            "params" => Value::Object(params),
+        };
         let deadline = Instant::now() + policy.timeout;
-        let request = request.to_string();
+        let request = crate::json_utf8::to_string(&request).map_err(|_| Error::Wire)?;
         if request.len() > resources::REQUEST_BYTES {
             return Err(Error::Limit);
         }
-        let response = wire::exchange_text(
+        let response = wire::exchange_text_raw(
             self.socket.as_mut().ok_or(Error::Closed)?,
             &mut self.snapshot,
             &id,
@@ -135,8 +171,8 @@ impl Session {
             deadline,
             cancel,
         )?;
-        Outcome::parse(
-            response,
+        Outcome::parse_str(
+            response.get(),
             &id,
             policy.access.plugin,
             policy.scope,

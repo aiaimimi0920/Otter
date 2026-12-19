@@ -138,7 +138,14 @@ pub(super) unsafe fn build_with(
     Ok(menu)
 }
 
+fn remember_canvas_appearance(state: &State) {
+    state
+        .appearance
+        .remember_from_canvas(&mut state.canvas.borrow_mut());
+}
+
 /// Shared execution entry for immediate UI commands; delayed UI must validate target snapshots before calling.
+#[inline(never)]
 pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Result<()> {
     if command == 0 || !IsWindow(Some(hwnd)).as_bool() {
         return Ok(());
@@ -221,9 +228,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         super::capability_parameters::COMMAND => super::capability_parameters::show(hwnd, state)?,
         super::blur_default::COMMAND => {
             super::blur_default::show(hwnd, state);
-            state
-                .appearance
-                .remember_from_canvas(&mut state.canvas.borrow_mut());
+            remember_canvas_appearance(state);
         }
         super::blur_numeric::COMMAND => super::blur_numeric::show(hwnd, state),
         super::global_capture::COMMAND => super::global_capture::toggle(hwnd, state),
@@ -245,9 +250,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         | super::numeric_style::OPACITY
         | super::numeric_style::MOSAIC => {
             super::numeric_style::show(hwnd, state, command);
-            state
-                .appearance
-                .remember_from_canvas(&mut state.canvas.borrow_mut());
+            remember_canvas_appearance(state);
         }
         super::paste_input::COMMAND => super::paste_input::start(hwnd, state),
         super::paste_input::REPLACE => super::paste_input::start_with(hwnd, state, false),
@@ -266,23 +269,29 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         EDIT_TEXT => super::text_input::edit_selected(hwnd, state),
         super::text_font::COMMAND => {
             super::text_font::show(hwnd, state);
-            state
-                .appearance
-                .remember_from_canvas(&mut state.canvas.borrow_mut());
+            remember_canvas_appearance(state);
         }
         super::serial_input::COMMAND => {
             super::serial_input::show(hwnd, state);
-            state
-                .appearance
-                .remember_from_canvas(&mut state.canvas.borrow_mut());
+            remember_canvas_appearance(state);
         }
-        SHAPE_CUSTOM_RATIO | SHAPE_CUSTOM_STEP => {
-            if !shapes::edit(hwnd, state, command == SHAPE_CUSTOM_RATIO) {
+        command => {
+            if !execute_canvas_command(hwnd, state, command)? {
                 return Ok(());
             }
-            state
-                .appearance
-                .remember_from_canvas(&mut state.canvas.borrow_mut());
+        }
+    }
+    super::menu_transition::finish(hwnd, state)
+}
+
+#[inline(never)]
+unsafe fn execute_canvas_command(hwnd: HWND, state: &State, command: usize) -> Result<bool> {
+    match command {
+        SHAPE_CUSTOM_RATIO | SHAPE_CUSTOM_STEP => {
+            if !shapes::edit(hwnd, state, command == SHAPE_CUSTOM_RATIO) {
+                return Ok(false);
+            }
+            remember_canvas_appearance(state);
         }
         SHAPE_LOCK | SHAPE_STEP | SHAPE_RATIO => {
             let mut canvas = state.canvas.borrow_mut();
@@ -326,9 +335,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         }
         super::erase_input::MODE_COMMAND => {
             super::erase_input::toggle_mode(state);
-            state
-                .appearance
-                .remember_from_canvas(&mut state.canvas.borrow_mut());
+            remember_canvas_appearance(state);
         }
         super::transform_mode::COMMAND..=super::transform_mode::SCALE_Y => {
             super::transform_mode::dispatch(state, command)
@@ -379,7 +386,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
             }
         }
     }
-    super::menu_transition::finish(hwnd, state)
+    Ok(true)
 }
 
 unsafe fn label(menu: HMENU, id: usize, text: &str, flags: MENU_ITEM_FLAGS) -> Result<()> {

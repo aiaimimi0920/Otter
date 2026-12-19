@@ -1,6 +1,6 @@
 //! Persist the global pin-opacity 5% wheel-floor lock; defaults to enabled (`true`) on existing and fresh profiles.
 use super::Document;
-use serde_json::Value;
+use serde_json::value::RawValue;
 
 const KEY: &str = "pinOpacityFloorLocked";
 
@@ -8,13 +8,18 @@ impl Document {
     pub fn pin_opacity_floor_locked(&self) -> Result<bool, String> {
         match self.root.get(KEY) {
             None => Ok(true),
-            Some(Value::Bool(locked)) => Ok(*locked),
-            Some(_) => Err("Invalid pinOpacityFloorLocked: expected boolean".into()),
+            Some(raw) => serde_json::from_str::<bool>(raw.get())
+                .map_err(|_| "Invalid pinOpacityFloorLocked: expected boolean".into()),
         }
     }
 
     pub fn set_pin_opacity_floor_locked(&mut self, locked: bool) {
-        self.root.insert(KEY.into(), Value::Bool(locked));
+        let literal = if locked { "true" } else { "false" };
+        otter_core::btree::raw_put(
+            &mut self.root,
+            KEY,
+            RawValue::from_string(literal.into()).unwrap(),
+        );
     }
 }
 
@@ -34,7 +39,7 @@ mod tests {
             doc.set_pin_opacity_floor_locked(locked);
             let reopened = Document::decode(&doc.encode().unwrap()).unwrap();
             assert_eq!(reopened.pin_opacity_floor_locked().unwrap(), locked);
-            assert_eq!(reopened.root["other"], serde_json::json!({"keep":9}));
+            assert_eq!(reopened.root["other"].get(), r#"{"keep":9}"#);
         }
         for bad in [
             br#"{"pinOpacityFloorLocked":null}"#.as_slice(),

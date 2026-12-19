@@ -3,16 +3,26 @@ use super::{envelope, Error, Invitation};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Offline {
     pub(super) origin: String,
     pub(super) peer_id: String,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Offline (deny_unknown) {
+        req "origin" => origin: String,
+        req "peerId" => peer_id: String,
+    }
+}
+#[derive(Clone, Serialize, PartialEq, Eq)]
 pub(super) struct Transport {
     pub(super) origin: String,
+}
+otter_core::impl_json_object! {
+    for Transport (deny_unknown) {
+        req "origin" => origin: String,
+    }
 }
 impl Offline {
     pub(super) fn new(origin: &str, peer: &str) -> Result<Self, Error> {
@@ -103,13 +113,15 @@ impl Invitation {
         match &self.offline {
             None => peer.is_none() && (route.is_none() || text(route, "shared_loom")),
             Some(offline) => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
                 struct Target<'a> {
-                    #[serde(borrow)]
                     target_device_id: &'a str,
-                    #[serde(borrow)]
                     status: &'a str,
+                }
+                otter_core::impl_json_object! {
+                    for Target<'a> (allow_unknown) {
+                        req "targetDeviceId" => target_device_id: &'a str,
+                        req "status" => status: &'a str,
+                    }
                 }
                 text(route, "offline_peer")
                     && text(peer, &offline.peer_id)

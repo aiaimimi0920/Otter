@@ -62,6 +62,9 @@ pub(super) fn initial(
     let objects = view.local_objects().map_err(|_| Error::Response)?;
     Ok(Some((
         snapshot,
-        serde_json::json!({"serialCounter":0,"elements":objects.values().collect::<Vec<_>>()}),
+        otter_core::json_obj_lit! {
+            "serialCounter" => 0,
+            "elements" => serde_json::Value::Array(objects.values().cloned().collect()),
+        },
     )))
 }

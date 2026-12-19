@@ -171,12 +171,12 @@ pub(super) unsafe fn announce_recovery(
         println!("native-settings-recovery: recovered=true update-blocked=true readonly=true");
     } else {
         use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::*};
-        let message = crate::ui_text::format(
+        let message = crate::ui_text::format2(
             "action-settings-recovery",
-            &[
-                ("target", target.display().to_string().into()),
-                ("recovery", source.path().display().to_string().into()),
-            ],
+            "target",
+            target.display().to_string(),
+            "recovery",
+            source.path().display().to_string(),
         );
         crate::desktop::modal_message::show(
             Some(hwnd),

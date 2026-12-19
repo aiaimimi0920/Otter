@@ -86,8 +86,16 @@ impl Blocks {
                 Some((rect, text))
             })
             .collect::<Vec<_>>();
-        let mut read_order: Vec<_> = (0..sources.len()).collect();
-        read_order.sort_by_key(|&i| sources[i].map(|(r, _)| (r.y, r.x)));
+        let mut keys: Vec<u128> = (0..sources.len())
+            .map(|i| match sources[i] {
+                Some((r, _)) => {
+                    (1u128 << 96) | ((r.y as u128) << 64) | ((r.x as u128) << 32) | (i as u128)
+                }
+                None => i as u128,
+            })
+            .collect();
+        otter_core::sort::u128s(&mut keys);
+        let read_order: Vec<usize> = keys.into_iter().map(|k| k as u32 as usize).collect();
         let mut used = [false; MAX_BLOCKS];
         let mut items = Vec::new();
         if let Some(records) = ["textBlocks", "blocks", "items"]

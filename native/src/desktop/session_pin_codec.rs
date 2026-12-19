@@ -128,7 +128,7 @@ impl Reader {
             selected: manifest.selected,
             layers,
         };
-        let proof = RestoredPinLayers::compose(stack, || cancel.load(Ordering::Acquire)).map_err(
+        let proof = RestoredPinLayers::compose(stack, crate::blur::cancel_check(cancel)).map_err(
             |error| match error {
                 LayerError::Budget => io::Error::new(
                     io::ErrorKind::OutOfMemory,

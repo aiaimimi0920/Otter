@@ -30,9 +30,12 @@ impl CycleState {
 
     pub(super) fn badge_text(&self) -> Option<String> {
         let (index, total) = self.badge?;
-        Some(crate::ui_text::format(
+        Some(crate::ui_text::format2(
             "capture-region-cycle-tag",
-            &[("index", index.into()), ("total", total.into())],
+            "index",
+            index,
+            "total",
+            total,
         ))
     }
 }

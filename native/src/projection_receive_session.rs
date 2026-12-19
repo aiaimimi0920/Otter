@@ -18,7 +18,7 @@ impl Verified {
         if !rect.valid() {
             return Err(Error::Response);
         }
-        let binding = Binding::new_cancellable(&self, intent, || cancel.load(Ordering::Acquire))
+        let binding = Binding::new_cancellable(&self, intent, crate::blur::cancel_check(cancel))
             .map_err(|error| {
                 if cancel.load(Ordering::Acquire) {
                     Error::Stopped
@@ -35,11 +35,17 @@ impl Verified {
                 }
             })?;
         let collaboration = super::edit::initial(&self, intent, scope, rect)?;
-        let serde_json::Value::Object(mut fields) = serde_json::json!({
-            "id":self.received.unit,"type":"sticker","x":rect.x,"y":rect.y,"w":rect.w,"h":rect.h,
-            "params":{},"opacityNormal":1.0,"opacityMini":0.9,"qrProjection":binding
-        }) else {
-            unreachable!()
+        let mut fields = otter_core::json_map_lit! {
+            "id" => self.received.unit.as_str(),
+            "type" => "sticker",
+            "x" => rect.x,
+            "y" => rect.y,
+            "w" => rect.w,
+            "h" => rect.h,
+            "params" => otter_core::json_obj_lit!(),
+            "opacityNormal" => 1.0,
+            "opacityMini" => 0.9,
+            "qrProjection" => serde_json::to_value(&binding).map_err(|_| Error::Response)?,
         };
         if let Some((_, annotations)) = &collaboration {
             fields.insert("annotationState".into(), annotations.clone());

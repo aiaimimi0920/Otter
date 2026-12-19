@@ -1,8 +1,9 @@
 //! Single-in-flight bridge from network control to the original UI input owner; acknowledge only actual worker replies, without executing Win32 input.
 use crate::{live_input::Event, live_input_worker::StopSignal};
+use otter_core::channel as mpsc;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc, Arc, Mutex,
+    Arc, Mutex,
 };
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},

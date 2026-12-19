@@ -5,22 +5,34 @@ use crate::{
     live_relay_http::art_prepare::{Pin, Prepared, Request},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::{Arc, Weak};
 #[path = "art_issuer_resume.rs"]
 mod resume;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub origin: String,
     pub key_id: String,
     pub public_key: String,
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Entry (deny_unknown) {
+        req "origin" => origin: String,
+        req "keyId" => key_id: String,
+        req "publicKey" => public_key: String,
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Document {
     pub issuers: Vec<Entry>,
+}
+otter_core::impl_json_object! {
+    for Document (deny_unknown) {
+        req "issuers" => issuers: Vec<Entry>,
+    }
 }
 impl Document {
     pub fn validate(&self) -> Result<(), String> {

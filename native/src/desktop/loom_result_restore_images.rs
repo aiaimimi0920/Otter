@@ -11,7 +11,7 @@ pub(super) fn decode(ports: &mut [Port], cancel: &AtomicBool) -> Result<(), Erro
     images
         .try_reserve_exact(ports.len())
         .map_err(|_| Error::Allocation)?;
-    let mut bytes = super::super::Meter(0);
+    let mut bytes = super::super::Meter::new();
     for (index, port) in ports.iter().enumerate() {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
@@ -22,7 +22,7 @@ pub(super) fn decode(ports: &mut [Port], cancel: &AtomicBool) -> Result<(), Erro
             }
             _ => {
                 if let Output::Value(value) = &port.value {
-                    serde_json::to_writer(&mut bytes, value).map_err(|_| Error::Budget)?;
+                    bytes.write_value(value)?;
                 }
                 images.push(None);
                 continue;

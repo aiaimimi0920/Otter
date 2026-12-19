@@ -153,7 +153,7 @@ impl Application {
                     &png,
                     value.width(),
                     value.height(),
-                    &|| cancel.load(Ordering::Acquire),
+                    &crate::blur::cancel_check(cancel),
                 )?;
                 let scale = (layout.frame.width / original.width as f64)
                     .min(layout.frame.height / original.height as f64);
@@ -170,7 +170,7 @@ impl Application {
                     (original.width, original.height),
                     layout.size,
                     placement,
-                    || cancel.load(Ordering::Acquire),
+                    crate::blur::cancel_check(cancel),
                 )
                 .map_err(|_| stale())?;
                 let mask = crate::alpha_region::build_layers_cancellable(
@@ -178,7 +178,7 @@ impl Application {
                     layout.size.1,
                     &base,
                     None,
-                    || cancel.load(Ordering::Acquire),
+                    crate::blur::cancel_check(cancel),
                 )
                 .ok_or_else(stale)?;
                 encoded = Some(

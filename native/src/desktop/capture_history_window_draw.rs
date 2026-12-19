@@ -200,7 +200,7 @@ unsafe fn render_scene(state: &State, dc: HDC, m: &Metrics, ui_font: HFONT, badg
                     DT_CENTER,
                 );
             }
-            chrome::draw_scrollbar(dc, m, scroll);
+            chrome::draw_scrollbar(dc, m, scroll, grid.scroll_drag.is_some(), grid.scroll_hover);
         }
         let _ = RestoreDC(dc, saved);
     }

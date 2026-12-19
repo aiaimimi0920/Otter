@@ -47,18 +47,20 @@ pub(super) fn start(
     let lease = authorization
         .lease(candidate.origin(), now)
         .map_err(|error| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-recovery-reauthorize-detail",
-                &[("error", format!("{error:?}").into())],
+                "error",
+                format!("{error:?}"),
             )
         })?;
     if lease.device_id() != candidate.device() {
         return Err(crate::ui_text::text("app-recovery-device-changed").into());
     }
     let config = config(candidate.origin()).map_err(|error| {
-        crate::ui_text::format(
+        crate::ui_text::format1(
             "app-configuration-invalid-detail",
-            &[("error", format!("{error:?}").into())],
+            "error",
+            format!("{error:?}"),
         )
     })?;
     let request =
@@ -66,10 +68,7 @@ pub(super) fn start(
     sessions
         .start_attach(config, lease, Arc::new(request))
         .map_err(|error| {
-            crate::ui_text::format(
-                "app-recovery-start-failed",
-                &[("error", error.to_string().into())],
-            )
+            crate::ui_text::format1("app-recovery-start-failed", "error", error.to_string())
         })
 }
 

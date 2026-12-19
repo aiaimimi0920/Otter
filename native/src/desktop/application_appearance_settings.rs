@@ -2,13 +2,14 @@
 use super::{locale, Application};
 use crate::{
     app_settings_document::{BeautifySavedTemplate, Document},
-    desktop::loom_execution_signal::{reap_deadline, CompletionSignal, Notify},
+    desktop::loom_execution_signal::{reap_deadline, Notify},
     settings_source::Source,
 };
 use otter_core::tool_style_presets::ToolStylePresets;
 use otter_runtime::tool_profiles::SavedToolProfiles;
 #[path = "appearance_tool_profiles.rs"]
 mod tool_profiles;
+use otter_core::unwind::JoinHandle;
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -17,7 +18,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::Instant,
 };
 
@@ -54,6 +54,39 @@ impl Owner {
             .expect("validated style presets");
         self.project_tool_profiles(document);
         self.projected_document = Some(document.clone());
+    }
+
+    #[inline(never)]
+    fn reap_finished(&mut self) {
+        let mut job = self.job.take().expect("finished appearance job");
+        let result = job
+            .worker
+            .take()
+            .expect("finished appearance worker")
+            .join();
+        let result = match result {
+            Ok(Ok(saved)) => {
+                self.project_document(saved.source.document());
+                if let Some(context) = &mut self.context {
+                    context.document = saved.source.document().clone();
+                    context.source = Some(saved.source.clone());
+                }
+                self.settled = Some(saved);
+                Ok(())
+            }
+            Ok(Err(locale::Outcome::Failed(error))) => {
+                eprintln!("native-appearance-save: {error}");
+                Err(error)
+            }
+            _ => Err("Settings transaction cancelled or incomplete".into()),
+        };
+        if let Some(completion) = &job.completion {
+            if let Some(receipt) = completion.upgrade() {
+                *receipt.borrow_mut() = Some(result);
+            }
+        } else if !job.silent {
+            self.preset_failed |= result.is_err();
+        }
     }
 }
 struct Context {
@@ -165,17 +198,17 @@ impl Shared {
         if let Some(dirty) = owner.dirty_tool_profiles.take() {
             document.set_last_tool_profiles(&dirty)?;
         }
-        let ready = Arc::new(AtomicBool::new(false));
-        let signal = ready.clone();
         let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-appearance-save".into())
-            .spawn(move || {
-                let _done = CompletionSignal::new(signal, notify);
-                locale::publish_settings(disk, document, Some(path), &worker_cancel, None)
-            })
-            .map_err(|error| error.to_string())?;
+        let (ready, worker) = locale::spawn_settings_save(
+            "otter-appearance-save",
+            disk,
+            document,
+            Some(path),
+            &cancel,
+            None,
+            notify,
+        )
+        .map_err(|error| error.to_string())?;
         owner.job = Some(Save {
             completion,
             silent,
@@ -187,42 +220,13 @@ impl Shared {
     }
     fn reap(&self) {
         let mut owner = self.0.borrow_mut();
-        if !owner
+        if owner
             .job
             .as_ref()
             .and_then(|j| j.worker.as_ref())
             .is_some_and(|w| w.is_finished())
         {
-            return;
-        }
-        let mut job = owner.job.take().expect("finished appearance job");
-        let result = job
-            .worker
-            .take()
-            .expect("finished appearance worker")
-            .join();
-        let result = match result {
-            Ok(Ok(saved)) => {
-                owner.project_document(saved.source.document());
-                if let Some(context) = &mut owner.context {
-                    context.document = saved.source.document().clone();
-                    context.source = Some(saved.source.clone());
-                }
-                owner.settled = Some(saved);
-                Ok(())
-            }
-            Ok(Err(locale::Outcome::Failed(error))) => {
-                eprintln!("native-appearance-save: {error}");
-                Err(error)
-            }
-            _ => Err("Settings transaction cancelled or incomplete".into()),
-        };
-        if let Some(completion) = &job.completion {
-            if let Some(receipt) = completion.upgrade() {
-                *receipt.borrow_mut() = Some(result);
-            }
-        } else if !job.silent {
-            owner.preset_failed |= result.is_err();
+            owner.reap_finished();
         }
     }
     pub(super) fn deadline(&self) -> Option<Instant> {
@@ -242,32 +246,42 @@ impl Application {
         self.appearance.reap();
         let result = self.appearance.0.borrow_mut().settled.take();
         if let Some(saved) = result {
-            self.naming_document = saved.source.document().clone();
-            self.naming_source = Some(saved.source);
-            if let Some(warning) = saved.warning {
-                eprintln!("native-appearance-published: {warning}");
-            }
-            for doc in &self.documents {
-                unsafe {
-                    super::super::edit_properties::refresh(&doc.state);
-                }
-            }
+            self.apply_settled_appearance(saved);
         }
         if !self.modals.blocked() {
             let failed = std::mem::take(&mut self.appearance.0.borrow_mut().preset_failed);
             if failed && visible && !self.exit_requested.get() {
-                use windows::{
-                    core::{w, HSTRING},
-                    Win32::UI::WindowsAndMessaging::*,
-                };
-                crate::desktop::modal_message::show(
-                    None,
-                    &HSTRING::from(crate::ui_text::text("preset-slot-save-failed")),
-                    w!("Otter"),
-                    MB_OK | MB_ICONWARNING,
-                );
+                Self::show_preset_save_failed();
             }
         }
+    }
+
+    #[inline(never)]
+    unsafe fn apply_settled_appearance(&mut self, saved: locale::SavedSettings) {
+        self.naming_document = saved.source.document().clone();
+        self.naming_source = Some(saved.source);
+        if let Some(warning) = saved.warning {
+            eprintln!("native-appearance-published: {warning}");
+        }
+        for doc in &self.documents {
+            unsafe {
+                super::super::edit_properties::refresh(&doc.state);
+            }
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn show_preset_save_failed() {
+        use windows::{
+            core::{w, HSTRING},
+            Win32::UI::WindowsAndMessaging::*,
+        };
+        crate::desktop::modal_message::show(
+            None,
+            &HSTRING::from(crate::ui_text::text("preset-slot-save-failed")),
+            w!("Otter"),
+            MB_OK | MB_ICONWARNING,
+        );
     }
 
     pub(super) fn refresh_appearance_context(&self) {
@@ -328,7 +342,7 @@ mod tests {
         let shared = Shared::default();
         let receipt = Receipt(Rc::new(RefCell::new(None)));
         for completion in [Some(Rc::downgrade(&receipt.0)), None] {
-            let worker = std::thread::spawn(|| {
+            let worker = otter_core::unwind::spawn_typed_unnamed(|| {
                 Err(locale::Outcome::Failed("fixture publish failure".into()))
             });
             let modal = completion.is_some();

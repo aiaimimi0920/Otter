@@ -13,6 +13,14 @@ fn drawing(tool: Tool) -> Editor {
 }
 #[test]
 fn shapes_and_paths_round_trip_style_geometry_and_stable_id() {
+    for channel in 0..=u8::MAX {
+        let rgb = Color(channel, 255 - channel, channel.rotate_left(4));
+        assert_eq!(
+            color(rgb, 1.0),
+            format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
+        );
+    }
+    assert_eq!(color(Color(2, 15, 255), 0.125), "rgba(2,15,255,0.125)");
     for tool in [
         Tool::Rectangle,
         Tool::RoundedRectangle,
@@ -62,6 +70,19 @@ fn unknown_fields_follow_identity_not_shifted_array_index() {
     );
     assert_eq!(saved["elements"][0]["zIndex"].as_f64(), Some(1.0));
     assert_eq!(original.get(), value.to_string());
+
+    // A deleted object can still own the largest layer. Original numeric types and
+    // extensions survive, while additions start above that deleted layer.
+    value["elements"][0]["zIndex"] = json!(99.25);
+    value["elements"][1]["zIndex"] = json!(12);
+    let original = RawValue::from_string(value.to_string()).unwrap();
+    editor.duplicate(0).unwrap();
+    let saved: Value =
+        serde_json::from_slice(&encode(&editor, Some(&original), |_| unreachable!()).unwrap())
+            .unwrap();
+    assert_eq!(saved["elements"][0]["zIndex"].as_i64(), Some(12));
+    assert_eq!(saved["elements"][1]["zIndex"], 100.25);
+    assert!(saved["elements"][1].get("extension").is_none());
 }
 #[test]
 fn line_rotation_is_baked_into_points_not_an_ignored_main_field() {
@@ -87,6 +108,9 @@ fn text_and_serial_use_inverse_anchor_mapping_and_preserve_counter() {
         .unwrap();
     let bytes = encode(&editor, None, |_| Ok(17.0)).unwrap();
     let raw = RawValue::from_string(String::from_utf8(bytes).unwrap()).unwrap();
+    let saved: Value = serde_json::from_str(raw.get()).unwrap();
+    assert_eq!(saved["elements"][0]["zIndex"].as_f64(), Some(0.0));
+    assert_eq!(saved["elements"][1]["zIndex"].as_f64(), Some(1.0));
     let restored = crate::session_vectors::restore_with_text(Some(&raw), |_| {
         Ok(crate::session_vectors::TextMetrics {
             size: Point { x: 30.0, y: 24.0 },
@@ -161,12 +185,17 @@ fn unsupported_bold_text_and_duplicate_original_ids_fail_without_mutation() {
 #[test]
 fn bounded_sink_never_appends_bytes_past_limit() {
     use std::io::Write;
-    let mut output = Bounded(vec![0; LIMIT - 1]);
-    assert!(output.write_all(&[1, 2]).is_err());
-    assert_eq!(output.0.len(), LIMIT - 1);
-    output.write_all(&[1]).unwrap();
-    assert!(output.write_all(&[2]).is_err());
-    assert_eq!(output.0.len(), LIMIT);
+    let mut bytes = vec![0; LIMIT - 1];
+    let mut sink = Cancellable {
+        output: &mut bytes,
+        cancelled: &|| false,
+    };
+    assert!(sink.write_all(&[1, 2]).is_err());
+    assert_eq!(sink.output.len(), LIMIT - 1);
+    sink.write_all(&[1]).unwrap();
+    assert!(sink.write_all(&[2]).is_err());
+    assert_eq!(bytes.len(), LIMIT);
+    assert_eq!(bytes.last(), Some(&1));
 }
 
 #[test]
@@ -176,6 +205,35 @@ fn maximum_layer_and_deletion_keep_original_values_until_append_overflows() {
         {"id":"top","type":"rect","zIndex":1000000,"x":0,"y":0,"w":10,"h":10,"style":{"width":1,"color":"#000000"}}
     ]}).to_string()).unwrap();
     let mut editor = crate::session_vectors::restore(Some(&raw)).unwrap().editor;
+    for (name, old, expected) in [
+        (
+            "stable tie",
+            json!([{"id":"low","zIndex":42},{"id":"top","zIndex":42.0}]),
+            json!([42, 42.0]),
+        ),
+        (
+            "reversed tie",
+            json!([{"id":"top","zIndex":42.0},{"id":"low","zIndex":42}]),
+            json!([0, 1]),
+        ),
+        (
+            "restored fallback",
+            json!([{"id":"low","zIndex":-1}]),
+            json!([-1, 1000000.0]),
+        ),
+    ] {
+        let plan = OrderPlan::new(&editor, old.as_array().unwrap().iter());
+        let original = RawValue::from_string(json!({"elements":old}).to_string()).unwrap();
+        let saved: Value =
+            serde_json::from_slice(&encode(&editor, Some(&original), |_| unreachable!()).unwrap())
+                .unwrap();
+        for (index, stroke) in editor.elements().iter().enumerate() {
+            let layer = &saved["elements"][index]["zIndex"];
+            assert_eq!(layer.to_string(), expected[index].to_string(), "{name}");
+            assert_eq!(plan.value(stroke.annotation_id(), index), *layer, "{name}");
+        }
+        assert_eq!(plan.value("unknown", 88), 88);
+    }
     for old in [None, Some(&*raw)] {
         let value: Value =
             serde_json::from_slice(&encode(&editor, old, |_| unreachable!()).unwrap()).unwrap();

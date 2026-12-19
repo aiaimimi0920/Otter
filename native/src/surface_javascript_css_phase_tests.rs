@@ -36,9 +36,10 @@ fn javascript_css_projection_profile_phase_attribution() {
         &measured_json[offset..]
     );
     let measured_json = measured_json.replacen("const encode = value => stringify(copy(value));", "const encode = value => {const start=__cssNow();const output=stringify(copy(value));__cssTimes.encode+=__cssNow()-start;return output;};", 1);
-    let bootstrap = BOOTSTRAP
-        .replacen(projection, &measured, 1)
-        .replacen(json, &measured_json, 1);
+    let bootstrap =
+        RAW_BOOTSTRAP
+            .replacen(projection, &measured, 1)
+            .replacen(json, &measured_json, 1);
     context.with(|ctx| {
         let result = (|| {
             ctx.globals().set(

@@ -32,13 +32,13 @@ pub fn merge(original: Option<Value>, crop: Option<Crop>) -> Result<Value, Error
             ("w", crop.rect.width),
             ("h", crop.rect.height),
         ] {
-            rect.insert(key.into(), json!(value));
+            otter_core::btree::json_put(&mut rect, key, json!(value));
         }
         let mut source = take_object(&mut fields, "sourceSize")?;
-        source.insert("w".into(), json!(crop.source.width));
-        source.insert("h".into(), json!(crop.source.height));
-        fields.insert("cropRect".into(), rect.into());
-        fields.insert("sourceSize".into(), source.into());
+        otter_core::btree::json_put(&mut source, "w", json!(crop.source.width));
+        otter_core::btree::json_put(&mut source, "h", json!(crop.source.height));
+        otter_core::btree::json_put(&mut fields, "cropRect", rect.into());
+        otter_core::btree::json_put(&mut fields, "sourceSize", source.into());
     } else {
         // Reset must clear both fields so old sourceSize cannot revive in the next crop.
         fields.remove("cropRect");
@@ -70,12 +70,12 @@ pub fn merge_view(
         if !value.is_finite() || value.abs() > 1_000_000.0 {
             return Err(Error::Geometry);
         }
-        rect.insert(key.into(), json!(value));
+        otter_core::btree::json_put(&mut rect, key, json!(value));
     }
     if pixels.width <= 0.0 || pixels.height <= 0.0 {
         return Err(Error::Geometry);
     }
-    fields.insert("cropRect".into(), rect.into());
+    otter_core::btree::json_put(&mut fields, "cropRect", rect.into());
     fields.remove("sourceSize");
     Ok(fields.into())
 }

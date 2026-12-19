@@ -37,14 +37,21 @@ impl Inline {
         if current.snapshot.get().len() > 1024 * 1024 {
             return Err(ResourceError::Limit);
         }
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Snapshot {
             protocol_version: String,
             instance_id: String,
             attachment_id: String,
             revision: u64,
             scene: Box<serde_json::value::RawValue>,
+        }
+        otter_core::impl_json_object! {
+            for Snapshot (allow_unknown) {
+                req "protocolVersion" => protocol_version: String,
+                req "instanceId" => instance_id: String,
+                req "attachmentId" => attachment_id: String,
+                req "revision" => revision: u64,
+                req "scene" => scene: Box<serde_json::value::RawValue>,
+            }
         }
         let snapshot: Snapshot =
             serde_json::from_str(current.snapshot.get()).map_err(|_| ResourceError::Input)?;

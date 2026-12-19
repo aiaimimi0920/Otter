@@ -2,7 +2,7 @@
 //! unshared and delete-on-last-close, including on process termination.
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::windows::fs::OpenOptionsExt,
     path::Path,
 };
@@ -111,6 +111,12 @@ impl Recording {
     pub fn encoded_len(&self) -> u64 {
         self.0.length
     }
+
+    /// Preview and export share the same borrowed reader. Rewind the recording
+    /// before reuse: the underlying cursor may be ahead of the decoder.
+    pub fn buffered(&mut self) -> RecordingReader<'_> {
+        RecordingReader(BufReader::new(self))
+    }
 }
 impl Read for Recording {
     fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
@@ -122,6 +128,49 @@ impl Read for Recording {
 impl Seek for Recording {
     fn seek(&mut self, target: SeekFrom) -> io::Result<u64> {
         self.0.seek(target)
+    }
+    fn stream_position(&mut self) -> io::Result<u64> {
+        // After sealing, only this owner can advance the private file cursor.
+        Ok(self.0.pos)
+    }
+}
+
+/// WebP seeks to every ANMF chunk by absolute offset. BufReader::seek
+/// discards read-ahead even when the next frame is already in the buffer.
+pub struct RecordingReader<'a>(BufReader<&'a mut Recording>);
+impl Read for RecordingReader<'_> {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        self.0.read(dst)
+    }
+    fn read_exact(&mut self, dst: &mut [u8]) -> io::Result<()> {
+        self.0.read_exact(dst)
+    }
+}
+impl BufRead for RecordingReader<'_> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.0.fill_buf()
+    }
+    fn consume(&mut self, n: usize) {
+        self.0.consume(n);
+    }
+}
+impl Seek for RecordingReader<'_> {
+    fn seek(&mut self, target: SeekFrom) -> io::Result<u64> {
+        if let SeekFrom::Start(at) = target {
+            if at <= self.0.get_ref().encoded_len() {
+                // Both positions fit i64 under the sealed recording quota.
+                let delta = at as i64 - self.stream_position()? as i64;
+                self.0.seek_relative(delta)?;
+                return Ok(at);
+            }
+        }
+        self.0.seek(target)
+    }
+    fn stream_position(&mut self) -> io::Result<u64> {
+        self.0.stream_position()
+    }
+    fn seek_relative(&mut self, offset: i64) -> io::Result<()> {
+        self.0.seek_relative(offset)
     }
 }
 #[cfg(test)]
@@ -144,5 +193,40 @@ mod tests {
         assert_eq!(preview.encoded_len(), 5);
         drop(preview);
         assert_eq!(dir.count(), 0);
+    }
+
+    #[test]
+    fn absolute_frame_seeks_keep_buffered_bytes_and_reject_holes() {
+        let dir = super::super::tests::Directory::new();
+        let data: Vec<_> = (0..32768).map(|i| (i % 251) as u8).collect();
+        let mut disk = Stage::create(&dir.0, data.len() as u64).unwrap();
+        disk.write_all(&data).unwrap();
+        let mut movie = disk.seal(30).unwrap();
+        {
+            let mut reader = movie.buffered();
+            let filled = reader.fill_buf().unwrap().len();
+            assert!(filled > 64);
+            for at in [48, 16, 20] {
+                assert_eq!(reader.seek(SeekFrom::Start(at)).unwrap(), at);
+                assert_eq!(reader.0.buffer(), &data[at as usize..filled]);
+                assert_eq!(reader.stream_position().unwrap(), at);
+            }
+            assert!(reader.seek(SeekFrom::Start(u64::MAX)).is_err());
+            assert_eq!(reader.stream_position().unwrap(), 20);
+            let mut bytes = [0; 8];
+            reader.read_exact(&mut bytes).unwrap();
+            assert_eq!(bytes, data[20..28]);
+            reader.seek(SeekFrom::Start(30000)).unwrap();
+            reader.read_exact(&mut bytes).unwrap();
+            assert_eq!(bytes, data[30000..30008]);
+            reader.seek(SeekFrom::End(-8)).unwrap();
+            reader.read_exact(&mut bytes).unwrap();
+            assert_eq!(bytes, data[data.len() - 8..]);
+            assert_eq!(reader.read(&mut bytes).unwrap(), 0);
+        }
+        movie.rewind().unwrap();
+        let mut restored = Vec::new();
+        movie.read_to_end(&mut restored).unwrap();
+        assert_eq!(restored, data);
     }
 }

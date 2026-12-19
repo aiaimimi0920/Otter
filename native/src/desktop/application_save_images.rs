@@ -2,6 +2,7 @@
 #[path = "application_save_image_cache.rs"]
 mod cache;
 use crate::{editor::Editor, pixels::Pixels};
+pub(in crate::desktop) use cache::prune_dead as prune_dead_cache;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::core::{Error, Result};
 use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG};
@@ -36,9 +37,9 @@ impl InlineRasters {
             Some(serde_json::Value::Object(state)) => state,
             Some(_) => return Err(crate::session_write::Error::Window),
         };
-        state.insert("flippedX".into(), false.into());
-        state.insert("flippedY".into(), false.into());
-        fields.insert("imageEditState".into(), state.into());
+        otter_core::btree::put_json(&mut state, "flippedX", false.into());
+        otter_core::btree::put_json(&mut state, "flippedY", false.into());
+        otter_core::btree::put_json(&mut fields, "imageEditState", state.into());
         // New resources replace old pixels; old previews or cleared annotation layers must not revive after reopening.
         fields.remove("previewSrc");
         fields.remove("rasterizedAnnotationLayerSrc");
@@ -111,8 +112,8 @@ impl super::Document {
                 .get_mut("imageEditState")
                 .and_then(serde_json::Value::as_object_mut)
                 .ok_or(SaveError::Window)?;
-            state.insert("flippedX".into(), false.into());
-            state.insert("flippedY".into(), false.into());
+            otter_core::btree::put_json(state, "flippedX", false.into());
+            otter_core::btree::put_json(state, "flippedY", false.into());
             let layers = self.editor.layers().ok_or(SaveError::Window)?;
             let mut candidate = WindowCandidate::new(fields);
             if let Some(overlay) = &layers.annotations {

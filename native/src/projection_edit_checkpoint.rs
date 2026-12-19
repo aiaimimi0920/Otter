@@ -50,17 +50,7 @@ impl Index {
     }
 }
 fn digest(document: &Document) -> Option<[u8; 32]> {
-    struct Hash(Sha256);
-    impl std::io::Write for Hash {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.update(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut hash = Hash(Sha256::new());
-    serde_json::to_writer(&mut hash, document).ok()?;
-    Some(hash.0.finalize().into())
+    let mut hash = Sha256::new();
+    crate::json_utf8::to_dyn_writer(&mut hash, document).ok()?;
+    Some(hash.finalize().into())
 }

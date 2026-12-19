@@ -173,7 +173,7 @@ pub(super) unsafe fn labels(
     let hud_full = format!(
         "{}  |  {}",
         crate::ui_text::text("capture-tab-hint"),
-        crate::ui_text::format("capture-boolean-hud", &[("gap", gap_label.into())]),
+        crate::ui_text::format1("capture-boolean-hud", "gap", gap_label),
     );
     let max_w = (client.right - client.left).max(0);
     let full_w = badge(dc, RECT::default(), &hud_full, None);

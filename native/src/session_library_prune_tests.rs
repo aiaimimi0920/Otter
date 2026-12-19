@@ -40,6 +40,33 @@ fn age_then_tail_count_preserves_unknown_dates_other_library_and_revision() {
     let library = super::super::decode(&bytes.bytes, Kind::RecycleBin).unwrap();
     assert_eq!(library.entries().len(), 3);
     assert_eq!(library.entries()[0].entry_id, "e-0");
+    // Count-only pruning must produce exactly the same bytes as deleting the
+    // oldest record, including the unrelated malformed library and raw numbers.
+    let text = String::from_utf8(original).unwrap();
+    let input = format!(
+        "{{\"precise\":123456789012345678901234567890,{}",
+        &text[1..]
+    );
+    let cancel = AtomicBool::new(false);
+    let pruned = prepare(
+        input.as_bytes(),
+        Policy {
+            recycle_bin_max_entries: 3,
+            recycle_bin_retention_days: 0,
+        },
+        0,
+        &cancel,
+    )
+    .unwrap()
+    .unwrap();
+    let removed = remove::prepare(input.as_bytes(), Kind::RecycleBin, "e-0", &cancel).unwrap();
+    assert_eq!(&*pruned.bytes, &*removed.bytes);
+    assert!(std::str::from_utf8(&pruned.bytes)
+        .unwrap()
+        .contains("123456789012345678901234567890"));
+    let selected = super::super::decode(&pruned.bytes, Kind::RecycleBin).unwrap();
+    assert_eq!(selected.entries().len(), 3);
+    assert_eq!(selected.entries()[0].entry_id, "e-1");
 }
 #[test]
 fn no_change_does_not_allocate_candidate_and_missing_array_remains_missing() {

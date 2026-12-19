@@ -6,13 +6,10 @@ use crate::{
     live_relay_control_runtime::Slot,
     live_relay_http::Error as HttpError,
     projection_delivery::{Inbox, InboxPolicy, Invitation},
+    surface_control_connection::Connection,
 };
-use std::{
-    io,
-    os::windows::io::{AsHandle, BorrowedHandle},
-    sync::Arc,
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{io, os::windows::io::BorrowedHandle, sync::Arc};
 #[path = "projection_receive_ready.rs"]
 mod received;
 pub use received::Ready;
@@ -94,9 +91,37 @@ pub enum Error {
     Sender(crate::projection_delivery::sender::Error),
     Edit(crate::projection_edit::Failure),
 }
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
+#[inline(never)]
+fn run_delivery_job(
+    connection: Connection,
+    task: &Arc<Lease>,
+    work: Work,
+    worker_attempt: &attempt::Attempt,
+    worker_sender: &sender_flow::Attempt,
+) -> Result<Completed, Error> {
+    if task.is_revoked() {
+        return Err(Error::Stopped);
+    }
+    // After exact Checkpoint, write only local journal state; no CA/DNS rediscovery or second HTTP request.
+    if let Work::EditAck(ready) = work {
+        ready.ack(task)?;
+        return Ok(Completed::Metadata(Output::EditAcknowledged));
+    }
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    task.validate(client.origin(), now_ms().ok_or(Error::Stopped)?)
+        .map_err(|_| Error::Stopped)?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    let output = work.run(&control, &client, task, worker_attempt, worker_sender)?;
+    // Verify complete outbox baselines only in the original worker; UI join claims only in-memory results/current leases.
+    if let Completed::Sent(value) | Completed::Updated(value) = &output {
+        value.active.check().map_err(Error::Sender)?;
+    }
+    if task.is_revoked() {
+        return Err(Error::Stopped);
+    }
+    Ok(output)
 }
 pub struct Job {
     origin: String,
@@ -181,11 +206,7 @@ impl Job {
         slot: Option<Slot>,
         held: Option<Hold>,
     ) -> io::Result<Self> {
-        let origin = match &connection {
-            Connection::Configured(config) => config.origin(),
-            Connection::Prepared(client) => client.origin(),
-        }
-        .to_owned();
+        let origin = connection.origin().to_owned();
         let task = lease.clone();
         let attempt = Arc::new(attempt::Attempt::default());
         let worker_attempt = attempt.clone();
@@ -194,36 +215,9 @@ impl Job {
             sender_attempt.record((**request).clone());
         }
         let worker_sender = sender_attempt.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-projection-inbox".into())
-            .spawn(move || {
-                if task.is_revoked() {
-                    return Err(Error::Stopped);
-                }
-                // After exact Checkpoint, write only local journal state; no CA/DNS rediscovery or second HTTP request.
-                if let Work::EditAck(ready) = work {
-                    ready.ack(&task)?;
-                    return Ok(Completed::Metadata(Output::EditAcknowledged));
-                }
-                let client = match connection {
-                    Connection::Prepared(client) => client,
-                    Connection::Configured(config) => {
-                        task.prepare_client(&config).map_err(Error::Preparation)?
-                    }
-                };
-                task.validate(client.origin(), now_ms().ok_or(Error::Stopped)?)
-                    .map_err(|_| Error::Stopped)?;
-                let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                let output = work.run(&control, &client, &task, &worker_attempt, &worker_sender)?;
-                // Verify complete outbox baselines only in the original worker; UI join claims only in-memory results/current leases.
-                if let Completed::Sent(value) | Completed::Updated(value) = &output {
-                    value.active.check().map_err(Error::Sender)?;
-                }
-                if task.is_revoked() {
-                    return Err(Error::Stopped);
-                }
-                Ok(output)
-            })?;
+        let thread = spawn_typed("otter-projection-inbox", move || {
+            run_delivery_job(connection, &task, work, &worker_attempt, &worker_sender)
+        })?;
         Ok(Self {
             origin,
             lease,

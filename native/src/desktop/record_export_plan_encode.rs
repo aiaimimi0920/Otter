@@ -5,6 +5,8 @@ use otter_core::record_timeline_mapper::OutputTimelineMapper;
 use otter_runtime::record_audio_edit::render_edited_pcm;
 use otter_runtime::record_session::audio::Track;
 
+type Decoder<'a> = image_webp::WebPDecoder<RecordingReader<'a>>;
+
 fn mapper_grid(format: Format) -> (u32, u32) {
     match format {
         Format::Gif => (20, 10),
@@ -24,10 +26,7 @@ struct DecoderBuffers {
 }
 
 impl DecoderBuffers {
-    fn new(
-        dec: &mut image_webp::WebPDecoder<BufReader<Recording>>,
-        scale: ScalePreset,
-    ) -> io::Result<Self> {
+    fn new(dec: &mut Decoder<'_>, scale: ScalePreset) -> io::Result<Self> {
         let (w, h) = dec.dimensions();
         let out_dim = scale.target_size([w, h]);
         let count = (w * h) as usize;
@@ -45,6 +44,20 @@ impl DecoderBuffers {
             rgb: vec![0; count * stride],
             _lease: lease,
         })
+    }
+
+    fn read_next(
+        &mut self,
+        dec: &mut Decoder<'_>,
+        time: u32,
+        duration: u64,
+        stop: &AtomicBool,
+    ) -> io::Result<u32> {
+        check(stop)?;
+        let ms = dec.read_frame(&mut self.rgb).map_err(io::Error::other)?;
+        time.checked_add(ms)
+            .filter(|&t| ms > 0 && u64::from(t) <= duration)
+            .ok_or_else(|| io::Error::other("invalid frame duration"))
     }
 
     fn to_pixels(&mut self, stop: &AtomicBool) -> io::Result<Pixels> {
@@ -65,7 +78,7 @@ impl DecoderBuffers {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_trimmed(
-    mut dec: image_webp::WebPDecoder<BufReader<Recording>>,
+    mut dec: Decoder<'_>,
     out: &mut File,
     choice: Choice,
     audio: Option<Track>,
@@ -88,12 +101,7 @@ pub(super) fn encode_trimmed(
     };
     let mut time = 0u32;
     for _ in 0..dec.num_frames() {
-        check(stop)?;
-        let ms = dec.read_frame(&mut bufs.rgb).map_err(io::Error::other)?;
-        let next = time
-            .checked_add(ms)
-            .filter(|&t| ms > 0 && u64::from(t) <= duration)
-            .ok_or_else(|| io::Error::other("invalid frame duration"))?;
+        let next = bufs.read_next(&mut dec, time, duration, stop)?;
         let (a, b) = (time.max(start), next.min(end));
         if a < b {
             let audio_slice = audio.as_ref().map(|t| t.slice(a, b)).transpose()?;
@@ -145,7 +153,7 @@ pub(super) fn encode_trimmed(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_planned(
-    mut dec: image_webp::WebPDecoder<BufReader<Recording>>,
+    mut dec: Decoder<'_>,
     out: &mut File,
     choice: Choice,
     plan: TimelinePlan,
@@ -196,12 +204,7 @@ pub(super) fn encode_planned(
     let mut time = 0u32;
     let end = plan.trim[1];
     for _ in 0..dec.num_frames() {
-        check(stop)?;
-        let ms = dec.read_frame(&mut bufs.rgb).map_err(io::Error::other)?;
-        let next = time
-            .checked_add(ms)
-            .filter(|&t| ms > 0 && u64::from(t) <= duration)
-            .ok_or_else(|| io::Error::other("invalid frame duration"))?;
+        let next = bufs.read_next(&mut dec, time, duration, stop)?;
         if mapper.projects(time, next) {
             let px = bufs.to_pixels(stop)?;
             mapper.push(time, next, px, &mut emit)?;

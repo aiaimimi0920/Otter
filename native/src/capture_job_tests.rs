@@ -5,6 +5,7 @@ use crate::{
 };
 use std::{
     sync::mpsc,
+    thread,
     time::{Duration, Instant},
 };
 fn outcome() -> Outcome {
@@ -78,7 +79,7 @@ fn cancellation_drops_late_pixels_even_if_work_returns_success() {
 fn cancellation_after_completion_still_rejects_unconsumed_result_and_drop_joins() {
     let mut job = CaptureJob::spawn(|_| Ok(outcome())).unwrap();
     let start = Instant::now();
-    while !job.worker.as_ref().unwrap().is_finished() {
+    while !job.raw.worker.as_ref().unwrap().is_finished() {
         assert!(start.elapsed() < Duration::from_secs(3));
         thread::sleep(Duration::from_millis(1));
     }

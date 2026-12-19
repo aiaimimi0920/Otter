@@ -32,7 +32,7 @@ pub(crate) fn stage(
         &directory.join(format!("pending.{extension}")),
         cancel,
         |out, cancel| {
-            digest = Some(original.write_to(out, &|| cancel.load(Ordering::Acquire))?);
+            digest = Some(original.write_to(out, &crate::blur::cancel_check(cancel))?);
             Ok(())
         },
     )?;

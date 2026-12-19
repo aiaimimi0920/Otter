@@ -52,9 +52,10 @@ impl Application {
                         }
                         Ok(false) => {}
                         Err(error) => {
-                            self.account_status(&crate::ui_text::format(
+                            self.account_status(&crate::ui_text::format1(
                                 "app-account-display-failed",
-                                &[("error", error.to_string().into())],
+                                "error",
+                                error.to_string(),
                             ));
                             return;
                         }
@@ -92,9 +93,10 @@ impl Application {
             Err(stale())
         };
         if let Err(error) = result {
-            self.account_status(&crate::ui_text::format(
+            self.account_status(&crate::ui_text::format1(
                 "app-account-sync-deferred",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             ));
             self.account_projection.due = Some(Instant::now() + Duration::from_secs(5));
         } else if self.account_projection.saved.is_none() {

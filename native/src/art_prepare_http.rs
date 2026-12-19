@@ -8,7 +8,7 @@ use crate::{
     surface_live_binding::Binding,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -68,12 +68,17 @@ impl Pin {
         }
     }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Response {
     protocol_version: String,
     grant: wire::Envelope,
     source: String,
+}
+otter_core::impl_json_object! {
+    for Response (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "grant" => grant: wire::Envelope,
+        req "source" => source: String,
+    }
 }
 pub struct Prepared {
     request: Request,
@@ -126,7 +131,7 @@ impl Prepared {
         lease
             .validate(client.origin(), now().map_err(Error::Http)?)
             .map_err(|_| Error::Lease)?;
-        let body = serde_json::to_vec(&request).map_err(|_| Error::Input)?;
+        let body = crate::json_utf8::to_vec(&request).map_err(|_| Error::Input)?;
         if body.len() > 16 * 1024 {
             return Err(Error::Limit);
         }
@@ -140,7 +145,7 @@ impl Prepared {
         if bytes.len() > MAX_RESPONSE {
             return Err(Error::Limit);
         }
-        let response: Response = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
+        let response: Response = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
         if response.protocol_version != "loom.art.local.prepare.v1" {
             return Err(Error::Wire);
         }
@@ -148,7 +153,7 @@ impl Prepared {
             return Err(Error::Limit);
         }
         let source = STANDARD.decode(response.source).map_err(|_| Error::Wire)?;
-        let envelope = serde_json::to_vec(&response.grant).map_err(|_| Error::Wire)?;
+        let envelope = crate::json_utf8::to_vec(&response.grant).map_err(|_| Error::Wire)?;
         Self::accept_parts(envelope, source, lease, request, pin)
     }
     fn accept_parts(

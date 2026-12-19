@@ -3,16 +3,21 @@ use crate::{
     workspace::{Error as ModelError, Group, Link, Workspace, MAX_LINKS, MAX_UNITS},
     workspace_id::UnitId,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Sticker {
     pub id: String,
-    #[serde(default)]
     pub group_id: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+otter_core::impl_json_object! {
+    for Sticker (allow_unknown) {
+        req "id" => id: String,
+        def "groupId" => group_id: Option<String>,
+    }
+}
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionLink {
     pub id: String,
@@ -21,14 +26,29 @@ pub struct SessionLink {
     pub to_unit_id: String,
     pub to_port_id: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+otter_core::impl_json_object! {
+    for SessionLink (allow_unknown) {
+        req "id" => id: String,
+        req "fromUnitId" => from_unit_id: String,
+        req "fromPortId" => from_port_id: String,
+        req "toUnitId" => to_unit_id: String,
+        req "toPortId" => to_port_id: String,
+    }
+}
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SessionGroup {
     pub id: String,
     pub name: String,
-    #[serde(default)]
     pub hidden: bool,
-    #[serde(default)]
     pub locked: bool,
+}
+otter_core::impl_json_object! {
+    for SessionGroup (allow_unknown) {
+        req "id" => id: String,
+        req "name" => name: String,
+        def "hidden" => hidden: bool,
+        def "locked" => locked: bool,
+    }
 }
 /// Topology slice only; serializing it over a complete old session would lose fields such as images/annotations.
 #[derive(Debug, Clone, PartialEq)]

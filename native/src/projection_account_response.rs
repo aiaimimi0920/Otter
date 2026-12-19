@@ -1,7 +1,5 @@
 //! Correlated replies must match account/original invitation/revision/receiver Unit; decode PNG independently and distrust returned routes.
 use super::*;
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Wire<'a> {
     envelope: Envelope,
     revision: u64,
@@ -9,10 +7,22 @@ struct Wire<'a> {
     linked: bool,
     receiver_device_id: Option<String>,
     receiver_unit_id: Option<String>,
-    #[serde(borrow)]
     snapshot: Option<crate::projection_delivery::sender::snapshot::Wire<'a>>,
     transport: String,
     error: Option<String>,
+}
+otter_core::impl_json_object! {
+    for Wire<'a> (deny_unknown) {
+        req "envelope" => envelope: Envelope,
+        req "revision" => revision: u64,
+        req "digest" => digest: String,
+        req "linked" => linked: bool,
+        def "receiverDeviceId" => receiver_device_id: Option<String>,
+        def "receiverUnitId" => receiver_unit_id: Option<String>,
+        def "snapshot" => snapshot: Option<crate::projection_delivery::sender::snapshot::Wire<'a>>,
+        req "transport" => transport: String,
+        def "error" => error: Option<String>,
+    }
 }
 pub enum State {
     Unlinked,
@@ -40,19 +50,23 @@ pub(super) fn parse(
         return Err(Error::Response);
     }
     if matches!(operation, Operation::Unlink { .. }) {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct Unlink {
             unlinked: bool,
         }
-        let reply: Unlink = serde_json::from_slice(bytes).map_err(|_| Error::Response)?;
+        otter_core::impl_json_object! {
+            for Unlink (deny_unknown) {
+                req "unlinked" => unlinked: bool,
+            }
+        }
+        let reply: Unlink = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Response)?;
         return if reply.unlinked {
             Ok(State::Unlinked)
         } else {
             Err(Error::Response)
         };
     }
-    let wire: Wire<'_> = serde_json::from_slice(bytes).map_err(|_| Error::Response)?;
+    let wire: Wire<'_> =
+        crate::projection_delivery::decode_enveloped(bytes).map_err(|_| Error::Response)?;
     wire.envelope.validate()?;
     if !wire.envelope.matches_origin(context)
         || !revision(wire.revision)

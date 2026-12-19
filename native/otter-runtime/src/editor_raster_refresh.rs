@@ -1,7 +1,7 @@
 //! Raster edits and dependent blur snapshots form one transaction; background preparation alters neither documents nor history.
 use super::*;
 use crate::{blur, blur_image::BlurImage, erase_layers::Layers};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 pub struct RasterRefreshPlan {
     identity: Arc<()>,
@@ -108,21 +108,27 @@ impl RasterRefreshPlan {
         Ok(self)
     }
     /// Hosts must call in background. Compose once, share equal-intensity results, and never commit failures/cancellation.
-    pub fn compute(mut self, cancelled: impl Fn() -> bool) -> Result<Self, blur::BlurError> {
-        if cancelled() {
+    pub fn compute(self, cancelled: impl Fn() -> bool) -> Result<Self, blur::BlurError> {
+        self.compute_ref(&cancelled)
+    }
+    #[inline(never)]
+    pub fn compute_atomic(
+        mut self,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, blur::BlurError> {
+        use std::sync::atomic::Ordering;
+        if cancel.load(Ordering::Acquire) {
             return Err(blur::BlurError::Cancelled);
         }
         if self.requires_effect_compute() {
-            let source = crate::raster_source::compose_in_frames(
+            let source = crate::raster_source::compose_in_frames_atomic(
                 &self.candidate,
                 self.base_projection,
                 self.annotation_frame,
-                &cancelled,
+                cancel,
             )?;
             let (width, height) = self.candidate.size;
-            // Accepted blur snapshots can have independent sources/frames. Only freshly computed
-            // results share by strength; old pixels are not evidence of the current raster.
-            let mut cache = BTreeMap::<u32, BlurImage>::new();
+            let mut cache = HashMap::<u32, BlurImage>::new();
             for (_, stroke) in &mut self.replacements {
                 if stroke.tool != Tool::Blur {
                     continue;
@@ -133,7 +139,7 @@ impl RasterRefreshPlan {
                 let image = if let Some(image) = cache.get(&key) {
                     image.clone()
                 } else {
-                    let image = BlurImage::prepare(
+                    let image = BlurImage::prepare_atomic(
                         &source,
                         (width, height),
                         blur::Region {
@@ -144,7 +150,7 @@ impl RasterRefreshPlan {
                         },
                         strength,
                         self.base_projection,
-                        &cancelled,
+                        cancel,
                     )?;
                     cache.insert(key, image.clone());
                     image
@@ -152,12 +158,71 @@ impl RasterRefreshPlan {
                 stroke.blur = Some(image);
             }
             if self.spotlight_blur_px > 0 {
-                self.spotlight_blur = Some(BlurImage::prepare_spotlight(
+                self.spotlight_blur = Some(BlurImage::prepare_spotlight_atomic(
                     &source,
                     (width, height),
                     f32::from(self.spotlight_blur_px),
                     self.base_projection,
-                    &cancelled,
+                    cancel,
+                )?);
+            }
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err(blur::BlurError::Cancelled);
+        }
+        self.prepared = true;
+        Ok(self)
+    }
+    pub fn compute_ref(mut self, cancelled: &impl Fn() -> bool) -> Result<Self, blur::BlurError> {
+        if cancelled() {
+            return Err(blur::BlurError::Cancelled);
+        }
+        if self.requires_effect_compute() {
+            let source = crate::raster_source::compose_in_frames_ref(
+                &self.candidate,
+                self.base_projection,
+                self.annotation_frame,
+                cancelled,
+            )?;
+            let (width, height) = self.candidate.size;
+            // Accepted blur snapshots can have independent sources/frames. Only freshly computed
+            // results share by strength; old pixels are not evidence of the current raster.
+            let mut cache = HashMap::<u32, BlurImage>::new();
+            for (_, stroke) in &mut self.replacements {
+                if stroke.tool != Tool::Blur {
+                    continue;
+                }
+                let old_blur = stroke.blur.as_ref().ok_or(blur::BlurError::InvalidInput)?;
+                let strength = old_blur.strength();
+                let key = strength.to_bits();
+                let image = if let Some(image) = cache.get(&key) {
+                    image.clone()
+                } else {
+                    let image = BlurImage::prepare_ref(
+                        &source,
+                        (width, height),
+                        blur::Region {
+                            x: 0,
+                            y: 0,
+                            width,
+                            height,
+                        },
+                        strength,
+                        self.base_projection,
+                        cancelled,
+                    )?;
+                    cache.insert(key, image.clone());
+                    image
+                };
+                stroke.blur = Some(image);
+            }
+            if self.spotlight_blur_px > 0 {
+                self.spotlight_blur = Some(BlurImage::prepare_spotlight_ref(
+                    &source,
+                    (width, height),
+                    f32::from(self.spotlight_blur_px),
+                    self.base_projection,
+                    cancelled,
                 )?);
             }
         }

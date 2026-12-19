@@ -56,17 +56,24 @@ pub fn plan_with_gap(
     }
     let anchor = *frames.get(anchor)?;
     let mut out = frames.to_vec();
-    let mut order: Vec<usize> = (0..out.len()).collect();
     let gap = (i64::from(dpi) * i64::from(gap_dip) + 48) / 96;
     if matches!(layout, Layout::Grid) {
-        order.sort_by_key(|i| (frames[*i].y, frames[*i].x, *i));
+        let mut keys: Vec<u128> = (0..out.len())
+            .map(|i| {
+                ((crate::sort::i32_key(frames[i].y) as u128) << 64)
+                    | ((crate::sort::i32_key(frames[i].x) as u128) << 32)
+                    | (i as u128)
+            })
+            .collect();
+        crate::sort::u128s(&mut keys);
         let min_x = frames.iter().map(|r| i64::from(r.x)).min()?;
         let min_y = frames.iter().map(|r| i64::from(r.y)).min()?;
         let cols = (out.len() as f64).sqrt().ceil().max(1.0) as usize;
         let mut rel = vec![(0i64, 0i64); out.len()];
         let (mut x, mut y, mut row_h, mut col) = (0i64, 0i64, 0i64, 0usize);
         let (mut grid_w, mut grid_h) = (0i64, 0i64);
-        for i in order {
+        for key in keys {
+            let i = (key & 0xFFFF_FFFF) as usize;
             let w = i64::from(out[i].width);
             let h = i64::from(out[i].height);
             if col > 0 && (col >= cols || x + w > i64::from(work.width)) {
@@ -104,65 +111,77 @@ pub fn plan_with_gap(
         );
         let pos = |r: PinRect| i64::from(if horiz { r.x } else { r.y });
         let size = |r: PinRect| i64::from(if horiz { r.width } else { r.height });
-        order.sort_by_key(|&i| (pos(frames[i]), i));
-        let first = pos(frames[order[0]]);
-        let last = frames[*order.last()?];
-        let total: i64 = out.iter().map(|&r| size(r)).sum();
-        let spare = pos(last) + size(last) - first - total;
-        let distribute = matches!(layout, Layout::DistributeX | Layout::DistributeY);
-        if distribute && spare < 0 {
-            return None;
-        }
-        let count = out.len();
-        let compact_size = total + gap * (count - 1) as i64;
-        let mut run = if matches!(layout, Layout::CompactX | Layout::CompactY) {
-            if compact_size > size(work) {
+        if matches!(
+            layout,
+            Layout::CompactX | Layout::CompactY | Layout::DistributeX | Layout::DistributeY
+        ) {
+            // Signed position first, original index second (at most 4096 pins).
+            // Sorting one integer avoids indirect frame reads and cannot have ties.
+            let mut order: Vec<u64> = frames
+                .iter()
+                .enumerate()
+                .map(|(i, &r)| {
+                    ((crate::sort::i32_key(if horiz { r.x } else { r.y }) as u64) << 32) | i as u64
+                })
+                .collect();
+            crate::sort::u64s(&mut order);
+            let first = i64::from(crate::sort::key_i32((order[0] >> 32) as u32));
+            let last = frames[*order.last()? as u32 as usize];
+            let total: i64 = out.iter().map(|&r| size(r)).sum();
+            let spare = pos(last) + size(last) - first - total;
+            let distribute = matches!(layout, Layout::DistributeX | Layout::DistributeY);
+            if distribute && spare < 0 {
                 return None;
             }
-            first.clamp(pos(work), pos(work) + size(work) - compact_size)
-        } else {
-            first
-        };
-        for (n, i) in order.into_iter().enumerate() {
-            let r = &mut out[i];
-            let to = match layout {
-                Layout::Left | Layout::Top => pos(anchor),
-                Layout::CenterX | Layout::CenterY => pos(anchor) + (size(anchor) - size(*r)) / 2,
-                Layout::Right | Layout::Bottom => pos(anchor) + size(anchor) - size(*r),
-                Layout::CompactX | Layout::CompactY => {
-                    let next = run;
-                    run += size(*r) + gap;
-                    next
+            let count = out.len();
+            let compact_size = total + gap * (count - 1) as i64;
+            let mut run = if matches!(layout, Layout::CompactX | Layout::CompactY) {
+                if compact_size > size(work) {
+                    return None;
                 }
-                Layout::DistributeX | Layout::DistributeY => {
+                first.clamp(pos(work), pos(work) + size(work) - compact_size)
+            } else {
+                first
+            };
+            for (n, key) in order.into_iter().enumerate() {
+                let r = &mut out[key as u32 as usize];
+                let to = if distribute {
                     let next = run + spare * n as i64 / (count.saturating_sub(1).max(1) as i64);
                     run += size(*r);
                     next
+                } else {
+                    let next = run;
+                    run += size(*r) + gap;
+                    next
+                };
+                let to = i32::try_from(to).ok()?;
+                if horiz {
+                    r.x = to;
+                } else {
+                    r.y = to;
                 }
-                Layout::Grid => unreachable!(),
-            };
-            let to = i32::try_from(to).ok()?;
-            if horiz {
-                r.x = to;
-            } else {
-                r.y = to;
             }
-        }
-    }
-    if matches!(
-        layout,
-        Layout::Left
-            | Layout::Top
-            | Layout::CenterX
-            | Layout::CenterY
-            | Layout::Right
-            | Layout::Bottom
-    ) {
-        for r in &mut out {
-            let max_x = i64::from(work.x) + i64::from(work.width) - i64::from(r.width);
-            let max_y = i64::from(work.y) + i64::from(work.height) - i64::from(r.height);
-            r.x = i32::try_from(i64::from(r.x).clamp(i64::from(work.x), max_x)).ok()?;
-            r.y = i32::try_from(i64::from(r.y).clamp(i64::from(work.y), max_y)).ok()?;
+        } else {
+            // Alignment only depends on the anchor, not on the other pins' order.
+            for r in &mut out {
+                let to = match layout {
+                    Layout::Left | Layout::Top => pos(anchor),
+                    Layout::CenterX | Layout::CenterY => {
+                        pos(anchor) + (size(anchor) - size(*r)) / 2
+                    }
+                    Layout::Right | Layout::Bottom => pos(anchor) + size(anchor) - size(*r),
+                    _ => unreachable!(),
+                };
+                if horiz {
+                    r.x = i32::try_from(to).ok()?;
+                } else {
+                    r.y = i32::try_from(to).ok()?;
+                }
+                let max_x = i64::from(work.x) + i64::from(work.width) - i64::from(r.width);
+                let max_y = i64::from(work.y) + i64::from(work.height) - i64::from(r.height);
+                r.x = i32::try_from(i64::from(r.x).clamp(i64::from(work.x), max_x)).ok()?;
+                r.y = i32::try_from(i64::from(r.y).clamp(i64::from(work.y), max_y)).ok()?;
+            }
         }
     }
     let fits = out.iter().all(|r| {
@@ -184,6 +203,28 @@ mod tests {
             height: 30,
         }
     }
+    #[test]
+    fn coincident_pins_keep_input_order_across_negative_coordinates() {
+        let work = PinRect {
+            height: 800,
+            ..r(-500, 1400)
+        };
+        let mut pins = [r(-210, 10); 64];
+        pins[0].x = 30;
+        pins[63].x = -250;
+        let compact = plan_with_gap(Layout::CompactX, &pins, 0, work, 96, 0).unwrap();
+        let grid = plan_with_gap(Layout::Grid, &pins, 0, work, 96, 0).unwrap();
+        for (rank, index) in [63].into_iter().chain(1..63).chain([0]).enumerate() {
+            assert_eq!(compact[index].x, -250 + rank as i32 * 10);
+            assert_eq!(
+                (grid[index].x, grid[index].y),
+                (-250 + rank as i32 % 8 * 10, rank as i32 / 8 * 30)
+            );
+        }
+        let edge = [r(i32::MAX, 10), r(0, 1)];
+        assert!(plan(Layout::Right, &edge, 0, work, 96).is_none());
+    }
+
     #[test]
     fn mixed_widths_fixed_ends_spacing_and_dpi() {
         let work = PinRect {

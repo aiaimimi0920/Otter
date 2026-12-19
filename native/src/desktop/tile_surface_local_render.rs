@@ -2,12 +2,12 @@
 use super::*;
 use crate::tile_surface_local::{Entry, Value};
 pub(in crate::desktop::tile_window) fn apply(
-    cache: &mut BTreeMap<String, Prepared>,
+    cache: &mut HashMap<String, Prepared>,
     frame: Option<&Frame>,
     rows: &[Entry],
 ) -> Result<()> {
     for p in cache.values_mut() {
-        let desired: BTreeMap<_, _> = rows
+        let desired: HashMap<String, Value> = rows
             .iter()
             .filter(|r| {
                 frame

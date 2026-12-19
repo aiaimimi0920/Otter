@@ -1,7 +1,7 @@
 //! Real QuickJS differential tests compare sparse projection/cascade with the original algorithm without copying CSS conversion or relaxing product budgets.
 use super::*;
 
-fn collect(bootstrap: &str, source: &str) -> Option<serde_json::Value> {
+pub(super) fn collect(bootstrap: &str, source: &str) -> Option<serde_json::Value> {
     let runtime = Runtime::new().unwrap();
     runtime.set_memory_limit(32 * 1024 * 1024);
     runtime.set_max_stack_size(256 * 1024);
@@ -56,7 +56,7 @@ fn collect(bootstrap: &str, source: &str) -> Option<serde_json::Value> {
 }
 
 fn reference() -> String {
-    let bootstrap = super::cascade_record_tests::map_winners(BOOTSTRAP);
+    let bootstrap = super::cascade_record_tests::map_winners(RAW_BOOTSTRAP);
     let projection = include_str!("surface_javascript_css_projection.js");
     let sparse = "for (const name in css) {\n        const definition = op.mapGet(values.definitions, name);";
     let full = "const iterator = op.mapEntries(values.definitions); let next;\n      while (!(next = op.mapNext(iterator)).done) {\n        const name = next.value[0], definition = next.value[1];\n        if (!op.own(css, name)) continue;";

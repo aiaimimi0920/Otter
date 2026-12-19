@@ -275,7 +275,7 @@ impl Results {
         if count > 128 {
             return Err(Error::Capacity);
         }
-        let mut bytes = Meter(0);
+        let mut bytes = Meter::new();
         if let Some(file) = &encoded_file {
             bytes.add(file.len()).map_err(|_| Error::Budget)?;
         }
@@ -337,38 +337,28 @@ impl Results {
 #[path = "surface_node_results.rs"]
 mod surface;
 // Avoid serializing an equally large JSON string merely to check budgets.
-struct Meter(usize);
+struct Meter(crate::json_utf8::JsonByteLimit<'static>);
 impl Meter {
+    fn new() -> Self {
+        Self(crate::json_utf8::JsonByteLimit::count(256 * 1024 * 1024))
+    }
     fn charge(&mut self, output: &Output) -> Result<usize, Error> {
-        let before = self.0;
+        let before = self.0.used();
         match output {
             Output::Image(image) => self.add(image.pixels.len()),
             Output::PngImage(image) => self.add(image.bytes()),
             Output::Value(value) => {
-                return serde_json::to_writer(&mut *self, value)
-                    .map(|()| self.0 - before)
-                    .map_err(|_| Error::Budget);
+                return self.write_value(value).map(|()| self.0.used() - before);
             }
         }
         .map_err(|_| Error::Budget)?;
-        Ok(self.0 - before)
+        Ok(self.0.used() - before)
+    }
+    fn write_value(&mut self, value: &serde_json::Value) -> Result<(), Error> {
+        self.0.write_json(value).map_err(|_| Error::Budget)
     }
     fn add(&mut self, count: usize) -> std::io::Result<()> {
-        self.0 = self
-            .0
-            .checked_add(count)
-            .filter(|value| *value <= 256 * 1024 * 1024)
-            .ok_or_else(|| std::io::Error::other("result budget exceeded"))?;
-        Ok(())
-    }
-}
-impl std::io::Write for Meter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.add(bytes.len())?;
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        self.0.charge_raw(count)
     }
 }
 

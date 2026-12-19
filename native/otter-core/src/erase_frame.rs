@@ -2,18 +2,96 @@
 use super::*;
 use crate::crop_geometry::Rect;
 
+pub fn apply_in_frame_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    frame: Rect,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, EraseError> {
+    if !width.is_finite() || !(4.0..=96.0).contains(&width) {
+        return Err(EraseError::InvalidInput);
+    }
+    apply_history_in_frame_atomic(source, size, points, width, frame, cancel)
+}
+
+pub fn apply_history_in_frame_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    frame: Rect,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, EraseError> {
+    apply_mapped_atomic(
+        source,
+        size,
+        points,
+        width,
+        crate::image_projection::Projection {
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: size.0 as f64,
+                height: size.1 as f64,
+            },
+            target: frame,
+        },
+        cancel,
+    )
+}
+
+pub fn apply_in_projection_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    mapping: crate::image_projection::Projection,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, EraseError> {
+    if !width.is_finite() || !(4.0..=96.0).contains(&width) {
+        return Err(EraseError::InvalidInput);
+    }
+    apply_mapped_atomic(source, size, points, width, mapping, cancel)
+}
+
+#[inline(never)]
+fn apply_mapped_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    mapping: crate::image_projection::Projection,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, EraseError> {
+    let mut check = crate::blur::cancel_check(cancel);
+    apply_mapped(source, size, points, width, mapping, &mut check)
+}
+
 pub fn apply_in_frame(
     source: &Pixels,
     size: (u32, u32),
     points: &[Point],
     width: f32,
     frame: Rect,
-    cancelled: impl FnMut() -> bool,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Pixels, EraseError> {
+    apply_in_frame_ref(source, size, points, width, frame, &mut cancelled)
+}
+
+pub(crate) fn apply_in_frame_ref<F: FnMut() -> bool>(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    frame: Rect,
+    cancelled: &mut F,
 ) -> Result<Pixels, EraseError> {
     if !width.is_finite() || !(4.0..=96.0).contains(&width) {
         return Err(EraseError::InvalidInput);
     }
-    apply_history_in_frame(source, size, points, width, frame, cancelled)
+    apply_history_in_frame_ref(source, size, points, width, frame, cancelled)
 }
 
 /// Historical stroke widths scale with stickers and cannot use interactive tools' 4-96 slider range.
@@ -24,7 +102,18 @@ pub fn apply_history_in_frame(
     points: &[Point],
     width: f32,
     frame: Rect,
-    cancelled: impl FnMut() -> bool,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Pixels, EraseError> {
+    apply_history_in_frame_ref(source, size, points, width, frame, &mut cancelled)
+}
+
+fn apply_history_in_frame_ref<F: FnMut() -> bool>(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    frame: Rect,
+    cancelled: &mut F,
 ) -> Result<Pixels, EraseError> {
     apply_mapped(
         source,
@@ -51,7 +140,18 @@ pub fn apply_in_projection(
     points: &[Point],
     width: f32,
     mapping: crate::image_projection::Projection,
-    cancelled: impl FnMut() -> bool,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Pixels, EraseError> {
+    apply_in_projection_ref(source, size, points, width, mapping, &mut cancelled)
+}
+
+pub(crate) fn apply_in_projection_ref<F: FnMut() -> bool>(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    mapping: crate::image_projection::Projection,
+    cancelled: &mut F,
 ) -> Result<Pixels, EraseError> {
     if !width.is_finite() || !(4.0..=96.0).contains(&width) {
         return Err(EraseError::InvalidInput);
@@ -59,13 +159,13 @@ pub fn apply_in_projection(
     apply_mapped(source, size, points, width, mapping, cancelled)
 }
 
-fn apply_mapped(
+fn apply_mapped<F: FnMut() -> bool>(
     source: &Pixels,
     size: (u32, u32),
     points: &[Point],
     width: f32,
     mapping: crate::image_projection::Projection,
-    mut cancelled: impl FnMut() -> bool,
+    cancelled: &mut F,
 ) -> Result<Pixels, EraseError> {
     let frame = mapping.target;
     if checked_image_bytes(size.0, size.1) != Some(source.len())

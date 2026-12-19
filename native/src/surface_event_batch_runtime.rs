@@ -6,13 +6,14 @@ use crate::{
     live_relay_control_runtime::Slot,
     live_relay_http::{BatchError, BatchSubmission},
     surface_click_event::ClickEvent,
+    surface_control_connection::Connection,
     surface_lifecycle_owner::Owner,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
-    os::windows::io::{AsHandle, BorrowedHandle},
+    os::windows::io::BorrowedHandle,
     sync::{Arc, Mutex},
-    thread::JoinHandle,
 };
 #[path = "surface_event_batch_observation.rs"]
 mod observation;
@@ -48,9 +49,28 @@ struct Completed {
     submission: Result<BatchSubmission, Error>,
     observation: Option<Result<Observation, Error>>,
 }
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
+#[inline(never)]
+fn run_event_batch(
+    connection: Connection,
+    task: &Lease,
+    input: &mut Input,
+    observation: &mut Option<Result<Observation, Error>>,
+) -> Result<BatchSubmission, Error> {
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    let mut submitted = control
+        .submit_surface_click_batch(&input.owner, input.revision, &mut input.events)
+        .map_err(Error::Batch)?;
+    // Subsequent observation failures cannot rewrite submission facts or resend any events.
+    *observation = Some(
+        otter_core::unwind::catch_once(|| {
+            observation::observe(&control, &input.events, &mut submitted)
+        })
+        .unwrap_or(Err(Error::Panicked)),
+    );
+    Ok(submitted)
 }
 pub struct Job {
     lease: Arc<Lease>,
@@ -78,45 +98,23 @@ impl Job {
         let worker = transfer.clone();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-click-batch".into())
-            .spawn(move || {
-                let mut input = worker
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .take()
-                    .expect("single batch transfer");
-                let mut observation = None;
-                let submission = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let client = match connection {
-                        Connection::Prepared(client) => client,
-                        Connection::Configured(config) => {
-                            task.prepare_client(&config).map_err(Error::Preparation)?
-                        }
-                    };
-                    let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                    let mut submitted = control
-                        .submit_surface_click_batch(&input.owner, input.revision, &mut input.events)
-                        .map_err(Error::Batch)?;
-                    // Subsequent observation failures cannot rewrite submission facts or resend any events.
-                    observation = Some(
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            observation::observe(&control, &input.events, &mut submitted)
-                        }))
-                        .unwrap_or(Err(Error::Panicked)),
-                    );
-                    Ok(submitted)
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                Completed {
-                    input,
-                    submission,
-                    observation,
-                }
-            });
+        let thread = spawn_typed("otter-surface-click-batch", move || {
+            let mut input = worker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+                .expect("single batch transfer");
+            let mut observation = None;
+            let submission = otter_core::unwind::catch_once(|| {
+                run_event_batch(connection, &task, &mut input, &mut observation)
+            })
+            .unwrap_or(Err(Error::Panicked));
+            Completed {
+                input,
+                submission,
+                observation,
+            }
+        });
         match thread {
             Ok(thread) => Ok(Self {
                 lease,

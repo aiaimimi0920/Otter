@@ -29,13 +29,37 @@ impl Scope {
         root: &mut serde_json::Map<String, serde_json::Value>,
     ) -> Result<(), crate::session_write::Error> {
         if let Some(value) = root.get(FIELD) {
-            if serde_json::from_value::<Self>(value.clone()).ok() != Some(self) {
+            if value.as_str().and_then(|s| Self::parse_str(s).ok()) != Some(self) {
                 return Err(crate::session_write::Error::Source);
             }
         } else {
             root.insert(FIELD.into(), self.to_string().into());
         }
         Ok(())
+    }
+    fn parse_str(value: &str) -> Result<Self, &'static str> {
+        if value.len() != 64
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err("Invalid workspace scope");
+        }
+        let mut bytes = [0; 32];
+        for (destination, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+            let digit = |byte: u8| {
+                if byte <= b'9' {
+                    byte - b'0'
+                } else {
+                    byte - b'a' + 10
+                }
+            };
+            *destination = digit(pair[0]) * 16 + digit(pair[1]);
+        }
+        if bytes == [0; 32] {
+            return Err("Empty workspace scope");
+        }
+        Ok(Self(bytes))
     }
 }
 impl fmt::Display for Scope {
@@ -60,28 +84,7 @@ impl<'de> Deserialize<'de> for Scope {
                 formatter.write_str("a nonzero 64-character lowercase workspace scope")
             }
             fn visit_str<E: de::Error>(self, value: &str) -> Result<Scope, E> {
-                if value.len() != 64
-                    || !value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                {
-                    return Err(E::custom("Invalid workspace scope"));
-                }
-                let mut bytes = [0; 32];
-                for (destination, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-                    let digit = |byte: u8| {
-                        if byte <= b'9' {
-                            byte - b'0'
-                        } else {
-                            byte - b'a' + 10
-                        }
-                    };
-                    *destination = digit(pair[0]) * 16 + digit(pair[1]);
-                }
-                if bytes == [0; 32] {
-                    return Err(E::custom("Empty workspace scope"));
-                }
-                Ok(Scope(bytes))
+                Scope::parse_str(value).map_err(E::custom)
             }
         }
         decoder.deserialize_str(Hex)

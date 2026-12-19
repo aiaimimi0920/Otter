@@ -5,7 +5,9 @@ use crate::{
     surface_javascript::{self as js, signed::runtime::Content},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde_json::{json, Map, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 pub(crate) struct Asset {
     pub resource: Resource,
@@ -28,7 +30,7 @@ impl Asset {
                 return Err(());
             }
             if resource.mime_type == "application/json"
-                && serde_json::from_slice::<Value>(&bytes).is_err()
+                && crate::json_utf8::from_slice::<Value>(&bytes).is_err()
             {
                 return Err(());
             }
@@ -91,7 +93,18 @@ pub(crate) fn merge(mut content: Content, assets: &[Asset]) -> Result<Content, (
             };
             resources.insert(id.clone(), Value::String(value));
         }
-        package.insert(r.id.clone(), json!({"resourceId":id,"mimeType":r.mime_type,"size":r.size,"digest":r.digest,"width":r.dimensions[0],"height":r.dimensions[1]}));
+        otter_core::btree::json_insert(
+            &mut package,
+            r.id.clone(),
+            otter_core::json_obj_lit! {
+                "resourceId" => id,
+                "mimeType" => r.mime_type.as_str(),
+                "size" => r.size,
+                "digest" => r.digest.as_str(),
+                "width" => r.dimensions[0],
+                "height" => r.dimensions[1],
+            },
+        );
     }
     state.insert("package".into(), Value::Object(package));
     js::resources(&content.resources).map_err(|_| ())?;

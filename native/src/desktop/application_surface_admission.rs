@@ -197,9 +197,10 @@ impl Application {
                         self.authorization_owner
                             .lease(&outcome.origin, now)
                             .map_err(|error| {
-                                crate::ui_text::format(
+                                crate::ui_text::format1(
                                     "app-current-authorization-unavailable",
-                                    &[("error", format!("{error:?}").into())],
+                                    "error",
+                                    format!("{error:?}"),
                                 )
                             })
                     },
@@ -233,9 +234,10 @@ fn start_transition_with(
     let prepared = authorization
         .lease(origin, now)
         .map_err(|error| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-current-authorization-unavailable",
-                &[("error", format!("{error:?}").into())],
+                "error",
+                format!("{error:?}"),
             )
         })
         .and_then(|lease| {
@@ -245,9 +247,10 @@ fn start_transition_with(
             config(origin)
                 .map(|config| (config, lease))
                 .map_err(|error| {
-                    crate::ui_text::format(
+                    crate::ui_text::format1(
                         "app-configuration-invalid-detail",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     )
                 })
         });

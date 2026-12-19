@@ -7,6 +7,7 @@ use crate::{
     device_identity::Identity, device_request_cancel::Cancel, device_session_attempt::Session,
     device_session_client::Client, live_relay_http::Control,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     fs,

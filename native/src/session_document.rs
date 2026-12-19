@@ -45,34 +45,33 @@ impl<'a> Document<'a> {
         crate::session_library::decode(self.original, kind)
     }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Envelope<'a> {
-    #[serde(default)]
     document_schema_version: u32,
-    #[serde(default)]
     otter_native_layer_format: u32,
-    #[serde(default)]
     document_revision: u64,
-    #[serde(default, deserialize_with = "crate::session_coordinates::optional")]
     otter_native_coordinate_space: Option<crate::session_coordinates::Metadata>,
-    #[serde(
-        default,
-        deserialize_with = "crate::session_projection_scope::optional"
-    )]
     otter_native_projection_scope: Option<crate::session_projection_scope::Scope>,
-    #[serde(borrow, deserialize_with = "units")]
     stickers: Vec<crate::session_window::Window<'a>>,
-    #[serde(deserialize_with = "links")]
     links: Vec<SessionLink>,
-    #[serde(default, deserialize_with = "groups")]
     groups: Vec<SessionGroup>,
+}
+otter_core::impl_json_object! {
+    for Envelope<'a> (allow_unknown) {
+        def "documentSchemaVersion" => document_schema_version: u32,
+        def "otterNativeLayerFormat" => otter_native_layer_format: u32,
+        def "documentRevision" => document_revision: u64,
+        def "otterNativeCoordinateSpace" => otter_native_coordinate_space: Option<crate::session_coordinates::Metadata> [with crate::session_coordinates::optional],
+        def "otterNativeProjectionScope" => otter_native_projection_scope: Option<crate::session_projection_scope::Scope> [with crate::session_projection_scope::optional],
+        req "stickers" => stickers: Vec<crate::session_window::Window<'a>> [with units],
+        req "links" => links: Vec<SessionLink> [with links],
+        def "groups" => groups: Vec<SessionGroup> [with groups],
+    }
 }
 pub fn decode(bytes: &[u8]) -> Result<Document<'_>, Error> {
     if bytes.len() > MAX_SESSION_BYTES {
         return Err(Error::Capacity);
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(Error::Json)?;
+    let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(Error::Json)?;
     // Schema 2 is understood only with the explicit managed-layer contract.
     if !pin_layers::supported(
         envelope.document_schema_version,

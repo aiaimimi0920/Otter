@@ -6,7 +6,7 @@ use crate::{
     surface_text::{Engine, Style},
     surface_text_styles::Styles,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 #[path = "surface_text_frame.rs"]
 mod frame;
 pub use frame::{TextFrame, TextItem};
@@ -27,10 +27,10 @@ pub struct NativeMeasure<'scene, 'font> {
     context: Context,
     engine: Engine,
     styles: Styles<'scene, 'font>,
-    containers: BTreeMap<String, Intrinsic>,
-    reflow: BTreeMap<String, Intrinsic>,
-    images: BTreeMap<String, [f32; 2]>,
-    image_reflow: BTreeMap<String, Intrinsic>,
+    containers: HashMap<String, Intrinsic>,
+    reflow: HashMap<String, Intrinsic>,
+    images: HashMap<String, [f32; 2]>,
+    image_reflow: HashMap<String, Intrinsic>,
     grid_cache: Option<grid_measure::Cache>,
 }
 fn invalid() -> Error {
@@ -57,7 +57,7 @@ impl<'scene, 'font> NativeMeasure<'scene, 'font> {
         context: Context,
         available: [f32; 2],
     ) -> Result<Self> {
-        Self::with_images(scene, base, context, available, BTreeMap::new())
+        Self::with_image_sizes(scene, base, context, available, HashMap::new())
     }
     /// Natural dimensions come from fully decoded current-scene resources; this entry grants no network/resource read permissions.
     pub fn with_images(
@@ -84,7 +84,7 @@ impl<'scene, 'font> NativeMeasure<'scene, 'font> {
         base: Style<'font>,
         context: Context,
         available: [f32; 2],
-        images: BTreeMap<String, [f32; 2]>,
+        images: HashMap<String, [f32; 2]>,
     ) -> Result<Self> {
         if !valid(available) || images.len() > crate::surface_scene::MAX_NODES {
             return Err(invalid());
@@ -95,10 +95,10 @@ impl<'scene, 'font> NativeMeasure<'scene, 'font> {
             context,
             engine,
             styles,
-            containers: BTreeMap::new(),
-            reflow: BTreeMap::new(),
+            containers: HashMap::new(),
+            reflow: HashMap::new(),
             images,
-            image_reflow: BTreeMap::new(),
+            image_reflow: HashMap::new(),
             grid_cache: grid_measure::Cache::for_scene(scene),
         };
         owner.intrinsic(scene.root(), available, context, 1)?;

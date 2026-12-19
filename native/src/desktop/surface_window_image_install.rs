@@ -6,23 +6,31 @@ use crate::{
     surface_resource_runtime::request::{Key, Request},
     surface_scene::{Kind, Node, Scene},
 };
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 use windows::Win32::Foundation::E_INVALIDARG;
 pub(in crate::desktop::surface_authorized_window) struct Installed {
     pub request: Request,
     bitmap: Rc<Bitmap>,
 }
 pub(in crate::desktop::surface_authorized_window) type InstalledImages =
-    BTreeMap<Key, Rc<Installed>>;
-fn projection(current: &MountedSurface, installed: &InstalledImages) -> Result<(Scene, Images)> {
-    #[derive(serde::Deserialize)]
-    struct Envelope {
-        scene: Box<serde_json::value::RawValue>,
+    HashMap<Key, Rc<Installed>>;
+pub(in crate::desktop::surface_authorized_window) fn parse_scene_envelope(
+    snapshot: &serde_json::value::RawValue,
+) -> Option<Scene> {
+    struct Envelope<'a> {
+        scene: &'a serde_json::value::RawValue,
     }
-    let envelope: Envelope = serde_json::from_str(current.snapshot.get())
-        .map_err(|_| Error::new(E_INVALIDARG, "Invalid image scene envelope"))?;
-    let scene = Scene::parse(envelope.scene.get().as_bytes())
-        .map_err(|_| Error::new(E_INVALIDARG, "Invalid image scene"))?;
+    otter_core::impl_json_object! {
+        for Envelope<'a> (allow_unknown) {
+            req "scene" => scene: &'a serde_json::value::RawValue,
+        }
+    }
+    let envelope: Envelope<'_> = serde_json::from_str(snapshot.get()).ok()?;
+    Scene::parse(envelope.scene.get().as_bytes()).ok()
+}
+fn projection(current: &MountedSurface, installed: &InstalledImages) -> Result<(Scene, Images)> {
+    let scene = parse_scene_envelope(&current.snapshot)
+        .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid image scene envelope"))?;
     fn visit(node: &Node, installed: &InstalledImages, images: &mut Images) {
         if !node.visible() {
             return;

@@ -48,6 +48,7 @@ struct TreeHost {
     owner: Cell<HWND>,
     state_ptr: Cell<*const State>,
     scroll: Cell<i32>,
+    scroll_drag: Cell<Option<(i32, i32)>>,
     tracking_leave: Cell<bool>,
     drag: RefCell<Option<DragGesture>>,
     snapshot: RefCell<Snapshot>,
@@ -97,7 +98,9 @@ pub(super) unsafe fn sync(root: HWND, owner: HWND, state: &State) -> Result<()> 
             WINDOW_EX_STYLE::default(),
             w!("STATIC"),
             w!(""),
-            WS_CHILD | WS_CLIPSIBLINGS,
+            WS_CHILD
+                | WS_CLIPSIBLINGS
+                | WINDOW_STYLE(windows::Win32::System::SystemServices::SS_NOTIFY.0),
             0,
             0,
             10,
@@ -113,6 +116,7 @@ pub(super) unsafe fn sync(root: HWND, owner: HWND, state: &State) -> Result<()> 
             owner: Cell::new(owner),
             state_ptr: Cell::new(state as *const State),
             scroll: Cell::new(0),
+            scroll_drag: Cell::new(None),
             tracking_leave: Cell::new(false),
             drag: RefCell::new(None),
             snapshot: RefCell::new(Snapshot {

@@ -27,7 +27,7 @@ pub fn parse(bytes: &[u8], unit: &UnitId, request: &Request) -> Result<Event, Er
     if bytes.len() > MAX_BYTES {
         return Err(Error::TooLarge);
     }
-    let Ok(mut json) = serde_json::from_slice::<Value>(bytes) else {
+    let Ok(mut json) = crate::json_utf8::from_slice::<Value>(bytes) else {
         return Ok(Event::Ignore);
     };
     if json["protocolVersion"].as_str() != Some("loom.hook.v1")

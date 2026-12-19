@@ -125,9 +125,10 @@ impl AuthorizedWindow {
     pub(super) fn poll_javascript(&mut self, now: u64) -> Result<()> {
         if let Err(error) = self.settle_javascript(now) {
             // Presentation/snapshot/queue failures are terminal; a later empty rebind reply must not falsely claim frame presentation.
-            self.fail_javascript(crate::ui_text::format(
+            self.fail_javascript(crate::ui_text::format1(
                 "integration-javascript-settlement-failed",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             ))?;
         }
         Ok(())
@@ -143,9 +144,10 @@ impl AuthorizedWindow {
         };
         if let Some(exit) = runtime.take_exit() {
             if alive {
-                self.fail_javascript(crate::ui_text::format(
+                self.fail_javascript(crate::ui_text::format1(
                     "integration-javascript-ended",
-                    &[("error", format!("{exit:?}").into())],
+                    "error",
+                    format!("{exit:?}"),
                 ))?;
             }
             return Ok(());
@@ -183,9 +185,10 @@ impl AuthorizedWindow {
                         Some((current.binding.clone(), self.snapshot_revision));
                 }
                 Err(error) => {
-                    return self.fail_javascript(crate::ui_text::format(
+                    return self.fail_javascript(crate::ui_text::format1(
                         "integration-javascript-frame-rejected",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     ))
                 }
             }

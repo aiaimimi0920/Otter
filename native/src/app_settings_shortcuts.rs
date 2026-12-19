@@ -1,30 +1,42 @@
 //! Shortcut revisions belong to this profile's settings transaction, not to the Loom connection.
 use super::Document;
 use crate::shortcut_policy::{Policy, MAX_REVISION};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ShortcutSettings {
     pub revision: u64,
     pub policy: Policy,
     pub last_request: Option<Identity>,
 }
+otter_core::impl_json_object! {
+    for ShortcutSettings (deny_unknown) {
+        req "revision" => revision: u64,
+        req "policy" => policy: Policy,
+        def "lastRequest" => last_request: Option<Identity>,
+    }
+}
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Identity {
     pub source: String,
     pub id: String,
 }
+otter_core::impl_json_object! {
+    for Identity (deny_unknown) {
+        req "source" => source: String,
+        req "id" => id: String,
+    }
+}
 
 impl Document {
     pub fn shortcut_settings(&self) -> Result<ShortcutSettings, String> {
-        let Some(value) = self.root.get("shortcuts") else {
+        let Some(raw) = self.root.get("shortcuts") else {
             return Ok(ShortcutSettings::default());
         };
-        let s: ShortcutSettings =
-            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let s: ShortcutSettings = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
         s.policy.validate()?;
         if s.revision > MAX_REVISION
             || s.last_request.as_ref().is_some_and(|identity| {
@@ -73,10 +85,7 @@ impl Document {
             policy,
             last_request: Some(identity),
         };
-        self.root.insert(
-            "shortcuts".into(),
-            serde_json::to_value(settings).map_err(|e| e.to_string())?,
-        );
+        otter_core::btree::raw_put(&mut self.root, "shortcuts", super::raw_value(&settings)?);
         Ok(revision)
     }
 }

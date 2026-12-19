@@ -41,11 +41,24 @@ impl Prepared {
         drop(slot);
         let source_key = cache::key(&request, &pin);
         let cached = cache.load(&source_key).ok().flatten();
-        let body = serde_json::json!({"binding":request.binding,
-            "permissions":request.permissions,"services":request.services,"knownSourceDigest":cached.as_ref().map(|c|c.digest.clone()).unwrap_or_else(||"0".repeat(64))});
-        let bytes = package::request::fetch(client, &lease, body)?;
+        let zero_digest;
+        let known_digest = match cached.as_ref() {
+            Some(c) => c.digest.as_str(),
+            None => {
+                zero_digest = "0".repeat(64);
+                zero_digest.as_str()
+            }
+        };
+        let body = package::request::PrepareBody {
+            protocol_version: grant::package::visibility::PREPARE,
+            binding: &request.binding,
+            permissions: &request.permissions,
+            services: &request.services,
+            known_source_digest: known_digest,
+        };
+        let bytes = package::request::fetch(client, &lease, &body)?;
         let response: package::Response =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Wire)?;
+            crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Wire)?;
         if response.protocol_version != grant::package::visibility::PREPARE {
             return Err(Error::Wire);
         }
@@ -56,7 +69,7 @@ impl Prepared {
             }
             _ => return Err(Error::Wire),
         };
-        let envelope = serde_json::to_vec(&response.grant).map_err(|_| Error::Wire)?;
+        let envelope = crate::json_utf8::to_vec(&response.grant).map_err(|_| Error::Wire)?;
         let mut prepared = Self::accept_parts(envelope, source, lease, request, pin)?;
         prepared.client = Some(client.clone());
         let package_offline =
@@ -84,9 +97,9 @@ impl Prepared {
             });
         if package_offline {
             let resume_envelope = response.package;
-            let bytes = serde_json::to_vec(&resume_envelope).map_err(|_| Error::Wire)?;
+            let bytes = crate::json_utf8::to_vec(&resume_envelope).map_err(|_| Error::Wire)?;
             let ticket = Ticket::verify(&bytes, prepared.pin.issuer()).map_err(Error::Grant)?;
-            let original: wire::Grant = serde_json::from_slice(
+            let original: wire::Grant = crate::json_utf8::from_slice(
                 &STANDARD
                     .decode(&response.grant.payload)
                     .map_err(|_| Error::Wire)?,

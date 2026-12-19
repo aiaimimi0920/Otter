@@ -1,5 +1,5 @@
 //! Single-field asynchronous draft; separate authoritative-value updates from request completion without prematurely overwriting local edits during submission.
-use std::{collections::BTreeSet, rc::Rc};
+use std::{collections::HashSet, rc::Rc};
 
 pub const MAX_VALUE_BYTES: usize = 48 * 1024;
 pub const MAX_PENDING: usize = 64;
@@ -18,7 +18,7 @@ pub struct Draft {
     sequence: u64,
     source: String,
     value: String,
-    pending: BTreeSet<u64>,
+    pending: HashSet<u64>,
 }
 fn validate(value: &str) -> Result<(), Error> {
     if value.len() > MAX_VALUE_BYTES || value.contains('\0') {
@@ -35,7 +35,7 @@ impl Draft {
             sequence: 0,
             source: source.to_owned(),
             value: source.to_owned(),
-            pending: BTreeSet::new(),
+            pending: HashSet::new(),
         })
     }
     pub fn value(&self) -> &str {

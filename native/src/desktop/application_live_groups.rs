@@ -49,9 +49,10 @@ impl Application {
                 }
             };
             if let Err(error) = result {
-                let message = crate::ui_text::format(
+                let message = crate::ui_text::format1(
                     "app-live-group-change-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 );
                 if !report {
                     return Err(Error::new(E_FAIL, message));

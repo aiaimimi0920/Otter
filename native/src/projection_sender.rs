@@ -53,16 +53,24 @@ pub enum Error {
     Response,
 }
 /// Different save destinations require distinct stable scopes; repeatable UnitId alone must never authorize cross-workspace retries.
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Selection {
     scope: String,
     origin: String,
     unit: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     offline: Option<route::Offline>,
+}
+otter_core::impl_json_object! {
+    for Selection (deny_unknown) {
+        req "scope" => scope: String,
+        req "origin" => origin: String,
+        req "unit" => unit: String,
+        def "target" => target: Option<String>,
+        def "offline" => offline: Option<route::Offline>,
+    }
 }
 impl Selection {
     pub fn new(scope: &str, origin: &str, unit: &str, target: &str) -> Result<Self, Error> {

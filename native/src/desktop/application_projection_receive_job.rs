@@ -8,12 +8,10 @@ use crate::{
     device_authorization_lease::Lease,
     projection_delivery_runtime::{Hold, Ready},
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 pub(super) struct Prepared {
@@ -56,48 +54,43 @@ impl Job {
         let completed = Arc::new(AtomicBool::new(false));
         let worker_ready = completed.clone();
         let input = (source, units, intent, worker_lease, signal, value);
-        let thread = std::thread::Builder::new()
-            .name("otter-projection-prepare".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(worker_ready, notify);
-                // Convert captured inputs into later-declared local owners; normal/error/panic paths all clean up before publishing completion.
-                let (source, units, intent, worker_lease, signal, value) = input;
-                let _com = crate::desktop::Apartment::new()?;
-                let check = || {
-                    if signal.load(Ordering::Acquire) {
-                        return Err(stale());
-                    }
-                    worker_lease
-                        .validate(intent.origin(), now()?)
-                        .map_err(|_| stale())
-                };
-                check()?;
-                let frame = scope::placement::fit(
-                    frame,
+        let thread = spawn_typed("otter-projection-prepare", move || {
+            let _completion = CompletionSignal::new(worker_ready, notify);
+            // Convert captured inputs into later-declared local owners; normal/error/panic paths all clean up before publishing completion.
+            let (source, units, intent, worker_lease, signal, value) = input;
+            let _com = crate::desktop::Apartment::new()?;
+            let check = || {
+                if signal.load(Ordering::Acquire) {
+                    return Err(stale());
+                }
+                worker_lease
+                    .validate(intent.origin(), now()?)
+                    .map_err(|_| stale())
+            };
+            check()?;
+            let frame =
+                scope::placement::fit(frame, space, (value.image().width, value.image().height))?;
+            let (restore, retained, expected) =
+                crate::desktop::session_candidate::projection::prepare(
+                    value,
+                    &intent,
+                    projection_scope,
                     space,
-                    (value.image().width, value.image().height),
+                    frame,
+                    crate::session_append::Target {
+                        original: &source,
+                        active: &units,
+                    },
+                    &signal,
                 )?;
-                let (restore, retained, expected) =
-                    crate::desktop::session_candidate::projection::prepare(
-                        value,
-                        &intent,
-                        projection_scope,
-                        space,
-                        frame,
-                        crate::session_append::Target {
-                            original: &source,
-                            active: &units,
-                        },
-                        &signal,
-                    )?;
-                check()?;
-                Ok(Candidate {
-                    restore,
-                    retained,
-                    expected,
-                })
+            check()?;
+            Ok(Candidate {
+                restore,
+                retained,
+                expected,
             })
-            .map_err(|error| Error::new(E_FAIL, format!("Cannot prepare projection: {error}")))?;
+        })
+        .map_err(|error| Error::new(E_FAIL, format!("Cannot prepare projection: {error}")))?;
         Ok(Self {
             cancel,
             ready: completed,

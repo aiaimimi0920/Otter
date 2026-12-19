@@ -66,7 +66,7 @@ pub(super) fn install_gated(
 ) {
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = otter_core::unwind::spawn_typed_unnamed(move || {
         let _ = release.recv_timeout(std::time::Duration::from_secs(5));
         returned
             .send(worker_cancel.load(Ordering::Acquire))

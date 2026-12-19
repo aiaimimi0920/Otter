@@ -6,9 +6,9 @@ use crate::surface_resource_runtime::request::{
 };
 use crate::{
     surface_live_binding::Binding,
-    surface_scene::{Kind, Node, Scene},
+    surface_scene::{Kind, Node},
 };
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
 #[derive(Default)]
 pub(in crate::desktop::surface_authorized_window) struct Requests {
@@ -17,17 +17,11 @@ pub(in crate::desktop::surface_authorized_window) struct Requests {
     error: Option<String>,
 }
 fn references(current: &MountedSurface) -> std::result::Result<VecDeque<Key>, ImageError> {
-    #[derive(serde::Deserialize)]
-    struct Envelope {
-        scene: Box<serde_json::value::RawValue>,
-    }
-    let envelope: Envelope = serde_json::from_str(current.snapshot.get())
-        .map_err(|_| ImageError::Resource(ResourceError::Identity))?;
-    let scene = Scene::parse(envelope.scene.get().as_bytes())
-        .map_err(|_| ImageError::Resource(ResourceError::Identity))?;
+    let scene = super::install::parse_scene_envelope(&current.snapshot)
+        .ok_or(ImageError::Resource(ResourceError::Identity))?;
     fn visit(
         node: &Node,
-        seen: &mut BTreeSet<Key>,
+        seen: &mut HashSet<Key>,
         ids: &mut VecDeque<Key>,
     ) -> std::result::Result<(), ImageError> {
         if !node.visible() {
@@ -50,7 +44,7 @@ fn references(current: &MountedSurface) -> std::result::Result<VecDeque<Key>, Im
         Ok(())
     }
     let mut ids = VecDeque::new();
-    visit(scene.root(), &mut BTreeSet::new(), &mut ids)?;
+    visit(scene.root(), &mut HashSet::new(), &mut ids)?;
     Ok(ids)
 }
 impl AuthorizedWindow {

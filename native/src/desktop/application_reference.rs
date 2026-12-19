@@ -196,9 +196,10 @@ impl Application {
             if let Some(owner) = self.documents.iter().find(|doc| doc.is_alive()) {
                 crate::desktop::modal_message::show(
                     Some(owner.window.0),
-                    &HSTRING::from(crate::ui_text::format(
+                    &HSTRING::from(crate::ui_text::format1(
                         "app-frozen-library-failed",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     )),
                     w!("Otter"),
                     MB_OK | MB_ICONWARNING,

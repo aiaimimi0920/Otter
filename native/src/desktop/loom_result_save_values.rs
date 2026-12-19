@@ -9,17 +9,14 @@ impl Results {
         if !self.formal_outputs_committed {
             return None;
         }
-        Some(
-            self.ports
-                .iter()
-                .filter_map(|port| {
-                    let Output::Value(value) = &port.value else {
-                        return None;
-                    };
-                    Some((port.name.clone(), value.clone()))
-                })
-                .collect(),
-        )
+        Some(otter_core::btree::json_map(self.ports.iter().filter_map(
+            |port| {
+                let Output::Value(value) = &port.value else {
+                    return None;
+                };
+                Some((port.name.clone(), value.clone()))
+            },
+        )))
     }
     /// Share only pixels/original PNG owners; no buffer copies or UI-thread encoding.
     pub fn save_output_images(

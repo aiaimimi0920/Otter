@@ -1,21 +1,34 @@
 //! Frozen, transport-independent scene data. Only visible non-private IDs can be consumed.
 use crate::ai_flow_contract::PresetFlow;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum BasePlane {
     #[default]
     Clean,
     Composited,
 }
+otter_core::impl_json_enum! {
+    for BasePlane {
+        "clean" => Clean,
+        "composited" => Composited,
+    }
+}
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct FlowCleanup {
     pub consume_annotation_ids: Vec<String>,
     pub consume_translation_overlay: bool,
     pub region_clipped: bool,
+}
+otter_core::impl_json_object! {
+    for FlowCleanup (allow_unknown) {
+        req "consume_annotation_ids" => consume_annotation_ids: Vec<String>,
+        req "consume_translation_overlay" => consume_translation_overlay: bool,
+        req "region_clipped" => region_clipped: bool,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

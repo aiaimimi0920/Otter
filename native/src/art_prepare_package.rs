@@ -7,22 +7,35 @@ use crate::{
 };
 #[path = "art_prepare_package_request.rs"]
 pub(super) mod request;
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Response {
     pub protocol_version: String,
     pub grant: wire::Envelope,
     pub source: serde_json::Value,
     pub package: wire::Envelope,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Response (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "grant" => grant: wire::Envelope,
+        req "source" => source: serde_json::Value,
+        req "package" => package: wire::Envelope,
+    }
+}
 struct Reply {
     protocol_version: String,
     grant_id: String,
     resource_id: String,
     digest: String,
     bytes: String,
+}
+otter_core::impl_json_object! {
+    for Reply (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "grantId" => grant_id: String,
+        req "resourceId" => resource_id: String,
+        req "digest" => digest: String,
+        req "bytes" => bytes: String,
+    }
 }
 fn current(prepared: &Prepared) -> Result<(), Error> {
     let time = now().map_err(Error::Http)?;
@@ -49,14 +62,14 @@ pub(super) fn accept(
     cache: &Store,
     device_key: &str,
 ) -> Result<bool, Error> {
-    let bytes = serde_json::to_vec(envelope).map_err(|_| Error::Wire)?;
+    let bytes = crate::json_utf8::to_vec(envelope).map_err(|_| Error::Wire)?;
     let proof = grant::package::visibility::Package::verify(&bytes, prepared.pin.issuer())
         .map_err(Error::Grant)?;
     let package = proof.package;
     let original: wire::Envelope =
-        serde_json::from_slice(&prepared.envelope).map_err(|_| Error::Wire)?;
+        crate::json_utf8::from_slice(&prepared.envelope).map_err(|_| Error::Wire)?;
     let original: wire::Grant =
-        serde_json::from_slice(&STANDARD.decode(original.payload).map_err(|_| Error::Wire)?)
+        crate::json_utf8::from_slice(&STANDARD.decode(original.payload).map_err(|_| Error::Wire)?)
             .map_err(|_| Error::Wire)?;
     if package.grant != original
         || (!package.device_public_key.is_empty() && package.device_public_key != device_key)
@@ -82,7 +95,9 @@ pub(super) fn accept(
         prepared.assets.push(asset);
     }
     crate::art_package_content::merge(
-        signed::runtime::Content::empty(serde_json::json!({"state":{}})),
+        signed::runtime::Content::empty(otter_core::json_obj_lit! {
+            "state" => otter_core::json_obj_lit! {},
+        }),
         &prepared.assets,
     )
     .map_err(|_| Error::Limit)?;
@@ -98,10 +113,19 @@ fn fetch(
     deadline: std::time::Instant,
 ) -> Result<Vec<u8>, Error> {
     let envelope: wire::Envelope =
-        serde_json::from_slice(&prepared.envelope).map_err(|_| Error::Wire)?;
-    let body = serde_json::to_vec(
-        &serde_json::json!({"protocolVersion":RESOURCE,"grant":envelope,"resourceId":resource.id}),
-    )
+        crate::json_utf8::from_slice(&prepared.envelope).map_err(|_| Error::Wire)?;
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ResourceBody<'a> {
+        protocol_version: &'static str,
+        grant: &'a wire::Envelope,
+        resource_id: &'a str,
+    }
+    let body = crate::json_utf8::to_vec(&ResourceBody {
+        protocol_version: RESOURCE,
+        grant: &envelope,
+        resource_id: &resource.id,
+    })
     .map_err(|_| Error::Wire)?;
     if body.len() > 32 * 1024 {
         return Err(Error::Limit);
@@ -119,7 +143,7 @@ fn fetch(
             4 * (resource.size as usize).div_ceil(3) + 1024,
         )
         .map_err(Error::Http)?;
-    let reply: Reply = serde_json::from_slice(&response).map_err(|_| Error::Wire)?;
+    let reply: Reply = crate::json_utf8::from_slice(&response).map_err(|_| Error::Wire)?;
     if reply.protocol_version != RESOURCE
         || reply.grant_id != grant_id
         || reply.resource_id != resource.id

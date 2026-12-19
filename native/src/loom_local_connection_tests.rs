@@ -36,9 +36,13 @@ fn local_loom_never_accepts_remote_administrator_target() {
     ))
     .is_ok());
 }
-fn registry(approval: &str, enabled: bool, duplicate: bool) -> Value {
+fn registry(approval: &str, enabled: bool, duplicate: bool) -> Registry {
     let device = json!({"id":"device:own","publicKey":"own","approval":approval,"enabled":enabled});
-    json!({"devices":[device.clone()],"pending":if duplicate { vec![device] } else { vec![] }})
+    let payload = serde_json::to_vec(
+        &json!({"devices":[device.clone()],"pending":if duplicate { vec![device] } else { vec![] }}),
+    )
+    .unwrap();
+    crate::json_utf8::from_slice(&payload).unwrap()
 }
 #[test]
 fn local_loom_does_not_revive_revoked_or_ambiguous_identity() {

@@ -1,7 +1,7 @@
 //! Blind/steganographic image watermarks (DCT mid-band, Haar DWT subband, keyed LSB)
 //! operating on 32bpp premultiplied BGRA/RGBA buffers without Win32 coupling.
 use ring::digest::{digest, SHA256};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[path = "invisible_watermark_dct.rs"]
 mod dct;
@@ -19,13 +19,16 @@ const MAGIC_0: u8 = 0x4F; // 'O'
 const MAGIC_1: u8 = 0x54; // 'T'
 const HEADER_BYTES: usize = 6;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Algorithm {
     #[default]
     Dct,
     Dwt,
     Lsb,
+}
+crate::impl_json_enum! {
+    for Algorithm { "dct" => Dct, "dwt" => Dwt, "lsb" => Lsb }
 }
 
 impl Algorithm {
@@ -55,13 +58,16 @@ impl Algorithm {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Strength {
     Gentle,
     #[default]
     Standard,
     Robust,
+}
+crate::impl_json_enum! {
+    for Strength { "gentle" => Gentle, "standard" => Standard, "robust" => Robust }
 }
 
 impl Strength {
@@ -81,18 +87,22 @@ impl Strength {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Config {
-    #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
     pub algorithm: Algorithm,
-    #[serde(default)]
     pub strength: Strength,
-    #[serde(default = "default_pattern")]
     pub pattern: String,
-    #[serde(default)]
     pub key: String,
+}
+crate::impl_json_object! {
+    for Config (allow_unknown) {
+        def "enabled" => enabled: bool,
+        def "algorithm" => algorithm: Algorithm,
+        def "strength" => strength: Strength,
+        def "pattern" => pattern: String [default default_pattern()],
+        def "key" => key: String,
+    }
 }
 
 fn default_pattern() -> String {

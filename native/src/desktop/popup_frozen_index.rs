@@ -88,13 +88,19 @@ fn keywords(entry: &crate::session_library::Entry<'_>) -> Snippet {
         &legacy,
     );
     let mut words = Snippet::from_saved(ocr.as_deref());
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
     struct Notes {
         name: Option<String>,
         note: Option<String>,
         source_app: Option<String>,
         window_title: Option<String>,
+    }
+    otter_core::impl_json_object! {
+        for Notes (allow_unknown) {
+            def "name" => name: Option<String>,
+            def "note" => note: Option<String>,
+            def "sourceApp" => source_app: Option<String>,
+            def "windowTitle" => window_title: Option<String>,
+        }
     }
     for raw in [window.params, window.capture_meta]
         .into_iter()

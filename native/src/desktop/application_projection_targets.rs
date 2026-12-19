@@ -36,21 +36,24 @@ pub(in crate::desktop::application) fn start(
         let now = crate::desktop::surface_windows::now_ms()
             .map_err(|_| crate::ui_text::text("app-system-time-invalid").to_owned())?;
         let lease = owner.lease(origin, now).map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-authorization-required-detail",
-                &[("error", format!("{e:?}").into())],
+                "error",
+                format!("{e:?}"),
             )
         })?;
         let config = config(origin).map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-configuration-invalid-detail",
-                &[("error", format!("{e:?}").into())],
+                "error",
+                format!("{e:?}"),
             )
         })?;
         remote.query_projection_targets(config, lease).map_err(|e| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-projection-targets-start-failed",
-                &[("error", e.to_string().into())],
+                "error",
+                e.to_string(),
             )
         })
     })();
@@ -119,9 +122,10 @@ pub(super) fn finish(view: &mut View, origin: &str, result: Result<Output, Error
             status
         }
         Err(Error::Stopped) => crate::ui_text::text("app-projection-targets-cancelled").into(),
-        Err(error) => crate::ui_text::format(
+        Err(error) => crate::ui_text::format1(
             "app-projection-targets-query-failed",
-            &[("error", format!("{error:?}").into())],
+            "error",
+            format!("{error:?}"),
         ),
         _ => crate::ui_text::text("app-projection-targets-mismatch").into(),
     };

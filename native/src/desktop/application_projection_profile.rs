@@ -6,13 +6,13 @@ use crate::{
     },
     projection_delivery::journal::{Store, Ticket},
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 
 #[derive(Default)]
@@ -53,44 +53,45 @@ impl Owner {
         let signal = cancel.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-projection-profile".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                if signal.load(Ordering::Acquire) {
-                    return Err(crate::ui_text::text("app-projection-recovery-stopped").into());
-                }
-                let store = Store::open(&root).map_err(|e| {
-                    crate::ui_text::format(
-                        "app-projection-recovery-unavailable",
-                        &[("error", format!("{e:?}").into())],
-                    )
-                })?;
-                let entries = store.pending().map_err(|e| {
-                    crate::ui_text::format(
-                        "app-projection-recovery-unavailable",
-                        &[("error", format!("{e:?}").into())],
-                    )
-                })?;
-                if signal.load(Ordering::Acquire) {
-                    return Err(crate::ui_text::text("app-projection-recovery-stopped").into());
-                }
-                let policy = super::policy::Owner::load(&root, &signal);
-                Ok(Loaded {
-                    store,
-                    entries,
-                    policy,
-                })
-            });
+        let worker = spawn_typed("otter-projection-profile", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            if signal.load(Ordering::Acquire) {
+                return Err(crate::ui_text::text("app-projection-recovery-stopped").into());
+            }
+            let store = Store::open(&root).map_err(|e| {
+                crate::ui_text::format1(
+                    "app-projection-recovery-unavailable",
+                    "error",
+                    format!("{e:?}"),
+                )
+            })?;
+            let entries = store.pending().map_err(|e| {
+                crate::ui_text::format1(
+                    "app-projection-recovery-unavailable",
+                    "error",
+                    format!("{e:?}"),
+                )
+            })?;
+            if signal.load(Ordering::Acquire) {
+                return Err(crate::ui_text::text("app-projection-recovery-stopped").into());
+            }
+            let policy = super::policy::Owner::load(&root, &signal);
+            Ok(Loaded {
+                store,
+                entries,
+                policy,
+            })
+        });
         *self = match worker {
             Ok(thread) => Self::Opening(Job {
                 cancel,
                 ready,
                 thread: Some(thread),
             }),
-            Err(error) => Self::Failed(crate::ui_text::format(
+            Err(error) => Self::Failed(crate::ui_text::format1(
                 "app-projection-recovery-start-failed",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             )),
         };
     }
@@ -146,9 +147,10 @@ impl Owner {
                 }
             }
             Err(error) => {
-                *self = Self::Failed(crate::ui_text::format(
+                *self = Self::Failed(crate::ui_text::format1(
                     "app-projection-recovery-unavailable",
-                    &[("error", format!("{error:?}").into())],
+                    "error",
+                    format!("{error:?}"),
                 ))
             }
         }

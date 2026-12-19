@@ -36,17 +36,16 @@ struct Ack<'a> {
     method: bool,
     workflow: Option<Cow<'a, str>>,
 }
-#[derive(serde::Deserialize)]
-#[serde(field_identifier, rename_all = "camelCase")]
-enum Key {
-    ProtocolVersion,
-    RequestId,
-    Status,
-    Method,
-    Data,
-    WorkflowId,
-    #[serde(other)]
-    Other,
+fn lookup_key(k: &str) -> Option<usize> {
+    match k {
+        "protocolVersion" => Some(0),
+        "requestId" => Some(1),
+        "status" => Some(2),
+        "method" => Some(3),
+        "data" => Some(4),
+        "workflowId" => Some(5),
+        _ => None,
+    }
 }
 #[derive(Clone, Copy)]
 enum Scan {
@@ -82,28 +81,18 @@ impl<'de> Visitor<'de> for Scan {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         let mut reply = Ack::default();
-        while let Some(key) = map.next_key::<Key>()? {
+        while let Some(key) = otter_core::json_obj::next_key_idx(&mut map, lookup_key, None)? {
             // Like serde_json::Value, use the last occurrence, even if it has a
             // different type. Malformed JSON never yields a partial reply.
             match (self, key) {
-                (Self::Envelope, Key::ProtocolVersion) => {
-                    reply.protocol = map.next_value_seed(Self::Text)?.text()
-                }
-                (Self::Envelope, Key::RequestId) => {
-                    reply.request = map.next_value_seed(Self::Text)?.text()
-                }
-                (Self::Envelope, Key::Status) => {
-                    reply.status = map.next_value_seed(Self::Text)?.text()
-                }
-                (Self::Envelope, Key::Method) => {
+                (Self::Envelope, 0) => reply.protocol = map.next_value_seed(Self::Text)?.text(),
+                (Self::Envelope, 1) => reply.request = map.next_value_seed(Self::Text)?.text(),
+                (Self::Envelope, 2) => reply.status = map.next_value_seed(Self::Text)?.text(),
+                (Self::Envelope, 3) => {
                     reply.method = !matches!(map.next_value_seed(Self::Skip)?, Parsed::Null)
                 }
-                (Self::Envelope, Key::Data) => {
-                    reply.workflow = map.next_value_seed(Self::Data)?.text()
-                }
-                (Self::Data, Key::WorkflowId) => {
-                    reply.workflow = map.next_value_seed(Self::Text)?.text()
-                }
+                (Self::Envelope, 4) => reply.workflow = map.next_value_seed(Self::Data)?.text(),
+                (Self::Data, 5) => reply.workflow = map.next_value_seed(Self::Text)?.text(),
                 _ => {
                     map.next_value_seed(Self::Skip)?;
                 }
@@ -150,7 +139,8 @@ impl<'de> Visitor<'de> for Scan {
     }
 }
 fn parse_reply(bytes: &[u8]) -> Option<Ack<'_>> {
-    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    let text = otter_core::json_utf8::validate_utf8(bytes).ok()?;
+    let mut decoder = serde_json::Deserializer::from_str(text);
     let Parsed::Ack(reply) = Scan::Envelope.deserialize(&mut decoder).ok()? else {
         return None;
     };

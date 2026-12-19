@@ -53,15 +53,12 @@ pub(super) fn ready(state: &State) -> bool {
         && Availability::capture(state).is_some_and(|a| a.allows(capture_input::NEW_PIN))
 }
 fn label(seconds: u32, r: RECT) -> HSTRING {
-    HSTRING::from(crate::ui_text::format(
+    HSTRING::from(crate::ui_text::format2(
         "capture-countdown-badge",
-        &[
-            ("seconds", seconds.to_string().into()),
-            (
-                "size",
-                format!("{} × {}", r.right - r.left, r.bottom - r.top).into(),
-            ),
-        ],
+        "seconds",
+        seconds.to_string(),
+        "size",
+        format!("{} × {}", r.right - r.left, r.bottom - r.top),
     ))
 }
 
@@ -397,9 +394,10 @@ unsafe fn dispatch_with(
             if let Some(_guard) = super::file_dialog::Guard::begin(&state.file_dialog) {
                 crate::desktop::modal_message::show(
                     Some(hwnd),
-                    &HSTRING::from(crate::ui_text::format(
+                    &HSTRING::from(crate::ui_text::format1(
                         "capture-failed",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     )),
                     w!("Otter"),
                     MB_OK | MB_ICONWARNING,

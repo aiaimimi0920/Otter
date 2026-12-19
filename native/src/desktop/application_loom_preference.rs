@@ -1,16 +1,22 @@
 //! Persistent toggle for explicit cancellation; read/write one bounded small file only at connect/cancel boundaries, without touching device identity.
 use std::{path::Path, sync::atomic::AtomicBool};
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Preference {
     pub paused: bool,
     pub origin: String,
 }
+otter_core::impl_json_object! {
+    for Preference (deny_unknown) {
+        req "paused" => paused: bool,
+        req "origin" => origin: String,
+    }
+}
 pub(super) fn load(root: &Path) -> Result<Option<Preference>, String> {
     match read(root)? {
         None => Ok(None),
         Some(bytes) => {
-            let value: Preference = serde_json::from_slice(&bytes)
+            let value: Preference = crate::json_utf8::from_slice(&bytes)
                 .map_err(|_| crate::ui_text::text("app-loom-preference-invalid"))?;
             if crate::device_session_attempt::canonical_origin(&value.origin).as_ref()
                 != Ok(&value.origin)
@@ -37,7 +43,7 @@ pub(super) fn save(root: &Path, paused: bool, origin: &str) -> Result<(), String
     let _pins = crate::profile_directory::pin(root).map_err(|e| e.to_string())?;
     let path = root.join("loom-autoconnect-paused.json");
     let cancel = AtomicBool::new(false);
-    let next = serde_json::to_vec(&Preference {
+    let next = otter_core::json_utf8::to_vec(&Preference {
         paused,
         origin: origin.into(),
     })

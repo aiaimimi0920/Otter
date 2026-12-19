@@ -3,13 +3,13 @@ use super::loom_execution_signal::{CompletionSignal, Notify};
 use crate::{
     app_settings_document::Document, file_naming_settings::Settings, session_file_write::Staged,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 
 pub(super) struct Job {
@@ -96,15 +96,13 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-naming-save".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                if signal.load(Ordering::Acquire) {
-                    return Err("Naming save cancelled".into());
-                }
-                operation(&signal)
-            })?;
+        let worker = spawn_typed("otter-naming-save", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            if signal.load(Ordering::Acquire) {
+                return Err("Naming save cancelled".into());
+            }
+            operation(&signal)
+        })?;
         Ok(Self {
             cancel,
             ready,

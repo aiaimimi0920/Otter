@@ -10,7 +10,7 @@ impl Images {
         let layers = self
             .prepare_rasterized_full_layers(frame, cancel)?
             .ok_or_else(|| Error::new(E_INVALIDARG, "Missing full working effect source"))?;
-        let pixels = crate::raster_source::compose_in_frames(
+        let pixels = crate::raster_source::compose_in_frames_atomic(
             &layers,
             frame.raster_density(layers.size),
             Some(Rect {
@@ -19,7 +19,7 @@ impl Images {
                 width: frame.width,
                 height: frame.height,
             }),
-            || cancel.load(Ordering::Acquire),
+            cancel,
         )
         .map_err(failure)?;
         check(cancel)?;
@@ -43,11 +43,11 @@ impl Images {
             .prepare_full_crop_layers(crop, restored.rasterized_source, cancel)?
             .ok_or_else(|| Error::new(E_INVALIDARG, "Restored crop requires full image source"))?;
         // Sample independent annotations directly against visible bounds, avoiding allocation and traversal of another full-source-size transparent work texture.
-        let pixels = crate::raster_source::compose_in_frames(
+        let pixels = crate::raster_source::compose_in_frames_atomic(
             &layers,
             crop.source.raster_density(layers.size),
             Some(crop.rect),
-            || cancel.load(Ordering::Acquire),
+            cancel,
         )
         .map_err(failure)?;
         check(cancel)?;
@@ -104,12 +104,12 @@ impl Images {
             }
         };
         let size = (frame.width.ceil() as u32, frame.height.ceil() as u32);
-        let base = crate::raster_projection::project(
+        let base = crate::raster_projection::project_atomic(
             &source.pixels,
             (source.width, source.height),
             size,
             placement,
-            || cancel.load(Ordering::Acquire),
+            cancel,
         )
         .map_err(failure)?;
         let layers = crate::erase_layers::Layers {
@@ -124,10 +124,8 @@ impl Images {
                 .as_ref()
                 .map(|image| image.pixels.clone()),
         };
-        let pixels = crate::raster_source::compose_in_frame(&layers, Some(local), || {
-            cancel.load(Ordering::Acquire)
-        })
-        .map_err(failure)?;
+        let pixels = crate::raster_source::compose_in_frame_atomic(&layers, Some(local), cancel)
+            .map_err(failure)?;
         check(cancel)?;
         Ok(Image {
             width: size.0,

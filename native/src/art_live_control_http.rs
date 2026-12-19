@@ -4,13 +4,37 @@ use crate::{
     live_input::{Event, MAX_SEQUENCE},
     live_relay_http::{Control, Error, RequesterCursor},
 };
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::Value;
 const CONTROL: &str = "loom.art.local.live-control.v1";
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ControlBody<'a> {
+    protocol_version: &'static str,
+    binding: &'a crate::art_execution_grant::wire::Binding,
+    grant: &'a crate::art_execution_grant::wire::Envelope,
+    operation: Operation<'a>,
+}
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Operation<'a> {
+    Controller {
+        kind: &'static str,
+        #[serde(rename = "sessionId")]
+        session_id: &'a str,
+        epoch: u64,
+        sequence: u64,
+    },
+    Input {
+        kind: &'static str,
+        envelope: Value,
+    },
+}
 impl Control<'_> {
     fn local_art_operation(
         &self,
         proof: &Proof,
-        operation: Value,
+        operation: Operation<'_>,
         reducing: bool,
     ) -> Result<zeroize::Zeroizing<Vec<u8>>, Error> {
         if !reducing {
@@ -21,7 +45,13 @@ impl Control<'_> {
         {
             return Err(Error::Input);
         }
-        let bytes = serde_json::to_vec(&json!({"protocolVersion":CONTROL,"binding":proof.binding,"grant":proof.envelope,"operation":operation})).map_err(|_| Error::Input)?;
+        let bytes = otter_core::json_utf8::to_vec(&ControlBody {
+            protocol_version: CONTROL,
+            binding: &proof.binding,
+            grant: &proof.envelope,
+            operation,
+        })
+        .map_err(|_| Error::Input)?;
         if bytes.len() > 32 * 1024 {
             return Err(Error::Input);
         }
@@ -46,7 +76,16 @@ impl Control<'_> {
         if sequence == 0 || sequence > MAX_SEQUENCE {
             return Err(Error::Cursor);
         }
-        let bytes = self.local_art_operation(proof, json!({"kind":if acquire {"acquire"}else{"release"},"sessionId":identity.session(),"epoch":identity.epoch(),"sequence":sequence}), !acquire)?;
+        let bytes = self.local_art_operation(
+            proof,
+            Operation::Controller {
+                kind: if acquire { "acquire" } else { "release" },
+                session_id: identity.session(),
+                epoch: identity.epoch(),
+                sequence,
+            },
+            !acquire,
+        )?;
         self.validate_controller_reply(identity, acquire, &bytes)
     }
     pub(crate) fn forward_local_art_input(
@@ -58,7 +97,10 @@ impl Control<'_> {
     ) -> Result<u64, Error> {
         let bytes = self.local_art_operation(
             proof,
-            json!({"kind":"input","envelope":self.window_input_envelope(identity, cursor, event)?}),
+            Operation::Input {
+                kind: "input",
+                envelope: self.window_input_envelope(identity, cursor, event)?,
+            },
             false,
         )?;
         Self::validate_input_reply(&bytes)

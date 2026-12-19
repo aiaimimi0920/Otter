@@ -127,7 +127,7 @@ impl Endpoint {
             let (status, data) = result.map_err(|_| failure(cancel))?;
             check(cancel)?;
             if !(200..300).contains(&status) {
-                let value = serde_json::from_slice::<serde_json::Value>(&data).ok();
+                let value = crate::json_utf8::from_slice::<serde_json::Value>(&data).ok();
                 let code = value
                     .as_ref()
                     .and_then(|v| v["error"]["code"].as_str())
@@ -232,7 +232,7 @@ impl Endpoint {
             let code = read
                 .as_ref()
                 .ok()
-                .and_then(|b| serde_json::from_slice::<Failure<'_>>(b).ok())
+                .and_then(|b| crate::json_utf8::from_slice::<Failure<'_>>(b).ok())
                 .and_then(|v| identifier(v.error.code).then(|| v.error.code.to_owned()));
             if status != 401 {
                 if let Err(error) = read {

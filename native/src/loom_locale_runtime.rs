@@ -5,13 +5,13 @@ use crate::{
     device_authorization_lease::Lease,
     loom_locale_protocol::{Receipt, Report, Snapshot},
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -96,16 +96,14 @@ impl<S: Send + 'static> Job<S> {
         let authorized_until = started
             .checked_add(Duration::from_millis(remaining.min(15_000)))
             .ok_or_else(|| io::Error::other("Locale authorization deadline overflow"))?;
-        let thread = std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                let client = worker_lease
-                    .prepare_client(&config)
-                    .map_err(|_| Error::Preparation)?;
-                let control = worker_lease.control(&client).map_err(|_| Error::Revoked)?;
-                exchange(&control).map_err(Error::Http)
-            })?;
+        let thread = spawn_typed(name, move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            let client = worker_lease
+                .prepare_client(&config)
+                .map_err(|_| Error::Preparation)?;
+            let control = worker_lease.control(&client).map_err(|_| Error::Revoked)?;
+            exchange(&control).map_err(Error::Http)
+        })?;
         Ok(Self {
             lease,
             cancel,
@@ -147,7 +145,7 @@ impl<S> Drop for Job<S> {
         // Only an unfinished worker is cancelled and joined by this safeguard.
         if let Some(thread) = self.thread.take() {
             self.stop();
-            let _ = thread.join();
+            let _ = thread.join_any();
         }
     }
 }

@@ -95,7 +95,7 @@ impl Worker {
             .cancellable_io(deadline, self.child.handle(), stopped);
         channel.write_all(b"S")?;
         let bytes = read_frame(&mut channel)?;
-        let samples: Vec<Sample> = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let samples: Vec<Sample> = crate::json_utf8::from_slice(&bytes).map_err(|_| invalid())?;
         if samples.len() > 256 {
             return Err(invalid());
         }
@@ -141,7 +141,9 @@ pub fn run_inherited() -> io::Result<()> {
         let samples = scanner
             .scan(&target)
             .unwrap_or_else(|_| vec![root_error("uia_scan_failed")]);
-        let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&samples).map_err(|_| invalid())?);
+        let bytes = zeroize::Zeroizing::new(
+            otter_core::json_utf8::to_vec(&samples).map_err(|_| invalid())?,
+        );
         if bytes.len() > MAX_WIRE {
             return Err(invalid());
         }

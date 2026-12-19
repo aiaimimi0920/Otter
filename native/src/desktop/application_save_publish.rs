@@ -79,9 +79,10 @@ impl Prepared {
         let published = disk.commit(cancel).map_err(|failure| {
             let mut message = format!("Cannot commit session: {}", failure.error);
             if let Some(path) = failure.recovery {
-                message.push_str(&crate::ui_text::format(
+                message.push_str(&crate::ui_text::format1(
                     "app-session-original-retained",
-                    &[("path", path.display().to_string().into())],
+                    "path",
+                    path.display().to_string(),
                 ));
             }
             if let Some(error) = failure.restore_error {

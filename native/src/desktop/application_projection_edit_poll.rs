@@ -26,9 +26,10 @@ impl Application {
                     Ok(Output::Edited(ready)) if valid => {
                         self.publish_projection_edit(pending.fence, ready, pending.remaining)
                     }
-                    Err(error) => Err(crate::ui_text::format(
+                    Err(error) => Err(crate::ui_text::format1(
                         "app-projection-edit-unconfirmed",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     )),
                     Ok(_) => Err(crate::ui_text::text("app-projection-edit-expired").into()),
                 };
@@ -77,9 +78,10 @@ impl Application {
                             "app-projection-edit-checkpoint-confirming",
                         ));
                     }
-                    Err(error) => self.edit_error(&crate::ui_text::format(
+                    Err(error) => self.edit_error(&crate::ui_text::format1(
                         "app-projection-edit-journal-retry",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     )),
                 }
             }
@@ -123,9 +125,10 @@ impl Application {
             .ok_or(crate::ui_text::text("app-projection-edit-session-closed"))?
             .apply_ready(&ready, &mut canvas.editor)
             .map_err(|error| {
-                crate::ui_text::format(
+                crate::ui_text::format1(
                     "app-projection-edit-unpublished",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )
             })?;
         let snapshot = owner.capture(&canvas.editor);

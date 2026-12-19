@@ -1,7 +1,7 @@
 //! Pure-scroll presentation cache owns untranslated geometry and shared DirectWrite layouts; never reuse across scenes/reflows.
 use super::*;
 use crate::surface_layout_tree::{Snapshot, Tree};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 /// Native fields use the same resolved fonts as measurement; scroll paths never reparse inheritance or relative units.
 #[derive(Clone)]
 pub struct ControlFont {
@@ -19,9 +19,9 @@ pub(super) struct Cache {
     pub(super) identity: [u8; 32],
     layout: Snapshot,
     text: TextFrame,
-    fonts: BTreeMap<String, f32>,
-    control_fonts: BTreeMap<String, ControlFont>,
-    textarea_boxes: BTreeMap<String, crate::surface_textarea::BoxStyle>,
+    fonts: HashMap<String, f32>,
+    control_fonts: HashMap<String, ControlFont>,
+    textarea_boxes: HashMap<String, crate::surface_textarea::BoxStyle>,
     context: Context,
 }
 impl Cache {
@@ -142,7 +142,7 @@ fn layout_identity(tree: &Tree<'_>) -> [u8; 32] {
         hash.update(&value.to_bits().to_le_bytes());
     }
     for p in tree.nodes() {
-        let bytes = serde_json::to_vec(&(
+        let bytes = otter_core::json_utf8::to_vec(&(
             p.node.id(),
             p.node.kind() as u8,
             p.parent,

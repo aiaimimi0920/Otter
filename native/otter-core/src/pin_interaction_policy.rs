@@ -1,9 +1,9 @@
 //! Per-device pin interactions. The privacy choice is explicit on the wire.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub const MAX_REVISION: u64 = (1 << 53) - 1;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PinDoubleClickAction {
     #[default]
@@ -12,6 +12,15 @@ pub enum PinDoubleClickAction {
     Close,
     ToggleActualSize,
     None,
+}
+crate::impl_json_enum! {
+    for PinDoubleClickAction {
+        "minify" => Minify,
+        "copy-and-close" => CopyAndClose,
+        "close" => Close,
+        "toggle-actual-size" => ToggleActualSize,
+        "none" => None,
+    }
 }
 impl PinDoubleClickAction {
     pub const ALL: [Self; 5] = [
@@ -23,11 +32,17 @@ impl PinDoubleClickAction {
     ];
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PinInteractionPolicy {
     pub double_click_action: PinDoubleClickAction,
     pub force_redaction: bool,
+}
+crate::impl_json_object! {
+    for PinInteractionPolicy (deny_unknown) {
+        req "doubleClickAction" => double_click_action: PinDoubleClickAction,
+        req "forceRedaction" => force_redaction: bool,
+    }
 }
 
 #[cfg(test)]

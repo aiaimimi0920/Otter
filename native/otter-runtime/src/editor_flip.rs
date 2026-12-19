@@ -22,6 +22,42 @@ pub struct FlipPlan {
     raster: RasterRefreshPlan,
 }
 impl FlipPlan {
+    #[inline(never)]
+    pub fn compute_atomic(
+        self,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<RasterRefreshPlan, FlipError> {
+        let base =
+            raster_flip::image_atomic(&self.source.base, self.source.size, self.axis, cancel)
+                .map_err(FlipError::Pixels)?;
+        let annotations = self
+            .source
+            .annotations
+            .as_ref()
+            .map(|pixels| {
+                raster_flip::resized_image_atomic(
+                    pixels,
+                    self.source.annotation_dimensions(),
+                    self.annotation_size,
+                    self.axis,
+                    cancel,
+                )
+            })
+            .transpose()
+            .map_err(FlipError::Pixels)?;
+        let candidate = Layers {
+            annotation_size: (annotations.is_some() && self.annotation_size != self.source.size)
+                .then_some(self.annotation_size),
+            size: self.source.size,
+            base,
+            annotations,
+        };
+        self.raster
+            .with_candidate(candidate)
+            .and_then(|plan| plan.compute_atomic(cancel))
+            .map_err(FlipError::Blur)
+    }
+
     pub fn compute(self, cancelled: impl Fn() -> bool) -> Result<RasterRefreshPlan, FlipError> {
         // Baseline base flipping covers full sources; annotation layers redraw into current visible bounds, delivering only after both succeed.
         let base = raster_flip::image(&self.source.base, self.source.size, self.axis, &cancelled)

@@ -173,10 +173,9 @@ fn status(state: State) -> Item {
 }
 fn label(content: &Content) -> String {
     match content {
-        Content::Bitmap { width, height, .. } => crate::ui_text::format(
-            "clipboard-image-size",
-            &[("width", (*width).into()), ("height", (*height).into())],
-        ),
+        Content::Bitmap { width, height, .. } => {
+            crate::ui_text::format2("clipboard-image-size", "width", *width, "height", *height)
+        }
         Content::Text(text) => {
             let mut preview = String::new();
             for ch in text.chars().take(64) {
@@ -189,7 +188,7 @@ fn label(content: &Content) -> String {
             if text.chars().nth(64).is_some() {
                 preview.push('…');
             }
-            crate::ui_text::format("clipboard-text-preview", &[("preview", preview.into())])
+            crate::ui_text::format1("clipboard-text-preview", "preview", preview)
         }
     }
 }

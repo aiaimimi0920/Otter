@@ -4,14 +4,17 @@ use crate::{
     live_relay_receive::Frame,
     live_relay_viewer_session::{Permit, ViewerSession},
 };
+use otter_core::{
+    channel as mpsc,
+    unwind::{spawn_typed, JoinHandle},
+};
 use std::{
     io,
     os::windows::io::{AsHandle, BorrowedHandle},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc, Arc,
+        Arc,
     },
-    thread::JoinHandle,
     time::Duration,
 };
 pub const INPUT_CAPACITY: usize = 2;
@@ -85,20 +88,18 @@ impl Worker {
             permit: permit.clone(),
         };
         let cancelled = stop.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-live-media".into())
-            .spawn(move || {
-                let _slot = slot;
-                let _retired = retired;
-                run(
-                    &_retired.session,
-                    &_retired.permit,
-                    &cancelled,
-                    commands,
-                    reply,
-                    &fallback_report,
-                )
-            })?;
+        let thread = spawn_typed("otter-live-media", move || {
+            let _slot = slot;
+            let _retired = retired;
+            run(
+                &_retired.session,
+                &_retired.permit,
+                &cancelled,
+                commands,
+                reply,
+                &fallback_report,
+            )
+        })?;
         Ok(Self {
             sender: Some(sender),
             replies,

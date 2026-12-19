@@ -42,23 +42,21 @@ impl Worker {
             .ok_or_else(|| Error::new(E_ABORT, "Palette worker capacity exhausted"))?;
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
-        std::thread::Builder::new()
-            .name("otter-pin-palette".into())
-            .spawn(move || {
-                let _permit = permit;
-                let result = prepare(source, &worker.stop, |ready| {
-                    worker.mail.lock().unwrap().ready = Some(Ok(Some(ready)));
-                    worker.wake.notify_all();
-                });
-                match result {
-                    Ok(Prepared::Palette(Some(labels))) => produce_masks(&worker, labels),
-                    Ok(Prepared::Palette(None)) => {}
-                    Ok(Prepared::Empty) => worker.mail.lock().unwrap().ready = Some(Ok(None)),
-                    Err(error) => worker.mail.lock().unwrap().ready = Some(Err(error)),
-                }
+        otter_core::unwind::spawn_named("otter-pin-palette", move || {
+            let _permit = permit;
+            let result = prepare(source, &worker.stop, |ready| {
+                worker.mail.lock().unwrap().ready = Some(Ok(Some(ready)));
                 worker.wake.notify_all();
-            })
-            .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+            });
+            match result {
+                Ok(Prepared::Palette(Some(labels))) => produce_masks(&worker, labels),
+                Ok(Prepared::Palette(None)) => {}
+                Ok(Prepared::Empty) => worker.mail.lock().unwrap().ready = Some(Ok(None)),
+                Err(error) => worker.mail.lock().unwrap().ready = Some(Err(error)),
+            }
+            worker.wake.notify_all();
+        })
+        .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
         Ok(Self(shared))
     }
 

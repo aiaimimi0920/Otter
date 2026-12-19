@@ -38,11 +38,12 @@ pub fn run_inherited() -> io::Result<()> {
     let deadline = Instant::now() + TIMEOUT;
     let mut channel = pipe.io(Some(deadline), None);
     let request = wire::read_request(&mut channel)?;
+    let never = otter_core::blur::cancel_check(&otter_core::blur::NEVER_CANCEL);
     let result =
-        request.with_request(|value| super::prepare(value, request.backend, &|| false, deadline));
+        request.with_request(|value| super::prepare(value, request.backend, &never, deadline));
     // The single-request child's input is no longer borrowed by GPU; zero/return it first to avoid holding two complete 4K CPU images simultaneously.
     drop(request);
-    let result = result.and_then(|prepared| prepared.finish(&|| false, deadline));
+    let result = result.and_then(|prepared| prepared.finish(&never, deadline));
     wire::write_response(&mut channel, &result)
 }
 /// One absolute deadline covers admission/transport/normal exit/EOF; failure/cancellation must not publish successful frames.

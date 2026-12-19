@@ -1,11 +1,11 @@
 //! Same-intent network/Ready/consumption ownership; no Mutex across HTTP, and Drop returns only memory permits without disk I/O.
 use super::{Error, Store, Ticket};
 use std::{
-    collections::BTreeSet,
+    collections::HashSet,
     sync::{atomic::AtomicBool, Mutex},
 };
 #[derive(Default)]
-pub(super) struct Registry(Mutex<BTreeSet<String>>);
+pub(super) struct Registry(Mutex<HashSet<String>>);
 pub(super) struct Permit {
     store: Store,
     intent: String,

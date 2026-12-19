@@ -87,8 +87,8 @@ pub(crate) fn trace(
 ) {
     let a = &command.anchor;
     let (event, node_same) = if let Kind::Event(event) = &command.kind {
-        let before: serde_json::Value = serde_json::from_slice(&a.snapshot.scene).unwrap();
-        let after: serde_json::Value = serde_json::from_slice(&state.snapshot.scene).unwrap();
+        let before: serde_json::Value = crate::json_utf8::from_slice(&a.snapshot.scene).unwrap();
+        let after: serde_json::Value = crate::json_utf8::from_slice(&state.snapshot.scene).unwrap();
         let id = event["nodeId"].as_str().unwrap();
         (
             event.clone(),
@@ -136,10 +136,12 @@ pub(crate) fn validate(
             let Some(art) = art.filter(|art| Arc::ptr_eq(&art.snapshot, &state.snapshot)) else {
                 return false;
             };
-            let Ok(before) = serde_json::from_slice::<serde_json::Value>(&a.snapshot.scene) else {
+            let Ok(before) = crate::json_utf8::from_slice::<serde_json::Value>(&a.snapshot.scene)
+            else {
                 return false;
             };
-            let Ok(after) = serde_json::from_slice::<serde_json::Value>(&state.snapshot.scene)
+            let Ok(after) =
+                crate::json_utf8::from_slice::<serde_json::Value>(&state.snapshot.scene)
             else {
                 return false;
             };

@@ -86,7 +86,8 @@ impl Request {
                 let mut digest = Sha256::new();
                 digest.update(cropped.pixels.as_ref());
                 if mark.enabled {
-                    serde_json::to_writer(&mut digest, mark).map_err(|e| e.to_string())?;
+                    crate::json_utf8::to_dyn_writer(&mut digest, mark)
+                        .map_err(|e| e.to_string())?;
                 }
                 let key = (
                     self.target.path.clone(),

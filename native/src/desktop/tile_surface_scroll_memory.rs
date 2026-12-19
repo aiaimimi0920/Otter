@@ -12,13 +12,13 @@ struct Entry {
 #[derive(Default)]
 pub(in crate::desktop::tile_window::render) struct Memory {
     key: Option<(Key, crate::tile_wire::Size)>,
-    entries: BTreeMap<String, Entry>,
+    entries: HashMap<String, Entry>,
 }
 impl Memory {
     pub(in crate::desktop::tile_window::render) fn synchronize(
         &mut self,
         frame: Option<&Frame>,
-        cache: &BTreeMap<String, Prepared>,
+        cache: &HashMap<String, Prepared>,
         state: &State,
     ) {
         if let Some(frame) = frame {
@@ -68,7 +68,7 @@ impl Memory {
     pub(in crate::desktop::tile_window::render) fn restore(
         &self,
         frame: Option<&Frame>,
-        cache: &mut BTreeMap<String, Prepared>,
+        cache: &mut HashMap<String, Prepared>,
     ) -> Result<()> {
         let Some(frame) = frame.filter(|f| {
             self.key

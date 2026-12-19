@@ -1,13 +1,19 @@
 //! Mirror orientation for materialized pixels projects button state only, never drives rendering/canonical flips again.
 use super::*;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 const FIELD: &str = "otterNativeMaterializedMirror";
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MirrorState {
     pub x: bool,
     pub y: bool,
+}
+otter_core::impl_json_object! {
+    for MirrorState (allow_unknown) {
+        req "x" => x: bool,
+        req "y" => y: bool,
+    }
 }
 impl MirrorState {
     pub(super) fn toggled(mut self, axis: crate::raster_flip::Axis) -> Self {
@@ -19,12 +25,18 @@ impl MirrorState {
     }
     /// The legacy baseline has only canonical flags; original session_image_flip still materializes pixels once.
     pub fn read_raw(raw: Option<&serde_json::value::RawValue>) -> Result<Self, &'static str> {
-        #[derive(Default, Deserialize)]
-        #[serde(rename_all = "camelCase")]
+        #[derive(Default)]
         struct Stored {
             flipped_x: Option<bool>,
             flipped_y: Option<bool>,
             otter_native_materialized_mirror: Option<MirrorState>,
+        }
+        otter_core::impl_json_object! {
+            for Stored (allow_unknown) {
+                def "flippedX" => flipped_x: Option<bool>,
+                def "flippedY" => flipped_y: Option<bool>,
+                def "otterNativeMaterializedMirror" => otter_native_materialized_mirror: Option<MirrorState>,
+            }
         }
         let stored: Stored = raw
             .map(|raw| serde_json::from_str(raw.get()))
@@ -41,7 +53,10 @@ impl MirrorState {
         state
             .as_object_mut()
             .ok_or("Invalid image edit state")?
-            .insert(FIELD.into(), serde_json::json!({"x": self.x, "y": self.y}));
+            .insert(
+                FIELD.into(),
+                otter_core::json_obj_lit! { "x" => self.x, "y" => self.y },
+            );
         Ok(())
     }
 }

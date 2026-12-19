@@ -9,12 +9,12 @@ pub(super) fn describe(before: &Document, next: &Document) -> Result<String> {
     let mut rows = Vec::new();
     for old in &before.issuers {
         if !next.issuers.iter().any(|e| e == old) {
-            rows.push(crate::ui_text::format(
+            rows.push(crate::ui_text::format2(
                 "app-issuer-remove-trust",
-                &[
-                    ("origin", old.origin.as_str().into()),
-                    ("key", old.key_id.as_str().into()),
-                ],
+                "origin",
+                old.origin.as_str(),
+                "key",
+                old.key_id.as_str(),
             ));
         }
     }
@@ -25,18 +25,20 @@ pub(super) fn describe(before: &Document, next: &Document) -> Result<String> {
         let key = STANDARD
             .decode(&entry.public_key)
             .map_err(|_| Error::new(E_INVALIDARG, "Invalid issuer key"))?;
-        rows.push(crate::ui_text::format(
+        rows.push(crate::ui_text::format3(
             "app-issuer-trust-entry",
-            &[
-                ("origin", entry.origin.as_str().into()),
-                ("key", entry.key_id.as_str().into()),
-                ("fingerprint", format!("{:x}", Sha256::digest(key)).into()),
-            ],
+            "origin",
+            entry.origin.as_str(),
+            "key",
+            entry.key_id.as_str(),
+            "fingerprint",
+            format!("{:x}", Sha256::digest(key)),
         ));
     }
-    Ok(crate::ui_text::format(
+    Ok(crate::ui_text::format1(
         "app-issuer-change-confirmation",
-        &[("entries", rows.join("\n\n").into())],
+        "entries",
+        rows.join("\n\n"),
     ))
 }
 pub(super) unsafe fn confirm(hwnd: HWND, before: &Document, next: &Document) -> Result<bool> {

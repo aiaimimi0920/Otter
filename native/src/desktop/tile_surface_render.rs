@@ -4,7 +4,7 @@ use crate::{
     tile_shared::Frame,
     tile_surface_owner::Art,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 #[path = "tile_surface_focus_render.rs"]
 pub(super) mod focus;
 #[path = "tile_surface_local_render.rs"]
@@ -21,13 +21,13 @@ use windows::{
 pub(super) struct Prepared {
     pub(super) owner: Arc<Art>,
     presentation: Presentation,
-    bitmaps: BTreeMap<String, std::rc::Rc<crate::surface_image_paint::Bitmap>>,
+    bitmaps: HashMap<String, std::rc::Rc<crate::surface_image_paint::Bitmap>>,
     preview: Option<String>,
-    text: BTreeMap<String, std::rc::Rc<str>>,
-    local: BTreeMap<String, crate::tile_surface_local::Value>,
+    text: HashMap<String, std::rc::Rc<str>>,
+    local: HashMap<String, crate::tile_surface_local::Value>,
 }
 pub(super) fn text(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     pixel: [i32; 2],
 ) -> Option<crate::tile_surface_text::Field> {
@@ -40,11 +40,11 @@ pub(super) fn text(
     crate::tile_surface_text::hit(frame, art, &p.presentation, pixel)
 }
 pub(super) fn texts(
-    cache: &mut BTreeMap<String, Prepared>,
+    cache: &mut HashMap<String, Prepared>,
     rows: &[crate::tile_surface_text::Preview],
 ) -> Result<()> {
     for p in cache.values_mut() {
-        let desired: BTreeMap<_, _> = rows
+        let desired: HashMap<String, std::rc::Rc<str>> = rows
             .iter()
             .filter(|r| r.field.matches_art(&p.owner, &p.presentation))
             .map(|r| (r.field.node.clone(), r.value.clone()))
@@ -68,7 +68,7 @@ pub(super) fn texts(
     Ok(())
 }
 pub(super) fn slider(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     pixel: [i32; 2],
 ) -> Option<crate::tile_surface_slider::Field> {
@@ -81,7 +81,7 @@ pub(super) fn slider(
     crate::tile_surface_slider::hit(frame, art, &p.presentation, pixel)
 }
 pub(super) fn preview(
-    cache: &mut BTreeMap<String, Prepared>,
+    cache: &mut HashMap<String, Prepared>,
     frame: Option<&Frame>,
     drag: Option<&crate::tile_surface_slider::Drag>,
 ) {
@@ -115,7 +115,7 @@ pub(super) fn preview(
     }
 }
 pub(super) fn value(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     pixel: [i32; 2],
     modifiers: crate::surface_click_event::Modifiers,
@@ -129,7 +129,7 @@ pub(super) fn value(
     crate::tile_surface_value::hit(frame, art, &prepared.presentation, pixel, modifiers)
 }
 pub(super) fn click(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     pixel: [i32; 2],
     modifiers: crate::surface_click_event::Modifiers,
@@ -151,13 +151,13 @@ pub(super) fn click(
     crate::tile_surface_click::prepare(frame, art, &prepared.presentation, pixel, modifiers)
         .map_err(|message| Error::new(E_INVALIDARG, message))
 }
-pub(super) fn prepare(cache: &mut BTreeMap<String, Prepared>, frame: Option<&Frame>) -> Result<()> {
+pub(super) fn prepare(cache: &mut HashMap<String, Prepared>, frame: Option<&Frame>) -> Result<()> {
     cache.retain(|id, _| frame.is_some_and(|f| f.arts.contains_key(id)));
     let Some(frame) = frame else {
         return Ok(());
     };
     // Build the pool only before the first replacement, while all reusable resources still exist.
-    let mut pool = None;
+    let mut pool: Option<HashMap<String, std::rc::Rc<crate::surface_image_paint::Bitmap>>> = None;
     for (id, art) in &frame.arts {
         if cache.get(id).is_some_and(|p| Arc::ptr_eq(&p.owner, art)) {
             continue;
@@ -166,11 +166,11 @@ pub(super) fn prepare(cache: &mut BTreeMap<String, Prepared>, frame: Option<&Fra
             cache
                 .values()
                 .flat_map(|p| p.bitmaps.iter().map(|(id, b)| (id.clone(), b.clone())))
-                .collect::<BTreeMap<_, _>>()
+                .collect()
         });
         let scene = crate::surface_scene::Scene::parse(&art.snapshot.scene)
             .map_err(|_| Error::new(E_INVALIDARG, "Tile Art scene"))?;
-        let mut bitmaps = BTreeMap::new();
+        let mut bitmaps = HashMap::new();
         let mut images = Images::new();
         for (id, image) in &art.images {
             let resource = &art.snapshot.images[id];

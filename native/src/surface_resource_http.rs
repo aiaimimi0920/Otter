@@ -1,7 +1,6 @@
 //! Fetch image bytes bound to mount identity. Validate transport only, without decoding, caching, or publishing UI.
 use super::*;
 use crate::surface_live_binding::Binding;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,8 +14,7 @@ pub enum ResourceError {
     Digest,
     Http(Error),
 }
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Descriptor {
     resource_id: String,
     kind: String,
@@ -25,18 +23,41 @@ struct Descriptor {
     width: Option<u32>,
     height: Option<u32>,
 }
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+otter_core::impl_json_object! {
+    for Descriptor (allow_unknown) {
+        req "resourceId" => resource_id: String,
+        req "kind" => kind: String,
+        req "mime" => mime: String,
+        req "size" => size: usize,
+        def "width" => width: Option<u32>,
+        def "height" => height: Option<u32>,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Transport {
     kind: String,
     path: Option<String>,
 }
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Transport (allow_unknown) {
+        req "kind" => kind: String,
+        def "path" => path: Option<String>,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Lease {
     lease_id: String,
     resource: Descriptor,
     transport: Transport,
     expires_at_ms: u64,
+}
+otter_core::impl_json_object! {
+    for Lease (allow_unknown) {
+        req "leaseId" => lease_id: String,
+        req "resource" => resource: Descriptor,
+        req "transport" => transport: Transport,
+        req "expiresAtMs" => expires_at_ms: u64,
+    }
 }
 /// Private fields obtainable only from the current mount's restricted snapshot; arbitrary URLs or headers cannot be constructed.
 pub struct ResourceLease {
@@ -48,15 +69,21 @@ pub struct VerifiedResource {
     request: ResourceLease,
     bytes: Zeroizing<Vec<u8>>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Snapshot {
     protocol_version: String,
     instance_id: String,
     attachment_id: String,
     revision: u64,
-    #[serde(default)]
     resource_leases: Vec<Lease>,
+}
+otter_core::impl_json_object! {
+    for Snapshot (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "instanceId" => instance_id: String,
+        req "attachmentId" => attachment_id: String,
+        req "revision" => revision: u64,
+        def "resourceLeases" => resource_leases: Vec<Lease>,
+    }
 }
 impl MountedSurface {
     pub fn image_resource(&self, id: &str, now: u64) -> Result<ResourceLease, ResourceError> {

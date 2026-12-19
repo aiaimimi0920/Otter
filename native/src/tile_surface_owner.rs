@@ -8,7 +8,7 @@ use crate::{
     tile_surface_wire::{Binding, Snapshot, State},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -112,10 +112,11 @@ impl<'a> Views<'a> {
         }
     }
     pub fn frames(&self) -> BTreeMap<String, Arc<Art>> {
-        self.entries
-            .iter()
-            .filter_map(|(id, e)| e.ready.clone().map(|r| (id.clone(), r)))
-            .collect()
+        otter_core::btree::map(
+            self.entries
+                .iter()
+                .filter_map(|(id, e)| e.ready.clone().map(|r| (id.clone(), r))),
+        )
     }
     pub fn pixels(&self) -> u64 {
         self.images
@@ -200,11 +201,11 @@ impl<'a> Views<'a> {
         {
             return Err("tile-art-node-budget");
         }
-        let wanted: BTreeSet<_> = self
-            .entries
-            .values()
-            .flat_map(|e| e.state.snapshot.dimensions.keys().cloned())
-            .collect();
+        let wanted = otter_core::btree::set(
+            self.entries
+                .values()
+                .flat_map(|e| e.state.snapshot.dimensions.keys().cloned()),
+        );
         if wanted.len() > 16 {
             return Err("tile-art-image-count-limit");
         }
@@ -233,19 +234,15 @@ impl<'a> Views<'a> {
             {
                 return Err("tile-art-image-dimensions");
             }
-            let images = entry
-                .state
-                .snapshot
-                .images
-                .iter()
-                .map(|(node, resource)| {
+            let images = otter_core::btree::try_map(entry.state.snapshot.images.iter().map(
+                |(node, resource)| {
                     self.images
                         .get(resource)
                         .cloned()
                         .map(|image| (node.clone(), image))
                         .ok_or("tile-art-image-not-ready")
-                })
-                .collect::<Result<_, _>>()?;
+                },
+            ))?;
             entry.ready = Some(Arc::new(Art {
                 view: entry.state.view.clone(),
                 generation: entry.state.generation,

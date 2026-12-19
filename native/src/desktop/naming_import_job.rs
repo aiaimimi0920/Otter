@@ -1,13 +1,13 @@
 //! Single-slot read-only naming-configuration task; capacity admission precedes file reads, with cancellation/join on exit.
 use super::loom_execution_signal::{CompletionSignal, Notify};
 use crate::settings_source::Source;
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 
 pub(super) struct Job {
@@ -21,18 +21,16 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-naming-import".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                let bytes = super::session_job::file::read_limited(
-                    &path,
-                    &signal,
-                    crate::app_settings_document::MAX_BYTES,
-                )
-                .map_err(|e| e.to_string())?;
-                Source::new(path, bytes)
-            })?;
+        let worker = spawn_typed("otter-naming-import", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            let bytes = super::session_job::file::read_limited(
+                &path,
+                &signal,
+                crate::app_settings_document::MAX_BYTES,
+            )
+            .map_err(|e| e.to_string())?;
+            Source::new(path, bytes)
+        })?;
         Ok(Self {
             cancel,
             ready,

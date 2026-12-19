@@ -27,8 +27,8 @@ impl Window {
         let images = frame
             .images
             .into_iter()
-            .map(|(id, image)| Ok((id, crate::surface_image_paint::Bitmap::new(image)?)))
-            .collect::<Result<_>>()?;
+            .map(|(id, image)| crate::surface_image_paint::Bitmap::new(image).map(|b| (id, b)))
+            .collect::<Result<crate::surface_presentation::Images>>()?;
         if let Some(window) = &self.window {
             window.replace_javascript_frame(frame.scene, images)?;
         } else {

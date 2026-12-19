@@ -1,6 +1,7 @@
 //! Nested custom-menu message pump; capture belongs only to this root panel, and commands deliver after exit.
 use super::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
+use windows::Win32::UI::WindowsAndMessaging as wm;
 const TIMER: usize = 0x4f4d54;
 #[cfg(test)]
 thread_local! {
@@ -42,8 +43,8 @@ pub fn track_slim(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Option<u
         tree,
         point,
         foreground,
-        (|_| Ok(foreground), |_| {}),
-        |_| Ok(()),
+        (&mut |_| Ok(foreground), &mut |_| {}),
+        &mut |_| Ok(()),
         false,
         0,
         true,
@@ -169,29 +170,45 @@ fn run_prepared(
     )
 }
 
+#[inline]
 fn run_updated(
     owner: HWND,
     tree: Vec<Item>,
     point: POINT,
     foreground: HWND,
     callbacks: (impl FnOnce(HWND) -> Result<HWND>, impl FnOnce(HWND)),
-    update: impl FnMut(&mut Cascade) -> Result<()>,
+    mut update: impl FnMut(&mut Cascade) -> Result<()>,
     tray_mode: bool,
     width: u32,
 ) -> Result<Option<usize>> {
+    let (prepare, ready) = callbacks;
+    let mut prepare = Some(prepare);
+    let mut ready = Some(ready);
     run_updated_with(
-        owner, tree, point, foreground, callbacks, update, tray_mode, width, false,
+        owner,
+        tree,
+        point,
+        foreground,
+        (
+            &mut |root| (prepare.take().expect("menu prepare called once"))(root),
+            &mut |root| (ready.take().expect("menu ready called once"))(root),
+        ),
+        &mut update,
+        tray_mode,
+        width,
+        false,
     )
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn run_updated_with(
     owner: HWND,
     tree: Vec<Item>,
     point: POINT,
     foreground: HWND,
-    callbacks: (impl FnOnce(HWND) -> Result<HWND>, impl FnOnce(HWND)),
-    mut update: impl FnMut(&mut Cascade) -> Result<()>,
+    callbacks: (&mut dyn FnMut(HWND) -> Result<HWND>, &mut dyn FnMut(HWND)),
+    update: &mut dyn FnMut(&mut Cascade) -> Result<()>,
     tray_mode: bool,
     width: u32,
     slim: bool,
@@ -247,7 +264,9 @@ fn run_updated_with(
             }
             let side_before = menu.side.anchor;
             menu.poll()?;
-            if menu.side.anchor.is_some() && menu.side.anchor != side_before {
+            if !menu.side.events.is_empty()
+                || (menu.side.anchor.is_some() && menu.side.anchor != side_before)
+            {
                 continue;
             }
             if menu.closed() {
@@ -284,7 +303,8 @@ fn run_updated_with(
                         let _ = TranslateMessage(&message);
                     }
                 }
-                menu.side.event = Some((message.message, message.wParam.0, POINT::default()));
+                menu.side
+                    .push(message.message, message.wParam.0, POINT::default());
                 continue;
             }
             match message.message {
@@ -367,18 +387,33 @@ impl Cascade {
         if let Some(b) = self.side.bounds {
             let inside =
                 point.x >= b.left && point.x < b.right && point.y >= b.top && point.y < b.bottom;
-            if matches!(
-                message.message,
-                WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
-            ) {
-                self.side.event = Some((message.message, message.wParam.0, point));
-                if inside {
+            if self.side.dragging {
+                if matches!(
+                    message.message,
+                    wm::WM_MOUSEMOVE | wm::WM_LBUTTONUP | wm::WM_MOUSEWHEEL
+                ) {
+                    self.side.push(message.message, message.wParam.0, point);
+                    if message.message == WM_LBUTTONUP {
+                        self.side.dragging = false;
+                    }
                     self.retire_clicks();
                     return Ok(());
                 }
+                if message.message == WM_RBUTTONDOWN {
+                    self.side.dragging = false;
+                }
+            } else if matches!(
+                message.message,
+                WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
+            ) {
+                if inside || (message.message == WM_MOUSEWHEEL && self.bar(0).is_none()) {
+                    self.side.push(message.message, message.wParam.0, point);
+                    self.retire_clicks();
+                    return Ok(());
+                }
+                self.side.push(message.message, message.wParam.0, point);
                 if message.message == WM_MOUSEWHEEL {
-                    self.side.anchor = None;
-                    self.side.bounds = None;
+                    self.side.clear();
                 }
             }
         }

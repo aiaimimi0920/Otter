@@ -56,9 +56,20 @@ fn explicit_paste_parent_expands_and_undo_redo_is_atomic() {
         let mut stack = candidate.scene_stack("base").unwrap();
         p.append_into(&mut candidate, &mut stack, (0, 0), parent.clone())
             .unwrap();
+        // The scene, not the incoming storage order, determines the composite.
+        stack.layers.reverse();
         let plan =
             PreparedPinLayers::scene(e.document_stamp(), candidate, stack, || false).unwrap();
         assert!(e.commit_pin_layers(plan));
+        let installed = e.pin_layers().unwrap();
+        assert_eq!(
+            installed.layers.iter().map(|l| l.id).collect::<Vec<_>>(),
+            e.back_to_front_layer_ids()
+        );
+        assert_eq!(
+            &installed.compose(|| false).unwrap()[..],
+            &e.layers().unwrap().base[..]
+        );
         let rows = e.flatten_scene_rows("", "");
         let new = rows.iter().find(|r| r.id == Layer(3)).unwrap();
         assert_eq!(new.parent, Some(parent.clone()));

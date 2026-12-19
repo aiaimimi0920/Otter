@@ -1,5 +1,5 @@
 //! Test-only cross-child delivery of fixed phases/monotonic times/budget state; never accept scripts, exception text, or business values.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{cell::Cell, io::Write, time::Instant};
 use windows::Win32::{
     Foundation::FILETIME,
@@ -38,7 +38,7 @@ fn thread_cpu_us() -> Option<u64> {
         .checked_add(ticks(user))
         .map(|ticks| ticks / 10)
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 pub(crate) enum Stage {
     EngineBegin,
     GeometryBegin,
@@ -79,13 +79,61 @@ pub(crate) enum Stage {
     CanvasSnapshotComplete,
     CanvasSnapshotFailed,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Stage {
+        "EngineBegin" => EngineBegin,
+        "GeometryBegin" => GeometryBegin,
+        "BridgeBegin" => BridgeBegin,
+        "Module" => Module,
+        "Apply" => Apply,
+        "Microtasks" => Microtasks,
+        "Timers" => Timers,
+        "Animation" => Animation,
+        "ResizeBegin" => ResizeBegin,
+        "Resize" => Resize,
+        "Collect" => Collect,
+        "OutputParse" => OutputParse,
+        "CanvasSnapshots" => CanvasSnapshots,
+        "FinalValidation" => FinalValidation,
+        "Encode" => Encode,
+        "Complete" => Complete,
+        "CanvasBegin" => CanvasBegin,
+        "CanvasAdmission" => CanvasAdmission,
+        "CanvasParse" => CanvasParse,
+        "CanvasRenderer" => CanvasRenderer,
+        "CanvasRendererReady" => CanvasRendererReady,
+        "CanvasDraw" => CanvasDraw,
+        "CanvasBacking" => CanvasBacking,
+        "CanvasBitmapReady" => CanvasBitmapReady,
+        "CanvasTargetReady" => CanvasTargetReady,
+        "CanvasBindReady" => CanvasBindReady,
+        "CanvasBackingReady" => CanvasBackingReady,
+        "CanvasImagesReady" => CanvasImagesReady,
+        "CanvasCommandsBegin" => CanvasCommandsBegin,
+        "CanvasCommandsReady" => CanvasCommandsReady,
+        "CanvasEndDrawReady" => CanvasEndDrawReady,
+        "CanvasDrawReturned" => CanvasDrawReturned,
+        "CanvasSubmitComplete" => CanvasSubmitComplete,
+        "CanvasSubmitFailed" => CanvasSubmitFailed,
+        "CanvasSnapshotAdmission" => CanvasSnapshotAdmission,
+        "CanvasSnapshot" => CanvasSnapshot,
+        "CanvasSnapshotComplete" => CanvasSnapshotComplete,
+        "CanvasSnapshotFailed" => CanvasSnapshotFailed,
+    }
+}
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Sample {
     pub(crate) stage: Stage,
     pub(crate) elapsed_us: u64,
     // Thread CPU excludes blocking/descheduling, but not CPU on other D2D threads.
     pub(crate) thread_cpu_us: Option<u64>,
+}
+otter_core::impl_json_object! {
+    for Sample (deny_unknown) {
+        req "stage" => stage: Stage,
+        req "elapsed_us" => elapsed_us: u64,
+        def "thread_cpu_us" => thread_cpu_us: Option<u64>,
+    }
 }
 pub(crate) struct Trace {
     started: Instant,
@@ -123,8 +171,7 @@ impl Trace {
         self.samples.clone()
     }
 }
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Serialize)]
 pub(crate) struct Report {
     pub(crate) engine: Vec<Sample>,
     pub(crate) canvas: Vec<Sample>,
@@ -132,6 +179,16 @@ pub(crate) struct Report {
     pub(crate) geometry_valid: bool,
     pub(crate) canvas_valid: bool,
     pub(crate) canvas_failed: bool,
+}
+otter_core::impl_json_object! {
+    for Report (deny_unknown) {
+        req "engine" => engine: Vec<Sample>,
+        req "canvas" => canvas: Vec<Sample>,
+        req "engine_expired" => engine_expired: bool,
+        req "geometry_valid" => geometry_valid: bool,
+        req "canvas_valid" => canvas_valid: bool,
+        req "canvas_failed" => canvas_failed: bool,
+    }
 }
 impl Report {
     fn valid(&self) -> bool {

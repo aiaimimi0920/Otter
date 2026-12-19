@@ -3,26 +3,8 @@ use crate::{
     live_relay_observation::{Confidence, Observation, Source, State, MAX_OBSERVATIONS},
     live_source_uia::{root_error, Sample},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::{self, Write},
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
 const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
-
-// Measure the exact compact encoding without allocating a second snapshot or a JSON buffer.
-struct Budget(usize);
-impl Write for Budget {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_sub(bytes.len())
-            .ok_or(io::ErrorKind::InvalidData)?;
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
 #[derive(Default)]
 pub struct Tracks(BTreeMap<String, Observation>);
 impl Tracks {
@@ -36,7 +18,7 @@ impl Tracks {
         let failed = samples
             .iter()
             .any(|s| s.id == "uia:source" && s.value.is_err());
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         let mut values = Vec::new();
         let mut total = self.0.len();
         for sample in samples {
@@ -75,7 +57,7 @@ impl Tracks {
             values.push(value);
         }
         // Local accumulated snapshots are also bounded so per-round new/stale metadata cannot exceed the HTTP/Viewer 1MiB contract.
-        let mut next: BTreeMap<&str, &Observation> = self
+        let mut next: HashMap<&str, &Observation> = self
             .0
             .iter()
             .map(|(id, value)| (id.as_str(), value))
@@ -87,7 +69,9 @@ impl Tracks {
         if next.len() > MAX_OBSERVATIONS {
             return Err(());
         }
-        serde_json::to_writer(Budget(MAX_SNAPSHOT_BYTES), &next).map_err(|_| ())?;
+        crate::json_utf8::JsonByteLimit::count(MAX_SNAPSHOT_BYTES)
+            .write_json(&next)
+            .map_err(|_| ())?;
         Ok(values)
     }
     fn next(

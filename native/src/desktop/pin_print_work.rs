@@ -97,7 +97,7 @@ pub(super) fn build_sheets(
         &image.pixels,
         settings,
         device,
-        || stop.load(Ordering::Acquire),
+        crate::blur::cancel_check(stop),
     )
     .map_err(|e| Error::new(E_FAIL, format!("{e:?}")))?;
     render_sheets(

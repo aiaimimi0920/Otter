@@ -5,7 +5,7 @@ pub(super) fn key(request: &Request, pin: &Pin) -> [u8; 32] {
     let b = &request.binding;
     // The cache contains no workspace/request generation and authorizes neither identity; separately verify the current complete grant.
     Sha256::digest(
-        serde_json::to_vec(&(
+        otter_core::json_utf8::to_vec(&(
             &b.origin,
             &b.device_id,
             &b.art_id,

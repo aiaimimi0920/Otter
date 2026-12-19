@@ -38,19 +38,17 @@ pub(super) fn start(
     interaction: Arc<Interaction>,
     signal: Arc<Signal>,
 ) -> io::Result<JoinHandle<Result<(), Error>>> {
-    std::thread::Builder::new()
-        .name("otter-live-source-control".into())
-        .spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(&client, snapshot, &interaction, &signal)
-            }))
-            .unwrap_or(Err(Error::Panicked));
-            if result.is_err() {
-                signal.stop();
-            }
-            result
-        })
+    otter_core::unwind::spawn_typed("otter-live-source-control", move || {
+        let result =
+            otter_core::unwind::catch_once(|| run(&client, snapshot, &interaction, &signal))
+                .unwrap_or(Err(Error::Panicked));
+        if result.is_err() {
+            signal.stop();
+        }
+        result
+    })
 }
+#[inline(never)]
 fn run(
     client: &Client,
     snapshot: Snapshot,

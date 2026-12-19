@@ -7,7 +7,7 @@ use crate::{
     surface_presentation::Presentation,
     surface_scene::{Kind, Node},
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 #[path = "surface_edit_controls.rs"]
 mod controls;
 #[path = "surface_edit_hover.rs"]
@@ -60,17 +60,17 @@ struct Field {
 #[derive(Default)]
 pub struct Mount {
     binding: Option<Binding>,
-    fields: BTreeMap<String, Field>,
+    fields: HashMap<String, Field>,
     fields_changed: bool,
-    switches: BTreeMap<String, switch_session::Session>,
-    selects: BTreeMap<String, selects::Field>,
-    sliders: BTreeMap<String, sliders::Field>,
+    switches: HashMap<String, switch_session::Session>,
+    selects: HashMap<String, selects::Field>,
+    sliders: HashMap<String, sliders::Field>,
     switch_changes: bool,
     editing: bool,
     values: crate::surface_form_values::Values,
     intents: intents::Queue,
 }
-fn collect<'a>(node: &'a Node, out: &mut BTreeMap<&'a str, &'a Node>) {
+fn collect<'a>(node: &'a Node, out: &mut HashMap<&'a str, &'a Node>) {
     if !node.visible() {
         return;
     }
@@ -104,7 +104,7 @@ impl Mount {
         let Some(binding) = self.binding.clone() else {
             return Ok(());
         };
-        let mut nodes = BTreeMap::new();
+        let mut nodes = HashMap::new();
         collect(presentation.scene().root(), &mut nodes);
         if nodes.len() > 64 {
             return Err(Error::new(
@@ -112,14 +112,14 @@ impl Mount {
                 "Surface edit field limit exceeded",
             ));
         }
-        let contracts = nodes
+        let contracts: HashMap<&str, [u8; 32]> = nodes
             .iter()
             .map(|(id, node)| {
                 crate::surface_edit_contract::fingerprint(node)
                     .map(|contract| (*id, contract))
                     .map_err(|_| Error::new(E_INVALIDARG, "Surface edit contract encoding failed"))
             })
-            .collect::<Result<BTreeMap<_, _>>>()?;
+            .collect::<Result<_>>()?;
         let previous_count = self.fields.len();
         self.fields.retain(|id, field| {
             nodes

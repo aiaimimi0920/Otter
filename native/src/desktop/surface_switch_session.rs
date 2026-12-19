@@ -6,7 +6,7 @@ use crate::{
     surface_live_binding::Binding,
     surface_scene::Node,
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use windows::{
     core::{Error, Result},
     Win32::Foundation::E_FAIL,
@@ -16,7 +16,7 @@ pub(super) struct Session {
     pub contract: [u8; 32],
     pub disabled: bool,
     draft: Draft,
-    pending: BTreeMap<String, Ticket>,
+    pending: HashMap<String, Ticket>,
     unsent: Option<Ticket>,
     change: Option<(bool, bool)>,
 }
@@ -36,7 +36,7 @@ impl Session {
             contract,
             disabled: false,
             draft: Draft::new(text(crate::surface_switch::checked(node))).map_err(|_| failure())?,
-            pending: BTreeMap::new(),
+            pending: HashMap::new(),
             unsent: None,
             change: None,
         })

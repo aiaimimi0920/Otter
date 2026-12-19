@@ -2,32 +2,43 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Deserialize)]
 struct History<'a> {
-    #[serde(rename = "contentEraseStrokes", default, borrow)]
     strokes: Option<&'a RawValue>,
+}
+otter_core::impl_json_object! {
+    for History<'a> (allow_unknown) {
+        def "contentEraseStrokes" => strokes: Option<&'a RawValue>,
+    }
 }
 fn strokes<'de: 'a, 'a, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> std::result::Result<Vec<&'a RawValue>, D::Error> {
     crate::session_document::bounded::<D, &'a RawValue, 4096>(decoder)
 }
-#[derive(Deserialize)]
 struct Stroke<'a> {
-    #[serde(default, borrow)]
     width: Option<&'a RawValue>,
-    #[serde(borrow, deserialize_with = "points")]
     points: Vec<&'a RawValue>,
+}
+otter_core::impl_json_object! {
+    for Stroke<'a> (allow_unknown) {
+        def "width" => width: Option<&'a RawValue>,
+        req "points" => points: Vec<&'a RawValue> [with points],
+    }
 }
 fn points<'de: 'a, 'a, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> std::result::Result<Vec<&'a RawValue>, D::Error> {
     crate::session_document::bounded::<D, &'a RawValue, 65_536>(decoder)
 }
-#[derive(Deserialize)]
 struct Coordinate {
     x: f64,
     y: f64,
+}
+otter_core::impl_json_object! {
+    for Coordinate (allow_unknown) {
+        req "x" => x: f64,
+        req "y" => y: f64,
+    }
 }
 
 impl Target<'_> {
@@ -87,15 +98,21 @@ impl Target<'_> {
                     ));
                 }
                 let point: Coordinate = serde_json::from_str(raw.get()).map_err(|_| invalid())?;
-                points.push(serde_json::json!({"x":point.x,"y":point.y}));
+                points.push(otter_core::json_obj_lit! { "x" => point.x, "y" => point.y });
             }
             let width = stroke
                 .width
                 .map(|raw| serde_json::from_str::<f64>(raw.get()))
                 .transpose()
                 .map_err(|_| invalid())?;
-            let edit = serde_json::json!({"contentEraseStrokes":[{
-                "width":width,"points":points}]});
+            let edit = otter_core::json_obj_lit! {
+                "contentEraseStrokes" => serde_json::Value::Array(vec![
+                    otter_core::json_obj_lit! {
+                        "width" => width,
+                        "points" => serde_json::Value::Array(points),
+                    }
+                ]),
+            };
             output = if let Some(mapping) = mapping.as_mut() {
                 source_resolution::source_erase::prepare_mapped(
                     &output, geometry, crop, &edit, mapping, cancel,

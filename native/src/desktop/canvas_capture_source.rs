@@ -43,9 +43,12 @@ impl CaptureSource {
     pub(in crate::desktop) fn metadata(&self) -> serde_json::Value {
         self.session_meta.clone().unwrap_or_else(|| {
             let hdr = self.original.is_some();
-            serde_json::json!({"dynamicRange": if hdr { "hdr" } else { "sdr" },
-                "bitDepth": if hdr { 16 } else { 8 }, "colorSpace": if hdr { "bt2020-pq" } else { "srgb" },
-                "downgradedFromHdr": self.downgraded })
+            otter_core::json_obj_lit! {
+                "dynamicRange" => if hdr { "hdr" } else { "sdr" },
+                "bitDepth" => if hdr { 16 } else { 8 },
+                "colorSpace" => if hdr { "bt2020-pq" } else { "srgb" },
+                "downgradedFromHdr" => self.downgraded,
+            }
         })
     }
     pub(in crate::desktop) fn original_label(&self) -> &'static str {

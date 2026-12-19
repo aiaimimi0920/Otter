@@ -117,6 +117,7 @@ impl Application {
             && !self.remote_sessions.projection_pending()
             && self.projection_checkpoint_available()
     }
+    #[inline(never)]
     pub(super) unsafe fn start_projection_edit(
         &mut self,
         selection: Selection,
@@ -255,9 +256,10 @@ impl Application {
             }
             Ok(None) => false,
             Err(error) => {
-                self.edit_error(&crate::ui_text::format(
+                self.edit_error(&crate::ui_text::format1(
                     "app-projection-edit-start-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 ));
                 false
             }

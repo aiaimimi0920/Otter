@@ -1,5 +1,4 @@
 //! Native-capability handshake data boundary; retain only a bounded catalog, without automatic capability execution or remote-data logging.
-use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 const PROTOCOL: &str = "loom.hook.v1";
@@ -14,18 +13,18 @@ pub enum Error {
     Transport,
     Capabilities,
 }
-#[derive(Clone, Copy, Deserialize, Debug, PartialEq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transport {
     Websocket,
     SharedMemory,
+}
+otter_core::impl_json_enum! {
+    for Transport { "websocket" => Websocket, "shared_memory" => SharedMemory }
 }
 /// Validated immutable catalog; recovery threads can reuse the same snapshot without copying capability definitions.
 #[derive(Clone)]
 pub struct Handshake(Arc<Parsed>);
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Parsed {
     protocol_version: String,
     server_name: String,
@@ -34,12 +33,27 @@ struct Parsed {
     transport: Transport,
     capabilities: Capabilities,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Parsed (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "serverName" => server_name: String,
+        req "serverVersion" => server_version: String,
+        req "sessionId" => session_id: String,
+        req "transport" => transport: Transport,
+        req "capabilities" => capabilities: Capabilities,
+    }
+}
 struct Capabilities {
     art_definitions: Vec<Value>,
     operations: Vec<String>,
     surface: Value,
+}
+otter_core::impl_json_object! {
+    for Capabilities (allow_unknown) {
+        req "artDefinitions" => art_definitions: Vec<Value>,
+        req "operations" => operations: Vec<String>,
+        req "surface" => surface: Value,
+    }
 }
 impl Handshake {
     pub fn arts(&self) -> &[Value] {
@@ -74,18 +88,30 @@ pub fn request(client_id: &str, version: &str) -> Result<String, Error> {
     if !text(client_id) || !text(version) {
         return Err(Error::Identity);
     }
-    Ok(serde_json::json!({"method":"loom.hook.handshake","params":{
-        "protocolVersion":PROTOCOL,
-        "clientId":client_id,"clientVersion":version,"platform":"windows","deviceId":"device:local",
-        "transports":["websocket","shared_memory"]}})
-    .to_string())
+    let params = serde_json::value::RawValue::from_string(
+        otter_core::json_str_obj! {
+            "clientId" => client_id,
+            "clientVersion" => version,
+            "deviceId" => "device:local",
+            "platform" => "windows",
+            "protocolVersion" => PROTOCOL,
+            "transports" => ["websocket", "shared_memory"],
+        }
+        .map_err(|_| Error::Encoding)?,
+    )
+    .map_err(|_| Error::Encoding)?;
+    otter_core::json_str_obj! {
+        "method" => "loom.hook.handshake",
+        "params" => params,
+    }
+    .map_err(|_| Error::Encoding)
 }
 /// method events are not handshake responses; reject other invalid formats/errors to avoid replacing the displayed catalog with an invalid response.
 pub fn response(bytes: &[u8]) -> Result<Option<Handshake>, Error> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::TooLarge);
     }
-    let envelope: Value = serde_json::from_slice(bytes).map_err(|_| Error::Encoding)?;
+    let envelope: Value = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Encoding)?;
     if envelope.get("method").is_some() {
         return Ok(None);
     }
@@ -93,7 +119,7 @@ pub fn response(bytes: &[u8]) -> Result<Option<Handshake>, Error> {
         return Err(Error::Remote);
     }
     // Decode again from the original text to preserve serde's rejection of duplicate known fields, rather than decoding after Value overwrites them.
-    let result: Parsed = serde_json::from_slice(bytes).map_err(|_| Error::Encoding)?;
+    let result: Parsed = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Encoding)?;
     if result.protocol_version != PROTOCOL {
         return Err(Error::Protocol);
     }

@@ -1,6 +1,5 @@
 //! Authenticated session-selection catalog: complete validation, disambiguation, and bounded output without credentials/observed business snapshots.
 use super::*;
-use serde::Deserialize;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogEntry {
     pub identity: Identity,
@@ -8,23 +7,33 @@ pub struct CatalogEntry {
     pub member: bool,
     pub direct_view: bool,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Catalog {
     protocol_version: String,
     sessions: Vec<Box<serde_json::value::RawValue>>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Catalog (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "sessions" => sessions: Vec<Box<serde_json::value::RawValue>>,
+    }
+}
 struct Header {
     session: SessionHeader,
-    #[serde(default)]
     direct_view: bool,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Header (allow_unknown) {
+        req "session" => session: SessionHeader,
+        def "directView" => direct_view: bool,
+    }
+}
 struct SessionHeader {
     session_id: String,
+}
+otter_core::impl_json_object! {
+    for SessionHeader (allow_unknown) {
+        req "sessionId" => session_id: String,
+    }
 }
 impl Control<'_> {
     /// Lists provide selection candidates only; joining must recheck source/epoch by identity, not treat listing as join authorization.
@@ -39,7 +48,7 @@ fn parse(bytes: &[u8], device: &str) -> Result<Vec<CatalogEntry>, Error> {
         return Err(Error::Discovery);
     }
     let mut entries = Vec::with_capacity(catalog.sessions.len());
-    let mut ids = std::collections::BTreeSet::new();
+    let mut ids = std::collections::HashSet::new();
     for raw in catalog.sessions {
         let header: Header = serde_json::from_str(raw.get()).map_err(|_| Error::Discovery)?;
         path(&header.session.session_id, None)?;
@@ -55,7 +64,14 @@ fn parse(bytes: &[u8], device: &str) -> Result<Vec<CatalogEntry>, Error> {
             identity: snapshot.identity().clone(),
         });
     }
-    entries.sort_by(|a, b| a.identity.session().cmp(b.identity.session()));
+    let mut keys: Vec<(u64, &str, usize)> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (0, e.identity.session(), i))
+        .collect();
+    otter_core::sort::by_u64_str(&mut keys);
+    let mut order: Vec<usize> = keys.into_iter().map(|(_, _, i)| i).collect();
+    otter_core::sort::apply_permutation(&mut entries, &mut order);
     Ok(entries)
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]

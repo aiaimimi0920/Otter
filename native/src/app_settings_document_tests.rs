@@ -1,6 +1,6 @@
 //! Synthetic settings compatibility, capacity, and failure atomicity; never access user configuration directories.
 use super::*;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 fn display_language_defaults_distinguish_existing_and_new_profiles() {
@@ -30,7 +30,7 @@ fn display_language_preserves_ocr_settings_unknown_data_and_last_remote_receipt(
     assert_eq!(parsed.display_language_revision().unwrap(), 2);
     assert_eq!(
         parsed.last_display_language_request().unwrap(),
-        Some(("request-1", "loom|origin|generation"))
+        Some(("request-1".into(), "loom|origin|generation".into()))
     );
     assert_eq!(
         parsed.last_display_language_receipt().unwrap(),

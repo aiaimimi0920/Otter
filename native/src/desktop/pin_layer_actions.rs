@@ -94,6 +94,24 @@ struct Frozen {
     preview: Pixels,
 }
 impl Frozen {
+    fn clone_or_base_stack(
+        c: &crate::desktop::Canvas,
+        r: &crate::erase_layers::Layers,
+    ) -> Result<LayerStack> {
+        match c.editor.pin_layers() {
+            Some(stack) => Ok(stack.clone()),
+            None => {
+                let mut s =
+                    LayerStack::from_base(r.size, r.base.clone(), tr("pin-layer-base").to_owned())
+                        .map_err(failure)?;
+                s.layers[0].locked = c
+                    .editor
+                    .node_own_locked(&crate::editor::scene_tree::SceneNodeId::Layer(1));
+                Ok(s)
+            }
+        }
+    }
+
     unsafe fn capture(d: &DocumentWindow) -> Result<Self> {
         let state = &d.state;
         let c = state.canvas.borrow();
@@ -106,24 +124,9 @@ impl Frozen {
             && r.annotations.is_none()
             && crate::desktop::translation_layer::visible(&c, None).is_none()
         {
-            let stack = match c.editor.pin_layers() {
-                Some(stack) => stack.clone(),
-                None => {
-                    let mut s = LayerStack::from_base(
-                        r.size,
-                        r.base.clone(),
-                        tr("pin-layer-base").to_owned(),
-                    )
-                    .map_err(failure)?;
-                    s.layers[0].locked = c
-                        .editor
-                        .node_own_locked(&crate::editor::scene_tree::SceneNodeId::Layer(1));
-                    s
-                }
-            };
             return Ok(Self {
                 stamp,
-                stack,
+                stack: Self::clone_or_base_stack(&c, r)?,
                 preview: r.base.clone(),
             });
         }
@@ -156,21 +159,9 @@ impl Frozen {
         let c = state.canvas.borrow();
         let stamp = c.editor.document_stamp();
         let r = c.editor.layers().ok_or_else(stale)?;
-        let stack = match c.editor.pin_layers() {
-            Some(stack) => stack.clone(),
-            None => {
-                let mut s =
-                    LayerStack::from_base(r.size, r.base.clone(), tr("pin-layer-base").to_owned())
-                        .map_err(failure)?;
-                s.layers[0].locked = c
-                    .editor
-                    .node_own_locked(&crate::editor::scene_tree::SceneNodeId::Layer(1));
-                s
-            }
-        };
         Ok(Self {
             stamp,
-            stack,
+            stack: Self::clone_or_base_stack(&c, r)?,
             preview: r.base.clone(),
         })
     }
@@ -224,6 +215,75 @@ unsafe fn apply_preserving_annotations(
     Ok(())
 }
 
+#[inline(never)]
+unsafe fn run_batch_layer_edit(
+    app: &Application,
+    hwnd: HWND,
+    layer_ids: Vec<u64>,
+    edit: Edit,
+) -> Result<()> {
+    let d = document(app, hwnd)?;
+    let (stamp, candidate) = payload::snapshot(&d.state)?;
+    let plan = worker::run(d, move |stop| {
+        Prepared::batch(
+            stamp,
+            candidate,
+            &layer_ids,
+            edit,
+            tr("pin-layer-base"),
+            crate::blur::cancel_check(stop),
+        )
+        .map_err(failure)
+    })?;
+    payload::commit(app, hwnd, plan)
+}
+
+#[inline(never)]
+unsafe fn run_single_layer_edit(
+    app: &Application,
+    hwnd: HWND,
+    layer_id: u64,
+    edit: Edit,
+) -> Result<()> {
+    let d = document(app, hwnd)?;
+    let frozen = Frozen::capture_layers_preserving_vectors(d)?;
+    let plan = worker::run(d, move |stop| {
+        let mut stack = frozen.stack;
+        stack.selected = layer_id;
+        let next = stack.edited(edit).map_err(failure)?;
+        worker::compose(frozen.stamp, next, stop)
+    })?;
+    apply_preserving_annotations(app, hwnd, plan)
+}
+
+#[inline(never)]
+unsafe fn run_move_scene_node(
+    app: &Application,
+    hwnd: HWND,
+    source: crate::editor::scene_tree::SceneNodeId,
+    target: crate::editor::scene_tree::SceneNodeId,
+    zone: crate::editor::scene_tree::DropZone,
+) -> Result<()> {
+    let d = document(app, hwnd)?;
+    let (stamp, mut candidate) = payload::snapshot(&d.state)?;
+    let plan = worker::run(d, move |stop| {
+        if !candidate
+            .move_scene_node(&source, &target, zone)
+            .map_err(|_| stale())?
+        {
+            return Ok(None);
+        }
+        let stack = candidate
+            .scene_stack(tr("pin-layer-base"))
+            .map_err(failure)?;
+        Prepared::scene(stamp, candidate, stack, crate::blur::cancel_check(stop))
+            .map(Some)
+            .map_err(failure)
+    })?;
+    plan.map_or(Ok(()), |p| payload::commit(app, hwnd, p))
+}
+
+#[inline(never)]
 pub(in crate::desktop) unsafe fn execute_tree_command(
     app: &mut Application,
     hwnd: HWND,
@@ -232,21 +292,7 @@ pub(in crate::desktop) unsafe fn execute_tree_command(
     use crate::desktop::pin_layer_tree_actions::DeferredLayerCommand as Cmd;
     let d = document(app, hwnd)?;
     match cmd {
-        Cmd::LayerBatchEdit { layer_ids, edit } => {
-            let (stamp, candidate) = payload::snapshot(&d.state)?;
-            let plan = worker::run(d, move |stop| {
-                Prepared::batch(
-                    stamp,
-                    candidate,
-                    &layer_ids,
-                    edit,
-                    tr("pin-layer-base"),
-                    || stop.load(std::sync::atomic::Ordering::Acquire),
-                )
-                .map_err(failure)
-            })?;
-            payload::commit(app, hwnd, plan)
-        }
+        Cmd::LayerBatchEdit { layer_ids, edit } => run_batch_layer_edit(app, hwnd, layer_ids, edit),
         Cmd::CopyClipboard(nodes) => payload::copy_clipboard(app, hwnd, &nodes),
         Cmd::Paste(p) => {
             let parent = d.state.canvas.borrow().editor.paste_parent();
@@ -273,43 +319,61 @@ pub(in crate::desktop) unsafe fn execute_tree_command(
         Cmd::MergeSelected(nodes) => merge::merge_selected(app, hwnd, &nodes),
         Cmd::MergeAll => merge::merge_all(app, hwnd),
         Cmd::DeleteNodes(nodes) => merge::delete_nodes(app, hwnd, &nodes),
-        Cmd::LayerEdit { layer_id, edit } => {
-            let frozen = Frozen::capture_layers_preserving_vectors(d)?;
-            let plan = worker::run(d, move |stop| {
-                let mut stack = frozen.stack;
-                stack.selected = layer_id;
-                let next = stack.edited(edit).map_err(failure)?;
-                worker::compose(frozen.stamp, next, stop)
-            })?;
-            apply_preserving_annotations(app, hwnd, plan)
-        }
+        Cmd::LayerEdit { layer_id, edit } => run_single_layer_edit(app, hwnd, layer_id, edit),
         Cmd::MoveScene(source, target, zone) => {
-            let (stamp, mut candidate) = payload::snapshot(&d.state)?;
-            let plan = worker::run(d, move |stop| {
-                if !candidate
-                    .move_scene_node(&source, &target, zone)
-                    .map_err(|_| stale())?
-                {
-                    return Ok(None);
-                }
-                let stack = candidate
-                    .scene_stack(tr("pin-layer-base"))
-                    .map_err(failure)?;
-                Prepared::scene(stamp, candidate, stack, || {
-                    stop.load(std::sync::atomic::Ordering::Acquire)
-                })
-                .map(Some)
-                .map_err(failure)
-            })?;
-            plan.map_or(Ok(()), |p| payload::commit(app, hwnd, p))
+            run_move_scene_node(app, hwnd, source, target, zone)
+        }
+    }
+}
+
+#[inline(never)]
+unsafe fn apply_panel_action(
+    app: &mut Application,
+    hwnd: HWND,
+    frozen: Frozen,
+    action: Action,
+) -> Result<()> {
+    let d = document(app, hwnd)?;
+    if !frozen.stamp.matches(&d.state.canvas.borrow().editor) {
+        return Err(stale());
+    }
+    match action {
+        Action::Undo | Action::Redo => history::step(app, hwnd, matches!(action, Action::Redo)),
+        Action::Ai(_) => ai(app, hwnd),
+        Action::Drop { point, copy, layer } => {
+            transfer::drop_layer(app, hwnd, frozen, point, copy, layer)
+        }
+        Action::Edit(edit @ (Edit::Select(_) | Edit::Rename(_) | Edit::ToggleLock))
+            if d.state.canvas.borrow().editor.pin_layers().is_some() =>
+        {
+            let out = d
+                .state
+                .canvas
+                .borrow_mut()
+                .editor
+                .edit_pin_metadata(edit)
+                .map_err(failure);
+            if out.is_ok() {
+                let _ = crate::desktop::pin_window::stationary::refresh(hwnd, &d.state);
+                crate::desktop::tool_panel::refresh(hwnd);
+            }
+            out
+        }
+        Action::Edit(edit) => worker::run(d, move |stop| {
+            let stack = frozen.stack.edited(edit).map_err(failure)?;
+            worker::compose(frozen.stamp, stack, stop)
+        })
+        .and_then(|plan| apply(app, hwnd, plan)),
+        Action::Paste | Action::Import => {
+            worker::import(d, frozen, matches!(action, Action::Paste))
+                .and_then(|plan| plan.map_or(Ok(()), |plan| apply(app, hwnd, plan)))
         }
     }
 }
 
 pub(super) unsafe fn open(app: &mut Application, hwnd: HWND, command: usize) -> Result<()> {
     if command == AI {
-        let d = document(app, hwnd)?;
-        return crate::desktop::pin_ai_spatial::open_panel(hwnd, &d.state);
+        return ai(app, hwnd);
     }
     if command == LAYERS {
         let d = document(app, hwnd)?;
@@ -325,42 +389,7 @@ pub(super) unsafe fn open(app: &mut Application, hwnd: HWND, command: usize) -> 
             panel.show(hwnd, &frozen.stack, &frozen.preview, undo, redo)
         };
         let Some(action) = action else { return Ok(()) };
-        let d = document(app, hwnd)?;
-        if !frozen.stamp.matches(&d.state.canvas.borrow().editor) {
-            return Err(stale());
-        }
-        let result = match action {
-            Action::Undo | Action::Redo => history::step(app, hwnd, matches!(action, Action::Redo)),
-            Action::Ai(_) => ai(app, hwnd),
-            Action::Drop { point, copy, layer } => {
-                transfer::drop_layer(app, hwnd, frozen, point, copy, layer)
-            }
-            Action::Edit(edit @ (Edit::Select(_) | Edit::Rename(_) | Edit::ToggleLock))
-                if d.state.canvas.borrow().editor.pin_layers().is_some() =>
-            {
-                let out = d
-                    .state
-                    .canvas
-                    .borrow_mut()
-                    .editor
-                    .edit_pin_metadata(edit)
-                    .map_err(failure);
-                if out.is_ok() {
-                    let _ = crate::desktop::pin_window::stationary::refresh(hwnd, &d.state);
-                    crate::desktop::tool_panel::refresh(hwnd);
-                }
-                out
-            }
-            Action::Edit(edit) => worker::run(d, move |stop| {
-                let stack = frozen.stack.edited(edit).map_err(failure)?;
-                worker::compose(frozen.stamp, stack, stop)
-            })
-            .and_then(|plan| apply(app, hwnd, plan)),
-            Action::Paste | Action::Import => {
-                worker::import(d, frozen, matches!(action, Action::Paste))
-                    .and_then(|plan| plan.map_or(Ok(()), |plan| apply(app, hwnd, plan)))
-            }
-        };
+        let result = apply_panel_action(app, hwnd, frozen, action);
         if !app
             .documents
             .iter()

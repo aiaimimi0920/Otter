@@ -1,6 +1,7 @@
 //! Only the explicit pin-menu selection starts this job. No inbound bridge or image clipboard formats.
 use super::{display_snapshot, State};
 use crate::ui_text::text;
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     fs::File,
     path::PathBuf,
@@ -8,7 +9,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 use windows::{
@@ -176,47 +176,45 @@ unsafe fn launch(h: HWND, s: &State, root: PathBuf, sequence: u32, bundle: bool)
     if SetTimer(Some(h), TIMER, 50, None) == 0 {
         return Err(failure());
     }
-    let work = std::thread::Builder::new()
-        .name("otter-ai-path".into())
-        .spawn(move || {
-            let _permit = permit;
-            if signal.load(Ordering::Acquire) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "cancelled",
-                ));
-            }
-            // Reject UNC, device namespaces and reparse points before creating or staging anything.
-            let _root = crate::install_file_leases::shared_directories(&root)?;
-            let directory = root.join("clipboard_cache");
-            match std::fs::create_dir(&directory) {
-                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
-                _ => {}
-            }
-            // Cache publication renames a child in this directory. Pin against
-            // rename/delete, but allow child writes; the PNG has its own read-only lease.
-            let pins = crate::install_file_leases::shared_directories(&directory)?;
-            if signal.load(Ordering::Acquire) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "cancelled",
-                ));
-            }
-            let png = style
-                .encoded_png(&image, &editor, opacity)
-                .map_err(std::io::Error::other)?;
-            // A fixed stem avoids exposing document titles or naming-template metadata.
-            Ok((
-                crate::clipboard_cache::stage_with_policy(
-                    &root,
-                    "otter-context",
-                    png,
-                    &signal,
-                    policy,
-                )?,
-                pins,
-            ))
-        });
+    let work = spawn_typed("otter-ai-path", move || {
+        let _permit = permit;
+        if signal.load(Ordering::Acquire) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "cancelled",
+            ));
+        }
+        // Reject UNC, device namespaces and reparse points before creating or staging anything.
+        let _root = crate::install_file_leases::shared_directories(&root)?;
+        let directory = root.join("clipboard_cache");
+        match std::fs::create_dir(&directory) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        // Cache publication renames a child in this directory. Pin against
+        // rename/delete, but allow child writes; the PNG has its own read-only lease.
+        let pins = crate::install_file_leases::shared_directories(&directory)?;
+        if signal.load(Ordering::Acquire) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "cancelled",
+            ));
+        }
+        let png = style
+            .encoded_png(&image, &editor, opacity)
+            .map_err(std::io::Error::other)?;
+        // A fixed stem avoids exposing document titles or naming-template metadata.
+        Ok((
+            crate::clipboard_cache::stage_with_policy(
+                &root,
+                "otter-context",
+                png,
+                &signal,
+                policy,
+            )?,
+            pins,
+        ))
+    });
     let worker = work.map_err(|_| {
         let _ = KillTimer(Some(h), TIMER);
         failure()

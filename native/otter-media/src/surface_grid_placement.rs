@@ -131,15 +131,13 @@ pub(super) fn place(
     if children.is_empty() {
         return Ok((Vec::new(), explicit));
     }
-    let lines = children
-        .iter()
-        .map(|n| {
-            Ok([
-                parse(n.layout().get("gridColumn"), explicit[0])?,
-                parse(n.layout().get("gridRow"), explicit[1])?,
-            ])
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut lines = Vec::with_capacity(children.len());
+    for n in children {
+        lines.push([
+            parse(n.layout().get("gridColumn"), explicit[0])?,
+            parse(n.layout().get("gridRow"), explicit[1])?,
+        ]);
+    }
     let mut columns = explicit[0].max(1);
     for item in &lines {
         columns = columns.max(item[0].start.unwrap_or(0) + item[0].span);

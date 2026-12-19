@@ -67,27 +67,22 @@ unsafe fn fill(dc: HDC, r: RECT, c: u32) {
 }
 
 unsafe fn draw_scrollbar(dc: HDC, m: &Model) {
-    let bottom = m.bottom();
-    let content_h = m.start() + m.slots.len().div_ceil(3) as i32 * 100;
-    if content_h <= bottom {
+    let Some(sb) = m.scrollbar() else {
         return;
-    }
-    let view_h = (bottom - 44).max(1);
-    let track_h = (view_h - 8).max(1);
-    let total_h = (content_h - 44).max(1);
-    let thumb_h = ((i64::from(view_h) * i64::from(track_h)) / i64::from(total_h))
-        .clamp(i64::from(24.min(track_h)), i64::from(track_h)) as i32;
-    let max_scroll = (content_h - bottom).max(1);
-    let travel = (track_h - thumb_h).max(0);
-    let offset = ((i64::from(m.scroll.clamp(0, max_scroll)) * i64::from(travel))
-        / i64::from(max_scroll)) as i32;
-    let thumb = m.rect(349, 48 + offset, 4, thumb_h);
+    };
+    let color = if m.scroll_drag.is_some() {
+        LIME
+    } else if m.scroll_hot {
+        0x5b6980
+    } else {
+        0x363f4e
+    };
     rounded(
         dc,
-        thumb,
-        (thumb.right - thumb.left) / 2,
-        0x363f4e,
-        0x363f4e,
+        sb.thumb,
+        (sb.thumb.right - sb.thumb.left) / 2,
+        color,
+        color,
     );
 }
 
@@ -173,10 +168,7 @@ unsafe fn draw_footer(dc: HDC, m: &Model, ui: HGDIOBJ, badge: HGDIOBJ) {
     fill(dc, m.rect(0, 354, 356, 36), BG);
     let ftr_y = m.px(354);
     fill(dc, rect(0, ftr_y, m.px(356), ftr_y + 1), DIVIDER);
-    let summary = crate::ui_text::format(
-        "tray-selected",
-        &[("count", (m.selected.len() as u32).into())],
-    );
+    let summary = crate::ui_text::format1("tray-selected", "count", m.selected.len() as u32);
     draw_text(
         dc,
         ui,

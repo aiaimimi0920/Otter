@@ -1,9 +1,9 @@
 //! Persistent association between receive intent/local Unit; local metadata is neither remote authorization nor displayed proof.
 use super::{accept::Verified, envelope, journal::Ticket, receive_route, Envelope, Error};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Binding {
     role: String,
     local_unit_id: String,
@@ -11,37 +11,48 @@ pub struct Binding {
     revision: u64,
     digest: String,
     linked: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     stopped: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     stop_reason: Option<StopReason>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     source_pixels: Option<source::Proof>,
     otter_native_receive: Intent,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "receive_route::some"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     offline_transport: Option<receive_route::Transport>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "receive_route::some"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     shared_transport: Option<receive_route::Transport>,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Binding (deny_unknown) {
+        req "role" => role: String,
+        req "localUnitId" => local_unit_id: String,
+        req "envelope" => envelope: Envelope,
+        req "revision" => revision: u64,
+        req "digest" => digest: String,
+        req "linked" => linked: bool,
+        def "stopped" => stopped: bool,
+        def "stopReason" => stop_reason: Option<StopReason>,
+        def "sourcePixels" => source_pixels: Option<source::Proof>,
+        req "otterNativeReceive" => otter_native_receive: Intent,
+        def "offlineTransport" => offline_transport: Option<receive_route::Transport> [with receive_route::some],
+        def "sharedTransport" => shared_transport: Option<receive_route::Transport> [with receive_route::some],
+    }
+}
+#[derive(Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 struct Intent {
     intent_id: String,
     device_id: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "receive_route::some"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     peer_id: Option<String>,
+}
+otter_core::impl_json_object! {
+    for Intent (deny_unknown) {
+        req "intentId" => intent_id: String,
+        req "deviceId" => device_id: String,
+        def "peerId" => peer_id: Option<String> [with receive_route::some],
+    }
 }
 impl Binding {
     pub(crate) fn stopped(&self) -> bool {
@@ -63,7 +74,11 @@ impl Binding {
         &self.local_unit_id
     }
     pub(crate) fn new(value: &Verified, ticket: &Ticket) -> Result<Self, Error> {
-        Self::new_cancellable(value, ticket, || false)
+        Self::new_cancellable(
+            value,
+            ticket,
+            crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )
     }
     pub(crate) fn new_cancellable(
         value: &Verified,
@@ -150,7 +165,7 @@ pub mod checkpoint;
 mod source;
 
 /// Retain only contractual terminal short codes, never arbitrary server error bodies/credentials.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
     ProjectionUnlinked,
@@ -161,6 +176,18 @@ pub enum StopReason {
     ProjectionSourceMismatch,
     ProjectionRejected,
     ProjectionPeerRevoked,
+}
+otter_core::impl_json_enum! {
+    for StopReason {
+        "projection_unlinked" => ProjectionUnlinked,
+        "projection_invitation_expired" => ProjectionInvitationExpired,
+        "projection_source_revoked" => ProjectionSourceRevoked,
+        "projection_access_denied" => ProjectionAccessDenied,
+        "projection_not_found" => ProjectionNotFound,
+        "projection_source_mismatch" => ProjectionSourceMismatch,
+        "projection_rejected" => ProjectionRejected,
+        "projection_peer_revoked" => ProjectionPeerRevoked,
+    }
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]

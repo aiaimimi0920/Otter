@@ -7,7 +7,7 @@ use crate::{
     viewport::Point,
 };
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Map, Value};
 use windows::core::Result;
 use zeroize::Zeroizing;
 
@@ -121,7 +121,8 @@ impl Context {
             details: self.details.as_ref(),
             ocr_text: self.ocr.as_deref().map(String::as_str),
         };
-        let json = Zeroizing::new(serde_json::to_string(&data).map_err(|_| super::failure())?);
+        let json =
+            Zeroizing::new(otter_core::json_utf8::to_string(&data).map_err(|_| super::failure())?);
         // The text clipboard API truncates oversized offers: never deliver broken JSON.
         if json.len() > MAX_JSON_BYTES {
             return Err(super::failure());
@@ -133,7 +134,7 @@ impl Context {
 // Old session metadata can preserve arbitrary extension fields, including
 // nested extensions inside sourceRect. Keep only the known scalar fields.
 fn capture_fields(meta: &Value) -> Value {
-    let mut fields = json!({});
+    let mut fields = Map::new();
     for key in [
         "kind",
         "dynamicRange",
@@ -146,16 +147,20 @@ fn capture_fields(meta: &Value) -> Value {
     ] {
         let value = &meta[key];
         if value.is_string() || value.is_boolean() || value.is_number() {
-            fields[key] = value.clone();
+            otter_core::btree::put_json(&mut fields, key, value.clone());
         }
     }
     let rect = &meta["sourceRect"];
+    let mut rect_map = Map::new();
     for key in ["x", "y", "w", "h"] {
         if rect[key].is_number() {
-            fields["sourceRect"][key] = rect[key].clone();
+            otter_core::btree::put_json(&mut rect_map, key, rect[key].clone());
         }
     }
-    fields
+    if !rect_map.is_empty() {
+        otter_core::btree::put_json(&mut fields, "sourceRect", Value::Object(rect_map));
+    }
+    Value::Object(fields)
 }
 
 struct Projection {

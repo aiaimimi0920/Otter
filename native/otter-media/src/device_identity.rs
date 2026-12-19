@@ -5,7 +5,7 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
     signature::{Ed25519KeyPair, KeyPair},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use zeroize::Zeroizing;
 
 pub const MAX_DOCUMENT: usize = 64 * 1024;
@@ -19,14 +19,22 @@ pub enum Error {
     Protection,
     Random,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Stored {
     schema_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     device_id: Option<String>,
     private_key: String,
     public_key: String,
+}
+otter_core::impl_json_object! {
+    for Stored (allow_unknown) {
+        req "schemaVersion" => schema_version: u32,
+        def "deviceId" => device_id: Option<String>,
+        req "privateKey" => private_key: String,
+        req "publicKey" => public_key: String,
+    }
 }
 
 // No Debug/Clone/Serialize; expose only public keys and explicitly protected storage documents.
@@ -52,7 +60,8 @@ impl Identity {
         if bytes.len() > MAX_DOCUMENT {
             return Err(Error::Limit);
         }
-        let mut stored: Stored = serde_json::from_slice(bytes).map_err(|_| Error::Document)?;
+        let mut stored: Stored =
+            crate::json_utf8::from_slice(bytes).map_err(|_| Error::Document)?;
         let encoded = Zeroizing::new(std::mem::take(&mut stored.private_key));
         if stored
             .device_id
@@ -119,7 +128,7 @@ impl Identity {
                 .map_err(|_| Error::Protection)?,
             public_key: self.public_key()?,
         };
-        let bytes = serde_json::to_vec(&stored).map_err(|_| Error::Document)?;
+        let bytes = otter_core::json_utf8::to_vec(&stored).map_err(|_| Error::Document)?;
         if bytes.len() > MAX_DOCUMENT {
             return Err(Error::Limit);
         }

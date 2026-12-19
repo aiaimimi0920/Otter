@@ -220,14 +220,10 @@ pub(super) unsafe fn menu(hwnd: HWND, state: &State, point: POINT) {
     for (i, (option, action)) in options.iter().enumerate() {
         let action = action.replace('&', "&&");
         let label = match option.kind {
-            Kind::Decision { .. } => crate::ui_text::format(
-                "integration-review-action",
-                &[("action", action.as_str().into())],
-            ),
-            _ => crate::ui_text::format(
-                "integration-cancel-action",
-                &[("action", action.as_str().into())],
-            ),
+            Kind::Decision { .. } => {
+                crate::ui_text::format1("integration-review-action", "action", action.as_str())
+            }
+            _ => crate::ui_text::format1("integration-cancel-action", "action", action.as_str()),
         };
         if AppendMenuW(menu, MF_STRING, i + 1, &windows::core::HSTRING::from(label)).is_err() {
             return;

@@ -5,6 +5,44 @@ use crate::{
     viewport::checked_image_bytes,
 };
 
+#[inline(never)]
+pub fn resized_image_atomic(
+    source: &Pixels,
+    source_size: (u32, u32),
+    output_size: (u32, u32),
+    axis: Axis,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, Error> {
+    resized_axes_atomic(
+        source,
+        source_size,
+        output_size,
+        axis == Axis::Horizontal,
+        axis == Axis::Vertical,
+        cancel,
+    )
+}
+
+#[inline(never)]
+pub fn resized_axes_atomic(
+    source: &Pixels,
+    source_size: (u32, u32),
+    output_size: (u32, u32),
+    horizontal: bool,
+    vertical: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, Error> {
+    resized_with_budget(
+        source,
+        source_size,
+        output_size,
+        horizontal,
+        vertical,
+        crate::blur::cancel_check(cancel),
+        pixels::reserve,
+    )
+}
+
 /// Pixel-center-aligned bilinear sampling directly interpolates premultiplied BGRA to prevent transparent-edge color leaks.
 /// Deterministic native sampling contract, not yet claimed pixel-equivalent to browser Canvas downsampling.
 pub fn resized_image(

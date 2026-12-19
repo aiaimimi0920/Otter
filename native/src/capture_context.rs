@@ -28,29 +28,51 @@ impl Context {
         }
     }
     pub fn metadata(&self, hdr: bool, downgraded: bool) -> serde_json::Value {
-        let mut value = serde_json::json!({
-            "kind": if self.kind == Kind::Long { "long" } else { "region" },
-            "dynamicRange": if hdr { "hdr" } else { "sdr" },
-            "bitDepth": if hdr { 16 } else { 8 },
-            "colorSpace": if hdr { "bt2020-pq" } else { "srgb" },
-            "captureBackend": self.backend, "downgradedFromHdr": downgraded,
-        });
+        let mut map = otter_core::json_map_lit! {
+            "kind" => if self.kind == Kind::Long { "long" } else { "region" },
+            "dynamicRange" => if hdr { "hdr" } else { "sdr" },
+            "bitDepth" => if hdr { 16 } else { 8 },
+            "colorSpace" => if hdr { "bt2020-pq" } else { "srgb" },
+            "captureBackend" => self.backend,
+            "downgradedFromHdr" => downgraded,
+        };
         if let Some(rect) = self.rect.filter(|rect| rect.valid()) {
-            value["sourceRect"] = serde_json::json!({"x":rect.x,"y":rect.y,"w":rect.w,"h":rect.h});
-            value["otterNativeSourceCoordinates"] = "physical".into();
+            otter_core::btree::put_json(
+                &mut map,
+                "sourceRect",
+                otter_core::json_obj_lit! {
+                    "x" => rect.x,
+                    "y" => rect.y,
+                    "w" => rect.w,
+                    "h" => rect.h,
+                },
+            );
+            otter_core::btree::put_json(
+                &mut map,
+                "otterNativeSourceCoordinates",
+                "physical".into(),
+            );
         }
         if let Some(axis) = self.axis {
-            value["scrollAxis"] = if axis == Axis::Horizontal {
-                "horizontal"
-            } else {
-                "vertical"
-            }
-            .into();
+            otter_core::btree::put_json(
+                &mut map,
+                "scrollAxis",
+                if axis == Axis::Horizontal {
+                    "horizontal"
+                } else {
+                    "vertical"
+                }
+                .into(),
+            );
         }
         if let Some(recording) = &self.recording {
-            value["otterNativeRecording"] = serde_json::json!(recording);
+            otter_core::btree::put_json(
+                &mut map,
+                "otterNativeRecording",
+                serde_json::json!(recording),
+            );
         }
-        value
+        serde_json::Value::Object(map)
     }
 }
 #[cfg(test)]

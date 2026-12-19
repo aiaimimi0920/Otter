@@ -171,12 +171,28 @@ pub(crate) fn write(
         return Err(Failure::Conflict);
     }
 
-    #[derive(Serialize)]
     struct Template {
-        #[serde(flatten)]
         mark: Mark,
-        #[serde(skip_serializing_if = "Option::is_none")]
         invisible: Option<otter_core::invisible_watermark::Config>,
+    }
+    impl Serialize for Template {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            let len = 8 + usize::from(self.invisible.is_some());
+            let mut s = serializer.serialize_struct("Template", len)?;
+            s.serialize_field("enabled", &self.mark.enabled)?;
+            s.serialize_field("pattern", &self.mark.pattern)?;
+            s.serialize_field("position", &self.mark.position)?;
+            s.serialize_field("angle", &self.mark.angle)?;
+            s.serialize_field("step", &self.mark.step)?;
+            s.serialize_field("size", &self.mark.size)?;
+            s.serialize_field("rgb", &self.mark.rgb)?;
+            s.serialize_field("opacity", &self.mark.opacity)?;
+            if let Some(invisible) = &self.invisible {
+                s.serialize_field("invisible", invisible)?;
+            }
+            s.end()
+        }
     }
     #[derive(Serialize)]
     struct Policy {
@@ -186,7 +202,7 @@ pub(crate) fn write(
     let invisible = before.preference.mark.invisible;
     let mut mark = desired.clone();
     let watermark = std::mem::take(&mut mark.enabled);
-    let bytes = serde_json::to_vec(&Policy {
+    let bytes = otter_core::json_utf8::to_vec(&Policy {
         watermark,
         template: Template {
             mark,

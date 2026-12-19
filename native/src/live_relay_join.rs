@@ -1,6 +1,5 @@
 //! Discovery -> actor-specific cursor -> join -> history start; prepared state does not mean control history applied or media publishable.
 use super::*;
-use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequesterCursor {
@@ -26,34 +25,55 @@ pub struct Prepared {
     pub control_sequence: u64,
     pub input_sequence: u64,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Discovery {
     protocol_version: String,
     sessions: Vec<Box<serde_json::value::RawValue>>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Discovery (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "sessions" => sessions: Vec<Box<serde_json::value::RawValue>>,
+    }
+}
 struct Entry {
     session: Header,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Entry (allow_unknown) {
+        req "session" => session: Header,
+    }
+}
 struct Header {
     session_id: String,
     viewer_devices: Vec<String>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Header (allow_unknown) {
+        req "sessionId" => session_id: String,
+        req "viewerDevices" => viewer_devices: Vec<String>,
+    }
+}
 struct Recovery {
     requester_control: ActorCursor,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Recovery (allow_unknown) {
+        req "requesterControl" => requester_control: ActorCursor,
+    }
+}
 struct ActorCursor {
     device_id: String,
     epoch: u64,
     control_sequence: u64,
     input_sequence: u64,
+}
+otter_core::impl_json_object! {
+    for ActorCursor (allow_unknown) {
+        req "deviceId" => device_id: String,
+        req "epoch" => epoch: u64,
+        req "controlSequence" => control_sequence: u64,
+        req "inputSequence" => input_sequence: u64,
+    }
 }
 
 impl Control<'_> {
@@ -144,9 +164,10 @@ impl Control<'_> {
             None,
             Some(selected),
             |identity, sequence| {
-                let body = serde_json::to_vec(&serde_json::json!({
-                    "envelope": self.viewer_ack(identity, sequence)?
-                }))
+                let envelope = self.viewer_ack(identity, sequence)?;
+                let body = otter_core::json_vec_obj! {
+                    "envelope" => envelope,
+                }
                 .map_err(|_| Error::Input)?;
                 let bytes = self.send(
                     "POST",

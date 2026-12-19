@@ -9,6 +9,76 @@ pub fn region_scaled(
     scale: (f32, f32),
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixels, BlurError> {
+    scaled(source, size, area, strength, scale, false, &cancelled)
+}
+
+pub fn region_scaled_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    area: Region,
+    strength: f32,
+    scale: (f32, f32),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    scaled_atomic(source, size, area, strength, scale, false, cancel)
+}
+
+pub fn spotlight_scaled_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    strength: f32,
+    scale: (f32, f32),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    scaled_atomic(
+        source,
+        size,
+        Region {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        },
+        strength,
+        scale,
+        true,
+        cancel,
+    )
+}
+
+fn scaled_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    area: Region,
+    strength: f32,
+    scale: (f32, f32),
+    spotlight: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, BlurError> {
+    if !strength.is_finite()
+        || !(1.0..=64.0).contains(&strength)
+        || ![scale.0, scale.1].iter().all(|n| n.is_finite() && *n > 0.0)
+    {
+        return Err(BlurError::InvalidInput);
+    }
+    region_axes_atomic(
+        source,
+        size,
+        area,
+        (strength * scale.0, strength * scale.1),
+        spotlight,
+        cancel,
+    )
+}
+
+pub(crate) fn region_scaled_ref<F: Fn() -> bool>(
+    source: &Pixels,
+    size: (u32, u32),
+    area: Region,
+    strength: f32,
+    scale: (f32, f32),
+    cancelled: &F,
+) -> Result<Pixels, BlurError> {
     scaled(source, size, area, strength, scale, false, cancelled)
 }
 
@@ -19,6 +89,16 @@ pub fn spotlight_scaled(
     strength: f32,
     scale: (f32, f32),
     cancelled: impl Fn() -> bool,
+) -> Result<Pixels, BlurError> {
+    spotlight_scaled_ref(source, size, strength, scale, &cancelled)
+}
+
+pub(crate) fn spotlight_scaled_ref<F: Fn() -> bool>(
+    source: &Pixels,
+    size: (u32, u32),
+    strength: f32,
+    scale: (f32, f32),
+    cancelled: &F,
 ) -> Result<Pixels, BlurError> {
     scaled(
         source,
@@ -36,14 +116,14 @@ pub fn spotlight_scaled(
     )
 }
 
-fn scaled(
+fn scaled<F: Fn() -> bool>(
     source: &Pixels,
     size: (u32, u32),
     area: Region,
     strength: f32,
     scale: (f32, f32),
     spotlight: bool,
-    cancelled: impl Fn() -> bool,
+    cancelled: &F,
 ) -> Result<Pixels, BlurError> {
     if !strength.is_finite()
         || !(1.0..=64.0).contains(&strength)

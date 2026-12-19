@@ -153,11 +153,8 @@ pub(super) unsafe fn draw_footer(
             (copy_rc.left - m.scale(8)).max(m.margin),
             m.client.bottom,
         );
-        let summary = crate::ui_text::format_for(
-            lang,
-            "capture-history-selected-bar",
-            &[("count", selected.into())],
-        );
+        let summary =
+            crate::ui_text::format_for1(lang, "capture-history-selected-bar", "count", selected);
         draw_text(
             dc,
             ui_font,
@@ -212,14 +209,21 @@ pub(super) unsafe fn draw_footer(
     }
 }
 
-pub(super) unsafe fn draw_scrollbar(dc: HDC, m: &Metrics, scroll: i32) {
+pub(super) unsafe fn draw_scrollbar(
+    dc: HDC,
+    m: &Metrics,
+    scroll: i32,
+    dragging: bool,
+    hovered: bool,
+) {
     if let Some(thumb) = m.scrollbar_thumb(scroll) {
-        modal_shell::aa::rounded(
-            dc,
-            thumb,
-            (thumb.right - thumb.left) / 2,
-            SCROLL_THUMB,
-            SCROLL_THUMB,
-        );
+        let color = if dragging {
+            0xD9FF38
+        } else if hovered {
+            0x5B6980
+        } else {
+            SCROLL_THUMB
+        };
+        modal_shell::aa::rounded(dc, thumb, (thumb.right - thumb.left) / 2, color, color);
     }
 }

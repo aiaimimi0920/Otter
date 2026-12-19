@@ -14,42 +14,71 @@ impl Application {
             let Some(cancel) = document.state.execution_cancel.borrow_mut().take() else {
                 continue;
             };
-            if let Some(ticket) = cancel.preparation {
-                let current = document
-                    .state
-                    .pending_preparation
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|pending| pending.ticket == ticket);
-                if current {
-                    document.state.pending_preparation.borrow_mut().take();
-                    *document.state.preparation_error.borrow_mut() = None;
-                }
-                self.input_jobs.cancel(&ticket);
-            }
-            if let Some(request) = cancel.execution {
-                if self.executions.finish(&document.state.unit_id, &request) {
-                    super::super::execution_configuration::clear(&document.state, &request);
-                    if document
-                        .state
-                        .pending_execution
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|execution| execution.request == request)
-                    {
-                        document.state.pending_execution.borrow_mut().take();
-                    }
-                    document
-                        .state
-                        .execution_results
-                        .borrow_mut()
-                        .cancel(&request);
-                }
-            }
+            Self::cancel_document_execution(
+                document,
+                cancel,
+                &mut self.input_jobs,
+                &mut self.executions,
+            );
         }
         self.execution_jobs.retire_stale(&self.executions);
     }
+
+    #[inline(never)]
+    fn cancel_document_execution(
+        document: &super::DocumentWindow,
+        cancel: super::super::execution_cancel::Request,
+        input_jobs: &mut super::super::loom_input_tasks::Tasks,
+        executions: &mut crate::graph_requests::Requests,
+    ) {
+        if let Some(ticket) = cancel.preparation {
+            let current = document
+                .state
+                .pending_preparation
+                .borrow()
+                .as_ref()
+                .is_some_and(|pending| pending.ticket == ticket);
+            if current {
+                document.state.pending_preparation.borrow_mut().take();
+                *document.state.preparation_error.borrow_mut() = None;
+            }
+            input_jobs.cancel(&ticket);
+        }
+        if let Some(request) = cancel.execution {
+            if executions.finish(&document.state.unit_id, &request) {
+                super::super::execution_configuration::clear(&document.state, &request);
+                if document
+                    .state
+                    .pending_execution
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|execution| execution.request == request)
+                {
+                    document.state.pending_execution.borrow_mut().take();
+                }
+                document
+                    .state
+                    .execution_results
+                    .borrow_mut()
+                    .cancel(&request);
+            }
+        }
+    }
     pub(super) fn start_pending_executions(&mut self) {
+        if self
+            .documents
+            .iter()
+            .any(|d| d.state.pending_execution.borrow().is_some())
+        {
+            self.start_queued_executions();
+        }
+        for doc in &self.documents {
+            unsafe { super::super::pin_image_wipe::sync(doc.window.0, &doc.state) };
+        }
+    }
+
+    #[inline(never)]
+    fn start_queued_executions(&mut self) {
         for document in &self.documents {
             // Workers being cleaned up still occupy slots; temporary contention is neither execution failure nor reason to discard encoded input.
             if self.execution_jobs.len() >= 2 {
@@ -105,9 +134,6 @@ impl Application {
                 self.executions.finish(&unit, &request);
                 super::super::execution_configuration::clear(&document.state, &request);
             }
-        }
-        for doc in &self.documents {
-            unsafe { super::super::pin_image_wipe::sync(doc.window.0, &doc.state) };
         }
     }
     pub(super) fn collect_execution_updates(&self) {

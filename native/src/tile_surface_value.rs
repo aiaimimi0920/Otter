@@ -119,7 +119,8 @@ impl Field {
             // Without change, retain ancestor clicks on the Switch activation edge without fabricating value actions.
             return Ok(self.prefix);
         };
-        let event = serde_json::from_slice(&bytes).map_err(|_| "tile-art-field-encode-failed")?;
+        let event =
+            crate::json_utf8::from_slice(&bytes).map_err(|_| "tile-art-field-encode-failed")?;
         let total = bytes.len()
             + self
                 .prefix

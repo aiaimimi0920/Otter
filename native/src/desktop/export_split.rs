@@ -122,7 +122,7 @@ pub(super) fn write_pages(
     stop: &AtomicBool,
 ) -> Result<(), String> {
     let before = |error: String| format("export-split-before", &[("error", error.into())]);
-    let stopped = || stop.load(Ordering::Acquire);
+    let stopped = crate::blur::cancel_check(stop);
     check(&stopped).map_err(|e| before(e.to_string()))?;
     let _apt = Apartment::new().map_err(|e| before(e.to_string()))?;
     let image = Image::from_encoded(&bytes).map_err(|e| before(e.to_string()))?;

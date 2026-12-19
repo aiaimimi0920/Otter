@@ -2,11 +2,12 @@
 use super::*;
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL};
 
-pub(super) fn remove(id: &str, cancel: &AtomicBool, _permit: ReadPermit) -> Result<Snapshot> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    check(cancel, deadline)?;
-    let _apartment = Apartment::new()?;
-    let result = wait::operation!(Clipboard::GetHistoryItemsAsync()?, cancel, deadline)?;
+pub(super) fn remove(
+    id: &str,
+    result: &windows::ApplicationModel::DataTransfer::ClipboardHistoryItemsResult,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> Result<Snapshot> {
     if result.Status()? != ClipboardHistoryItemsResultStatus::Success {
         return Err(Error::new(
             E_ACCESSDENIED,

@@ -89,6 +89,7 @@ impl Application {
             Err(error) => error,
         };
     }
+    #[inline(never)]
     fn start_live_viewer(
         &mut self,
         selected: live::Selection,
@@ -118,18 +119,20 @@ impl Application {
             .authorization_owner
             .lease(&selected.origin, now)
             .map_err(|error| {
-                crate::ui_text::format(
+                crate::ui_text::format1(
                     "app-authorization-required-detail",
-                    &[("error", format!("{error:?}").into())],
+                    "error",
+                    format!("{error:?}"),
                 )
             })?;
         if lease.device_id() != selected.binding.device() {
             return Err(crate::ui_text::text("app-live-viewing-device-mismatch").into());
         }
         let config = config(&selected.origin).map_err(|error| {
-            crate::ui_text::format(
+            crate::ui_text::format1(
                 "app-configuration-invalid-detail",
-                &[("error", format!("{error:?}").into())],
+                "error",
+                format!("{error:?}"),
             )
         })?;
         match selected.binding {
@@ -147,9 +150,10 @@ impl Application {
                         binding.generation(),
                     )
                     .map_err(|error| {
-                        crate::ui_text::format(
+                        crate::ui_text::format1(
                             "app-viewing-binding-invalid",
-                            &[("error", format!("{error:?}").into())],
+                            "error",
+                            format!("{error:?}"),
                         )
                     })?;
                 self.remote_sessions
@@ -166,10 +170,7 @@ impl Application {
             ),
         }
         .map_err(|error| {
-            crate::ui_text::format(
-                "app-viewing-not-started",
-                &[("error", error.to_string().into())],
-            )
+            crate::ui_text::format1("app-viewing-not-started", "error", error.to_string())
         })
     }
 }

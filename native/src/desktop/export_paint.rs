@@ -10,13 +10,14 @@ pub(super) struct Paint<'a> {
     pub translation: Option<&'a super::super::translation_export_bake::Frozen>,
 }
 impl Paint<'_> {
+    #[inline(never)]
     pub(super) unsafe fn draw(
         self,
         opacity: f32,
         layout: Option<&source_resolution::Layout>,
         decoration: Option<&style::Snapshot>,
         output: (u32, u32),
-        reserve: impl Fn(usize) -> Option<crate::byte_budget::Lease>,
+        reserve: &dyn Fn(usize) -> Option<crate::byte_budget::Lease>,
     ) -> Result<()> {
         let target = self.target;
         let mut lens = None;

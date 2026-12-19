@@ -54,11 +54,25 @@ impl Staged {
     ) -> io::Result<Self> {
         Self::write_bytes(destination, &bytes, cancel)
     }
+    #[inline(never)]
+    fn open_traced(
+        destination: &Path,
+        size: Option<usize>,
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
+        crate::session_file_trace::run("staging-open", size, || {
+            Self::prepare_file(destination, cancel)
+        })
+    }
+    #[inline(never)]
+    fn sync_traced(&self, size: Option<usize>, cancel: &AtomicBool) -> io::Result<()> {
+        crate::session_file_trace::run("sync", size, || self.file.as_ref().unwrap().sync_all())?;
+        check(cancel)
+    }
+    #[inline(never)]
     fn write_bytes(destination: &Path, bytes: &[u8], cancel: &AtomicBool) -> io::Result<Self> {
         let size = Some(bytes.len());
-        let mut staged = crate::session_file_trace::run("staging-open", size, || {
-            Self::prepare_file(destination, cancel)
-        })?;
+        let mut staged = Self::open_traced(destination, size, cancel)?;
         crate::session_file_trace::run("write", size, || {
             for chunk in bytes.chunks(64 * 1024) {
                 check(cancel)?;
@@ -66,8 +80,20 @@ impl Staged {
             }
             Ok::<_, io::Error>(())
         })?;
-        crate::session_file_trace::run("sync", size, || staged.file.as_ref().unwrap().sync_all())?;
-        check(cancel)?;
+        staged.sync_traced(size, cancel)?;
+        Ok(staged)
+    }
+    #[inline(never)]
+    fn prepare_stream_dyn(
+        destination: &Path,
+        cancel: &AtomicBool,
+        write: &mut dyn FnMut(&mut File, &AtomicBool) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let mut staged = Self::open_traced(destination, None, cancel)?;
+        crate::session_file_trace::run("stream-write", None, || {
+            write(staged.file.as_mut().unwrap(), cancel)
+        })?;
+        staged.sync_traced(None, cancel)?;
         Ok(staged)
     }
     /// Format owners stream into this exclusive file; no full encoded buffers or fabricated session-candidate identity.
@@ -76,15 +102,10 @@ impl Staged {
         cancel: &AtomicBool,
         write: impl FnOnce(&mut File, &AtomicBool) -> io::Result<()>,
     ) -> io::Result<Self> {
-        let mut staged = crate::session_file_trace::run("staging-open", None, || {
-            Self::prepare_file(destination, cancel)
-        })?;
-        crate::session_file_trace::run("stream-write", None, || {
-            write(staged.file.as_mut().unwrap(), cancel)
-        })?;
-        crate::session_file_trace::run("sync", None, || staged.file.as_ref().unwrap().sync_all())?;
-        check(cancel)?;
-        Ok(staged)
+        let mut write = Some(write);
+        Self::prepare_stream_dyn(destination, cancel, &mut |file, cancel| {
+            (write.take().expect("single stream callback"))(file, cancel)
+        })
     }
     fn prepare_file(destination: &Path, cancel: &AtomicBool) -> io::Result<Self> {
         check(cancel)?;
@@ -171,6 +192,7 @@ impl Staged {
 
     /// Incremental publication of encoded resources reuses the same staged file without rewriting content for name conflicts.
     /// Only resources without session-revision bindings use this; sessions still publish to the exact user-confirmed path.
+    #[inline(never)]
     pub fn commit_incremented(
         mut self,
         stem: &str,

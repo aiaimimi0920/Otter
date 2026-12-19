@@ -3,25 +3,26 @@
 use super::contract::{self, Contracts};
 use super::{DisplayLanguage, FluentValue};
 use fluent_bundle::{concurrent::FluentBundle, FluentArgs, FluentResource};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::HashMap;
 #[cfg(test)]
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 struct Catalog {
     bundle: FluentBundle<FluentResource>,
     contracts: Contracts,
-    labels: BTreeMap<String, String>,
+    labels: HashMap<String, String>,
 }
 
 impl Catalog {
     fn new(language: DisplayLanguage, sources: &[&str]) -> Result<Self, String> {
-        let resources = sources
-            .iter()
-            .map(|source| {
-                FluentResource::try_new((*source).to_owned())
-                    .map_err(|(_, errors)| format!("{}: {errors:?}", language.code()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut resources = Vec::with_capacity(sources.len());
+        for &source in sources {
+            resources.push(
+                FluentResource::try_new(source.to_owned())
+                    .map_err(|(_, errors)| format!("{}: {errors:?}", language.code()))?,
+            );
+        }
         let contracts = contract::messages(&resources)?;
         let mut bundle = FluentBundle::new_concurrent(vec![language
             .code()
@@ -37,7 +38,7 @@ impl Catalog {
         let mut catalog = Self {
             bundle,
             contracts,
-            labels: BTreeMap::new(),
+            labels: HashMap::new(),
         };
         for (id, parameters) in &catalog.contracts {
             if parameters.is_empty() {
@@ -68,17 +69,43 @@ impl Catalog {
     }
 }
 
+enum ChineseCatalog {
+    Lazy(&'static [&'static str], std::sync::OnceLock<Catalog>),
+    #[cfg(test)]
+    Eager(Catalog),
+}
+
+impl ChineseCatalog {
+    fn get(&self) -> &Catalog {
+        match self {
+            Self::Lazy(sources, cell) => cell.get_or_init(|| {
+                Catalog::new(DisplayLanguage::SimplifiedChinese, sources)
+                    .expect("embedded Simplified Chinese interface messages must be valid")
+            }),
+            #[cfg(test)]
+            Self::Eager(catalog) => catalog,
+        }
+    }
+}
+
 pub(super) struct Catalogs {
     english: Catalog,
-    chinese: Catalog,
+    chinese: ChineseCatalog,
 }
 
 impl Catalogs {
     pub(super) fn embedded() -> Result<Self, String> {
-        Self::new(
+        let english = Catalog::new(
+            DisplayLanguage::English,
             &[include_str!(concat!(env!("OUT_DIR"), "/dynamic-en.ftl"))],
-            &[include_str!(concat!(env!("OUT_DIR"), "/dynamic-zh.ftl"))],
-        )
+        )?;
+        Ok(Self {
+            english,
+            chinese: ChineseCatalog::Lazy(
+                &[include_str!(concat!(env!("OUT_DIR"), "/dynamic-zh.ftl"))],
+                std::sync::OnceLock::new(),
+            ),
+        })
     }
 
     #[cfg(test)]
@@ -90,6 +117,7 @@ impl Catalogs {
         .unwrap()
     }
 
+    #[cfg(test)]
     pub(super) fn new(english: &[&str], chinese: &[&str]) -> Result<Self, String> {
         let english = Catalog::new(DisplayLanguage::English, english)?;
         let chinese = Catalog::new(DisplayLanguage::SimplifiedChinese, chinese)?;
@@ -103,13 +131,16 @@ impl Catalogs {
                 ));
             }
         }
-        Ok(Self { english, chinese })
+        Ok(Self {
+            english,
+            chinese: ChineseCatalog::Eager(chinese),
+        })
     }
 
     fn localized(&self, language: DisplayLanguage) -> &Catalog {
         match language {
             DisplayLanguage::English => &self.english,
-            DisplayLanguage::SimplifiedChinese => &self.chinese,
+            DisplayLanguage::SimplifiedChinese => self.chinese.get(),
         }
     }
 
@@ -128,12 +159,25 @@ impl Catalogs {
     }
 
     #[track_caller]
-    pub(super) fn format(
+    fn check_and_resolve(
         &self,
         language: DisplayLanguage,
         id: &str,
-        values: &[(&str, FluentValue<'_>)],
+        arguments: &FluentArgs<'_>,
     ) -> String {
+        let localized = self.localized(language);
+        if localized.contracts.contains_key(id) {
+            if let Ok(result) = localized.resolve(id, Some(arguments)) {
+                return result;
+            }
+        }
+        self.english
+            .resolve(id, Some(arguments))
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[track_caller]
+    fn check_keys<T>(&self, id: &str, values: &[(&str, T)]) {
         let required = self
             .english
             .contracts
@@ -149,31 +193,64 @@ impl Catalogs {
             required.len() == values.len() && values.iter().all(|(key, _)| required.contains(*key)),
             "incorrect arguments for {id}"
         );
-        let mut arguments = FluentArgs::new();
+    }
+
+    #[track_caller]
+    pub(super) fn format(
+        &self,
+        language: DisplayLanguage,
+        id: &str,
+        values: &[(&str, FluentValue<'_>)],
+    ) -> String {
+        self.check_keys(id, values);
+        let mut arguments = FluentArgs::with_capacity(values.len());
         for (key, value) in values {
-            arguments.set(*key, value.clone());
+            let borrowed = match value {
+                FluentValue::String(s) => FluentValue::String(Cow::Borrowed(s.as_ref())),
+                other => other.clone(),
+            };
+            arguments.set(*key, borrowed);
         }
-        let localized = self.localized(language);
-        if localized.contracts.contains_key(id) {
-            if let Ok(result) = localized.resolve(id, Some(&arguments)) {
-                return result;
-            }
+        self.check_and_resolve(language, id, &arguments)
+    }
+
+    #[track_caller]
+    pub(super) fn format_owned(
+        &self,
+        language: DisplayLanguage,
+        id: &str,
+        values: &mut [(&str, FluentValue<'_>)],
+    ) -> String {
+        self.check_keys(id, values);
+        let mut arguments = FluentArgs::with_capacity(values.len());
+        for (key, value) in values.iter_mut() {
+            arguments.set(
+                *key,
+                core::mem::replace(value, FluentValue::String(Cow::Borrowed(""))),
+            );
         }
-        self.english
-            .resolve(id, Some(&arguments))
-            .unwrap_or_else(|error| panic!("{error}"))
+        self.check_and_resolve(language, id, &arguments)
     }
 
     #[cfg(test)]
-    pub(super) fn source_parameters(&self, id: &str) -> Option<&BTreeSet<String>> {
+    pub(super) fn source_parameters(&self, id: &str) -> Option<&HashSet<String>> {
         self.english.contracts.get(id)
     }
 
     #[cfg(test)]
+    pub(super) fn chinese_is_loaded(&self) -> bool {
+        match &self.chinese {
+            ChineseCatalog::Lazy(_, cell) => cell.get().is_some(),
+            ChineseCatalog::Eager(_) => true,
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn validate_embedded_completeness(&self) {
+        let chinese = self.chinese.get();
         assert_eq!(
-            self.english.contracts.keys().collect::<Vec<_>>(),
-            self.chinese.contracts.keys().collect::<Vec<_>>(),
+            self.english.contracts.keys().collect::<BTreeSet<_>>(),
+            chinese.contracts.keys().collect::<BTreeSet<_>>(),
             "the bundled Simplified Chinese translation must be complete"
         );
         for (id, parameters) in &self.english.contracts {
@@ -181,7 +258,7 @@ impl Catalogs {
             for parameter in parameters {
                 arguments.set(parameter.as_str(), 2);
             }
-            for catalog in [&self.english, &self.chinese] {
+            for catalog in [&self.english, chinese] {
                 catalog.resolve(id, Some(&arguments)).unwrap();
             }
             for language in [DisplayLanguage::English, DisplayLanguage::SimplifiedChinese] {

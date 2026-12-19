@@ -190,7 +190,17 @@ pub(in crate::desktop) unsafe fn show<T: Text, C: Text>(
     caption: C,
     style: MESSAGEBOX_STYLE,
 ) -> MESSAGEBOX_RESULT {
-    let spec = build_spec(owner, text.into_text(), caption.into_text(), style);
+    show_owned(owner, text.into_text(), caption.into_text(), style)
+}
+
+#[inline(never)]
+unsafe fn show_owned(
+    owner: Option<HWND>,
+    text: String,
+    caption: String,
+    style: MESSAGEBOX_STYLE,
+) -> MESSAGEBOX_RESULT {
+    let spec = build_spec(owner, text, caption, style);
     let cancel_id = spec.cancel_id;
     let state = State {
         spec,

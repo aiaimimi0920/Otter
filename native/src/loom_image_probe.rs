@@ -75,13 +75,24 @@ fn inventory(cancel: &Cancel) -> Probe<Target> {
         .map_err(|_| "blocked: authenticated model list unavailable")
         .and_then(|v| listed(&v));
     primary()?;
-    let caps = local
-        .request("/v1/ai/images/capabilities", None, cancel)
-        .map_err(|_| "blocked: image capabilities unavailable")
-        .and_then(|v| {
-            serde_json::from_value::<Capabilities>(v)
-                .map_err(|_| "blocked: malformed image capabilities")
-        });
+    let caps = if cancel.is_stopped() {
+        Err("blocked: image capabilities unavailable")
+    } else {
+        local
+            .request_bytes("/v1/ai/images/capabilities", None)
+            .and_then(|b| {
+                if cancel.is_stopped() {
+                    Err(crate::loom_local_connection::Error::Stopped)
+                } else {
+                    Ok(b)
+                }
+            })
+            .map_err(|_| "blocked: image capabilities unavailable")
+            .and_then(|b| {
+                crate::json_utf8::from_slice::<Capabilities>(&b)
+                    .map_err(|_| "blocked: malformed image capabilities")
+            })
+    };
     let valid = caps.as_ref().map_err(|e| *e).and_then(image_gate);
     let known = caps.as_ref().ok();
     let granted = known.filter(|_| valid.is_ok()).map(|caps| &caps.operations);

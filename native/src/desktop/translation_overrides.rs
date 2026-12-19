@@ -1,6 +1,6 @@
 //! Workspace companion table: only admitted OCR provenance may read or mutate overrides.
 use otter_core::translation_block_layout::{MAX_BLOCKS, MAX_TEXT_CHARS};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{value::RawValue, Map, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -8,29 +8,46 @@ const FIELD: &str = "translationUserEdits";
 pub(super) const MAX_SAVED_BYTES: usize = 2 * 1024 * 1024;
 const UNDO_STEPS: usize = 32;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Mode {
     #[default]
     Inpaint,
     FrostedOverlay,
 }
+otter_core::impl_json_enum! {
+    for Mode { "inpaint" => Inpaint, "frostedOverlay" => FrostedOverlay }
+}
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct SourceKey {
     pub(super) source_revision: u64,
     pub(super) ocr_digest: String,
 }
+otter_core::impl_json_object! {
+    for SourceKey (deny_unknown) {
+        req "sourceRevision" => source_revision: u64,
+        req "ocrDigest" => ocr_digest: String,
+    }
+}
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct TranslationOverrides {
     source: SourceKey,
     mode: Mode,
     edits: BTreeMap<usize, String>,
     #[serde(skip)]
     undo_stack: Vec<(usize, Option<String>)>,
+}
+otter_core::impl_json_object! {
+    for TranslationOverrides (deny_unknown) {
+        req "source" => source: SourceKey,
+        req "mode" => mode: Mode,
+        req "edits" => edits: BTreeMap<usize, String>,
+    }
+    skip { undo_stack }
 }
 
 #[derive(Clone, Default)]

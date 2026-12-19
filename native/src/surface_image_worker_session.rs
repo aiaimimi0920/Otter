@@ -206,10 +206,7 @@ pub(crate) fn reclaim_idle() {
 
 fn park(entry: Parked) {
     park_with(&POOL, entry, || {
-        std::thread::Builder::new()
-            .name("otter-img-idle-reap".into())
-            .spawn(reap_loop)
-            .map(|_| ())
+        otter_core::unwind::spawn_named("otter-img-idle-reap", reap_loop).map(|_| ())
     });
 }
 

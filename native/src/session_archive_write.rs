@@ -24,7 +24,8 @@ impl<'de> Deserialize<'de> for KeptSession {
                     match key.as_str() {
                         "stickers" => {
                             let stickers = map.next_value::<Vec<KeptSticker>>()?;
-                            root.insert(
+                            otter_core::btree::json_insert(
+                                &mut root,
                                 key,
                                 Value::Array(stickers.into_iter().map(|s| s.0).collect()),
                             );
@@ -34,7 +35,7 @@ impl<'de> Deserialize<'de> for KeptSession {
                             map.next_value::<IgnoredAny>()?;
                         }
                         _ => {
-                            root.insert(key, map.next_value()?);
+                            otter_core::btree::json_insert(&mut root, key, map.next_value()?);
                         }
                     }
                 }
@@ -60,7 +61,7 @@ impl<'de> Deserialize<'de> for KeptSticker {
                     if matches!(key.as_str(), "src" | "previewSrc") {
                         map.next_value::<IgnoredAny>()?;
                     } else {
-                        fields.insert(key, map.next_value()?);
+                        otter_core::btree::json_insert(&mut fields, key, map.next_value()?);
                     }
                 }
                 Ok(KeptSticker(Value::Object(fields)))
@@ -105,7 +106,8 @@ pub fn prepare(
             return Err(Error::Window);
         }
     }
-    let KeptSession(mut root) = serde_json::from_slice(original).map_err(|_| Error::Source)?;
+    let KeptSession(mut root) =
+        crate::json_utf8::from_slice(original).map_err(|_| Error::Source)?;
     let stickers = root
         .get_mut("stickers")
         .and_then(Value::as_array_mut)
@@ -120,20 +122,24 @@ pub fn prepare(
         let asset = replacements.remove(id).ok_or(Error::Window)?;
         // Commit source adoption at the same revision as archive references; later disconnection preserves adopted workflows.
         if let Some(origin) = origins.remove(id) {
-            fields.insert("originWorkflowId".into(), json!(origin.origin_workflow_id));
-            fields.insert("originNodeId".into(), json!(origin.origin_node_id));
+            otter_core::btree::json_put(
+                fields,
+                "originWorkflowId",
+                json!(origin.origin_workflow_id),
+            );
+            otter_core::btree::json_put(fields, "originNodeId", json!(origin.origin_node_id));
         }
-        fields.insert("src".into(), json!(asset.src));
+        otter_core::btree::json_put(fields, "src", json!(asset.src));
         if let Some(preview) = asset.preview_src {
-            fields.insert("previewSrc".into(), json!(preview));
+            otter_core::btree::json_put(fields, "previewSrc", json!(preview));
         }
     }
     if !replacements.is_empty() || !origins.is_empty() || !index.is_object() {
         return Err(Error::Window);
     }
-    root.insert("workflowAssetArchiveIndex".into(), index);
-    root.insert("documentSchemaVersion".into(), json!(1));
-    root.insert("documentRevision".into(), json!(revision));
+    otter_core::btree::json_put(&mut root, "workflowAssetArchiveIndex", index);
+    otter_core::btree::json_put(&mut root, "documentSchemaVersion", json!(1));
+    otter_core::btree::json_put(&mut root, "documentRevision", json!(revision));
     let bytes = encode_bounded(&root, cancel)?;
     drop(root);
     let checked = decode(&bytes).map_err(|_| Error::Window)?;

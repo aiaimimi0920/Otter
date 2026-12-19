@@ -82,10 +82,7 @@ impl Selection {
         let path = PathBuf::from(std::ffi::OsString::from_wide(&name[..end]));
         spawn(hwnd, state, move || {
             file.save(&path, &AtomicBool::new(false)).map_err(|error| {
-                crate::ui_text::format(
-                    "export-art-file-failed",
-                    &[("error", error.to_string().into())],
-                )
+                crate::ui_text::format1("export-art-file-failed", "error", error.to_string())
             })
         });
     }

@@ -1,7 +1,6 @@
 //! Device-scoped queries for uncertain initial mounts; candidates are neither creation receipts nor holders of lifecycle revisions.
 use super::*;
 use crate::surface_live_binding::Error as BindingError;
-use serde::Deserialize;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RecoveryCandidate {
@@ -48,34 +47,57 @@ impl RecoveryCandidate {
         &self.device
     }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Stream {
     protocol_version: String,
     next: u64,
     reset: bool,
     messages: Vec<Message>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Stream (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "next" => next: u64,
+        req "reset" => reset: bool,
+        req "messages" => messages: Vec<Message>,
+    }
+}
 struct Message {
     method: String,
     params: Box<serde_json::value::RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Message (allow_unknown) {
+        req "method" => method: String,
+        req "params" => params: Box<serde_json::value::RawValue>,
+    }
+}
 struct Params {
     hook_node_id: String,
     generation: u64,
     snapshot: SnapshotHeader,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Params (allow_unknown) {
+        req "hookNodeId" => hook_node_id: String,
+        req "generation" => generation: u64,
+        req "snapshot" => snapshot: SnapshotHeader,
+    }
+}
 struct SnapshotHeader {
     protocol_version: String,
     instance_id: String,
     attachment_id: String,
     art_id: String,
     revision: u64,
+}
+otter_core::impl_json_object! {
+    for SnapshotHeader (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "instanceId" => instance_id: String,
+        req "attachmentId" => attachment_id: String,
+        req "artId" => art_id: String,
+        req "revision" => revision: u64,
+    }
 }
 impl Control<'_> {
     /// Remount only after explicit acceptance of the current candidate. It may have remote side effects, is not retried automatically, and does not prove original creation succeeded.
@@ -93,8 +115,10 @@ impl Control<'_> {
             .map_err(|_| Error::Input)?
             .clear()
             .extend(["v1", "surfaces", "instances", &candidate.instance, "mount"]);
-        let body = serde_json::to_vec(&serde_json::json!({"attachmentId":candidate.attachment}))
-            .map_err(|_| Error::Input)?;
+        let body = otter_core::json_vec_obj! {
+            "attachmentId" => candidate.attachment,
+        }
+        .map_err(|_| Error::Input)?;
         let bytes = self.send("POST", url.path(), &body, Duration::from_secs(10))?;
         let binding = crate::surface_live_binding::Binding::from_mount(
             &bytes,

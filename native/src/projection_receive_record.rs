@@ -1,12 +1,12 @@
 //! Bounded receive write-ahead-intent format without tokens/images; local records are not new remote-accept authorization.
 use super::*;
 use crate::projection_delivery::{envelope, receive_route, Envelope, Invitation};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub const MAX_ENTRIES: usize = 128;
 pub const MAX_BYTES: usize = 512 * 1024;
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Record {
     pub(super) intent_id: String,
     pub(super) envelope: Envelope,
@@ -14,28 +14,39 @@ pub(super) struct Record {
     expected_digest: String,
     pub(super) device: String,
     pub(super) unit: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) cleanup: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "receive_route::some"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) offline: Option<receive_route::Offline>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) public_invitation: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "receive_route::some"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) shared_origin: Option<String>,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Record (deny_unknown) {
+        req "intentId" => intent_id: String,
+        req "envelope" => envelope: Envelope,
+        req "expectedRevision" => expected_revision: u64,
+        req "expectedDigest" => expected_digest: String,
+        req "device" => device: String,
+        req "unit" => unit: String,
+        def "cleanup" => cleanup: bool,
+        def "offline" => offline: Option<receive_route::Offline> [with receive_route::some],
+        def "publicInvitation" => public_invitation: bool,
+        def "sharedOrigin" => shared_origin: Option<String> [with receive_route::some],
+    }
+}
+#[derive(Serialize)]
 pub(super) struct Document {
     version: u32,
     pub(super) entries: Vec<Record>,
+}
+otter_core::impl_json_object! {
+    for Document (deny_unknown) {
+        req "version" => version: u32,
+        req "entries" => entries: Vec<Record>,
+    }
 }
 impl Record {
     pub(super) fn new(invitation: &Invitation, device: &str) -> Result<Self, Error> {
@@ -125,7 +136,8 @@ impl Document {
         if bytes.len() > MAX_BYTES {
             return Err(Error::Limit);
         }
-        let value: Self = serde_json::from_slice(bytes).map_err(|_| Error::Format)?;
+        let value: Self =
+            crate::projection_delivery::decode_enveloped(bytes).map_err(|_| Error::Format)?;
         if value.version != 1 || value.entries.len() > MAX_ENTRIES {
             return Err(Error::Format);
         }

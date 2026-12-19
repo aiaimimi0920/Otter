@@ -33,9 +33,8 @@ impl Wake {
         };
         let ticket = previous + 1;
         // Callback exceptions must not repanic during worker destruction or permanently strand pending.
-        let sent = self.active.load(Ordering::Acquire)
-            && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.post)()))
-                .unwrap_or(false);
+        let sent =
+            self.active.load(Ordering::Acquire) && otter_core::unwind::catch_bool(&*self.post);
         // Failure revokes only its own notification generation, not a newer successful delivery after intervening acknowledge.
         if !sent {
             let _ = self

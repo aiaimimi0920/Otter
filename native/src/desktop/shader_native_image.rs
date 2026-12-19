@@ -10,7 +10,7 @@ use windows::{
 };
 
 pub fn prepare(frame: Frame, cancel: &AtomicBool) -> Result<super::shader_image::Prepared> {
-    let stopped = || cancel.load(Ordering::Acquire);
+    let stopped = crate::blur::cancel_check(cancel);
     let deadline = Instant::now() + Duration::from_secs(15);
     let display = frame.pbgra(&stopped, deadline).map_err(|error| {
         Error::new(

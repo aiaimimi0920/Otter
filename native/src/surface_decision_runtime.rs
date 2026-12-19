@@ -8,14 +8,15 @@ use crate::{
     surface_action_ack::Ack,
     surface_click_event::ClickEvent,
     surface_confirmation::Decision,
+    surface_control_connection::Connection,
     surface_convergence::Snapshot,
     surface_lifecycle_owner::Owner,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
-    os::windows::io::{AsHandle, BorrowedHandle},
+    os::windows::io::BorrowedHandle,
     sync::{Arc, Mutex},
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 pub struct Input {
@@ -84,9 +85,43 @@ struct Completed {
     submission: Result<(), Error>,
     convergence: Option<Result<Snapshot, Error>>,
 }
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
+#[inline(never)]
+fn run_decision(
+    connection: Connection,
+    task: &Lease,
+    input: &mut Input,
+    convergence: &mut Option<Result<Snapshot, Error>>,
+) -> Result<(), Error> {
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    control
+        .submit_surface_confirmation(
+            &input.owner,
+            input.revision,
+            &input.event,
+            &input.ack,
+            &mut input.decision,
+        )
+        .map_err(Error::Submit)?;
+    // Successful submission and subsequent convergence are separate evidence; later exceptions must not rewrite decision receipt.
+    let observed = otter_core::unwind::catch_once(|| {
+        control.converge_decided_surface(
+            &input.event,
+            &input.ack,
+            &input.decision,
+            Instant::now() + Duration::from_secs(25),
+        )
+    });
+    *convergence = Some(match observed {
+        Ok(outcome) => {
+            input.ack = outcome.ack;
+            outcome.result.map_err(Error::Convergence)
+        }
+        Err(_) => Err(Error::Panicked),
+    });
+    Ok(())
 }
 pub struct Job {
     lease: Arc<Lease>,
@@ -114,60 +149,23 @@ impl Job {
         let worker = transfer.clone();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-decision".into())
-            .spawn(move || {
-                let mut input = worker
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .take()
-                    .expect("single decision transfer");
-                let mut convergence = None;
-                let submission = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let client = match connection {
-                        Connection::Prepared(client) => client,
-                        Connection::Configured(config) => {
-                            task.prepare_client(&config).map_err(Error::Preparation)?
-                        }
-                    };
-                    let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                    control
-                        .submit_surface_confirmation(
-                            &input.owner,
-                            input.revision,
-                            &input.event,
-                            &input.ack,
-                            &mut input.decision,
-                        )
-                        .map_err(Error::Submit)?;
-                    // Successful submission and subsequent convergence are separate evidence; later exceptions must not rewrite decision receipt.
-                    let observed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        control.converge_decided_surface(
-                            &input.event,
-                            &input.ack,
-                            &input.decision,
-                            Instant::now() + Duration::from_secs(25),
-                        )
-                    }));
-                    convergence = Some(match observed {
-                        Ok(outcome) => {
-                            input.ack = outcome.ack;
-                            outcome.result.map_err(Error::Convergence)
-                        }
-                        Err(_) => Err(Error::Panicked),
-                    });
-                    Ok(())
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                Completed {
-                    input,
-                    submission,
-                    convergence,
-                }
-            });
+        let thread = spawn_typed("otter-surface-decision", move || {
+            let mut input = worker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+                .expect("single decision transfer");
+            let mut convergence = None;
+            let submission = otter_core::unwind::catch_once(|| {
+                run_decision(connection, &task, &mut input, &mut convergence)
+            })
+            .unwrap_or(Err(Error::Panicked));
+            Completed {
+                input,
+                submission,
+                convergence,
+            }
+        });
         match thread {
             Ok(thread) => Ok(Self {
                 lease,

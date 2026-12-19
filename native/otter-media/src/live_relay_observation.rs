@@ -1,6 +1,6 @@
 //! Remote semantic-observation contract; independent of UIA/windows, with authentication and session/epoch checked by the outer control owner.
-use crate::live_relay_viewer_identity::{identifier, parse};
-use serde::{Deserialize, Serialize};
+use crate::live_relay_viewer_identity::{identifier, parse, MAX_JSON};
+use serde::Serialize;
 
 pub const MAX_OBSERVATIONS: usize = 256;
 const MAX_VALUE: usize = 64 * 1024;
@@ -12,7 +12,7 @@ pub enum Error {
     Sequence,
     Duplicate,
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Unknown,
@@ -23,7 +23,18 @@ pub enum State {
     Stale,
     Error,
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+otter_core::impl_json_enum! {
+    for State {
+        "unknown" => Unknown,
+        "detected" => Detected,
+        "observing" => Observing,
+        "stable" => Stable,
+        "triggered" => Triggered,
+        "stale" => Stale,
+        "error" => Error,
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     UiAutomation,
@@ -31,7 +42,15 @@ pub enum Source {
     Vision,
     Unknown,
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+otter_core::impl_json_enum! {
+    for Source {
+        "ui_automation" => UiAutomation,
+        "app_adapter" => AppAdapter,
+        "vision" => Vision,
+        "unknown" => Unknown,
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Confidence {
     Exact,
@@ -39,8 +58,16 @@ pub enum Confidence {
     Medium,
     Low,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for Confidence {
+        "exact" => Exact,
+        "high" => High,
+        "medium" => Medium,
+        "low" => Low,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Locator {
     pub automation_id: Option<String>,
     pub name: Option<String>,
@@ -48,8 +75,17 @@ pub struct Locator {
     pub ancestor_path: Vec<String>,
     pub runtime_id: Option<Vec<i32>>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Locator (deny_unknown) {
+        def "automationId" => automation_id: Option<String>,
+        def "name" => name: Option<String>,
+        req "controlType" => control_type: String,
+        req "ancestorPath" => ancestor_path: Vec<String>,
+        def "runtimeId" => runtime_id: Option<Vec<i32>>,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Observation {
     pub observation_id: String,
     pub sequence: u64,
@@ -62,12 +98,34 @@ pub struct Observation {
     pub value: Option<serde_json::Value>,
     pub reason: Option<String>,
 }
+otter_core::impl_json_object! {
+    for Observation (deny_unknown) {
+        req "observationId" => observation_id: String,
+        req "sequence" => sequence: u64,
+        req "state" => state: State,
+        req "source" => source: Source,
+        req "confidence" => confidence: Confidence,
+        req "observedAtMs" => observed_at_ms: u64,
+        def "stableSinceMs" => stable_since_ms: Option<u64>,
+        def "locator" => locator: Option<Locator>,
+        def "value" => value: Option<serde_json::Value>,
+        def "reason" => reason: Option<String>,
+    }
+}
 fn text(value: &str, max: usize) -> bool {
     !value.is_empty() && value.chars().count() <= max
 }
 impl Observation {
+    #[inline(never)]
+    pub fn from_json_str(text: &str) -> serde_json::Result<Self> {
+        serde_json::from_str(text)
+    }
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        let value: Self = parse(bytes).map_err(|_| Error::Json)?;
+        if bytes.is_empty() || bytes.len() > MAX_JSON {
+            return Err(Error::Json);
+        }
+        let text = otter_core::json_utf8::validate_utf8(bytes).map_err(|_| Error::Json)?;
+        let value = Self::from_json_str(text).map_err(|_| Error::Json)?;
         value.validate()?;
         Ok(value)
     }
@@ -102,7 +160,11 @@ impl Observation {
             }
         }
         if let Some(value) = &self.value {
-            if serde_json::to_vec(value).map_err(|_| Error::Json)?.len() > MAX_VALUE {
+            if otter_core::json_utf8::to_vec(value)
+                .map_err(|_| Error::Json)?
+                .len()
+                > MAX_VALUE
+            {
                 return Err(Error::Limit);
             }
         }

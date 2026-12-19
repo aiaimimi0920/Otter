@@ -1,39 +1,55 @@
 //! Bounded read-only mainline captureMeta contract; never infer missing fields, and original session JSON preserves unknown extensions.
-use serde::Deserialize;
 use std::borrow::Cow;
 #[path = "session_capture_long.rs"]
 mod long;
 pub use long::{Direction, Recording};
 pub const MAX_BYTES: usize = 4096;
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Region,
     Long,
 }
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+otter_core::impl_json_enum! {
+    for Kind {
+        "region" => Region,
+        "long" => Long,
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
     Vertical,
     Horizontal,
 }
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+otter_core::impl_json_enum! {
+    for Axis {
+        "vertical" => Vertical,
+        "horizontal" => Horizontal,
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Range {
     Sdr,
     Hdr,
 }
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+otter_core::impl_json_enum! {
+    for Range {
+        "sdr" => Sdr,
+        "hdr" => Hdr,
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Color {
-    #[serde(rename = "srgb")]
     Srgb,
-    #[serde(rename = "bt2020-pq")]
     Bt2020Pq,
 }
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_enum! {
+    for Color {
+        "srgb" => Srgb,
+        "bt2020-pq" => Bt2020Pq,
+    }
+}
+#[derive(Debug)]
 pub struct Metadata<'a> {
-    #[serde(rename = "otterNativeRecording")]
     pub recording: Option<Recording>,
     pub kind: Option<Kind>,
     pub source_rect: Option<crate::session_window::Rect>,
@@ -41,13 +57,21 @@ pub struct Metadata<'a> {
     pub dynamic_range: Option<Range>,
     pub bit_depth: Option<u8>,
     pub color_space: Option<Color>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::session_assets::optional_text"
-    )]
     pub capture_backend: Option<Cow<'a, str>>,
     pub downgraded_from_hdr: Option<bool>,
+}
+otter_core::impl_json_object! {
+    for Metadata<'a> (allow_unknown) {
+        def "otterNativeRecording" => recording: Option<Recording>,
+        def "kind" => kind: Option<Kind>,
+        def "sourceRect" => source_rect: Option<crate::session_window::Rect>,
+        def "scrollAxis" => scroll_axis: Option<Axis>,
+        def "dynamicRange" => dynamic_range: Option<Range>,
+        def "bitDepth" => bit_depth: Option<u8>,
+        def "colorSpace" => color_space: Option<Color>,
+        def "captureBackend" => capture_backend: Option<Cow<'a, str>> [seed crate::session_window::OptionalTextSeed::new()],
+        def "downgradedFromHdr" => downgraded_from_hdr: Option<bool>,
+    }
 }
 #[derive(Debug)]
 pub enum Error {

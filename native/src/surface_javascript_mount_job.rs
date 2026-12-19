@@ -5,7 +5,7 @@ use crate::{
     device_authorization_config::Config, device_session_client::Client,
     live_relay_control_runtime::Slot,
 };
-use std::{os::windows::io::AsHandle, thread::JoinHandle};
+use otter_core::unwind::{spawn_typed, JoinHandle};
 pub struct Ready {
     mounted: Mounted,
     _slot: Slot,
@@ -50,14 +50,10 @@ impl Job {
         let slot = Slot::acquire()?;
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-javascript-mount".into())
-            .spawn(move || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    prepare(connection, task, &current, None)
-                }))
+        let thread = spawn_typed("otter-surface-javascript-mount", move || {
+            otter_core::unwind::catch_once(|| prepare(connection, task, &current, None))
                 .unwrap_or(Err(Error::Panicked))
-            })?;
+        })?;
         Ok(Self {
             lease,
             thread: Some(thread),

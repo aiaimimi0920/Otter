@@ -41,9 +41,8 @@ pub(super) fn observe(
         .map_err(|_| super::Error::Allocation)?;
     let deadline = Instant::now() + Duration::from_secs(25);
     for (event, ack) in events.iter().zip(&mut submission.acknowledgements) {
-        let observed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            control.converge_surface(event, ack, deadline)
-        }));
+        let observed =
+            otter_core::unwind::catch_once(|| control.converge_surface(event, ack, deadline));
         let mut item = match observed {
             Err(_) => Item {
                 decision: None,
@@ -80,9 +79,9 @@ pub(super) fn observe(
             }
         };
         if item.result == Err(Error::Convergence(ConvergenceError::ConfirmationRequired)) {
-            let prompt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let prompt = otter_core::unwind::catch_once(|| {
                 control.surface_confirmation_until(event, ack, deadline)
-            }));
+            });
             item.confirmation = Some(match prompt {
                 Ok(outcome) => {
                     *ack = outcome.ack;

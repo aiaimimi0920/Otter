@@ -135,7 +135,7 @@ pub(super) fn read_record(record_path: &Path) -> io::Result<(File, receipt::Rece
     let mut bytes = [0u8; receipt::MAX_BYTES];
     record_file.read_exact(&mut bytes[..len as usize])?;
     let record: receipt::Receipt =
-        serde_json::from_slice(&bytes[..len as usize]).map_err(|_| invalid())?;
+        crate::json_utf8::from_slice(&bytes[..len as usize]).map_err(|_| invalid())?;
     // APNG originals also have a `.png` extension.
     if record.version != 1
         || record.created == 0

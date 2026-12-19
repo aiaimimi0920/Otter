@@ -6,12 +6,8 @@ use crate::{
     live_relay_control_runtime::Slot,
     live_relay_http::{CatalogEntry, Error as HttpError},
 };
-use std::{
-    io,
-    os::windows::io::{AsHandle, BorrowedHandle},
-    sync::Arc,
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{io, os::windows::io::BorrowedHandle, sync::Arc};
 
 pub struct Catalog {
     pub origin: String,
@@ -45,29 +41,27 @@ impl Job {
         let slot = Slot::acquire()?;
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-live-catalog".into())
-            .spawn(move || {
-                if task.is_revoked() {
-                    return Err(Error::Stopped);
+        let thread = spawn_typed("otter-live-catalog", move || {
+            if task.is_revoked() {
+                return Err(Error::Stopped);
+            }
+            let client = match connection {
+                Connection::Prepared(client) => client,
+                Connection::Configured(config) => {
+                    task.prepare_client(&config).map_err(Error::Preparation)?
                 }
-                let client = match connection {
-                    Connection::Prepared(client) => client,
-                    Connection::Configured(config) => {
-                        task.prepare_client(&config).map_err(Error::Preparation)?
-                    }
-                };
-                let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                let entries = control.catalog().map_err(Error::Http)?;
-                if task.is_revoked() {
-                    return Err(Error::Stopped);
-                }
-                Ok(Catalog {
-                    origin: client.origin().to_owned(),
-                    device_id: task.device_id().to_owned(),
-                    entries,
-                })
-            })?;
+            };
+            let control = task.control(&client).map_err(|_| Error::Stopped)?;
+            let entries = control.catalog().map_err(Error::Http)?;
+            if task.is_revoked() {
+                return Err(Error::Stopped);
+            }
+            Ok(Catalog {
+                origin: client.origin().to_owned(),
+                device_id: task.device_id().to_owned(),
+                entries,
+            })
+        })?;
         Ok(Self {
             lease,
             thread: Some(thread),

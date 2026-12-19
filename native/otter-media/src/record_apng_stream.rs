@@ -44,7 +44,11 @@ pub(super) fn compress(
         data: false,
         emitted: false,
     };
-    let mut encoder = png::Encoder::new(&mut sink, rect.width.into(), rect.height.into());
+    let mut encoder = png::Encoder::new(
+        &mut sink as &mut dyn Write,
+        rect.width.into(),
+        rect.height.into(),
+    );
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_compression(png::Compression::Fast);
     encoder.set_filter(png::Filter::Adaptive);

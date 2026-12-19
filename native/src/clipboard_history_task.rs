@@ -1,8 +1,8 @@
 //! Menu-read tasks acquire a process permit before spawning; UI close only cancels, without waiting for the provider.
-use super::{ReadPermit, Snapshot};
+use super::{Action, ReadPermit, Snapshot};
+use otter_core::channel::{self as mpsc, Receiver, TryRecvError};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver, TryRecvError},
     Arc,
 };
 use windows::{
@@ -19,10 +19,13 @@ pub struct Task {
 
 impl Task {
     pub(super) fn delete(id: String) -> Result<Self> {
-        Self::spawn(move |cancel, permit| super::remove::remove(&id, cancel, permit))
+        Self::start_action(Action::Delete(id))
     }
     pub fn start() -> Result<Self> {
-        Self::spawn(super::read_with_permit)
+        Self::start_action(Action::Read)
+    }
+    fn start_action(action: Action) -> Result<Self> {
+        Self::spawn(move |cancel, permit| super::run_with_permit(action, cancel, permit))
     }
 
     pub(super) fn spawn(
@@ -33,16 +36,14 @@ impl Task {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let (sender, receiver) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("clipboard-history".into())
-            .spawn(move || {
-                let result = read(&worker_cancel, permit);
-                if !worker_cancel.load(Ordering::Acquire) {
-                    // One bounded result; if the receiver disappears, failed sending automatically releases its contents.
-                    let _ = sender.send(result);
-                }
-            })
-            .map_err(|_| Error::new(E_FAIL, "Clipboard history worker could not start"))?;
+        otter_core::unwind::spawn_named("clipboard-history", move || {
+            let result = read(&worker_cancel, permit);
+            if !worker_cancel.load(Ordering::Acquire) {
+                // One bounded result; if the receiver disappears, failed sending automatically releases its contents.
+                let _ = sender.send(result);
+            }
+        })
+        .map_err(|_| Error::new(E_FAIL, "Clipboard history worker could not start"))?;
         Ok(Self {
             cancel,
             receiver: Some(receiver),

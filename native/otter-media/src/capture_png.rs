@@ -21,7 +21,7 @@ pub fn write(writer: &mut impl Write, frame: &HdrFrame, cancel: &AtomicBool) -> 
     encode(writer, frame, cancel, crate::pixels::reserve)
 }
 fn encode(
-    writer: &mut impl Write,
+    writer: &mut dyn Write,
     frame: &HdrFrame,
     cancel: &AtomicBool,
     reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
@@ -68,7 +68,8 @@ fn encode(
             (0.1700, 0.7970),
             (0.1310, 0.0460),
         ));
-        let mut encoder = png::Encoder::with_info(&mut output, info).map_err(Error::Encoding)?;
+        let mut encoder = png::Encoder::with_info(&mut output as &mut dyn Write, info)
+            .map_err(Error::Encoding)?;
         encoder.set_compression(png::Compression::Fast);
         encoder.set_filter(png::Filter::NoFilter);
         let mut png = encoder.write_header().map_err(Error::Encoding)?;

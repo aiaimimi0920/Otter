@@ -15,9 +15,10 @@ impl Control<'_> {
         {
             return Err(Error::Input);
         }
-        let body = serde_json::to_vec(&serde_json::json!({
-            "projectionId":ticket.envelope().projection_id(), "knownRevision":expected.revision()
-        }))
+        let body = otter_core::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "projectionId" => ticket.envelope().projection_id(),
+            "knownRevision" => expected.revision(),
+        })
         .map_err(|_| Error::Input)?;
         let mut budget = crate::pixels::reserve(delivery::accept::MAX_RESPONSE.next_power_of_two())
             .ok_or(Error::Projection(delivery::Error::Budget))?;
@@ -37,16 +38,24 @@ impl Control<'_> {
             return Err(Error::AuthorizationRequired);
         }
         if !(200..300).contains(&status) {
-            #[derive(serde::Deserialize)]
             struct Failure {
                 error: FailureCode,
             }
-            #[derive(serde::Deserialize)]
+            otter_core::impl_json_object! {
+                for Failure (allow_unknown) {
+                    req "error" => error: FailureCode,
+                }
+            }
             struct FailureCode {
                 code: delivery::binding::StopReason,
             }
+            otter_core::impl_json_object! {
+                for FailureCode (allow_unknown) {
+                    req "code" => code: delivery::binding::StopReason,
+                }
+            }
             if bytes.len() <= delivery::MAX_JSON {
-                if let Ok(failure) = serde_json::from_slice::<Failure>(&bytes) {
+                if let Ok(failure) = crate::json_utf8::from_slice::<Failure>(&bytes) {
                     return Err(Error::ProjectionStopped(failure.error.code));
                 }
             }

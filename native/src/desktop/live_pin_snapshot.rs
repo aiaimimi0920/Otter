@@ -31,7 +31,7 @@ pub(super) fn refresh(
             .prepare_raster_refresh(candidate)
             .map_err(|error| format!("Live refresh preparation failed: {error:?}"))?
             .ok_or("Live refresh is busy")?
-            .compute(&cancelled)
+            .compute_ref(&cancelled)
             .map_err(|error| format!("Live refresh effects failed: {error:?}"))?;
         if !editor
             .commit_raster_refresh(plan)

@@ -41,7 +41,7 @@ enum SizePolicy {
 
 impl Image {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_with_cancel(path, &|| false)
+        Self::open_with_cancel(path, &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL))
     }
     pub(crate) fn open_with_cancel(path: &Path, stopped: &impl Fn() -> bool) -> Result<Self> {
         let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
@@ -70,7 +70,10 @@ impl Image {
         }
     }
     pub(crate) fn from_encoded(bytes: &[u8]) -> Result<Self> {
-        Self::from_encoded_with_cancel(bytes, &|| false)
+        Self::from_encoded_with_cancel(
+            bytes,
+            &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
+        )
     }
     pub(crate) fn from_encoded_with_cancel(
         bytes: &[u8],
@@ -114,7 +117,7 @@ impl Image {
             SizePolicy::Exact(width, height),
             256 * 1024 * 1024,
             Some(GUID_ContainerFormatJpeg),
-            &|| false,
+            &crate::blur::cancel_check(&crate::blur::NEVER_CANCEL),
         )
     }
     pub(crate) fn from_clipboard_history(
@@ -140,7 +143,7 @@ impl Image {
         size: SizePolicy,
         limit: usize,
         container: Option<windows::core::GUID>,
-        stopped: &impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self> {
         unsafe {
             let factory: IWICImagingFactory =
@@ -171,7 +174,7 @@ impl Image {
         source: &IWICBitmapSource,
         size: SizePolicy,
         limit: usize,
-        stopped: &impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let (width, height, pixels) = unsafe {
             Self::decode_pixels(
@@ -189,14 +192,15 @@ impl Image {
             pixels,
         })
     }
-    // One owner for pixel allocation/conversion; callers explicitly select the format, never exposing straight RGBA as Image.
+    // Share WIC setup across cancellation sources. Only the two CopyPixels boundaries
+    // dispatch through the callback; pixel conversion stays entirely inside WIC.
     unsafe fn decode_pixels(
         factory: &IWICImagingFactory,
         source: &IWICBitmapSource,
         size: SizePolicy,
         limit: usize,
         format: &windows::core::GUID,
-        stopped: &impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(u32, u32, crate::pixels::Pixels)> {
         unsafe {
             let (mut width, mut height) = (0, 0);

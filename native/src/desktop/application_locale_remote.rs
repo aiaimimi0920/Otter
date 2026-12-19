@@ -142,9 +142,13 @@ impl Owner {
 
 impl Application {
     pub(super) fn process_remote_locale(&mut self) {
-        if !self.locale_remote.enabled {
-            return;
+        if self.locale_remote.enabled {
+            self.service_remote_locale();
         }
+    }
+
+    #[inline(never)]
+    fn service_remote_locale(&mut self) {
         let mut owner = std::mem::take(&mut self.locale_remote);
         let now = super::super::surface_windows::now_ms().unwrap_or(u64::MAX);
         let target = if self.exit_requested.get()
@@ -211,6 +215,7 @@ impl Application {
         self.locale_remote = owner;
     }
 
+    #[inline(never)]
     fn settle_locale_exchange(
         &mut self,
         owner: &mut Owner,

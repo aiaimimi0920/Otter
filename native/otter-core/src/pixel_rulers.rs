@@ -1,20 +1,26 @@
 //! Bounded ruler geometry in source-image pixels. No input, rendering or sampling.
 pub const LIMIT: usize = 128;
 pub type Point = [f64; 2];
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     #[default]
     Line,
     Angle,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+crate::impl_json_enum! {
+    for Kind { "line" => Line, "angle" => Angle }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Visibility {
     Always,
     #[default]
     Measuring,
     Export,
+}
+crate::impl_json_enum! {
+    for Visibility { "always" => Always, "measuring" => Measuring, "export" => Export }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {

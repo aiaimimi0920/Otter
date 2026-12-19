@@ -114,6 +114,7 @@ impl Application {
         println!("native-settings-restore: applied=true shared=true source-readonly=true");
         Ok(())
     }
+    #[inline(never)]
     pub(super) unsafe fn pending_naming_import(&mut self) {
         if let Err(error) = self.pending_naming_import_confirm_with(
             |hwnd, state| choose(hwnd, state),
@@ -121,9 +122,10 @@ impl Application {
         ) {
             crate::desktop::modal_message::show(
                 None,
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "action-naming-import-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,

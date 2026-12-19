@@ -6,7 +6,7 @@ use crate::{
     loom_local_connection::{Connected, Error},
     loom_tls_trust::{Scoped, Trust},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     fs::OpenOptions,
     io::Read,
@@ -14,15 +14,23 @@ use std::{
     path::Path,
 };
 
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Document {
     pub schema_version: u32,
     pub origin: String,
     pub loom_id: String,
     pub certificate_pem: String,
-    #[serde(default)]
     pub device_id: Option<String>,
+}
+otter_core::impl_json_object! {
+    for Document (deny_unknown) {
+        req "schemaVersion" => schema_version: u32,
+        req "origin" => origin: String,
+        req "loomId" => loom_id: String,
+        req "certificatePem" => certificate_pem: String,
+        def "deviceId" => device_id: Option<String>,
+    }
 }
 impl Document {
     pub(crate) fn pinned_client(&self, cancel: &Cancel) -> Result<Client, Error> {
@@ -44,7 +52,7 @@ impl Document {
         let Some(bytes) = Self::read(profile)? else {
             return Ok(None);
         };
-        let value: Self = serde_json::from_slice(&bytes).map_err(|_| Error::Response)?;
+        let value: Self = crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Response)?;
         if value.schema_version != 1
             || !crate::projection_delivery::share::loom_id(&value.loom_id)
             || crate::device_session_attempt::canonical_origin(&value.origin).as_ref()
@@ -157,7 +165,8 @@ fn read_identity(client: &Client, cancel: &Cancel) -> Result<String, Error> {
         )
         .map_err(|_| Error::Tls)?;
     cancel.clear();
-    let info: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| Error::Response)?;
+    let info: serde_json::Value =
+        crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Response)?;
     if status != 200 || info["protocolVersion"] != "loom.connection.v1" {
         return Err(Error::Tls);
     }
@@ -214,7 +223,15 @@ impl Verified {
         // Register only on first explicit connection import when no device association exists; never re-pair after revocation/renewal failure.
         if document.device_id.is_none() {
             let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Otter".into());
-            let body = zeroize::Zeroizing::new(serde_json::to_vec(&serde_json::json!({"name":name,"publicKey":loaded.identity().public_key().map_err(|_| Error::Store)?,"password":password})).map_err(|_| Error::Response)?);
+            let pk = loaded.identity().public_key().map_err(|_| Error::Store)?;
+            let body = zeroize::Zeroizing::new(
+                otter_core::json_utf8::to_vec(&otter_core::json_obj_lit! {
+                    "name" => name,
+                    "publicKey" => pk,
+                    "password" => password,
+                })
+                .map_err(|_| Error::Response)?,
+            );
             let (status, bytes) = client
                 .post(
                     "/v1/otter/connections/request",
@@ -228,7 +245,7 @@ impl Verified {
                 return Err(Error::DeviceDenied);
             }
             let value: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|_| Error::Response)?;
+                crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Response)?;
             let id = value["connection"]["deviceId"]
                 .as_str()
                 .filter(|id| crate::device_identity::valid_field(id, 160))

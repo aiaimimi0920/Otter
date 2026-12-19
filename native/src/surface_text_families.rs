@@ -1,5 +1,5 @@
 //! Sole bounded CSS font-list parsing/selection owner for native families; no network fonts or full enumeration.
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 use windows::{
     core::{Result, HSTRING},
     Win32::Graphics::DirectWrite::{IDWriteFactory, IDWriteFontCollection},
@@ -8,7 +8,7 @@ use windows::{
 #[derive(Default)]
 pub(super) struct Families {
     collection: Option<IDWriteFontCollection>,
-    selected: BTreeMap<String, Rc<str>>,
+    selected: HashMap<String, Rc<str>>,
 }
 struct Family {
     name: String,

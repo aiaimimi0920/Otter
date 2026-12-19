@@ -236,14 +236,15 @@ pub(super) unsafe fn status(h: HWND, s: &Hud) -> Result<()> {
     SetDlgItemTextW(
         h,
         10,
-        &HSTRING::from(ui_text::format_for(
+        &HSTRING::from(ui_text::format_for3(
             value.language,
             key,
-            &[
-                ("seconds", value.seconds.to_string().into()),
-                ("fps", value.fps.to_string().into()),
-                ("kib", value.kib.to_string().into()),
-            ],
+            "seconds",
+            value.seconds.to_string(),
+            "fps",
+            value.fps.to_string(),
+            "kib",
+            value.kib.to_string(),
         )),
     )?;
     s.last_status.set(Some(value));

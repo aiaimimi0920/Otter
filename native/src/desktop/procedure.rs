@@ -13,6 +13,8 @@ pub(super) use paint::resize_frame;
 #[path = "procedure_geometry.rs"]
 mod geometry;
 pub(super) use geometry::{focus_host, logical_point};
+#[path = "procedure_keydown.rs"]
+mod keydown;
 #[path = "paint_scope.rs"]
 mod paint_scope;
 #[path = "procedure_render_recovery.rs"]
@@ -342,136 +344,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             super::pin_ai_spatial::observe_canvas_selection(hwnd, state, true);
             LRESULT(0)
         }
-        WM_KEYDOWN => {
-            if super::pin_egress_shortcuts::key(hwnd, state, wp.0 as u32, lp) {
-                return LRESULT(0);
-            }
-            let control = GetKeyState(VK_CONTROL.0 as i32) < 0;
-            let key = wp.0 as u32;
-            if key == VK_ESCAPE.0 as u32 && super::pin_layer_tree_view::escape(hwnd, state) {
-                return LRESULT(0);
-            }
-            if key == VK_ESCAPE.0 as u32 && super::pin_window::close_on_escape(hwnd, state, lp) {
-                return LRESULT(0);
-            }
-            if control && key == 0x48 {
-                if lp.0 & (1 << 30) == 0 {
-                    super::capture_history_ui::toggle(state);
-                }
-                return LRESULT(0);
-            }
-            if super::procedure_shortcut::tool(hwnd, state, wp.0) {
-                return LRESULT(0);
-            }
-            if control && key == 0x4F {
-                super::open_image::start(hwnd, state);
-                return LRESULT(0);
-            }
-            if !control && matches!(key, 0x21 | 0x22) {
-                super::style_input::adjust_sides(state, if key == 0x21 { 1 } else { -1 });
-                return LRESULT(0);
-            }
-            if !control && key == 0x44 {
-                super::style_input::cycle_dash(state);
-                return LRESULT(0);
-            }
-            if !control && key == 0x46 {
-                super::style_input::toggle_fill(state);
-                return LRESULT(0);
-            }
-            if !control && key == 0x4F {
-                super::style_input::cycle_opacity(state);
-                return LRESULT(0);
-            }
-            if !control && key == 0x43 {
-                super::style_input::choose_color(hwnd, state, GetKeyState(VK_SHIFT.0 as i32) < 0);
-                return LRESULT(0);
-            }
-            if !control && matches!(key, 0xDB | 0xDD) {
-                let increment = if key == 0xDD { 1.0 } else { -1.0 };
-                if GetKeyState(VK_SHIFT.0 as i32) < 0 {
-                    super::style_input::adjust_radius(hwnd, state, increment);
-                } else {
-                    super::style_input::adjust_width(state, increment);
-                }
-                return LRESULT(0);
-            }
-            if control && key == 0x53 {
-                if GetCapture() == hwnd {
-                    let _ = ReleaseCapture();
-                }
-                super::export_job::start(hwnd, state);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                return LRESULT(0);
-            }
-            if !control && matches!(key, 0xBB | 0xBD) {
-                if GetCapture() == hwnd {
-                    let _ = ReleaseCapture();
-                }
-                let factor = if key == 0xBB { 1.1 } else { 1.0 / 1.1 };
-                super::resize_input::start(
-                    hwnd,
-                    state,
-                    crate::viewport::Point {
-                        x: factor,
-                        y: factor,
-                    },
-                );
-                return LRESULT(0);
-            }
-            // Esc delivered to the canvas always cancels; a still-held Ctrl must not suppress it.
-            let handled = key == 0x1B
-                || if control {
-                    matches!(key, 0x5A | 0x59 | 0x0D | 0x44)
-                } else {
-                    matches!(key, 0xBC | 0xBE | 0x2E)
-                };
-            if !handled {
-                return DefWindowProcW(hwnd, msg, wp, lp);
-            }
-            let changed = if control && matches!(key, 0x5A | 0x59) {
-                super::pin_settings_history::shortcut(hwnd, state, key == 0x59)
-            } else {
-                let mut canvas = state.canvas.borrow_mut();
-                let changed = match (control, wp.0 as u32) {
-                    (true, 0x44) => canvas.duplicate_selected(),
-                    (true, 0x0D) => canvas.restyle_target(),
-                    (_, 0x1B) => {
-                        tasks::cancel_all(hwnd, state);
-                        canvas.crop_pending = None;
-                        canvas.clear_scale_display();
-                        if neuro_mini_ui::is_toolbar(state.tool_panel.get())
-                            && IsWindowVisible(state.tool_panel.get()).as_bool()
-                        {
-                            canvas.cancel_gesture()
-                        } else {
-                            canvas.escape_selection()
-                        }
-                    }
-                    (false, 0x2E) => canvas.delete_target(),
-                    (false, 0xBC) => canvas.rotate_selected(-15.0),
-                    (false, 0xBE) => canvas.rotate_selected(15.0),
-                    _ => false,
-                };
-                canvas.sync_raster_source();
-                changed
-            };
-            if GetCapture() == hwnd {
-                let _ = ReleaseCapture();
-            }
-            if changed {
-                // An empty hit region may receive no WM_PAINT; tool switches must first restore an interactive region.
-                if let Err(error) = super::crop_window::sync(hwnd, state) {
-                    eprintln!("native-crop-window: {error}");
-                }
-                if let Err(error) = super::hit_region::update(hwnd, state) {
-                    *state.error.borrow_mut() = Some(error);
-                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            LRESULT(0)
-        }
+        WM_KEYDOWN => keydown::dispatch(hwnd, state, msg, wp, lp),
         WM_NCRBUTTONUP => super::context_menu::caption_right_up(hwnd, state, wp, lp),
         WM_CONTEXTMENU => {
             if let Err(error) = super::context_menu::show(hwnd, state, lp) {

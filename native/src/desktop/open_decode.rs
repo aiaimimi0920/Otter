@@ -7,7 +7,7 @@ pub(super) fn load_input(
     pinned: bool,
     cancel: &AtomicBool,
 ) -> std::result::Result<Option<PreparedDocument>, String> {
-    let stopped = || cancel.load(Ordering::Acquire);
+    let stopped = crate::blur::cancel_check(cancel);
     if stopped() {
         return Ok(None);
     }

@@ -9,13 +9,14 @@ use crate::{
     device_session_client::Client,
     live_relay_control_runtime::Slot,
     live_relay_http::DecisionSubmitError,
+    surface_control_connection::Connection,
     surface_convergence::Snapshot,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
-    os::windows::io::{AsHandle, BorrowedHandle},
+    os::windows::io::BorrowedHandle,
     sync::{Arc, Mutex},
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 pub struct Outcome {
@@ -35,9 +36,69 @@ struct Completed {
     submission: Result<(), Error>,
     convergence: Option<Result<Snapshot, Error>>,
 }
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
+#[inline(never)]
+fn run_batch_decision(
+    connection: Connection,
+    task: &Lease,
+    input: &mut Input,
+    convergence: &mut Option<Result<Snapshot, Error>>,
+) -> Result<(), Error> {
+    if task.is_revoked() {
+        return Err(Error::Stopped);
+    }
+    let prepared = &mut input.prepared;
+    let receipt = &mut prepared.receipt;
+    if receipt.revision != input.revision
+        || crate::live_relay_http::validate_batch_identity(
+            &input.owner,
+            input.revision,
+            &receipt.events,
+        )
+        .is_err()
+    {
+        return Err(Error::Submit(DecisionSubmitError::Identity));
+    }
+    let event = receipt
+        .events
+        .get(prepared.index)
+        .ok_or(Error::Submit(DecisionSubmitError::Identity))?;
+    let ack = receipt
+        .submission
+        .as_mut()
+        .ok()
+        .and_then(|value| value.acknowledgements.get_mut(prepared.index))
+        .ok_or(Error::Submit(DecisionSubmitError::Identity))?;
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    control
+        .submit_surface_confirmation(
+            &input.owner,
+            input.revision,
+            event,
+            ack,
+            &mut prepared.decision,
+        )
+        .map_err(Error::Submit)?;
+    // Separate decision acceptance from action convergence; a later panic must not erase HTTP receipt.
+    *convergence = Some(
+        match otter_core::unwind::catch_once(|| {
+            control.converge_decided_surface(
+                event,
+                ack,
+                &prepared.decision,
+                Instant::now() + Duration::from_secs(25),
+            )
+        }) {
+            Ok(outcome) => {
+                *ack = outcome.ack;
+                outcome.result.map_err(Error::Convergence)
+            }
+            Err(_) => Err(Error::Panicked),
+        },
+    );
+    Ok(())
 }
 pub struct Job {
     lease: Arc<Lease>,
@@ -65,83 +126,23 @@ impl Job {
         let worker = transfer.clone();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-batch-decision".into())
-            .spawn(move || {
-                let mut input = worker
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .take()
-                    .expect("single batch decision transfer");
-                let mut convergence = None;
-                let submission = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let prepared = &mut input.prepared;
-                    let receipt = &mut prepared.receipt;
-                    if receipt.revision != input.revision
-                        || crate::live_relay_http::validate_batch_identity(
-                            &input.owner,
-                            input.revision,
-                            &receipt.events,
-                        )
-                        .is_err()
-                    {
-                        return Err(Error::Submit(DecisionSubmitError::Identity));
-                    }
-                    let event = receipt
-                        .events
-                        .get(prepared.index)
-                        .ok_or(Error::Submit(DecisionSubmitError::Identity))?;
-                    let ack = receipt
-                        .submission
-                        .as_mut()
-                        .ok()
-                        .and_then(|value| value.acknowledgements.get_mut(prepared.index))
-                        .ok_or(Error::Submit(DecisionSubmitError::Identity))?;
-                    let client = match connection {
-                        Connection::Prepared(client) => client,
-                        Connection::Configured(config) => {
-                            task.prepare_client(&config).map_err(Error::Preparation)?
-                        }
-                    };
-                    let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                    control
-                        .submit_surface_confirmation(
-                            &input.owner,
-                            input.revision,
-                            event,
-                            ack,
-                            &mut prepared.decision,
-                        )
-                        .map_err(Error::Submit)?;
-                    // Separate decision acceptance from action convergence; a later panic must not erase HTTP receipt.
-                    convergence = Some(
-                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            control.converge_decided_surface(
-                                event,
-                                ack,
-                                &prepared.decision,
-                                Instant::now() + Duration::from_secs(25),
-                            )
-                        })) {
-                            Ok(outcome) => {
-                                *ack = outcome.ack;
-                                outcome.result.map_err(Error::Convergence)
-                            }
-                            Err(_) => Err(Error::Panicked),
-                        },
-                    );
-                    Ok(())
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                Completed {
-                    input,
-                    submission,
-                    convergence,
-                }
-            });
+        let thread = spawn_typed("otter-surface-batch-decision", move || {
+            let mut input = worker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+                .expect("single batch decision transfer");
+            let mut convergence = None;
+            let submission = otter_core::unwind::catch_once(|| {
+                run_batch_decision(connection, &task, &mut input, &mut convergence)
+            })
+            .unwrap_or(Err(Error::Panicked));
+            Completed {
+                input,
+                submission,
+                convergence,
+            }
+        });
         match thread {
             Ok(thread) => Ok(Self {
                 lease,

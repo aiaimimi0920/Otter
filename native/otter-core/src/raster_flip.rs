@@ -1,5 +1,5 @@
 //! Bounded cancellable premultiplied-BGRA mirroring, without decoding/encoding/layer composition or color/alpha changes.
-pub use crate::raster_flip_resize::resized_image;
+pub use crate::raster_flip_resize::{resized_axes_atomic, resized_image, resized_image_atomic};
 use crate::{
     erase_layers::Layers,
     pixels::{self, Pixels},
@@ -16,6 +16,65 @@ pub enum Error {
     InvalidInput,
     Cancelled,
     BudgetExceeded,
+}
+
+#[inline(never)]
+pub fn image_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    axis: Axis,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, Error> {
+    image_axes_atomic(
+        source,
+        size,
+        axis == Axis::Horizontal,
+        axis == Axis::Vertical,
+        cancel,
+    )
+}
+
+#[inline(never)]
+pub fn image_axes_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    horizontal: bool,
+    vertical: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, Error> {
+    image_axes(
+        source,
+        size,
+        horizontal,
+        vertical,
+        crate::blur::cancel_check(cancel),
+    )
+}
+
+#[inline(never)]
+pub fn layers_atomic(
+    source: &Layers,
+    axis: Axis,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Layers, Error> {
+    if !source.valid() {
+        return Err(Error::InvalidInput);
+    }
+    let base = image_atomic(&source.base, source.size, axis, cancel)?;
+    let annotations = source
+        .annotations
+        .as_ref()
+        .map(|pixels| image_atomic(pixels, source.annotation_dimensions(), axis, cancel))
+        .transpose()?;
+    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    Ok(Layers {
+        annotation_size: source.annotation_size,
+        size: source.size,
+        base,
+        annotations,
+    })
 }
 
 pub fn image(

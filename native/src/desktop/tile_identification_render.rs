@@ -42,9 +42,9 @@ pub(super) fn text(marker: &Marker, now: Instant) -> String {
         .saturating_duration_since(now)
         .as_millis()
         .div_ceil(1000);
-    crate::ui_text::format(
+    crate::ui_text::format_owned(
         "integration-tile-identification",
-        &[
+        &mut [
             (
                 "name",
                 escaped(endpoint.display.as_ref().map_or("", |d| &d.name)).into(),

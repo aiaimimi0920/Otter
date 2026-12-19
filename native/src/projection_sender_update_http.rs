@@ -7,10 +7,10 @@ impl Control<'_> {
         active: &Active,
         expected: &Binding,
     ) -> Result<Response, Error> {
-        let body = serde_json::to_vec(&serde_json::json!({
-            "projectionId":active.intent().envelope().projection_id(),
-            "knownRevision":expected.revision()
-        }))
+        let body = otter_core::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "projectionId" => active.intent().envelope().projection_id(),
+            "knownRevision" => expected.revision(),
+        })
         .map_err(|_| Error::Input)?;
         let response = self
             .sender_exchange(active, active.intent().path(Operation::Read), &body, false)?

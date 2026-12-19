@@ -1,13 +1,13 @@
 //! Bounded input workers: at most 16 unconsumed commands, revoke on full capacity, and stop bypasses queued inputs.
 use crate::live_input::{Backend, Cleanup, Controller, Error, Event};
+use otter_core::{channel as mpsc, unwind::JoinHandle};
 use std::{
     io,
     os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        Arc,
     },
-    thread::JoinHandle,
 };
 use windows::Win32::{
     Foundation::HANDLE,
@@ -113,45 +113,43 @@ impl<E: Send + 'static> Worker<E> {
         let (results, replies) = mpsc::sync_channel(CAPACITY + 1);
         let signal = stop.clone();
         let event = wake.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-live-input".into())
-            .spawn(move || {
-                let _slot = slot;
-                // Controller Drop still attempts cleanup during unwinding; thread handles independently wake terminal-result observation.
-                let exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if signal.load(Ordering::Acquire) {
-                        return Exit {
-                            reason: Reason::Stopped,
-                            cleanup: Some(Cleanup::default()),
-                        };
-                    }
-                    let backend = match factory() {
-                        Ok(value) => value,
-                        Err(error) => {
-                            return Exit {
-                                reason: Reason::Initialization(error),
-                                cleanup: Some(Cleanup::default()),
-                            }
-                        }
+        let worker = otter_core::unwind::spawn_typed("otter-live-input", move || {
+            let _slot = slot;
+            // Controller Drop still attempts cleanup during unwinding; thread handles independently wake terminal-result observation.
+            let exit = otter_core::unwind::catch_once(|| {
+                if signal.load(Ordering::Acquire) {
+                    return Exit {
+                        reason: Reason::Stopped,
+                        cleanup: Some(Cleanup::default()),
                     };
-                    run(
-                        Controller::new(backend),
-                        commands,
-                        results,
-                        &signal,
-                        &event,
-                        ui_thread,
-                    )
-                }))
-                .unwrap_or(Exit {
-                    reason: Reason::Panicked,
-                    cleanup: None,
-                });
-                // Actual thread handles still expose exit failures; this event does not prove thread reclamation.
-                signal.store(true, Ordering::Release);
-                let _ = unsafe { SetEvent(HANDLE(event.as_raw_handle())) };
-                exit
-            })?;
+                }
+                let backend = match factory() {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return Exit {
+                            reason: Reason::Initialization(error),
+                            cleanup: Some(Cleanup::default()),
+                        }
+                    }
+                };
+                run(
+                    Controller::new(backend),
+                    commands,
+                    results,
+                    &signal,
+                    &event,
+                    ui_thread,
+                )
+            })
+            .unwrap_or(Exit {
+                reason: Reason::Panicked,
+                cleanup: None,
+            });
+            // Actual thread handles still expose exit failures; this event does not prove thread reclamation.
+            signal.store(true, Ordering::Release);
+            let _ = unsafe { SetEvent(HANDLE(event.as_raw_handle())) };
+            exit
+        })?;
         Ok(Self {
             sender: Some(sender),
             replies,

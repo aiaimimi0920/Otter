@@ -2,7 +2,6 @@
 use super::*;
 use crate::art_local_requests::tests as fixture;
 use std::{
-    os::windows::io::AsRawHandle,
     sync::{mpsc, Mutex},
     time::Duration,
 };

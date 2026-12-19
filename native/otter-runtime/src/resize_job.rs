@@ -6,7 +6,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::{self, JoinHandle},
 };
 
 #[derive(Debug)]
@@ -21,7 +20,7 @@ pub enum Error {
 struct Running {
     _permit: Permit<'static>,
     cancel: Arc<AtomicBool>,
-    worker: JoinHandle<Result<ResizePlan, Error>>,
+    worker: otter_core::unwind::JoinHandle<Result<ResizePlan, Error>>,
 }
 #[derive(Default)]
 pub struct Job {
@@ -34,7 +33,7 @@ impl Job {
         let permit = Permit::acquire().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = thread::spawn(move || {
+        let worker = otter_core::unwind::spawn_typed_unnamed(move || {
             gate.wait(&signal);
             Err(Error::Cancelled)
         });
@@ -61,10 +60,10 @@ impl Job {
         let permit = Permit::acquire().ok_or(Error::Busy)?;
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = thread::Builder::new()
-            .name("otter-resize".into())
-            .spawn(move || compute(plan, targets, || signal.load(Ordering::Acquire)))
-            .map_err(Error::Spawn)?;
+        let worker = otter_core::unwind::spawn_typed("otter-resize", move || {
+            compute(plan, targets, &signal)
+        })
+        .map_err(Error::Spawn)?;
         self.running = Some(Running {
             _permit: permit,
             cancel,
@@ -107,24 +106,24 @@ impl Drop for Job {
 fn compute(
     mut plan: ResizePlan,
     targets: Vec<(usize, f32)>,
-    cancelled: impl Fn() -> bool,
+    cancel: &AtomicBool,
 ) -> Result<ResizePlan, Error> {
     let source = if targets.is_empty() {
         None
     } else {
         Some(
-            crate::raster_source::compose_in_frames(
+            crate::raster_source::compose_in_frames_atomic(
                 plan.source_layers().ok_or(Error::InvalidInput)?,
                 plan.base_projection(),
                 plan.annotation_frame(),
-                &cancelled,
+                cancel,
             )
             .map_err(Error::Compute)?,
         )
     };
     let mut images = BTreeMap::new();
     for (index, sigma) in targets {
-        if cancelled() {
+        if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
         let image = if let Some(image) = images.get(&sigma.to_bits()) {
@@ -132,7 +131,7 @@ fn compute(
         } else {
             let layers = plan.source_layers().ok_or(Error::InvalidInput)?;
             let (width, height) = layers.size;
-            let image = BlurImage::prepare(
+            let image = BlurImage::prepare_atomic(
                 source.as_ref().ok_or(Error::InvalidInput)?,
                 layers.size,
                 blur::Region {
@@ -143,7 +142,7 @@ fn compute(
                 },
                 sigma,
                 plan.base_projection(),
-                &cancelled,
+                cancel,
             )
             .map_err(Error::Compute)?;
             images.insert(sigma.to_bits(), image.clone());
@@ -152,7 +151,7 @@ fn compute(
         plan.replace_blur(index, image)
             .map_err(|_| Error::InvalidInput)?;
     }
-    if cancelled() {
+    if cancel.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
     }
     Ok(plan)

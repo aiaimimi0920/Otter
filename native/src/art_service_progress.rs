@@ -55,7 +55,7 @@ impl Channel {
         drop(state);
         // Post only one Wake per unclaimed slot; continuous polling cannot accumulate unbounded UI messages.
         if wake {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.notify)()));
+            otter_core::unwind::catch_notify(&*self.notify);
         }
     }
     pub fn take(&self) -> Option<Update> {

@@ -28,6 +28,28 @@ fn surface_webp_child_lossless_alpha_and_wrong_mime() {
         assert_eq!((image.width, image.height), (2, 1));
         assert_eq!(&*image.pixels, &[0, 0, 255, 255, 0, 128, 0, 128]);
     }
+    // Cover every channel/alpha pair through the real worker, including opaque
+    // and transparent fast paths. Transparent RGB is not preserved by WebP.
+    let mut rgba = Vec::new();
+    let mut expected = Vec::new();
+    for a in 0..=255u8 {
+        for r in 0..=255u8 {
+            let (g, b) = (r.rotate_left(3), 255 - r);
+            rgba.extend_from_slice(&[r, g, b, a]);
+            let scale = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+            expected.extend_from_slice(&[scale(b), scale(g), scale(r), a]);
+        }
+    }
+    let mut encoded = Vec::new();
+    image_webp::WebPEncoder::new(&mut encoded)
+        .encode(&rgba, 256, 256, image_webp::ColorType::Rgba8)
+        .unwrap();
+    let image = Image::from_surface(&encoded, "image/webp", None, || false).unwrap();
+    assert_eq!((image.width, image.height), (256, 256));
+    for (i, (actual, expected)) in image.pixels.iter().zip(&expected).enumerate() {
+        assert_eq!(actual, expected, "byte {i}");
+    }
+    assert_eq!(image.pixels.len(), expected.len());
 }
 #[test]
 fn surface_webp_child_rgb_expands_in_place() {

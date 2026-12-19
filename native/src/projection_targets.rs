@@ -1,27 +1,36 @@
 //! Atomic send-target catalog validation; advertisements are not offline-send capability and create no requests.
 use super::{envelope, Error, MAX_JSON};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 #[path = "projection_target_routes.rs"]
 mod routes;
 pub use routes::Route;
 pub const MAX_TARGETS: usize = 64;
 pub const MAX_GROUPS: usize = 32;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
     Confirm,
     Auto,
 }
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+otter_core::impl_json_enum! {
+    for Policy { "confirm" => Confirm, "auto" => Auto }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     #[default]
     Complete,
     Partial,
     Busy,
     Unavailable,
+}
+otter_core::impl_json_enum! {
+    for Status {
+        "complete" => Complete,
+        "partial" => Partial,
+        "busy" => Busy,
+        "unavailable" => Unavailable,
+    }
 }
 #[derive(Debug)]
 pub struct Target {
@@ -44,13 +53,20 @@ impl Target {
         &self.route
     }
 }
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct Group {
     group_id: String,
     name: String,
     target_ids: Vec<String>,
     unavailable_count: usize,
+}
+otter_core::impl_json_object! {
+    for Group (allow_unknown) {
+        req "groupId" => group_id: String,
+        req "name" => name: String,
+        req "targetIds" => target_ids: Vec<String>,
+        req "unavailableCount" => unavailable_count: usize,
+    }
 }
 impl Group {
     pub fn id(&self) -> &str {
@@ -74,14 +90,22 @@ pub struct Directory {
     groups: Option<Vec<Group>>,
     users: Vec<User>,
 }
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct User {
     user_id: String,
     issuer: String,
     account_id: String,
     name: String,
     target_ids: Vec<String>,
+}
+otter_core::impl_json_object! {
+    for User (allow_unknown) {
+        req "userId" => user_id: String,
+        req "issuer" => issuer: String,
+        req "accountId" => account_id: String,
+        req "name" => name: String,
+        req "targetIds" => target_ids: Vec<String>,
+    }
 }
 impl User {
     pub fn id(&self) -> &str {
@@ -94,30 +118,68 @@ impl User {
         &self.target_ids
     }
 }
-#[derive(Deserialize)]
 struct Users {
     users: Vec<User>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Users (allow_unknown) {
+        req "users" => users: Vec<User>,
+    }
+}
 struct WireDirectory {
     targets: Vec<WireTarget>,
     peer_directory: PeerDirectory,
     groups: Vec<Group>,
     friends: Users,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for WireDirectory (allow_unknown) {
+        req "targets" => targets: Vec<WireTarget>,
+        req "peerDirectory" => peer_directory: PeerDirectory,
+        req "groups" => groups: Vec<Group>,
+        req "friends" => friends: Users,
+    }
+}
 struct PeerDirectory {
     status: Status,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for PeerDirectory (allow_unknown) {
+        req "status" => status: Status,
+    }
+}
 struct WireTarget {
     device_id: String,
     name: String,
     policy: Policy,
-    #[serde(flatten)]
     route: routes::Wire,
+}
+impl<'de> Deserialize<'de> for WireTarget {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        struct Base {
+            device_id: String,
+            name: String,
+            policy: Policy,
+        }
+        otter_core::impl_json_object! {
+            for Base (allow_unknown) {
+                req "deviceId" => device_id: String,
+                req "name" => name: String,
+                req "policy" => policy: Policy,
+            }
+        }
+        let raw = <&'de serde_json::value::RawValue>::deserialize(deserializer)?;
+        let s = raw.get();
+        let base: Base = serde_json::from_str(s).map_err(D::Error::custom)?;
+        let route: routes::Wire = serde_json::from_str(s).map_err(D::Error::custom)?;
+        Ok(Self {
+            device_id: base.device_id,
+            name: base.name,
+            policy: base.policy,
+            route,
+        })
+    }
 }
 impl Directory {
     pub fn origin(&self) -> &str {
@@ -140,11 +202,11 @@ impl Directory {
             return Err(Error::Limit);
         }
         let origin = envelope::canonical_origin(origin)?;
-        let wire: WireDirectory = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let wire: WireDirectory = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)?;
         if wire.targets.len() > MAX_TARGETS || wire.groups.len() > MAX_GROUPS {
             return Err(Error::Limit);
         }
-        let mut ids = BTreeSet::new();
+        let mut ids = HashSet::new();
         let mut targets = Vec::with_capacity(wire.targets.len());
         for target in wire.targets {
             if !envelope::identifier(&target.device_id) || !name_valid(&target.name, 1024, true) {
@@ -160,7 +222,7 @@ impl Directory {
                 policy: target.policy,
             });
         }
-        let mut groups = BTreeSet::new();
+        let mut groups = HashSet::new();
         for group in &wire.groups {
             if !envelope::identifier(&group.group_id)
                 || !name_valid(&group.name, 128, false)
@@ -171,13 +233,13 @@ impl Directory {
                 return Err(Error::Entry);
             }
             if !groups.insert(&group.group_id)
-                || group.target_ids.iter().collect::<BTreeSet<_>>().len() != group.target_ids.len()
+                || group.target_ids.iter().collect::<HashSet<_>>().len() != group.target_ids.len()
             {
                 return Err(Error::Duplicate);
             }
         }
         let users = wire.friends.users;
-        let mut user_ids = BTreeSet::new();
+        let mut user_ids = HashSet::new();
         if users.len() > 34 {
             return Err(Error::Limit);
         }
@@ -189,7 +251,7 @@ impl Directory {
                 || envelope::canonical_origin(&user.issuer).as_ref() != Ok(&user.issuer)
                 || user.target_ids.len() > MAX_TARGETS
                 || user.target_ids.iter().any(|id| !ids.contains(id))
-                || user.target_ids.iter().collect::<BTreeSet<_>>().len() != user.target_ids.len()
+                || user.target_ids.iter().collect::<HashSet<_>>().len() != user.target_ids.len()
             {
                 return Err(Error::Entry);
             }

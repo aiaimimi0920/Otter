@@ -3,12 +3,12 @@ use super::*;
 
 pub(super) fn original(image: &Image, flipped: (bool, bool), cancel: &AtomicBool) -> Result<Image> {
     // Call only on the first actual blur-resource request; without annotations, do not allocate a whole image just to undo base flips.
-    let pixels = crate::raster_flip::image_axes(
+    let pixels = crate::raster_flip::image_axes_atomic(
         &image.pixels,
         (image.width, image.height),
         flipped.0,
         flipped.1,
-        || cancel.load(Ordering::Acquire),
+        cancel,
     )
     .map_err(|error| {
         Error::new(

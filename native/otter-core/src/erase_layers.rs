@@ -60,6 +60,26 @@ impl Layers {
     }
 
     /// Inverse-map each layer's logical box; eraser widths remain document units and cancellation never publishes half-layer results.
+    #[inline(never)]
+    pub fn erase_in_frames_atomic(
+        &self,
+        mode: Mode,
+        points: &[Point],
+        width: f32,
+        base_projection: Option<crate::image_projection::Projection>,
+        annotation_frame: Option<crate::crop_geometry::Rect>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, EraseError> {
+        self.erase_in_frames(
+            mode,
+            points,
+            width,
+            base_projection,
+            annotation_frame,
+            crate::blur::cancel_check(cancel),
+        )
+    }
+
     pub fn erase_in_frames(
         &self,
         mode: Mode,
@@ -74,7 +94,7 @@ impl Layers {
         }
         let base = if mode == Mode::Content {
             match base_projection {
-                Some(frame) => erase::apply_in_projection(
+                Some(frame) => erase::frame::apply_in_projection_ref(
                     &self.base,
                     self.size,
                     points,
@@ -82,7 +102,7 @@ impl Layers {
                     frame,
                     &mut cancelled,
                 )?,
-                None => erase::apply(&self.base, self.size, points, width, &mut cancelled)?,
+                None => erase::apply_ref(&self.base, self.size, points, width, &mut cancelled)?,
             }
         } else {
             self.base.clone()
@@ -90,28 +110,21 @@ impl Layers {
         let annotations = self
             .annotations
             .as_ref()
-            .map(|image| match annotation_frame {
-                Some(frame) => erase::apply_in_frame(
+            .map(|image| {
+                let frame = annotation_frame.unwrap_or(crate::crop_geometry::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: self.size.0 as f64,
+                    height: self.size.1 as f64,
+                });
+                erase::frame::apply_in_frame_ref(
                     image,
                     self.annotation_dimensions(),
                     points,
                     width,
                     frame,
                     &mut cancelled,
-                ),
-                None => erase::apply_in_frame(
-                    image,
-                    self.annotation_dimensions(),
-                    points,
-                    width,
-                    crate::crop_geometry::Rect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: self.size.0 as f64,
-                        height: self.size.1 as f64,
-                    },
-                    &mut cancelled,
-                ),
+                )
             })
             .transpose()?;
         if cancelled() {

@@ -24,9 +24,10 @@ impl Application {
             if enabled {
                 Error::new(
                     error.code(),
-                    crate::ui_text::format(
+                    crate::ui_text::format1(
                         "action-naming-autosave-failed",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     ),
                 )
             } else {

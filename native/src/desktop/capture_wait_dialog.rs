@@ -1,9 +1,10 @@
 //! Modal capture waiting UI; set capture exclusion before starting workers, and keep pumping after cancellation until background resources are released.
 use crate::{
     capture_dynamic::{Mode, Outcome},
-    capture_job::{CaptureJob, PreparedCapture},
+    capture_job::{CaptureJob, PreparedCapture, RawCaptureJob},
     desktop::modal_shell::{self, controls::Style},
 };
+use otter_core::unwind::AnyResult;
 use std::cell::{Cell, RefCell};
 use windows::{
     core::HSTRING,
@@ -22,10 +23,11 @@ const USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
 const TIMER: usize = 0x4f66;
 type Factory<T> = Box<dyn FnOnce() -> std::io::Result<CaptureJob<T>>>;
-struct Input<T = Outcome> {
-    factory: RefCell<Option<Factory<T>>>,
-    job: RefCell<Option<CaptureJob<T>>>,
-    result: RefCell<Option<Result<Option<T>, String>>>,
+type RawFactory = Box<dyn FnOnce() -> std::io::Result<RawCaptureJob>>;
+
+pub(super) struct Common {
+    store_result: unsafe fn(*const Common, Result<Option<AnyResult>, String>),
+    has_result_fn: unsafe fn(*const Common) -> bool,
     cancelling: Cell<bool>,
     terminal: RefCell<Option<String>>,
     protect: bool,
@@ -33,23 +35,110 @@ struct Input<T = Outcome> {
     cancellable: bool,
     anchor: Option<RECT>,
     scene: layout::Scene,
+    factory: RefCell<Option<RawFactory>>,
+    job: RefCell<Option<RawCaptureJob>>,
 }
-impl<T> Input<T> {
+
+#[repr(C)]
+struct Input<T = Outcome> {
+    common: Common,
+    result: RefCell<Option<Result<Option<T>, String>>>,
+}
+impl<T> std::ops::Deref for Input<T> {
+    type Target = Common;
+    fn deref(&self) -> &Self::Target {
+        &self.common
+    }
+}
+impl<T> std::ops::DerefMut for Input<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.common
+    }
+}
+impl<T: Send + 'static> Input<T> {
+    unsafe fn op_has_result(p: *const Common) -> bool {
+        (*(p as *const Self)).result.borrow().is_some()
+    }
+    unsafe fn op_store_result(p: *const Common, res: Result<Option<AnyResult>, String>) {
+        let mapped =
+            res.map(|opt| opt.map(|any| *any.downcast::<T>().expect("capture modal output")));
+        (*(p as *const Self)).result.replace(Some(mapped));
+    }
     fn new(factory: Factory<T>, protect: bool) -> Self {
         Self {
-            factory: RefCell::new(Some(factory)),
-            job: RefCell::new(None),
+            common: Common {
+                store_result: Self::op_store_result,
+                has_result_fn: Self::op_has_result,
+                cancelling: Cell::new(false),
+                terminal: RefCell::new(None),
+                protect,
+                quiet: false,
+                cancellable: true,
+                anchor: None,
+                scene: layout::Scene::Capture,
+                factory: RefCell::new(Some(Box::new(move || factory().map(CaptureJob::into_raw)))),
+                job: RefCell::new(None),
+            },
             result: RefCell::new(None),
-            cancelling: Cell::new(false),
-            terminal: RefCell::new(None),
-            protect,
-            quiet: false,
-            cancellable: true,
-            anchor: None,
-            scene: layout::Scene::Capture,
         }
     }
 }
+
+impl Common {
+    pub(super) unsafe fn has_result(&self) -> bool {
+        (self.has_result_fn)(self)
+    }
+    fn start(&self) -> Option<Result<(), String>> {
+        let factory = self.factory.borrow_mut().take()?;
+        Some(match factory() {
+            Ok(job) => {
+                self.job.replace(Some(job));
+                Ok(())
+            }
+            Err(error) => Err(error.to_string()),
+        })
+    }
+    unsafe fn poll_ready(&self) -> bool {
+        let ready = self
+            .job
+            .borrow_mut()
+            .as_mut()
+            .and_then(RawCaptureJob::take_ready);
+        let Some(result) = ready else {
+            return false;
+        };
+        let result = if let Some(error) = self.terminal.borrow_mut().take() {
+            Err(error)
+        } else if self.cancelling.get() {
+            Ok(None)
+        } else {
+            result.map(Some)
+        };
+        (self.store_result)(self, result);
+        self.job.borrow_mut().take();
+        true
+    }
+    unsafe fn fail(&self, error: String) {
+        (self.store_result)(self, Err(error));
+        self.job.borrow_mut().take();
+    }
+    fn cancel_job(&self) {
+        if let Some(job) = self.job.borrow().as_ref() {
+            job.cancel();
+        }
+    }
+    pub(super) fn drop_job(&self) {
+        self.job.borrow_mut().take();
+    }
+    pub(super) fn completion_handle(&self) -> Option<HANDLE> {
+        use std::os::windows::io::AsRawHandle;
+        self.job
+            .borrow()
+            .as_ref()
+            .and_then(|job| job.completion_handle().map(|h| HANDLE(h.as_raw_handle())))
+    }
+}
+
 /// The caller ensures one active request, hides original windows, and revalidates document/window generations on return; this function publishes no screenshots.
 ///
 /// # Safety
@@ -141,7 +230,7 @@ pub(in crate::desktop) unsafe fn publish_video_near<T: Send + 'static>(
 ) -> Result<Option<T>, String> {
     let published = std::sync::Arc::new(std::sync::Mutex::new(None));
     let receipt = published.clone();
-    let result = stage_video_near(owner, anchor, true, move |cancel| {
+    let result = stage_video_near::<()>(owner, anchor, true, move |cancel| {
         let output = work(cancel)?;
         *receipt.lock().map_err(|error| error.to_string())? = Some(output);
         Ok(())
@@ -165,62 +254,59 @@ pub(in crate::desktop) unsafe fn run_quiet<T: Send + 'static>(
     run(owner, input)
 }
 unsafe fn run<T>(owner: HWND, input: Input<T>) -> Result<Option<T>, String> {
+    run_common(owner, &input.common)?;
+    input.result.into_inner().unwrap_or(Ok(None))
+}
+#[inline(never)]
+unsafe fn run_common(owner: HWND, input: &Common) -> Result<(), String> {
     if input.quiet {
-        hidden::run(owner, &input)?;
-        input.job.borrow_mut().take();
-        return input.result.into_inner().unwrap_or(Ok(None));
+        let res = hidden::run(owner, input);
+        input.drop_job();
+        return res;
     }
     let template = layout::template_for(input.scene);
     let result = DialogBoxIndirectParamW(
         None,
         template.as_ptr().cast(),
         Some(owner),
-        Some(procedure::<T>),
-        LPARAM(&input as *const _ as isize),
+        Some(raw_procedure),
+        LPARAM(input as *const _ as isize),
     );
     // The task owner still cancels and joins on dialog-creation failure, external destruction, and similar paths.
-    input.job.borrow_mut().take();
+    input.drop_job();
     if result == -1 {
         return Err(windows::core::Error::from_win32().to_string());
     }
-    input.result.into_inner().unwrap_or(Ok(None))
+    Ok(())
 }
-unsafe fn finish<T>(hwnd: HWND, input: &Input<T>, result: Result<Option<T>, String>) {
+unsafe fn finish_error(hwnd: HWND, input: &Common, error: String) {
     let _ = KillTimer(Some(hwnd), TIMER);
-    input.result.replace(Some(result));
-    input.job.borrow_mut().take();
+    input.fail(error);
     if !input.quiet {
         let _ = EndDialog(hwnd, 1);
     }
 }
-unsafe fn poll<T>(hwnd: HWND, input: &Input<T>) {
-    let result = input
-        .job
-        .borrow_mut()
-        .as_mut()
-        .and_then(CaptureJob::take_ready);
-    if let Some(result) = result {
-        let result = if let Some(error) = input.terminal.borrow_mut().take() {
-            Err(error)
-        } else if input.cancelling.get() {
-            Ok(None)
-        } else {
-            result.map(Some)
-        };
-        finish(hwnd, input, result);
+pub(super) unsafe fn poll(hwnd: HWND, input: &Common) {
+    if input.poll_ready() {
+        let _ = KillTimer(Some(hwnd), TIMER);
+        if !input.quiet {
+            let _ = EndDialog(hwnd, 1);
+        }
     }
 }
-unsafe fn cancel<T>(hwnd: HWND, input: &Input<T>, error: Option<&str>) {
-    if !input.cancellable || input.result.borrow().is_some() {
+pub(super) unsafe fn cancel(hwnd: HWND, input: &Common, error: Option<&str>) {
+    if !input.cancellable || input.has_result() {
         return;
     }
     input.cancelling.set(true);
     if let Some(error) = error {
         input.terminal.replace(Some(error.to_owned()));
     }
-    if let Some(job) = input.job.borrow().as_ref() {
-        job.cancel();
-    }
+    input.cancel_job();
+    show_cancelling(hwnd);
+    poll(hwnd, input);
+}
+unsafe fn show_cancelling(hwnd: HWND) {
     let _ = SetDlgItemTextW(
         hwnd,
         103,
@@ -230,83 +316,83 @@ unsafe fn cancel<T>(hwnd: HWND, input: &Input<T>, error: Option<&str>) {
         let _ = EnableWindow(button, false);
     }
     modal_shell::present_atomic(hwnd);
-    poll(hwnd, input);
 }
+// No task borrow may span a window call. Exclusion must be verified before
+// the caller takes the factory, even for an initially hidden dialog.
+unsafe fn initialize(
+    hwnd: HWND,
+    protect: bool,
+    anchor: Option<RECT>,
+    cancellable: bool,
+) -> Result<(), String> {
+    if protect {
+        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+            .map_err(|error| format!("Cannot exclude capture dialog: {error}"))?;
+        let mut affinity = 0;
+        if GetWindowDisplayAffinity(hwnd, &mut affinity).is_err()
+            || affinity != WDA_EXCLUDEFROMCAPTURE.0
+        {
+            return Err("Capture dialog exclusion was not applied".into());
+        }
+    }
+    let _ = modal_shell::install(hwnd, &[], &[], &[2]);
+    layout::place_dialog(hwnd, anchor);
+    if !cancellable {
+        if let Ok(button) = GetDlgItem(Some(hwnd), 2) {
+            let _ = EnableWindow(button, false);
+        }
+    }
+    Ok(())
+}
+unsafe fn draw_item(hwnd: HWND, item: &DRAWITEMSTRUCT, cancelling: bool) -> isize {
+    match item.CtlID {
+        103 => layout::draw_status(hwnd, item, cancelling),
+        2 => modal_shell::controls::draw(item, Style::Ghost, modal_shell::BG_CARD),
+        _ => return 0,
+    }
+    1
+}
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 unsafe extern "system" fn procedure<T>(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    raw_procedure(hwnd, message, wp, lp)
+}
+pub(super) unsafe extern "system" fn raw_procedure(
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> isize {
     if let Some(res) = modal_shell::handle_chrome(hwnd, message, wp, lp, &layout::CARDS, None) {
         return res;
     }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
     }
-    let pointer = GetWindowLongPtrW(hwnd, USER) as *const Input<T>;
+    let pointer = GetWindowLongPtrW(hwnd, USER) as *const Common;
     let Some(input) = pointer.as_ref() else {
         return 0;
     };
-    if message == WM_DRAWITEM && lp.0 != 0 {
-        let item = &*(lp.0 as *const DRAWITEMSTRUCT);
-        match item.CtlID {
-            103 => {
-                layout::draw_status(hwnd, item, input.cancelling.get());
-                return 1;
-            }
-            2 => {
-                modal_shell::controls::draw(item, Style::Ghost, modal_shell::BG_CARD);
-                return 1;
-            }
-            _ => {}
-        }
-    }
     match message {
+        WM_DRAWITEM if lp.0 != 0 => draw_item(
+            hwnd,
+            &*(lp.0 as *const DRAWITEMSTRUCT),
+            input.cancelling.get(),
+        ),
         WM_INITDIALOG => {
-            if input.protect {
-                if let Err(error) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
-                    finish(
-                        hwnd,
-                        input,
-                        Err(format!("Cannot exclude capture dialog: {error}")),
-                    );
-                    return 1;
-                }
-                let mut affinity = 0;
-                if GetWindowDisplayAffinity(hwnd, &mut affinity).is_err()
-                    || affinity != WDA_EXCLUDEFROMCAPTURE.0
-                {
-                    finish(
-                        hwnd,
-                        input,
-                        Err("Capture dialog exclusion was not applied".into()),
-                    );
-                    return 1;
-                }
+            if let Err(error) = initialize(hwnd, input.protect, input.anchor, input.cancellable) {
+                finish_error(hwnd, input, error);
+                return 1;
             }
-            let _ = modal_shell::install(hwnd, &[], &[], &[2]);
-            layout::place_dialog(hwnd, input.anchor);
-            if !input.cancellable {
-                if let Ok(button) = GetDlgItem(Some(hwnd), 2) {
-                    let _ = EnableWindow(button, false);
-                }
-            }
-            let factory = input.factory.borrow_mut().take();
-            let Some(factory) = factory else {
+            let Some(started) = input.start() else {
                 return 1;
             };
-            match factory() {
-                Ok(job) => {
-                    input.job.replace(Some(job));
-                }
-                Err(error) => {
-                    finish(hwnd, input, Err(error.to_string()));
-                    return 1;
-                }
+            if let Err(error) = started {
+                finish_error(hwnd, input, error);
+                return 1;
             }
             // Visible waiting dialogs retain their original timer; ordinary region captures wait directly for the original worker thread.
             if !input.quiet && SetTimer(Some(hwnd), TIMER, 25, None) == 0 {
-                finish(
-                    hwnd,
-                    input,
-                    Err("Cannot create capture completion timer".into()),
-                );
+                finish_error(hwnd, input, "Cannot create capture completion timer".into());
             }
             1
         }
@@ -328,7 +414,7 @@ unsafe extern "system" fn procedure<T>(hwnd: HWND, message: u32, wp: WPARAM, lp:
         }
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), TIMER);
-            input.job.borrow_mut().take();
+            input.drop_job();
             SetWindowLongPtrW(hwnd, USER, 0);
             1
         }

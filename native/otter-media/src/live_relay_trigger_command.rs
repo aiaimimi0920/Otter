@@ -1,14 +1,22 @@
 //! Explicit trigger-configuration intent; evaluates no conditions, contains no credentials, and fixes Surface identity to this actual viewing host.
 use crate::live_relay_trigger_registration::{Binding, Condition, Error, Registration, Target};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 pub const MAX_TEXT: usize = 16 * 1024;
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Command {
     pub binding_id: String,
     pub enabled: bool,
     pub condition: Condition,
     pub target: Target,
+}
+otter_core::impl_json_object! {
+    for Command (deny_unknown) {
+        req "bindingId" => binding_id: String,
+        req "enabled" => enabled: bool,
+        req "condition" => condition: Condition,
+        req "target" => target: Target,
+    }
 }
 #[cfg(test)]
 #[path = "live_relay_trigger_command_tests.rs"]

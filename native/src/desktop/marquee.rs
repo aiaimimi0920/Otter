@@ -98,7 +98,7 @@ impl Canvas {
             })
             .collect();
         indices.extend(drag.initial);
-        indices.sort_unstable();
+        otter_core::sort::usizes(&mut indices);
         indices.dedup();
         let revision = self.editor.revision();
         self.selected = indices.first().map(|index| (*index, revision));

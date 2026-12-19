@@ -1,8 +1,8 @@
 //! Cross-process stable-root structure notifications; request child UI-owner scene replacement only after subscription completes.
 use super::*;
+use otter_core::channel::{sync_channel, SyncSender};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc::{sync_channel, SyncSender},
     Arc,
 };
 use windows::core::{implement, Ref};

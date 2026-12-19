@@ -19,32 +19,42 @@ pub fn merge(
         Map::new()
     };
     let mut trigger = object(config.remove("triggerMode"));
-    trigger.insert("upstreamDriven".into(), execution.upstream_driven.into());
-    trigger.insert("paramDriven".into(), execution.param_driven.into());
+    otter_core::btree::json_put(
+        &mut trigger,
+        "upstreamDriven",
+        execution.upstream_driven.into(),
+    );
+    otter_core::btree::json_put(&mut trigger, "paramDriven", execution.param_driven.into());
     let mut propagation = object(config.remove("propagation"));
-    propagation.insert("listenUpstream".into(), execution.listen_upstream.into());
-    propagation.insert(
-        "notifyDownstream".into(),
+    otter_core::btree::json_put(
+        &mut propagation,
+        "listenUpstream",
+        execution.listen_upstream.into(),
+    );
+    otter_core::btree::json_put(
+        &mut propagation,
+        "notifyDownstream",
         execution.notify_downstream.into(),
     );
-    config.insert("triggerMode".into(), trigger.into());
-    config.insert("propagation".into(), propagation.into());
+    otter_core::btree::json_put(&mut config, "triggerMode", trigger.into());
+    otter_core::btree::json_put(&mut config, "propagation", propagation.into());
     match execution.expanded {
         Some(value) => {
-            config.insert("__expanded".into(), value.into());
+            otter_core::btree::json_put(&mut config, "__expanded", value.into());
         }
         None => {
             config.remove("__expanded");
         }
     }
-    let params: Map<String, Value> = parameters
-        .entries()
-        .filter_map(|(id, value)| value.map(|value| (id.to_owned(), value.clone())))
-        .collect();
-    window.insert("type".into(), "art".into());
-    window.insert("artId".into(), parameters.art_id().into());
-    window.insert("params".into(), params.into());
-    window.insert("executionConfig".into(), config.into());
+    let params = otter_core::btree::json_map(
+        parameters
+            .entries()
+            .filter_map(|(id, value)| value.map(|value| (id.to_owned(), value.clone()))),
+    );
+    otter_core::btree::json_put(&mut window, "type", "art".into());
+    otter_core::btree::json_put(&mut window, "artId", parameters.art_id().into());
+    otter_core::btree::json_put(&mut window, "params", params.into());
+    otter_core::btree::json_put(&mut window, "executionConfig", config.into());
     window
 }
 fn object(value: Option<Value>) -> Map<String, Value> {

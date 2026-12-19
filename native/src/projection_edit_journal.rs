@@ -1,7 +1,7 @@
 //! Edit write-ahead journal: per-profile exclusivity, full disk CAS, single in-flight request; network replies never automatically confirm workspace saving.
 use super::{Document, Objects, Request, Route};
 use crate::{pixels::Pixels, session_projection_scope::Scope};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -35,13 +35,21 @@ pub enum Error {
     Busy,
     Stopped,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Context {
     scope: Scope,
     unit: String,
     origin: String,
     device: String,
+}
+otter_core::impl_json_object! {
+    for Context (deny_unknown) {
+        req "scope" => scope: Scope,
+        req "unit" => unit: String,
+        req "origin" => origin: String,
+        req "device" => device: String,
+    }
 }
 impl Context {
     pub fn new(scope: Scope, unit: &str, origin: &str, device: &str) -> Result<Self, Error> {
@@ -325,7 +333,7 @@ impl Ticket {
         if self.rejection().is_some() {
             return Err(Error::Changed);
         }
-        let bytes = serde_json::to_vec(&document).map_err(|_| Error::Format)?;
+        let bytes = otter_core::json_utf8::to_vec(&document).map_err(|_| Error::Format)?;
         self.request()
             .response(&bytes, self.previous())
             .map_err(|_| Error::Changed)?;

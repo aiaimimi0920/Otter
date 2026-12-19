@@ -1,11 +1,11 @@
 //! Bounded background work and publication authority shared by the silent capture actions.
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     cell::Cell,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    thread::{self, JoinHandle},
 };
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
@@ -121,10 +121,7 @@ impl<T: Send + 'static> Jobs<T> {
         }
         let stop = Arc::new(Stop::default());
         let worker_stop = stop.clone();
-        match thread::Builder::new()
-            .name(name.into())
-            .spawn(move || run(&worker_stop))
-        {
+        match spawn_typed(name, move || run(&worker_stop)) {
             Ok(worker) => {
                 self.active = Some(Job {
                     owner,
@@ -197,6 +194,6 @@ pub(super) fn wait_finished(mut pending: impl FnMut() -> bool) {
             std::time::Instant::now() < end,
             "silent capture worker timed out"
         );
-        thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }

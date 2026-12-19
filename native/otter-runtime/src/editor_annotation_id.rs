@@ -69,15 +69,13 @@ impl Editor {
             return Err(EditError::InvalidPoint);
         }
         let mut seen = std::collections::HashSet::with_capacity(ids.len());
-        let prepared = ids
-            .iter()
-            .map(|id| {
-                if !seen.insert(id.as_str()) {
-                    return Err(EditError::InvalidPoint);
-                }
-                AnnotationId::restored(id)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut prepared = Vec::with_capacity(ids.len());
+        for id in ids {
+            if !seen.insert(id.as_str()) {
+                return Err(EditError::InvalidPoint);
+            }
+            prepared.push(AnnotationId::restored(id)?);
+        }
         for (stroke, id) in self.elements.iter_mut().zip(prepared) {
             stroke.annotation_id = id;
         }

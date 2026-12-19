@@ -161,7 +161,7 @@ fn evict_from_snapshot(
         }
     }
     let target = u128::from((max / 2).min(max - incoming));
-    candidates.sort_by(|left, right| {
+    candidates.sort_unstable_by(|left, right| {
         left.record
             .created
             .cmp(&right.record.created)

@@ -3,7 +3,7 @@ use super::*;
 use crate::{surface_container::Measured, surface_grid};
 pub(super) struct Cache {
     // NativeMeasure's Styles borrow a fixed scene; use node addresses only within that owner without dereferencing or reusing across scenes.
-    values: BTreeMap<(usize, [u32; 2]), Intrinsic>,
+    values: HashMap<(usize, [u32; 2]), Intrinsic>,
     misses: usize,
 }
 impl Cache {
@@ -12,7 +12,7 @@ impl Cache {
         while let Some(node) = pending.pop() {
             if node.kind() == Kind::Grid {
                 return Some(Self {
-                    values: BTreeMap::new(),
+                    values: HashMap::new(),
                     misses: 0,
                 });
             }

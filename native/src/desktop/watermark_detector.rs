@@ -3,6 +3,7 @@ use crate::desktop::{clipboard, clipboard_dib, image::Image};
 use crate::pixels::Pixels;
 use crate::ui_text::text as tr;
 use otter_core::invisible_watermark::{self, Detection};
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     fs::File,
     io::{Cursor, Read},
@@ -11,7 +12,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 use windows::{
     core::{w, PCWSTR, PWSTR},
@@ -69,13 +69,7 @@ fn decode_webp_bytes(bytes: &[u8]) -> Option<Image> {
     let mut bgra = vec![0u8; count];
     dec.read_image(&mut bgra[..buf_size]).ok()?;
     if has_alpha {
-        for pixel in bgra.chunks_exact_mut(4) {
-            let a = u32::from(pixel[3]);
-            pixel.swap(0, 2);
-            for channel in &mut pixel[..3] {
-                *channel = ((u32::from(*channel) * a + 127) / 255) as u8;
-            }
-        }
+        otter_core::pixel_alpha::premultiply_rgba_to_pbgra_in_place(&mut bgra);
     } else {
         // Walk backwards so expanding an RGB pixel cannot clobber unread input.
         for index in (0..count / 4).rev() {
@@ -159,13 +153,11 @@ impl Job {
         let admission = Active::acquire(gate).ok_or("watermark-detect-busy")?;
         let stop = Arc::new(AtomicBool::new(false));
         let signal = stop.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-watermark-detector".into())
-            .spawn(move || {
-                let _admission = admission;
-                work(&signal)
-            })
-            .map_err(|_| "watermark-detect-worker-failed")?;
+        let worker = spawn_typed("otter-watermark-detector", move || {
+            let _admission = admission;
+            work(&signal)
+        })
+        .map_err(|_| "watermark-detect-worker-failed")?;
         Ok(Self {
             stop,
             worker: Some(worker),
@@ -194,7 +186,7 @@ impl Drop for Job {
 }
 
 fn detect(input: Input, key: &str, stop: &AtomicBool) -> Outcome {
-    let stopped = || stop.load(Ordering::Acquire);
+    let stopped = crate::blur::cancel_check(stop);
     if stopped() {
         return Ok(None);
     }

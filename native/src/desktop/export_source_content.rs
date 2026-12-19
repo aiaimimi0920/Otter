@@ -1,18 +1,26 @@
 //! Propagated content frames alter base-image layout only; annotations, borders, and output resolution still belong to the full visible frame.
 use super::*;
 use crate::session_window::{Rect as SavedRect, Window};
-use serde::Deserialize;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Propagation {
     upstream_source_frame: Option<SourceSize>,
     upstream_content_frame: Option<SavedRect>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Propagation (allow_unknown) {
+        def "upstreamSourceFrame" => upstream_source_frame: Option<SourceSize>,
+        def "upstreamContentFrame" => upstream_content_frame: Option<SavedRect>,
+    }
+}
 struct SourceSize {
     w: f64,
     h: f64,
+}
+otter_core::impl_json_object! {
+    for SourceSize (allow_unknown) {
+        req "w" => w: f64,
+        req "h" => h: f64,
+    }
 }
 
 impl Frame {
@@ -53,8 +61,17 @@ impl Frame {
             )
         } else if let Some(legacy) = edit.get("cropRect").filter(|value| !value.is_null()) {
             // Legacy contracts without sourceSize sample natural pixels and stretch into content bounds.
-            let legacy = SavedRect::deserialize(legacy)
-                .map_err(|_| Error::new(E_INVALIDARG, "Invalid legacy pixel crop"))?;
+            let legacy = legacy
+                .as_object()
+                .and_then(|obj| {
+                    Some(SavedRect {
+                        x: obj.get("x")?.as_f64()?,
+                        y: obj.get("y")?.as_f64()?,
+                        w: obj.get("w")?.as_f64()?,
+                        h: obj.get("h")?.as_f64()?,
+                    })
+                })
+                .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid legacy pixel crop"))?;
             if !legacy.valid() {
                 return Err(Error::new(
                     E_INVALIDARG,

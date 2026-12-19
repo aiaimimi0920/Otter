@@ -1,8 +1,11 @@
 //! Private Canvas pixel frames: check dimensions/totals upfront; PNG is only lossless interprocess encoding, never a resource URL.
 use super::invalid;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+};
 pub(crate) const MAX_CANVASES: usize = 8;
 pub(crate) const MAX_PIXELS: usize = 4 * 1024 * 1024;
 pub(crate) const TOTAL_BYTES: usize = 32 * 1024 * 1024;
@@ -21,13 +24,20 @@ impl io::Write for Encoded {
         Ok(())
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct CanvasFrame {
     pub id: String,
     pub width: u32,
     pub height: u32,
     pub png: String,
+}
+otter_core::impl_json_object! {
+    for CanvasFrame (deny_unknown) {
+        req "id" => id: String,
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "png" => png: String,
+    }
 }
 pub(crate) fn bytes(size: [u32; 2]) -> io::Result<usize> {
     if size.iter().any(|v| *v > 4096) {
@@ -44,12 +54,21 @@ pub(crate) fn bytes(size: [u32; 2]) -> io::Result<usize> {
 pub(crate) fn scene(value: &serde_json::Value) -> io::Result<crate::surface_scene::Scene> {
     let mut scene =
         crate::surface_scene::Scene::parse(&super::encode(value)?).map_err(|_| invalid())?;
-    let mut sizes = BTreeMap::new();
+    let mut sizes = HashMap::new();
     let mut pending = vec![scene.root()];
     let mut total = 0;
     while let Some(node) = pending.pop() {
         if let Some(value) = node.props().get("_canvas") {
-            let size: [u32; 2] = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+            let dims = value
+                .as_array()
+                .filter(|arr| arr.len() == 2)
+                .ok_or_else(invalid)?;
+            let dim = |v: &serde_json::Value| {
+                v.as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(invalid)
+            };
+            let size = [dim(&dims[0])?, dim(&dims[1])?];
             total += bytes(size)?;
             if node.kind() != crate::surface_scene::Kind::Image
                 || sizes.len() >= MAX_CANVASES
@@ -69,7 +88,7 @@ pub(crate) fn images(
     scene: &crate::surface_scene::Scene,
     frames: Vec<CanvasFrame>,
 ) -> io::Result<BTreeMap<String, crate::image_decode::Image>> {
-    let mut scratch = BTreeMap::new();
+    let mut scratch = HashMap::new();
     images_cached(scene, frames, &mut scratch)
 }
 /// Performance audit optimization (Tier 2.3):
@@ -79,25 +98,26 @@ pub(crate) fn images(
 pub(crate) fn images_cached(
     scene: &crate::surface_scene::Scene,
     frames: Vec<CanvasFrame>,
-    cache: &mut BTreeMap<String, ([u32; 2], String, crate::image_decode::Image)>,
+    cache: &mut HashMap<String, ([u32; 2], String, crate::image_decode::Image)>,
 ) -> io::Result<BTreeMap<String, crate::image_decode::Image>> {
     if frames.len() > MAX_CANVASES {
         return Err(invalid());
     }
-    let mut expected = BTreeMap::new();
+    let mut expected = HashMap::new();
     let mut pending = vec![scene.root()];
     while let Some(node) = pending.pop() {
         if let Some(size) = node.canvas_size() {
-            expected.insert(node.id().to_owned(), size);
+            expected.insert(node.id(), size);
         }
         pending.extend(node.children());
     }
     let mut output = BTreeMap::new();
-    let mut next_cache = BTreeMap::new();
+    let mut next_cache = HashMap::new();
     let mut total = 0;
     for frame in frames {
         let size = [frame.width, frame.height];
-        if expected.remove(&frame.id) != Some(size) || frame.png.len() > MAX_PNG * 4 / 3 + 4 {
+        if expected.remove(frame.id.as_str()) != Some(size) || frame.png.len() > MAX_PNG * 4 / 3 + 4
+        {
             return Err(invalid());
         }
         let count = bytes(size)?;
@@ -175,7 +195,7 @@ pub(crate) fn encode(size: [u32; 2], mut pixels: Vec<u8>) -> io::Result<String> 
     otter_core::pixel_alpha::unpremultiply_pbgra_to_rgba_in_place(&mut pixels);
     let mut output = Encoded(Vec::new());
     {
-        let mut encoder = png::Encoder::new(&mut output, size[0], size[1]);
+        let mut encoder = png::Encoder::new(&mut output as &mut dyn io::Write, size[0], size[1]);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         // Fast tries every filter per row by default and may exhaust 250ms on large debug images; Up is also lossless and bounded.

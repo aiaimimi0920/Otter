@@ -8,6 +8,7 @@ use crate::{
     live_texture::Texture,
     loom_bridge_stream::Interrupt,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
     os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
@@ -15,7 +16,6 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
-    thread::JoinHandle,
 };
 use windows::Win32::{
     Foundation::HANDLE,
@@ -257,32 +257,29 @@ impl Runtime {
             }
         }));
         let worker = signal.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-live-source".into())
-            .spawn(move || {
-                *worker.worker.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(std::thread::current());
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run(config, &lease, publication, consumer, &budget, &worker)
-                }))
-                .unwrap_or(Outcome {
-                    exit: Exit::Panicked,
-                    cleanup: Cleanup::Unconfirmed,
-                });
-                // Configuration/preauthorization early returns or panics also revoke the input bridge, never leaving exclusive Session-input eligibility behind.
-                worker.stop();
-                worker
-                    .socket
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
-                worker
-                    .worker
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
-                result
-            })?;
+        let thread = spawn_typed("otter-live-source", move || {
+            *worker.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
+            let result = otter_core::unwind::catch_once(|| {
+                run(config, &lease, publication, consumer, &budget, &worker)
+            })
+            .unwrap_or(Outcome {
+                exit: Exit::Panicked,
+                cleanup: Cleanup::Unconfirmed,
+            });
+            // Configuration/preauthorization early returns or panics also revoke the input bridge, never leaving exclusive Session-input eligibility behind.
+            worker.stop();
+            worker
+                .socket
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            worker
+                .worker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            result
+        })?;
         Ok(Self {
             signal,
             thread: Some(thread),
@@ -374,6 +371,7 @@ pub(crate) fn now() -> Result<u64, Exit> {
         .and_then(|v| u64::try_from(v.as_millis()).ok())
         .ok_or(Exit::Lease)
 }
+#[inline(never)]
 fn run(
     config: Config,
     lease: &Lease,

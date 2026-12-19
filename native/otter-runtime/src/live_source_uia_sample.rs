@@ -1,7 +1,7 @@
 //! Exact UIA property/Pattern reads; no Invoke execution/value writes, no truncation presented as exact, and no password reads.
 use super::*;
 use ring::digest::{digest, SHA256};
-use serde_json::{json, Value};
+use serde_json::Value;
 fn text(value: BSTR, limit: usize) -> Result<Option<String>> {
     if value.len() > limit * 2 {
         return Err(Error::from(E_BOUNDS));
@@ -69,10 +69,15 @@ pub(super) unsafe fn read(
     let id = if is_root {
         "uia:source".into()
     } else {
-        let stable = json!({"automationId":locator.automation_id,"name":if locator.automation_id.is_none(){locator.name.as_deref()}else{None},"controlType":locator.control_type,"ancestorPath":locator.ancestor_path});
+        let stable = otter_core::json_obj_lit! {
+            "automationId" => locator.automation_id.as_deref(),
+            "name" => if locator.automation_id.is_none() { locator.name.as_deref() } else { None },
+            "controlType" => locator.control_type.as_str(),
+            "ancestorPath" => locator.ancestor_path.as_slice(),
+        };
         let hash = digest(
             &SHA256,
-            &serde_json::to_vec(&stable).map_err(|_| Error::from(E_FAIL))?,
+            &otter_core::json_utf8::to_vec(&stable).map_err(|_| Error::from(E_FAIL))?,
         );
         format!(
             "uia:{}",
@@ -92,12 +97,26 @@ unsafe fn values(e: &IUIAutomationElement, locator: &Locator, root: RECT) -> Res
     if width <= 0. || height <= 0. {
         return Err(Error::from(E_INVALIDARG));
     }
-    let mut value = json!({"enabled":e.CurrentIsEnabled()?.as_bool(),"offscreen":e.CurrentIsOffscreen()?.as_bool(),
-        "focused":e.CurrentHasKeyboardFocus()?.as_bool(),"anchor":{"coordinateSpace":"source_window",
-        "screenBounds":{"x":rect.left,"y":rect.top,"width":rect.right-rect.left,"height":rect.bottom-rect.top},
-        "normalizedBounds":{"x":((f64::from(rect.left)-f64::from(root.left))/width).clamp(0.,1.),
-        "y":((f64::from(rect.top)-f64::from(root.top))/height).clamp(0.,1.),
-        "width":(f64::from(rect.right-rect.left)/width).clamp(0.,1.),"height":(f64::from(rect.bottom-rect.top)/height).clamp(0.,1.)}}});
+    let mut map = otter_core::json_map_lit! {
+        "enabled" => e.CurrentIsEnabled()?.as_bool(),
+        "offscreen" => e.CurrentIsOffscreen()?.as_bool(),
+        "focused" => e.CurrentHasKeyboardFocus()?.as_bool(),
+        "anchor" => otter_core::json_obj_lit! {
+            "coordinateSpace" => "source_window",
+            "screenBounds" => otter_core::json_obj_lit! {
+                "x" => rect.left,
+                "y" => rect.top,
+                "width" => rect.right - rect.left,
+                "height" => rect.bottom - rect.top,
+            },
+            "normalizedBounds" => otter_core::json_obj_lit! {
+                "x" => ((f64::from(rect.left) - f64::from(root.left)) / width).clamp(0., 1.),
+                "y" => ((f64::from(rect.top) - f64::from(root.top)) / height).clamp(0., 1.),
+                "width" => (f64::from(rect.right - rect.left) / width).clamp(0., 1.),
+                "height" => (f64::from(rect.bottom - rect.top) / height).clamp(0., 1.),
+            },
+        },
+    };
     let mut patterns = Vec::new();
     if available(e, UIA_IsInvokePatternAvailablePropertyId)? {
         patterns.push("invoke");
@@ -109,22 +128,43 @@ unsafe fn values(e: &IUIAutomationElement, locator: &Locator, root: RECT) -> Res
         if [current, minimum, maximum].iter().any(|n| !n.is_finite()) {
             return Err(Error::from(E_INVALIDARG));
         }
-        value["rangeValue"] = json!({"value":current,"minimum":minimum,"maximum":maximum,"readOnly":p.CurrentIsReadOnly()?.as_bool()});
+        otter_core::btree::put_json(
+            &mut map,
+            "rangeValue",
+            otter_core::json_obj_lit! {
+                "value" => current,
+                "minimum" => minimum,
+                "maximum" => maximum,
+                "readOnly" => p.CurrentIsReadOnly()?.as_bool(),
+            },
+        );
         patterns.push("range_value");
     }
     if available(e, UIA_IsValuePatternAvailablePropertyId)? {
         let p: IUIAutomationValuePattern = e.GetCurrentPatternAs(UIA_ValuePatternId)?;
-        value["value"] = json!({"text":text(p.CurrentValue()?,4096)?.unwrap_or_default(),"readOnly":p.CurrentIsReadOnly()?.as_bool()});
+        otter_core::btree::put_json(
+            &mut map,
+            "value",
+            otter_core::json_obj_lit! {
+                "text" => text(p.CurrentValue()?, 4096)?.unwrap_or_default(),
+                "readOnly" => p.CurrentIsReadOnly()?.as_bool(),
+            },
+        );
         patterns.push("value");
     }
     if available(e, UIA_IsTogglePatternAvailablePropertyId)? {
         let p: IUIAutomationTogglePattern = e.GetCurrentPatternAs(UIA_TogglePatternId)?;
-        value["toggleState"] = json!(match p.CurrentToggleState()? {
-            v if v == ToggleState_Off => "off",
-            v if v == ToggleState_On => "on",
-            v if v == ToggleState_Indeterminate => "indeterminate",
-            _ => return Err(Error::from(E_INVALIDARG)),
-        });
+        otter_core::btree::put_json(
+            &mut map,
+            "toggleState",
+            (match p.CurrentToggleState()? {
+                v if v == ToggleState_Off => "off",
+                v if v == ToggleState_On => "on",
+                v if v == ToggleState_Indeterminate => "indeterminate",
+                _ => return Err(Error::from(E_INVALIDARG)),
+            })
+            .into(),
+        );
         patterns.push("toggle");
     }
     if available(e, UIA_IsScrollPatternAvailablePropertyId)? {
@@ -136,17 +176,24 @@ unsafe fn values(e: &IUIAutomationElement, locator: &Locator, root: RECT) -> Res
         if !horizontal.is_finite() || !vertical.is_finite() {
             return Err(Error::from(E_INVALIDARG));
         }
-        value["scroll"] = json!({"horizontalPercent":horizontal,"verticalPercent":vertical});
+        otter_core::btree::put_json(
+            &mut map,
+            "scroll",
+            otter_core::json_obj_lit! {
+                "horizontalPercent" => horizontal,
+                "verticalPercent" => vertical,
+            },
+        );
         patterns.push("scroll");
     }
     if locator.control_type == "Text" {
-        value["text"] = json!(locator.name);
+        otter_core::btree::put_json(&mut map, "text", locator.name.as_deref().into());
     }
     if locator.control_type == "Window" {
-        value["title"] = json!(locator.name);
+        otter_core::btree::put_json(&mut map, "title", locator.name.as_deref().into());
     }
-    value["patterns"] = json!(patterns);
-    Ok(value)
+    otter_core::btree::put_json(&mut map, "patterns", patterns.into());
+    Ok(Value::Object(map))
 }
 
 #[cfg(test)]

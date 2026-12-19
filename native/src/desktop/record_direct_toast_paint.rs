@@ -131,7 +131,7 @@ pub(super) unsafe fn paint(h: HWND, dc: HDC, st: &mut ToastState) {
             .file_name()
             .and_then(OsStr::to_str)
             .unwrap_or("Recording");
-        let title = ui_text::format("record-toast-saved", &[("name", name.into())]);
+        let title = ui_text::format1("record-toast-saved", "name", name);
         let size_str = format_bytes_human(st.bytes);
         let mut sz_wide: Vec<u16> = size_str.encode_utf16().collect();
         let mut sz_calc = RECT::default();

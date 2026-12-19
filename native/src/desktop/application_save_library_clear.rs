@@ -6,8 +6,6 @@ impl Job {
         kind: crate::session_library::Kind,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
-        Self::start_library(notify, move |cancel| {
-            crate::session_library::remove::clear(&source, kind, cancel)
-        })
+        Self::start_edit(source, LibraryEdit::Clear(kind), notify)
     }
 }

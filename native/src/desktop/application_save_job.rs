@@ -2,12 +2,10 @@
 use super::super::save_disk::{Destination, Disk};
 use super::{Data, FrozenData};
 use crate::{desktop::loom_execution_signal::CompletionSignal, session_write::Candidate};
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 pub struct Output {
@@ -38,6 +36,13 @@ impl Output {
 enum Completion {
     Prepared(Output),
     Library(Option<Candidate>),
+}
+// These edits only need the original source. Keep frozen snapshots out of the
+// thread payload and dispatch once, before preparing the candidate.
+enum LibraryEdit {
+    Remove(crate::session_library::Kind, String),
+    Clear(crate::session_library::Kind),
+    Prune(crate::session_library::recycle::policy::Policy, i64),
 }
 /// Recycle candidates remove active windows and cannot be consumed by callers that only update library source content or save to disk.
 enum Purpose {
@@ -135,8 +140,20 @@ impl Job {
         entry_id: String,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
-        Self::start_library(notify, move |cancel| {
-            crate::session_library::remove::prepare(&source, kind, &entry_id, cancel).map(Some)
+        Self::start_edit(source, LibraryEdit::Remove(kind, entry_id), notify)
+    }
+    fn start_edit(
+        source: crate::session_source::Source,
+        edit: LibraryEdit,
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Self> {
+        use crate::session_library::{prune, remove};
+        Self::start_library(notify, move |cancel| match edit {
+            LibraryEdit::Remove(kind, entry_id) => {
+                remove::prepare(&source, kind, &entry_id, cancel).map(Some)
+            }
+            LibraryEdit::Clear(kind) => remove::clear(&source, kind, cancel),
+            LibraryEdit::Prune(policy, now_ms) => prune::prepare(&source, policy, now_ms, cancel),
         })
     }
     pub fn start(
@@ -216,12 +233,12 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-session-save".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                work(&signal)
-            })?;
+        let worker = spawn_typed("otter-session-save", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            let result = work(&signal);
+            super::images::prune_dead_cache();
+            result
+        })?;
         Ok(Self {
             prune_policy: None,
             purpose: Purpose::Save,

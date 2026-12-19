@@ -257,5 +257,18 @@ fn art_selection_is_explicit_bound_to_window_and_rejects_stale_service() {
         .is_err());
     }
 }
+#[test]
+fn deferred_local_disconnect_status_formats_on_demand_and_yields_to_explicit_status() {
+    let mut view = View {
+        local_disconnect_error: Some(crate::loom_local_connection::Error::Discovery),
+        ..Default::default()
+    };
+    assert!(view.status.is_empty());
+    let rendered = view.status_text();
+    assert!(rendered.contains("Discovery"));
+    view.status = "explicit override".into();
+    assert_eq!(view.status_text().as_ref(), "explicit override");
+}
+
 #[path = "device_projection_targets_ui_tests.rs"]
 mod projection_targets;

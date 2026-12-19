@@ -37,9 +37,10 @@ impl Application {
                         // A locally failing intent must not starve sync of existing bindings.
                         self.account_projection.recovery_retry_at =
                             Some(Instant::now() + Duration::from_secs(5));
-                        self.account_status(&crate::ui_text::format(
+                        self.account_status(&crate::ui_text::format1(
                             "app-account-recovery-check-failed",
-                            &[("error", error.to_string().into())],
+                            "error",
+                            error.to_string(),
                         ));
                         Ok(false)
                     }

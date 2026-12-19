@@ -187,29 +187,27 @@ fn persist(state: &State) -> Result<()> {
 pub(in crate::desktop) fn visibility_entries(
     current: usize,
 ) -> Result<Vec<crate::native_menu::Item>> {
-    VIEWS
-        .iter()
-        .enumerate()
-        .map(|(i, key)| {
-            Ok(crate::native_menu::Item {
-                delete: None,
-                preview: None,
-                thumbnail: Some(icons::thumbnail(2 + i)?),
-                command: i + 1,
-                label: format!(
-                    "{}{}",
-                    crate::ui_text::text(key),
-                    if i == current { "\t✓" } else { "" }
-                ),
-                enabled: true,
-                checked: i == current,
-                radio: true,
-                default: false,
-                separator: false,
-                children: None,
-            })
-        })
-        .collect()
+    let mut items = Vec::with_capacity(VIEWS.len());
+    for (i, key) in VIEWS.iter().enumerate() {
+        items.push(crate::native_menu::Item {
+            delete: None,
+            preview: None,
+            thumbnail: Some(icons::thumbnail(2 + i)?),
+            command: i + 1,
+            label: format!(
+                "{}{}",
+                crate::ui_text::text(key),
+                if i == current { "\t✓" } else { "" }
+            ),
+            enabled: true,
+            checked: i == current,
+            radio: true,
+            default: false,
+            separator: false,
+            children: None,
+        });
+    }
+    Ok(items)
 }
 
 #[cfg(test)]

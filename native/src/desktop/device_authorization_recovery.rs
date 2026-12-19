@@ -129,14 +129,16 @@ unsafe fn append_records(
 
 pub(super) unsafe fn confirm(hwnd: HWND, state: &State) -> Result<()> {
     confirm_with(hwnd, state, |candidate| {
-        let text = crate::ui_text::format(
+        let text = crate::ui_text::format4(
             "integration-remount-confirm",
-            &[
-                ("origin", candidate.origin().into()),
-                ("art", candidate.art().into()),
-                ("node", candidate.node().into()),
-                ("attachment", candidate.attachment().into()),
-            ],
+            "origin",
+            candidate.origin(),
+            "art",
+            candidate.art(),
+            "node",
+            candidate.node(),
+            "attachment",
+            candidate.attachment(),
         );
         crate::desktop::modal_message::show(
             Some(hwnd),

@@ -19,10 +19,11 @@ fn scene(visual: &Visual, language: DisplayLanguage) -> Cow<'_, serde_json::Valu
                 .expect("internal unavailable attachment scene has children");
             assert_eq!(children.len(), labels.len());
             for (child, label) in children.iter_mut().zip(labels) {
-                child["props"]["text"] = crate::ui_text::format_for(
+                child["props"]["text"] = crate::ui_text::format_for1(
                     language,
                     "integration-extension-data-unavailable",
-                    &[("type", label.as_str().into())],
+                    "type",
+                    label.as_str(),
                 )
                 .into();
             }
@@ -36,7 +37,7 @@ pub(super) fn prepare(
     unit_size: [f32; 2],
     language: DisplayLanguage,
 ) -> Result<Presentation> {
-    let bytes = serde_json::to_vec(scene(visual, language).as_ref())
+    let bytes = otter_core::json_utf8::to_vec(scene(visual, language).as_ref())
         .map_err(|_| windows::core::Error::new(E_INVALIDARG, "Invalid extension scene"))?;
     let scene = crate::surface_scene::Scene::parse(&bytes)
         .map_err(|_| windows::core::Error::new(E_INVALIDARG, "Invalid extension scene"))?;

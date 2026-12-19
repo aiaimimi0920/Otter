@@ -15,6 +15,17 @@ impl Application {
     pub(super) unsafe fn start_requested_preparations(&mut self, visible: bool) {
         self.shader_cache
             .retain(&self.documents, self.shader_installation.is_some());
+        if self
+            .documents
+            .iter()
+            .any(|d| d.state.pending_start.borrow().is_some())
+        {
+            self.flush_requested_preparations(visible);
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn flush_requested_preparations(&mut self, visible: bool) {
         for document in &self.documents {
             let state = &document.state;
             let stale = state

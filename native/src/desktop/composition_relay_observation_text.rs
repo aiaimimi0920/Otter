@@ -105,13 +105,14 @@ pub(super) fn render(business: Option<&Business>) -> String {
         Summary::Stable => crate::ui_text::text("integration-stable"),
         Summary::Stale => crate::ui_text::text("integration-stale"),
     };
-    text.line(&crate::ui_text::format(
+    text.line(&crate::ui_text::format3(
         "integration-observation-summary",
-        &[
-            ("summary", summary.into()),
-            ("count", b.observations().iter().count().into()),
-            ("registrations", b.registrations().len().into()),
-        ],
+        "summary",
+        summary,
+        "count",
+        b.observations().iter().count(),
+        "registrations",
+        b.registrations().len(),
     ));
     text.line(crate::ui_text::text("integration-observations-heading"));
     for o in b.observations().iter() {
@@ -126,18 +127,14 @@ pub(super) fn render(business: Option<&Business>) -> String {
             confidence(o.confidence),
             o.sequence
         ));
-        text.line(&crate::ui_text::format(
+        text.line(&crate::ui_text::format2(
             "integration-observation-timing",
-            &[
-                ("sample", o.observed_at_ms.into()),
-                (
-                    "stable",
-                    o.stable_since_ms
-                        .map(|n| format!("{n} ms"))
-                        .unwrap_or_else(|| "—".into())
-                        .into(),
-                ),
-            ],
+            "sample",
+            o.observed_at_ms,
+            "stable",
+            o.stable_since_ms
+                .map(|n| format!("{n} ms"))
+                .unwrap_or_else(|| "—".into()),
         ));
         if let Some(locator) = &o.locator {
             text.line(&format!(
@@ -149,15 +146,17 @@ pub(super) fn render(business: Option<&Business>) -> String {
         }
         if let Some(value) = &o.value {
             // Each validated value is at most 64 KiB; display at most 512 characters per value, with a separate whole-window UTF-16 gate.
-            text.line(&crate::ui_text::format(
+            text.line(&crate::ui_text::format1(
                 "integration-observation-value",
-                &[("value", clean(&value.to_string(), 512).into())],
+                "value",
+                clean(&value.to_string(), 512),
             ));
         }
         if let Some(reason) = &o.reason {
-            text.line(&crate::ui_text::format(
+            text.line(&crate::ui_text::format1(
                 "integration-observation-reason",
-                &[("reason", clean(reason, 256).into())],
+                "reason",
+                clean(reason, 256),
             ));
         }
     }
@@ -177,20 +176,16 @@ pub(super) fn render(business: Option<&Business>) -> String {
             },
             r.condition.revision
         ));
-        text.line(&crate::ui_text::format(
+        text.line(&crate::ui_text::format4(
             "integration-observation-condition",
-            &[
-                ("operator", format!("{:?}", r.condition.operator).into()),
-                (
-                    "operand",
-                    clean(&r.condition.operand.to_string(), 256).into(),
-                ),
-                ("stable", r.condition.stable_for_ms.into()),
-                (
-                    "confidence",
-                    confidence(r.condition.minimum_confidence).into(),
-                ),
-            ],
+            "operator",
+            format!("{:?}", r.condition.operator),
+            "operand",
+            clean(&r.condition.operand.to_string(), 256),
+            "stable",
+            r.condition.stable_for_ms,
+            "confidence",
+            confidence(r.condition.minimum_confidence),
         ));
         text.line(&format!(
             "  armed={} · lastMatch={} · pendingOfflineMatch={} · risingEdge={} · rearm={}",
@@ -200,9 +195,9 @@ pub(super) fn render(business: Option<&Business>) -> String {
             r.condition.rising_edge,
             r.condition.rearm
         ));
-        text.line(&crate::ui_text::format(
+        text.line(&crate::ui_text::format_owned(
             "integration-observation-target",
-            &[
+            &mut [
                 ("instance", clean(&r.target.surface_instance_id, 160).into()),
                 (
                     "attachment",
@@ -215,9 +210,12 @@ pub(super) fn render(business: Option<&Business>) -> String {
         ));
     }
     let count = b.audits().iter().count();
-    text.line(&crate::ui_text::format(
+    text.line(&crate::ui_text::format2(
         "integration-observation-audits",
-        &[("recent", count.min(16).into()), ("count", count.into())],
+        "recent",
+        count.min(16),
+        "count",
+        count,
     ));
     for a in b.audits().iter().skip(count.saturating_sub(16)) {
         if text.truncated {
@@ -249,15 +247,17 @@ pub(super) fn render(business: Option<&Business>) -> String {
             clean(&a.idempotency_key, 160)
         ));
         if let Some(reason) = &a.reason {
-            text.line(&crate::ui_text::format(
+            text.line(&crate::ui_text::format1(
                 "integration-observation-reason",
-                &[("reason", clean(reason, 256).into())],
+                "reason",
+                clean(reason, 256),
             ));
         }
         if let Some(request) = &a.action_request_id {
-            text.line(&crate::ui_text::format(
+            text.line(&crate::ui_text::format1(
                 "integration-observation-request",
-                &[("request", clean(request, 160).into())],
+                "request",
+                clean(request, 160),
             ));
         }
     }

@@ -326,6 +326,7 @@ pub(super) struct Application {
 }
 
 impl Application {
+    #[inline(never)]
     unsafe fn collect_closed(&mut self) {
         self.reap_retired_edits();
         self.pump_outputs();
@@ -354,19 +355,26 @@ impl Application {
             false
         });
         if self.documents.len() != previous {
-            self.retain_workspace_owners();
-            if self.workspace.units().is_empty() {
-                self.workspace.clear();
-            }
-            self.executions
-                .retain_units(|id| self.workspace.contains(id));
-            self.execution_jobs
-                .retain_units(|id| self.workspace.contains(id));
-            self.local_arts
-                .retire(&self.documents, &self.workspace, &self.live_sessions);
-            self.sync_capture_windows();
-            self.sync_groups();
+            self.on_closed_documents_removed();
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    unsafe fn on_closed_documents_removed(&mut self) {
+        self.retain_workspace_owners();
+        if self.workspace.units().is_empty() {
+            self.workspace.clear();
+        }
+        self.executions
+            .retain_units(|id| self.workspace.contains(id));
+        self.execution_jobs
+            .retain_units(|id| self.workspace.contains(id));
+        self.local_arts
+            .retire(&self.documents, &self.workspace, &self.live_sessions);
+        save_snapshot::images::prune_dead_cache();
+        self.sync_capture_windows();
+        self.sync_groups();
     }
 
     unsafe fn pending_windows(&mut self, visible: bool) -> Result<()> {
@@ -401,6 +409,19 @@ impl Application {
         self.process_workflow_sync();
         self.pending_link_changes();
         self.pending_parameter_files(visible)?;
+        self.poll_execution_and_input_jobs(visible);
+        if self
+            .documents
+            .iter()
+            .any(|d| d.state.new_window.get() || d.state.new_pin.borrow().is_some())
+        {
+            self.flush_pending_window_creations(visible)?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    unsafe fn poll_execution_and_input_jobs(&mut self, visible: bool) {
         self.cancel_requested_executions();
         self.process_local_arts(visible);
         self.input_jobs
@@ -421,6 +442,31 @@ impl Application {
         self.start_pending_executions();
         // Collect/reap existing tasks before scheduling the retained latest request; even the final completion notification can advance the queue.
         self.start_requested_preparations(visible);
+    }
+
+    #[cold]
+    #[inline(never)]
+    unsafe fn show_creation_error(
+        &self,
+        source: &crate::workspace_id::UnitId,
+        key: &'static str,
+        error: &windows::core::Error,
+    ) {
+        if let Some(source) = self.source_window(source) {
+            crate::desktop::modal_message::show(
+                Some(source),
+                &HSTRING::from(crate::ui_text::format(
+                    key,
+                    &[("error", error.to_string().into())],
+                )),
+                w!("Otter"),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn flush_pending_window_creations(&mut self, visible: bool) -> Result<()> {
         let requests: Vec<_> = self
             .documents
             .iter()
@@ -428,22 +474,11 @@ impl Application {
             .map(|document| document.state.unit_id.clone())
             .collect();
         for source in requests {
-            let result = self.add_window(visible);
-            if let Err(error) = result {
+            if let Err(error) = self.add_window(visible) {
                 if !visible {
                     return Err(error);
                 }
-                if let Some(source) = self.source_window(&source) {
-                    crate::desktop::modal_message::show(
-                        Some(source),
-                        &HSTRING::from(crate::ui_text::format(
-                            "action-new-window-failed",
-                            &[("error", error.to_string().into())],
-                        )),
-                        w!("Otter"),
-                        MB_OK | MB_ICONWARNING,
-                    );
-                }
+                self.show_creation_error(&source, "action-new-window-failed", &error);
             }
         }
         let pins: Vec<_> = self
@@ -459,22 +494,11 @@ impl Application {
             })
             .collect();
         for (source, pins) in pins {
-            let result = self.add_prepared(pins, visible);
-            if let Err(error) = result {
+            if let Err(error) = self.add_prepared(pins, visible) {
                 if !visible {
                     return Err(error);
                 }
-                if let Some(source) = self.source_window(&source) {
-                    crate::desktop::modal_message::show(
-                        Some(source),
-                        &HSTRING::from(crate::ui_text::format(
-                            "action-new-pin-failed",
-                            &[("error", error.to_string().into())],
-                        )),
-                        w!("Otter"),
-                        MB_OK | MB_ICONWARNING,
-                    );
-                }
+                self.show_creation_error(&source, "action-new-pin-failed", &error);
             }
         }
         Ok(())
@@ -482,27 +506,5 @@ impl Application {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn failed_exit_wakeup_does_not_leave_a_latent_exit_request() {
-        let state = State::new(None, false).unwrap();
-        for _ in 0..2 {
-            assert!(unsafe { request_exit(HWND(-2isize as *mut _), &state) }.is_err());
-            assert!(!state.exit_requested.get());
-        }
-    }
-    #[test]
-    fn failed_notification_clears_request_and_modal_request_is_ignored() {
-        let state = State::new(None, false).unwrap();
-        state.file_dialog.set(true);
-        unsafe {
-            request(HWND::default(), &state).unwrap();
-        }
-        assert!(!state.new_window.get());
-        state.file_dialog.set(false);
-        // HWND -2 is not a valid target; NULL denotes a thread message and cannot serve as a failure fixture.
-        assert!(unsafe { request(HWND(-2isize as *mut _), &state) }.is_err());
-        assert!(!state.new_window.get());
-    }
-}
+#[path = "application_tests.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 //! Convenience screenshot/color-pick history, entirely independent of system clipboard history and workspace recovery.
 use crate::stroke_style::Color;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[path = "capture_history_image.rs"]
 pub(crate) mod image;
@@ -11,32 +11,46 @@ pub(crate) mod store;
 pub(crate) const LIMIT: usize = 24;
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Rgb {
     pub r: u8,
     pub g: u8,
     pub b: u8,
 }
-#[derive(Clone, Serialize, Deserialize)]
+otter_core::impl_json_object! {
+    for Rgb (allow_unknown) {
+        req "r" => r: u8,
+        req "g" => g: u8,
+        req "b" => b: u8,
+    }
+}
+#[derive(Clone, Serialize)]
 pub(crate) struct Picked {
     pub hex: String,
     pub rgb: Rgb,
     pub at: u64,
 }
-#[derive(Clone, Serialize, Deserialize)]
+otter_core::impl_json_object! {
+    for Picked (allow_unknown) {
+        req "hex" => hex: String,
+        req "rgb" => rgb: Rgb,
+        req "at" => at: u64,
+    }
+}
+#[derive(Clone, Serialize)]
 pub(crate) struct Screenshot {
     pub id: String,
     pub thumbnail: String,
     pub width: u32,
     pub height: u32,
     pub at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<[i32; 2]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub region: Option<[i32; 4]>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub monitors: Vec<[i32; 4]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub original_digest: Option<String>,
     #[serde(skip)]
     pub preview: Option<image::Preview>,
@@ -44,6 +58,20 @@ pub(crate) struct Screenshot {
     pub pending_original: Option<crate::pixels::Pixels>,
     #[serde(skip)]
     pub key: std::sync::Arc<()>,
+}
+otter_core::impl_json_object! {
+    for Screenshot (allow_unknown) {
+        req "id" => id: String,
+        req "thumbnail" => thumbnail: String,
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "at" => at: u64,
+        def "origin" => origin: Option<[i32; 2]>,
+        def "region" => region: Option<[i32; 4]>,
+        def "monitors" => monitors: Vec<[i32; 4]>,
+        def "original_digest" => original_digest: Option<String>,
+    }
+    skip { preview, pending_original, key }
 }
 impl Screenshot {
     pub fn capture_origin(&self) -> Option<[i32; 2]> {
@@ -58,13 +86,31 @@ impl Screenshot {
         crate::capture_last_region::Last::new(rect, self.monitors.clone())
     }
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default)]
 pub(crate) struct Data {
     pub colors: Vec<Picked>,
     pub screenshots: Vec<Screenshot>,
     // Preserve unknown file-root extensions; never execute paths, network operations, or business actions from them.
-    #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+impl Serialize for Data {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let extra_len = self
+            .extra
+            .keys()
+            .filter(|k| !matches!(k.as_str(), "colors" | "screenshots"))
+            .count();
+        let mut map = serializer.serialize_map(Some(2 + extra_len))?;
+        map.serialize_entry("colors", &self.colors)?;
+        map.serialize_entry("screenshots", &self.screenshots)?;
+        for (key, value) in &self.extra {
+            if !matches!(key.as_str(), "colors" | "screenshots") {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
 }
 impl Data {
     /// Return only stable slots; filtering must not clone or decode thumbnails.
@@ -131,12 +177,15 @@ impl Data {
         if bytes.len() > MAX_BYTES {
             return Err("History exceeds 8 MiB".into());
         }
-        let mut root: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_slice(bytes).map_err(|_| "History contains malformed JSON")?;
+        let mut root: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+            crate::json_utf8::from_slice(bytes).map_err(|_| "History contains malformed JSON")?;
         let mut data = Self::default();
-        if let Some(serde_json::Value::Array(entries)) = root.remove("colors") {
-            for value in entries {
-                let Ok(mut entry) = serde_json::from_value::<Picked>(value) else {
+        if let Some(Ok(entries)) = root
+            .remove("colors")
+            .map(|r| serde_json::from_str::<Vec<&serde_json::value::RawValue>>(r.get()))
+        {
+            for raw in entries {
+                let Ok(mut entry) = serde_json::from_str::<Picked>(raw.get()) else {
                     continue;
                 };
                 let hex = entry
@@ -163,9 +212,12 @@ impl Data {
                 }
             }
         }
-        if let Some(serde_json::Value::Array(entries)) = root.remove("screenshots") {
-            for value in entries {
-                let Ok(mut entry) = serde_json::from_value::<Screenshot>(value) else {
+        if let Some(Ok(entries)) = root
+            .remove("screenshots")
+            .map(|r| serde_json::from_str::<Vec<&serde_json::value::RawValue>>(r.get()))
+        {
+            for raw in entries {
+                let Ok(mut entry) = serde_json::from_str::<Screenshot>(raw.get()) else {
                     continue;
                 };
                 if entry.id.is_empty()
@@ -200,7 +252,11 @@ impl Data {
                 }
             }
         }
-        data.extra = root;
+        for (key, raw) in root {
+            if let Ok(val) = serde_json::from_str(raw.get()) {
+                data.extra.insert(key, val);
+            }
+        }
         Ok(data)
     }
     /// New commits during startup reads take precedence and cannot be overwritten by late disk results.

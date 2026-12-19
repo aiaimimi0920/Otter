@@ -20,7 +20,7 @@ fn text(p: &Prepared, id: &str) -> String {
 fn every_scroll_reembeds_text_and_local_select_and_planning_restores_the_original_cache() {
     let _com = crate::desktop::Apartment::new().unwrap();
     let f = crate::tile_surface_value::tests::fixture(scene());
-    let mut cache = BTreeMap::new();
+    let mut cache = HashMap::new();
     super::super::prepare(&mut cache, Some(&f.frame)).unwrap();
     let p = cache.get_mut("art").unwrap();
     p.text.insert("input".into(), "草稿🙂".into());
@@ -56,7 +56,7 @@ fn same_view_snapshot_replacement_keeps_scroll_but_content_shrink_clamps_and_new
 {
     let _com = crate::desktop::Apartment::new().unwrap();
     let f = crate::tile_surface_value::tests::fixture(scene());
-    let mut cache = BTreeMap::new();
+    let mut cache = HashMap::new();
     super::super::prepare(&mut cache, Some(&f.frame)).unwrap();
     let planned = cache["art"]
         .presentation

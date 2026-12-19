@@ -166,9 +166,12 @@ pub(super) fn resolve(
             }
         })
         .collect::<Vec<_>>();
-    let mut ordered = (0..areas.len()).collect::<Vec<_>>();
-    ordered.sort_by_key(|i| areas[*i].span[axis]);
-    for index in ordered {
+    let mut ordered = (0..areas.len())
+        .map(|i| ((areas[i].span[axis] as u64) << 32) | (i as u64))
+        .collect::<Vec<_>>();
+    otter_core::sort::u64s(&mut ordered);
+    for packed in ordered {
+        let index = packed as u32 as usize;
         let area = areas[index];
         let start = area.start[axis];
         let end = start + area.span[axis];

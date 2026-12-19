@@ -1,9 +1,7 @@
 //! Allow one export task at a time; share pixels through Arc and enable completion checks only while tasks exist.
 use super::{export, State};
-use std::{
-    path::{Path, PathBuf},
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::path::{Path, PathBuf};
 use windows::{
     core::{w, HSTRING, PCWSTR},
     Win32::{
@@ -47,10 +45,7 @@ impl ExportJob {
     ) -> Result<Self, String> {
         let permit = crate::edit_worker_budget::Permit::acquire_output()
             .ok_or("Native output worker limit reached")?;
-        let worker = std::thread::Builder::new()
-            .name("otter-export".into())
-            .spawn(operation)
-            .map_err(|error| error.to_string())?;
+        let worker = spawn_typed("otter-export", operation).map_err(|error| error.to_string())?;
         Ok(Self {
             worker: Some(worker),
             _permit: permit,
@@ -238,10 +233,7 @@ pub(super) unsafe fn spawn(
             let _ = KillTimer(Some(hwnd), EXPORT_TIMER);
             report(
                 hwnd,
-                &crate::ui_text::format(
-                    "export-start-failed",
-                    &[("error", error.to_string().into())],
-                ),
+                &crate::ui_text::format1("export-start-failed", "error", error.to_string()),
             );
         }
     }

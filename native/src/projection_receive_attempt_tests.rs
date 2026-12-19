@@ -19,12 +19,14 @@ fn accept_abandonment_panicked_worker_keeps_original_activity_until_job_join() {
     let mut job = Job {
         origin: origin.into(),
         lease: Arc::new(grant.lease(origin, 0).unwrap()),
-        thread: Some(std::thread::spawn(move || {
-            let _snapshot = worker
-                .begin(&original_store, &png::invitation(origin), "device-1")
-                .unwrap();
-            panic!("synthetic accept failure after original intent activation")
-        })),
+        thread: Some(otter_core::unwind::spawn_typed_unnamed(
+            move || -> Result<Completed, Error> {
+                let _snapshot = worker
+                    .begin(&original_store, &png::invitation(origin), "device-1")
+                    .unwrap();
+                panic!("synthetic accept failure after original intent activation")
+            },
+        )),
         slot: Some(Slot::acquire().unwrap()),
         transferred: false,
         attempt,
@@ -64,10 +66,12 @@ fn panicked_recovery(drop_job: bool) {
     let mut job = Job {
         origin: origin.into(),
         lease: Arc::new(grant.lease(origin, 0).unwrap()),
-        thread: Some(std::thread::spawn(move || {
-            let _snapshot = worker.recover(ticket).unwrap();
-            panic!("synthetic recovery failure after original intent activation")
-        })),
+        thread: Some(otter_core::unwind::spawn_typed_unnamed(
+            move || -> Result<Completed, Error> {
+                let _snapshot = worker.recover(ticket).unwrap();
+                panic!("synthetic recovery failure after original intent activation")
+            },
+        )),
         slot: Some(Slot::acquire().unwrap()),
         transferred: false,
         attempt,
@@ -133,9 +137,9 @@ fn completed_plain_metadata_job_still_revokes_untransferred_lease_on_drop() {
     let mut job = Job {
         origin: origin.into(),
         lease: lease.clone(),
-        thread: Some(std::thread::spawn(|| {
-            Ok(Completed::Metadata(Output::Rejected))
-        })),
+        thread: Some(otter_core::unwind::spawn_typed_unnamed(
+            || -> Result<Completed, Error> { Ok(Completed::Metadata(Output::Rejected)) },
+        )),
         slot: Some(Slot::acquire().unwrap()),
         transferred: false,
         attempt: Arc::new(attempt::Attempt::default()),

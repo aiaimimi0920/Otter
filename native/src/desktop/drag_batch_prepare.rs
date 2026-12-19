@@ -1,5 +1,6 @@
 //! Background batch PNG staging (1..=32 items), stacked preview composition, and STA OLE delivery.
 use super::{drag_prepare, drag_preview, drag_stacked_preview, drag_transport};
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     fs::{File, OpenOptions},
     os::windows::fs::OpenOptionsExt,
@@ -8,7 +9,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 use windows::Win32::{
     Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ},
@@ -62,7 +62,7 @@ impl Job {
         let cancel = Arc::new(AtomicBool::new(false));
         let job = Self {
             _permit: crate::edit_worker_budget::Permit::acquire_output().unwrap(),
-            worker: Some(std::thread::spawn(move || {
+            worker: Some(otter_core::unwind::spawn_typed_unnamed(move || {
                 gate.recv_timeout(std::time::Duration::from_secs(5))
                     .map_err(|error| error.to_string())?;
                 Ok(None)
@@ -78,9 +78,7 @@ impl Job {
             .ok_or("Native output worker limit reached")?;
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-drag-batch".into())
-            .spawn(move || prepare_batch(inputs, &signal))
+        let worker = spawn_typed("otter-drag-batch", move || prepare_batch(inputs, &signal))
             .map_err(|error| error.to_string())?;
         Ok(Self {
             _permit: permit,

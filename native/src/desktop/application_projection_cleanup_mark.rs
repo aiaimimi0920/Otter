@@ -4,10 +4,10 @@ use crate::{
     live_relay_control_runtime::Slot,
     projection_delivery::journal::{Error, Ticket},
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
     sync::{atomic::AtomicBool, Arc},
-    thread::JoinHandle,
     time::Instant,
 };
 
@@ -21,13 +21,11 @@ impl Job {
         let slot = Slot::acquire()?;
         let ready = Arc::new(AtomicBool::new(false));
         let signal = ready.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-projection-cleanup-mark".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(signal, notify);
-                let ticket = ticket; // Inputs drop before completion notification; transfer successful Ticket/permission to the result owner.
-                ticket.queue_cleanup()
-            })?;
+        let thread = spawn_typed("otter-projection-cleanup-mark", move || {
+            let _completion = CompletionSignal::new(signal, notify);
+            let ticket = ticket; // Inputs drop before completion notification; transfer successful Ticket/permission to the result owner.
+            ticket.queue_cleanup()
+        })?;
         Ok(Self {
             thread: Some(thread),
             ready,

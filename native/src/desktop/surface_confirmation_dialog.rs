@@ -114,17 +114,16 @@ pub(in crate::desktop) fn dialog_text(
     risk: &str,
     payload: Option<&str>,
 ) -> Result<String> {
-    let text = crate::ui_text::format(
+    let text = crate::ui_text::format4(
         "confirmation-body",
-        &[
-            ("origin", escaped(origin).into()),
-            ("action", escaped(action).into()),
-            ("risk", risk.into()),
-            (
-                "payload",
-                escaped(payload.unwrap_or(crate::ui_text::text("confirmation-no-payload"))).into(),
-            ),
-        ],
+        "origin",
+        escaped(origin),
+        "action",
+        escaped(action),
+        "risk",
+        risk,
+        "payload",
+        escaped(payload.unwrap_or(crate::ui_text::text("confirmation-no-payload"))),
     );
     if text.encode_utf16().count() > MAX_DIALOG_UNITS {
         return Err(Error::new(

@@ -65,12 +65,14 @@ impl Application {
         }
     }
 
+    #[inline(never)]
     pub(super) unsafe fn pending_naming_save(&mut self) {
         let message = match self.pending_naming_save_auto_with(|hwnd, state| choose(hwnd, state)) {
             Ok(warning) => warning,
-            Err(error) => Some(crate::ui_text::format(
+            Err(error) => Some(crate::ui_text::format1(
                 "action-naming-save-failed",
-                &[("error", error.to_string().into())],
+                "error",
+                error.to_string(),
             )),
         };
         if let Some(message) = message {
@@ -164,12 +166,12 @@ impl Application {
                     self.naming_document = next.document().clone();
                     self.naming_source = Some(next);
                     warning = published.retained_recovery.map(|(path, error)| {
-                        crate::ui_text::format(
+                        crate::ui_text::format2(
                             "action-naming-save-warning",
-                            &[
-                                ("path", path.display().to_string().into()),
-                                ("error", error.to_string().into()),
-                            ],
+                            "path",
+                            path.display().to_string(),
+                            "error",
+                            error.to_string(),
                         )
                     });
                     self.schedule_recycle_maintenance();

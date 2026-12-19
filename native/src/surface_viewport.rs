@@ -3,7 +3,7 @@ use crate::{
     surface_length::Context,
     surface_text::{Align, Style, Whitespace},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use windows::{
     core::{Error, Result},
     Win32::{
@@ -12,11 +12,17 @@ use windows::{
     },
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Viewport {
     pixels: [u32; 2],
     dpi: u32,
+}
+otter_core::impl_json_object! {
+    for Viewport (deny_unknown) {
+        req "pixels" => pixels: [u32; 2],
+        req "dpi" => dpi: u32,
+    }
 }
 impl Viewport {
     pub fn new(pixels: [u32; 2], dpi: u32) -> Result<Self> {

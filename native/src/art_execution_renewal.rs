@@ -17,12 +17,12 @@ impl Permit {
         session_expiry: u64,
         stopped: bool,
     ) -> Result<(), Error> {
-        let bytes = serde_json::to_vec(&envelope).map_err(|_| Error::Wire)?;
+        let bytes = otter_core::json_utf8::to_vec(&envelope).map_err(|_| Error::Wire)?;
         if bytes.len() > wire::MAX_ENVELOPE {
             return Err(Error::Limit);
         }
         let payload = envelope_payload(&envelope, issuer, wire::DOMAIN)?;
-        let next: Grant = serde_json::from_slice(&payload).map_err(|_| Error::Wire)?;
+        let next: Grant = crate::json_utf8::from_slice(&payload).map_err(|_| Error::Wire)?;
         let binding = self.grant.binding.clone();
         let old = self.authorize(&binding, now, true, stopped)?;
         if &next != package_grant || old.offline_until_ms != 0 || next.offline_until_ms != 0 {

@@ -122,7 +122,7 @@ pub(in crate::desktop) unsafe fn report_capture_failure(hwnd: HWND, error: &Erro
             hwnd,
             Some(cursor()),
             super::Tone::Warning,
-            crate::ui_text::format("capture-failed", &[("error", error.to_string().into())]),
+            crate::ui_text::format1("capture-failed", "error", error.to_string()),
             "",
             Action::None,
             Some(3200),

@@ -134,7 +134,8 @@ impl<'a> Control<'a> {
             Duration::from_secs(5),
             16384,
         )?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| Error::Input)?;
+        let value: serde_json::Value =
+            crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Input)?;
         if value["loom"]["loomId"] != expected_loom_id {
             return Err(Error::Input);
         }
@@ -180,14 +181,15 @@ impl<'a> Control<'a> {
         {
             return Err(Error::Input);
         }
-        let mut body = serde_json::json!({
-            "surfaceInstanceId":options.surface, "attachmentId":options.attachment,
-            "envelope":self.viewer_ack(expected, options.sequence)?
-        });
+        let mut body = otter_core::json_map_lit! {
+            "surfaceInstanceId" => options.surface,
+            "attachmentId" => options.attachment,
+            "envelope" => self.viewer_ack(expected, options.sequence)?,
+        };
         if options.require_existing_membership {
-            body["requireExistingMembership"] = true.into();
+            otter_core::btree::put_json(&mut body, "requireExistingMembership", true.into());
         }
-        let body = serde_json::to_vec(&body).map_err(|_| Error::Input)?;
+        let body = crate::json_utf8::to_vec(&body).map_err(|_| Error::Input)?;
         let bytes = self.send(
             "POST",
             &path(expected.session(), Some("viewers"))?,
@@ -200,11 +202,17 @@ impl<'a> Control<'a> {
         if sequence == 0 {
             return Err(Error::Input);
         }
-        Ok(
-            serde_json::json!({"protocolVersion":protocol::PROTOCOL,"sessionId":expected.session(),
-            "epoch":expected.epoch(),"sequence":sequence,"messageType":"session_ack",
-            "payload":{"accepted":true,"responderDeviceId":self.session.device_id()}}),
-        )
+        Ok(otter_core::json_obj_lit! {
+            "protocolVersion" => protocol::PROTOCOL,
+            "sessionId" => expected.session(),
+            "epoch" => expected.epoch(),
+            "sequence" => sequence,
+            "messageType" => "session_ack",
+            "payload" => otter_core::json_obj_lit! {
+                "accepted" => true,
+                "responderDeviceId" => self.session.device_id(),
+            },
+        })
     }
     fn attached_viewer(
         &self,

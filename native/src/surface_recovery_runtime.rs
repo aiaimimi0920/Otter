@@ -6,13 +6,10 @@ use crate::{
     live_relay_control_runtime::Slot,
     live_relay_http::{Error as HttpError, RecoveryCandidate},
     surface_attach_runtime::Request,
+    surface_control_connection::Connection,
 };
-use std::{
-    io,
-    os::windows::io::{AsHandle, BorrowedHandle},
-    sync::Arc,
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{io, os::windows::io::BorrowedHandle, sync::Arc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Stopped,
@@ -27,10 +24,22 @@ pub struct Outcome {
     /// None means only that no candidate was found, not evidence that original creation had no effect.
     pub result: Result<Option<RecoveryCandidate>, Error>,
 }
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
+
+#[inline(never)]
+fn run_recovery(
+    connection: Connection,
+    task: &Lease,
+    request: &Request,
+) -> Result<Option<RecoveryCandidate>, Error> {
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    task.control(&client)
+        .map_err(|_| Error::Stopped)?
+        .surface_recovery_candidate(request.art(), request.node())
+        .map_err(Error::Http)
 }
+
 pub struct Job {
     lease: Arc<Lease>,
     thread: Option<JoinHandle<Outcome>>,
@@ -45,40 +54,21 @@ impl Job {
     }
     fn spawn(connection: Connection, lease: Lease, request: Arc<Request>) -> io::Result<Self> {
         let slot = Slot::acquire()?;
-        let origin = match &connection {
-            Connection::Configured(c) => c.origin(),
-            Connection::Prepared(c) => c.origin(),
-        }
-        .to_owned();
+        let origin = connection.origin().to_owned();
         let device = lease.device_id().to_owned();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-recovery".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let client = match connection {
-                        Connection::Prepared(c) => c,
-                        Connection::Configured(c) => {
-                            task.prepare_client(&c).map_err(Error::Preparation)?
-                        }
-                    };
-                    task.control(&client)
-                        .map_err(|_| Error::Stopped)?
-                        .surface_recovery_candidate(request.art(), request.node())
-                        .map_err(Error::Http)
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                Outcome {
-                    origin,
-                    device,
-                    request,
-                    result,
-                }
-            })?;
+        let thread = spawn_typed("otter-surface-recovery", move || {
+            let result =
+                otter_core::unwind::catch_once(|| run_recovery(connection, &task, &request))
+                    .unwrap_or(Err(Error::Panicked));
+            Outcome {
+                origin,
+                device,
+                request,
+                result,
+            }
+        })?;
         Ok(Self {
             lease,
             thread: Some(thread),

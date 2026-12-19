@@ -47,23 +47,33 @@ impl<'a> Attempt<'a> {
         })
     }
     pub fn challenge_body(&self) -> Vec<u8> {
-        serde_json::to_vec(&serde_json::json!({"deviceId": self.identity.device_id()}))
-            .expect("serializing a device identifier cannot fail")
+        otter_core::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "deviceId" => self.identity.device_id(),
+        })
+        .expect("serializing a device identifier cannot fail")
     }
     /// body must come from no-redirect HTTPS requests to this origin; transport still bounds read allocations.
     pub fn challenge(self, status: u16, body: &[u8]) -> Result<SignedAttempt, Error> {
         check_size(body)?;
         if !(200..300).contains(&status) {
-            #[derive(Deserialize)]
             struct Failure {
                 error: Code,
             }
-            #[derive(Deserialize)]
+            otter_core::impl_json_object! {
+                for Failure (allow_unknown) {
+                    req "error" => error: Code,
+                }
+            }
             struct Code {
                 code: String,
             }
+            otter_core::impl_json_object! {
+                for Code (allow_unknown) {
+                    req "code" => code: String,
+                }
+            }
             if status == 403
-                && serde_json::from_slice::<Failure>(body)
+                && crate::json_utf8::from_slice::<Failure>(body)
                     .is_ok_and(|failure| failure.error.code == "device_not_authorized")
             {
                 return Err(Error::PendingApproval);
@@ -88,15 +98,19 @@ impl SignedAttempt {
         if !(200..300).contains(&status) {
             return Err(Error::Http(status));
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Response {
             device_id: String,
-            #[serde(deserialize_with = "secret")]
             token: Zeroizing<String>,
             expires_at_ms: u64,
         }
-        let response: Response = serde_json::from_slice(body).map_err(|_| Error::Json)?;
+        otter_core::impl_json_object! {
+            for Response (allow_unknown) {
+                req "deviceId" => device_id: String,
+                req "token" => token: Zeroizing<String> [with secret],
+                req "expiresAtMs" => expires_at_ms: u64,
+            }
+        }
+        let response: Response = crate::json_utf8::from_slice(body).map_err(|_| Error::Json)?;
         if response.device_id != self.device {
             return Err(Error::Identity);
         }

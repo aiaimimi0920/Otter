@@ -222,7 +222,7 @@ impl VectorResources {
                         layers.annotation_dimensions()
                     }),
                     Some(&mut masks),
-                    || cancel.load(Ordering::Acquire),
+                    crate::blur::cancel_check(cancel),
                 );
                 check(cancel)?;
                 result?

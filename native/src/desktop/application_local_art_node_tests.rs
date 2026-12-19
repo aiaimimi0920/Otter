@@ -92,6 +92,34 @@ fn open_art_creates_independent_connected_node_and_roundtrips_formal_result() {
         peer.authorize(&mut app.authorization_owner);
         let before = app.workspace.topology_stamp();
         let registered = app.capture_windows.borrow().len();
+        // A child request may expire during window preparation. Neither rejection can publish a node.
+        for valid_checks in [0, 1] {
+            let checks = std::cell::Cell::new(0);
+            let error = app
+                .open_local_art_child(
+                    &peer.origin,
+                    "vendor/application".into(),
+                    source.as_str(),
+                    peer.config(),
+                    |_| {
+                        checks.set(checks.get() + 1);
+                        checks.get() <= valid_checks
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(checks.get(), valid_checks + 1);
+            assert_eq!(error.code(), E_ABORT);
+            let key = if valid_checks == 0 {
+                "app-art-workspace-busy"
+            } else {
+                "app-art-source-node-changed"
+            };
+            assert_eq!(error.message(), crate::ui_text::text(key));
+            assert!(before.matches(&app.workspace));
+            assert_eq!(app.documents.len(), 1);
+            assert_eq!(app.capture_windows.borrow().len(), registered);
+            assert_eq!(app.local_arts.test_counts(), (0, 0));
+        }
         // Missing issuer trust: the candidate is prepared but unpublished, so failure must clean it up completely.
         assert!(app
             .open_local_art(

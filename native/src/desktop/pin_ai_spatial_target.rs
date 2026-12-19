@@ -130,9 +130,9 @@ pub(in crate::desktop) fn current_subcontrol_target(
             .collect::<Vec<_>>()
             .join("+");
         let label = if indices.len() == 1 {
-            ui_text::format("pin-ai-control-item", &[("index", (indices[0] + 1).into())])
+            ui_text::format1("pin-ai-control-item", "index", indices[0] + 1)
         } else {
-            ui_text::format("pin-ai-multi-controls", &[("count", indices.len().into())])
+            ui_text::format1("pin-ai-multi-controls", "count", indices.len())
         };
         let image_bounds = clamp_image_bounds(&union, img_size);
         return Some((
@@ -158,9 +158,9 @@ pub(in crate::desktop) fn current_subcontrol_target(
                 .collect::<Vec<_>>()
                 .join("+");
             let label = if ids.len() == 1 {
-                ui_text::format("pin-ai-layer-item", &[("index", ids[0].into())])
+                ui_text::format1("pin-ai-layer-item", "index", ids[0])
             } else {
-                ui_text::format("pin-ai-multi-controls", &[("count", ids.len().into())])
+                ui_text::format1("pin-ai-multi-controls", "count", ids.len())
             };
             let image_bounds = clamp_image_bounds(&layer_bounds, img_size);
             return Some((

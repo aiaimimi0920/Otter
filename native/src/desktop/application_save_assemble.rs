@@ -50,7 +50,7 @@ impl Data {
                 {
                     return Err(Error::Window);
                 }
-                fields.insert(FIELD.into(), resources.capture(stack, cancel)?);
+                otter_core::btree::json_put(&mut fields, FIELD, resources.capture(stack, cancel)?);
             }
             let projection_edit = projection_edits
                 .iter()
@@ -214,7 +214,7 @@ impl FrozenData {
         doc.outputs = None;
         doc.output_images.clear();
         let mut fields = merge_document(&mut doc, old, data.space, &[])?;
-        fields.insert("id".into(), unit.as_str().into());
+        otter_core::btree::json_put(&mut fields, "id", unit.as_str().into());
         let candidate = encode_content(doc, fields, data.space, cancel)?;
         session_write::encode_bounded(&candidate, cancel)
     }
@@ -227,14 +227,17 @@ fn previous_window(
     let Some(index) = source.windows.iter().position(|window| window.id == id) else {
         return Ok(Map::new());
     };
-    #[derive(serde::Deserialize)]
     struct RawWindows<'a> {
-        #[serde(borrow)]
         stickers: Vec<&'a serde_json::value::RawValue>,
+    }
+    otter_core::impl_json_object! {
+        for RawWindows<'a> (allow_unknown) {
+            req "stickers" => stickers: Vec<&'a serde_json::value::RawValue>,
+        }
     }
     // The source has already validated the same array. Only materialize the selected window.
     let raw: RawWindows<'_> =
-        serde_json::from_slice(source.original_json()).map_err(|_| Error::Source)?;
+        crate::json_utf8::from_slice(source.original_json()).map_err(|_| Error::Source)?;
     serde_json::from_str(raw.stickers[index].get()).map_err(|_| Error::Source)
 }
 
@@ -258,7 +261,7 @@ fn merge_document(
     fields.remove(crate::projection_edit::workspace::FIELD);
     fields.remove(FIELD);
     if doc.pin_locked {
-        fields.insert("pinLocked".into(), Value::Bool(true));
+        otter_core::btree::json_put(&mut fields, "pinLocked", Value::Bool(true));
     } else {
         fields.remove("pinLocked");
     }
@@ -266,15 +269,16 @@ fn merge_document(
         extensions.write(&mut fields).map_err(|_| Error::Window)?;
     }
     if let Some((_, visibility)) = port_visibility.iter().find(|(unit, _)| unit == &doc.unit) {
-        fields.insert(
-            "portVisibility".into(),
+        otter_core::btree::json_put(
+            &mut fields,
+            "portVisibility",
             serde_json::to_value(visibility).map_err(|_| Error::Window)?,
         );
     } else {
         fields.remove("portVisibility");
     }
     if let Some(outputs) = doc.outputs.take() {
-        fields.insert("outputs".into(), Value::Object(outputs));
+        otter_core::btree::json_put(&mut fields, "outputs", Value::Object(outputs));
     }
     if doc.capture_original.is_some()
         || doc
@@ -287,9 +291,9 @@ fn merge_document(
         fields.remove("otterNativeCaptureOriginalSrc");
     }
     if let Some(metadata) = doc.capture_meta.take() {
-        let raw = serde_json::to_string(&metadata).map_err(|_| Error::Window)?;
+        let raw = otter_core::json_utf8::to_string(&metadata).map_err(|_| Error::Window)?;
         crate::session_capture::decode(&raw).map_err(|_| Error::Window)?;
-        fields.insert("captureMeta".into(), metadata);
+        otter_core::btree::json_put(&mut fields, "captureMeta", metadata);
     } else {
         fields.remove("captureMeta");
     }
@@ -333,7 +337,7 @@ fn merge_document(
             ),
         ] {
             if active {
-                edit_fields.insert(name.into(), true.into());
+                otter_core::btree::json_put(edit_fields, name, true.into());
             } else {
                 edit_fields.remove(name);
             }
@@ -345,7 +349,7 @@ fn merge_document(
             .mirror_state()
             .write(&mut state)
             .map_err(|_| Error::Window)?;
-        fields.insert("imageEditState".into(), state);
+        otter_core::btree::json_put(&mut fields, "imageEditState", state);
     }
     match (&doc.parameters, doc.execution) {
         (Some(parameters), Some(execution)) if doc.art => {
@@ -358,13 +362,14 @@ fn merge_document(
                 if !doc.art || id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
                     return Err(Error::Window);
                 }
-                fields.insert("type".into(), "art".into());
-                fields.insert("artId".into(), id.clone().into());
-                fields.insert("otterNativeLocalArt".into(), true.into());
+                otter_core::btree::json_put(&mut fields, "type", "art".into());
+                otter_core::btree::json_put(&mut fields, "artId", id.clone().into());
+                otter_core::btree::json_put(&mut fields, "otterNativeLocalArt", true.into());
                 if let Some(ports) = &doc.local_art_ports {
                     ports.validate(id).map_err(|_| Error::Window)?;
-                    fields.insert(
-                        "otterNativeLocalArtPorts".into(),
+                    otter_core::btree::json_put(
+                        &mut fields,
+                        "otterNativeLocalArtPorts",
                         serde_json::to_value(ports).map_err(|_| Error::Window)?,
                     );
                 } else {
@@ -378,11 +383,11 @@ fn merge_document(
                 fields.remove("otterNativeLocalArt");
                 fields.remove("otterNativeLocalArtPorts");
                 fields.remove("artId");
-                fields.insert("type".into(), "sticker".into());
+                otter_core::btree::json_put(&mut fields, "type", "sticker".into());
                 let (config, accept) = doc.sticker.clone().unwrap_or_default();
                 let params = config.parameters();
                 crate::sticker_image_params::validate(&params).map_err(|_| Error::Window)?;
-                fields.insert("params".into(), Value::Object(params));
+                otter_core::btree::json_put(&mut fields, "params", Value::Object(params));
                 if doc
                     .extensions
                     .as_ref()
@@ -392,11 +397,16 @@ fn merge_document(
                         .entry("stickerEditPropagation")
                         .or_insert_with(|| Value::Object(Map::new()));
                     let propagation = propagation.as_object_mut().ok_or(Error::Window)?;
-                    propagation.insert(
-                        "acceptUpstream".into(),
+                    otter_core::btree::json_put(
+                        propagation,
+                        "acceptUpstream",
                         if doc.sticker.is_some() { accept } else { true }.into(),
                     );
-                    propagation.insert("locallyEdited".into(), doc.editor.has_edit_state().into());
+                    otter_core::btree::json_put(
+                        propagation,
+                        "locallyEdited",
+                        doc.editor.has_edit_state().into(),
+                    );
                 }
             }
         }

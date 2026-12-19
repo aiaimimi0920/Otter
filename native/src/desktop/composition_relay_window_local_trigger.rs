@@ -80,14 +80,17 @@ pub(super) unsafe fn handle(
             revision: 1,
             observation_id: observation.observation_id.clone(),
             operator: Operator::Equals,
-            operand: serde_json::json!({"path":"/value/text","value":""}),
+            operand: otter_core::json_obj_lit! {
+                "path" => "/value/text",
+                "value" => "",
+            },
             stable_for_ms: 1000,
             rising_edge: true,
             rearm: true,
             minimum_confidence: crate::live_relay_observation::Confidence::Exact,
         }
     };
-    let Some(text) = serde_json::to_string_pretty(&condition)
+    let Some(text) = otter_core::json_utf8::to_string_pretty(&condition)
         .ok()
         .and_then(|text| crate::desktop::shape_dialog::show_local_trigger(hwnd, text))
     else {

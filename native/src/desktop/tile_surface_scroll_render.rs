@@ -5,7 +5,7 @@ use crate::{surface_scroll::Scroll, tile_surface_focus::Focus, tile_surface_text
 mod memory;
 pub(in crate::desktop::tile_window::render) use memory::Memory;
 pub(in crate::desktop::tile_window::render) fn scrollbar(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     pixel: [i32; 2],
 ) -> Option<crate::tile_surface_scrollbar::Field> {
@@ -18,7 +18,7 @@ pub(in crate::desktop::tile_window::render) fn scrollbar(
     crate::tile_surface_scrollbar::Field::at(frame, art, &p.presentation, pixel)
 }
 pub(in crate::desktop::tile_window::render) fn current_bar(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     field: &crate::tile_surface_scrollbar::Field,
 ) -> Option<crate::tile_surface_scrollbar::Field> {
@@ -29,7 +29,7 @@ pub(in crate::desktop::tile_window::render) fn current_bar(
     field.refreshed(frame, art, &p.presentation)
 }
 pub(in crate::desktop::tile_window::render) fn plan_bar(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     field: &crate::tile_surface_scrollbar::Field,
     value: f32,
@@ -42,7 +42,7 @@ pub(in crate::desktop::tile_window::render) fn plan_bar(
 }
 
 pub(in crate::desktop::tile_window::render) fn retained_focus(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     field: &Focus,
 ) -> Option<Focus> {
@@ -53,7 +53,7 @@ pub(in crate::desktop::tile_window::render) fn retained_focus(
     field.retained(frame, art, &p.presentation)
 }
 pub(in crate::desktop::tile_window::render) fn retained_text(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     field: &Field,
 ) -> Option<Field> {
@@ -75,7 +75,7 @@ pub(super) fn reembed(p: &mut Prepared) -> Result<()> {
     Ok(())
 }
 pub(in crate::desktop::tile_window::render) fn wheel(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     pixel: [i32; 2],
     axis: usize,
@@ -94,7 +94,7 @@ pub(in crate::desktop::tile_window::render) fn wheel(
         .map(|s| (placement.source.id.clone(), s))
 }
 pub(in crate::desktop::tile_window::render) fn install(
-    cache: &mut BTreeMap<String, Prepared>,
+    cache: &mut HashMap<String, Prepared>,
     frame: &Frame,
     id: &str,
     scroll: &Scroll,
@@ -115,7 +115,7 @@ pub(in crate::desktop::tile_window::render) fn install(
     Ok(true)
 }
 pub(in crate::desktop::tile_window::render) fn matches(
-    cache: &BTreeMap<String, Prepared>,
+    cache: &HashMap<String, Prepared>,
     frame: &Frame,
     id: &str,
     scroll: &Scroll,

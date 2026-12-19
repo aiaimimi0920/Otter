@@ -129,13 +129,28 @@ impl Views {
         let Some(action) = p.click_route(local).next() else {
             return Ok(Outcome::None);
         };
-        let input = serde_json::json!({"surfaceEvent": {
-            "attachmentId": v.attachment, "nodeId": action.node.id(), "event":"click",
-            "action":action.action, "class":"discrete", "generation":v.generation,
-            "baseRevision":v.revision,"modifiers":modifiers,
-            "payload": action.node.props().get("eventPayload").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| serde_json::json!({}))
-        }});
-        if serde_json::to_vec(&input).map_or(true, |b| {
+        let payload = action
+            .node
+            .props()
+            .get("eventPayload")
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+        let mods = serde_json::to_value(modifiers).unwrap();
+        let input = otter_core::json_obj_lit! {
+            "surfaceEvent" => otter_core::json_obj_lit! {
+                "attachmentId" => v.attachment.as_str(),
+                "nodeId" => action.node.id(),
+                "event" => "click",
+                "action" => action.action,
+                "class" => "discrete",
+                "generation" => v.generation,
+                "baseRevision" => v.revision,
+                "modifiers" => mods,
+                "payload" => payload,
+            },
+        };
+        if crate::json_utf8::to_vec(&input).map_or(true, |b| {
             b.len() > crate::surface_click_event::MAX_EVENT_BYTES
         }) {
             return Err(windows::core::Error::new(

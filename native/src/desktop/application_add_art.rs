@@ -42,6 +42,18 @@ impl Application {
             return Ok(());
         }
         self.process_live_art_requests(visible)?;
+        if self
+            .documents
+            .iter()
+            .any(|doc| doc.state.art_request.borrow().is_some())
+        {
+            self.flush_connected_art_requests(visible)?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    unsafe fn flush_connected_art_requests(&mut self, visible: bool) -> Result<()> {
         let requests: Vec<_> = self
             .documents
             .iter()
@@ -74,6 +86,8 @@ impl Application {
         }
         Ok(())
     }
+
+    #[inline(never)]
     unsafe fn add_connected_art(
         &mut self,
         unit: &crate::workspace_id::UnitId,

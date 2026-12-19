@@ -1,10 +1,16 @@
 //! Recycle count/day policies, separate from hard import limits; preserve unknown legacy dates rather than guessing deletions.
-use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+use serde::Serialize;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Policy {
     pub recycle_bin_max_entries: usize,
     pub recycle_bin_retention_days: u32,
+}
+otter_core::impl_json_object! {
+    for Policy (allow_unknown) {
+        def "recycleBinMaxEntries" => recycle_bin_max_entries: usize [default 15],
+        def "recycleBinRetentionDays" => recycle_bin_retention_days: u32,
+    }
 }
 impl Default for Policy {
     fn default() -> Self {

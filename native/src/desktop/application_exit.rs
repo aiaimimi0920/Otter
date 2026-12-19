@@ -192,9 +192,10 @@ impl Application {
             Err(error) => {
                 notify(
                     self,
-                    &crate::ui_text::format(
+                    &crate::ui_text::format1(
                         "app-exit-checkpoint-failed",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     ),
                 );
                 false

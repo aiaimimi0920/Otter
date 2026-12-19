@@ -8,12 +8,10 @@ use crate::{
     editor::{DocumentStamp, Editor},
     workspace_id::UnitId,
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 #[path = "application_display_live_cache.rs"]
 mod live;
@@ -143,12 +141,10 @@ impl Cache {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        match std::thread::Builder::new()
-            .name("otter-display-compose".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                prepare(&signal)
-            }) {
+        match spawn_typed("otter-display-compose", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            prepare(&signal)
+        }) {
             Ok(worker) => {
                 self.running = Some(Running {
                     key,

@@ -1,6 +1,5 @@
 //! Restore original fields according to representation differences; f32/defaults/control ranges must not rewrite unedited wire values.
 use super::*;
-use std::collections::BTreeSet;
 pub(super) fn merge(
     original: Option<&Value>,
     expected: Option<&Value>,
@@ -13,19 +12,14 @@ pub(super) fn merge(
     if let (Some(Value::Object(original)), Some(Value::Object(expected)), Value::Object(current)) =
         (original, expected, current)
     {
-        let keys: BTreeSet<_> = original
-            .keys()
-            .chain(expected.keys())
-            .chain(current.keys())
-            .collect();
-        return Some(Value::Object(
-            keys.into_iter()
-                .filter_map(|key| {
-                    merge(original.get(key), expected.get(key), current.get(key))
-                        .map(|v| (key.clone(), v))
-                })
-                .collect(),
-        ));
+        let keys =
+            otter_core::btree::set(original.keys().chain(expected.keys()).chain(current.keys()));
+        return Some(Value::Object(otter_core::btree::json_map(
+            keys.into_iter().filter_map(|key| {
+                merge(original.get(key), expected.get(key), current.get(key))
+                    .map(|v| (key.clone(), v))
+            }),
+        )));
     }
     if let (Some(Value::Array(original)), Some(Value::Array(expected)), Value::Array(current)) =
         (original, expected, current)

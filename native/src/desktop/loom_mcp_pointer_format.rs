@@ -62,7 +62,7 @@ pub(super) fn prompt(rows: &Receipts) -> String {
         lines.push(format!(
             "[{} · {}]",
             tr("pointer-title"),
-            crate::ui_text::format("pointer-total", &[("count", (rows.len() as u32).into())])
+            crate::ui_text::format1("pointer-total", "count", rows.len() as u32)
         ));
         for (i, (id, [w, h])) in rows.iter().enumerate() {
             lines.push(format!("{}. {id} ({w}×{h})", i + 1))
@@ -74,13 +74,14 @@ pub(super) fn prompt(rows: &Receipts) -> String {
         "@otter:ctx_..."
     };
     let json = format!(r#"{{"handle": "{id}"}}"#);
-    lines.push(crate::ui_text::format(
+    lines.push(crate::ui_text::format1(
         if one {
             "pointer-single"
         } else {
             "pointer-many"
         },
-        &[("json", json.into())],
+        "json",
+        json,
     ));
     format!("{}\n\n", lines.join("\n"))
 }

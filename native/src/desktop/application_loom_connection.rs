@@ -21,6 +21,7 @@ impl Application {
                 Ok(Some(saved)) if saved.paused => {
                     self.local_loom.select(&saved.origin);
                     let mut view = self.authorization.borrow_mut();
+                    view.local_disconnect_error = None;
                     view.origin = Some(saved.origin);
                     view.status = crate::ui_text::text("app-loom-autoconnect-paused").into();
                 }
@@ -38,7 +39,11 @@ impl Application {
                     }
                     self.local_loom.enable(profile);
                 }
-                Err(error) => self.authorization.borrow_mut().status = error,
+                Err(error) => {
+                    let mut view = self.authorization.borrow_mut();
+                    view.local_disconnect_error = None;
+                    view.status = error;
+                }
             }
         }
     }
@@ -46,11 +51,13 @@ impl Application {
         let mut stop_preference_failed = false;
         let mut view = self.authorization.borrow_mut();
         if let Some(result) = self.local_loom.poll_disconnect() {
+            view.local_disconnect_error = None;
             view.status = match result {
                 Ok(()) => crate::ui_text::text("app-loom-disconnected").into(),
-                Err(error) => crate::ui_text::format(
+                Err(error) => crate::ui_text::format1(
                     "app-loom-disconnect-unconfirmed",
-                    &[("error", format!("{error:?}").into())],
+                    "error",
+                    format!("{error:?}"),
                 ),
             };
         }
@@ -69,9 +76,11 @@ impl Application {
                         }) {
                         Ok(()) => {}
                         Err(error) => {
-                            view.status = crate::ui_text::format(
+                            view.local_disconnect_error = None;
+                            view.status = crate::ui_text::format1(
                                 "app-loom-disconnect-failed",
-                                &[("error", format!("{error:?}").into())],
+                                "error",
+                                format!("{error:?}"),
                             )
                         }
                     }
@@ -92,7 +101,10 @@ impl Application {
                 if let Some(profile) = profile() {
                     match preference::save(&profile, false, &origin) {
                         Ok(()) => self.local_loom.enable(profile),
-                        Err(error) => view.status = error,
+                        Err(error) => {
+                            view.local_disconnect_error = None;
+                            view.status = error;
+                        }
                     }
                 }
             } else {
@@ -110,10 +122,9 @@ impl Application {
                 if let Some((profile, origin)) = profile().zip(view.origin.as_deref()) {
                     if let Err(error) = preference::save(&profile, true, origin) {
                         stop_preference_failed = true;
-                        view.status = crate::ui_text::format(
-                            "app-loom-stop-save-failed",
-                            &[("error", error.into())],
-                        );
+                        view.local_disconnect_error = None;
+                        view.status =
+                            crate::ui_text::format1("app-loom-stop-save-failed", "error", error);
                         // Main authorization handling must still consume Cancel to stop existing leases.
                     }
                 }
@@ -127,6 +138,7 @@ impl Application {
                 .is_some_and(|origin| self.local_loom.manages(origin));
         if reconnect {
             view.request = None;
+            view.local_disconnect_error = None;
             view.status = crate::ui_text::text("app-loom-connecting").into();
         } else if matches!(view.request, Some(Request::Start(_))) {
             self.local_loom.stop();
@@ -148,9 +160,12 @@ impl Application {
             let origin = self.authorization.borrow().origin.clone();
             if let Some((profile, origin)) = profile().zip(origin) {
                 if let Err(error) = preference::save(&profile, false, &origin) {
-                    self.authorization.borrow_mut().status = crate::ui_text::format(
+                    let mut view = self.authorization.borrow_mut();
+                    view.local_disconnect_error = None;
+                    view.status = crate::ui_text::format1(
                         "app-loom-settings-unsaved",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error.to_string(),
                     );
                     return stop_preference_failed;
                 }
@@ -182,6 +197,7 @@ impl Application {
                 match result {
                     Ok(()) => {
                         self.local_loom.installed();
+                        view.local_disconnect_error = None;
                         view.origin = Some(connected.origin);
                         view.busy = false;
                         view.status = crate::ui_text::text("app-loom-connected").into();
@@ -190,9 +206,11 @@ impl Application {
                         view.loom_id = Some(connected.loom_id);
                     }
                     Err(error) => {
-                        view.status = crate::ui_text::format(
+                        view.local_disconnect_error = None;
+                        view.status = crate::ui_text::format1(
                             "app-loom-authorization-not-installed",
-                            &[("error", format!("{error:?}").into())],
+                            "error",
+                            format!("{error:?}"),
                         );
                         self.local_loom.retry_install();
                     }
@@ -202,6 +220,7 @@ impl Application {
                 view.connected = false;
                 view.loom_id = None;
                 if error == crate::loom_local_connection::Error::AwaitingApproval {
+                    view.local_disconnect_error = None;
                     view.status = crate::ui_text::text("app-loom-awaiting-approval").into();
                     return stop_preference_failed;
                 }
@@ -209,14 +228,13 @@ impl Application {
                     if let Some(origin) = &view.origin {
                         let _ = self.authorization_owner.invalidate(origin);
                     }
+                    view.local_disconnect_error = None;
                     view.status = crate::ui_text::text("app-loom-approval-required").into();
                     return stop_preference_failed;
                 }
-                // Do not disguise failure as online status or overwrite the user's explicitly selected remote service.
-                view.status = crate::ui_text::format(
-                    "app-loom-not-connected",
-                    &[("error", format!("{error:?}").into())],
-                );
+                // Defer formatting until the authorization menu is opened so idle startup keeps Fluent catalogs uninitialized.
+                view.status.clear();
+                view.local_disconnect_error = Some(error);
             }
         }
         stop_preference_failed

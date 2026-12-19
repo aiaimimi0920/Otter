@@ -1,5 +1,4 @@
 //! Identity/renewal prechecks for authenticated HTTP responses; successful parsing is not authentication, and media-side snapshots are unacceptable.
-use serde::Deserialize;
 pub const PROTOCOL: &str = "loom.live.v1";
 pub const MAX_JSON: usize = 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,15 +38,18 @@ pub struct Snapshot {
     revision: u64,
     viewers: Vec<String>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct WireSnapshot {
     session: WireSession,
     epoch: u64,
     closed: bool,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for WireSnapshot (allow_unknown) {
+        req "session" => session: WireSession,
+        req "epoch" => epoch: u64,
+        req "closed" => closed: bool,
+    }
+}
 struct WireSession {
     protocol_version: String,
     session_id: String,
@@ -56,11 +58,21 @@ struct WireSession {
     revision: u64,
     viewer_devices: Vec<String>,
 }
+otter_core::impl_json_object! {
+    for WireSession (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "sessionId" => session_id: String,
+        req "sourceDeviceId" => source_device_id: String,
+        req "sourceHookId" => source_hook_id: String,
+        req "revision" => revision: u64,
+        req "viewerDevices" => viewer_devices: Vec<String>,
+    }
+}
 pub fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
     if bytes.is_empty() || bytes.len() > MAX_JSON {
         return Err(Error::Limit);
     }
-    serde_json::from_slice(bytes).map_err(|_| Error::Json)
+    crate::json_utf8::from_slice(bytes).map_err(|_| Error::Json)
 }
 pub fn identifier(value: &str) -> bool {
     !value.is_empty()

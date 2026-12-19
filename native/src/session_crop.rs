@@ -3,7 +3,6 @@ use crate::{
     crop_geometry::{self, Crop, Rect, Size},
     session_window::Window,
 };
-use serde::Deserialize;
 
 pub(crate) const RASTERIZED_SOURCE_FIELD: &str = "otterNativeRasterizedCropSource";
 pub(crate) const FULL_RASTERIZED_SOURCE_FIELD: &str = "otterNativeRasterizedFullSource";
@@ -22,24 +21,34 @@ pub enum Error {
     Shape,
     Geometry,
 }
-#[derive(Deserialize)]
 struct SourceSize {
     w: f64,
     h: f64,
 }
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for SourceSize (allow_unknown) {
+        req "w" => w: f64,
+        req "h" => h: f64,
+    }
+}
+#[derive(Default)]
 struct Fields {
     crop_rect: Option<crate::session_window::Rect>,
     source_size: Option<SourceSize>,
-    #[serde(default)]
     flipped_x: bool,
-    #[serde(default)]
     flipped_y: bool,
-    #[serde(default)]
     otter_native_rasterized_crop_source: bool,
-    #[serde(default)]
     otter_native_rasterized_full_source: bool,
+}
+otter_core::impl_json_object! {
+    for Fields (allow_unknown) {
+        def "cropRect" => crop_rect: Option<crate::session_window::Rect>,
+        def "sourceSize" => source_size: Option<SourceSize>,
+        def "flippedX" => flipped_x: bool,
+        def "flippedY" => flipped_y: bool,
+        def "otterNativeRasterizedCropSource" => otter_native_rasterized_crop_source: bool,
+        def "otterNativeRasterizedFullSource" => otter_native_rasterized_full_source: bool,
+    }
 }
 impl Restored {
     /// Normalize persistent logical source boxes to current display scale. Annotations only add rect.x/y, without scaling again.

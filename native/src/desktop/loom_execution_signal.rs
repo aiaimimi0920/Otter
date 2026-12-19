@@ -28,7 +28,7 @@ impl Drop for CompletionSignal {
     fn drop(&mut self) {
         self.ready.store(true, Ordering::Release);
         // Notification failures/third-party callback panics must not cause a second panic in unwinding workers.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.notify)()));
+        otter_core::unwind::catch_notify(&*self.notify);
     }
 }
 

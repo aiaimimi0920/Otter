@@ -98,6 +98,156 @@ fn godot_columns_and_disclosure_hit_box_scale_in_dips() {
     }
 }
 
+#[test]
+fn scrollbar_press_drag_and_lock_column_stay_disjoint_when_overflowing() {
+    use crate::{
+        editor::{Editor, Tool},
+        viewport::Point,
+    };
+    let mut e = Editor::default();
+    for i in 0..16 {
+        e.begin(
+            Tool::Brush,
+            Point {
+                x: i as f32,
+                y: 2.0,
+            },
+        )
+        .unwrap();
+        assert!(e.commit());
+    }
+    let rows = e.flatten_scene_rows("", "");
+    let l = compute_layout(
+        RECT {
+            left: 0,
+            top: 0,
+            right: 160,
+            bottom: 140,
+        },
+        96,
+    );
+    let (track, thumb, max_s, travel) =
+        scrollbar_metrics(&l, rows.len(), 0, 96).expect("overflowing tree must have scrollbar");
+    let sb_x = (track.left + track.right) / 2;
+    let row_y = l.tree.top + l.row_h / 2;
+
+    // Clicking on scrollbar must NOT hit Lock column.
+    assert_eq!(
+        hit_test(&l, &rows, 0, POINT { x: sb_x, y: row_y }, 96),
+        None
+    );
+    assert_eq!(
+        hit_test(
+            &l,
+            &rows,
+            0,
+            POINT {
+                x: track.left - 2,
+                y: row_y
+            },
+            96
+        ),
+        Some(HitPart::Lock(0))
+    );
+
+    // Pressing thumb initiates drag and dragging reaches max_s.
+    let thumb_mid = (thumb.top + thumb.bottom) / 2;
+    let Some(ScrollHit::Drag(sy, ss)) = scrollbar_press(
+        &l,
+        rows.len(),
+        0,
+        POINT {
+            x: sb_x,
+            y: thumb_mid,
+        },
+        96,
+    ) else {
+        panic!("expected thumb drag");
+    };
+    assert_eq!(
+        scrollbar_drag_to(&l, rows.len(), (sy, ss), thumb_mid + travel + 10, 96),
+        Some(max_s)
+    );
+}
+
+pub(in crate::desktop) fn scrollbar_metrics(
+    layout: &Layout,
+    row_count: usize,
+    scroll: i32,
+    dpi: u32,
+) -> Option<(RECT, RECT, i32, i32)> {
+    let view_h = (layout.tree.bottom - layout.tree.top).max(1);
+    let content_h = (row_count as i32) * layout.row_h;
+    if content_h <= view_h {
+        return None;
+    }
+    let thumb_h = ((i64::from(view_h) * i64::from(view_h)) / i64::from(content_h))
+        .clamp(i64::from(px(18, dpi).min(view_h)), i64::from(view_h)) as i32;
+    let max_scroll = (content_h - view_h).max(1);
+    let travel = (view_h - thumb_h).max(0);
+    let thumb_y = layout.tree.top
+        + ((i64::from(scroll.clamp(0, max_scroll)) * i64::from(travel)) / i64::from(max_scroll))
+            as i32;
+    let row_right = (layout.tree.right - px(6, dpi)).max(layout.tree.left + 8);
+    let hit_track = RECT {
+        left: row_right,
+        top: layout.tree.top,
+        right: layout.tree.right,
+        bottom: layout.tree.bottom,
+    };
+    let thumb = RECT {
+        left: layout.tree.right - px(3, dpi),
+        top: thumb_y,
+        right: layout.tree.right,
+        bottom: thumb_y + thumb_h,
+    };
+    Some((hit_track, thumb, max_scroll, travel))
+}
+
+pub(in crate::desktop) enum ScrollHit {
+    Drag(i32, i32),
+    Jump(i32),
+}
+
+pub(in crate::desktop) fn scrollbar_press(
+    layout: &Layout,
+    row_count: usize,
+    scroll: i32,
+    pt: POINT,
+    dpi: u32,
+) -> Option<ScrollHit> {
+    let (track, thumb, max_s, _) = scrollbar_metrics(layout, row_count, scroll, dpi)?;
+    if pt.x < track.left || pt.x >= track.right || pt.y < track.top || pt.y >= track.bottom {
+        return None;
+    }
+    if pt.y >= thumb.top && pt.y < thumb.bottom {
+        Some(ScrollHit::Drag(pt.y, scroll))
+    } else {
+        let page = (layout.tree.bottom - layout.tree.top).max(layout.row_h);
+        let next = if pt.y < thumb.top {
+            scroll.saturating_sub(page)
+        } else {
+            scroll.saturating_add(page)
+        }
+        .clamp(0, max_s);
+        Some(ScrollHit::Jump(next))
+    }
+}
+
+pub(in crate::desktop) fn scrollbar_drag_to(
+    layout: &Layout,
+    row_count: usize,
+    (start_y, start_s): (i32, i32),
+    y: i32,
+    dpi: u32,
+) -> Option<i32> {
+    let (_, _, max_s, travel) = scrollbar_metrics(layout, row_count, start_s, dpi)?;
+    (travel > 0).then(|| {
+        let delta = ((i64::from(y - start_y) * i64::from(max_s)) / i64::from(travel)) as i32;
+        (start_s + delta).clamp(0, max_s)
+    })
+}
+
 pub(in crate::desktop) fn hit_test(
     layout: &Layout,
     rows: &[FlatSceneRow],
@@ -105,8 +255,15 @@ pub(in crate::desktop) fn hit_test(
     pt: POINT,
     dpi: u32,
 ) -> Option<HitPart> {
+    let view_h = (layout.tree.bottom - layout.tree.top).max(1);
+    let has_scroll = (rows.len() as i32) * layout.row_h > view_h;
+    let row_right = if has_scroll {
+        (layout.tree.right - px(6, dpi)).max(layout.tree.left + 8)
+    } else {
+        layout.tree.right
+    };
     if pt.x >= layout.tree.left
-        && pt.x < layout.tree.right
+        && pt.x < row_right
         && pt.y >= layout.tree.top
         && pt.y < layout.tree.bottom
     {
@@ -114,7 +271,7 @@ pub(in crate::desktop) fn hit_test(
         if rel_y >= 0 {
             let idx = (rel_y / layout.row_h) as usize;
             if let Some(row) = rows.get(idx) {
-                let lock_left = layout.tree.right - px(16, dpi);
+                let lock_left = row_right - px(16, dpi);
                 let eye_left = lock_left - px(16, dpi);
                 if pt.x >= lock_left {
                     return Some(HitPart::Lock(idx));

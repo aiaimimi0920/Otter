@@ -14,7 +14,7 @@ pub(crate) struct Edit {
 struct Group {
     stopped: AtomicBool,
     inflight: Mutex<Option<Instant>>,
-    fields: Mutex<std::collections::BTreeMap<String, [u8; 32]>>,
+    fields: Mutex<std::collections::HashMap<String, [u8; 32]>>,
 }
 /// Stack cleanup in the original worker; validation rejection, early revocation return, or panic must never leave HTTP marked in flight.
 pub(crate) struct Dispatch(Arc<Edit>);
@@ -28,7 +28,7 @@ impl Edit {
         Dispatch(self.clone())
     }
     pub fn new(node: String, contract: [u8; 32]) -> Arc<Self> {
-        let fields = std::collections::BTreeMap::from([(node.clone(), contract)]);
+        let fields = std::collections::HashMap::from([(node.clone(), contract)]);
         Arc::new(Self {
             node,
             contract,

@@ -146,7 +146,7 @@ impl Occupancy {
             .flat_map(|s| [(s.rect[0], s.rect[1]), (s.rect[2], s.rect[3])])
             .unzip();
         for v in [&mut xs, &mut ys] {
-            v.sort_unstable();
+            crate::sort::i32s(v);
             v.dedup();
         }
         let (cols, rows) = (xs.len().saturating_sub(1), ys.len().saturating_sub(1));

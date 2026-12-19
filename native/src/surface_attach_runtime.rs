@@ -5,15 +5,12 @@ use crate::{
     device_session_client::Client,
     live_relay_control_runtime::Slot,
     live_relay_http::{Error as HttpError, Persistence, RecoveryCandidate},
+    surface_control_connection::Connection,
     surface_host_capabilities::Report,
     surface_live_binding::Binding,
 };
-use std::{
-    io,
-    os::windows::io::{AsHandle, BorrowedHandle},
-    sync::Arc,
-    thread::JoinHandle,
-};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{io, os::windows::io::BorrowedHandle, sync::Arc};
 pub struct Request {
     art: String,
     node: String,
@@ -88,10 +85,30 @@ pub struct Outcome {
 #[path = "surface_mount_admission.rs"]
 mod admission;
 pub use admission::{AdmissionError, AdmittedSnapshot};
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
+
+#[inline(never)]
+fn run_attach(
+    connection: Connection,
+    task: &Lease,
+    request: &Request,
+    attempted: &mut bool,
+) -> Result<crate::live_relay_http::MountedSurface, Error> {
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    *attempted = true;
+    match &request.operation {
+        Operation::Create(persistence) => {
+            control.attach_surface(&request.art, &request.node, &request.report, *persistence)
+        }
+        Operation::Recover(candidate) => {
+            control.remount_surface_candidate(candidate, &request.report)
+        }
+    }
+    .map_err(Error::Http)
 }
+
 pub struct Job {
     lease: Arc<Lease>,
     thread: Option<JoinHandle<Outcome>>,
@@ -106,57 +123,29 @@ impl Job {
     }
     fn spawn(connection: Connection, lease: Lease, request: Arc<Request>) -> io::Result<Self> {
         let slot = Slot::acquire()?;
-        let origin = match &connection {
-            Connection::Configured(c) => c.origin(),
-            Connection::Prepared(c) => c.origin(),
-        }
-        .to_owned();
+        let origin = connection.origin().to_owned();
         let device = lease.device_id().to_owned();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-attach".into())
-            .spawn(move || {
-                let mut attempted = false;
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let client = match connection {
-                        Connection::Prepared(c) => c,
-                        Connection::Configured(c) => {
-                            task.prepare_client(&c).map_err(Error::Preparation)?
-                        }
-                    };
-                    let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                    attempted = true;
-                    match &request.operation {
-                        Operation::Create(persistence) => control.attach_surface(
-                            &request.art,
-                            &request.node,
-                            &request.report,
-                            *persistence,
-                        ),
-                        Operation::Recover(candidate) => {
-                            control.remount_surface_candidate(candidate, &request.report)
-                        }
-                    }
-                    .map_err(Error::Http)
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                let (binding, result) = match result {
-                    Ok(mounted) => (Some(mounted.binding), Ok(mounted.snapshot)),
-                    Err(error) => (None, Err(error)),
-                };
-                Outcome {
-                    origin,
-                    device,
-                    request,
-                    uncertain: attempted && binding.is_none(),
-                    binding,
-                    result,
-                }
-            })?;
+        let thread = spawn_typed("otter-surface-attach", move || {
+            let mut attempted = false;
+            let result = otter_core::unwind::catch_once(|| {
+                run_attach(connection, &task, &request, &mut attempted)
+            })
+            .unwrap_or(Err(Error::Panicked));
+            let (binding, result) = match result {
+                Ok(mounted) => (Some(mounted.binding), Ok(mounted.snapshot)),
+                Err(error) => (None, Err(error)),
+            };
+            Outcome {
+                origin,
+                device,
+                request,
+                uncertain: attempted && binding.is_none(),
+                binding,
+                result,
+            }
+        })?;
         Ok(Self {
             lease,
             thread: Some(thread),

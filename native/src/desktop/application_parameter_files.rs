@@ -8,6 +8,25 @@ impl Application {
         if self.modals.blocked() {
             return Ok(());
         }
+        if self.parameter_file_job.is_some()
+            || self
+                .documents
+                .iter()
+                .any(|d| d.state.parameter_file_request.borrow().is_some())
+        {
+            self.service_parameter_file_jobs(report)?;
+        }
+        // UI actions and background imports advance configuration through the same owner, then wake downstream nodes through the existing notification chain.
+        for doc in &self.documents {
+            if doc.state.sticker_input.take_changed() {
+                self.propagate_created_child(&doc.state.unit_id);
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    unsafe fn service_parameter_file_jobs(&mut self, report: bool) -> Result<()> {
         if let Some(job) = &self.parameter_file_job {
             if !job.topology.matches(&self.workspace)
                 || !self.documents.iter().any(|doc| {
@@ -110,12 +129,6 @@ impl Application {
                     .map_err(|error| Error::new(E_FAIL, error.to_string()))?,
                 );
                 break;
-            }
-        }
-        // UI actions and background imports advance configuration through the same owner, then wake downstream nodes through the existing notification chain.
-        for doc in &self.documents {
-            if doc.state.sticker_input.take_changed() {
-                self.propagate_created_child(&doc.state.unit_id);
             }
         }
         Ok(())

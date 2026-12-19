@@ -3,12 +3,10 @@
 use crate::desktop::export::codec::{Format, Source};
 use crate::desktop::export::preview_surface::{lens, Cache, Draft};
 use crate::desktop::export::watermark::Clock;
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 // A closed modal can outlive its worker's cancellation point inside a codec.
@@ -212,17 +210,15 @@ impl Preview {
             let diagnostic = self.diagnostic_enabled;
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
-            match std::thread::Builder::new()
-                .name("otter-export-preview".into())
-                .spawn(move || {
-                    let _slot = slot;
-                    let _permit = permit;
-                    let (image, diagnostic) = cache
-                        .render(&draft, diagnostic, &flag)
-                        .map_err(|e| e.to_string())?;
-                    let estimate = draft.estimate(&image, &flag).map_err(|e| e.to_string())?;
-                    Ok((image, diagnostic, estimate))
-                }) {
+            match spawn_typed("otter-export-preview", move || {
+                let _slot = slot;
+                let _permit = permit;
+                let (image, diagnostic) = cache
+                    .render(&draft, diagnostic, &flag)
+                    .map_err(|e| e.to_string())?;
+                let estimate = draft.estimate(&image, &flag).map_err(|e| e.to_string())?;
+                Ok((image, diagnostic, estimate))
+            }) {
                 Ok(job) => self.job = Some((fmt, stop, job)),
                 Err(e) => self.result = Some(Err(e.to_string())),
             }

@@ -2,7 +2,7 @@
 //! thumbnail, not one bitmap for every sampling point inside the hold.
 use super::*;
 use crate::{desktop::image::Image, pixels};
-use std::io::{BufReader, Seek};
+use std::io::Seek;
 
 const MAX_PREVIEW_SAMPLES: usize = 48;
 const MAX_THUMB_SIDE: u32 = 480;
@@ -59,8 +59,7 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
     check(stop)?;
     movie.rewind()?;
     let bytes = movie.encoded_len();
-    let mut decoder =
-        image_webp::WebPDecoder::new(BufReader::new(&mut movie)).map_err(io::Error::other)?;
+    let mut decoder = image_webp::WebPDecoder::new(movie.buffered()).map_err(io::Error::other)?;
     let (w, h) = decoder.dimensions();
     let total = decoder.loop_duration();
     if bytes > otter_runtime::record_webp::MAX_RECORD_BYTES

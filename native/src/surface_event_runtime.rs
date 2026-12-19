@@ -7,14 +7,15 @@ use crate::{
     live_relay_http::{ConfirmationError, ConvergenceError, SubmitError},
     surface_action_ack::Ack,
     surface_click_event::ClickEvent,
+    surface_control_connection::Connection,
     surface_convergence::Snapshot,
     surface_lifecycle_owner::Owner,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     io,
-    os::windows::io::{AsHandle, BorrowedHandle},
+    os::windows::io::BorrowedHandle,
     sync::{Arc, Mutex},
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,16 +45,57 @@ pub struct StartError {
     pub event: Box<ClickEvent>,
     pub error: io::Error,
 }
-enum Connection {
-    Configured(Config),
-    Prepared(Client),
-}
 struct Completed {
     owner: Owner,
     event: ClickEvent,
     result: Result<Ack, Error>,
     convergence: Option<Result<Snapshot, Error>>,
     confirmation: Option<Result<crate::surface_confirmation::Request, Error>>,
+}
+#[inline(never)]
+fn run_event(
+    connection: Connection,
+    task: &Lease,
+    owner: &Owner,
+    revision: u64,
+    event: &mut ClickEvent,
+    convergence: &mut Option<Result<Snapshot, Error>>,
+    confirmation: &mut Option<Result<crate::surface_confirmation::Request, Error>>,
+) -> Result<Ack, Error> {
+    let client = connection
+        .into_client(task)
+        .map_err(|e| e.map_or(Error::Stopped, Error::Preparation))?;
+    let control = task.control(&client).map_err(|_| Error::Stopped)?;
+    let ack = control
+        .submit_surface_click(owner, revision, event)
+        .map_err(Error::Submit)?;
+    // Catch convergence-stage exceptions independently to avoid losing received submission evidence.
+    let observed = otter_core::unwind::catch_once(|| {
+        control.converge_surface(event, &ack, Instant::now() + Duration::from_secs(25))
+    });
+    match observed {
+        Ok(outcome) => {
+            let mut ack = outcome.ack;
+            if matches!(outcome.result, Err(ConvergenceError::ConfirmationRequired)) {
+                // Later read exceptions cannot erase confirmed waiting state or replay the original action.
+                let prompt =
+                    otter_core::unwind::catch_once(|| control.surface_confirmation(event, &ack));
+                match prompt {
+                    Ok(prompt) => {
+                        *confirmation = Some(prompt.result.map_err(Error::Confirmation));
+                        ack = prompt.ack;
+                    }
+                    Err(_) => *confirmation = Some(Err(Error::Panicked)),
+                }
+            }
+            *convergence = Some(outcome.result.map_err(Error::Convergence));
+            Ok(ack)
+        }
+        Err(_) => {
+            *convergence = Some(Err(Error::Panicked));
+            Ok(ack)
+        }
+    }
 }
 pub struct Job {
     lease: Arc<Lease>,
@@ -107,75 +149,34 @@ impl Job {
         let worker = transfer.clone();
         let lease = Arc::new(lease);
         let task = lease.clone();
-        let thread = std::thread::Builder::new()
-            .name("otter-surface-event".into())
-            .spawn(move || {
-                let (owner, mut event) = worker
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .take()
-                    .expect("single event transfer");
-                let mut convergence = None;
-                let mut confirmation = None;
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if task.is_revoked() {
-                        return Err(Error::Stopped);
-                    }
-                    let client = match connection {
-                        Connection::Prepared(client) => client,
-                        Connection::Configured(config) => {
-                            task.prepare_client(&config).map_err(Error::Preparation)?
-                        }
-                    };
-                    let control = task.control(&client).map_err(|_| Error::Stopped)?;
-                    let ack = control
-                        .submit_surface_click(&owner, revision, &mut event)
-                        .map_err(Error::Submit)?;
-                    // Catch convergence-stage exceptions independently to avoid losing received submission evidence.
-                    let observed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        control.converge_surface(
-                            &event,
-                            &ack,
-                            Instant::now() + Duration::from_secs(25),
-                        )
-                    }));
-                    match observed {
-                        Ok(outcome) => {
-                            let mut ack = outcome.ack;
-                            if matches!(outcome.result, Err(ConvergenceError::ConfirmationRequired))
-                            {
-                                // Later read exceptions cannot erase confirmed waiting state or replay the original action.
-                                let prompt =
-                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                        control.surface_confirmation(&event, &ack)
-                                    }));
-                                match prompt {
-                                    Ok(prompt) => {
-                                        confirmation =
-                                            Some(prompt.result.map_err(Error::Confirmation));
-                                        ack = prompt.ack;
-                                    }
-                                    Err(_) => confirmation = Some(Err(Error::Panicked)),
-                                }
-                            }
-                            convergence = Some(outcome.result.map_err(Error::Convergence));
-                            Ok(ack)
-                        }
-                        Err(_) => {
-                            convergence = Some(Err(Error::Panicked));
-                            Ok(ack)
-                        }
-                    }
-                }))
-                .unwrap_or(Err(Error::Panicked));
-                Completed {
-                    owner,
-                    event,
-                    result,
-                    convergence,
-                    confirmation,
-                }
-            });
+        let thread = spawn_typed("otter-surface-event", move || {
+            let (owner, mut event) = worker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+                .expect("single event transfer");
+            let mut convergence = None;
+            let mut confirmation = None;
+            let result = otter_core::unwind::catch_once(|| {
+                run_event(
+                    connection,
+                    &task,
+                    &owner,
+                    revision,
+                    &mut event,
+                    &mut convergence,
+                    &mut confirmation,
+                )
+            })
+            .unwrap_or(Err(Error::Panicked));
+            Completed {
+                owner,
+                event,
+                result,
+                convergence,
+                confirmation,
+            }
+        });
         match thread {
             Ok(thread) => Ok(Self {
                 lease,

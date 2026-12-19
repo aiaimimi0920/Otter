@@ -1,6 +1,6 @@
 //! Complete edit-strip font catalog: migrate original GDI enumeration, deduplicate exactly, and sort with Chinese collation, ignoring case/accents and using numeric values.
 //! Enumerate names only, without font-file reads; cache UI-thread successes, not failures, allowing later reopening to retry.
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 use windows::{
     core::{Error, Result},
     Win32::{Foundation::*, Graphics::Gdi::*},
@@ -36,7 +36,7 @@ pub(super) fn list() -> Result<Rc<[String]>> {
     CATALOG.with(|c| c.borrow_mut().get(enumerate))
 }
 struct Scan {
-    names: BTreeSet<String>,
+    names: HashSet<String>,
     overflow: bool,
 }
 struct Dc(HDC);
@@ -79,7 +79,7 @@ fn enumerate() -> Result<Vec<String>> {
             ..Default::default()
         };
         let mut scan = Scan {
-            names: BTreeSet::new(),
+            names: HashSet::new(),
             overflow: false,
         };
         EnumFontFamiliesExW(
@@ -99,7 +99,7 @@ fn enumerate() -> Result<Vec<String>> {
     }
 }
 fn merge(installed: Vec<String>) -> Result<Vec<String>> {
-    let mut seen: BTreeSet<_> = PRESETS.map(str::to_owned).into();
+    let mut seen: HashSet<String> = PRESETS.into_iter().map(str::to_owned).collect();
     let mut names = Vec::new();
     for value in installed {
         let name = value.trim();

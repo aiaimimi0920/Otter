@@ -1,8 +1,8 @@
 //! Private Canvas mouse input; coordinates are client-area DIPs without HWNDs, remote actions, or capture permissions.
 use super::invalid;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io;
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum PointerPhase {
     Pointerdown,
@@ -10,8 +10,16 @@ pub(crate) enum PointerPhase {
     Pointerup,
     Pointercancel,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for PointerPhase {
+        "pointerdown" => Pointerdown,
+        "pointermove" => Pointermove,
+        "pointerup" => Pointerup,
+        "pointercancel" => Pointercancel,
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PointerInput {
     pub target: String,
     pub phase: PointerPhase,
@@ -20,6 +28,15 @@ pub(crate) struct PointerInput {
     pub modifiers: u8,
     /// The original HWND confirms on up using the same hit/system drag threshold; click and up share one FIFO slot.
     pub click: bool,
+}
+otter_core::impl_json_object! {
+    for PointerInput (deny_unknown) {
+        req "target" => target: String,
+        req "phase" => phase: PointerPhase,
+        req "client" => client: [f64; 2],
+        req "modifiers" => modifiers: u8,
+        req "click" => click: bool,
+    }
 }
 impl PointerInput {
     pub fn validate(&self) -> io::Result<()> {

@@ -182,7 +182,7 @@ impl Metrics {
         first.min(total)..last.min(total)
     }
 
-    pub(super) fn scrollbar_thumb(&self, scroll: i32) -> Option<RECT> {
+    pub(super) fn scrollbar_metrics(&self, scroll: i32) -> Option<(RECT, RECT, i32)> {
         let pad = self.scale(4);
         let track_h = self.footer_top - self.header_bottom - 2 * pad;
         if self.max_scroll <= 0 || track_h <= 0 {
@@ -194,14 +194,26 @@ impl Metrics {
             .clamp(i64::from(self.scale(24).min(track_h)), i64::from(track_h))
             as i32;
         let travel = (track_h - thumb_h).max(0);
-        let offset = ((i64::from(scroll) * i64::from(travel)) / i64::from(self.max_scroll)) as i32;
+        let offset = ((i64::from(scroll.clamp(0, self.max_scroll)) * i64::from(travel))
+            / i64::from(self.max_scroll)) as i32;
         let r = self.client.right - self.scale(3);
-        Some(rect(
+        let thumb = rect(
             r - self.scale(4).max(3),
             track_top + offset,
             r,
             track_top + offset + thumb_h,
-        ))
+        );
+        let hit_track = rect(
+            (self.client.right - self.scale(12)).max(0),
+            self.header_bottom,
+            self.client.right,
+            self.footer_top,
+        );
+        Some((hit_track, thumb, travel))
+    }
+
+    pub(super) fn scrollbar_thumb(&self, scroll: i32) -> Option<RECT> {
+        self.scrollbar_metrics(scroll).map(|(_, thumb, _)| thumb)
     }
 
     pub(super) fn reveal_scroll(&self, item: RECT, scroll: i32) -> Option<i32> {

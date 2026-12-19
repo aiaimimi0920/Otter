@@ -61,6 +61,7 @@ fn check_stop(cancel: &Cancel) -> Result<(), Fault> {
 }
 
 impl FlowRequest {
+    #[inline(never)]
     fn check(&self) -> Result<(), Fault> {
         grid::validate(&self.base_image)?;
         if let Some(guide) = &self.composited_guide {
@@ -88,6 +89,7 @@ impl FlowRequest {
     }
 }
 
+#[inline(never)]
 fn prepare(
     request: &FlowRequest,
     plan: &Plan,
@@ -117,6 +119,7 @@ fn prepare(
     })
 }
 
+#[inline(never)]
 fn prompt(
     plan: &Plan,
     request: &FlowRequest,
@@ -158,6 +161,7 @@ fn clear(image: &Image) -> bool {
     image.pixels.chunks_exact(4).any(|p| p[3] == 0)
 }
 
+#[inline(never)]
 fn validate(
     request: &FlowRequest,
     plan: &Plan,

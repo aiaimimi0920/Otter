@@ -3,13 +3,13 @@ use super::{Outcome, RemoteRequest};
 use crate::{
     app_settings_document::Document, display_language::DisplayLanguage, settings_source::Source,
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::Instant,
 };
 
@@ -44,24 +44,22 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-display-language".into())
-            .spawn(move || {
-                let _completion =
-                    crate::desktop::loom_execution_signal::CompletionSignal::new(completed, notify);
-                check(&signal, deadline)?;
-                let mut document = (*document).clone();
-                document
-                    .set_display_language(
-                        language,
-                        revision,
-                        request
-                            .as_ref()
-                            .map(|(id, source)| (id.as_str(), source.as_str())),
-                    )
-                    .map_err(Outcome::Failed)?;
-                publish(source, document, target, &signal, deadline)
-            });
+        let worker = spawn_typed("otter-display-language", move || {
+            let _completion =
+                crate::desktop::loom_execution_signal::CompletionSignal::new(completed, notify);
+            check(&signal, deadline)?;
+            let mut document = (*document).clone();
+            document
+                .set_display_language(
+                    language,
+                    revision,
+                    request
+                        .as_ref()
+                        .map(|(id, source)| (id.as_str(), source.as_str())),
+                )
+                .map_err(Outcome::Failed)?;
+            publish(source, document, target, &signal, deadline)
+        });
         let worker = match worker {
             Ok(worker) => worker,
             Err(error) => return Err((remote, error.to_string())),
@@ -112,7 +110,27 @@ fn authorize(cancel: &AtomicBool, deadline: Option<Instant>) -> std::io::Result<
         )
     })
 }
-pub(in crate::desktop::application) fn publish(
+// Appearance, shortcuts and pin policy already have a fully edited document.
+// Share only the worker; each owner keeps its own admission, rollback and receipt.
+pub(in crate::desktop::application) fn spawn_settings_save(
+    name: &'static str,
+    source: Option<Arc<Source>>,
+    document: Document,
+    target: Option<PathBuf>,
+    cancel: &Arc<AtomicBool>,
+    deadline: Option<Instant>,
+    notify: crate::desktop::loom_execution_signal::Notify,
+) -> std::io::Result<(Arc<AtomicBool>, JoinHandle<Result<Completed, Outcome>>)> {
+    let ready = Arc::new(AtomicBool::new(false));
+    let completed = ready.clone();
+    let signal = cancel.clone();
+    let worker = spawn_typed(name, move || {
+        let _done = crate::desktop::loom_execution_signal::CompletionSignal::new(completed, notify);
+        publish(source, document, target, &signal, deadline)
+    })?;
+    Ok((ready, worker))
+}
+fn publish(
     source: Option<Arc<Source>>,
     document: Document,
     target: Option<PathBuf>,

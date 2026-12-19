@@ -47,6 +47,12 @@ fn shared_inbox_preserves_identity_versions_and_accepted_expired_resume_candidat
 }
 #[test]
 fn whole_inbox_rejects_ambiguous_duplicate_and_cross_origin_entries() {
+    let mut invalid = body(ORIGIN);
+    let offset = invalid.iter().position(|b| !b.is_ascii()).unwrap();
+    invalid[offset] = 0xff;
+    assert!(matches!(Inbox::parse(&invalid, ORIGIN), Err(Error::Json)));
+    invalid.resize(MAX_JSON + 1, b' ');
+    assert!(matches!(Inbox::parse(&invalid, ORIGIN), Err(Error::Limit)));
     let good = invitation(ORIGIN, false);
     assert!(matches!(
         Inbox::parse(&encode(vec![good.clone(), good.clone()]), ORIGIN),

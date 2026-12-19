@@ -8,7 +8,7 @@ pub(crate) const PROTOCOL: &str = "otter.art.result.v1";
 const MAX_BYTES: usize = 64 * 1024;
 const MAX_PORTS: usize = 128;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Output {
     Value {
@@ -19,12 +19,83 @@ pub(crate) enum Output {
         node_id: String,
     },
 }
-#[derive(Debug, Deserialize, Serialize)]
+impl<'de> Deserialize<'de> for Output {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OutputVisitor;
+        impl<'de> serde::de::Visitor<'de> for OutputVisitor {
+            type Value = Output;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("tagged Output")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                use serde::de::Error as _;
+                let mut kind: Option<std::borrow::Cow<'de, str>> = None;
+                let mut value: Option<Value> = None;
+                let mut node_id: Option<String> = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "kind" => {
+                            if kind.replace(map.next_value()?).is_some() {
+                                return Err(A::Error::duplicate_field("kind"));
+                            }
+                        }
+                        "value" => {
+                            if value.replace(map.next_value::<Value>()?).is_some() {
+                                return Err(A::Error::duplicate_field("value"));
+                            }
+                        }
+                        "nodeId" => {
+                            if node_id.replace(map.next_value()?).is_some() {
+                                return Err(A::Error::duplicate_field("nodeId"));
+                            }
+                        }
+                        other => {
+                            return Err(A::Error::unknown_field(
+                                other,
+                                &["kind", "value", "nodeId"],
+                            ))
+                        }
+                    }
+                }
+                let kind = kind.ok_or_else(|| A::Error::missing_field("kind"))?;
+                match kind.as_ref() {
+                    "value" => {
+                        if node_id.is_some() {
+                            return Err(A::Error::unknown_field("nodeId", &["kind", "value"]));
+                        }
+                        Ok(Output::Value {
+                            value: value.ok_or_else(|| A::Error::missing_field("value"))?,
+                        })
+                    }
+                    "canvas" => {
+                        if value.is_some() {
+                            return Err(A::Error::unknown_field("value", &["kind", "nodeId"]));
+                        }
+                        Ok(Output::Canvas {
+                            node_id: node_id.ok_or_else(|| A::Error::missing_field("nodeId"))?,
+                        })
+                    }
+                    other => Err(A::Error::unknown_variant(other, &["value", "canvas"])),
+                }
+            }
+        }
+        deserializer.deserialize_map(OutputVisitor)
+    }
+}
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Request {
     pub protocol_version: String,
-    #[serde(deserialize_with = "ports")]
     pub outputs: BTreeMap<String, Output>,
+}
+otter_core::impl_json_object! {
+    for Request (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "outputs" => outputs: BTreeMap<String, Output> [with ports],
+    }
 }
 fn ports<'de, D: serde::Deserializer<'de>>(
     deserializer: D,

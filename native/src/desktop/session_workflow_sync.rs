@@ -4,13 +4,15 @@ use crate::{
     byte_budget::Budget, desktop::loom_execution_signal::CompletionSignal,
     loom_bridge_identity::Identity, session_document::workflow_snapshot::batch::dispatch,
 };
+use otter_core::{
+    channel::{self as mpsc, Receiver, SyncSender},
+    unwind::{spawn_typed, JoinHandle},
+};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
         Arc,
     },
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -54,24 +56,22 @@ impl Job {
         let (tx, admissions) = mpsc::sync_channel(1);
         let signal = cancel.clone();
         let done = completed.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-workflow-sync".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(done, notify.clone());
-                let report = match ready.batch(&signal) {
-                    Ok(mut batch) => {
-                        dispatch::run(&mut batch, &identity, &budget, limit, &signal, |request| {
-                            admit(&tx, request.id(), request.workflow_id(), &signal, &notify)
-                        })
-                    }
-                    Err(error) => dispatch::Report {
-                        acknowledged: 0,
-                        failure: Some(dispatch::Failure::Prepare(error)),
-                        may_have_reached_remote: false,
-                    },
-                };
-                Delivery { ready, report }
-            })?;
+        let worker = spawn_typed("otter-workflow-sync", move || {
+            let _completion = CompletionSignal::new(done, notify.clone());
+            let report = match ready.batch(&signal) {
+                Ok(mut batch) => {
+                    dispatch::run(&mut batch, &identity, &budget, limit, &signal, |request| {
+                        admit(&tx, request.id(), request.workflow_id(), &signal, &notify)
+                    })
+                }
+                Err(error) => dispatch::Report {
+                    acknowledged: 0,
+                    failure: Some(dispatch::Failure::Prepare(error)),
+                    may_have_reached_remote: false,
+                },
+            };
+            Delivery { ready, report }
+        })?;
         Ok(Self {
             cancel,
             completed,
@@ -141,7 +141,7 @@ fn admit(
         return false;
     }
     // Publish the mailbox before waking; notification panics and missing UI replies both reject rather than suspend workers forever.
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notify())).is_err() {
+    if otter_core::unwind::catch_mut(&mut || notify()).is_err() {
         return false;
     }
     let deadline = Instant::now() + Duration::from_secs(5);

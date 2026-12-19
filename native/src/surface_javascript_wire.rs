@@ -29,14 +29,20 @@ pub(crate) use hover_input::HoverInput;
 #[cfg(test)]
 #[path = "surface_javascript_diagnostics.rs"]
 pub(crate) mod diagnostics;
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 pub(crate) struct Request {
     pub sequence: u64,
     pub viewport: Option<crate::surface_viewport::Viewport>,
     pub command: Command,
 }
-#[derive(Serialize, Deserialize)]
+otter_core::impl_json_object! {
+    for Request (deny_unknown) {
+        req "sequence" => sequence: u64,
+        def "viewport" => viewport: Option<crate::surface_viewport::Viewport>,
+        req "command" => command: Command,
+    }
+}
+#[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Command {
     InstallImages {
@@ -70,8 +76,228 @@ pub(crate) enum Command {
     Resume,
     Dispose,
 }
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+impl<'de> Deserialize<'de> for Command {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CmdVisitor;
+        impl<'de> serde::de::Visitor<'de> for CmdVisitor {
+            type Value = Command;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                otter_core::json_obj::expect_object(f)
+            }
+            #[inline(never)]
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                use otter_core::json_obj as jo;
+                const ALL: &[&str] = &[
+                    "type",
+                    "headers",
+                    "source",
+                    "snapshot",
+                    "resources",
+                    "viewId",
+                    "target",
+                    "input",
+                    "event",
+                ];
+                fn lookup(k: &str) -> Option<usize> {
+                    match k {
+                        "type" => Some(0),
+                        "headers" => Some(1),
+                        "source" => Some(2),
+                        "snapshot" => Some(3),
+                        "resources" => Some(4),
+                        "viewId" => Some(5),
+                        "target" => Some(6),
+                        "input" => Some(7),
+                        "event" => Some(8),
+                        _ => None,
+                    }
+                }
+                struct Slots {
+                    tag: Option<String>,
+                    headers: Option<Vec<images::Header>>,
+                    source: Option<String>,
+                    snapshot: Option<Value>,
+                    resources: Option<Value>,
+                    view_id: Option<crate::art_surface_views::Id>,
+                    target: Option<String>,
+                    input: Option<LocalInput>,
+                    event: Option<Box<crate::art_live_trigger::Event>>,
+                }
+                let mut s = Slots {
+                    tag: None,
+                    headers: None,
+                    source: None,
+                    snapshot: None,
+                    resources: None,
+                    view_id: None,
+                    target: None,
+                    input: None,
+                    event: None,
+                };
+                let mut seen = 0u64;
+                while let Some(idx) = jo::next_key_idx(&mut map, lookup, Some(ALL))? {
+                    match idx {
+                        0 => jo::set_field(&mut map, &mut s.tag, &mut seen, 0, "type")?,
+                        1 => jo::set_field(&mut map, &mut s.headers, &mut seen, 1, "headers")?,
+                        2 => jo::set_field(&mut map, &mut s.source, &mut seen, 2, "source")?,
+                        3 => jo::set_field(&mut map, &mut s.snapshot, &mut seen, 3, "snapshot")?,
+                        4 => jo::set_field(&mut map, &mut s.resources, &mut seen, 4, "resources")?,
+                        5 => jo::set_field(&mut map, &mut s.view_id, &mut seen, 5, "viewId")?,
+                        6 => jo::set_field(&mut map, &mut s.target, &mut seen, 6, "target")?,
+                        7 => jo::set_field(&mut map, &mut s.input, &mut seen, 7, "input")?,
+                        8 => jo::set_field(&mut map, &mut s.event, &mut seen, 8, "event")?,
+                        _ => unreachable!(),
+                    }
+                }
+                let Some(tag) = s.tag.as_deref() else {
+                    return Err(jo::miss("type"));
+                };
+                match tag {
+                    "installImages" => {
+                        let m = 1 | (1 << 1);
+                        jo::check_variant_mask(seen, m, m, ALL, &["type", "headers"])?;
+                        match s {
+                            Slots {
+                                headers: Some(headers),
+                                ..
+                            } => Ok(Command::InstallImages { headers }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "mount" => {
+                        let m = 1 | (1 << 2) | (1 << 3) | (1 << 4);
+                        jo::check_variant_mask(
+                            seen,
+                            m,
+                            m,
+                            ALL,
+                            &["type", "source", "snapshot", "resources"],
+                        )?;
+                        match s {
+                            Slots {
+                                source: Some(source),
+                                snapshot: Some(snapshot),
+                                resources: Some(resources),
+                                ..
+                            } => Ok(Command::Mount {
+                                source,
+                                snapshot,
+                                resources,
+                            }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "update" => {
+                        let m = 1 | (1 << 3) | (1 << 4);
+                        jo::check_variant_mask(
+                            seen,
+                            m,
+                            m,
+                            ALL,
+                            &["type", "snapshot", "resources"],
+                        )?;
+                        match s {
+                            Slots {
+                                snapshot: Some(snapshot),
+                                resources: Some(resources),
+                                ..
+                            } => Ok(Command::Update {
+                                snapshot,
+                                resources,
+                            }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "selectView" => {
+                        let m = 1 | (1 << 5);
+                        jo::check_variant_mask(seen, m, m, ALL, &["type", "viewId"])?;
+                        match s {
+                            Slots {
+                                view_id: Some(view_id),
+                                ..
+                            } => Ok(Command::SelectView { view_id }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "click" => {
+                        let m = 1 | (1 << 6);
+                        jo::check_variant_mask(seen, m, m, ALL, &["type", "target"])?;
+                        match s {
+                            Slots {
+                                target: Some(target),
+                                ..
+                            } => Ok(Command::Click { target }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "localInput" => {
+                        let m = 1 | (1 << 7);
+                        jo::check_variant_mask(seen, m, m, ALL, &["type", "input"])?;
+                        match s {
+                            Slots {
+                                input: Some(input), ..
+                            } => Ok(Command::LocalInput { input }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "liveTrigger" => {
+                        let m = 1 | (1 << 8);
+                        jo::check_variant_mask(seen, m, m, ALL, &["type", "event"])?;
+                        match s {
+                            Slots {
+                                event: Some(event), ..
+                            } => Ok(Command::LiveTrigger { event }),
+                            _ => Err(jo::miss("")),
+                        }
+                    }
+                    "animationFrame" => {
+                        jo::check_variant_mask(seen, 1, 1, ALL, &["type"])?;
+                        Ok(Command::AnimationFrame)
+                    }
+                    "timerTick" => {
+                        jo::check_variant_mask(seen, 1, 1, ALL, &["type"])?;
+                        Ok(Command::TimerTick)
+                    }
+                    "suspend" => {
+                        jo::check_variant_mask(seen, 1, 1, ALL, &["type"])?;
+                        Ok(Command::Suspend)
+                    }
+                    "resume" => {
+                        jo::check_variant_mask(seen, 1, 1, ALL, &["type"])?;
+                        Ok(Command::Resume)
+                    }
+                    "dispose" => {
+                        jo::check_variant_mask(seen, 1, 1, ALL, &["type"])?;
+                        Ok(Command::Dispose)
+                    }
+                    other => Err(jo::unknown_variant(
+                        other,
+                        &[
+                            "installImages",
+                            "mount",
+                            "update",
+                            "selectView",
+                            "click",
+                            "localInput",
+                            "liveTrigger",
+                            "animationFrame",
+                            "timerTick",
+                            "suspend",
+                            "resume",
+                            "dispose",
+                        ],
+                    )),
+                }
+            }
+        }
+        deserializer.deserialize_map(CmdVisitor)
+    }
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Emitted {
     pub node_id: String,
     pub event: String,
@@ -79,10 +305,17 @@ pub(crate) struct Emitted {
     pub class: String,
     pub payload: Value,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Emitted (deny_unknown) {
+        req "nodeId" => node_id: String,
+        req "event" => event: String,
+        req "action" => action: String,
+        req "class" => class: String,
+        req "payload" => payload: Value,
+    }
+}
+#[derive(Serialize)]
 pub(crate) struct Output {
-    #[serde(default)]
     pub result: Option<result::Request>,
     pub scene: Value,
     pub focus: Vec<focus::Request>,
@@ -99,6 +332,21 @@ pub(crate) struct Output {
     pub timer_delay_ms: Option<u32>,
     #[serde(rename = "resizeObserved")]
     pub resize_observed: bool,
+}
+otter_core::impl_json_object! {
+    for Output (deny_unknown) {
+        def "result" => result: Option<result::Request>,
+        req "scene" => scene: Value,
+        req "focus" => focus: Vec<focus::Request>,
+        def "defaultAllowed" => default_allowed: Option<bool>,
+        req "canvases" => canvases: Vec<canvas::CanvasFrame>,
+        req "events" => events: Vec<Emitted>,
+        req "disposed" => disposed: bool,
+        req "layoutRead" => layout_read: bool,
+        req "animationPending" => animation_pending: bool,
+        def "timerDelayMs" => timer_delay_ms: Option<u32>,
+        req "resizeObserved" => resize_observed: bool,
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,43 +367,28 @@ pub(crate) fn invalid() -> io::Error {
         "Invalid JavaScript Surface operation",
     )
 }
-struct Bounded<W> {
-    inner: W,
-    remaining: usize,
-}
-impl<W: Write> Write for Bounded<W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > self.remaining {
-            return Err(invalid());
-        }
-        let written = self.inner.write(bytes)?;
-        self.remaining -= written;
-        Ok(written)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-fn serialize_bounded<W: Write>(value: &impl Serialize, inner: W) -> io::Result<W> {
-    let mut output = Bounded {
-        inner,
-        remaining: MAX_FRAME,
-    };
-    serde_json::to_writer(&mut output, value).map_err(|_| invalid())?;
-    Ok(output.inner)
-}
 pub(crate) fn encode(value: &impl Serialize) -> io::Result<Vec<u8>> {
-    serialize_bounded(value, Vec::new())
+    let mut output = Vec::new();
+    crate::json_utf8::JsonByteLimit::vec(MAX_FRAME, &mut output)
+        .write_json(value)
+        .map_err(|_| invalid())?;
+    Ok(output)
 }
 pub(crate) fn validate_encoded_size(value: &impl Serialize) -> io::Result<()> {
-    serialize_bounded(value, io::sink()).map(drop)
+    crate::json_utf8::JsonByteLimit::count(MAX_FRAME)
+        .write_json(value)
+        .map_err(|_| invalid())
 }
-pub(crate) fn write(writer: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
-    let bytes = encode(value)?;
+fn write_frame(writer: &mut dyn Write, bytes: &[u8]) -> io::Result<()> {
     writer.write_all(b"OJS1")?;
     writer.write_all(&(bytes.len() as u32).to_le_bytes())?;
-    writer.write_all(&bytes)?;
+    writer.write_all(bytes)?;
     writer.flush()
+}
+#[inline]
+pub(crate) fn write(writer: &mut dyn Write, value: &impl Serialize) -> io::Result<()> {
+    let bytes = encode(value)?;
+    write_frame(writer, &bytes)
 }
 pub(crate) fn read<T: DeserializeOwned>(reader: &mut impl Read) -> io::Result<T> {
     let mut header = [0; 8];
@@ -166,5 +399,5 @@ pub(crate) fn read<T: DeserializeOwned>(reader: &mut impl Read) -> io::Result<T>
     }
     let mut bytes = vec![0; count];
     reader.read_exact(&mut bytes)?;
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
+    crate::json_utf8::from_slice(&bytes).map_err(|_| invalid())
 }

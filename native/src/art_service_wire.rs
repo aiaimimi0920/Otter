@@ -1,19 +1,27 @@
 //! Independent client DTOs for Loom service replies; identities come from host requests, never fabricate authorization from replies.
 use crate::art_execution_grant::wire::Binding;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 pub(super) const PROTOCOL: &str = "loom.art.local.service.v1";
 pub(super) const MAX_INPUT: usize = 64 * 1024;
 pub(super) const MAX_REPLY: usize = 96 * 1024;
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Owner {
     pub binding: Binding,
     pub grant_id: String,
     pub call_id: String,
     pub service: String,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+otter_core::impl_json_object! {
+    for Owner (deny_unknown) {
+        req "binding" => binding: Binding,
+        req "grantId" => grant_id: String,
+        req "callId" => call_id: String,
+        req "service" => service: String,
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Accepted,
@@ -22,34 +30,47 @@ pub enum Status {
     Failed,
     Cancelled,
 }
+otter_core::impl_json_enum! {
+    for Status {
+        "accepted" => Accepted,
+        "running" => Running,
+        "succeeded" => Succeeded,
+        "failed" => Failed,
+        "cancelled" => Cancelled,
+    }
+}
 impl Status {
     pub fn terminal(self) -> bool {
         matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Reply {
     pub protocol_version: String,
     pub owner: Owner,
     pub sequence: u64,
     pub status: Status,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "output"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<Value>,
     pub error: Option<String>,
     pub progress: Option<Value>,
 }
-fn output<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(deserializer).map(Some)
+otter_core::impl_json_object! {
+    for Reply (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "owner" => owner: Owner,
+        req "sequence" => sequence: u64,
+        req "status" => status: Status,
+        def "output" => output: Option<Value> [seed otter_core::json_obj::SomeValue::<Value>::new()],
+        def "error" => error: Option<String>,
+        def "progress" => progress: Option<Value>,
+    }
 }
 fn bounded(value: &Option<Value>, limit: usize) -> bool {
     value
         .as_ref()
-        .is_none_or(|v| serde_json::to_vec(v).is_ok_and(|bytes| bytes.len() <= limit))
+        .is_none_or(|v| otter_core::json_utf8::to_vec(v).is_ok_and(|bytes| bytes.len() <= limit))
 }
 fn identifier(value: &str) -> bool {
     !value.is_empty()
@@ -68,7 +89,7 @@ impl Reply {
         if bytes.len() > MAX_REPLY {
             return Err(Error::Limit);
         }
-        let reply: Self = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
+        let reply: Self = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
         if reply.protocol_version != PROTOCOL || &reply.owner != owner {
             return Err(Error::Identity);
         }

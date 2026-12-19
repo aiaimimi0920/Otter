@@ -7,9 +7,9 @@ use crate::{
     text_annotation::{TextAlignH, TextAlignV, TextFont},
 };
 use otter_core::tool_style_presets::Paint;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedToolMetric {
     pub width: f32,
@@ -19,6 +19,17 @@ pub struct SavedToolMetric {
     pub arrow: bool,
     pub sides: u8,
     pub mosaic_cell: f32,
+}
+otter_core::impl_json_object! {
+    for SavedToolMetric (allow_unknown) {
+        req "width" => width: f32,
+        req "cornerRadius" => corner_radius: f32,
+        req "dash" => dash: DashPattern,
+        req "opacity" => opacity: f32,
+        req "arrow" => arrow: bool,
+        req "sides" => sides: u8,
+        req "mosaicCell" => mosaic_cell: f32,
+    }
 }
 
 impl SavedToolMetric {
@@ -53,7 +64,7 @@ impl SavedToolMetric {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedCallout {
     pub fill: Option<Color>,
@@ -65,8 +76,20 @@ pub struct SavedCallout {
     pub corner_radius: f32,
     pub curved: bool,
 }
+otter_core::impl_json_object! {
+    for SavedCallout (allow_unknown) {
+        def "fill" => fill: Option<Color>,
+        req "fillAlpha" => fill_alpha: f32,
+        req "textColor" => text_color: Color,
+        req "textAlpha" => text_alpha: f32,
+        req "leaderColor" => leader_color: Color,
+        req "leaderAlpha" => leader_alpha: f32,
+        req "cornerRadius" => corner_radius: f32,
+        req "curved" => curved: bool,
+    }
+}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedToolProfiles {
     pub paint: [Paint; 8],
@@ -97,6 +120,38 @@ pub struct SavedToolProfiles {
     pub lens_percent: u16,
     pub lens_shape: String,
     pub erase_annotations_only: bool,
+}
+otter_core::impl_json_object! {
+    for SavedToolProfiles (allow_unknown) {
+        req "paint" => paint: [Paint; 8],
+        req "styles" => styles: Vec<SavedToolMetric>,
+        req "serialPaint" => serial_paint: Paint,
+        req "serialRadius" => serial_radius: u16,
+        req "serialFontFamily" => serial_font_family: String,
+        def "reviewMark" => review_mark: Option<String>,
+        req "callout" => callout: SavedCallout,
+        req "textFontFamily" => text_font_family: String,
+        req "textFontSize" => text_font_size: f32,
+        req "textFontBold" => text_font_bold: bool,
+        req "textAlignH" => text_align_h: String,
+        req "textAlignV" => text_align_v: String,
+        req "shapeLockAspect" => shape_lock_aspect: bool,
+        req "shapeStep" => shape_step: u16,
+        req "shapeRatio" => shape_ratio: String,
+        req "lineAngleSnap" => line_angle_snap: [bool; 2],
+        req "brushSmoothing" => brush_smoothing: u8,
+        req "paintbrushSmoothing" => paintbrush_smoothing: u8,
+        req "brushHighlighter" => brush_highlighter: bool,
+        req "blurStrength" => blur_strength: f32,
+        req "effectRect" => effect_rect: bool,
+        req "solidRedactWidth" => solid_redact_width: f32,
+        req "solidRedactColor" => solid_redact_color: Color,
+        req "spotlightShape" => spotlight_shape: String,
+        req "spotlightPercent" => spotlight_percent: u8,
+        req "lensPercent" => lens_percent: u16,
+        req "lensShape" => lens_shape: String,
+        req "eraseAnnotationsOnly" => erase_annotations_only: bool,
+    }
 }
 
 impl Default for SavedToolProfiles {
@@ -369,92 +424,5 @@ impl ToolProfiles {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn saved_tool_profiles_roundtrip_blue_purple_rectangle_and_all_subtool_options() {
-        let mut src = ToolProfiles::default();
-        let rect = StrokeStyle::default()
-            .with_color(Color(37, 99, 235))
-            .with_fill(Some(Color(147, 51, 234)))
-            .with_paint_alpha(PaintAlpha::new(0.85, 0.65).unwrap())
-            .with_width(7.0)
-            .unwrap()
-            .with_corner_radius(18.0)
-            .unwrap()
-            .with_dash(DashPattern::Dash);
-        src.record_active(Tool::Rectangle, rect);
-        src.record_active(
-            Tool::Polygon,
-            StrokeStyle::default()
-                .with_color(Color(16, 185, 129))
-                .with_sides(8),
-        );
-        src.record_active(
-            Tool::Brush,
-            StrokeStyle::default()
-                .with_color(Color(245, 158, 11))
-                .with_width(11.0)
-                .unwrap()
-                .with_opacity(0.6)
-                .unwrap(),
-        );
-        assert!(src.set_smoothing(Tool::Brush, 75));
-        src.toggle_brush_highlighter();
-        assert!(src.toggle_angle_snap(Tool::Line));
-        assert!(src.shapes.set_ratio("16:9"));
-        assert!(src.shapes.set_step("15"));
-        src.shapes.lock_aspect = true;
-        src.callout_style.fill = Some(Color(30, 41, 59));
-        src.callout_style.leader_color = Color(56, 189, 248);
-        src.curved_callout = true;
-        src.review_mark = Some(Mark::Pass);
-        assert!(src.set_serial_radius(24));
-        assert!(src.set_blur_strength(22.0));
-        src.effect_rect = true;
-        src.spotlight_shape = Tool::SpotEllipse;
-        src.lens.percent = 400;
-        src.lens.shape = LensShape::Rounded;
-
-        let wire = serde_json::to_vec(&SavedToolProfiles::capture(&src, true, 74)).unwrap();
-        let decoded: SavedToolProfiles = serde_json::from_slice(&wire).unwrap();
-
-        let mut dst = ToolProfiles::default();
-        decoded.apply_to(&mut dst).unwrap();
-
-        let restored_rect = dst.switch(Tool::Pan, Tool::Rectangle, StrokeStyle::default());
-        assert_eq!(restored_rect.color(), Color(37, 99, 235));
-        assert_eq!(restored_rect.fill(), Some(Color(147, 51, 234)));
-        assert_eq!(restored_rect.width(), 7.0);
-        assert_eq!(restored_rect.corner_radius(), 18.0);
-        assert_eq!(restored_rect.dash(), DashPattern::Dash);
-        assert!(dst.shapes.lock_aspect);
-        assert_eq!(dst.shapes.ratio_label(), "16:9");
-        assert_eq!(dst.shapes.step(), 15);
-
-        let restored_poly = dst.switch(Tool::Rectangle, Tool::Polygon, restored_rect);
-        assert_eq!(restored_poly.color(), Color(16, 185, 129));
-        assert_eq!(restored_poly.sides(), 8);
-
-        let restored_brush = dst.switch(Tool::Polygon, Tool::Brush, restored_poly);
-        assert_eq!(restored_brush.color(), Color(245, 158, 11));
-        assert_eq!(restored_brush.width(), 11.0);
-        assert_eq!(restored_brush.opacity(), 0.6);
-        assert_eq!(dst.smoothing(Tool::Brush), 75);
-        assert!(dst.brush_highlighter_enabled());
-        assert!(dst.angle_snap(Tool::Line));
-        assert_eq!(dst.callout_style.fill, Some(Color(30, 41, 59)));
-        assert_eq!(dst.callout_style.leader_color, Color(56, 189, 248));
-        assert!(dst.curved_callout);
-        assert_eq!(dst.review_mark, Some(Mark::Pass));
-        assert_eq!(dst.serial_radius(), 24);
-        assert_eq!(dst.blur_strength(), 22.0);
-        assert!(dst.effect_rect);
-        assert_eq!(dst.spotlight_shape, Tool::SpotEllipse);
-        assert_eq!(dst.lens.percent, 400);
-        assert_eq!(dst.lens.shape, LensShape::Rounded);
-        assert!(decoded.erase_annotations_only);
-        assert_eq!(decoded.spotlight_percent, 74);
-    }
-}
+#[path = "tool_profiles_wire_tests.rs"]
+mod tests;

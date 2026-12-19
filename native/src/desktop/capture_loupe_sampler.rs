@@ -145,63 +145,60 @@ impl Sampler {
     ) -> Option<Self> {
         let raw_hwnd = hud_hwnd.0 as isize;
         let worker_shared = shared.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-loupe".into())
-            .spawn(move || unsafe {
-                let Some(surface) = PatchSurface::new() else {
-                    let mut request = worker_shared.request.lock().unwrap();
-                    request.stop = true;
-                    if let Some((id, _)) = request.lock.take() {
-                        *worker_shared.locked.lock().unwrap() = Some((id, None));
-                        worker_shared.notify(raw_hwnd);
+        let worker = otter_core::unwind::spawn_named("otter-loupe", move || unsafe {
+            let Some(surface) = PatchSurface::new() else {
+                let mut request = worker_shared.request.lock().unwrap();
+                request.stop = true;
+                if let Some((id, _)) = request.lock.take() {
+                    *worker_shared.locked.lock().unwrap() = Some((id, None));
+                    worker_shared.notify(raw_hwnd);
+                }
+                return;
+            };
+            let mut last_tick = Instant::now() - Duration::from_millis(16);
+            loop {
+                let (mut start, mut ticket) = {
+                    let mut guard = worker_shared.request.lock().unwrap();
+                    while guard.wanted.is_none() && guard.lock.is_none() && !guard.stop {
+                        guard = worker_shared.wake.wait(guard).unwrap();
                     }
-                    return;
+                    if guard.stop {
+                        return;
+                    }
+                    match guard.lock.take() {
+                        Some((id, point)) => (point, Some(id)),
+                        None => (guard.wanted.take().unwrap(), None),
+                    }
                 };
-                let mut last_tick = Instant::now() - Duration::from_millis(16);
-                loop {
-                    let (mut start, mut ticket) = {
-                        let mut guard = worker_shared.request.lock().unwrap();
-                        while guard.wanted.is_none() && guard.lock.is_none() && !guard.stop {
-                            guard = worker_shared.wake.wait(guard).unwrap();
-                        }
-                        if guard.stop {
-                            return;
-                        }
-                        match guard.lock.take() {
-                            Some((id, point)) => (point, Some(id)),
-                            None => (guard.wanted.take().unwrap(), None),
-                        }
-                    };
-                    let elapsed = last_tick.elapsed();
-                    if elapsed < Duration::from_millis(8) {
-                        std::thread::sleep(Duration::from_millis(8) - elapsed);
-                        let mut guard = worker_shared.request.lock().unwrap();
-                        if guard.stop {
-                            return;
-                        }
-                        if ticket.is_none() {
-                            if let Some((id, point)) = guard.lock.take() {
-                                start = point;
-                                ticket = Some(id);
-                            } else if let Some(point) = guard.wanted.take() {
-                                start = point;
-                            }
-                        }
+                let elapsed = last_tick.elapsed();
+                if elapsed < Duration::from_millis(8) {
+                    std::thread::sleep(Duration::from_millis(8) - elapsed);
+                    let mut guard = worker_shared.request.lock().unwrap();
+                    if guard.stop {
+                        return;
                     }
-                    last_tick = Instant::now();
-                    let grid = surface.sample(start, &displays);
-                    if let Some(id) = ticket {
-                        *worker_shared.locked.lock().unwrap() =
-                            Some((id, grid.and_then(|g| g[112])));
-                    } else if let Some(grid) = grid {
-                        *worker_shared.latest.lock().unwrap() = Some(grid);
-                    }
-                    if ticket.is_some() || grid.is_some() {
-                        worker_shared.notify(raw_hwnd);
+                    if ticket.is_none() {
+                        if let Some((id, point)) = guard.lock.take() {
+                            start = point;
+                            ticket = Some(id);
+                        } else if let Some(point) = guard.wanted.take() {
+                            start = point;
+                        }
                     }
                 }
-            })
-            .ok()?;
+                last_tick = Instant::now();
+                let grid = surface.sample(start, &displays);
+                if let Some(id) = ticket {
+                    *worker_shared.locked.lock().unwrap() = Some((id, grid.and_then(|g| g[112])));
+                } else if let Some(grid) = grid {
+                    *worker_shared.latest.lock().unwrap() = Some(grid);
+                }
+                if ticket.is_some() || grid.is_some() {
+                    worker_shared.notify(raw_hwnd);
+                }
+            }
+        })
+        .ok()?;
         Some(Self {
             shared,
             worker: Some(worker),

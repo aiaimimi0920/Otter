@@ -46,7 +46,43 @@ pub fn apply(
     size: (u32, u32),
     points: &[Point],
     width: f32,
-    cancelled: impl FnMut() -> bool,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Pixels, EraseError> {
+    apply_ref(source, size, points, width, &mut cancelled)
+}
+
+pub fn apply_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, EraseError> {
+    if !width.is_finite() || !(4.0..=96.0).contains(&width) {
+        return Err(EraseError::InvalidInput);
+    }
+    apply_scaled_atomic(source, size, points, width, (1.0, 1.0), cancel)
+}
+
+#[inline(never)]
+pub(crate) fn apply_scaled_atomic(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    scale: (f64, f64),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Pixels, EraseError> {
+    let mut check = crate::blur::cancel_check(cancel);
+    apply_scaled(source, size, points, width, scale, &mut check)
+}
+
+pub(crate) fn apply_ref<F: FnMut() -> bool>(
+    source: &Pixels,
+    size: (u32, u32),
+    points: &[Point],
+    width: f32,
+    cancelled: &mut F,
 ) -> Result<Pixels, EraseError> {
     if !width.is_finite() || !(4.0..=96.0).contains(&width) {
         return Err(EraseError::InvalidInput);
@@ -54,13 +90,13 @@ pub fn apply(
     apply_scaled(source, size, points, width, (1.0, 1.0), cancelled)
 }
 
-fn apply_scaled(
+pub(crate) fn apply_scaled<F: FnMut() -> bool>(
     source: &Pixels,
     size: (u32, u32),
     points: &[Point],
     width: f32,
     scale: (f64, f64),
-    mut cancelled: impl FnMut() -> bool,
+    cancelled: &mut F,
 ) -> Result<Pixels, EraseError> {
     if checked_image_bytes(size.0, size.1) != Some(source.len())
         || points.is_empty()

@@ -1,5 +1,5 @@
 //! Cache ownership records bind this encoded content to the published file identity as evidence for later conservative cleanup.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
@@ -21,8 +21,7 @@ use windows::Win32::{
     System::Com::CoCreateGuid,
 };
 pub(super) const MAX_BYTES: usize = 2048;
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Receipt {
     pub version: u32,
     pub name: String,
@@ -31,6 +30,17 @@ pub(super) struct Receipt {
     pub created: u64,
     pub volume: u32,
     pub index: u64,
+}
+otter_core::impl_json_object! {
+    for Receipt (deny_unknown) {
+        req "version" => version: u32,
+        req "name" => name: String,
+        req "bytes" => bytes: u64,
+        req "sha256" => sha256: [u8; 32],
+        req "created" => created: u64,
+        req "volume" => volume: u32,
+        req "index" => index: u64,
+    }
 }
 pub(super) struct Draft {
     bytes: u64,

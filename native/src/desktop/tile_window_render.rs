@@ -1,7 +1,7 @@
 //! Tile reuses production D3D12 -> D3D11 -> CPU selection/attachment admission; issue receipts only after complete present.
 use crate::desktop::render_surface::RenderSurface;
 use crate::{tile_shared::Frame, tile_wire::Size};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 #[path = "tile_surface_render.rs"]
 mod art;
 #[path = "tile_paint_geometry.rs"]
@@ -23,7 +23,7 @@ pub(super) struct Renderer {
     bitmaps: uploads::Cache,
     frame: Option<std::sync::Arc<Frame>>,
     geometry: Option<Geometry>,
-    arts: BTreeMap<String, art::Prepared>,
+    arts: HashMap<String, art::Prepared>,
     scrolls: art::scroll::Memory,
     identification: Option<identification::Painter>,
     texts: std::rc::Rc<Vec<crate::tile_surface_text::Preview>>,
@@ -193,7 +193,7 @@ impl Renderer {
             bitmaps: Default::default(),
             frame: None,
             geometry: None,
-            arts: BTreeMap::new(),
+            arts: HashMap::new(),
             scrolls: Default::default(),
             identification: None,
             texts: Default::default(),
@@ -285,7 +285,7 @@ unsafe fn paint(
     target: &ID2D1RenderTarget,
     frame: Option<(&Frame, &Geometry)>,
     bitmaps: &uploads::Cache,
-    arts: &BTreeMap<String, art::Prepared>,
+    arts: &HashMap<String, art::Prepared>,
     focus: Option<&(crate::tile_surface_focus::Focus, bool)>,
 ) -> Result<()> {
     let mut identity = Default::default();

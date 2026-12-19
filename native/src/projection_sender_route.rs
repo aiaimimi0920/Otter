@@ -3,11 +3,17 @@ use super::*;
 use crate::projection_delivery::targets::{Route, Target};
 use serde_json::value::RawValue;
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Offline {
     pub(super) peer_id: String,
     pub(super) remote_device_id: String,
+}
+otter_core::impl_json_object! {
+    for Offline (deny_unknown) {
+        req "peerId" => peer_id: String,
+        req "remoteDeviceId" => remote_device_id: String,
+    }
 }
 impl Selection {
     pub(crate) fn for_target(

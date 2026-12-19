@@ -140,7 +140,7 @@ fn refresh_and_completion_use_current_identity_and_command() {
 #[test]
 fn draft_refresh_reorders_by_id_and_confirmation_contains_only_actual_changes() {
     let rows = vec![row("a", true, 10), row("b", false, 11)];
-    let mut draft = BTreeMap::new();
+    let mut draft = HashMap::new();
     merge_draft(&mut draft, &rows);
     draft.insert("a".into(), false);
     draft.insert("b".into(), true);

@@ -58,7 +58,14 @@ pub(super) fn enumerate() -> Result<Vec<Printer>> {
             if GetDefaultPrinterW(Some(windows::core::PWSTR(default.as_mut_ptr())), &mut n)
                 .as_bool()
             {
-                result.sort_by_key(|p| p.device != default);
+                // Normally one match. Keep spooler order even for duplicate names.
+                let mut front = 0;
+                for i in 0..result.len() {
+                    if result[i].device == default {
+                        result[front..=i].rotate_right(1);
+                        front += 1;
+                    }
+                }
             }
         }
         Ok(result)

@@ -1,6 +1,6 @@
 //! An absent template is the standalone export default; only an explicit action changes it.
 use super::Document;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 const KEY: &str = "exportBeautifyDefault";
 pub const MAX_PADDING: i32 = 240;
@@ -19,7 +19,7 @@ pub const BACKGROUNDS: [&str; 10] = [
     "custom",
 ];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum SavedRatio {
     #[serde(rename = "auto")]
     Auto,
@@ -32,15 +32,27 @@ pub enum SavedRatio {
     #[serde(rename = "9:16")]
     Portrait,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+otter_core::impl_json_enum! {
+    for SavedRatio {
+        "auto" => Auto,
+        "16:9" => Landscape,
+        "4:3" => Classic,
+        "1:1" => Square,
+        "9:16" => Portrait,
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SavedHeader {
     None,
     Mac,
     Windows,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_enum! {
+    for SavedHeader { "none" => None, "mac" => Mac, "windows" => Windows }
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BeautifySavedTemplate {
     pub enabled: bool,
     pub background: String,
@@ -51,11 +63,28 @@ pub struct BeautifySavedTemplate {
     pub header: SavedHeader,
     pub colors: [[u8; 3]; 2],
 }
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Stored<T> {
+otter_core::impl_json_object! {
+    for BeautifySavedTemplate (deny_unknown) {
+        req "enabled" => enabled: bool,
+        req "background" => background: String,
+        req "ratio" => ratio: SavedRatio,
+        req "padding" => padding: u32,
+        req "radius" => radius: u32,
+        req "strength" => strength: u8,
+        req "header" => header: SavedHeader,
+        req "colors" => colors: [[u8; 3]; 2],
+    }
+}
+#[derive(Serialize)]
+struct Stored {
     remembered: bool,
-    template: Option<T>,
+    template: Option<BeautifySavedTemplate>,
+}
+otter_core::impl_json_object! {
+    for Stored (deny_unknown) {
+        req "remembered" => remembered: bool,
+        def "template" => template: Option<BeautifySavedTemplate>,
+    }
 }
 impl BeautifySavedTemplate {
     fn validate(&self) -> Result<(), String> {
@@ -71,11 +100,10 @@ impl BeautifySavedTemplate {
 }
 impl Document {
     pub fn export_beautify_default(&self) -> Result<Option<BeautifySavedTemplate>, String> {
-        let Some(value) = self.root.get(KEY) else {
+        let Some(raw) = self.root.get(KEY) else {
             return Ok(None);
         };
-        let stored: Stored<BeautifySavedTemplate> =
-            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let stored: Stored = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
         if stored.remembered != stored.template.is_some() {
             return Err("Invalid saved export beautify presence".into());
         }
@@ -95,10 +123,7 @@ impl Document {
             remembered: template.is_some(),
             template,
         };
-        self.root.insert(
-            KEY.into(),
-            serde_json::to_value(value).map_err(|e| e.to_string())?,
-        );
+        otter_core::btree::raw_put(&mut self.root, KEY, super::raw_value(&value)?);
         Ok(())
     }
 }

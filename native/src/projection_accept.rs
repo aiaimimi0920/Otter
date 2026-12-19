@@ -1,7 +1,6 @@
 //! Correlated accept responses/inline PNGs; borrowed wire decoding, with original compressed bytes/pixels under shared budgets.
 use super::{envelope, receive_route, Envelope, Error, Invitation};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub const MAX_RESPONSE: usize = 6 * 1024 * 1024;
@@ -29,8 +28,6 @@ pub struct Verified {
 mod edit;
 #[path = "projection_receive_session.rs"]
 mod session;
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Wire<'a> {
     envelope: Envelope,
     revision: u64,
@@ -40,26 +37,42 @@ struct Wire<'a> {
     linked: bool,
     receiver_device_id: String,
     receiver_unit_id: String,
-    #[serde(borrow)]
     snapshot: Option<Snapshot<'a>>,
-    #[serde(default, borrow)]
     editing: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow, deserialize_with = "receive_route::some")]
     route: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow, deserialize_with = "receive_route::some")]
     peer_id: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow, deserialize_with = "receive_route::some")]
     offline_transport: Option<&'a serde_json::value::RawValue>,
-    #[serde(borrow)]
     delivery: Option<&'a serde_json::value::RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Wire<'a> (allow_unknown) {
+        req "envelope" => envelope: Envelope,
+        req "revision" => revision: u64,
+        req "digest" => digest: String,
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "linked" => linked: bool,
+        req "receiverDeviceId" => receiver_device_id: String,
+        req "receiverUnitId" => receiver_unit_id: String,
+        def "snapshot" => snapshot: Option<Snapshot<'a>>,
+        def "editing" => editing: Option<&'a serde_json::value::RawValue>,
+        def "route" => route: Option<&'a serde_json::value::RawValue> [with receive_route::some],
+        def "peerId" => peer_id: Option<&'a serde_json::value::RawValue> [with receive_route::some],
+        def "offlineTransport" => offline_transport: Option<&'a serde_json::value::RawValue> [with receive_route::some],
+        def "delivery" => delivery: Option<&'a serde_json::value::RawValue>,
+    }
+}
 struct Snapshot<'a> {
     width: u32,
     height: u32,
-    #[serde(borrow)]
     image_base64: &'a str,
+}
+otter_core::impl_json_object! {
+    for Snapshot<'a> (allow_unknown) {
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "imageBase64" => image_base64: &'a str,
+    }
 }
 impl Invitation {
     pub fn receiver_unit_id(&self) -> String {
@@ -68,9 +81,14 @@ impl Invitation {
     pub(crate) fn accept_body(&self, origin: &str) -> Result<Vec<u8>, Error> {
         self.validate_for(origin)?;
         // Accepted/expired invitations can still recover lost success responses; servers retain final signature/deadline/rule authority.
-        serde_json::to_vec(&serde_json::json!({"envelope":self.envelope,
-            "expectedRevision":self.revision,"expectedDigest":self.digest,
-            "receiverUnitId":self.receiver_unit_id(),"confirmed":true}))
+        let receiver_unit = self.receiver_unit_id();
+        otter_core::json_vec_obj! {
+            "envelope" => self.envelope,
+            "expectedRevision" => self.revision,
+            "expectedDigest" => self.digest,
+            "receiverUnitId" => receiver_unit,
+            "confirmed" => true,
+        }
         .map_err(|_| Error::Json)
     }
 }
@@ -85,7 +103,7 @@ impl Received {
             return Err(Error::Limit);
         }
         invitation.validate_for(origin)?;
-        let wire: Wire<'_> = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let wire: Wire<'_> = super::decode_enveloped(bytes)?;
         wire.envelope.validate(invitation.envelope.origin())?;
         if wire.envelope != invitation.envelope
             || !invitation.response_route(

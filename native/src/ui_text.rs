@@ -52,6 +52,184 @@ pub fn format(id: &str, arguments: &[(&str, FluentValue<'_>)]) -> String {
 }
 
 #[track_caller]
+#[inline(never)]
+pub fn format_owned(id: &str, arguments: &mut [(&str, FluentValue<'_>)]) -> String {
+    format_for_owned(current_language(), id, arguments)
+}
+
+#[track_caller]
+#[inline(never)]
+pub fn format_for_owned(
+    language: DisplayLanguage,
+    id: &str,
+    arguments: &mut [(&str, FluentValue<'_>)],
+) -> String {
+    if let Some(label) = literals::get(language, id) {
+        assert!(arguments.is_empty(), "incorrect arguments for {id}");
+        return label.to_owned();
+    }
+    catalogs().format_owned(language, id, arguments)
+}
+
+#[track_caller]
+#[inline(never)]
+fn format_for1_inner(
+    language: DisplayLanguage,
+    id: &str,
+    k1: &'static str,
+    v1: FluentValue<'_>,
+) -> String {
+    format_for_owned(language, id, &mut [(k1, v1)])
+}
+
+#[track_caller]
+#[inline]
+pub fn format_for1<'a>(
+    language: DisplayLanguage,
+    id: &str,
+    k1: &'static str,
+    v1: impl Into<FluentValue<'a>>,
+) -> String {
+    format_for1_inner(language, id, k1, v1.into())
+}
+
+#[track_caller]
+#[inline(never)]
+fn format_for3_inner(
+    language: DisplayLanguage,
+    id: &str,
+    k1: &'static str,
+    v1: FluentValue<'_>,
+    k2: &'static str,
+    v2: FluentValue<'_>,
+    k3: &'static str,
+    v3: FluentValue<'_>,
+) -> String {
+    format_for_owned(language, id, &mut [(k1, v1), (k2, v2), (k3, v3)])
+}
+
+#[track_caller]
+#[inline]
+pub fn format_for3<'a, 'b, 'c>(
+    language: DisplayLanguage,
+    id: &str,
+    k1: &'static str,
+    v1: impl Into<FluentValue<'a>>,
+    k2: &'static str,
+    v2: impl Into<FluentValue<'b>>,
+    k3: &'static str,
+    v3: impl Into<FluentValue<'c>>,
+) -> String {
+    format_for3_inner(language, id, k1, v1.into(), k2, v2.into(), k3, v3.into())
+}
+
+#[track_caller]
+#[inline(never)]
+fn format1_inner(id: &str, k1: &'static str, v1: FluentValue<'_>) -> String {
+    format_owned(id, &mut [(k1, v1)])
+}
+
+#[track_caller]
+#[inline]
+pub fn format1<'a>(id: &str, k1: &'static str, v1: impl Into<FluentValue<'a>>) -> String {
+    format1_inner(id, k1, v1.into())
+}
+
+#[track_caller]
+#[inline(never)]
+fn format2_inner(
+    id: &str,
+    k1: &'static str,
+    v1: FluentValue<'_>,
+    k2: &'static str,
+    v2: FluentValue<'_>,
+) -> String {
+    format_owned(id, &mut [(k1, v1), (k2, v2)])
+}
+
+#[track_caller]
+#[inline]
+pub fn format2<'a, 'b>(
+    id: &str,
+    k1: &'static str,
+    v1: impl Into<FluentValue<'a>>,
+    k2: &'static str,
+    v2: impl Into<FluentValue<'b>>,
+) -> String {
+    format2_inner(id, k1, v1.into(), k2, v2.into())
+}
+
+#[track_caller]
+#[inline(never)]
+fn format3_inner(
+    id: &str,
+    k1: &'static str,
+    v1: FluentValue<'_>,
+    k2: &'static str,
+    v2: FluentValue<'_>,
+    k3: &'static str,
+    v3: FluentValue<'_>,
+) -> String {
+    format_owned(id, &mut [(k1, v1), (k2, v2), (k3, v3)])
+}
+
+#[track_caller]
+#[inline]
+pub fn format3<'a, 'b, 'c>(
+    id: &str,
+    k1: &'static str,
+    v1: impl Into<FluentValue<'a>>,
+    k2: &'static str,
+    v2: impl Into<FluentValue<'b>>,
+    k3: &'static str,
+    v3: impl Into<FluentValue<'c>>,
+) -> String {
+    format3_inner(id, k1, v1.into(), k2, v2.into(), k3, v3.into())
+}
+
+#[track_caller]
+#[inline(never)]
+fn format4_inner(
+    id: &str,
+    k1: &'static str,
+    v1: FluentValue<'_>,
+    k2: &'static str,
+    v2: FluentValue<'_>,
+    k3: &'static str,
+    v3: FluentValue<'_>,
+    k4: &'static str,
+    v4: FluentValue<'_>,
+) -> String {
+    format_owned(id, &mut [(k1, v1), (k2, v2), (k3, v3), (k4, v4)])
+}
+
+#[track_caller]
+#[inline]
+pub fn format4<'a, 'b, 'c, 'd>(
+    id: &str,
+    k1: &'static str,
+    v1: impl Into<FluentValue<'a>>,
+    k2: &'static str,
+    v2: impl Into<FluentValue<'b>>,
+    k3: &'static str,
+    v3: impl Into<FluentValue<'c>>,
+    k4: &'static str,
+    v4: impl Into<FluentValue<'d>>,
+) -> String {
+    format4_inner(
+        id,
+        k1,
+        v1.into(),
+        k2,
+        v2.into(),
+        k3,
+        v3.into(),
+        k4,
+        v4.into(),
+    )
+}
+
+#[track_caller]
 pub fn format_for(
     language: DisplayLanguage,
     id: &str,

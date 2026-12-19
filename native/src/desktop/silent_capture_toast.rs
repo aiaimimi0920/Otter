@@ -119,12 +119,34 @@ pub(super) fn stage_image(owner: HWND, image: Image, origin: POINT) {
     });
 }
 
+#[inline]
 pub(super) unsafe fn show(
     owner: HWND,
     anchor: Option<POINT>,
     tone: Tone,
     title: impl Into<String>,
     subtitle: impl Into<String>,
+    action: Action,
+    hold_ms: Option<u64>,
+) -> Result<()> {
+    show_owned(
+        owner,
+        anchor,
+        tone,
+        title.into(),
+        subtitle.into(),
+        action,
+        hold_ms,
+    )
+}
+
+#[inline(never)]
+unsafe fn show_owned(
+    owner: HWND,
+    anchor: Option<POINT>,
+    tone: Tone,
+    title: String,
+    subtitle: String,
     action: Action,
     hold_ms: Option<u64>,
 ) -> Result<()> {
@@ -144,7 +166,7 @@ pub(super) unsafe fn show(
         }
         c.cached = None;
         (c.tone, c.hover_button, c.alpha) = (tone, false, 255);
-        (c.title, c.subtitle, c.action) = (title.into(), subtitle.into(), action);
+        (c.title, c.subtitle, c.action) = (title, subtitle, action);
         c.hold = hold_ms.map(|ms| (Duration::from_millis(ms), now + Duration::from_millis(ms)));
         (c.fade_start, c.hover_start, c.started_at) = (None, None, Some(now));
     });

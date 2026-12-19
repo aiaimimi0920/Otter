@@ -6,9 +6,10 @@ pub mod active;
 pub mod detect;
 #[path = "long_capture_source.rs"]
 pub mod source;
+use crate::channel as mpsc;
 pub use source::CaptureSource;
 use std::{
-    sync::{atomic::Ordering, mpsc, Arc},
+    sync::{atomic::Ordering, Arc},
     thread::JoinHandle,
 };
 
@@ -142,9 +143,9 @@ impl SessionJob {
         let (results, receiver) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-long-capture".into())
-            .spawn(move || run(session, commands, results, signal, capture))?;
+        let worker = crate::unwind::spawn_named("otter-long-capture", move || {
+            run(session, commands, results, signal, capture)
+        })?;
         Ok(Self {
             sender: Some(sender),
             receiver: Some(receiver),

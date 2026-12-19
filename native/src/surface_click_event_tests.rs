@@ -150,11 +150,14 @@ fn surface_values_are_opt_in_and_final_escaped_budget_stays_bounded() {
 }
 #[test]
 fn bounded_writer_accepts_exact_limit_and_rejects_further_data() {
-    let mut output = Bounded(Vec::new());
+    use std::io::Write;
+    let mut buf = Vec::new();
+    let mut output = crate::json_utf8::JsonByteLimit::vec(MAX_EVENT_BYTES, &mut buf);
     output.write_all(&vec![0; MAX_EVENT_BYTES]).unwrap();
-    assert_eq!(output.0.len(), MAX_EVENT_BYTES);
+    assert_eq!(output.used(), MAX_EVENT_BYTES);
     assert!(output.write_all(&[1]).is_err());
-    assert_eq!(output.0.len(), MAX_EVENT_BYTES);
+    assert_eq!(output.used(), MAX_EVENT_BYTES);
+    assert_eq!(buf.len(), MAX_EVENT_BYTES);
 }
 
 fn event() -> ClickEvent {

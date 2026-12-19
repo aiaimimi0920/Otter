@@ -31,7 +31,8 @@ impl Frozen {
         let mut output = Bounded::new()?;
         let png_error = |_: png::EncodingError| Error::from(E_FAIL);
         {
-            let mut encoder = png::Encoder::new(&mut output, image.width, image.height);
+            let mut encoder =
+                png::Encoder::new(&mut output as &mut dyn Write, image.width, image.height);
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             encoder.set_compression(png::Compression::Fast);
@@ -41,24 +42,7 @@ impl Frozen {
             let (mut row, _budget) = super::pin_palette_source::buffer(row_bytes)?;
             for input in image.pixels.chunks_exact(row_bytes) {
                 super::pin_palette_source::cancelled(stop)?;
-                for (out, px) in row.chunks_exact_mut(4).zip(input.chunks_exact(4)) {
-                    let a = px[3];
-                    if a == 255 {
-                        out.copy_from_slice(&[px[2], px[1], px[0], 255]);
-                    } else if a == 0 {
-                        out.fill(0);
-                    } else {
-                        let a32 = u32::from(a);
-                        let unpremultiply =
-                            |p| ((u32::from(p) * 255 + a32 / 2) / a32).min(255) as u8;
-                        out.copy_from_slice(&[
-                            unpremultiply(px[2]),
-                            unpremultiply(px[1]),
-                            unpremultiply(px[0]),
-                            a,
-                        ]);
-                    }
-                }
+                otter_core::pixel_alpha::unpremultiply_pbgra_to_rgba_row(input, &mut row);
                 stream.write_all(&row).map_err(|_| Error::from(E_FAIL))?;
             }
             stream.finish().map_err(png_error)?;

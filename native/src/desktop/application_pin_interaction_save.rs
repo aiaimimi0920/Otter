@@ -1,17 +1,15 @@
 //! A remote runtime policy becomes visible only after the profile publication succeeds.
 use super::{locale, Application};
 use crate::{
-    desktop::loom_execution_signal::{reap_deadline, CompletionSignal},
-    device_authorization_lease::Lease,
-    loom_locale_protocol::Receipt,
-    loom_pin_interaction_protocol::Request,
+    desktop::loom_execution_signal::reap_deadline, device_authorization_lease::Lease,
+    loom_locale_protocol::Receipt, loom_pin_interaction_protocol::Request,
 };
+use otter_core::unwind::JoinHandle;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::Instant,
 };
 
@@ -134,17 +132,16 @@ impl Application {
         {
             return Err(reject("settings_read_only"));
         }
-        let ready = Arc::new(AtomicBool::new(false));
-        let signal = cancel.clone();
-        let done = ready.clone();
-        let notify = self.execution_wake.callback();
-        let worker = std::thread::Builder::new()
-            .name("otter-pin-interaction-save".into())
-            .spawn(move || {
-                let _done = CompletionSignal::new(done, notify);
-                locale::publish_settings(disk, document, target, &signal, Some(until))
-            })
-            .map_err(|_| reject("settings_save_failed"))?;
+        let (ready, worker) = locale::spawn_settings_save(
+            "otter-pin-interaction-save",
+            disk,
+            document,
+            target,
+            &cancel,
+            Some(until),
+            self.execution_wake.callback(),
+        )
+        .map_err(|_| reject("settings_save_failed"))?;
         Ok(Save {
             generation: request.receiver_generation,
             id: request.request_id,

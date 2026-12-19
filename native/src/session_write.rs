@@ -8,7 +8,6 @@ use crate::{
 use serde_json::{json, value::RawValue, Map, Value};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    io::Write,
     sync::{
         atomic::{AtomicBool, Ordering},
         LazyLock, Mutex, Weak,
@@ -94,7 +93,7 @@ impl WindowCandidate {
     /// Move the same string allocation; do not release its budget before handing it to serde.
     pub fn insert_encoded(&mut self, key: &str, value: crate::loom_base64::Encoded) {
         let (text, lease) = value.into_parts();
-        self.fields.insert(key.into(), Value::String(text));
+        otter_core::btree::json_put(&mut self.fields, key, Value::String(text));
         self.leases.push(lease);
     }
     /// Merge image and scalar ports into one object, retaining string budgets until the entire candidate is released.
@@ -116,7 +115,7 @@ impl WindowCandidate {
         }
         self.leases.try_reserve(1).map_err(|_| Error::Budget)?;
         let (text, lease) = value.into_parts();
-        outputs.insert(key.into(), Value::String(text));
+        otter_core::btree::json_put(outputs, key, Value::String(text));
         self.leases.push(lease);
         Ok(())
     }
@@ -197,7 +196,7 @@ fn assemble_with_reserve(
     // Borrow source content through top-level RawValue; unchanged frozen galleries/large extension fields pass through allocation-free.
     // JSON field names may contain escapes; own only these small keys while values borrow source content without copying large resources.
     let mut raw_root: BTreeMap<String, &RawValue> =
-        serde_json::from_slice(original).map_err(|_| Error::Source)?;
+        crate::json_utf8::from_slice(original).map_err(|_| Error::Source)?;
     let parse_entry = |raw: Option<&RawValue>| -> Result<Option<Value>, Error> {
         raw.map(|v| serde_json::from_str(v.get()).map_err(|_| Error::Source))
             .transpose()
@@ -211,12 +210,12 @@ fn assemble_with_reserve(
     let mut meta = Map::new();
     if projection_scope.is_some() {
         if let Some(existing) = parse_entry(raw_root.remove("otterNativeProjectionScope"))? {
-            meta.insert("otterNativeProjectionScope".into(), existing);
+            otter_core::btree::json_put(&mut meta, "otterNativeProjectionScope", existing);
         }
     }
     if space.is_some() {
         if let Some(existing) = parse_entry(raw_root.remove("otterNativeCoordinateSpace"))? {
-            meta.insert("otterNativeCoordinateSpace".into(), existing);
+            otter_core::btree::json_put(&mut meta, "otterNativeCoordinateSpace", existing);
         }
     }
     if let Some(scope) = projection_scope {
@@ -240,29 +239,22 @@ fn assemble_with_reserve(
         {
             return Err(Error::Window);
         }
-        window.fields.insert("id".into(), sticker.id.clone().into());
+        otter_core::btree::json_put(&mut window.fields, "id", sticker.id.clone().into());
         match &sticker.group_id {
             Some(id) => {
-                window.fields.insert("groupId".into(), id.clone().into());
+                otter_core::btree::json_put(&mut window.fields, "groupId", id.clone().into());
             }
             None => {
                 window.fields.remove("groupId");
             }
         }
         // Reject before invoking another window builder or retaining its unleased JSON value.
-        used = used
-            .checked_add(measure(&window, cancel)?)
-            .ok_or(Error::Budget)?;
-        if used > MAX_SESSION_BYTES {
-            return Err(Error::Budget);
-        }
+        used += measure(&window, cancel, MAX_SESSION_BYTES - used)?;
         built_windows.push(window);
     }
     drop(windows);
-    let mut root: BTreeMap<String, RootEntry<'_>> = raw_root
-        .into_iter()
-        .map(|(k, v)| (k, RootEntry::Raw(v)))
-        .collect();
+    let mut root: BTreeMap<String, RootEntry<'_>> =
+        otter_core::btree::map(raw_root.into_iter().map(|(k, v)| (k, RootEntry::Raw(v))));
     for (k, v) in meta {
         root.insert(k, RootEntry::Value(v));
     }
@@ -291,7 +283,7 @@ fn assemble_with_reserve(
     root.insert("documentRevision".into(), RootEntry::Value(json!(revision)));
     check(cancel)?;
     // Retain no separate complete set of encoded-window buffers; shared budget needs only final output and existing window-resource leases.
-    let length = match measure(&root, cancel) {
+    let length = match measure(&root, cancel, MAX_SESSION_BYTES) {
         Ok(length) => length,
         Err(Error::Budget) => {
             // Valid legacy files may exactly meet the limit; compact whitespace in unknown fields only on this slow path, without rerunning build.
@@ -303,12 +295,15 @@ fn assemble_with_reserve(
                     );
                 }
             }
-            measure(&root, cancel)?
+            measure(&root, cancel, MAX_SESSION_BYTES)?
         }
         Err(error) => return Err(error),
     };
     let mut output = Sink::new(length, cancel, reserve)?;
-    serde_json::to_writer(&mut output, &root).map_err(|_| failure(cancel))?;
+    output
+        .writer()
+        .write_json(&root)
+        .map_err(|_| failure(cancel))?;
     drop(root);
     check(cancel)?;
     let checked = decode(&output.bytes).map_err(|_| Error::Window)?;
@@ -329,10 +324,21 @@ pub(crate) fn encode_bounded(
     value: &impl serde::Serialize,
     cancel: &AtomicBool,
 ) -> Result<crate::pixels::Pixels, Error> {
+    encode_with_limit(value, cancel, MAX_SESSION_BYTES)
+}
+
+pub(crate) fn encode_with_limit(
+    value: &impl serde::Serialize,
+    cancel: &AtomicBool,
+    limit: usize,
+) -> Result<crate::pixels::Pixels, Error> {
     check(cancel)?;
-    let length = measure(value, cancel)?;
+    let length = measure(value, cancel, limit.min(MAX_SESSION_BYTES))?;
     let mut output = Sink::new(length, cancel, crate::pixels::reserve)?;
-    serde_json::to_writer(&mut output, value).map_err(|_| failure(cancel))?;
+    output
+        .writer()
+        .write_json(value)
+        .map_err(|_| failure(cancel))?;
     check(cancel)?;
     Ok(crate::pixels::Pixels::from_reserved(
         output.bytes,
@@ -398,35 +404,20 @@ fn failure(cancel: &AtomicBool) -> Error {
         Error::Budget
     }
 }
-fn measure(value: &impl serde::Serialize, cancel: &AtomicBool) -> Result<usize, Error> {
-    struct Count<'a> {
-        size: usize,
-        cancel: &'a AtomicBool,
-    }
-    impl Write for Count<'_> {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if self.cancel.load(Ordering::Acquire)
-                || bytes.len() > MAX_SESSION_BYTES.saturating_sub(self.size)
-            {
-                return Err(std::io::Error::other(
-                    "Session candidate budget or cancellation",
-                ));
-            }
-            self.size += bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count { size: 0, cancel };
-    serde_json::to_writer(&mut count, value).map_err(|_| failure(cancel))?;
-    Ok(count.size)
+pub(crate) fn measure(
+    value: &impl serde::Serialize,
+    cancel: &AtomicBool,
+    limit: usize,
+) -> Result<usize, Error> {
+    let mut count = crate::json_utf8::JsonByteLimit::count_cancellable(limit, cancel);
+    count.write_json(value).map_err(|_| failure(cancel))?;
+    Ok(count.used())
 }
 struct Sink<'a> {
     bytes: Vec<u8>,
     lease: crate::byte_budget::Lease,
     cancel: &'a AtomicBool,
+    length: usize,
 }
 impl<'a> Sink<'a> {
     fn new(
@@ -449,24 +440,12 @@ impl<'a> Sink<'a> {
             bytes,
             lease,
             cancel,
+            length,
         })
     }
-}
-impl Write for Sink<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.cancel.load(Ordering::Acquire)
-            || bytes.len() > MAX_SESSION_BYTES.saturating_sub(self.bytes.len())
-            || bytes.len() > self.bytes.capacity().saturating_sub(self.bytes.len())
-        {
-            return Err(std::io::Error::other(
-                "Session candidate budget or cancellation",
-            ));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+    fn writer(&mut self) -> crate::json_utf8::JsonByteLimit<'_> {
+        // The measured bound, not allocator slack, caps the second pass.
+        crate::json_utf8::JsonByteLimit::vec_cancellable(self.length, &mut self.bytes, self.cancel)
     }
 }
 

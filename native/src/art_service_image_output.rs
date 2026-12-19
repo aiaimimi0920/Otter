@@ -2,30 +2,51 @@
 use super::*;
 use crate::surface_javascript::ImageResource;
 use base64::engine::general_purpose::STANDARD;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub(super) const PROTOCOL: &str = "loom.art.local.service.image-output.v1";
 const MAX_PNG: usize = 2 * 1024 * 1024;
 pub(super) const MAX_REPLY: usize = wire::MAX_REPLY + 4 * MAX_PNG.div_ceil(3);
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Envelope {
     protocol_version: String,
     reply: Reply,
     image: Option<Image>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Envelope (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "reply" => reply: Reply,
+        def "image" => image: Option<Image>,
+    }
+}
 pub(super) struct Image {
     width: u32,
     height: u32,
     digest: String,
     png: String,
 }
+otter_core::impl_json_object! {
+    for Image (deny_unknown) {
+        req "width" => width: u32,
+        req "height" => height: u32,
+        req "digest" => digest: String,
+        req "png" => png: String,
+    }
+}
 pub(super) fn encode(call: &Request<'_>) -> Result<Vec<u8>, Error> {
-    serde_json::to_vec(&serde_json::json!({"protocolVersion":PROTOCOL,"call":call,"images":[]}))
-        .map_err(|_| Error::Wire)
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CallBody<'a, 'b> {
+        protocol_version: &'static str,
+        call: &'a Request<'b>,
+        images: [&'static str; 0],
+    }
+    crate::json_utf8::to_vec(&CallBody {
+        protocol_version: PROTOCOL,
+        call,
+        images: [],
+    })
+    .map_err(|_| Error::Wire)
 }
 pub(super) fn parse(
     bytes: &[u8],
@@ -35,12 +56,12 @@ pub(super) fn parse(
     if bytes.len() > MAX_REPLY {
         return Err(Error::Limit);
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| Error::Wire)?;
+    let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Wire)?;
     if envelope.protocol_version != PROTOCOL {
         return Err(Error::Identity);
     }
     let reply = Reply::parse(
-        &serde_json::to_vec(&envelope.reply).map_err(|_| Error::Wire)?,
+        &crate::json_utf8::to_vec(&envelope.reply).map_err(|_| Error::Wire)?,
         owner,
         prior,
     )?;

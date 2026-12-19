@@ -3,14 +3,14 @@ use crate::{
     surface_attach_runtime::Request,
     surface_live_binding::{Binding, Lifecycle},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io;
 
 pub const MAX_BYTES: usize = 64 * 1024;
 pub const MAX_RECORDS: usize = 32;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Record {
     origin: String,
     device: String,
@@ -20,8 +20,19 @@ pub struct Record {
     uncertain: bool,
     in_flight: bool,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Record (deny_unknown) {
+        req "origin" => origin: String,
+        req "device" => device: String,
+        req "node" => node: String,
+        def "art" => art: Option<String>,
+        def "binding" => binding: Option<Hint>,
+        req "uncertain" => uncertain: bool,
+        req "inFlight" => in_flight: bool,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 struct Hint {
     instance: String,
     attachment: String,
@@ -29,11 +40,24 @@ struct Hint {
     lifecycle: Option<Lifecycle>,
     revision: Option<u64>,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Hint (deny_unknown) {
+        req "instance" => instance: String,
+        req "attachment" => attachment: String,
+        req "generation" => generation: u64,
+        def "lifecycle" => lifecycle: Option<Lifecycle>,
+        def "revision" => revision: Option<u64>,
+    }
+}
 struct Envelope {
     version: u32,
     records: Vec<Record>,
+}
+otter_core::impl_json_object! {
+    for Envelope (deny_unknown) {
+        req "version" => version: u32,
+        req "records" => records: Vec<Record>,
+    }
 }
 impl Record {
     pub fn from_binding(
@@ -142,10 +166,10 @@ pub fn encode(records: &[Record]) -> io::Result<Vec<u8>> {
     for record in records {
         record.validate()?;
     }
-    let bytes = serde_json::to_vec(&Envelope {
-        version: 1,
-        records: records.to_vec(),
-    })
+    let bytes = otter_core::json_vec_obj! {
+        "version" => 1u32,
+        "records" => records,
+    }
     .map_err(io::Error::other)?;
     if bytes.len() > MAX_BYTES {
         return Err(invalid());
@@ -156,7 +180,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Vec<Record>> {
     if bytes.len() > MAX_BYTES {
         return Err(invalid());
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    let envelope: Envelope = crate::json_utf8::from_slice(bytes).map_err(io::Error::other)?;
     if envelope.version != 1 || envelope.records.len() > MAX_RECORDS {
         return Err(invalid());
     }

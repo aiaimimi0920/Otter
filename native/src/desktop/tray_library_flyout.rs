@@ -141,11 +141,10 @@ impl Panel {
             menu.cancel();
             return Ok(());
         }
-        let event = menu.side.event.take();
         let Some((cmd, anchor)) = menu.side.anchor else {
             self.window = None;
             self.loading = Default::default();
-            menu.side.bounds = None;
+            menu.side.clear();
             return Ok(());
         };
         let lib = cmd - BASE;
@@ -156,6 +155,7 @@ impl Panel {
             .is_none_or(|w| w.lib != lib || w.anchor != anchor)
         {
             self.loading = Default::default();
+            menu.side.dragging = false;
             self.window = Some(Window::new(
                 anchor,
                 lib,
@@ -179,23 +179,38 @@ impl Panel {
                     }
                 }
             }
-            if let Some((msg, w, p)) = event {
+            if m.queued_wheel != 0 {
+                let delta = std::mem::take(&mut m.queued_wheel);
+                let prev = m.scroll;
+                if !self.saving && self.copy.is_none() && self.loading.deferred.is_none() {
+                    m.apply_wheel(delta);
+                }
+                changed |= m.scroll != prev;
+            }
+            while let Some((msg, w, p)) = menu.side.events.pop_front() {
                 let p = POINT {
                     x: p.x - b.left,
                     y: p.y - b.top,
                 };
                 if msg == WM_KEYDOWN && w == 27 && m.query.is_empty() {
-                    menu.side.anchor = None;
-                    menu.side.bounds = None;
+                    menu.side.clear();
                     return Ok(());
                 }
-                let hot = m.hot;
+                let prev = (m.scroll, m.hot, m.scroll_hot, m.scroll_drag.is_some());
                 if !self.saving && self.copy.is_none() && self.loading.deferred.is_none() {
                     if let Some(hit) = m.input(msg, w, p, GetKeyState(VK_CONTROL.0 as i32) < 0) {
                         self.action(&mut m, hit)?;
                     }
                 }
-                changed |= msg != WM_MOUSEMOVE || hot != m.hot;
+                let next = (m.scroll, m.hot, m.scroll_hot, m.scroll_drag.is_some());
+                changed |= msg != WM_MOUSEMOVE || prev != next;
+                if self.intent.is_some() {
+                    break;
+                }
+            }
+            menu.side.dragging = m.scroll_drag.is_some();
+            if changed && !self.saving && self.intent.is_none() {
+                changed |= self.load(&mut m)?;
             }
             let busy = self.saving
                 || self.copy.is_some()

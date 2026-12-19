@@ -1,10 +1,16 @@
 //! Mainline temporary-cache contract; 0 disables the corresponding soft policy while independent resource/scan hard limits remain.
-use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+use serde::Serialize;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Policy {
     pub temp_cache_max_bytes: u64,
     pub temp_cache_retention_days: u32,
+}
+otter_core::impl_json_object! {
+    for Policy (allow_unknown) {
+        def "tempCacheMaxBytes" => temp_cache_max_bytes: u64 [default 256 * 1024 * 1024],
+        def "tempCacheRetentionDays" => temp_cache_retention_days: u32 [default 7],
+    }
 }
 impl Default for Policy {
     fn default() -> Self {

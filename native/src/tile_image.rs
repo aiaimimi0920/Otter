@@ -1,17 +1,19 @@
 //! Verify Wall source digests before reusing existing budgeted decoders; no disk writes or source URLs.
 use crate::{image_decode::Image, tile_wire::Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Response {
     protocol_version: String,
     resource: Resource,
     data_base64: String,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Response (deny_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "resource" => resource: Resource,
+        req "dataBase64" => data_base64: String,
+    }
+}
 struct Resource {
     resource_id: String,
     kind: String,
@@ -20,12 +22,22 @@ struct Resource {
     width: Option<u32>,
     height: Option<u32>,
 }
+otter_core::impl_json_object! {
+    for Resource (deny_unknown) {
+        req "resourceId" => resource_id: String,
+        req "kind" => kind: String,
+        req "mime" => mime: String,
+        req "size" => size: usize,
+        def "width" => width: Option<u32>,
+        def "height" => height: Option<u32>,
+    }
+}
 pub(crate) fn decode(bytes: &[u8], id: &str, stopped: impl Fn() -> bool) -> Result<Image> {
     const LIMIT: usize = 16 * 1024 * 1024;
     if bytes.len() > 24 * 1024 * 1024 {
         return Err("tile_image_limit");
     }
-    let r: Response = serde_json::from_slice(bytes).map_err(|_| "tile_image_invalid")?;
+    let r: Response = crate::json_utf8::from_slice(bytes).map_err(|_| "tile_image_invalid")?;
     let d = r.resource;
     if r.protocol_version != crate::tile_wire::PROTOCOL
         || d.kind != "image"

@@ -1,26 +1,35 @@
 //! Read-only effect frames from restored sessions; identity matching does not depend on JSON order or re-infer geometry from strokes.
 use super::*;
-use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub(super) fn read(raw: Option<&RawValue>, cancel: &AtomicBool) -> Result<HashMap<String, Rect>> {
-    #[derive(Deserialize)]
     struct State<'a> {
-        #[serde(borrow)]
         elements: Vec<&'a RawValue>,
     }
-    #[derive(Deserialize)]
+    otter_core::impl_json_object! {
+        for State<'a> (allow_unknown) {
+            req "elements" => elements: Vec<&'a RawValue>,
+        }
+    }
     struct Element<'a> {
-        #[serde(borrow)]
         id: Cow<'a, str>,
-        #[serde(rename = "type", borrow)]
         kind: Cow<'a, str>,
         x: Option<f64>,
         y: Option<f64>,
         w: Option<f64>,
         h: Option<f64>,
+    }
+    otter_core::impl_json_object! {
+        for Element<'a> (allow_unknown) {
+            req "id" => id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+            req "type" => kind: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+            def "x" => x: Option<f64>,
+            def "y" => y: Option<f64>,
+            def "w" => w: Option<f64>,
+            def "h" => h: Option<f64>,
+        }
     }
     let invalid = || Error::new(E_INVALIDARG, "Invalid persisted blur box");
     let raw = raw

@@ -60,9 +60,27 @@ impl Local {
         body: Option<Value>,
         cancel: &Cancel,
     ) -> Result<Value, Error> {
+        self.request_typed(path, body, cancel)
+    }
+
+    pub(crate) fn request_typed<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Option<Value>,
+        cancel: &Cancel,
+    ) -> Result<T, Error> {
+        let bytes = self.request_bytes(path, body)?;
         if cancel.is_stopped() {
             return Err(Error::Stopped);
         }
+        crate::json_utf8::from_slice(&bytes).map_err(|_| Error::Response)
+    }
+
+    pub(crate) fn request_bytes(
+        &self,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
         let url = format!("{}{path}", self.origin);
         let authorization = Zeroizing::new(format!("Bearer {}", &*self.token));
         let response = match body {
@@ -89,13 +107,10 @@ impl Local {
             .take(256 * 1024 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| Error::LocalHttp)?;
-        if cancel.is_stopped() {
-            return Err(Error::Stopped);
-        }
         if bytes.len() > 256 * 1024 {
             return Err(Error::Response);
         }
-        serde_json::from_slice(&bytes).map_err(|_| Error::Response)
+        Ok(bytes)
     }
 
     pub(crate) fn visual_context(

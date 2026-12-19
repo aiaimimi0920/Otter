@@ -37,9 +37,10 @@ impl Application {
                 Ok(lease) => lease,
                 Err(crate::device_authorization_owner::Error::Capacity) => continue,
                 Err(error) => {
-                    window.fail_javascript(crate::ui_text::format(
+                    window.fail_javascript(crate::ui_text::format1(
                         "app-js-authorization-unavailable",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     ))?;
                     continue;
                 }
@@ -47,9 +48,10 @@ impl Application {
             let config = match config(origin) {
                 Ok(config) => config,
                 Err(error) => {
-                    window.fail_javascript(crate::ui_text::format(
+                    window.fail_javascript(crate::ui_text::format1(
                         "app-js-configuration-invalid",
-                        &[("error", format!("{error:?}").into())],
+                        "error",
+                        format!("{error:?}"),
                     ))?;
                     continue;
                 }
@@ -59,9 +61,10 @@ impl Application {
                 if error.kind() == std::io::ErrorKind::WouldBlock {
                     continue;
                 }
-                window.fail_javascript(crate::ui_text::format(
+                window.fail_javascript(crate::ui_text::format1(
                     "app-js-mount-not-started",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 ))?;
             } else {
                 running += 1;

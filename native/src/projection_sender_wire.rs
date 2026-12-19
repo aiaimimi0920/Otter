@@ -8,45 +8,49 @@ use serde::{
 use serde_json::value::RawValue;
 use std::{fmt, marker::PhantomData};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Document<'a> {
     version: u32,
-    #[serde(borrow)]
     entries: Entries<'a>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Document<'a> (deny_unknown) {
+        req "version" => version: u32,
+        req "entries" => entries: Entries<'a>,
+    }
+}
 struct Key<'a> {
-    #[serde(borrow)]
     scope: &'a str,
-    #[serde(borrow)]
     origin: &'a str,
-    #[serde(borrow)]
     unit: &'a str,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::projection_delivery::receive_route::some"
-    )]
     target: Option<&'a str>,
-    #[serde(default, borrow, deserialize_with = "super::super::route::present")]
     offline: Option<&'a RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+otter_core::impl_json_object! {
+    for Key<'a> (deny_unknown) {
+        req "scope" => scope: &'a str,
+        req "origin" => origin: &'a str,
+        req "unit" => unit: &'a str,
+        def "target" => target: Option<&'a str> [with crate::projection_delivery::receive_route::some],
+        def "offline" => offline: Option<&'a RawValue> [with super::super::route::present],
+    }
+}
 pub(super) struct Record<'a> {
-    #[serde(borrow)]
     selection: Key<'a>,
-    #[serde(borrow)]
     envelope: &'a RawValue,
-    #[serde(borrow)]
     pub(super) snapshot: Snapshot<'a>,
-    #[serde(default)]
     pub(super) snapshot_only: bool,
     pub(super) cancelled: bool,
-    #[serde(default)]
     pub(super) stop: Option<super::Stop>,
+}
+otter_core::impl_json_object! {
+    for Record<'a> (deny_unknown) {
+        req "selection" => selection: Key<'a>,
+        req "envelope" => envelope: &'a RawValue,
+        req "snapshot" => snapshot: Snapshot<'a>,
+        def "snapshot_only" => snapshot_only: bool,
+        req "cancelled" => cancelled: bool,
+        def "stop" => stop: Option<super::Stop>,
+    }
 }
 impl Record<'_> {
     pub(super) fn selection(&self) -> Result<Selection, Error> {
@@ -87,7 +91,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Entries<'a> {
     }
 }
 pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Record<'_>>, Error> {
-    let document: Document<'_> = serde_json::from_slice(bytes).map_err(|_| Error::Format)?;
+    let document: Document<'_> = crate::json_utf8::from_slice(bytes).map_err(|_| Error::Format)?;
     if document.version != 1 {
         return Err(Error::Format);
     }

@@ -30,6 +30,16 @@ pub struct Backdrop {
 }
 
 impl Backdrop {
+    #[inline(never)]
+    pub fn prepare_atomic(
+        source: &Pixels,
+        src: (u32, u32),
+        out: (u32, u32),
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, BlurError> {
+        Self::prepare(source, src, out, blur::cancel_check(cancel))
+    }
+
     pub fn prepare(
         source: &Pixels,
         src: (u32, u32),
@@ -64,7 +74,7 @@ impl Backdrop {
             width: outer.0,
             height: outer.1,
         };
-        let pixels = blur::region_precise(&padded, pad_sz, area, BLUR_SIGMA, cancelled)?;
+        let pixels = blur::region_precise_ref(&padded, pad_sz, area, BLUR_SIGMA, &cancelled)?;
         Ok(Self {
             width: outer.0,
             height: outer.1,

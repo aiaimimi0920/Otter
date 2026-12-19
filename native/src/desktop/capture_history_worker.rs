@@ -1,7 +1,41 @@
 //! One application-history background slot; serialize loading/thumbnails/saving, keep no idle thread, and join all tasks on exit.
 use crate::capture_history::{self as history, store::Store, Data};
-use crate::desktop::capture_history_ui::{previews, Shared, View};
-use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
+use crate::desktop::capture_history_ui::{previews, Capture, Shared, View};
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::{path::PathBuf, sync::Arc};
+
+// Keep one concrete thread entry point without boxing callbacks or adding a queue.
+enum Task {
+    Load(PathBuf),
+    Capture(Capture),
+    Previews(previews::Batch),
+    Save(Store, Arc<Data>),
+}
+impl Task {
+    #[inline(never)]
+    fn run(self) -> Output {
+        match self {
+            Self::Load(root) => Output::Loaded(
+                crate::desktop::Apartment::new()
+                    .map_err(|e| e.to_string())
+                    .and_then(|_com| Store::open(&root)),
+            ),
+            Self::Capture(capture) => Output::Captured(history::image::capture_entry(
+                capture.id,
+                &capture.image,
+                capture.at,
+                capture.origin,
+                capture.region,
+                capture.monitors,
+            )),
+            Self::Previews(batch) => Output::Previews(batch.decode()),
+            Self::Save(mut store, data) => {
+                let result = store.save(&data);
+                Output::Saved(store, result)
+            }
+        }
+    }
+}
 enum Output {
     Failed,
     Loaded(Result<(Store, Data), String>),
@@ -36,29 +70,21 @@ impl Owner {
     }
     pub fn install(&mut self, root: Option<PathBuf>) {
         if let Some(root) = root {
-            self.start(move || {
-                let result = crate::desktop::Apartment::new()
-                    .map_err(|e| e.to_string())
-                    .and_then(|_com| Store::open(&root));
-                Output::Loaded(result)
-            });
+            self.start(Task::Load(root));
         }
     }
-    fn start(&mut self, run: impl FnOnce() -> Output + Send + 'static) {
+    fn start(&mut self, task: Task) {
         debug_assert!(self.job.is_none());
         let notify = self.notify.clone();
         self.ready
             .store(false, std::sync::atomic::Ordering::Release);
         let ready = self.ready.clone();
-        match std::thread::Builder::new()
-            .name("otter-history".into())
-            .spawn(move || {
-                let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-                    .unwrap_or(Output::Failed);
-                ready.store(true, std::sync::atomic::Ordering::Release);
-                notify();
-                output
-            }) {
+        match spawn_typed("otter-history", move || {
+            let output = otter_core::unwind::catch_once(|| task.run()).unwrap_or(Output::Failed);
+            ready.store(true, std::sync::atomic::Ordering::Release);
+            notify();
+            output
+        }) {
             Ok(job) => self.job = Some(job),
             Err(error) => self.job_failed(error.to_string()),
         }
@@ -79,9 +105,10 @@ impl Owner {
         self.failed = true;
         // Do not log screenshots/colors/file contents; brief status appears only in the history window.
         eprintln!("native-capture-history: operation failed");
-        self.view.borrow_mut().status = Some(crate::ui_text::format(
+        self.view.borrow_mut().status = Some(crate::ui_text::format1(
             "capture-history-save-failed",
-            &[("error", error.to_string().into())],
+            "error",
+            error,
         ));
     }
     fn settle(&mut self) {
@@ -114,9 +141,10 @@ impl Owner {
             Output::Captured(result) => match result {
                 Ok(entry) => self.view.borrow_mut().screenshot(entry),
                 Err(error) => {
-                    self.view.borrow_mut().status = Some(crate::ui_text::format(
+                    self.view.borrow_mut().status = Some(crate::ui_text::format1(
                         "capture-history-add-failed",
-                        &[("error", error.to_string().into())],
+                        "error",
+                        error,
                     ));
                 }
             },
@@ -135,6 +163,7 @@ impl Owner {
                 }
             }
         }
+        crate::desktop::application::save_snapshot::images::prune_dead_cache();
     }
     pub fn poll(&mut self) {
         if self.job.is_some() && self.ready.load(std::sync::atomic::Ordering::Acquire) {
@@ -145,32 +174,20 @@ impl Owner {
         }
         let capture = self.view.borrow_mut().captures.pop_front();
         if let Some(capture) = capture {
-            self.start(move || {
-                Output::Captured(history::image::capture_entry(
-                    capture.id,
-                    &capture.image,
-                    capture.at,
-                    capture.origin,
-                    capture.region,
-                    capture.monitors,
-                ))
-            });
+            self.start(Task::Capture(capture));
         } else if let Some(batch) = {
             let view = self.view.borrow();
             view.previews.batch(&view.data)
         } {
             self.preview_failure = Some(batch.on_failure());
-            self.start(move || Output::Previews(batch.decode()));
+            self.start(Task::Previews(batch));
         } else if !self.failed && self.view.borrow().revision != self.saved {
-            if let Some(mut store) = self.store.take() {
+            if let Some(store) = self.store.take() {
                 let view = self.view.borrow();
                 let data = view.data.clone();
                 self.saving = view.revision;
                 drop(view);
-                self.start(move || {
-                    let result = store.save(&data);
-                    Output::Saved(store, result)
-                });
+                self.start(Task::Save(store, data));
             }
         }
     }

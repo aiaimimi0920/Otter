@@ -146,9 +146,10 @@ pub(super) unsafe fn place(
         .collect();
     let selected = open.data.choices.iter().position(|c| c.selected());
     let status = selected.map_or_else(String::new, |i| {
-        crate::ui_text::format(
+        crate::ui_text::format1(
             "parameter-current-candidate",
-            &[("detail", open.data.choices[i].card(state).detail.into())],
+            "detail",
+            open.data.choices[i].card(state).detail,
         )
     });
     open.grid.update(

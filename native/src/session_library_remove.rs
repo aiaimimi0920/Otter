@@ -26,6 +26,24 @@ impl Serialize for Updated<'_> {
         map.end()
     }
 }
+// Removal, clearing and pruning only replace an existing array in place.
+// Insertion has different field-order and root-capacity rules.
+pub(super) fn encode_existing<'a>(
+    original: &'a [u8],
+    kind: Kind,
+    entries: Vec<&'a RawValue>,
+    cancel: &AtomicBool,
+    context: &'static str,
+) -> Result<crate::pixels::Pixels, String> {
+    let root =
+        candidate::fields(std::str::from_utf8(original).map_err(|error| error.to_string())?)?;
+    let key = match kind {
+        Kind::RecycleBin => "recycleBin",
+        Kind::ReferenceLibrary => "referenceLibrary",
+    };
+    crate::session_write::encode_bounded(&Updated { root, key, entries }, cancel)
+        .map_err(|error| format!("{context} encoding: {error:?}"))
+}
 pub fn prepare(
     original: &[u8],
     kind: Kind,
@@ -43,20 +61,13 @@ pub fn prepare(
     if library.find(entry_id).is_none() {
         return Err("Frozen entry no longer exists".into());
     }
-    let root =
-        candidate::fields(std::str::from_utf8(original).map_err(|error| error.to_string())?)?;
-    let key = match kind {
-        Kind::RecycleBin => "recycleBin",
-        Kind::ReferenceLibrary => "referenceLibrary",
-    };
     let entries = library
         .entries()
         .iter()
         .filter(|entry| entry.entry_id != entry_id)
         .map(|entry| entry.original)
         .collect();
-    let bytes = crate::session_write::encode_bounded(&Updated { root, key, entries }, cancel)
-        .map_err(|error| format!("Frozen removal encoding: {error:?}"))?;
+    let bytes = encode_existing(original, kind, entries, cancel, "Frozen removal")?;
     crate::session_document::decode(&bytes)
         .map_err(|error| format!("Invalid frozen removal: {error:?}"))?;
     super::decode(&bytes, kind)?;
@@ -82,21 +93,7 @@ pub fn clear(
         // Missing or already empty libraries publish no bytes, preserving even leading/trailing whitespace in imported source content.
         return Ok(None);
     }
-    let root =
-        candidate::fields(std::str::from_utf8(original).map_err(|error| error.to_string())?)?;
-    let key = match kind {
-        Kind::RecycleBin => "recycleBin",
-        Kind::ReferenceLibrary => "referenceLibrary",
-    };
-    let bytes = crate::session_write::encode_bounded(
-        &Updated {
-            root,
-            key,
-            entries: Vec::new(),
-        },
-        cancel,
-    )
-    .map_err(|error| format!("Frozen clear encoding: {error:?}"))?;
+    let bytes = encode_existing(original, kind, Vec::new(), cancel, "Frozen clear")?;
     crate::session_document::decode(&bytes)
         .map_err(|error| format!("Invalid frozen clear: {error:?}"))?;
     Ok(Some(Candidate {

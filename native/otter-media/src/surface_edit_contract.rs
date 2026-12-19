@@ -1,10 +1,8 @@
 //! Edit-node contract digest: ignore only the root's authoritative value; other property or subtree changes invalidate old intent.
 use crate::surface_scene::Node;
 use ring::digest::{Context, SHA256};
-use std::{
-    collections::BTreeMap,
-    io::{self, Write},
-};
+use serde::{ser::SerializeMap, Serialize, Serializer};
+use std::io::{self, Write};
 
 struct HashWriter(Context);
 impl Write for HashWriter {
@@ -32,15 +30,33 @@ fn calculate(node: &Node, ignore_value: bool) -> Result<[u8; 32], serde_json::Er
         .try_into()
         .expect("SHA256 length"))
 }
+struct FilteredProps<'a> {
+    props: &'a serde_json::Map<String, serde_json::Value>,
+    ignore_value: bool,
+}
+impl Serialize for FilteredProps<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let len =
+            self.props.len() - usize::from(self.ignore_value && self.props.contains_key("value"));
+        let mut map = serializer.serialize_map(Some(len))?;
+        for (key, val) in self.props {
+            if self.ignore_value && key == "value" {
+                continue;
+            }
+            map.serialize_entry(key, val)?;
+        }
+        map.end()
+    }
+}
+
 fn encode(output: &mut HashWriter, node: &Node, root: bool) -> Result<(), serde_json::Error> {
     // Fixed field order, structural lengths, and JSON encoding avoid concatenation ambiguity; streaming hashes do not copy the entire scene.
-    let props: BTreeMap<_, _> = node
-        .props()
-        .iter()
-        .filter(|(key, _)| !root || key.as_str() != "value")
-        .collect();
-    serde_json::to_writer(
-        &mut *output,
+    let props = FilteredProps {
+        props: node.props(),
+        ignore_value: root,
+    };
+    otter_core::json_utf8::to_dyn_writer(
+        output,
         &(
             node.id(),
             node.kind() as u8,

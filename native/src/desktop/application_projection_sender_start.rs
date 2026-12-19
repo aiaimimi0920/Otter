@@ -63,12 +63,13 @@ impl Application {
     ) -> bool {
         self.start_sender_choice(Choice::Device(selection), admission, None, config)
     }
+    #[inline(never)]
     unsafe fn start_sender_choice(
         &mut self,
         selection: Choice,
         admission: Vec<crate::projection_delivery::sender::Selection>,
         consent: Option<card::Consent>,
-        config: &mut impl FnMut(
+        config: &mut dyn FnMut(
             &str,
         ) -> std::result::Result<
             Config,

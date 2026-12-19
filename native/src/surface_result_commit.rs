@@ -1,6 +1,5 @@
 //! Action-result identity and capacity boundaries; preserve bounded original content without executing outputs/resource/statePatch.
 use crate::{surface_action_ack::Ack, surface_click_event::ClickEvent};
-use serde::Deserialize;
 use serde_json::value::RawValue;
 pub const MAX_BYTES: usize = 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,16 +13,23 @@ pub struct Commit {
     revision: u64,
     raw: Box<RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Wire<'a> {
     protocol_version: &'a str,
     instance_id: &'a str,
     request_id: &'a str,
     generation: u64,
     result_revision: u64,
-    #[serde(borrow)]
     outputs: &'a RawValue,
+}
+otter_core::impl_json_object! {
+    for Wire<'a> (allow_unknown) {
+        req "protocolVersion" => protocol_version: &'a str,
+        req "instanceId" => instance_id: &'a str,
+        req "requestId" => request_id: &'a str,
+        req "generation" => generation: u64,
+        req "resultRevision" => result_revision: u64,
+        req "outputs" => outputs: &'a RawValue,
+    }
 }
 impl Commit {
     pub fn matches_binding(&self, binding: &crate::surface_live_binding::Binding) -> bool {

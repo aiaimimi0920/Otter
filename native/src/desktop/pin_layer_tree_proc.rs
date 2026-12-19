@@ -164,6 +164,7 @@ unsafe fn route_tree(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, ptr: usize) -
             return LRESULT(0);
         }
         WM_CANCELMODE | WM_CAPTURECHANGED => {
+            host.scroll_drag.set(None);
             preview::cancel(host.owner.get());
             if msg == WM_CANCELMODE && GetCapture() == hwnd {
                 let _ = ReleaseCapture();
@@ -210,6 +211,16 @@ unsafe fn handle_mouse_move(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) 
     let mut cr = RECT::default();
     let _ = GetClientRect(hwnd, &mut cr);
     let layout = paint::compute_layout(cr, dpi);
+    if let Some(drag) = host.scroll_drag.get() {
+        let count = host.snapshot.try_borrow().map_or(0, |s| s.rows.len());
+        if let Some(next) = paint::layout::scrollbar_drag_to(&layout, count, drag, pt.y, dpi) {
+            host.scroll.set(next);
+            if let Some(state) = menu::active_state(host) {
+                super::refresh_snapshot(hwnd, host, state, dpi);
+            }
+        }
+        return;
+    }
     let outside = !inside_rect(cr, pt);
     let (changed, cross_pin) = {
         let mut changed = false;
@@ -288,6 +299,24 @@ unsafe fn handle_left_down(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
     let mut cr = RECT::default();
     let _ = GetClientRect(hwnd, &mut cr);
     let layout = paint::compute_layout(cr, dpi);
+    let row_count = host.snapshot.try_borrow().map_or(0, |s| s.rows.len());
+    if let Some(hit) =
+        paint::layout::scrollbar_press(&layout, row_count, host.scroll.get(), pt, dpi)
+    {
+        match hit {
+            paint::layout::ScrollHit::Drag(y, s) => {
+                host.scroll_drag.set(Some((y, s)));
+                let _ = SetCapture(hwnd);
+            }
+            paint::layout::ScrollHit::Jump(next) => {
+                host.scroll.set(next);
+                if let Some(state) = menu::active_state(host) {
+                    super::refresh_snapshot(hwnd, host, state, dpi);
+                }
+            }
+        }
+        return;
+    }
     let (hit, row_info) = if let Ok(snap) = host.snapshot.try_borrow() {
         let hit = paint::hit_test(&layout, &snap.rows, snap.scroll, pt, dpi);
         let info = match hit {
@@ -349,6 +378,12 @@ unsafe fn handle_left_down(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
 }
 
 unsafe fn handle_left_up(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
+    if host.scroll_drag.replace(None).is_some() {
+        if GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+        return;
+    }
     let (_, shift) = key_modifiers(wp);
     let dpi = GetDpiForWindow(hwnd).max(96);
     let mut cr = RECT::default();

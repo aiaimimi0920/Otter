@@ -2,20 +2,17 @@
 use super::*;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Stored {
-    snapshot: Snapshot,
+use std::borrow::Cow;
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored<T = Snapshot> {
+    snapshot: T,
     content_digest: String,
 }
-struct Hash(Sha256);
-impl std::io::Write for Hash {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+otter_core::impl_json_object! {
+    for Stored (deny_unknown) {
+        req "snapshot" => snapshot: Snapshot,
+        req "contentDigest" => content_digest: String,
     }
 }
 const TEXT: [&str; 4] = [
@@ -27,31 +24,31 @@ const TEXT: [&str; 4] = [
 const JSON: [&str; 2] = ["annotationState", "imageEditState"];
 fn digest<'a>(
     mut text: impl FnMut(&str) -> Option<&'a str>,
-    mut json: impl FnMut(&str) -> Result<Option<Value>, Error>,
+    mut json: impl FnMut(&str) -> Result<Option<Cow<'a, Value>>, Error>,
     size: (f64, f64),
 ) -> Result<String, Error> {
-    let mut hash = Hash(Sha256::new());
-    hash.0
-        .update(b"neuro.otter.projection-edit-workspace-content.v1\0");
+    let mut hash = Sha256::new();
+    hash.update(b"neuro.otter.projection-edit-workspace-content.v1\0");
     for key in TEXT {
-        hash.0.update(key.as_bytes());
+        hash.update(key.as_bytes());
         match text(key) {
             Some(value) => {
-                hash.0.update([1]);
-                hash.0.update((value.len() as u64).to_le_bytes());
-                hash.0.update(value.as_bytes());
+                hash.update([1]);
+                hash.update((value.len() as u64).to_le_bytes());
+                hash.update(value.as_bytes());
             }
-            None => hash.0.update([0]),
+            None => hash.update([0]),
         }
     }
     for key in JSON {
-        hash.0.update(key.as_bytes());
+        hash.update(key.as_bytes());
         // Parsed Value normalizes key order/whitespace; compare neither RawValue lexemes nor f32 approximations.
-        serde_json::to_writer(&mut hash, &json(key)?).map_err(|_| Error::Format)?;
+        crate::json_utf8::to_dyn_writer(&mut hash, &json(key)?.as_deref())
+            .map_err(|_| Error::Format)?;
     }
-    hash.0.update(size.0.to_le_bytes());
-    hash.0.update(size.1.to_le_bytes());
-    Ok(format!("{:x}", hash.0.finalize()))
+    hash.update(size.0.to_le_bytes());
+    hash.update(size.1.to_le_bytes());
+    Ok(format!("{:x}", hash.finalize()))
 }
 pub(super) fn install(snapshot: &Snapshot, fields: &mut Map<String, Value>) -> Result<(), Error> {
     let reference = if fields.get("minified").and_then(Value::as_bool) == Some(true) {
@@ -74,15 +71,15 @@ pub(super) fn install(snapshot: &Snapshot, fields: &mut Map<String, Value>) -> R
     );
     let content_digest = digest(
         |key| fields.get(key).and_then(Value::as_str),
-        |key| Ok(fields.get(key).cloned()),
+        |key| Ok(fields.get(key).map(Cow::Borrowed)),
         size,
     )?;
     let value = serde_json::to_value(Stored {
-        snapshot: snapshot.clone(),
+        snapshot,
         content_digest,
     })
     .map_err(|_| Error::Format)?;
-    if serde_json::to_vec(&value).map_or(true, |v| v.len() > MAX_RECORD) {
+    if otter_core::json_utf8::to_vec(&value).map_or(true, |v| v.len() > MAX_RECORD) {
         return Err(Error::Limit);
     }
     fields.insert(FIELD.into(), value);
@@ -112,6 +109,7 @@ pub(super) fn read(
             };
             raw.map(|raw| serde_json::from_str(raw.get()).map_err(|_| Error::Format))
                 .transpose()
+                .map(|value| value.map(Cow::Owned))
         },
         (frame.w, frame.h),
     )?;

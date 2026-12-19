@@ -37,12 +37,17 @@ impl Model {
             super::super::text_collation::Collator::new(windows::core::s!("en_US"), &[])?;
         let mut ordered: Vec<_> = items
             .into_iter()
-            .map(|i| (i.id.encode_utf16().collect::<Vec<_>>(), i))
+            .enumerate()
+            .map(|(idx, i)| (idx, i.id.encode_utf16().collect::<Vec<_>>(), i))
             .collect();
-        ordered
-            .sort_by(|(a, x), (b, y)| x.order.cmp(&y.order).then_with(|| collator.compare(a, b)));
+        otter_core::sort::by(&mut ordered, &mut |(ia, a, x), (ib, b, y)| {
+            x.order
+                .cmp(&y.order)
+                .then_with(|| collator.compare(a, b))
+                .then_with(|| ia.cmp(ib))
+        });
         let mut slots: Vec<Slot> = Vec::new();
-        for (_, item) in ordered {
+        for (_, _, item) in ordered {
             let sort_key = format!(
                 "{}:{}",
                 item.plugin,
@@ -71,20 +76,22 @@ impl Model {
         }
         let mut ordered: Vec<_> = slots
             .into_iter()
-            .map(|s| (s.sort_key.encode_utf16().collect::<Vec<_>>(), s))
+            .enumerate()
+            .map(|(idx, s)| (idx, s.sort_key.encode_utf16().collect::<Vec<_>>(), s))
             .collect();
-        ordered.sort_by(|(a, x), (b, y)| {
+        otter_core::sort::by(&mut ordered, &mut |(ia, a, x), (ib, b, y)| {
             x.items[0]
                 .order
                 .cmp(&y.items[0].order)
                 .then_with(|| collator.compare(a, b))
+                .then_with(|| ia.cmp(ib))
         });
         Ok(Self {
             catalog,
             context,
             token,
             stamp: state.extension_document.borrow().stamp(),
-            slots: ordered.into_iter().take(8).map(|(_, s)| s).collect(),
+            slots: ordered.into_iter().take(8).map(|(_, _, s)| s).collect(),
         })
     }
 }

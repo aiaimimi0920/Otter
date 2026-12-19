@@ -77,23 +77,24 @@ impl Renewal {
                 .ok_or(Error::Input)?
                 .to_owned()
         };
-        let request = serde_json::json!({
-            "binding":current,
-            "permissions":self.request.permissions,
-            "services":self.request.services,
-            "knownSourceDigest":known_source
-        });
+        let request = package::request::PrepareBody {
+            protocol_version: visibility::PREPARE,
+            binding: current,
+            permissions: &self.request.permissions,
+            services: &self.request.services,
+            known_source_digest: &known_source,
+        };
         self.attempted_expiry = Some(expiry.0);
         let deadline = expiry
             .1
             .min(Instant::now() + Duration::from_millis(expiry.0.saturating_sub(time)));
-        let response = package::request::renew(&self.client, lease, request, deadline)?;
+        let response = package::request::renew(&self.client, lease, &request, deadline)?;
         let response: package::Response =
-            serde_json::from_slice(&response).map_err(|_| Error::Wire)?;
+            crate::json_utf8::from_slice(&response).map_err(|_| Error::Wire)?;
         if response.protocol_version != visibility::PREPARE || !response.source.is_null() {
             return Err(Error::Wire);
         }
-        let bytes = serde_json::to_vec(&response.package).map_err(|_| Error::Wire)?;
+        let bytes = otter_core::json_utf8::to_vec(&response.package).map_err(|_| Error::Wire)?;
         let proof = visibility::Package::verify(&bytes, self.pin.issuer()).map_err(Error::Grant)?;
         if !proof.package.device_public_key.is_empty()
             || proof.package.resources != self.resources

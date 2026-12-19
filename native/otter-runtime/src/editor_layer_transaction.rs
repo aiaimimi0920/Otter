@@ -21,7 +21,7 @@ impl Prepared {
         stop: impl Fn() -> bool,
     ) -> Result<Self, LayerError> {
         let stack = candidate.order_scene_stack(stack)?;
-        let base = stack.compose(&stop)?;
+        let base = stack.compose_ref(&stop)?;
         if stop() {
             return Err(LayerError::Cancelled);
         }
@@ -31,7 +31,6 @@ impl Prepared {
             annotations: None,
             annotation_size: None,
         });
-        candidate.pin_layers = Some(Box::new(stack));
         candidate.retained_points = candidate.elements.iter().map(|s| s.points.len()).sum();
         candidate.reconcile_scene_tree();
         Ok(Self { source, candidate })

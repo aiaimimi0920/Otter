@@ -1,8 +1,7 @@
 //! Restore existing Surface attachments required by Live; restore server state only, without claiming completed native-renderer mounting.
 use super::*;
 use crate::surface_live_binding::{Binding, Error as BindingError};
-use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 pub struct MountedSurface {
     pub binding: Binding,
     /// Raw scene snapshots with verified identity only; the renderer must still validate scene/resources and other business contents.
@@ -24,12 +23,15 @@ pub(crate) fn scene_for_runtime(
     raw: &str,
     expected: crate::surface_host_capabilities::Runtime,
 ) -> Result<crate::surface_scene::Scene, crate::surface_scene::Error> {
-    #[derive(Deserialize)]
     struct SceneSnapshot<'a> {
-        #[serde(default)]
         runtime: crate::surface_host_capabilities::Runtime,
-        #[serde(borrow)]
         scene: &'a serde_json::value::RawValue,
+    }
+    otter_core::impl_json_object! {
+        for SceneSnapshot<'a> (allow_unknown) {
+            def "runtime" => runtime: crate::surface_host_capabilities::Runtime,
+            req "scene" => scene: &'a serde_json::value::RawValue,
+        }
     }
     let snapshot: SceneSnapshot<'_> =
         serde_json::from_str(raw).map_err(|_| crate::surface_scene::Error::Json)?;
@@ -38,25 +40,43 @@ pub(crate) fn scene_for_runtime(
     }
     crate::surface_scene::Scene::parse(snapshot.scene.get().as_bytes())
 }
-#[derive(Deserialize)]
 struct Response {
     instance: Instance,
 }
-#[derive(Deserialize)]
-struct Instance {
-    attachments: BTreeMap<String, Attachment>,
+otter_core::impl_json_object! {
+    for Response (allow_unknown) {
+        req "instance" => instance: Instance,
+    }
 }
-#[derive(Deserialize)]
+struct Instance {
+    attachments: HashMap<String, Attachment>,
+}
+otter_core::impl_json_object! {
+    for Instance (allow_unknown) {
+        req "attachments" => attachments: HashMap<String, Attachment>,
+    }
+}
 struct Attachment {
     snapshot: Option<Box<serde_json::value::RawValue>>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Attachment (allow_unknown) {
+        def "snapshot" => snapshot: Option<Box<serde_json::value::RawValue>>,
+    }
+}
 struct Header {
     protocol_version: String,
     instance_id: String,
     attachment_id: String,
     revision: u64,
+}
+otter_core::impl_json_object! {
+    for Header (allow_unknown) {
+        req "protocolVersion" => protocol_version: String,
+        req "instanceId" => instance_id: String,
+        req "attachmentId" => attachment_id: String,
+        req "revision" => revision: u64,
+    }
 }
 impl Control<'_> {
     /// Synchronous network method for background owners only; success does not mean UI mounting and does not automatically send active.
@@ -75,8 +95,10 @@ impl Control<'_> {
             .map_err(|_| Error::Input)?
             .clear()
             .extend(["v1", "surfaces", "instances", expected.instance(), "mount"]);
-        let body = serde_json::to_vec(&serde_json::json!({"attachmentId":expected.attachment()}))
-            .map_err(|_| Error::Input)?;
+        let body = otter_core::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "attachmentId" => expected.attachment(),
+        })
+        .map_err(|_| Error::Input)?;
         let bytes = self.send("POST", url.path(), &body, Duration::from_secs(10))?;
         mounted(&bytes, expected)
     }

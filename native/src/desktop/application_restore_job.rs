@@ -321,9 +321,10 @@ impl Application {
             // A load failure must not terminate the application or close existing windows; visible mode reports it once, then clears this task.
             crate::desktop::modal_message::show(
                 self.documents.first().map(|doc| doc.window.0),
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "app-session-restore-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,

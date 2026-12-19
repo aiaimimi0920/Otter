@@ -47,9 +47,10 @@ impl Application {
                 Ok(true)
             });
             if let Err(error) = result {
-                self.authorization.borrow_mut().status = crate::ui_text::format(
+                self.authorization.borrow_mut().status = crate::ui_text::format1(
                     "app-surface-binding-incomplete",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 );
             }
         }
@@ -115,9 +116,10 @@ impl Application {
                     }
                     Ok(false) => {}
                     Err(error) => {
-                        self.authorization.borrow_mut().status = crate::ui_text::format(
+                        self.authorization.borrow_mut().status = crate::ui_text::format1(
                             "app-surface-output-not-applied",
-                            &[("error", format!("{error:?}").into())],
+                            "error",
+                            format!("{error:?}"),
                         )
                     }
                 }

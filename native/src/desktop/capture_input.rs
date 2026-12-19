@@ -270,9 +270,10 @@ unsafe fn report_failure(hwnd: HWND, intent: Option<Intent>, result: Result<()>)
         } else if IsWindow(Some(hwnd)).as_bool() {
             crate::desktop::modal_message::show(
                 Some(hwnd),
-                &HSTRING::from(crate::ui_text::format(
+                &HSTRING::from(crate::ui_text::format1(
                     "capture-failed",
-                    &[("error", error.to_string().into())],
+                    "error",
+                    error.to_string(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,

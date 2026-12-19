@@ -1,12 +1,12 @@
 //! Encoder destruction may write trailing chunks; lock sinks after failure/cancellation to prevent implicit later writes/retries.
 use super::*;
-pub(super) struct Sink<'a, W> {
+pub(super) struct Sink<'a, W: ?Sized> {
     writer: &'a mut W,
     cancel: &'a AtomicBool,
     remaining: usize,
     failed: bool,
 }
-impl<'a, W: Write> Sink<'a, W> {
+impl<'a, W: Write + ?Sized> Sink<'a, W> {
     pub(super) fn new(writer: &'a mut W, cancel: &'a AtomicBool, remaining: usize) -> Self {
         Self {
             writer,
@@ -26,7 +26,7 @@ impl<'a, W: Write> Sink<'a, W> {
         Ok(())
     }
 }
-impl<W: Write> Write for Sink<'_, W> {
+impl<W: Write + ?Sized> Write for Sink<'_, W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.check()?;
         if bytes.len() > self.remaining {

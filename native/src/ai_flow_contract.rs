@@ -22,7 +22,7 @@ fn default_count() -> u8 {
     4
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Action {
     ReplaceCanvas,
@@ -30,14 +30,28 @@ pub(crate) enum Action {
     ExtractAndInpaint,
     SpawnIndependentPins,
 }
+otter_core::impl_json_enum! {
+    for Action {
+        "replace_canvas" => ReplaceCanvas,
+        "mount_scene_layers" => MountSceneLayers,
+        "extract_and_inpaint" => ExtractAndInpaint,
+        "spawn_independent_pins" => SpawnIndependentPins,
+    }
+}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct PostFlow {
     pub action: Action,
     /// Number of upstream PNGs, before joining the two halves of a cutout.
     pub expected_count: u8,
     pub require_transparent_foreground: bool,
+}
+otter_core::impl_json_object! {
+    for PostFlow (deny_unknown) {
+        req "action" => action: Action,
+        req "expected_count" => expected_count: u8,
+        req "require_transparent_foreground" => require_transparent_foreground: bool,
+    }
 }
 
 impl PresetFlow {

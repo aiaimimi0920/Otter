@@ -4,8 +4,8 @@ impl Mount {
     pub(super) fn sync_switches(
         &mut self,
         presentation: &Presentation,
-        nodes: &BTreeMap<&str, &Node>,
-        contracts: &BTreeMap<&str, [u8; 32]>,
+        nodes: &HashMap<&str, &Node>,
+        contracts: &HashMap<&str, [u8; 32]>,
     ) -> Result<()> {
         self.switches.retain(|id, field| {
             nodes.get(id.as_str()).is_some_and(|node| {

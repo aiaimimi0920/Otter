@@ -111,7 +111,11 @@ impl<'a> Call<'a> {
         if timeout_ms == 0 || timeout_ms > 60_000 || client.origin() != authority.binding.origin {
             return Err(Error::Input);
         }
-        if serde_json::to_vec(&input).map_err(|_| Error::Wire)?.len() > wire::MAX_INPUT {
+        if crate::json_utf8::to_vec(&input)
+            .map_err(|_| Error::Wire)?
+            .len()
+            > wire::MAX_INPUT
+        {
             return Err(Error::Limit);
         }
         let time = now().map_err(Error::Http)?;
@@ -280,7 +284,7 @@ impl<'a> Call<'a> {
         {
             return Ok(());
         }
-        let bytes = serde_json::to_vec(&Acknowledgement {
+        let bytes = crate::json_utf8::to_vec(&Acknowledgement {
             control: Request {
                 protocol_version: wire::PROTOCOL,
                 owner: &self.owner,
@@ -311,7 +315,7 @@ impl<'a> Call<'a> {
                 return Err(Error::Http(HttpError::AuthorizationRequired));
             }
             if status == 403
-                && !serde_json::from_slice::<Value>(&body)
+                && !crate::json_utf8::from_slice::<Value>(&body)
                     .is_ok_and(|value| value["error"]["code"] == "device_session_scope_denied")
             {
                 return Err(Error::Http(HttpError::Status(403)));
@@ -349,7 +353,7 @@ impl<'a> Call<'a> {
                 }
                 Some(images) => images.encode(&request)?,
                 None if submit && self.image_output => image_output::encode(&request)?,
-                None => serde_json::to_vec(&request).map_err(|_| Error::Wire)?,
+                None => crate::json_utf8::to_vec(&request).map_err(|_| Error::Wire)?,
             }
         };
         let maximum = if submit && self.images.is_some() {

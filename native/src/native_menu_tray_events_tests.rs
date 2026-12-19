@@ -204,3 +204,79 @@ fn event_listener_can_destroy_the_popup_without_duplicate_end() {
         watch.pair(root);
     }
 }
+
+#[test]
+fn side_panel_wheel_and_scrollbar_drag_keep_flyout_open_across_bounds() {
+    let owner = Owner::new();
+    let mut parent = tree().remove(0);
+    parent.children = Some(vec![Item {
+        command: 0x26d0,
+        ..tree().remove(0)
+    }]);
+    let second = Item {
+        command: 99,
+        label: "退出".into(),
+        ..tree().remove(0)
+    };
+    let mut menu =
+        Cascade::open_with_tray_mode(owner.0, vec![parent, second], POINT { x: 40, y: 200 }, true)
+            .unwrap();
+    menu.side.commands = 0x26d0..0x26d3;
+    menu.event(0, Event::Move(8, 8)).unwrap();
+    assert!(menu.side.anchor.is_some());
+    let root = menu.pages[0].panel.handle().unwrap();
+    let root_bounds = menu.pages[0].bounds;
+    let side_bounds = RECT {
+        left: root_bounds.right,
+        top: root_bounds.top,
+        right: root_bounds.right + 356,
+        bottom: root_bounds.top + 390,
+    };
+    menu.side.bounds = Some(side_bounds);
+
+    // Wheel while cursor is still over parent tray row must forward to side without closing it.
+    let wheel_parent = MSG {
+        hwnd: root,
+        message: WM_MOUSEWHEEL,
+        wParam: WPARAM(((-120i16 as u16 as usize) << 16) as _),
+        lParam: LPARAM(
+            (((root_bounds.top + 8) as u16 as u32) << 16 | (root_bounds.left + 8) as u16 as u32)
+                as isize,
+        ),
+        ..Default::default()
+    };
+    menu.pointer(&wheel_parent).unwrap();
+    assert!(menu.side.anchor.is_some());
+    assert_eq!(menu.side.events.len(), 1);
+    assert_eq!(menu.side.events.pop_front().unwrap().0, WM_MOUSEWHEEL);
+
+    // While side scrollbar drag is active, moving cursor across parent row 2 must NOT close side!
+    menu.side.dragging = true;
+    let mut over_row2 = POINT {
+        x: root_bounds.left + 8,
+        y: root_bounds.top + menu.row + 8,
+    };
+    assert!(unsafe { ScreenToClient(root, &mut over_row2) }.as_bool());
+    let drag_move = MSG {
+        hwnd: root,
+        message: WM_MOUSEMOVE,
+        wParam: WPARAM(1),
+        lParam: LPARAM(((over_row2.y as u16 as u32) << 16 | over_row2.x as u16 as u32) as isize),
+        ..Default::default()
+    };
+    menu.pointer(&drag_move).unwrap();
+    assert!(menu.side.anchor.is_some());
+    assert!(menu.side.dragging);
+    assert_eq!(menu.side.events.pop_front().unwrap().0, WM_MOUSEMOVE);
+
+    let drag_up = MSG {
+        message: WM_LBUTTONUP,
+        wParam: WPARAM(0),
+        ..drag_move
+    };
+    menu.pointer(&drag_up).unwrap();
+    assert!(menu.side.anchor.is_some());
+    assert!(!menu.side.dragging);
+    assert_eq!(menu.side.events.pop_front().unwrap().0, WM_LBUTTONUP);
+    menu.cancel();
+}

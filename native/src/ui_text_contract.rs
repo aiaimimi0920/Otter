@@ -4,15 +4,15 @@ use fluent_bundle::FluentResource;
 use fluent_syntax::ast::{
     CallArguments, Entry, Expression, InlineExpression, Pattern, PatternElement,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
-pub(super) type Parameters = BTreeSet<String>;
-pub(super) type Contracts = BTreeMap<String, Parameters>;
-type Patterns<'a> = BTreeMap<String, &'a Pattern<&'a str>>;
+pub(super) type Parameters = HashSet<String>;
+pub(super) type Contracts = HashMap<String, Parameters>;
+type Patterns<'a> = HashMap<String, &'a Pattern<&'a str>>;
 
 pub(super) fn messages(resources: &[FluentResource]) -> Result<Contracts, String> {
     let mut patterns = Patterns::new();
-    let mut messages = BTreeSet::new();
+    let mut messages = HashSet::new();
     for resource in resources {
         for entry in resource.entries() {
             match entry {
@@ -46,7 +46,7 @@ pub(super) fn messages(resources: &[FluentResource]) -> Result<Contracts, String
     // Check unreachable branches and private terms as well as public messages.
     let mut contracts = Contracts::new();
     for key in patterns.keys() {
-        let parameters = reference(key, &patterns, &mut BTreeSet::new())?;
+        let parameters = reference(key, &patterns, &mut HashSet::new())?;
         if messages.contains(key) {
             contracts.insert(key.clone(), parameters);
         }
@@ -68,7 +68,7 @@ fn insert<'a>(
 fn reference(
     key: &str,
     patterns: &Patterns<'_>,
-    visiting: &mut BTreeSet<String>,
+    visiting: &mut HashSet<String>,
 ) -> Result<Parameters, String> {
     let value = patterns
         .get(key)
@@ -84,7 +84,7 @@ fn reference(
 fn pattern(
     value: &Pattern<&str>,
     patterns: &Patterns<'_>,
-    visiting: &mut BTreeSet<String>,
+    visiting: &mut HashSet<String>,
 ) -> Result<Parameters, String> {
     let mut parameters = Parameters::new();
     for element in &value.elements {
@@ -98,7 +98,7 @@ fn pattern(
 fn expression(
     value: &Expression<&str>,
     patterns: &Patterns<'_>,
-    visiting: &mut BTreeSet<String>,
+    visiting: &mut HashSet<String>,
 ) -> Result<Parameters, String> {
     match value {
         Expression::Inline(value) => inline(value, patterns, visiting),
@@ -115,10 +115,10 @@ fn expression(
 fn inline(
     value: &InlineExpression<&str>,
     patterns: &Patterns<'_>,
-    visiting: &mut BTreeSet<String>,
+    visiting: &mut HashSet<String>,
 ) -> Result<Parameters, String> {
     match value {
-        InlineExpression::VariableReference { id } => Ok([id.name.to_owned()].into()),
+        InlineExpression::VariableReference { id } => Ok(HashSet::from([id.name.to_owned()])),
         InlineExpression::Placeable { expression: value } => expression(value, patterns, visiting),
         InlineExpression::MessageReference { id, attribute } => {
             let key = reference_key(id.name, attribute.as_ref().map(|value| value.name));
@@ -153,7 +153,7 @@ fn inline(
 fn arguments(
     values: &CallArguments<&str>,
     patterns: &Patterns<'_>,
-    visiting: &mut BTreeSet<String>,
+    visiting: &mut HashSet<String>,
 ) -> Result<Parameters, String> {
     let mut parameters = Parameters::new();
     for value in &values.positional {

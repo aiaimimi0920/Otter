@@ -151,7 +151,7 @@ pub(in crate::desktop) fn prepare_translation(
 pub(in crate::desktop::export) fn hydrate_for_export(
     image: &Image,
     editor: &Editor,
-    cancelled: impl Fn() -> bool,
+    cancel: &AtomicBool,
 ) -> Result<Editor> {
     let layers = editor
         .layers()
@@ -162,20 +162,20 @@ pub(in crate::desktop::export) fn hydrate_for_export(
             annotation_size: None,
             annotations: None,
         });
-    let composed = crate::raster_source::compose_in_frames(
+    let composed = crate::raster_source::compose_in_frames_atomic(
         &layers,
         editor.raster_base_projection(),
         editor.annotation_frame(),
-        &cancelled,
+        cancel,
     )
     .map_err(failure)?;
     let (width, height) = layers.size;
-    let spot = BlurImage::prepare_spotlight(
+    let spot = BlurImage::prepare_spotlight_atomic(
         &composed,
         (width, height),
         f32::from(editor.spotlight_blur_px()),
         editor.raster_base_projection(),
-        cancelled,
+        cancel,
     )
     .map_err(failure)?;
     editor

@@ -4,11 +4,8 @@ use crate::{
     live_frames::Source,
     live_texture::{self, Texture},
 };
-use std::{
-    marker::PhantomData,
-    rc::Rc,
-    sync::{mpsc::Receiver, Arc},
-};
+use otter_core::channel::Receiver;
+use std::{marker::PhantomData, rc::Rc, sync::Arc};
 use windows::{
     core::{IInspectable, Interface},
     Foundation::TypedEventHandler,

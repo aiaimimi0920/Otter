@@ -177,9 +177,9 @@ impl Batch {
         let mut view = app.authorization.borrow_mut();
         view.sender.group_stopping = true;
         view.sender.group_unit = Some(self.selection.group.unit.clone());
-        view.sender.group_results = vec![crate::ui_text::format(
+        view.sender.group_results = vec![crate::ui_text::format_owned(
             "app-projection-stop-group-summary",
-            &[
+            &mut [
                 ("group", group.name().into()),
                 ("stopped", count(State::Stopped).into()),
                 (
@@ -212,9 +212,12 @@ impl Batch {
                 } else {
                     entry.binding.name()
                 };
-                crate::ui_text::format(
+                crate::ui_text::format2(
                     "app-projection-target-result",
-                    &[("target", name.into()), ("status", state.into())],
+                    "target",
+                    name,
+                    "status",
+                    state,
                 )
             }));
     }

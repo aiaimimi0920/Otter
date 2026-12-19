@@ -4,12 +4,10 @@ use crate::{
     loom_bridge_identity::Identity, loom_discovery, loom_handshake::Handshake,
     loom_handshake_exchange,
 };
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    thread::{self, JoinHandle},
+use otter_core::unwind::{spawn_typed, JoinHandle};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 struct Permit;
@@ -61,26 +59,24 @@ impl Job {
         let ready = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let completed = ready.clone();
-        let worker = thread::Builder::new()
-            .name("otter-capabilities".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(completed, notify);
-                let _permit = permit;
-                if signal.load(Ordering::Acquire) {
-                    return Err(Error::Cancelled);
-                }
-                let identity = match source {
-                    Source::Discovery(config) => config.load().map_err(Error::Discovery)?,
-                    Source::Fixed(identity) => identity,
-                };
-                let handshake =
-                    loom_handshake_exchange::fetch(&identity, &signal).map_err(Error::Exchange)?;
-                Ok(Loaded {
-                    identity,
-                    handshake,
-                })
+        let worker = spawn_typed("otter-capabilities", move || {
+            let _completion = CompletionSignal::new(completed, notify);
+            let _permit = permit;
+            if signal.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let identity = match source {
+                Source::Discovery(config) => config.load().map_err(Error::Discovery)?,
+                Source::Fixed(identity) => identity,
+            };
+            let handshake =
+                loom_handshake_exchange::fetch(&identity, &signal).map_err(Error::Exchange)?;
+            Ok(Loaded {
+                identity,
+                handshake,
             })
-            .map_err(Error::Spawn)?;
+        })
+        .map_err(Error::Spawn)?;
         self.running = Some(Running {
             cancel,
             ready,

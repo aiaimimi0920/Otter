@@ -7,13 +7,13 @@ use crate::{
     },
     session_file_replace::{Failure, Published, Replacement},
 };
+use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
 };
 
 pub struct Staged {
@@ -76,33 +76,27 @@ impl Job {
         let completed = Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
         let done = completed.clone();
-        let worker = std::thread::Builder::new()
-            .name("otter-workflow-archive".into())
-            .spawn(move || {
-                let _completion = CompletionSignal::new(done, notify);
-                if signal.load(Ordering::Acquire) {
-                    return Err("Workflow archive cancelled".into());
-                }
-                let input = ArchiveInput::from_ready(ready);
-                let batch =
-                    archive::prepare(&root, &input.metadata, &input.source, timestamp_ms, &signal)
-                        .map_err(|_| "Workflow resource archive failed")?;
-                let prepared = batch
-                    .into_candidate(&signal)
-                    .map_err(|_| "Workflow archive session assembly failed")?;
-                let replacement = Replacement::prepare(
-                    &destination,
-                    &input.source,
-                    prepared.candidate(),
-                    &signal,
-                )
-                .map_err(|_| "Workflow archive baseline or staging failed")?;
-                Ok(Staged {
-                    replacement,
-                    prepared,
-                    root,
-                })
-            })?;
+        let worker = spawn_typed("otter-workflow-archive", move || {
+            let _completion = CompletionSignal::new(done, notify);
+            if signal.load(Ordering::Acquire) {
+                return Err("Workflow archive cancelled".into());
+            }
+            let input = ArchiveInput::from_ready(ready);
+            let batch =
+                archive::prepare(&root, &input.metadata, &input.source, timestamp_ms, &signal)
+                    .map_err(|_| "Workflow resource archive failed")?;
+            let prepared = batch
+                .into_candidate(&signal)
+                .map_err(|_| "Workflow archive session assembly failed")?;
+            let replacement =
+                Replacement::prepare(&destination, &input.source, prepared.candidate(), &signal)
+                    .map_err(|_| "Workflow archive baseline or staging failed")?;
+            Ok(Staged {
+                replacement,
+                prepared,
+                root,
+            })
+        })?;
         Ok(Self {
             cancel,
             completed,

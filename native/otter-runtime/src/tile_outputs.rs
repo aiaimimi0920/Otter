@@ -110,7 +110,14 @@ pub fn enumerate() -> Result<Vec<TileOutput>, String> {
     if !ok.as_bool() {
         return Err("tile_output_enumeration_failed".into());
     }
-    outputs.sort_by(|a, b| a.output_id.cmp(&b.output_id));
+    let mut keys: Vec<(u64, &str, usize)> = outputs
+        .iter()
+        .enumerate()
+        .map(|(i, o)| (0, o.output_id.as_str(), i))
+        .collect();
+    otter_core::sort::by_u64_str(&mut keys);
+    let mut order: Vec<usize> = keys.into_iter().map(|(_, _, i)| i).collect();
+    otter_core::sort::apply_permutation(&mut outputs, &mut order);
     if outputs.windows(2).any(|p| p[0].output_id == p[1].output_id) {
         return Err("tile_output_identity_ambiguous".into());
     }

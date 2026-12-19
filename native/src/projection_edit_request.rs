@@ -1,12 +1,18 @@
 //! Immutable requests for six existing v1 operations; bytes freeze after prepare, and retries cannot change op/session/base version.
 use super::*;
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Change {
     pub object_id: String,
     pub value: serde_json::Value,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+otter_core::impl_json_object! {
+    for Change (deny_unknown) {
+        req "objectId" => object_id: String,
+        req "value" => value: serde_json::Value,
+    }
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(
     tag = "operation",
     rename_all = "snake_case",
@@ -48,6 +54,8 @@ pub enum Operation {
         expected_revision: u64,
     },
 }
+#[path = "projection_edit_request_decode.rs"]
+mod decode;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
     operation: Operation,
@@ -55,7 +63,7 @@ pub struct Request {
 }
 impl Request {
     pub fn prepare(operation: Operation) -> Result<Self, Error> {
-        let bytes = serde_json::to_vec(&operation).map_err(|_| Error::Json)?;
+        let bytes = otter_core::json_utf8::to_vec(&operation).map_err(|_| Error::Json)?;
         if bytes.len() > MAX_BYTES {
             return Err(Error::Limit);
         }
@@ -191,9 +199,9 @@ impl Serialize for Request {
         self.operation.serialize(s)
     }
 }
-impl<'de> Deserialize<'de> for Request {
+impl<'de> serde::Deserialize<'de> for Request {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Self::prepare(Operation::deserialize(d)?)
+        Self::prepare(<Operation as serde::Deserialize>::deserialize(d)?)
             .map_err(|_| serde::de::Error::custom("invalid edit request"))
     }
 }

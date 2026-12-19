@@ -65,7 +65,7 @@ fn discover(origin: &str, ip: IpAddr, cancel: &Cancel) -> Result<Document, Error
         if peer.ip() != ip || size > 8192 {
             continue;
         }
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&packet[..size]) else {
+        let Ok(value) = crate::json_utf8::from_slice::<serde_json::Value>(&packet[..size]) else {
             continue;
         };
         if value["endpoint"] != origin || value["protocolVersion"] != "loom.connection.v1" {
@@ -98,7 +98,7 @@ fn discover(origin: &str, ip: IpAddr, cancel: &Cancel) -> Result<Document, Error
 pub(crate) fn save(profile: &Path, value: &Document, cancel: &Cancel) -> Result<(), Error> {
     let _pin = crate::profile_directory::pin(profile).map_err(|_| Error::Store)?;
     let path = profile.join("loom-remote.json");
-    let bytes = serde_json::to_vec(value).map_err(|_| Error::Store)?;
+    let bytes = otter_core::json_utf8::to_vec(value).map_err(|_| Error::Store)?;
     let reserve = crate::pixels::reserve(bytes.capacity()).ok_or(Error::Store)?;
     let bytes = crate::pixels::Pixels::from_reserved(bytes, reserve);
     match Document::read(profile)? {

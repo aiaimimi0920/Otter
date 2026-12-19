@@ -37,10 +37,7 @@ pub(super) fn prepare(frames: Vec<CanvasFrame>) -> Result<Uploads, Error> {
             .iter()
             .map(|frame| {
                 (
-                    crate::ui_text::format(
-                        "native-art-canvas",
-                        &[("id", frame.id.as_str().into())],
-                    ),
+                    crate::ui_text::format1("native-art-canvas", "id", frame.id.as_str()),
                     [frame.width, frame.height],
                 )
             })

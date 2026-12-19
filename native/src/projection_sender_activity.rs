@@ -136,7 +136,11 @@ impl Active {
         if self.cleanup {
             return Err(Error::Cancelled);
         }
-        serde_json::to_vec(&serde_json::json!({"projectionId":self.intent().envelope().projection_id(),"knownRevision":0})).map_err(|_| Error::Format)
+        otter_core::json_utf8::to_vec(&otter_core::json_obj_lit! {
+            "projectionId" => self.intent().envelope().projection_id(),
+            "knownRevision" => 0,
+        })
+        .map_err(|_| Error::Format)
     }
     pub(crate) fn create_body(&self) -> Result<Pixels, Error> {
         self.check()?;

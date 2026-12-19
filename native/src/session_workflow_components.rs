@@ -1,6 +1,6 @@
 //! Source-workflow views own only identities/indexes and borrow large fields from global snapshots, without sending or optimistic node mutation.
 use super::{check, encode_payload, Error, Snapshot, WORKFLOW_ID};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -18,16 +18,25 @@ pub(super) struct Layout {
     nodes: Vec<(usize, String)>,
     edges: Vec<usize>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct Origin {
     pub(super) id: String,
     pub(super) origin_workflow_id: Option<String>,
     pub(super) origin_node_id: Option<String>,
 }
-#[derive(Deserialize)]
+otter_core::impl_json_object! {
+    for Origin (allow_unknown) {
+        req "id" => id: String,
+        def "originWorkflowId" => origin_workflow_id: Option<String>,
+        def "originNodeId" => origin_node_id: Option<String>,
+    }
+}
 struct Origins {
     stickers: Vec<Origin>,
+}
+otter_core::impl_json_object! {
+    for Origins (allow_unknown) {
+        req "stickers" => stickers: Vec<Origin>,
+    }
 }
 impl Component<'_> {
     pub fn workflow_id(&self) -> &str {
@@ -219,7 +228,7 @@ fn from_verified_source(
     // Keep independent field deserialization so duplicate or nonstring source fields still fail.
     let Origins {
         stickers: mut origins,
-    } = serde_json::from_slice(document.original_json()).map_err(|_| Error::Session)?;
+    } = crate::json_utf8::from_slice(document.original_json()).map_err(|_| Error::Session)?;
     let nodes = snapshot.value["nodes"].as_array().ok_or(Error::Node)?;
     if origins.len() != nodes.len() {
         return Err(Error::Node);

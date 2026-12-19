@@ -364,7 +364,7 @@ fn edge_weight(dist_start: u32, dist_end: u32, feather: u32) -> u32 {
 
 pub(in crate::desktop) fn send_all_caption(queued: usize) -> String {
     if queued > 0 {
-        ui_text::format("pin-ai-send-all-count", &[("count", queued.into())])
+        ui_text::format1("pin-ai-send-all-count", "count", queued)
     } else {
         tr("pin-ai-send-all").to_owned()
     }

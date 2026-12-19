@@ -27,7 +27,12 @@ pub(super) fn system(preset: PresetFlow, candidate: bool, overlays: bool, guide:
     let baseline = if preset == PresetFlow::None {
         "Infer the action. For a simple edit use replace_canvas.".to_owned()
     } else {
-        format!("HARD baseline: {:?}. {} post_flow={}. use_1k_grid=true. Only optimize wording and, for mount_scene_layers only, count.",preset,preset.instruction(),serde_json::json!(preset.contract()))
+        let post_flow = otter_core::json_utf8::to_string(&preset.contract()).unwrap_or_default();
+        format!(
+            "HARD baseline: {:?}. {} post_flow={post_flow}. use_1k_grid=true. Only optimize wording and, for mount_scene_layers only, count.",
+            preset,
+            preset.instruction()
+        )
     };
     let rules = if overlays {
         SEMANTICS
@@ -41,7 +46,7 @@ pub(super) fn user(prompt: &str, scene: &SceneManifest) -> Result<String, Fault>
     // Never cut JSON, a user override, or an ID in half to meet Loom's envelope.
     let mut text = format!("User request: {prompt}");
     if scene.has_overlay_differences() {
-        let data = serde_json::to_string(scene).map_err(|_| Fault::Invalid)?;
+        let data = otter_core::json_utf8::to_string(scene).map_err(|_| Fault::Invalid)?;
         text.push_str("\nSceneManifest: ");
         text.push_str(&data);
     }

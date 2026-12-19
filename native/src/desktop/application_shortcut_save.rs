@@ -1,17 +1,17 @@
 //! Publish the staged policy in the same settings transaction used by display-language changes.
 use super::{locale, Application};
-use crate::desktop::loom_execution_signal::{reap_deadline, CompletionSignal};
+use crate::desktop::loom_execution_signal::reap_deadline;
 use crate::desktop::shortcut_registry::{self, Chords};
 use crate::{
     device_authorization_lease::Lease, loom_locale_protocol::Receipt,
     loom_shortcut_protocol::Request, shortcut_policy::Policy,
 };
+use otter_core::unwind::JoinHandle;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    thread::JoinHandle,
     time::Instant,
 };
 pub(super) struct Save {
@@ -163,18 +163,17 @@ impl Application {
             }
             return Err(reject("registration_failed"));
         }
-        let ready = Arc::new(AtomicBool::new(false));
-        let complete = ready.clone();
-        let signal = cancel.clone();
-        let notify = self.execution_wake.callback();
-        let worker = std::thread::Builder::new()
-            .name("otter-shortcut-save".into())
-            .spawn(move || {
-                let _done = CompletionSignal::new(complete, notify);
-                locale::publish_settings(disk, document, target, &signal, Some(until))
-            });
+        let worker = locale::spawn_settings_save(
+            "otter-shortcut-save",
+            disk,
+            document,
+            target,
+            &cancel,
+            Some(until),
+            self.execution_wake.callback(),
+        );
         match worker {
-            Ok(worker) => Ok(Save {
+            Ok((ready, worker)) => Ok(Save {
                 id: request.request_id,
                 source,
                 previous,

@@ -171,10 +171,7 @@ pub(in crate::desktop::record_entry) unsafe fn publish_direct_mp4(
         while IsWindow(Some(owner)).as_bool() {
             let answer = crate::desktop::modal_message::show(
                 Some(owner),
-                ui_text::format(
-                    "record-direct-save-retry",
-                    &[("error", error.clone().into())],
-                ),
+                ui_text::format1("record-direct-save-retry", "error", error.as_str()),
                 w!("Otter"),
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
             );

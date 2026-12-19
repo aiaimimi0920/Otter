@@ -1,6 +1,6 @@
 //! Child-private offscreen Canvas owner; software D2D/DIB never crosses threads, and backing/submissions/PNG are bounded with no file I/O.
 use crate::surface_javascript_wire::{canvas, invalid};
-use std::{collections::BTreeMap, io, sync::Arc, time::Instant};
+use std::{collections::HashMap, io, sync::Arc, time::Instant};
 use windows::{
     core::Result,
     Win32::{Foundation::RPC_E_CHANGED_MODE, Graphics::Direct2D::*, System::Com::*},
@@ -143,7 +143,7 @@ struct Canvas {
     encoded: Option<String>,
 }
 struct Renderer {
-    canvases: BTreeMap<String, Canvas>,
+    canvases: HashMap<String, Canvas>,
     images: images::Inputs,
     factory: ID2D1Factory,
     text: crate::surface_text::Engine,
@@ -155,7 +155,7 @@ impl Renderer {
     fn new() -> Result<Self> {
         let apartment = Apartment::new()?;
         Ok(Self {
-            canvases: BTreeMap::new(),
+            canvases: HashMap::new(),
             images: images::Inputs::default(),
             factory: unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? },
             text: crate::surface_text::Engine::new()?,

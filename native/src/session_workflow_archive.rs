@@ -1,8 +1,7 @@
 //! Archive-index candidates for published image references; no resource/session writes or document-revision advancement.
 use super::{check, Error, Plan};
-use serde::Deserialize;
-use serde_json::{json, value::RawValue, Map, Value};
-use std::{borrow::Cow, collections::BTreeMap, sync::atomic::AtomicBool};
+use serde_json::{value::RawValue, Map, Value};
+use std::{borrow::Cow, collections::HashMap, sync::atomic::AtomicBool};
 
 pub struct Asset<'a> {
     pub sticker_id: &'a str,
@@ -10,27 +9,27 @@ pub struct Asset<'a> {
     pub preview_src: Option<&'a str>,
 }
 /// Bind exact saved source content. Borrow JSON when parsing image references and original indexes, without allocating large unescaped strings.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Fields<'a> {
-    #[serde(borrow, deserialize_with = "stickers")]
     stickers: Vec<Sticker<'a>>,
-    #[serde(borrow)]
     workflow_asset_archive_index: Option<&'a RawValue>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+otter_core::impl_json_object! {
+    for Fields<'a> (allow_unknown) {
+        req "stickers" => stickers: Vec<Sticker<'a>> [with stickers],
+        def "workflowAssetArchiveIndex" => workflow_asset_archive_index: Option<&'a RawValue>,
+    }
+}
 pub(crate) struct Sticker<'a> {
-    #[serde(borrow)]
     pub id: Cow<'a, str>,
-    #[serde(default, borrow)]
     pub src: Cow<'a, str>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "crate::session_assets::optional_text"
-    )]
     pub preview_src: Option<Cow<'a, str>>,
+}
+otter_core::impl_json_object! {
+    for Sticker<'a> (allow_unknown) {
+        req "id" => id: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        def "src" => src: Cow<'a, str> [seed otter_core::json_obj::BorrowCow::new()],
+        def "previewSrc" => preview_src: Option<Cow<'a, str>> [with crate::session_assets::optional_text],
+    }
 }
 fn stickers<'de: 'a, 'a, D: serde::Deserializer<'de>>(
     decoder: D,
@@ -48,7 +47,7 @@ impl<'a> Source<'a> {
         if !plan.matches(saved) {
             return Err(Error::Revision);
         }
-        let fields = serde_json::from_slice(saved).map_err(|_| Error::Session)?;
+        let fields = crate::json_utf8::from_slice(saved).map_err(|_| Error::Session)?;
         check(cancel)?;
         Ok(Self { plan, fields })
     }
@@ -91,13 +90,13 @@ fn build_index(
     if version > u32::MAX as u64 {
         return Err(Error::Session);
     }
-    index.insert("version".into(), json!(version.max(1)));
+    otter_core::btree::put_json(&mut index, "version", version.max(1).into());
     let mut workflows = match index.remove("workflows") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(workflows)) => workflows,
         _ => return Err(Error::Session),
     };
-    let mut by_id = BTreeMap::new();
+    let mut by_id = HashMap::with_capacity(assets.len());
     for asset in assets {
         check(cancel)?;
         if crate::workspace_id::UnitId::parse(asset.sticker_id).is_none() {
@@ -125,51 +124,39 @@ fn build_index(
             let Some(asset) = by_id.get(hint.sticker_id.as_str()) else {
                 continue;
             };
-            nodes.insert(
+            otter_core::btree::json_insert(
+                &mut nodes,
                 node.clone(),
-                json!({
-                    "stickerId":asset.sticker_id, "updatedAt":timestamp,
-                    "src": if asset.src.is_empty() {None} else {Some(asset.src)},
-                    "previewSrc":asset.preview_src,
-                }),
+                otter_core::json_obj_lit! {
+                    "stickerId" => asset.sticker_id,
+                    "updatedAt" => timestamp.as_str(),
+                    "src" => if asset.src.is_empty() { None } else { Some(asset.src) },
+                    "previewSrc" => asset.preview_src,
+                },
             );
         }
         // Match mainline: replace nodes wholesale in matching workflows and preserve unmatched old workflows unchanged.
-        workflows.insert(id.clone(), json!({"updatedAt":timestamp,"nodes":nodes}));
+        otter_core::btree::json_insert(
+            &mut workflows,
+            id.clone(),
+            otter_core::json_obj_lit! {
+                "updatedAt" => timestamp.as_str(),
+                "nodes" => Value::Object(nodes),
+            },
+        );
     }
-    index.insert("workflows".into(), Value::Object(workflows));
+    otter_core::btree::put_json(&mut index, "workflows", Value::Object(workflows));
     let value = Value::Object(index);
     // A unified encoding limit covers old indexes and new nodes; never carry arbitrarily large legacy fields into the next save.
-    struct Count<'a> {
-        remaining: usize,
-        cancel: &'a AtomicBool,
-    }
-    impl std::io::Write for Count<'_> {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if check(self.cancel).is_err() || bytes.len() > self.remaining {
-                return Err(std::io::Error::other(
-                    "archive index cancelled or over budget",
-                ));
-            }
-            self.remaining -= bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let result = serde_json::to_writer(
-        Count {
-            remaining: crate::session_document::MAX_SESSION_BYTES,
-            cancel,
-        },
-        &value,
-    );
+    let result =
+        crate::session_write::measure(&value, cancel, crate::session_document::MAX_SESSION_BYTES);
     check(cancel)?;
     result.map_err(|_| Error::Budget)?;
     Ok(value)
 }
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+use serde_json::json;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_workflow_archive_tests.rs"]
 mod tests;
