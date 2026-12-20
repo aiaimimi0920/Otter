@@ -13,11 +13,7 @@ pub(in crate::desktop::application) unsafe fn verify_shared_preferences(
     let hwnd = app.documents[0].window.0;
     let open =
         |app: &Application, command| context_menu::execute(hwnd, &app.documents[0].state, command);
-    let snapshot = |app: &Application| Draft {
-        naming: app.naming.borrow().clone(),
-        cache: app.cache_policy.get(),
-        recycle: app.recycle_policy,
-    };
+    let snapshot = |app: &Application| app.snapshot_preferences_draft().unwrap();
     let before = snapshot(app);
     let source = app.naming_document.clone();
     let unchanged = |app: &Application| {
@@ -29,7 +25,7 @@ pub(in crate::desktop::application) unsafe fn verify_shared_preferences(
 
     for (command, expected) in [(naming, Page::Naming), (cache, Page::Cache)] {
         open(app, command)?;
-        app.edit_preferences_with(|app, owner, page, draft| {
+        app.edit_preferences_with(|app, owner, page, _, draft| {
             assert_eq!(owner, hwnd);
             assert!(page == expected && draft == before && app.modals.blocked());
             // A second document must not queue another dialog while this one owns the modal.
@@ -54,7 +50,7 @@ pub(in crate::desktop::application) unsafe fn verify_shared_preferences(
     for (label, draft) in [("naming", bad_naming), ("cache", bad_cache)] {
         open(app, naming)?;
         let error = app
-            .edit_preferences_with(|_, _, _, _| Some(draft))
+            .edit_preferences_with(|_, _, _, _, _| Some(draft))
             .expect_err(label);
         assert_eq!(error.code(), E_INVALIDARG, "{label}");
         unchanged(app);
@@ -79,7 +75,7 @@ pub(in crate::desktop::application) unsafe fn verify_shared_preferences(
         }
         open(app, command)?;
         let error = app
-            .edit_preferences_with(|app, _, page, _| {
+            .edit_preferences_with(|app, _, page, _, _| {
                 assert!(page == expected);
                 let other = &app.documents[1].state;
                 if page == Page::Naming {
@@ -98,7 +94,7 @@ pub(in crate::desktop::application) unsafe fn verify_shared_preferences(
     }
 
     open(app, cache)?;
-    app.edit_preferences_with(|_, _, page, _| {
+    app.edit_preferences_with(|_, _, page, _, _| {
         assert!(page == Page::Cache);
         Some(valid.clone())
     })?;
@@ -247,6 +243,16 @@ pub(in crate::desktop::application) unsafe fn run(instance: HINSTANCE) -> Result
     let doc = &app.documents[0];
     crate::desktop::context_menu::execute(doc.window.0, &doc.state, UPDATE_NAMING)?;
     app.pending_naming_save_with(|_, _| panic!("Unexpected save chooser"))?;
+    // Reject a competing profile write, but keep the draft-only edit below admissible.
+    assert!(app.naming_save_job.is_some());
+    let previous = app.runtime_prefs.borrow().clone();
+    queue(&app)?;
+    let conflict = app.edit_preferences_with(|_, _, _, _, mut draft| {
+        draft.runtime_prefs.auto_update = !draft.runtime_prefs.auto_update;
+        Some(draft)
+    });
+    assert_eq!(conflict.unwrap_err().code(), E_ABORT);
+    assert!(*app.runtime_prefs.borrow() == previous && app.naming_save_job.is_some());
     edit(&mut app, 3)?;
     if settle(&mut app, false).is_ok() || std::fs::read(&path).unwrap() != baseline {
         return Err(Error::new(

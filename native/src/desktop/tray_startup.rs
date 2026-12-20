@@ -8,9 +8,8 @@ fn presentation(status: Option<Status>) -> (MENU_ITEM_FLAGS, &'static str) {
             MF_STRING | MF_CHECKED,
             crate::ui_text::text("tray-autostart"),
         ),
-        Some(Status::Disabled) => (MF_STRING, crate::ui_text::text("tray-autostart")),
-        Some(Status::OtherInstallation) => {
-            (MF_STRING, crate::ui_text::text("tray-autostart-other"))
+        Some(Status::Disabled | Status::OtherInstallation) => {
+            (MF_STRING, crate::ui_text::text("tray-autostart"))
         }
         None => (
             MF_STRING | MF_GRAYED,
@@ -77,8 +76,8 @@ mod tests {
         assert_eq!(presentation(None).0 & MF_GRAYED, MF_GRAYED);
         assert!(update(None, || panic!("unknown read"), |_| panic!("unknown write")).is_err());
         assert_eq!(
-            presentation(Some(Status::OtherInstallation)).0 & (MF_GRAYED | MF_CHECKED),
-            MENU_ITEM_FLAGS(0)
+            presentation(Some(Status::OtherInstallation)),
+            (MF_STRING, crate::ui_text::text("tray-autostart"))
         );
         update(
             Some(Status::OtherInstallation),

@@ -54,6 +54,9 @@ impl Pixels {
     pub fn downgrade(&self) -> std::sync::Weak<Storage> {
         Arc::downgrade(&self.0)
     }
+    pub fn matches_weak(&self, weak: &std::sync::Weak<Storage>) -> bool {
+        weak.upgrade().is_some_and(|arc| Arc::ptr_eq(&self.0, &arc))
+    }
     /// Edit a worker-owned frame without a second lease or pixel allocation.
     pub fn as_mut_unique(&mut self) -> Option<&mut [u8]> {
         Arc::get_mut(&mut self.0).map(|storage| storage.bytes.as_mut_slice())

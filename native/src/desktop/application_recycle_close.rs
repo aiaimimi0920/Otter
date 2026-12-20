@@ -101,6 +101,7 @@ impl Application {
             std::slice::from_ref(next),
             &mut change,
         )?;
+        crate::desktop::capture_history_ui::sync_annotations(&target.state);
         // Same-thread DestroyWindow completes synchronously; on failure with the target still alive, roll back hotkeys and do not publish the recycle candidate.
         let closed = close(target.window.0);
         if target.is_alive() {

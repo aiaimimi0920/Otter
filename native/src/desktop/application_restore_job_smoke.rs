@@ -7,7 +7,7 @@ pub(in crate::desktop::application::restore_batch) unsafe fn verify(
 ) -> Result<()> {
     super::context_smoke::verify(instance)?;
     super::frozen::smoke::run(instance)?;
-    let first = DocumentWindow::create(instance, State::new(None, false)?, false)?;
+    let first = crate::desktop::application::smoke::hidden_document(instance)?;
     let mut app = Application::new(instance, first);
     app.catalog.borrow_mut().loaded = Some(super::super::smoke::catalog()?);
     let space = crate::session_placement::Space {

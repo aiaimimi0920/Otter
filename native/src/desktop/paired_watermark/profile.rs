@@ -171,6 +171,144 @@ pub(crate) fn write(
         return Err(Failure::Conflict);
     }
 
+    let bytes = encode_policy(desired.clone(), before.preference.mark.invisible)?;
+    let staged = Temp::prepare(root, &bytes)?;
+    if inspect(Some(&path), revision_key)?.revision != expected {
+        return Err(Failure::Conflict);
+    }
+    if !authorize() {
+        return Err(Failure::Rejected);
+    }
+    staged.publish(&path, before.present)?;
+    let after = inspect(Some(&path), revision_key)?.snapshot();
+    if after.mark != desired || after.revision == expected {
+        return Err(Failure::Rejected);
+    }
+    Ok(after)
+}
+
+// Keep rollback material in memory only. Compare both the published file identity and
+// exact bytes: a newer Loom publication can decode to the very same visible settings.
+#[derive(PartialEq, Eq)]
+struct LocalImage {
+    bytes: zeroize::Zeroizing<Vec<u8>>,
+    identity: (u32, u32, u32, u64),
+}
+impl LocalImage {
+    fn read(path: &Path) -> io::Result<Option<Self>> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
+        };
+        let file = match OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let meta = regular(&file)?;
+        let mut id = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut id) }
+            .map_err(io::Error::other)?;
+        let mut bytes = zeroize::Zeroizing::new(Vec::new());
+        file.take((LIMIT + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() > LIMIT {
+            return Err(io::Error::other("Watermark policy exceeds its limit"));
+        }
+        Ok(Some(Self {
+            bytes,
+            identity: (
+                id.dwVolumeSerialNumber,
+                id.nFileIndexHigh,
+                id.nFileIndexLow,
+                meta.last_write_time(),
+            ),
+        }))
+    }
+}
+
+fn lock_local(root: &Path) -> io::Result<(Vec<File>, File)> {
+    let pins = crate::profile_directory::pin(root)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(root.join(LOCK))?;
+    regular(&lock)?;
+    Ok((pins, lock))
+}
+
+pub(in crate::desktop) struct LocalChange {
+    root: PathBuf,
+    before: Option<LocalImage>,
+    installed: LocalImage,
+}
+impl LocalChange {
+    pub(in crate::desktop) fn rollback(self) -> io::Result<()> {
+        let _guard = lock_local(&self.root)?;
+        let path = self.root.join(POLICY);
+        if LocalImage::read(&path)?.as_ref() != Some(&self.installed) {
+            return Err(io::Error::other(
+                "Watermark policy changed after publication",
+            ));
+        }
+        match self.before {
+            Some(original) => Temp::prepare(&self.root, &original.bytes)?.publish(&path, true),
+            None => fs::remove_file(path),
+        }
+    }
+}
+
+/// Atomic local writer persisting both visible and invisible watermark settings from Preferences.
+pub(in crate::desktop) fn write_local_settings(
+    root: &Path,
+    expected: &crate::desktop::export::watermark::Settings,
+    desired: &crate::desktop::export::watermark::Settings,
+) -> Result<LocalChange, String> {
+    let mark = Mark::from(desired);
+    if !desired.valid() || !mark.valid() {
+        return Err("Invalid watermark settings".into());
+    }
+    let _guard = lock_local(root).map_err(|e| e.to_string())?;
+    let path = root.join(POLICY);
+    let before = LocalImage::read(&path).map_err(|e| e.to_string())?;
+    if ExportPreference::decode(before.as_ref().map(|image| image.bytes.as_slice()))?.mark
+        != *expected
+    {
+        return Err("Watermark settings changed during editing".into());
+    }
+    let bytes = zeroize::Zeroizing::new(
+        encode_policy(mark, desired.invisible.clone()).map_err(|_| "Watermark serialize failed")?,
+    );
+    let staged = Temp::prepare(root, &bytes).map_err(|e| e.to_string())?;
+    let installed = LocalImage::read(staged.0.as_deref().expect("staged watermark"))
+        .map_err(|e| e.to_string())?
+        .ok_or("Missing staged watermark")?;
+    if installed.bytes != bytes || LocalImage::read(&path).map_err(|e| e.to_string())? != before {
+        return Err("Watermark settings changed during publication".into());
+    }
+    staged
+        .publish(&path, before.is_some())
+        .map_err(|e| e.to_string())?;
+    Ok(LocalChange {
+        root: root.to_path_buf(),
+        before,
+        installed,
+    })
+}
+
+fn encode_policy(
+    desired: Mark,
+    invisible: otter_core::invisible_watermark::Config,
+) -> Result<Vec<u8>, Failure> {
     struct Template {
         mark: Mark,
         invisible: Option<otter_core::invisible_watermark::Config>,
@@ -199,30 +337,16 @@ pub(crate) fn write(
         watermark: bool,
         template: Template,
     }
-    let invisible = before.preference.mark.invisible;
-    let mut mark = desired.clone();
+    let mut mark = desired;
     let watermark = std::mem::take(&mut mark.enabled);
-    let bytes = otter_core::json_utf8::to_vec(&Policy {
+    otter_core::json_utf8::to_vec(&Policy {
         watermark,
         template: Template {
             mark,
             invisible: (invisible != Default::default()).then_some(invisible),
         },
     })
-    .map_err(|_| Failure::Rejected)?;
-    let staged = Temp::prepare(root, &bytes)?;
-    if inspect(Some(&path), revision_key)?.revision != expected {
-        return Err(Failure::Conflict);
-    }
-    if !authorize() {
-        return Err(Failure::Rejected);
-    }
-    staged.publish(&path, before.present)?;
-    let after = inspect(Some(&path), revision_key)?.snapshot();
-    if after.mark != desired || after.revision == expected {
-        return Err(Failure::Rejected);
-    }
-    Ok(after)
+    .map_err(|_| Failure::Rejected)
 }
 
 struct Temp(Option<PathBuf>);

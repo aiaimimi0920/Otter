@@ -136,6 +136,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         return LRESULT(0);
     }
     if matches!(msg, WM_DESTROY | WM_NCDESTROY) {
+        if msg == WM_DESTROY {
+            super::capture_history_ui::sync_annotations(state);
+        }
         render_recovery::close(hwnd);
         super::translation_bake_job::revoke(hwnd, state);
         super::open_job::cancel(state);
@@ -268,6 +271,10 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             }
             let message_time = GetMessageTime() as u32;
             let _ = super::priority_input::refresh(hwnd, state, true);
+            // A live pointer draft cannot be captured as a committed document.
+            if matches!(state.canvas.borrow().tool, Tool::Mosaic | Tool::Blur) {
+                super::local_ocr_job::warm_cache(hwnd, state);
+            }
             let started = {
                 let mut canvas = state.canvas.borrow_mut();
                 let time = canvas.message_clock.start(message_time);
@@ -277,6 +284,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
                 SetCapture(hwnd);
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
+            LRESULT(0)
+        }
+        WM_SYSCOMMAND if wp.0 & 0xfff0 == SC_KEYMENU as usize && state.canvas.borrow().pinned => {
             LRESULT(0)
         }
         WM_SYSKEYDOWN if super::pin_pixel_view_input::shortcut(hwnd, state, wp, lp) => LRESULT(0),

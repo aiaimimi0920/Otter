@@ -297,10 +297,23 @@ impl Drop for Menu {
         }
     }
 }
+const PREFERENCES: usize = 3;
+
 unsafe fn build_menu(state: &State) -> Result<(Menu, Option<crate::autostart::Status>)> {
     let menu = Menu(CreatePopupMenu()?);
     actions::append(menu.0, state)?;
     AppendMenuW(menu.0, MF_SEPARATOR, 0, None)?;
+    AppendMenuW(
+        menu.0,
+        MF_STRING
+            | if !super::reference_ui::preferences_available(state) {
+                MF_GRAYED
+            } else {
+                MF_ENABLED
+            },
+        PREFERENCES,
+        &windows::core::HSTRING::from(crate::ui_text::text("tray-preferences")),
+    )?;
     language::append(menu.0)?;
     let startup = startup::append(menu.0)?;
     AppendMenuW(
@@ -320,6 +333,7 @@ pub(super) struct Prepared {
 pub(super) struct Finish {
     startup: Option<crate::autostart::Status>,
     receive_target: super::device_authorization_ui::settings::Snapshot,
+    point: POINT,
 }
 pub(super) unsafe fn prepare(state: &State, position: WPARAM) -> Result<Prepared> {
     let (menu, startup) = build_menu(state)?;
@@ -343,6 +357,7 @@ pub(super) unsafe fn prepare(state: &State, position: WPARAM) -> Result<Prepared
         finish: Finish {
             startup,
             receive_target,
+            point,
         },
     })
 }
@@ -352,6 +367,7 @@ pub(super) unsafe fn finish(
     Finish {
         startup,
         receive_target,
+        point,
     }: Finish,
     command: usize,
 ) -> Result<()> {
@@ -360,6 +376,14 @@ pub(super) unsafe fn finish(
             1 => activate(hwnd, state),
             2 => {
                 super::application::request_exit(hwnd, state)?;
+            }
+            PREFERENCES => {
+                super::reference_ui::preferences_at(
+                    hwnd,
+                    state,
+                    super::preferences_dialog::Page::General,
+                    Some(point),
+                )?;
             }
             startup::COMMAND => startup::execute(hwnd, state, startup),
             id if super::device_authorization_ui::policy::handles(id) => {

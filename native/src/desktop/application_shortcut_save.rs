@@ -39,7 +39,75 @@ pub(super) fn receipt(id: String, code: &'static str, revision: Option<u64>) -> 
     }
 }
 impl Application {
-    unsafe fn switch_shortcuts(
+    pub(super) fn has_extension_shortcut_conflict(&self, previous: &Policy, next: &Policy) -> bool {
+        self.extensions
+            .view
+            .borrow()
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| {
+                snapshot.shortcuts().map_or(true, |items| {
+                    items.iter().any(|item| {
+                        let domain = if item.global {
+                            crate::shortcut_policy::GLOBAL
+                        } else {
+                            crate::shortcut_policy::CANVAS
+                        };
+                        domain.iter().any(|(id, _)| {
+                            next.chord(id).is_some_and(|c| {
+                                previous.chord(id) != Some(c)
+                                    && u32::from(c.key) == item.chord.key
+                                    && u32::from(c.modifiers) == item.chord.modifiers
+                            })
+                        })
+                    })
+                })
+            })
+    }
+
+    /// Apply a validated standalone shortcut policy live with automatic rollback on registration failure.
+    pub(super) unsafe fn apply_local_shortcuts(
+        &self,
+        next: Policy,
+    ) -> Result<Option<Chords>, String> {
+        let previous = self.shortcut_policy.borrow().clone();
+        if next == previous {
+            return Ok(None);
+        }
+        next.validate().map_err(String::from)?;
+        if self.has_extension_shortcut_conflict(&previous, &next) {
+            return Err(crate::ui_text::text("preferences-shortcut-ext-conflict").into());
+        }
+        let held = self
+            .documents
+            .iter()
+            .find(|doc| doc.is_alive() && shortcut_registry::owns(&doc.state))
+            .map(|doc| shortcut_registry::held(&doc.state))
+            .ok_or_else(|| String::from("No active shortcut host"))?;
+        let result = self.switch_shortcuts(next, None).and_then(|_| {
+            self.documents
+                .iter()
+                .any(|doc| {
+                    doc.is_alive()
+                        && shortcut_registry::owns(&doc.state)
+                        && shortcut_registry::changed_bindings_held(&doc.state, &previous)
+                })
+                .then_some(())
+                .ok_or_else(|| "Shortcut unavailable".to_string())
+        });
+        if let Err(err) = result {
+            self.switch_shortcuts(previous, Some(held))
+                .map_err(|e| format!("{err}; rollback: {e}"))?;
+            return Err(crate::ui_text::format1(
+                "preferences-shortcut-register-failed",
+                "error",
+                err,
+            ));
+        }
+        Ok(Some(held))
+    }
+
+    pub(super) unsafe fn switch_shortcuts(
         &self,
         policy: Policy,
         rollback: Option<Chords>,
@@ -113,31 +181,7 @@ impl Application {
         if revision == current.revision {
             return Err(receipt(request.request_id, "applied", Some(revision)));
         }
-        if self
-            .extensions
-            .view
-            .borrow()
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| {
-                snapshot.shortcuts().map_or(true, |items| {
-                    items.iter().any(|item| {
-                        let domain = if item.global {
-                            crate::shortcut_policy::GLOBAL
-                        } else {
-                            crate::shortcut_policy::CANVAS
-                        };
-                        domain.iter().any(|(id, _)| {
-                            request.policy.chord(id).is_some_and(|c| {
-                                previous.chord(id) != Some(c)
-                                    && u32::from(c.key) == item.chord.key
-                                    && u32::from(c.modifiers) == item.chord.modifiers
-                            })
-                        })
-                    })
-                })
-            })
-        {
+        if self.has_extension_shortcut_conflict(&previous, &request.policy) {
             return Err(reject("extension_shortcut_conflict"));
         }
         let target = self.naming_profile_target.clone();

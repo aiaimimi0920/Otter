@@ -50,6 +50,27 @@ impl Document {
         Ok(s)
     }
 
+    /// Local standalone preference edit: bump the profile revision monotonically and clear any
+    /// prior remote request token so stale Loom retries receive a clean revision conflict.
+    pub fn set_local_shortcuts(&mut self, policy: Policy) -> Result<u64, String> {
+        policy.validate()?;
+        let current = self.shortcut_settings()?;
+        if current.policy == policy {
+            return Ok(current.revision);
+        }
+        if current.revision >= MAX_REVISION {
+            return Err("shortcut_revision_conflict".into());
+        }
+        let revision = current.revision + 1;
+        let settings = ShortcutSettings {
+            revision,
+            policy,
+            last_request: None,
+        };
+        otter_core::btree::raw_put(&mut self.root, "shortcuts", super::raw_value(&settings)?);
+        Ok(revision)
+    }
+
     /// An exact retry returns the original revision; no other request at that revision can mutate.
     pub fn set_shortcuts(
         &mut self,
@@ -119,5 +140,27 @@ mod tests {
             .unwrap()
             .contains(r#""foreign":{"keep":true}"#));
         assert!(Document::decode(br#"{"shortcuts":null}"#).is_err());
+    }
+
+    #[test]
+    fn local_shortcut_edit_bumps_revision_and_invalidates_stale_remote_retry() {
+        let mut doc = Document::decode(br#"{"schemaVersion":2,"foreign":{"keep":1}}"#).unwrap();
+        assert_eq!(
+            doc.set_shortcuts("loom|dev|gen", "req-1", 0, Policy::default())
+                .unwrap(),
+            1
+        );
+        let snipaste = crate::shortcut_presets::Preset::Snipaste.policy(Default::default());
+        assert_eq!(doc.set_local_shortcuts(snipaste.clone()).unwrap(), 2);
+        // Repeating the identical policy is a no-op and preserves revision.
+        assert_eq!(doc.set_local_shortcuts(snipaste.clone()).unwrap(), 2);
+        // A stale Loom request at expected revision 1 now gets a clean revision conflict.
+        assert_eq!(
+            doc.set_shortcuts("loom|dev|gen", "req-2", 1, Policy::default()),
+            Err("shortcut_revision_conflict".into())
+        );
+        let reopened = Document::decode(&doc.encode().unwrap()).unwrap();
+        assert_eq!(reopened.shortcut_settings().unwrap().policy, snipaste);
+        assert_eq!(reopened.shortcut_settings().unwrap().revision, 2);
     }
 }

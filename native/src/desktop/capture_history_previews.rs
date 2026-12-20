@@ -178,6 +178,6 @@ mod tests {
             leases.iter().all(|p| p.upgrade().is_none()),
             "save and window snapshots cannot retain decoded pixels"
         );
-        assert_eq!(saved.screenshots.len(), 24);
+        assert_eq!(saved.screenshots.len(), crate::capture_history::LIMIT);
     }
 }

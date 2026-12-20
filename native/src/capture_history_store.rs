@@ -18,6 +18,11 @@ pub(crate) struct Store {
     _lease: File,
     _directories: Vec<File>,
 }
+pub(crate) struct Flushed {
+    pub originals: Vec<std::sync::Arc<()>>,
+    pub vectors: Vec<std::sync::Arc<()>>,
+}
+
 impl Store {
     pub fn root(&self) -> &Path {
         &self.root
@@ -52,16 +57,19 @@ impl Store {
             data,
         ))
     }
-    pub fn save(&mut self, data: &Data) -> Result<Vec<std::sync::Arc<()>>, String> {
-        // Root extensions come from at most 8MiB input; with two 24-entry candidates, peak encoding memory remains bounded.
+    pub fn save(&mut self, data: &Data) -> Result<Flushed, String> {
+        // Root extensions and up to LIMIT bounded entries remain within MAX_BYTES.
         let bytes = otter_core::json_utf8::to_vec(data).map_err(|e| e.to_string())?;
         if bytes.len() > MAX_BYTES {
-            return Err("History output exceeds 8 MiB; original preserved".into());
+            return Err("History output exceeds 24 MiB; original preserved".into());
         }
         let lease =
             crate::pixels::reserve(bytes.capacity()).ok_or("History storage budget exhausted")?;
         let bytes = crate::pixels::Pixels::from_reserved(bytes, lease);
-        let mut flushed = Vec::new();
+        let mut flushed = Flushed {
+            originals: Vec::new(),
+            vectors: Vec::new(),
+        };
         for entry in &data.screenshots {
             if let Some(png) = &entry.pending_original {
                 let digest = entry
@@ -69,7 +77,15 @@ impl Store {
                     .as_deref()
                     .ok_or("Missing history original digest")?;
                 super::originals::write(&self.root, digest, png)?;
-                flushed.push(entry.key.clone());
+                flushed.originals.push(entry.key.clone());
+            }
+            if let Some(vec_bytes) = &entry.pending_vectors {
+                let digest = entry
+                    .vector_digest
+                    .as_deref()
+                    .ok_or("Missing history vector digest")?;
+                super::vectors::write(&self.root, digest, vec_bytes)?;
+                flushed.vectors.push(entry.key.clone());
             }
         }
         let cancel = AtomicBool::new(false);
@@ -98,6 +114,7 @@ impl Store {
             self.expected = Some(bytes);
         }
         super::originals::prune(&self.root, &data.screenshots);
+        super::vectors::prune(&self.root, &data.screenshots);
         Ok(flushed)
     }
 }
@@ -126,7 +143,7 @@ fn read(path: &Path) -> io::Result<Option<crate::pixels::Pixels>> {
     if size > MAX_BYTES as u64 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "History exceeds 8 MiB",
+            "History exceeds 24 MiB",
         ));
     }
     let lease = crate::pixels::reserve(size as usize)

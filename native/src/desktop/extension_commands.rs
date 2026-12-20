@@ -59,7 +59,6 @@ pub(super) struct View {
     active: Option<cancel::Active>,
 }
 pub(super) type Shared = Rc<RefCell<View>>;
-#[cfg(test)]
 pub(super) fn busy(state: &State) -> bool {
     let view = state.extension_commands.borrow();
     view.busy || view.closed

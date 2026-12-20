@@ -138,6 +138,20 @@ unsafe fn draw_card(dc: HDC, m: &Model, i: usize, b: RECT, r: i32, ui: HGDIOBJ, 
         TEXT_MUTED
     };
     draw_text(dc, ui, cap_rc, &caption, cap_col, DT_CENTER);
+    if m.lib == 0 {
+        let s = &m.data.screenshots[i];
+        if s.vector_digest.is_some() || s.pending_vectors.is_some() {
+            let dot = m.px(6).max(5);
+            let cy = (cap_rc.top + cap_rc.bottom) / 2;
+            let mark = rect(
+                b.left + pad + m.px(2),
+                cy - dot / 2,
+                b.left + pad + m.px(2) + dot,
+                cy - dot / 2 + dot,
+            );
+            rounded(dc, mark, dot / 2, LIME, LIME);
+        }
+    }
     if hot_card {
         for (button, rc) in m.buttons(i, b) {
             let hot = m.hot == Some(button);

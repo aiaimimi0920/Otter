@@ -140,13 +140,17 @@ fn allowed(state: &State, available: Availability, command: usize) -> bool {
             && c.minified.is_none()
             && !state.pin_locked.get();
     }
-    if matches!(command, c if c == catalog::OCR as usize || c == catalog::TRANSLATE as usize) {
+    if command == catalog::OCR as usize {
         return available.allows(0x53)
             && available.allows(super::super::context_menu::COLOR)
-            && super::super::extension_overlay::available(
-                state,
-                command == catalog::TRANSLATE as usize,
-            );
+            && (super::super::extension_overlay::available(state, false)
+                || (!super::super::extension_commands::busy(state)
+                    && super::super::display_snapshot::static_pin_ready(state)));
+    }
+    if command == catalog::TRANSLATE as usize {
+        return available.allows(0x53)
+            && available.allows(super::super::context_menu::COLOR)
+            && super::super::extension_overlay::available(state, true);
     }
     if matches!(
         command,
@@ -425,10 +429,18 @@ unsafe fn apply_choice(
     if catalog::choices(id).contains(&command) {
         let _ = SetPropW(panel, &key(id), Some(HANDLE(command as *mut _)));
     }
-    let result = if matches!(id, catalog::OCR | catalog::TRANSLATE) {
-        super::super::edit_mode::execute(owner, state, true).and_then(|()| {
-            super::super::extension_overlay::toggle(owner, state, id == catalog::TRANSLATE)
-        })
+    let result = if id == catalog::OCR {
+        if super::super::extension_overlay::available(state, false) {
+            super::super::edit_mode::execute(owner, state, true)
+                .and_then(|()| super::super::extension_overlay::toggle(owner, state, false))
+        } else {
+            super::super::edit_mode::execute(owner, state, true).map(|()| {
+                let _ = super::super::local_ocr_job::toggle_overlay(owner, state);
+            })
+        }
+    } else if id == catalog::TRANSLATE {
+        super::super::edit_mode::execute(owner, state, true)
+            .and_then(|()| super::super::extension_overlay::toggle(owner, state, true))
     } else if dropdown && id == catalog::CROP {
         super::super::menu_transition::prepare(owner, state).map(|()| {
             super::super::crop_input::select_from_menu(owner, state, command);

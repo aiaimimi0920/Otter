@@ -30,6 +30,9 @@ impl Job {
         recycle: crate::session_library::recycle::policy::Policy,
         rulers: crate::app_settings_document::RulerOptions,
         opacity_floor_locked: bool,
+        shortcuts: crate::shortcut_policy::Policy,
+        pin_interaction: otter_core::pin_interaction_policy::PinInteractionPolicy,
+        runtime_prefs: crate::app_settings_document::LocalRuntimePrefs,
         create_parent: bool,
         notify: Notify,
     ) -> std::io::Result<Self> {
@@ -43,6 +46,9 @@ impl Job {
             }
             document.set_ruler_options(rulers)?;
             document.set_pin_opacity_floor_locked(opacity_floor_locked);
+            document.set_local_shortcuts(shortcuts)?;
+            document.set_local_pin_interaction(pin_interaction)?;
+            document.set_local_runtime_prefs(runtime_prefs)?;
             let next = crate::settings_source::Source::from_document(path.clone(), document)?;
             if create_parent {
                 if signal.load(Ordering::Acquire) {
@@ -65,6 +71,9 @@ impl Job {
         recycle: crate::session_library::recycle::policy::Policy,
         rulers: crate::app_settings_document::RulerOptions,
         opacity_floor_locked: bool,
+        shortcuts: crate::shortcut_policy::Policy,
+        pin_interaction: otter_core::pin_interaction_policy::PinInteractionPolicy,
+        runtime_prefs: crate::app_settings_document::LocalRuntimePrefs,
         notify: Notify,
     ) -> std::io::Result<Self> {
         Self::spawn(notify, move |signal| {
@@ -76,13 +85,19 @@ impl Job {
                     recycle,
                     rulers,
                     opacity_floor_locked,
+                    shortcuts,
+                    pin_interaction,
+                    runtime_prefs,
                     signal,
                 )
             } else {
-                // Ruler/opacity preferences do not implicitly enable naming/cache autosave.
+                // Ruler/opacity/shortcut/interaction/runtime updates do not implicitly enable naming/cache autosave.
                 let mut document = (**source.document()).clone();
                 document.set_ruler_options(rulers)?;
                 document.set_pin_opacity_floor_locked(opacity_floor_locked);
+                document.set_local_shortcuts(shortcuts)?;
+                document.set_local_pin_interaction(pin_interaction)?;
+                document.set_local_runtime_prefs(runtime_prefs)?;
                 crate::settings_update::Prepared::prepare_document(&source, document, signal)
             };
             prepared.map(Ready::Update)

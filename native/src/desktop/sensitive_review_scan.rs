@@ -86,7 +86,8 @@ pub(super) fn classify(line: &str) -> Option<Kind> {
 
 /// Missing, stale, oversized and malformed results are *unscanned*, not zero matches.
 pub(super) fn scan(data: &Value, size: [u32; 2]) -> Option<Vec<Candidate>> {
-    if data["sourceWidth"].as_u64()? != u64::from(size[0])
+    if data.get("incomplete").is_some_and(|v| v != false)
+        || data["sourceWidth"].as_u64()? != u64::from(size[0])
         || data["sourceHeight"].as_u64()? != u64::from(size[1])
     {
         return None;
@@ -155,6 +156,30 @@ mod tests {
         ] {
             assert_eq!(classify(input), expected, "{input}");
         }
+    }
+
+    #[test]
+    fn truncated_or_unlocated_native_text_is_not_a_clean_scan() {
+        use otter_core::native_ocr_text::{to_attachment_payload, LineBox, OcrDocument};
+        let line = LineBox {
+            text: "note".into(),
+            left: 1.,
+            top: 1.,
+            width: 12.,
+            height: 10.,
+        };
+        let mut doc = OcrDocument {
+            source_width: 100,
+            source_height: 32,
+            full_text: "note".into(),
+            lines: vec![line.clone()],
+        };
+        assert_eq!(scan(&to_attachment_payload(&doc), [100, 32]), Some(vec![]));
+        doc.full_text.push_str("\ndev@example.test");
+        assert!(scan(&to_attachment_payload(&doc), [100, 32]).is_none());
+        doc.lines = vec![line; 129];
+        doc.full_text = vec!["note"; 129].join("\n");
+        assert!(scan(&to_attachment_payload(&doc), [100, 32]).is_none());
     }
 
     #[test]

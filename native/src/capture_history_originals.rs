@@ -44,7 +44,7 @@ pub(crate) fn digest(png: &[u8]) -> String {
     key
 }
 
-pub(super) fn valid_digest(key: &str) -> bool {
+pub(crate) fn valid_digest(key: &str) -> bool {
     key.len() == 64
         && key
             .bytes()
@@ -90,6 +90,8 @@ pub(crate) fn write(profile_root: &Path, key: &str, png: &[u8]) -> Result<(), St
     }
     let folder = dir(profile_root);
     let _directories = crate::profile_directory::pin(&folder).map_err(|e| e.to_string())?;
+    // MoveFileExW needs the extended path even when only the temporary leaf exceeds MAX_PATH.
+    let folder = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
     let name = format!("{key}.png");
     let guid = unsafe { CoCreateGuid().map_err(|e| e.to_string())? };
     let tmp = folder.join(format!("{name}.{guid:?}.tmp"));
@@ -152,7 +154,7 @@ fn read_bytes(profile_root: &Path, key: &str) -> io::Result<crate::pixels::Pixel
     Ok(crate::pixels::Pixels::from_reserved(buf, lease))
 }
 
-/// A pending original is trusted encoder output. Disk reads require its immutable content key.
+/// Pending and on-disk originals must match the same immutable content key.
 /// Missing, corrupt or temporarily unavailable originals fall back to the row's own thumbnail.
 pub(crate) fn raw_png(
     profile_root: Option<&Path>,
@@ -160,7 +162,7 @@ pub(crate) fn raw_png(
     pending: Option<&crate::pixels::Pixels>,
 ) -> Option<crate::pixels::Pixels> {
     if let Some(bytes) = pending {
-        return Some(bytes.clone());
+        return (bytes.len() <= MAX_ORIGINAL_BYTES && verified(key?, bytes)).then(|| bytes.clone());
     }
     read_bytes(profile_root?, key.filter(|key| valid_digest(key))?).ok()
 }
@@ -174,6 +176,20 @@ pub(crate) fn load(
     raw_png(profile_root, key, pending)
         .and_then(|bytes| decode_png(&bytes).ok())
         .unwrap_or_else(|| fallback.clone())
+}
+
+pub(super) fn temp_suffix(rest: &str) -> bool {
+    let Some(guid) = rest.strip_suffix(".tmp") else {
+        return false;
+    };
+    guid.len() == 36
+        && guid.bytes().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }
 
 pub(crate) fn prune(profile_root: &Path, active: &[super::Screenshot]) {
@@ -194,9 +210,8 @@ pub(crate) fn prune(profile_root: &Path, active: &[super::Screenshot]) {
         let retired = name.to_str().is_some_and(|n| {
             n.strip_suffix(".png")
                 .is_some_and(|key| valid_digest(key) && !keep.contains(key))
-                || n.split_once(".png.").is_some_and(|(key, rest)| {
-                    valid_digest(key) && rest.starts_with('{') && rest.ends_with("}.tmp")
-                })
+                || n.split_once(".png.")
+                    .is_some_and(|(key, rest)| valid_digest(key) && temp_suffix(rest))
         });
         if ft.is_file() && retired {
             let _ = std::fs::remove_file(entry.path());

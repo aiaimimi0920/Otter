@@ -79,11 +79,29 @@ mod tests {
             Some(0x47)
         );
         for (id, _) in CANVAS {
-            let entry = crate::desktop::tool_commands::TOOLS
-                .iter()
-                .find(|entry| Some(entry.id) == crate::shortcut_policy::canvas_command(id))
-                .unwrap();
-            assert_eq!(entry.label_id.replace('-', "."), *id);
+            let cmd = crate::shortcut_policy::canvas_command(id).unwrap();
+            if *id == "tool.spot.rect" {
+                assert_eq!(
+                    crate::desktop::tool_commands::tool_for_command(cmd),
+                    Some(crate::editor::Tool::SpotRect)
+                );
+            } else if *id == "tool.spot.round" {
+                assert_eq!(
+                    crate::desktop::tool_commands::tool_for_command(cmd),
+                    Some(crate::editor::Tool::SpotRounded)
+                );
+            } else if *id == "tool.spot.ellipse" {
+                assert_eq!(
+                    crate::desktop::tool_commands::tool_for_command(cmd),
+                    Some(crate::editor::Tool::SpotEllipse)
+                );
+            } else {
+                let entry = crate::desktop::tool_commands::TOOLS
+                    .iter()
+                    .find(|entry| entry.id == cmd)
+                    .unwrap();
+                assert_eq!(entry.label_id.replace('-', "."), *id);
+            }
         }
     }
 }

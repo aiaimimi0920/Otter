@@ -11,11 +11,18 @@ impl Panel {
                 l.index =
                     index::Job::start(&self.workers.index, s, n).map_err(|_| Error::from(E_FAIL))?
             }
-            if let Some(mut rows) = l.index.as_mut().and_then(|j| j.poll()) {
+            if let Some(rows) = l.index.as_mut().and_then(|j| j.poll()) {
                 l.loaded = true;
                 l.index = None;
-                m.entries =
-                    std::mem::take(rows[m.lib - 1].as_mut().map_err(|_| Error::from(E_FAIL))?);
+                for (slot, row) in rows.into_iter().enumerate() {
+                    if let Ok(entries) = row {
+                        self.frozen_index[slot] = Some(entries);
+                    }
+                }
+                let entries = self.frozen_index[m.lib - 1]
+                    .take()
+                    .ok_or_else(|| Error::from(E_FAIL))?;
+                m.entries = entries;
                 m.filter();
                 return Ok(true);
             }
@@ -25,16 +32,21 @@ impl Panel {
             l.job = None;
             match result.map_err(|_| Error::from(E_FAIL))? {
                 Images::History(d) => {
-                    l.previews.publish(d, &m.data);
+                    self.history_previews.publish(d, &m.data);
                     m.thumbs = m
                         .data
                         .screenshots
                         .iter()
                         .enumerate()
-                        .filter_map(|(i, s)| Some((i, l.previews.get(s)?.small.clone())))
+                        .filter_map(|(i, s)| Some((i, self.history_previews.get(s)?.small.clone())))
                         .collect();
                 }
-                Images::Frozen(t) => m.thumbs = t,
+                Images::Frozen(t) => {
+                    if m.lib != 0 {
+                        self.frozen_thumbs[m.lib - 1] = t.clone();
+                    }
+                    m.thumbs = t;
+                }
             }
             return Ok(true);
         }
@@ -43,7 +55,7 @@ impl Panel {
         }
         let slot = &self.workers.flyout;
         if m.lib == 0 {
-            if let Some(batch) = l.previews.batch(&m.data) {
+            if let Some(batch) = self.history_previews.batch(&m.data) {
                 l.job = slot
                     .start("otter-tray-history", n, move |_| {
                         Images::History(batch.decode())

@@ -81,7 +81,7 @@ impl Store for Registry {
             result.ok().map_err(io::Error::other)
         }
     }
-    fn approve(&self) -> io::Result<()> {
-        write(APPROVED, REG_BINARY, &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    fn write_approval(&self, bytes: &[u8]) -> io::Result<()> {
+        write(APPROVED, REG_BINARY, bytes)
     }
 }

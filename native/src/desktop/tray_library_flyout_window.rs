@@ -23,13 +23,29 @@ pub(super) fn place(a: RECT, work: RECT, w: i32, h: i32) -> RECT {
         bottom: top + h,
     }
 }
+unsafe fn target(anchor: RECT) -> Result<(RECT, u32)> {
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+    let mut mi = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as _,
+        ..Default::default()
+    };
+    GetMonitorInfoW(monitor, &mut mi).ok()?;
+    let (mut dx, mut dy) = (96, 96);
+    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy)?;
+    let work = mi.rcWork;
+    let fit = |extent: i32, dip: u32| (extent.max(0) as u32).saturating_mul(96) / dip;
+    Ok((
+        work,
+        dx.min(fit(work.right - work.left, 356))
+            .min(fit(work.bottom - work.top, 390))
+            .max(48),
+    ))
+}
+
 impl Window {
     pub unsafe fn new(anchor: RECT, lib: usize, data: Arc<Data>) -> Result<Self> {
-        let mut mi = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as _,
-            ..Default::default()
-        };
-        GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &mut mi).ok()?;
+        let (work, dpi) = target(anchor)?;
         let h = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             w!("STATIC"),
@@ -48,10 +64,10 @@ impl Window {
         let mut m = Model::default();
         m.lib = lib;
         m.data = data;
-        m.dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(48);
+        m.dpi = dpi;
         m.filter();
         let (width, height) = (m.px(356), m.px(390));
-        let b = place(anchor, mi.rcWork, width, height);
+        let b = place(anchor, work, width, height);
         let this = Self {
             hwnd: h,
             lib,
@@ -80,6 +96,42 @@ impl Window {
             SWP_SHOWWINDOW | SWP_NOACTIVATE,
         )?;
         Ok(this)
+    }
+    /// Reuse the live flyout HWND across History / Recent / Favorites switches so adjacent
+    /// tray menu transitions never destroy-and-recreate or flash blank frames.
+    pub unsafe fn retarget(&mut self, anchor: RECT, lib: usize, data: Arc<Data>) -> Result<()> {
+        let (work, dpi) = target(anchor)?;
+        let (width, height) = {
+            let mut m = self.model.borrow_mut();
+            if self.lib != lib {
+                *m = Model::default();
+                m.dpi = dpi;
+                m.lib = lib;
+                m.data = data;
+                m.filter();
+            } else if m.dpi != dpi {
+                m.dpi = dpi;
+                m.release_capture_state();
+                m.hot = None;
+            }
+            (m.px(356), m.px(390))
+        };
+        let b = place(anchor, work, width, height);
+        if b != self.bounds {
+            SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                b.left,
+                b.top,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?;
+            self.bounds = b;
+        }
+        self.lib = lib;
+        self.anchor = anchor;
+        Ok(())
     }
     pub unsafe fn redraw(&self) {
         let _ = InvalidateRect(Some(self.hwnd), None, false);

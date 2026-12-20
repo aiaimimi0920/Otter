@@ -71,6 +71,10 @@ impl Application {
                 .expect("validated profile")
                 .policy,
         );
+        *self.runtime_prefs.borrow_mut() = self
+            .naming_document
+            .local_runtime_prefs()
+            .expect("validated profile");
         self.ruler_options.set(
             source
                 .document()
@@ -303,6 +307,10 @@ impl Application {
                     .expect("validated profile")
                     .policy,
             );
+            *self.runtime_prefs.borrow_mut() = self
+                .naming_document
+                .local_runtime_prefs()
+                .expect("validated profile");
             self.refresh_display_language();
             self.schedule_recycle_maintenance();
         }

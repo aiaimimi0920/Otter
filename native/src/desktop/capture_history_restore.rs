@@ -107,8 +107,12 @@ pub(in crate::desktop) struct Batch {
 }
 
 struct RestoreEntry {
+    key: Arc<()>,
+    size: (u32, u32),
     digest: Option<String>,
     pending: Option<crate::pixels::Pixels>,
+    vector_digest: Option<String>,
+    pending_vectors: Option<crate::pixels::Pixels>,
     origin: Option<[i32; 2]>,
     fallback: Image,
 }
@@ -141,8 +145,12 @@ pub(super) unsafe fn snapshot(
     for (key, fallback) in items {
         let shot = view.data.by_key(&key).ok_or_else(unavailable)?;
         entries.push(RestoreEntry {
+            key,
+            size: (shot.width, shot.height),
             digest: shot.original_digest.clone(),
             pending: shot.pending_original.clone(),
+            vector_digest: shot.vector_digest.clone(),
+            pending_vectors: shot.pending_vectors.clone(),
             origin: shot.capture_origin(),
             fallback,
         });
@@ -202,14 +210,43 @@ impl Batch {
             if stopped() {
                 return Ok(None);
             }
-            let image = crate::capture_history::originals::load(
+            let original = crate::capture_history::originals::raw_png(
                 self.profile_root.as_deref(),
                 item.digest.as_deref(),
                 item.pending.as_ref(),
-                &item.fallback,
-            );
+            )
+            .and_then(|png| crate::capture_history::originals::decode_png(&png).ok())
+            .filter(|image| (image.width, image.height) == item.size);
+            // Never silently reopen an unredacted thumbnail when a vector layer was expected.
+            let unavailable = || crate::ui_text::text("app-history-preview-unavailable").to_owned();
+            let verified = original.is_some();
+            if !verified && item.vector_digest.is_some() {
+                return Err(unavailable());
+            }
+            let image = original.unwrap_or(item.fallback);
             let mut pin = PreparedDocument::from_image_with_cancel(image, true, stopped)
                 .map_err(|e| e.to_string())?;
+            pin.history_key = verified.then_some(item.key);
+            if item.vector_digest.is_some() {
+                let bytes = crate::capture_history::vectors::read(
+                    self.profile_root.as_deref(),
+                    item.vector_digest.as_deref(),
+                    item.pending_vectors.as_ref(),
+                )
+                .ok_or_else(unavailable)?;
+                match crate::capture_history::vectors::restore_editor(&bytes, &pin.image, cancel) {
+                    Ok(editor) => {
+                        pin.editable = Some(crate::desktop::clipboard_editable::Prepared {
+                            fresh_text: false,
+                            editor,
+                            opacity: 1.0,
+                            frame_style: Default::default(),
+                        });
+                    }
+                    Err(_) if stopped() => return Ok(None),
+                    Err(_) => return Err(unavailable()),
+                }
+            }
             let raw = item.origin.unwrap_or([
                 self.center.x.saturating_sub(pin.image.width as i32 / 2),
                 self.center.y.saturating_sub(pin.image.height as i32 / 2),

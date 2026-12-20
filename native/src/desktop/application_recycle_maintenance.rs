@@ -1,4 +1,5 @@
-//! Recycle pruning triggered by loading/settings updates; use the existing save slot when idle, report failures once, and never retry in a loop.
+//! Recycle pruning and queued library clears triggered by loading/settings updates; share the
+//! existing save slot when idle, report failures once, and never retry in a loop.
 use super::*;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "application_recycle_maintenance_smoke.rs"]
@@ -8,10 +9,27 @@ impl Application {
         self.recycle_maintenance_pending = true;
         (self.execution_wake.callback())();
     }
+    pub(in crate::desktop::application) fn schedule_library_clear(
+        &mut self,
+        kind: crate::session_library::Kind,
+    ) {
+        use crate::session_library::Kind;
+        let already = self.pending_library_clears.iter().any(|k| {
+            matches!(
+                (k, kind),
+                (Kind::RecycleBin, Kind::RecycleBin)
+                    | (Kind::ReferenceLibrary, Kind::ReferenceLibrary)
+            )
+        });
+        if !already {
+            self.pending_library_clears.push_back(kind);
+        }
+        (self.execution_wake.callback())();
+    }
     pub(in crate::desktop::application) unsafe fn start_recycle_maintenance(
         &mut self,
     ) -> Result<()> {
-        if !self.recycle_maintenance_pending
+        if (!self.recycle_maintenance_pending && self.pending_library_clears.is_empty())
             || self.save_job.is_some()
             || self.restore_job.is_some()
             || self.modals.blocked()
@@ -23,8 +41,19 @@ impl Application {
         let Ok(receipt) = self.capture_session_receipt() else {
             return Ok(());
         };
-        self.recycle_maintenance_pending = false;
         let source = receipt.original().clone();
+        if let Some(kind) = self.pending_library_clears.pop_front() {
+            let job = save_snapshot::job::Job::start_library_clear(
+                source,
+                kind,
+                self.execution_wake.callback(),
+            )
+            .map_err(|error| Error::new(E_FAIL, format!("Cannot start library clear: {error}")))?;
+            self.save_job = Some((receipt, job));
+            self.sync_frozen_menu();
+            return Ok(());
+        }
+        self.recycle_maintenance_pending = false;
         let policy = self.recycle_policy;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

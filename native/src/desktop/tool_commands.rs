@@ -3,6 +3,8 @@ use crate::editor::Tool;
 pub(in crate::desktop) const AUTO_REDACT_SENSITIVE: usize = 0x21f7;
 pub(in crate::desktop) const SOLID_REDACT: usize = 0x21f5;
 pub(in crate::desktop) const CALLOUT: usize = 0x21f6;
+pub(in crate::desktop) const SPOT_ROUND: usize = 0x21f2;
+pub(in crate::desktop) const SPOT_ELLIPSE: usize = 0x21f3;
 pub(super) struct ToolCommand {
     pub id: usize,
     pub label_id: &'static str,
@@ -114,10 +116,14 @@ pub(super) const TOOLS: &[ToolCommand] = &[
     },
 ];
 pub(super) fn tool_for_command(command: usize) -> Option<Tool> {
-    TOOLS
-        .iter()
-        .find(|entry| entry.id == command && entry.tool != Tool::Blur)
-        .map(|entry| entry.tool)
+    match command {
+        SPOT_ROUND => Some(Tool::SpotRounded),
+        SPOT_ELLIPSE => Some(Tool::SpotEllipse),
+        _ => TOOLS
+            .iter()
+            .find(|entry| entry.id == command && entry.tool != Tool::Blur)
+            .map(|entry| entry.tool),
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +173,8 @@ mod tests {
                 (entry.tool != Tool::Blur).then_some(entry.tool)
             );
         }
+        assert_eq!(tool_for_command(SPOT_ROUND), Some(Tool::SpotRounded));
+        assert_eq!(tool_for_command(SPOT_ELLIPSE), Some(Tool::SpotEllipse));
         assert_eq!(tool_for_command(0), None);
         assert_eq!(tool_for_command(0x1009), None);
         assert_eq!(tool_for_command(0x51), None);

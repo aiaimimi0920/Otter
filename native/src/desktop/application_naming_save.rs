@@ -19,6 +19,9 @@ pub(super) struct Pending {
     before_recycle: crate::session_library::recycle::policy::Policy,
     before_rulers: crate::app_settings_document::RulerOptions,
     before_opacity_locked: bool,
+    before_shortcuts: crate::shortcut_policy::Policy,
+    before_pin_interaction: otter_core::pin_interaction_policy::PinInteractionPolicy,
+    before_runtime_prefs: crate::app_settings_document::LocalRuntimePrefs,
     source: Arc<Document>,
     job: crate::desktop::naming_save_job::Job,
     automatic: bool,
@@ -129,6 +132,9 @@ impl Application {
             }
             if self.ruler_options.get() != pending.before_rulers
                 || self.opacity_floor_locked.get() != pending.before_opacity_locked
+                || *self.shortcut_policy.borrow() != pending.before_shortcuts
+                || self.pin_interaction.get() != pending.before_pin_interaction
+                || *self.runtime_prefs.borrow() != pending.before_runtime_prefs
             {
                 if pending.owner.is_some() {
                     return Err(Error::new(
@@ -209,6 +215,9 @@ impl Application {
         let before_recycle = self.recycle_policy;
         let before_rulers = self.ruler_options.get();
         let before_opacity_locked = self.opacity_floor_locked.get();
+        let before_shortcuts = self.shortcut_policy.borrow().clone();
+        let before_pin_interaction = self.pin_interaction.get();
+        let before_runtime_prefs = self.runtime_prefs.borrow().clone();
         let source = self.naming_document.clone();
         let loaded = if update {
             self.naming_source.clone()
@@ -255,6 +264,9 @@ impl Application {
             || self.recycle_policy != before_recycle
             || self.ruler_options.get() != before_rulers
             || self.opacity_floor_locked.get() != before_opacity_locked
+            || *self.shortcut_policy.borrow() != before_shortcuts
+            || self.pin_interaction.get() != before_pin_interaction
+            || *self.runtime_prefs.borrow() != before_runtime_prefs
             || !Arc::ptr_eq(&self.naming_document, &source)
         {
             return Err(Error::new(
@@ -280,6 +292,9 @@ impl Application {
                 before_recycle,
                 before_rulers,
                 before_opacity_locked,
+                before_shortcuts.clone(),
+                before_pin_interaction,
+                before_runtime_prefs.clone(),
                 self.execution_wake.callback(),
             )
         } else {
@@ -291,6 +306,9 @@ impl Application {
                 before_recycle,
                 before_rulers,
                 before_opacity_locked,
+                before_shortcuts.clone(),
+                before_pin_interaction,
+                before_runtime_prefs.clone(),
                 update,
                 self.execution_wake.callback(),
             )
@@ -304,6 +322,9 @@ impl Application {
             before_recycle,
             before_rulers,
             before_opacity_locked,
+            before_shortcuts,
+            before_pin_interaction,
+            before_runtime_prefs,
             source,
             job,
             automatic: automatic && update && !ruler_only,

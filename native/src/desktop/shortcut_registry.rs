@@ -41,6 +41,23 @@ fn restored(before: Chords, after: Chords, desired: Chords) -> bool {
             && (before[i].is_none() || before[i] != desired[i] || before[i] == after[i])
     })
 }
+pub(super) unsafe fn changed_bindings_held(state: &State, previous: &Policy) -> bool {
+    let policy = state.shortcut_policy.borrow();
+    let desired = wanted(
+        &policy,
+        true,
+        state.hotkey_enabled.get(),
+        state.shortcut_host.suppressed.get(),
+        super::capture_input::finish_route::active(&state.capture_active),
+    );
+    bindings_held(previous, &policy, desired, held(state))
+}
+fn bindings_held(previous: &Policy, next: &Policy, desired: Chords, actual: Chords) -> bool {
+    GLOBAL
+        .iter()
+        .enumerate()
+        .all(|(i, (id, _))| previous.chord(id) == next.chord(id) || desired[i] == actual[i])
+}
 pub(super) fn registered(state: &State) -> Registered {
     state.shortcut_host.actual.get().map(|b| b.is_some())
 }

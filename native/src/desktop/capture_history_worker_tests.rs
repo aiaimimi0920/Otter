@@ -142,3 +142,201 @@ fn capture_queue_is_bounded_and_ordinary_images_do_not_enter_history() {
     assert_eq!(state.capture_history.borrow().captures.len(), 4);
     assert!(state.capture_history.borrow().status.is_some());
 }
+
+fn render_text_image(text: &str, width: u32, height: u32) -> crate::image_decode::Image {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{COLORREF, RECT},
+            Graphics::Gdi::*,
+        },
+    };
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = width as i32;
+        info.bmiHeader.biHeight = -(height as i32);
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB.0;
+        let mut bits = std::ptr::null_mut();
+        let dib = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+        let old_bmp = SelectObject(dc, HGDIOBJ(dib.0));
+        let bg = CreateSolidBrush(COLORREF(0x00ff_ffff));
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: width as i32,
+            bottom: height as i32,
+        };
+        FillRect(dc, &rc, bg);
+        let _ = DeleteObject(HGDIOBJ(bg.0));
+        let font = CreateFontW(
+            44,
+            0,
+            0,
+            0,
+            FW_BOLD.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY,
+            DEFAULT_PITCH.0 as u32,
+            w!("Segoe UI"),
+        );
+        let old_font = SelectObject(dc, HGDIOBJ(font.0));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, COLORREF(0x0010_1010));
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        DrawTextW(
+            dc,
+            &mut wide,
+            &mut rc,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        let _ = GdiFlush();
+        let len = (width * height * 4) as usize;
+        let mut pixels = std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec();
+        for px in pixels.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        SelectObject(dc, old_font);
+        let _ = DeleteObject(HGDIOBJ(font.0));
+        SelectObject(dc, old_bmp);
+        let _ = DeleteObject(HGDIOBJ(dib.0));
+        let _ = DeleteDC(dc);
+        crate::image_decode::Image {
+            width,
+            height,
+            pixels: pixels.into(),
+        }
+    }
+}
+
+#[test]
+fn background_ocr_worker_indexes_real_text_once_and_does_not_loop_on_blank_images() {
+    use otter_core::library_search_filter::Query;
+    let fixture = Root::new();
+    let root = fixture.path();
+    let view: Shared = Default::default();
+    let mut owner = Owner::new(view.clone(), Arc::new(|| {}));
+    owner.install(Some(root.to_path_buf()));
+    owner.shutdown();
+
+    let text_img = render_text_image("OTTER 2026", 420, 120);
+    let blank_img = crate::image_decode::Image {
+        width: 32,
+        height: 32,
+        pixels: [255, 255, 255, 255].repeat(32 * 32).into(),
+    };
+    view.borrow_mut().capture("blank".into(), blank_img);
+    view.borrow_mut().capture("ocr-doc".into(), text_img);
+
+    // Pump background slot (captures -> saves -> OCR indexing -> OCR save) to quiescence.
+    for _ in 0..16 {
+        if owner.job.is_some() {
+            owner.settle();
+        }
+        owner.poll();
+        if owner.job.is_none() {
+            break;
+        }
+    }
+    assert!(
+        owner.job.is_none(),
+        "worker must settle cleanly without looping on empty images"
+    );
+    owner.poll();
+    assert!(
+        owner.job.is_none(),
+        "second idle poll must not re-index already tried screenshots"
+    );
+
+    let has_pack = !otter_media::native_ocr::available_languages().is_empty();
+    owner.shutdown();
+    drop(owner);
+    let _com = crate::desktop::Apartment::new().unwrap();
+    let (_, restored) = Store::open(root).unwrap();
+    assert_eq!(restored.screenshots.len(), 2);
+    if has_pack {
+        let ocr = restored.screenshots[0]
+            .ocr_text
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        assert!(
+            ocr.contains("OTTER") && ocr.contains("2026"),
+            "persisted history OCR text missing expected words: {ocr:?}"
+        );
+        let (mut colors, mut shots) = (Vec::new(), Vec::new());
+        restored.filter(&Query::new("otter 2026"), &mut colors, &mut shots);
+        assert_eq!(shots, vec![0]);
+    }
+}
+
+#[test]
+fn clear_invalidates_late_load_queued_and_in_flight_captures() {
+    let _com = crate::desktop::Apartment::new().unwrap();
+    let fixture = Root::new();
+    let (mut store, mut old) = Store::open(fixture.path()).unwrap();
+    old.screenshot(shot(5));
+    store.save(&old).unwrap();
+    drop(store);
+    let view: Shared = Default::default();
+    let mut owner = Owner::new(view.clone(), Arc::new(|| {}));
+    owner.install(Some(fixture.path().to_owned()));
+    view.borrow_mut().clear_screenshots();
+    owner.shutdown();
+    assert!(view.borrow().data.screenshots.is_empty());
+    for id in ["active", "queued"] {
+        view.borrow_mut().capture(
+            id.into(),
+            crate::image_decode::Image {
+                width: 1,
+                height: 1,
+                pixels: vec![1, 2, 3, 255].into(),
+            },
+        );
+    }
+    owner.poll();
+    assert!(view.borrow().encoding.is_some());
+    view.borrow_mut().clear_screenshots();
+    owner.shutdown();
+    assert!(view.borrow().data.screenshots.is_empty());
+    drop(owner);
+    assert!(Store::open(fixture.path())
+        .unwrap()
+        .1
+        .screenshots
+        .is_empty());
+}
+
+#[test]
+fn stale_ocr_and_vectors_do_not_touch_reused_unit_or_disable_saves() {
+    let view: Shared = Default::default();
+    let mut owner = Owner::new(view.clone(), Arc::new(|| {}));
+    let first = shot(12);
+    let old = first.key.clone();
+    {
+        let mut v = view.borrow_mut();
+        v.screenshot(first);
+        v.screenshot(shot(23));
+        let revision = v.revision;
+        v.apply_ocr(&old, "stale".into());
+        v.apply_vectors(&old, Some("0".repeat(64)), None, Some("old".into()));
+        assert_eq!(v.revision, revision);
+        let new = &v.data.screenshots[0];
+        assert!(new.ocr_text.is_none() && new.vector_digest.is_none());
+        let key = new.key.clone();
+        v.apply_ocr(&key, "current".into());
+        assert_eq!(v.data.screenshots[0].ocr_text.as_deref(), Some("current"));
+    }
+    owner.optional_job = true;
+    owner.job = Some(spawn_typed("otter-history-test", || Output::Failed).unwrap());
+    owner.settle();
+    assert!(!owner.failed && !owner.optional_job);
+}

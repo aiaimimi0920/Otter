@@ -10,12 +10,15 @@ pub(crate) struct Preview {
     pub small: Thumbnail,
 }
 pub(crate) fn size(width: u32, height: u32) -> Option<(u32, u32)> {
+    scaled_size(width, height, EDGE)
+}
+fn scaled_size(width: u32, height: u32, edge: u32) -> Option<(u32, u32)> {
     if width == 0 || height == 0 {
         return None;
     }
-    let longest = width.max(height).max(EDGE) as u64;
+    let longest = width.max(height).max(edge) as u64;
     let scale =
-        |value: u32| ((u64::from(value) * u64::from(EDGE) + longest / 2) / longest).max(1) as u32;
+        |value: u32| ((u64::from(value) * u64::from(edge) + longest / 2) / longest).max(1) as u32;
     Some((scale(width), scale(height)))
 }
 pub(crate) fn prepare(image: &Image) -> Result<Preview, String> {
@@ -23,6 +26,9 @@ pub(crate) fn prepare(image: &Image) -> Result<Preview, String> {
         return Err("Invalid capture history source".into());
     }
     let (width, height) = size(image.width, image.height).ok_or("Invalid history dimensions")?;
+    resize(image, width, height)
+}
+fn resize(image: &Image, width: u32, height: u32) -> Result<Preview, String> {
     if (width, height) == (image.width, image.height) && image.pixels.is_compact() {
         return preview(image.clone());
     }
@@ -74,6 +80,12 @@ pub(crate) fn encode(image: &Image) -> Result<String, String> {
             .write_image_data(&rgba)
             .map_err(|e| e.to_string())?;
     }
+    // Leave room in the 24 MiB JSON budget for 200 rows, OCR snippets and metadata.
+    if bytes.len() > 75 * 1024 && image.width.max(image.height) > 128 {
+        let (w, h) =
+            scaled_size(image.width, image.height, 128).ok_or("Invalid history dimensions")?;
+        return encode(&resize(image, w, h)?.image);
+    }
     Ok(format!("{PNG_KIND},{}", STANDARD.encode(bytes)))
 }
 pub(super) fn normalize(url: &str) -> Result<Option<String>, String> {
@@ -120,7 +132,7 @@ pub(crate) fn capture_with_region(
     monitors: Vec<[i32; 4]>,
 ) -> Result<super::Screenshot, String> {
     let origin = region.map(|r| [r[0], r[1]]);
-    capture_entry(id, image, at, origin, region, monitors)
+    capture_entry(id, image, at, origin, region, monitors, None)
 }
 pub(crate) fn capture_entry(
     id: String,
@@ -129,6 +141,7 @@ pub(crate) fn capture_entry(
     origin: Option<[i32; 2]>,
     region: Option<[i32; 4]>,
     monitors: Vec<[i32; 4]>,
+    source_app: Option<String>,
 ) -> Result<super::Screenshot, String> {
     let preview = prepare(image)?;
     let full = super::originals::encode_png(image)?;
@@ -144,7 +157,11 @@ pub(crate) fn capture_entry(
         monitors,
         preview: Some(preview),
         original_digest,
+        ocr_text: None,
+        source_app: source_app.as_deref().and_then(super::normalize_source_app),
+        vector_digest: None,
         pending_original: Some(full),
+        pending_vectors: None,
         key: Default::default(),
     })
 }

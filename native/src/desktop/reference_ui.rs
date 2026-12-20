@@ -89,7 +89,19 @@ pub(super) unsafe fn preferences(
     state: &State,
     page: super::preferences_dialog::Page,
 ) -> Result<()> {
-    if state.modals.blocked() || !IsWindow(Some(hwnd)).as_bool() {
+    preferences_at(hwnd, state, page, None)
+}
+pub(super) fn preferences_available(state: &State) -> bool {
+    !state.file_dialog.get() && !state.modals.blocked() && !state.exit_requested.get()
+}
+
+pub(super) unsafe fn preferences_at(
+    hwnd: HWND,
+    state: &State,
+    page: super::preferences_dialog::Page,
+    anchor: Option<POINT>,
+) -> Result<()> {
+    if !preferences_available(state) || !IsWindow(Some(hwnd)).as_bool() {
         return Ok(());
     }
     let mut view = state.frozen_library.borrow_mut();
@@ -102,8 +114,10 @@ pub(super) unsafe fn preferences(
     }
     view.configure_recycle = Some(state.unit_id.clone());
     view.preferences_page = page;
+    view.preferences_anchor = anchor;
     if let Err(error) = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0)) {
         view.configure_recycle = None;
+        view.preferences_anchor = None;
         return Err(error);
     }
     Ok(())

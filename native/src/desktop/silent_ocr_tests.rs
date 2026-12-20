@@ -8,9 +8,12 @@ use super::super::{
     silent_capture_toast::{self, Tone},
     State,
 };
-use super::{poll_with_sequence, shutdown, start_with_sequence, test_wait_finished};
+use super::{
+    poll_with_sequence, shutdown, start_with_runner, start_with_sequence, test_wait_finished,
+};
 use crate::loom_extension_session::test_peer as peer;
 use crate::loom_extension_snapshot::Snapshot;
+use otter_media::native_ocr::NativeOcrError;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use windows::Win32::Foundation::POINT;
@@ -223,28 +226,65 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
             DocumentWindow::create(instance, State::new(None, false).unwrap(), false).unwrap();
         let origin = POINT { x: -64, y: -96 };
 
-        assert!(capture_extension_copy(|| super::start(
-            doc.window.0,
-            &doc.state,
-            sample_image(),
-            origin
-        ))
+        let offline_copied = capture_extension_copy(|| {
+            start_with_runner(
+                doc.window.0,
+                &doc.state,
+                sample_image(),
+                origin,
+                11,
+                || panic!("offline fallback must not open a Loom connection"),
+                |_, _, _| Ok(Some("NATIVE_OCR_OK".into())),
+            );
+            test_wait_finished();
+            poll_with_sequence(doc.window.0, || 11);
+        });
+        assert_eq!(
+            offline_copied,
+            vec!["NATIVE_OCR_OK\0".encode_utf16().collect::<Vec<u16>>()]
+        );
+        assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Success);
+
+        assert!(capture_extension_copy(|| {
+            start_with_runner(
+                doc.window.0,
+                &doc.state,
+                sample_image(),
+                origin,
+                12,
+                || panic!("missing pack must not open a Loom connection"),
+                |_, _, _| Err(NativeOcrError::NoLanguagePack),
+            );
+            test_wait_finished();
+            poll_with_sequence(doc.window.0, || 12);
+        })
         .is_empty());
         assert_eq!(
             silent_capture_toast::test_title(),
-            crate::ui_text::text("toast-ocr-offline")
+            crate::ui_text::text("toast-ocr-no-lang-pack")
         );
 
         let empty = crate::extension_visual::tests::catalog_value();
         doc.state.extensions.borrow_mut().snapshot = Some(Arc::new(
             Snapshot::parse(&serde_json::to_vec(&empty).unwrap()).unwrap(),
         ));
-        super::start_with_sequence(doc.window.0, &doc.state, sample_image(), origin, 1, || {
-            panic!("a missing command must not start a connection")
-        });
+        assert!(capture_extension_copy(|| {
+            start_with_runner(
+                doc.window.0,
+                &doc.state,
+                sample_image(),
+                origin,
+                13,
+                || panic!("missing Loom OCR command must use native OCR without connecting"),
+                |_, _, _| Ok(None),
+            );
+            test_wait_finished();
+            poll_with_sequence(doc.window.0, || 13);
+        })
+        .is_empty());
         assert_eq!(
             silent_capture_toast::test_title(),
-            crate::ui_text::text("toast-ocr-missing")
+            crate::ui_text::text("toast-ocr-empty")
         );
 
         let data = ocr_catalog();
@@ -288,7 +328,17 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
         doc.state.extensions.borrow_mut().snapshot = None;
         let probe = sample_image();
         let weak = probe.pixels.downgrade();
-        super::start(doc.window.0, &doc.state, probe, origin);
+        start_with_runner(
+            doc.window.0,
+            &doc.state,
+            probe,
+            origin,
+            19,
+            || panic!("offline expiry probe must not connect"),
+            |_, _, _| Ok(None),
+        );
+        test_wait_finished();
+        poll_with_sequence(doc.window.0, || 19);
         silent_capture_toast::test_expire_now();
         assert!(!silent_capture_toast::test_snapshot().2 && weak.upgrade().is_none());
     });

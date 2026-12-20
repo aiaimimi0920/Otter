@@ -78,6 +78,12 @@ unsafe fn current(app: &Application, pending: &ui::Pending) -> bool {
 impl Application {
     unsafe fn show_tray(&mut self, index: usize, position: WPARAM) -> Result<()> {
         use crate::desktop::tray;
+        for d in &self.documents {
+            if d.is_alive() {
+                crate::desktop::capture_history_ui::sync_annotations(&d.state);
+            }
+        }
+        self.capture_history.poll();
         let doc = &self.documents[index];
         if !doc.is_alive() || self.modals.blocked() || self.exit_requested.get() {
             return Ok(());

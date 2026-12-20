@@ -32,6 +32,16 @@ pub(super) unsafe fn dispatch(
         }
         return LRESULT(0);
     }
+    if control
+        && key == b'4' as u32
+        && GetKeyState(VK_MENU.0 as i32) >= 0
+        && GetKeyState(VK_SHIFT.0 as i32) >= 0
+    {
+        if lp.0 & (1 << 30) == 0 {
+            let _ = super::super::local_ocr_job::start_copy(hwnd, state);
+        }
+        return LRESULT(0);
+    }
     if super::super::procedure_shortcut::tool(hwnd, state, wp.0) {
         return LRESULT(0);
     }

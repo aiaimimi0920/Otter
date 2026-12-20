@@ -108,7 +108,9 @@ fn default_exit_saves_last_layout_and_reopens_without_manual_file_confirmation()
 fn failed_scene_checkpoint_during_edit_or_final_exit_is_silent_and_preserves_backup() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         run(|instance| {
-            for during_exit in [false, true] {
+            for (during_exit, updating) in
+                [(false, false), (true, false), (false, true), (true, true)]
+            {
                 let directory = Directory::new();
                 let mut app = new_app(instance);
                 let image = crate::desktop::image::Image {
@@ -189,6 +191,20 @@ fn failed_scene_checkpoint_during_edit_or_final_exit_is_silent_and_preserves_bac
                         "new work during checkpoint failure"
                     );
                     assert!(app.checkpoint_exit_matches(), "stale exit approval");
+                }
+                if updating {
+                    let (stage, path) = crate::app_updater::Staged::fixture();
+                    app.staged_update = Some(stage);
+                    let mut notified = false;
+                    assert!(!app.close_requested_automatically_with_notify(|_, text| {
+                        assert_eq!(text, crate::ui_text::text("app-exit-autosave-unavailable"));
+                        notified = true;
+                    }));
+                    assert!(notified && !path.exists());
+                    assert!(app.documents[0].is_alive());
+                    assert!(!app.exit_requested.get() && !app.checkpoint_exit_waiting());
+                    assert!(app.staged_update.is_none());
+                    app.exit_requested.set(true);
                 }
                 assert!(app.close_requested_automatically_with_notify(|_, text| panic!("{text}")));
                 assert!(app.documents.is_empty());

@@ -52,6 +52,7 @@ pub(super) struct Owner {
     remote: Option<RemoteRequest>,
     result: Option<Receipt>,
     job: Option<job::Job>,
+    preferences: Option<Box<frozen_menu::settings::Pending>>,
 }
 impl Owner {
     pub(super) fn with_local(local: Rc<Cell<Option<DisplayLanguage>>>) -> Self {
@@ -62,6 +63,38 @@ impl Owner {
     }
 }
 impl Application {
+    // Share the profile writer and exit/reap gates. A failed settings publish
+    // must roll back reversible local changes, never execute queued clears.
+    pub(super) fn start_preferences_save(
+        &mut self,
+        document: crate::app_settings_document::Document,
+        pending: Box<frozen_menu::settings::Pending>,
+    ) -> std::result::Result<(), (Box<frozen_menu::settings::Pending>, String)> {
+        debug_assert!(self.locale.job.is_none());
+        match job::Job::preferences(
+            self.naming_source.clone(),
+            document,
+            self.naming_profile_target.clone(),
+            self.execution_wake.callback(),
+        ) {
+            Ok(job) => {
+                self.locale.job = Some(job);
+                self.locale.preferences = Some(pending);
+                Ok(())
+            }
+            Err(e) => Err((pending, e.to_string())),
+        }
+    }
+    // An abnormal loop exit can bypass the regular poll, even after publication.
+    // Join first: cancelling blindly here could undo only half a committed change.
+    pub(super) fn drain_preferences(&mut self) -> Result<()> {
+        let Some(changes) = self.locale.preferences.take() else {
+            return Ok(());
+        };
+        let mut job = self.locale.job.take().expect("preferences writer");
+        unsafe { changes.settle(self, job.finish()) }
+    }
+
     pub(super) fn display_language_status(&self) -> Status {
         let (last_request_id, last_request_source) = match self
             .naming_document
@@ -199,6 +232,15 @@ impl Application {
         }
         if let Some(result) = self.locale.job.as_mut().and_then(job::Job::poll) {
             let mut pending = self.locale.job.take().expect("polled language job exists");
+            if let Some(changes) = self.locale.preferences.take() {
+                let result = changes.settle(self, result);
+                if result.is_err() {
+                    self.exit_requested.set(false);
+                }
+                let _ = self.reference_result(result, true);
+                self.execution_wake.callback()();
+                return;
+            }
             let outcome = match result {
                 Ok(completed) => {
                     self.naming_document = completed.source.document().clone();

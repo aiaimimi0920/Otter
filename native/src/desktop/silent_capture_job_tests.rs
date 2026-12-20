@@ -91,6 +91,8 @@ fn new_silent_request_releases_offline_image_and_rejects_posted_pin() {
         };
         let weak = image.pixels.downgrade();
         silent_ocr_job::start(doc.window.0, &doc.state, image, POINT { x: -40, y: -70 });
+        silent_ocr_job::test_wait_finished();
+        silent_ocr_job::poll(doc.window.0, &doc.state);
         assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Warning);
         let previous = Ticket::get();
         assert!(weak.upgrade().is_some());

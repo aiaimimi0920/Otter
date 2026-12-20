@@ -150,7 +150,7 @@ pub(super) unsafe fn draw_cached(
     Ok(())
 }
 
-pub(super) unsafe fn measure(text: &TextAnnotation) -> Result<Point> {
+pub(crate) unsafe fn measure(text: &TextAnnotation) -> Result<Point> {
     let layout = layout(text, 1.0, 1_000_000.0, 1_000_000.0)?;
     measured(text, &layout)
 }

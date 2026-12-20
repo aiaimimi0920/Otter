@@ -238,3 +238,146 @@ fn application_restores_1_to_1_size_at_clamped_capture_origin_and_drags_full_res
         drop(serial);
     }
 }
+
+#[test]
+fn application_persists_non_destructive_vectors_on_pin_close_restores_live_editor_and_prunes_on_clear(
+) {
+    use crate::{editor::Tool, text_annotation::TextAnnotation, viewport::Point};
+    unsafe {
+        let serial = crate::loom_bridge_client::tests::execution_job::SERIAL
+            .lock()
+            .unwrap();
+        let _com = crate::desktop::Apartment::new().unwrap();
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let initial =
+            DocumentWindow::create(instance, State::new(None, false).unwrap(), false).unwrap();
+        let mut app = Application::new(instance, initial);
+        let fixture = Root::new();
+        let root = fixture.path().to_path_buf();
+        app.capture_history.install(Some(root.clone()));
+        app.capture_history.shutdown();
+
+        let src = pattern_image(320, 180);
+        let mut captured =
+            crate::desktop::open_image::PreparedDocument::from_image(src.clone(), true).unwrap();
+        captured.record_history = true;
+        let meta =
+            crate::capture_job::Context::region(None, 320, 180, "gdi").metadata(false, false);
+        captured.capture_source =
+            Some(crate::desktop::canvas::CaptureSource::from_session(&meta.to_string()).unwrap());
+        app.add_prepared(vec![captured], false).unwrap();
+        app.capture_history.poll(); // Close while the encoder owns the capture.
+
+        // Annotate the live captured pin with arrow + text + serial badge + spotlight dim.
+        let pin_doc = app.documents.last().unwrap();
+        let pin_hwnd = pin_doc.window.0;
+        {
+            let mut canvas = pin_doc.state.canvas.borrow_mut();
+            canvas
+                .editor
+                .begin(Tool::Arrow, Point { x: 20.0, y: 20.0 })
+                .unwrap();
+            canvas.editor.extend(Point { x: 140.0, y: 80.0 }).unwrap();
+            assert!(canvas.editor.commit());
+            let text = TextAnnotation::new("Editable Note", "Segoe UI", 18.0, false).unwrap();
+            let size = crate::desktop::measure_annotation_text(&text).unwrap();
+            canvas
+                .editor
+                .insert_text(Point { x: 30.0, y: 100.0 }, size, text)
+                .unwrap();
+            canvas
+                .editor
+                .insert_serial(Point { x: 200.0, y: 60.0 }, 16.0, "Segoe UI")
+                .unwrap();
+            canvas.editor.set_spotlight_percent(45).unwrap();
+        }
+        crate::desktop::application::chrome::close_pin(pin_hwnd, &pin_doc.state);
+        app.capture_history.shutdown();
+
+        let shot = app.capture_history.view.borrow().data.screenshots[0].clone();
+        let first_digest = shot
+            .vector_digest
+            .clone()
+            .expect("closing annotated pin must persist vector digest");
+        assert!(
+            shot.pending_vectors.is_none(),
+            "flushed vector bytes must not stay resident in RAM"
+        );
+        let first_vec_path = originals::dir(&root).join(format!("{first_digest}.vec.json"));
+        assert!(
+            first_vec_path.is_file(),
+            "vector sidecar must exist on disk"
+        );
+
+        // Reopen from history and verify full editable vector editor + base layers + exact capture identity.
+        let origin = crate::desktop::capture_history_ui::origin(&app.documents[0].state);
+        let thumb = crate::capture_history::image::decode_preview(&shot.thumbnail)
+            .unwrap()
+            .image;
+        for corrupt_original in [true, false] {
+            let mut damaged = shot.clone();
+            if corrupt_original {
+                damaged.pending_original = Some(vec![1].into());
+            } else {
+                damaged.vector_digest = Some(originals::digest(b"broken"));
+                damaged.pending_vectors = Some(b"broken".to_vec().into());
+            }
+            let mut view = crate::desktop::capture_history_ui::View::default();
+            view.profile_root = Some(root.clone());
+            view.screenshot(damaged);
+            let batch = restore::snapshot(
+                app.documents[0].window.0,
+                &view,
+                vec![(shot.key.clone(), thumb.clone())],
+            )
+            .unwrap();
+            assert!(batch.prepare(&AtomicBool::new(false)).is_err());
+        }
+        app.apply_history(&origin, Action::Reuse(shot.key.clone(), thumb.clone()))
+            .unwrap();
+        let source = &app.documents[0];
+        crate::desktop::open_job::finish(source.window.0, &source.state, true);
+        app.pending_windows(false).unwrap();
+        let reopened = app.documents.last().unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            reopened.state.history_key.borrow().as_ref().unwrap(),
+            &shot.key
+        ));
+        {
+            let mut canvas = reopened.state.canvas.borrow_mut();
+            let image = canvas
+                .image
+                .as_ref()
+                .expect("restored pin must keep base image");
+            assert_eq!((image.width, image.height), (320, 180));
+            assert!(canvas.editor.layers().is_some());
+            assert_eq!(canvas.editor.elements().len(), 3);
+            assert_eq!(canvas.editor.elements()[0].tool, Tool::Arrow);
+            assert_eq!(
+                canvas.editor.elements()[1].text.as_ref().unwrap().content(),
+                "Editable Note"
+            );
+            assert_eq!(canvas.editor.elements()[2].tool, Tool::Serial);
+            assert_eq!(canvas.editor.spotlight_percent(), 45);
+            // Re-edit the restored pin and clear all annotations; closing must prune old sidecar.
+            assert!(canvas.editor.remove_many(&[0, 1, 2]).unwrap());
+            canvas.editor.set_spotlight_percent(60).unwrap();
+        }
+        crate::desktop::application::chrome::close_pin(reopened.window.0, &reopened.state);
+        app.capture_history.shutdown();
+
+        assert!(
+            app.capture_history.view.borrow().data.screenshots[0]
+                .vector_digest
+                .is_none(),
+            "clearing all vectors must clear vector_digest"
+        );
+        assert!(
+            !first_vec_path.exists(),
+            "pruned vector sidecar must be removed from disk"
+        );
+
+        app.shutdown();
+        drop(serial);
+    }
+}

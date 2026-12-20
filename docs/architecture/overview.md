@@ -46,7 +46,14 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 - Secondary dialogs retain native HWND focus, editing and IME behind shared dark
   field frames and segment tracks. Preferences from naming, cache, and recycle
-  entry points share one validated draft and use the existing settings save path.
+  entry points share one validated draft. The outer loop owns popup dispatch; monitor changes
+  retire the active dropdown and rebind native edit fonts before the old fonts are released.
+  Profile changes use the language save worker; shutdown settles pending writes and
+  library clears wait for success. Release checks and staging return through a window-owned
+  receiver. Closing it cancels further socket I/O, including proxy and TLS handshakes.
+  Only confirmed exit starts replacement; a failed launch restores the previous
+  executable and hook or retains recovery copies. Local OCR binds text to
+  a display revision and retains only geometry for snapping across annotation changes.
 
 - A confirmed two-pin comparison resolves the compiled-in `otter.bundled.pixel-compare.v1` Art definition. Its `before` and `after` inputs are flattened independently, and only its committed `output_image` heat map is paired with `before` in a protected comparison window. The separate A/B Art preview shows its divider within the result pin, not in that window.
 

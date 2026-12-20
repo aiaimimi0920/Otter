@@ -72,11 +72,19 @@ pub(super) unsafe fn verify(app: &mut Application) -> Result<()> {
 
 impl Application {
     pub(super) unsafe fn close_requested(&mut self) -> bool {
-        self.close_requested_automatically_with_notify(|app, message| {
+        let closed = self.close_requested_automatically_with_notify(|app, message| {
             if let Some(doc) = app.documents.iter().find(|doc| doc.is_alive()) {
                 app.save_message(&doc.state.unit_id, message, true);
             }
-        })
+        });
+        if !closed
+            && !self.exit_requested.get()
+            && !self.exit_after_save
+            && !self.checkpoint_exit_waiting()
+        {
+            self.staged_update = None;
+        }
+        closed
     }
 
     pub(super) unsafe fn close_requested_automatically_with_notify(
@@ -119,7 +127,19 @@ impl Application {
             // application-owned. The existing output deadline drives reaping.
             return false;
         }
-        if let Some(ready) = self.finish_checkpoint_exit() {
+        let checkpoint = self.finish_checkpoint_exit();
+        // Normal exit is best effort, but accepting an update is not consent to lose edits.
+        // Consume a failed final checkpoint before dropping the isolated staging directory.
+        if self.staged_update.is_some()
+            && (self.checkpoint_writes_stopped() || self.workspace_checkpoint.is_none())
+            && self.save_status() != save_state::Status::Unchanged
+        {
+            self.exit_requested.set(false);
+            self.staged_update = None;
+            notify(self, crate::ui_text::text("app-exit-autosave-unavailable"));
+            return false;
+        }
+        if let Some(ready) = checkpoint {
             return ready && self.close_confirmed();
         }
         if !self.exit_requested.get() {
@@ -185,7 +205,7 @@ impl Application {
         match result {
             Ok(true) => false,
             Ok(false) => self.close_confirmed(),
-            Err(error) if automatic => {
+            Err(error) if automatic && self.staged_update.is_none() => {
                 eprintln!("native-exit-checkpoint-skipped: {error}");
                 self.close_confirmed()
             }
@@ -203,6 +223,14 @@ impl Application {
         }
     }
     unsafe fn close_confirmed(&mut self) -> bool {
+        if let Some(stage) = self.staged_update.take() {
+            if let Err(error) = stage.launch() {
+                if let Some(doc) = self.documents.iter().find(|doc| doc.is_alive()) {
+                    self.save_message(&doc.state.unit_id, &error, true);
+                }
+                return false;
+            }
+        }
         self.exit_committed = true;
         self.checkpoint_exiting();
         // Saving/checkpointing has completed; from here, driver or restore waits must not leave a windowless host resident forever.

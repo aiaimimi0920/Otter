@@ -45,6 +45,35 @@ fn png() -> crate::pixels::Pixels {
     .into()
 }
 #[test]
+fn manual_cleanup_honors_cancellation_and_preserves_active_leases_and_foreign_files() {
+    let dir = Directory::new();
+    let cancel = AtomicBool::new(false);
+    let owned = stage(&dir.0, "owned", png(), &cancel)
+        .unwrap()
+        .commit(&cancel)
+        .unwrap();
+    let (leased, lease) = stage(&dir.0, "leased", png(), &cancel)
+        .unwrap()
+        .commit_leased(&cancel)
+        .unwrap();
+    let foreign = dir.cache().join("other.png");
+    fs::write(&foreign, b"untouched").unwrap();
+    cancel.store(true, Ordering::Release);
+    assert_eq!(
+        clear_unlocked(&dir.0, &cancel).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    assert!(owned.is_file() && leased.is_file());
+    cancel.store(false, Ordering::Release);
+    assert_eq!(clear_unlocked(&dir.0, &cancel).unwrap().0, 1);
+    assert!(!owned.exists() && leased.is_file());
+    drop(lease);
+    assert_eq!(clear_unlocked(&dir.0, &cancel).unwrap().0, 1);
+    assert!(!leased.exists());
+    assert_eq!(fs::read(foreign).unwrap(), b"untouched");
+}
+
+#[test]
 fn cache_lock_wait_is_cancellable_without_releasing_another_owner() {
     let directory = Directory::new();
     let first = stage(&directory.0, "held", png(), &AtomicBool::new(false)).unwrap();

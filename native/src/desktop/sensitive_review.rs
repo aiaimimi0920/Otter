@@ -26,12 +26,19 @@ pub(super) unsafe fn auto_redact(hwnd: HWND, state: &State) -> Result<()> {
     extension_document::observe(state);
     let found = {
         let doc = state.extension_document.borrow();
-        Proof::local_payload(state, &doc).and_then(|data| areas(state, data))
+        Proof::local_payload(state, &doc)
+            .and_then(|data| areas(state, data))
+            .or_else(|| {
+                super::local_ocr_job::cached_payload(state).and_then(|data| areas(state, &data))
+            })
     };
     if let Some(lines) = found {
         return finish(hwnd, state, lines);
     }
     if super::extension_commands::request_mask(hwnd, state)? {
+        return Ok(());
+    }
+    if super::local_ocr_job::start_mask(hwnd, state) {
         return Ok(());
     }
     notice(hwnd, state, tr("review-ocr-offline"))

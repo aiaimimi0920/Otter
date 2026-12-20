@@ -18,6 +18,7 @@ pub(super) unsafe fn complete(hwnd: HWND, state: &State, id: usize) -> bool {
         desktop::crop_apply::TIMER => desktop::crop_apply::poll(hwnd, state),
         desktop::rasterize_input::TIMER => desktop::rasterize_input::poll(hwnd, state),
         desktop::silent_ocr_job::TIMER => desktop::silent_ocr_job::poll(hwnd, state),
+        desktop::local_ocr_job::TIMER => desktop::local_ocr_job::poll(hwnd, state),
         desktop::silent_quick_save::TIMER => desktop::silent_quick_save::poll(hwnd, state),
         _ => return false,
     }
@@ -41,4 +42,5 @@ pub(super) unsafe fn cancel_all(hwnd: HWND, state: &State) {
     state.flip_job.borrow().cancel();
     desktop::crop_apply::cancel(state);
     desktop::open_job::cancel(state);
+    desktop::local_ocr_job::retire(Some(hwnd));
 }

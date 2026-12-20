@@ -8,8 +8,50 @@ pub(crate) mod image;
 pub(crate) mod originals;
 #[path = "capture_history_store.rs"]
 pub(crate) mod store;
-pub(crate) const LIMIT: usize = 24;
-pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
+#[path = "capture_history_vectors.rs"]
+pub(crate) mod vectors;
+pub(crate) const COLOR_LIMIT: usize = 24;
+pub(crate) const LIMIT: usize = 200;
+pub(crate) const MAX_BYTES: usize = 24 * 1024 * 1024;
+pub(crate) const MAX_OCR_TEXT_CHARS: usize = 1024;
+const MAX_SOURCE_APP_CHARS: usize = 128;
+
+pub(crate) fn normalize_ocr_snippet(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = 0usize;
+    let mut pending_space = false;
+    for ch in raw.chars() {
+        if ch.is_control() && !ch.is_whitespace() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            if chars + 1 >= MAX_OCR_TEXT_CHARS {
+                break;
+            }
+            out.push(' ');
+            chars += 1;
+            pending_space = false;
+        }
+        if chars >= MAX_OCR_TEXT_CHARS {
+            break;
+        }
+        out.push(ch);
+        chars += 1;
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+pub(crate) fn normalize_source_app(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed.chars().take(MAX_SOURCE_APP_CHARS).collect())
+}
 
 #[derive(Clone, Serialize)]
 pub(crate) struct Rgb {
@@ -52,10 +94,18 @@ pub(crate) struct Screenshot {
     pub monitors: Vec<[i32; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ocr_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_app: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vector_digest: Option<String>,
     #[serde(skip)]
     pub preview: Option<image::Preview>,
     #[serde(skip)]
     pub pending_original: Option<crate::pixels::Pixels>,
+    #[serde(skip)]
+    pub pending_vectors: Option<crate::pixels::Pixels>,
     #[serde(skip)]
     pub key: std::sync::Arc<()>,
 }
@@ -70,8 +120,11 @@ otter_core::impl_json_object! {
         def "region" => region: Option<[i32; 4]>,
         def "monitors" => monitors: Vec<[i32; 4]>,
         def "original_digest" => original_digest: Option<String>,
+        def "ocr_text" => ocr_text: Option<String>,
+        def "source_app" => source_app: Option<String>,
+        def "vector_digest" => vector_digest: Option<String>,
     }
-    skip { preview, pending_original, key }
+    skip { preview, pending_original, pending_vectors, key }
 }
 impl Screenshot {
     pub fn capture_origin(&self) -> Option<[i32; 2]> {
@@ -130,8 +183,20 @@ impl Data {
                 .filter_map(|(i, c)| q.matches(&format!("{} {}", c.hex, date(c.at))).then_some(i)),
         );
         shots.extend(self.screenshots.iter().enumerate().filter_map(|(i, s)| {
-            q.matches(&format!("{} {}×{} {}", s.id, s.width, s.height, date(s.at)))
-                .then_some(i)
+            let app = s.source_app.as_deref().unwrap_or("");
+            let ocr = s.ocr_text.as_deref().unwrap_or("");
+            q.matches(&format!(
+                "{} {}×{} {}x{} {} {} {}",
+                s.id,
+                s.width,
+                s.height,
+                s.width,
+                s.height,
+                date(s.at),
+                app,
+                ocr
+            ))
+            .then_some(i)
         }));
     }
     pub fn color(&mut self, color: Color, at: u64) {
@@ -149,7 +214,7 @@ impl Data {
                 at,
             },
         );
-        self.colors.truncate(LIMIT);
+        self.colors.truncate(COLOR_LIMIT);
     }
     pub fn screenshot(&mut self, entry: Screenshot) {
         self.screenshots.retain(|old| old.id != entry.id);
@@ -175,7 +240,7 @@ impl Data {
         prepare: impl Fn(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
         if bytes.len() > MAX_BYTES {
-            return Err("History exceeds 8 MiB".into());
+            return Err("History exceeds 24 MiB".into());
         }
         let mut root: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
             crate::json_utf8::from_slice(bytes).map_err(|_| "History contains malformed JSON")?;
@@ -207,7 +272,7 @@ impl Data {
                     continue;
                 }
                 data.colors.push(entry);
-                if data.colors.len() == LIMIT {
+                if data.colors.len() == COLOR_LIMIT {
                     break;
                 }
             }
@@ -236,6 +301,11 @@ impl Data {
                 entry.original_digest = entry
                     .original_digest
                     .filter(|key| originals::valid_digest(key));
+                entry.vector_digest = entry
+                    .vector_digest
+                    .filter(|key| originals::valid_digest(key));
+                entry.ocr_text = entry.ocr_text.as_deref().and_then(normalize_ocr_snippet);
+                entry.source_app = entry.source_app.as_deref().and_then(normalize_source_app);
                 // Older versions may save a large-image fallback; the decoder scales first and never allocates the entire large image.
                 if !entry.thumbnail.starts_with("data:image/") {
                     continue;

@@ -113,6 +113,42 @@ fn flyout_hwnd_neither_takes_focus_nor_capture() {
             Some(LPARAM(0)),
         );
         assert_eq!(win.model.borrow().queued_wheel, -120);
+
+        // Switching across History / Recent / Favorites reuses the exact same HWND without flicker.
+        let mut win = win;
+        let original_hwnd = win.handle();
+        let model = std::rc::Rc::downgrade(&win.model);
+        let expected_dpi = win.model.borrow().dpi;
+        for (lib, top) in [(1, 128), (2, 156), (0, 100)] {
+            win.retarget(
+                RECT {
+                    left: 100,
+                    top,
+                    right: 400,
+                    bottom: top + 28,
+                },
+                lib,
+                Default::default(),
+            )
+            .unwrap();
+            assert_eq!(win.handle(), original_hwnd);
+            assert_eq!(win.lib, lib);
+            assert_eq!(win.model.borrow().lib, lib);
+            assert!(win.model.borrow().query.is_empty());
+            win.model.borrow_mut().query = "keep".into();
+            let mut moved = win.anchor;
+            moved.top += 1;
+            win.model.borrow_mut().dpi = expected_dpi + 24;
+            win.retarget(moved, lib, Default::default()).unwrap();
+            assert_eq!(win.model.borrow().dpi, expected_dpi);
+            win.redraw();
+            let _ = UpdateWindow(original_hwnd);
+            assert_eq!(win.model.borrow().query, "keep");
+            assert_eq!(win.handle(), original_hwnd);
+        }
+        drop(win);
+        assert!(!IsWindow(Some(original_hwnd)).as_bool());
+        assert!(model.upgrade().is_none());
     });
 }
 

@@ -134,7 +134,9 @@ impl Application {
             account_projection: Default::default(),
             projection_edit: Default::default(),
             recycle_maintenance_pending: false,
+            pending_library_clears: Default::default(),
             recycle_policy: Default::default(),
+            runtime_prefs: Default::default(),
             saved_state: None,
             exit_after_save: false,
             exit_saved: None,
@@ -153,6 +155,7 @@ impl Application {
             modals,
             exit_requested,
             exit_committed: false,
+            staged_update: None,
             session_end,
         }
     }

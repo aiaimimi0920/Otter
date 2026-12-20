@@ -173,4 +173,64 @@ impl Application {
         }
         Ok(document)
     }
+
+    #[cold]
+    #[inline(never)]
+    unsafe fn show_creation_error(
+        &self,
+        source: &crate::workspace_id::UnitId,
+        key: &'static str,
+        error: &windows::core::Error,
+    ) {
+        if let Some(source) = self.source_window(source) {
+            crate::desktop::modal_message::show(
+                Some(source),
+                &HSTRING::from(crate::ui_text::format(
+                    key,
+                    &[("error", error.to_string().into())],
+                )),
+                w!("Otter"),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+    }
+
+    #[inline(never)]
+    pub(super) unsafe fn flush_pending_window_creations(&mut self, visible: bool) -> Result<()> {
+        let requests: Vec<_> = self
+            .documents
+            .iter()
+            .filter(|document| document.state.new_window.replace(false))
+            .map(|document| document.state.unit_id.clone())
+            .collect();
+        for source in requests {
+            if let Err(error) = self.add_window(visible) {
+                if !visible {
+                    return Err(error);
+                }
+                self.show_creation_error(&source, "action-new-window-failed", &error);
+            }
+        }
+        let pins: Vec<_> = self
+            .documents
+            .iter()
+            .filter_map(|document| {
+                document
+                    .state
+                    .new_pin
+                    .borrow_mut()
+                    .take()
+                    .map(|pin| (document.state.unit_id.clone(), pin))
+            })
+            .collect();
+        for (source, pins) in pins {
+            if let Err(error) = self.add_prepared(pins, visible) {
+                if !visible {
+                    return Err(error);
+                }
+                self.show_creation_error(&source, "action-new-pin-failed", &error);
+            }
+        }
+        Ok(())
+    }
 }

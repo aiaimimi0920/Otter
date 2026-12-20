@@ -24,6 +24,30 @@ pub(super) struct Job {
     worker: Option<JoinHandle<Result<Completed, Outcome>>>,
 }
 impl Job {
+    pub(super) fn preferences(
+        source: Option<Arc<Source>>,
+        document: Document,
+        target: Option<PathBuf>,
+        notify: crate::desktop::loom_execution_signal::Notify,
+    ) -> std::io::Result<Self> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (ready, worker) = spawn_settings_save(
+            "otter-preferences",
+            source,
+            document,
+            target,
+            &cancel,
+            None,
+            notify,
+        )?;
+        Ok(Self {
+            remote: None,
+            cancel,
+            ready,
+            worker: Some(worker),
+        })
+    }
+
     pub(super) fn start(
         source: Option<Arc<Source>>,
         document: Arc<Document>,
@@ -75,11 +99,14 @@ impl Job {
         if !self.worker.as_ref()?.is_finished() {
             return None;
         }
-        Some(
-            self.worker.take()?.join().unwrap_or_else(|_| {
-                Err(Outcome::Failed("Display-language worker panicked".into()))
-            }),
-        )
+        Some(self.finish())
+    }
+    pub(super) fn finish(&mut self) -> Result<Completed, Outcome> {
+        self.worker
+            .take()
+            .expect("pending settings worker")
+            .join()
+            .unwrap_or_else(|_| Err(Outcome::Failed("Display-language worker panicked".into())))
     }
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.worker.as_ref()?;

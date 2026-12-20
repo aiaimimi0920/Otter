@@ -108,6 +108,7 @@ impl Document {
         document.ruler_options()?;
         document.pin_opacity_floor_locked()?;
         document.last_tool_profiles()?;
+        document.local_runtime_prefs()?;
         Ok(document)
     }
 
@@ -327,6 +328,11 @@ mod rulers;
 pub use rulers::RulerOptions;
 #[path = "app_settings_beautify.rs"]
 mod beautify;
+#[path = "app_settings_network.rs"]
+mod network;
+pub use network::{
+    LocalRuntimePrefs, LogLevel, ProxyMode, ProxyProtocol, ProxySettings, MAX_PROXY_ADDRESS_LEN,
+};
 #[path = "app_settings_pin_interaction.rs"]
 mod pin_interaction;
 #[path = "app_settings_pin_opacity.rs"]

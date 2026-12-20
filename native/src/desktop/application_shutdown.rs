@@ -2,14 +2,21 @@
 use super::*;
 impl Application {
     pub(super) fn shutdown(&mut self) {
+        if let Err(error) = self.drain_preferences() {
+            self.error.get_or_insert(error);
+        }
         crate::desktop::capture_countdown::cancel();
         crate::desktop::silent_ocr_job::shutdown();
+        crate::desktop::local_ocr_job::shutdown();
         crate::desktop::silent_quick_save::shutdown();
         unsafe {
             crate::desktop::silent_capture_toast::shutdown();
             self.chrome.close();
         }
         self.close_history_window();
+        for doc in &self.documents {
+            crate::desktop::capture_history_ui::sync_annotations(&doc.state);
+        }
         crate::desktop::device_authorization_ui::share::shutdown(&self.authorization);
         self.capture_history.shutdown();
         self.local_loom.shutdown();

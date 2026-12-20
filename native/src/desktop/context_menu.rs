@@ -265,7 +265,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         | super::crop_input::STRIP_CUT
         | super::crop_input::STRIP_INSERT
         | super::crop_input::RESET => super::crop_input::command(hwnd, state, command),
-        0x47 => super::blur_input::start(hwnd, state),
+        0x47 => {
+            super::blur_input::start(hwnd, state);
+            super::local_ocr_job::warm_cache(hwnd, state);
+        }
         EDIT_TEXT => super::text_input::edit_selected(hwnd, state),
         super::text_font::COMMAND => {
             super::text_font::show(hwnd, state);
@@ -369,9 +372,12 @@ unsafe fn execute_canvas_command(hwnd: HWND, state: &State, command: usize) -> R
             state.canvas.borrow_mut().restyle_target();
         }
         super::tool_commands::SOLID_REDACT => {
-            let mut canvas = state.canvas.borrow_mut();
-            state.appearance.sync_to_canvas(&mut canvas);
-            canvas.select_solid_redact();
+            {
+                let mut canvas = state.canvas.borrow_mut();
+                state.appearance.sync_to_canvas(&mut canvas);
+                canvas.select_solid_redact();
+            }
+            super::local_ocr_job::warm_cache(hwnd, state);
         }
         super::tool_commands::CALLOUT => {
             let mut canvas = state.canvas.borrow_mut();
@@ -380,9 +386,14 @@ unsafe fn execute_canvas_command(hwnd: HWND, state: &State, command: usize) -> R
         }
         key => {
             if let Some(tool) = tool_for_command(key) {
-                let mut canvas = state.canvas.borrow_mut();
-                state.appearance.sync_to_canvas(&mut canvas);
-                canvas.select_tool(tool);
+                {
+                    let mut canvas = state.canvas.borrow_mut();
+                    state.appearance.sync_to_canvas(&mut canvas);
+                    canvas.select_tool(tool);
+                }
+                if tool == crate::editor::Tool::Mosaic {
+                    super::local_ocr_job::warm_cache(hwnd, state);
+                }
             }
         }
     }

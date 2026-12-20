@@ -11,6 +11,7 @@ pub(super) struct Cache {
     catalog: Weak<Snapshot>,
     stamp: Option<Stamp>,
     missing: bool,
+    local_ocr: Option<u64>,
     language_redraw: bool,
     pub(super) bake: super::translation_bake_job::Owner,
 }
@@ -19,27 +20,31 @@ impl Cache {
         &self,
         catalog: Option<&Arc<Snapshot>>,
         document: &extension_document::Owner,
+        local_ocr: Option<u64>,
     ) -> bool {
         let same = match catalog {
             Some(snapshot) => self.catalog.ptr_eq(&Arc::downgrade(snapshot)),
             None => self.missing,
         };
-        same && self
-            .stamp
-            .as_ref()
-            .is_some_and(|stamp| stamp.same_attachments(document))
+        same && self.local_ocr == local_ocr
+            && self
+                .stamp
+                .as_ref()
+                .is_some_and(|stamp| stamp.same_attachments(document))
     }
 }
 pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
     extension_document::observe(state);
     let snapshot = state.extensions.borrow().snapshot.clone();
+    let local_token = super::local_ocr_job::overlay_token(state);
     let document = state.extension_document.borrow();
     let mut cache = state.extension_overlay.borrow_mut();
-    if cache.matches(snapshot.as_ref(), &document) {
+    if cache.matches(snapshot.as_ref(), &document, local_token) {
         drop(cache);
         drop(document);
         return refresh_language(hwnd, state);
     }
+    let local_visual = local_token.and_then(|_| super::local_ocr_job::visible_visual(state));
     let mut canvas = state.canvas.borrow_mut();
     cache.bake.revoke();
     canvas.translation_preparing = false;
@@ -49,14 +54,22 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
     cache.catalog = snapshot.as_ref().map(Arc::downgrade).unwrap_or_default();
     cache.stamp = Some(document.stamp());
     cache.missing = snapshot.is_none();
+    cache.local_ocr = local_token;
     cache.language_redraw = false;
     let result = if let Some(revision) = document.revision() {
         crate::surface_viewport::Viewport::from_window(hwnd)
             .and_then(|viewport| {
-                extension_visuals::Views::prepare(
-                    extension_visual::project(snapshot.as_deref(), &document.store, revision),
-                    viewport.logical(),
-                )
+                let mut visuals =
+                    extension_visual::project(snapshot.as_deref(), &document.store, revision);
+                if !visuals
+                    .iter()
+                    .any(|v| v.plugin == extension_visual::OCR && !v.placeholder)
+                {
+                    if let Some(local) = local_visual {
+                        visuals.push(local);
+                    }
+                }
+                extension_visuals::Views::prepare(visuals, viewport.logical())
             })
             .map(|views| {
                 let frame = state.resolved_display.borrow();
@@ -109,11 +122,12 @@ pub(super) unsafe fn refresh_language(hwnd: HWND, state: &State) -> Result<bool>
     let views = {
         let snapshot = state.extensions.borrow();
         let document = state.extension_document.borrow();
-        if !state
-            .extension_overlay
-            .borrow()
-            .matches(snapshot.snapshot.as_ref(), &document)
-        {
+        let local_token = super::local_ocr_job::overlay_token(state);
+        if !state.extension_overlay.borrow().matches(
+            snapshot.snapshot.as_ref(),
+            &document,
+            local_token,
+        ) {
             return Ok(false);
         }
         let canvas = state.canvas.borrow();
@@ -149,18 +163,24 @@ fn redraw_language(
     Ok(true)
 }
 pub(super) fn current(state: &State) -> bool {
+    let local_token = super::local_ocr_job::overlay_token(state);
     let cache = state.extension_overlay.borrow();
-    cache.catalog.upgrade().is_some_and(|catalog| {
+    let remote = cache.catalog.upgrade().is_some_and(|catalog| {
         state
             .extensions
             .borrow()
             .snapshot
             .as_ref()
             .is_some_and(|s| Arc::ptr_eq(s, &catalog))
-    }) && cache
-        .stamp
-        .as_ref()
-        .is_some_and(|s| s.same_attachments(&state.extension_document.borrow()))
+    });
+    let local =
+        cache.missing && state.extensions.borrow().snapshot.is_none() && local_token.is_some();
+    (remote || local)
+        && cache.local_ocr == local_token
+        && cache
+            .stamp
+            .as_ref()
+            .is_some_and(|s| s.same_attachments(&state.extension_document.borrow()))
 }
 pub(super) fn available(state: &State, translation: bool) -> bool {
     super::extension_commands::available(state, translation)

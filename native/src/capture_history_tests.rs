@@ -44,16 +44,17 @@ fn colors_deduplicate_refresh_and_cap_independently_of_screenshots() {
 #[test]
 fn same_screenshot_id_replaces_distinct_ids_coexist_and_remove_only_touches_history() {
     let mut data = Data::default();
-    for index in 0..30 {
+    let total = (LIMIT + 6) as u64;
+    for index in 0..total {
         data.screenshot(image::capture(index.to_string(), &image(1, 1), index).unwrap());
     }
-    assert_eq!(data.screenshots.len(), 24);
-    data.screenshot(image::capture("10".into(), &image(1, 1), 99).unwrap());
+    assert_eq!(data.screenshots.len(), LIMIT);
+    data.screenshot(image::capture("10".into(), &image(1, 1), 999).unwrap());
     assert_eq!(data.screenshots[0].id, "10");
-    assert_eq!(data.screenshots[0].at, 99);
+    assert_eq!(data.screenshots[0].at, 999);
     assert!(data.remove("10"));
     assert!(!data.remove("10"));
-    assert_eq!(data.screenshots.len(), 23);
+    assert_eq!(data.screenshots.len(), LIMIT - 1);
 }
 #[test]
 fn thumbnail_is_240_rounding_aspect_preserving_never_upscales_and_keeps_original_dimensions() {
@@ -284,4 +285,156 @@ fn temporary_preview_failure_followed_by_new_color_save_preserves_existing_scree
         original.screenshots[0].thumbnail
     );
     assert!(image::decode_preview(&restored.screenshots[0].thumbnail).is_ok());
+}
+#[test]
+fn ocr_and_source_app_metadata_round_trips_sanitizes_and_matches_search_filter() {
+    use otter_core::library_search_filter::Query;
+    let _com = Com::new();
+    assert_eq!(
+        normalize_ocr_snippet("  Error\t404\r\nNot\x07Found  "),
+        Some("Error 404 NotFound".into())
+    );
+    assert_eq!(normalize_ocr_snippet(" \t\r\n "), None);
+    let long = "a".repeat(MAX_OCR_TEXT_CHARS + 50);
+    assert_eq!(
+        normalize_ocr_snippet(&long).unwrap().chars().count(),
+        MAX_OCR_TEXT_CHARS
+    );
+
+    let fixture = store::fixture::Root::new();
+    let root = fixture.path();
+    let (mut store, mut data) = store::Store::open(root).unwrap();
+    let mut first = image::capture_entry(
+        "shot-a".into(),
+        &image(2, 1),
+        10,
+        None,
+        None,
+        Vec::new(),
+        Some("Code.exe".into()),
+    )
+    .unwrap();
+    first.ocr_text = normalize_ocr_snippet("Invoice #2026-09 Total 980");
+    let second = image::capture("shot-b".into(), &image(4, 2), 20).unwrap();
+    data.screenshot(first);
+    data.screenshot(second);
+    let flushed = store.save(&data).unwrap();
+    assert_eq!(flushed.originals.len(), 2);
+    drop(store);
+
+    let (_, restored) = store::Store::open(root).unwrap();
+    assert_eq!(restored.screenshots.len(), 2);
+    let (mut colors, mut shots) = (Vec::new(), Vec::new());
+    restored.filter(
+        &Query::new("code.exe invoice 2026"),
+        &mut colors,
+        &mut shots,
+    );
+    assert_eq!(shots, vec![1]);
+    restored.filter(&Query::new("4x2"), &mut colors, &mut shots);
+    assert_eq!(shots, vec![0]);
+
+    let bad_vec = serde_json::json!({
+        "screenshots": [{
+            "id": "bad-vec",
+            "thumbnail": restored.screenshots[0].thumbnail,
+            "width": 2,
+            "height": 1,
+            "at": 1,
+            "vector_digest": "../escape",
+            "ocr_text": "hello\nworld",
+            "source_app": "bad\x07app"
+        }]
+    });
+    let decoded = Data::decode(&serde_json::to_vec(&bad_vec).unwrap()).unwrap();
+    assert_eq!(decoded.screenshots[0].vector_digest, None);
+    assert_eq!(decoded.screenshots[0].source_app, None);
+    assert_eq!(
+        decoded.screenshots[0].ocr_text.as_deref(),
+        Some("hello world")
+    );
+}
+
+#[test]
+fn two_hundred_noisy_previews_fit_the_history_budget() {
+    let _com = Com::new();
+    let mut seed = 123456u32;
+    let pixels: Vec<u8> = (0..240 * 240 * 4)
+        .map(|i| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            if i % 4 == 3 {
+                255
+            } else {
+                (seed >> 24) as u8
+            }
+        })
+        .collect();
+    let photo = crate::image_decode::Image {
+        width: 240,
+        height: 240,
+        pixels: pixels.into(),
+    };
+    let mut shot = image::capture("test".into(), &photo, 42).unwrap();
+    shot.pending_original = None;
+    let mut data = Data::default();
+    for i in 0..200 {
+        shot.id = format!("photo-{i}");
+        data.screenshot(shot.clone());
+    }
+    let bytes = crate::json_utf8::to_vec(&data).unwrap();
+    assert!(bytes.len() <= MAX_BYTES);
+    assert_eq!(Data::decode(&bytes).unwrap().screenshots.len(), 200);
+}
+
+#[test]
+fn long_profile_publishes_and_reopens_both_history_sidecars() {
+    let _com = Com::new();
+    let fixture = store::fixture::Root::new();
+    let profile = fixture.path().join("长".repeat(120));
+    let shot = image::capture("long".into(), &image(4, 4), 10).unwrap();
+    let png = shot.pending_original.unwrap();
+    let key = shot.original_digest.unwrap();
+    let vector = b"{}";
+    let id = originals::digest(vector);
+    originals::write(&profile, &key, &png).unwrap();
+    vectors::write(&profile, &id, vector).unwrap();
+    assert_eq!(
+        &*originals::raw_png(Some(&profile), Some(&key), None).unwrap(),
+        &*png
+    );
+    assert_eq!(
+        &*vectors::read(Some(&profile), Some(&id), None).unwrap(),
+        vector
+    );
+    originals::prune(&profile, &[]);
+    vectors::prune(&profile, &[]);
+    std::fs::remove_dir(originals::dir(&profile)).unwrap();
+    std::fs::remove_dir(profile).unwrap();
+}
+
+#[test]
+fn pending_sidecars_verify_digest_and_size_and_prune_only_owned_temps() {
+    let _com = Com::new();
+    let fixture = store::fixture::Root::new();
+    let root = fixture.path();
+    let folder = originals::dir(root);
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = image::capture("sample".into(), &image(4, 4), 10).unwrap();
+    let key = shot.original_digest.unwrap();
+    let wrong = originals::digest(b"other");
+    assert!(originals::raw_png(None, Some(&wrong), shot.pending_original.as_ref()).is_none());
+    assert!(vectors::read(None, Some(&wrong), shot.pending_original.as_ref()).is_none());
+    let oversized: crate::pixels::Pixels = vec![0; vectors::MAX_VECTOR_BYTES + 1].into();
+    assert!(vectors::read(None, Some(&originals::digest(&oversized)), Some(&oversized)).is_none());
+    let guid = unsafe { windows::Win32::System::Com::CoCreateGuid().unwrap() };
+    for ext in ["png", "vec.json"] {
+        let temp = folder.join(format!("{key}.{ext}.{guid:?}.tmp"));
+        let other = folder.join(format!("{key}.{ext}.user.tmp"));
+        std::fs::write(&temp, b"temporary").unwrap();
+        std::fs::write(&other, b"user").unwrap();
+        originals::prune(root, &[]);
+        vectors::prune(root, &[]);
+        assert!(!temp.exists(), "{temp:?}");
+        assert!(other.exists());
+    }
 }

@@ -30,6 +30,13 @@ fn assert_default_shader_is_configured_without_execution(stdout: &str) {
 }
 
 #[cfg(any(debug_assertions, feature = "smoke-test"))]
+fn assert_restore_workers(stdout: &str) {
+    assert!(stdout.contains("native-session-context-smoke: cancel-preserved=true stale-rejected=true explicit-installed=true dialogs=false"));
+    assert!(stdout.contains("native-frozen-worker-smoke: worker=true append=true cancel=true stale=true coordinates=true recycle=true reference=true cleanup=true"));
+    assert!(stdout.contains("native-restored-job-smoke: worker=true stale-rejected=true cancel=true publish=true offline=true"));
+}
+
+#[cfg(any(debug_assertions, feature = "smoke-test"))]
 fn assert_paste_placement(stdout: &str) {
     assert!(stdout.lines().any(|line| line == "native-paste-placement-smoke: physical-size=true cascade=true cascade-count=10 current-target=true topmost-target=true hidden-target-excluded=true pending-refresh=true failed-staging=true new-copy-isolated=true clipboard-access=false"));
 }
@@ -74,6 +81,7 @@ fn hidden_window_applies_explicit_settings_renders_and_destroys() {
             == "native-settings-startup: explicit=true applied=true source-readonly=true"));
     settings.unchanged_and_unlocked(CONFIG);
     assert_default_shader_is_configured_without_execution(&stdout);
+    assert_restore_workers(&stdout);
     assert!(stdout.contains("destroyed=true"));
     assert!(
         stdout.contains("native-retirement-smoke:")
@@ -88,7 +96,6 @@ fn hidden_window_applies_explicit_settings_renders_and_destroys() {
     assert!(stdout.contains("native-reference-disk-smoke: create=true update=true copy=true remove=true revision=4 external-conflict=true"));
     assert!(stdout.contains("native-reference-write-smoke: menu=true current-snapshot=true worker=true replace=true remove=true stale=true cancel=true revision-preserved=true"));
     assert!(stdout.contains("native-frozen-menu-smoke: indexed=true scroll-loaded=true selection=true queued=true worker=true appended=true libraries=true"));
-    assert!(stdout.contains("native-frozen-worker-smoke: worker=true append=true cancel=true stale=true coordinates=true recycle=true reference=true cleanup=true"));
     assert!(stdout.contains("native-frozen-append-smoke: append=true old-windows=true topology=true stale-rejected=true recycle-commit=true save=true cleanup=true"));
     assert!(stdout.contains(
         "native-webp-child-smoke: isolated=true pixels=true profile=false network=false"
@@ -102,7 +109,6 @@ fn hidden_window_applies_explicit_settings_renders_and_destroys() {
     assert!(stdout.contains("native-exit-save-ui-smoke: committed=true deferred=true stale-preserved=true queued-preserved=true dialogs=false"));
     assert!(stdout.contains("native-open-session-ui-smoke: menu=true coalesced=true modal=true cancel=true stale=true failed-preserved=true restored=true dialogs=false"));
     assert!(stdout.contains("native-save-open-smoke: deferred=true stale-preserved=true committed=true restored=true dialogs=false"));
-    assert!(stdout.contains("native-session-context-smoke: cancel-preserved=true stale-rejected=true explicit-installed=true dialogs=false"));
     assert!(stdout.lines().any(|line| line == "native-naming-input-smoke: cancel=true invalid-preserved=true shared=true dialogs=false cache=true page-routing=true stale=true modal-blocked=true"));
     assert!(stdout
         .contains("native-save-menu-smoke: locked-save=true coalesced=true save-as-priority=true"));
@@ -171,6 +177,7 @@ fn wic_image_upload_survives_two_paints() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_default_shader_is_configured_without_execution(&stdout);
+    assert_restore_workers(&stdout);
     assert!(stdout.contains("destroyed=true"));
     assert!(
         stdout.contains("native-retirement-smoke:")
@@ -276,6 +283,7 @@ fn transparent_pin_creates_compositor_and_rebuilds_device_resources() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_default_shader_is_configured_without_execution(&stdout);
+    assert_restore_workers(&stdout);
     assert!(stdout.contains("pinned=true"));
     assert!(
         stdout.contains("native-retirement-smoke:")

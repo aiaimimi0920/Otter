@@ -270,3 +270,25 @@ fn real_hotkey_rollback_releases_unsaved_keys_and_keeps_old_auxiliary() {
         close(host.0, &state);
     }
 }
+
+#[test]
+fn preferences_reject_missing_changed_auxiliary_but_allow_suspended_keys() {
+    let previous = Policy::default();
+    let mut next = previous.clone();
+    let id = GLOBAL[1].0;
+    next.bindings.retain(|b| b.action != id);
+    next.bindings.push(crate::shortcut_policy::Binding {
+        action: id.into(),
+        chord: Some(Chord {
+            key: b'9',
+            modifiers: 7,
+        }),
+    });
+    let desired = wanted(&next, true, true, false, false);
+    let mut actual = desired;
+    actual[1] = None;
+    assert!(!bindings_held(&previous, &next, desired, actual));
+    let suspended = wanted(&next, true, true, true, false);
+    assert!(bindings_held(&previous, &next, suspended, suspended));
+    assert!(bindings_held(&previous, &previous, desired, actual));
+}

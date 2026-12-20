@@ -277,13 +277,6 @@ fn admit_staging_total(
         crate::profile_directory::validate(path)?;
     }
     let lock = acquire_lock(&directory.join("cache.lock"), cancel)?;
-    let metadata = lock.metadata()?;
-    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Invalid clipboard cache lock",
-        ));
-    }
     eviction::admit_staging(&directory, incoming_total, policy, cancel)?;
     Ok((directory, lock))
 }
@@ -303,7 +296,18 @@ fn acquire_lock(path: &Path, cancel: &AtomicBool) -> io::Result<File> {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(path)
         {
-            Ok(file) => return Ok(file),
+            Ok(file) => {
+                let metadata = file.metadata()?;
+                if !metadata.is_file()
+                    || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Invalid clipboard cache lock",
+                    ));
+                }
+                return Ok(file);
+            }
             Err(error)
                 if matches!(error.raw_os_error(), Some(32 | 33))
                     && std::time::Instant::now() < deadline =>
@@ -324,6 +328,81 @@ fn check(cancel: &AtomicBool) -> io::Result<()> {
     } else {
         Ok(())
     }
+}
+
+/// Measure regular non-lock payload files in `<profile>/clipboard_cache` without mutating disk.
+pub fn inspect_usage(profile: &Path) -> (u64, usize) {
+    let directory = profile.join("clipboard_cache");
+    if crate::profile_directory::validate(profile).is_err()
+        || crate::profile_directory::validate(&directory).is_err()
+    {
+        return (0, 0);
+    }
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return (0, 0);
+    };
+    let (mut bytes, mut count) = (0u64, 0usize);
+    for entry in entries.take(MAX_ENTRIES.saturating_mul(2)).flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == "cache.lock" || name_str.starts_with(".otter-clipboard-") {
+            continue;
+        }
+        if let Ok(meta) = fs::symlink_metadata(entry.path()) {
+            if meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+                bytes = bytes.saturating_add(meta.len());
+                count += 1;
+            }
+        }
+    }
+    (bytes, count)
+}
+
+/// Safely retire all unleased clipboard cache records under `cache.lock`; active leases stay intact.
+pub fn clear_unlocked(profile: &Path, cancel: &AtomicBool) -> io::Result<(usize, u64)> {
+    check(cancel)?;
+    let directory = profile.join("clipboard_cache");
+    crate::profile_directory::validate(profile)?;
+    if !directory.try_exists()? {
+        return Ok((0, 0));
+    }
+    crate::profile_directory::validate(&directory)?;
+    let _lock = acquire_lock(&directory.join("cache.lock"), cancel)?;
+    let mut removed = 0usize;
+    let mut freed = 0u64;
+    let mut read_bytes = 0u64;
+    for entry in fs::read_dir(&directory)?.take(MAX_ENTRIES.saturating_mul(2)) {
+        check(cancel)?;
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix(".otter-clipboard-"))
+            .and_then(|s| s.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if id.len() != 36 || uuid::Uuid::parse_str(id).is_err() {
+            continue;
+        }
+        match cleanup::retire_matching(&directory, &entry.path(), |_| true, &mut read_bytes, cancel)
+        {
+            Ok(Some(bytes)) => {
+                removed += 1;
+                freed = freed.saturating_add(bytes);
+            }
+            // Keep leased, changed or unverified payloads. Do not swallow cancellation or I/O errors.
+            Ok(None) => {}
+            Err(e)
+                if matches!(e.raw_os_error(), Some(32 | 33))
+                    || matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((removed, freed))
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "clipboard_cache_tests.rs"]

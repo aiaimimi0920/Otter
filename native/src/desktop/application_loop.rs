@@ -69,6 +69,7 @@ impl Application {
                 }
                 if !self.session_end.ended()
                     && !self.exit_committed
+                    && self.runtime_prefs.borrow().close_to_tray
                     && !self.documents.iter().any(|doc| doc.is_alive())
                 {
                     self.resume_empty_workspace(keep_hotkeys)?;

@@ -102,5 +102,19 @@ impl Application {
             || self.naming_document.ruler_options().ok() != Some(self.ruler_options.get())
             || self.naming_document.pin_opacity_floor_locked().ok()
                 != Some(self.opacity_floor_locked.get())
+            || self
+                .naming_document
+                .shortcut_settings()
+                .ok()
+                .map(|s| s.policy)
+                != Some(self.shortcut_policy.borrow().clone())
+            || self
+                .naming_document
+                .pin_interaction()
+                .ok()
+                .map(|s| s.policy)
+                != Some(self.pin_interaction.get())
+            || self.naming_document.local_runtime_prefs().ok()
+                != Some(self.runtime_prefs.borrow().clone())
     }
 }

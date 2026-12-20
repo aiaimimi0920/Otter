@@ -462,6 +462,8 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, force: bool) {
         );
         return;
     }
+    state.history_key.borrow_mut().take();
+    state.history_synced_revision.set(None);
     super::pin_anim_player::replace(hwnd, state, prepared.animation);
     *state.hit_region.borrow_mut() = prepared.region;
     let region = prepared.ordinary_region;

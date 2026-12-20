@@ -34,6 +34,9 @@ impl Prepared {
         recycle: crate::session_library::recycle::policy::Policy,
         rulers: crate::app_settings_document::RulerOptions,
         opacity_floor_locked: bool,
+        shortcuts: crate::shortcut_policy::Policy,
+        pin_interaction: otter_core::pin_interaction_policy::PinInteractionPolicy,
+        runtime_prefs: crate::app_settings_document::LocalRuntimePrefs,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut document = (**source.document()).clone();
@@ -42,6 +45,9 @@ impl Prepared {
         document.set_recycle_policy(recycle)?;
         document.set_ruler_options(rulers)?;
         document.set_pin_opacity_floor_locked(opacity_floor_locked);
+        document.set_local_shortcuts(shortcuts)?;
+        document.set_local_pin_interaction(pin_interaction)?;
+        document.set_local_runtime_prefs(runtime_prefs)?;
         Self::prepare_document(source, document, cancel)
     }
     fn prepare_fields(

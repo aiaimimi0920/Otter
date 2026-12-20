@@ -302,7 +302,9 @@ pub(super) struct Application {
     account_projection: account_owner::Owner,
     projection_edit: projection_edit::Owner,
     recycle_maintenance_pending: bool,
+    pending_library_clears: std::collections::VecDeque<crate::session_library::Kind>,
     recycle_policy: crate::session_library::recycle::policy::Policy,
+    runtime_prefs: std::cell::RefCell<crate::app_settings_document::LocalRuntimePrefs>,
     saved_state: Option<save_state::Stamp>,
     exit_after_save: bool,
     exit_saved: Option<exit_intent::Intent>,
@@ -322,6 +324,7 @@ pub(super) struct Application {
     modals: super::modal_scope::Scope,
     exit_requested: std::rc::Rc<std::cell::Cell<bool>>,
     exit_committed: bool,
+    staged_update: Option<crate::app_updater::Staged>,
     session_end: std::rc::Rc<super::session_end::Control>,
 }
 
@@ -446,66 +449,6 @@ impl Application {
         self.start_pending_executions();
         // Collect/reap existing tasks before scheduling the retained latest request; even the final completion notification can advance the queue.
         self.start_requested_preparations(visible);
-    }
-
-    #[cold]
-    #[inline(never)]
-    unsafe fn show_creation_error(
-        &self,
-        source: &crate::workspace_id::UnitId,
-        key: &'static str,
-        error: &windows::core::Error,
-    ) {
-        if let Some(source) = self.source_window(source) {
-            crate::desktop::modal_message::show(
-                Some(source),
-                &HSTRING::from(crate::ui_text::format(
-                    key,
-                    &[("error", error.to_string().into())],
-                )),
-                w!("Otter"),
-                MB_OK | MB_ICONWARNING,
-            );
-        }
-    }
-
-    #[inline(never)]
-    unsafe fn flush_pending_window_creations(&mut self, visible: bool) -> Result<()> {
-        let requests: Vec<_> = self
-            .documents
-            .iter()
-            .filter(|document| document.state.new_window.replace(false))
-            .map(|document| document.state.unit_id.clone())
-            .collect();
-        for source in requests {
-            if let Err(error) = self.add_window(visible) {
-                if !visible {
-                    return Err(error);
-                }
-                self.show_creation_error(&source, "action-new-window-failed", &error);
-            }
-        }
-        let pins: Vec<_> = self
-            .documents
-            .iter()
-            .filter_map(|document| {
-                document
-                    .state
-                    .new_pin
-                    .borrow_mut()
-                    .take()
-                    .map(|pin| (document.state.unit_id.clone(), pin))
-            })
-            .collect();
-        for (source, pins) in pins {
-            if let Err(error) = self.add_prepared(pins, visible) {
-                if !visible {
-                    return Err(error);
-                }
-                self.show_creation_error(&source, "action-new-pin-failed", &error);
-            }
-        }
-        Ok(())
     }
 }
 

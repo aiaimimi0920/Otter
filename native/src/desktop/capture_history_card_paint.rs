@@ -114,6 +114,17 @@ pub(super) unsafe fn draw_shot_card(
         fg,
         DT_CENTER,
     );
+    if shot.vector_digest.is_some() || shot.pending_vectors.is_some() {
+        let dot = m.scale(6).max(5);
+        let cy = (caption.top + caption.bottom) / 2;
+        let mark = rect(
+            card.left + pad + m.scale(2),
+            cy - dot / 2,
+            card.left + pad + m.scale(2) + dot,
+            cy - dot / 2 + dot,
+        );
+        modal_shell::aa::rounded(dc, mark, dot / 2, ac, ac);
+    }
     if let Some(num) = order {
         let badge = m.scale(18);
         let pill = rect(

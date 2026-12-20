@@ -5,6 +5,7 @@ pub(in crate::desktop) unsafe fn close_pin(host: HWND, state: &desktop::State) {
     let Some(_closing) = desktop::pin_window::animation::begin_close(state) else {
         return;
     };
+    desktop::capture_history_ui::sync_annotations(state);
     match hide_pin(host, state) {
         Ok(()) if state.lifetime.owns(host) => {
             let _ = DestroyWindow(host);

@@ -380,6 +380,7 @@ impl Application {
         self.open_after_save = None;
         self.exit_after_save = false;
         self.recycle_maintenance_pending = false;
+        self.pending_library_clears.clear();
         if !self.checkpoint_pending() {
             self.save_job.take();
         }

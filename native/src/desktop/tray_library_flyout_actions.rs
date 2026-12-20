@@ -31,13 +31,13 @@ impl Panel {
                     view.remove_screenshot(&shot.id);
                     m.data = view.data.clone();
                     m.filter();
-                    self.loading.previews.retain_current(&m.data);
+                    self.history_previews.retain_current(&m.data);
                     m.thumbs = m
                         .data
                         .screenshots
                         .iter()
                         .enumerate()
-                        .filter_map(|(i, s)| Some((i, self.loading.previews.get(s)?.small.clone())))
+                        .filter_map(|(i, s)| Some((i, self.history_previews.get(s)?.small.clone())))
                         .collect()
                 }
             }
@@ -54,13 +54,13 @@ impl Panel {
                         .iter()
                         .map(|&i| {
                             let s = &m.data.screenshots[i];
-                            Some((s.key.clone(), self.loading.previews.get(s)?.image.clone()))
+                            Some((s.key.clone(), self.history_previews.get(s)?.image.clone()))
                         })
                         .collect::<Option<Vec<_>>>()
                     else {
                         // A click on a still-decoding card must not disappear.
                         if self.loading.job.is_some()
-                            || self.loading.previews.batch(&m.data).is_some()
+                            || self.history_previews.batch(&m.data).is_some()
                         {
                             self.loading.deferred = Some(h);
                             return Ok(());
@@ -161,10 +161,11 @@ impl Panel {
         }
         match intent {
             Intent::Open => history::open_or_focus(state),
-            Intent::Settings => desktop::reference_ui::preferences(
+            Intent::Settings => desktop::reference_ui::preferences_at(
                 hwnd,
                 state,
                 desktop::preferences_dialog::Page::Recycle,
+                Some(point),
             )?,
             Intent::History(action) => {
                 let mut v = self.history.borrow_mut();

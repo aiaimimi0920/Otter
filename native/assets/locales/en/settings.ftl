@@ -1,3 +1,4 @@
+tray-preferences = Preferences…
 tray-language = Language
 tray-tooltip = Otter
 tray-exit = Exit

@@ -263,6 +263,25 @@ pub fn project(catalog: Option<&Snapshot>, store: &Store, revision: u64) -> Vec<
     }
     visuals
 }
+/// Project a standalone offline `Windows.Media.Ocr` Surface scene through the exact same
+/// declarative allowlist and cyan block outline pass as Loom OCR overlays (`local_copy: true`).
+pub fn local_ocr(scene: &Value, generation: u64) -> Option<Visual> {
+    let mut sanitized = scene::sanitize(scene, None, true, Some(true))?;
+    scene::outline_ocr_blocks(&mut sanitized);
+    Some(Visual {
+        plugin: OCR.into(),
+        attachment: "otter.local/ocr.result".into(),
+        descriptor: "otter.local/ocr.result-overlay".into(),
+        bounds: Bounds::UnitInset(0.),
+        scene: sanitized,
+        command: None,
+        local_copy: true,
+        generation,
+        revision: 1,
+        placeholder: false,
+        unavailable: None,
+    })
+}
 fn project_available(catalog: &Snapshot, store: &Store, revision: u64) -> Vec<Visual> {
     let mut candidates = Vec::new();
     for item in store

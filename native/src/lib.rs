@@ -28,6 +28,8 @@ mod ai_flow_tests;
 #[cfg(windows)]
 pub(crate) mod ai_flow_verify;
 pub mod app_settings_document;
+#[cfg(windows)]
+pub mod app_updater;
 #[cfg(all(test, windows))]
 mod art_cache_fixture;
 pub mod art_execution_grant;

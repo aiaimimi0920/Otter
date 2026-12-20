@@ -6,13 +6,20 @@ mod history;
 #[path = "application_smoke_image.rs"]
 pub(super) mod image_fixture;
 
+// Keep the large State construction temporaries off the stack while nested restore
+// scenarios run on the executable's 1 MiB main thread.
+#[inline(never)]
+pub(super) unsafe fn hidden_document(instance: HINSTANCE) -> Result<DocumentWindow> {
+    DocumentWindow::create(instance, State::new(None, false)?, false)
+}
+
 pub(in crate::desktop) unsafe fn run(
     instance: HINSTANCE,
     shader: crate::desktop::startup_entry::shader::Loaded,
 ) -> Result<()> {
     // Noninteractive stations lack normal desktop z-order/foreground semantics; run only their dedicated real-clipboard regression.
     if std::env::var_os("OTTER_CLIPBOARD_TEST_STATION").is_some() {
-        let first = DocumentWindow::create(instance, State::new(None, false)?, false)?;
+        let first = hidden_document(instance)?;
         return super::paste_smoke::system::run(&mut Application::new(instance, first));
     }
     super::shader_startup::smoke(instance, shader)?;
@@ -36,7 +43,7 @@ pub(in crate::desktop) unsafe fn run(
     })?;
     timed("frozen-menu", || super::frozen_menu::smoke::run(instance))?;
     timed("groups", || super::groups_smoke::run(instance))?;
-    let first = DocumentWindow::create(instance, State::new(None, false)?, false)?;
+    let first = hidden_document(instance)?;
     let mut app = Application::new(instance, first);
     timed("save-context", || super::save_context::verify(&mut app))?;
     timed("restore-window", || super::restore_window::smoke(&app))?;

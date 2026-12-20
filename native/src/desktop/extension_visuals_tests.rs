@@ -284,3 +284,49 @@ fn full_unit_percentage_overlay_maps_to_pin_viewport_and_reflows_on_resize() {
         assert!((views.rects()[0].right - 72.).abs() < 1.5);
     });
 }
+#[test]
+fn standalone_offline_ocr_scene_renders_in_place_and_copies_block_on_click() {
+    software_tests::fixture_mode(true, |_, hwnd| {
+        let mut c = Canvas::new(Some(image())).unwrap();
+        c.pinned = true;
+        c.software_renderer = true;
+        c.viewport = Viewport {
+            origin: Point::default(),
+            scale: 1.,
+        };
+        let bgra = vec![0xFFu8; 64 * 64 * 4];
+        let doc = otter_core::native_ocr_text::OcrDocument {
+            source_width: 64,
+            source_height: 64,
+            full_text: "Invoice 2026".into(),
+            lines: vec![otter_core::native_ocr_text::LineBox {
+                text: "Invoice 2026".into(),
+                left: 8.0,
+                top: 16.0,
+                width: 48.0,
+                height: 16.0,
+            }],
+        };
+        let scene = otter_core::native_ocr_scene::build_surface_scene(&doc, &bgra);
+        let visual = crate::extension_visual::local_ocr(&scene, 7).expect("valid local ocr visual");
+        let bound = Views::prepare(vec![visual], [64., 64.])
+            .unwrap()
+            .bind(&c, None);
+        assert!(bound.active(&c, None, false));
+        assert!(!bound.active(&c, None, true));
+        let views = bound.shared();
+        assert_eq!(views.rects().len(), 1);
+        assert!((views.rects()[0].left - 8.).abs() < 1.5);
+        assert!((views.rects()[0].top - 16.).abs() < 1.5);
+        assert!(views.begin([20., 24.], false).unwrap());
+        let outcome = views
+            .finish([20., 24.], crate::surface_click_event::Modifiers::default())
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::desktop::extension_visuals::Outcome::Copy(text) if text == "Invoice 2026"
+        ));
+        c.extension_views = Some(bound);
+        c.paint(hwnd, 64, 64, 96).unwrap();
+    });
+}

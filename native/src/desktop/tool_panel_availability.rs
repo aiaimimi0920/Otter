@@ -99,7 +99,10 @@ impl Availability {
         }
         match command {
             menu::OPEN => true,
-            super::tool_commands::SOLID_REDACT | super::tool_commands::CALLOUT => self.image,
+            super::tool_commands::SOLID_REDACT
+            | super::tool_commands::CALLOUT
+            | super::tool_commands::SPOT_ROUND
+            | super::tool_commands::SPOT_ELLIPSE => self.image,
             super::capture_input::COMMAND
             | super::record_entry::COMMAND
             | super::whiteboard_overlay::COMMAND

@@ -38,6 +38,7 @@ impl State {
         state.anim_active.set(prepared.animation.is_some());
         *state.anim_pin.borrow_mut() = prepared.animation.map(super::pin_anim_player::Session::new);
         state.frame_name = prepared.frame_name;
+        *state.history_key.get_mut() = prepared.history_key;
         if let Some(editable) = prepared.editable {
             let mut canvas = state.canvas.borrow_mut();
             canvas.editor = editable.editor;
@@ -49,6 +50,11 @@ impl State {
             if editable.fresh_text {
                 super::device_authorization_ui::sender::card::remember(&state, &canvas, None);
             }
+        }
+        if state.history_key.get_mut().is_some() {
+            state
+                .history_synced_revision
+                .set(Some(state.canvas.borrow().editor.revision()));
         }
         state
             .canvas
@@ -80,6 +86,8 @@ impl State {
             chrome: Default::default(),
             parameters_ui: Default::default(),
             capture_history: Default::default(),
+            history_key: Default::default(),
+            history_synced_revision: Cell::new(None),
             image_archive: Default::default(),
             edit_palette: Default::default(),
             projection_edit: RefCell::new(None),
@@ -115,6 +123,7 @@ impl State {
             loom_mcp_worker: Default::default(),
             extension_notices: Default::default(),
             extension_document: Default::default(),
+            local_ocr: Default::default(),
             extension_overlay: Default::default(),
             translation_input: Default::default(),
             authorization: Default::default(),

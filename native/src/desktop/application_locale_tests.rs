@@ -190,3 +190,124 @@ fn first_profile_is_created_and_same_language_request_still_advances_revision() 
         assert_eq!(saved.display_language_revision().unwrap(), 1);
     }
 }
+
+#[test]
+fn preferences_shutdown_settles_unpolled_success_and_conflict_without_replaying_clears() {
+    unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        for conflict in [true, false] {
+            let fixture = Fixture::new(None);
+            let profile = crate::capture_history::store::fixture::Root::new();
+            let mut app = application(&fixture);
+            app.capture_history.view.borrow_mut().profile_root = Some(profile.path().to_path_buf());
+            let policy = profile.path().join("static-export-policy.json");
+            let original = b"  { \"watermark\": false }  ";
+            fs::write(&policy, original).unwrap();
+            let mut desired = app.snapshot_preferences_draft().unwrap();
+            desired.runtime_prefs.auto_update = !desired.runtime_prefs.auto_update;
+            desired.watermark.enabled = true;
+            desired.storage_clears.history = true;
+            app.frozen_library.borrow_mut().configure_recycle =
+                Some(app.documents[0].state.unit_id.clone());
+            if conflict {
+                fs::write(&fixture.0, b"external").unwrap();
+            }
+            app.edit_preferences_with(|_, _, _, _, _| Some(desired.clone()))
+                .unwrap();
+            assert!(app.locale.preferences.is_some());
+            let written = fs::read(&policy).unwrap();
+            assert_ne!(written, original);
+            app.shutdown();
+            assert!(app.locale.preferences.is_none() && app.locale.job.is_none());
+            assert_eq!(app.capture_history.view.borrow().cleared, !conflict);
+            if conflict {
+                assert!(app.error.is_some());
+                assert_eq!(fs::read(&fixture.0).unwrap(), b"external");
+                assert_eq!(fs::read(&policy).unwrap(), original);
+            } else {
+                assert_eq!(fs::read(&policy).unwrap(), written);
+                let saved = Document::decode(&fs::read(&fixture.0).unwrap()).unwrap();
+                assert!(saved.local_runtime_prefs().unwrap() == desired.runtime_prefs);
+            }
+            fs::remove_file(policy).unwrap();
+            fs::remove_file(profile.path().join(".loom-watermark.lock")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_defers_clears() {
+    unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let fixture = Fixture::new(None);
+        let profile = crate::capture_history::store::fixture::Root::new();
+        let mut app = application(&fixture);
+        app.capture_history.view.borrow_mut().profile_root = Some(profile.path().to_path_buf());
+        let queue = |app: &Application| {
+            app.frozen_library.borrow_mut().configure_recycle =
+                Some(app.documents[0].state.unit_id.clone())
+        };
+        let original = app.snapshot_preferences_draft().unwrap();
+        let mut desired = original.clone();
+        desired.runtime_prefs.auto_update = !original.runtime_prefs.auto_update;
+        desired.general.language = DisplayLanguage::English;
+        desired.watermark.enabled = !original.watermark.enabled;
+        desired.storage_clears.history = true;
+        queue(&app);
+        assert_eq!(
+            app.edit_preferences_with(|app, _, _, _, _| {
+                app.exit_requested.set(true);
+                Some(desired.clone())
+            })
+            .unwrap_err()
+            .code(),
+            E_ABORT
+        );
+        app.exit_requested.set(false);
+        assert!(app.snapshot_preferences_draft().unwrap() == original);
+        fs::write(&fixture.0, b"conflicting content").unwrap();
+        queue(&app);
+        app.edit_preferences_with(|_, _, _, _, _| Some(desired.clone()))
+            .unwrap();
+        assert!(!app.capture_history.view.borrow().cleared);
+        let mut job = app.locale.job.take().unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let result = loop {
+            if let Some(result) = job.poll() {
+                break result;
+            }
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        };
+        assert!(app
+            .locale
+            .preferences
+            .take()
+            .unwrap()
+            .settle(&mut app, result)
+            .is_err());
+        assert_eq!(fs::read(&fixture.0).unwrap(), b"conflicting content");
+        assert!(!profile.path().join("static-export-policy.json").exists());
+        assert!(!app.capture_history.view.borrow().cleared);
+        assert!(app.snapshot_preferences_draft().unwrap() == original);
+        let target = Fixture::new(None);
+        app.install_profile_target(Some(target.0.clone()));
+        queue(&app);
+        app.edit_preferences_with(|_, _, _, _, _| Some(desired.clone()))
+            .unwrap();
+        assert!(!app.capture_history.view.borrow().cleared);
+        finish(&mut app);
+        assert!(app.capture_history.view.borrow().cleared);
+        let disk = Source::new(target.0.clone(), fs::read(&target.0).unwrap()).unwrap();
+        assert_eq!(
+            disk.document().display_language().unwrap(),
+            desired.general.language
+        );
+        assert!(disk.document().local_runtime_prefs().unwrap() == desired.runtime_prefs);
+        assert_eq!(
+            app.snapshot_preferences_draft().unwrap().watermark,
+            desired.watermark
+        );
+        app.shutdown();
+    }
+}

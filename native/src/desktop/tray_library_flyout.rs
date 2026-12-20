@@ -53,31 +53,20 @@ enum Intent {
     History(Action),
     Restore(Vec<Choice>),
 }
+#[derive(Default)]
 struct Loading {
     index: Option<index::Job>,
     loaded: bool,
     job: Option<worker::Job<Images>>,
     requested: Vec<usize>,
-    previews: previews::Previews,
     deferred: Option<Hit>,
-}
-impl Default for Loading {
-    fn default() -> Self {
-        let mut previews = previews::Previews::default();
-        previews.open();
-        Self {
-            index: None,
-            loaded: false,
-            job: None,
-            requested: vec![],
-            previews,
-            deferred: None,
-        }
-    }
 }
 pub(super) struct Panel {
     window: Option<Window>,
     history: history::Shared,
+    history_previews: previews::Previews,
+    frozen_index: [Option<Vec<index::Entry>>; 2],
+    frozen_thumbs: [Vec<(usize, Thumbnail)>; 2],
     source: Option<Source>,
     workers: popup_menu::Workers,
     loading: Loading,
@@ -96,9 +85,14 @@ fn kind(lib: usize) -> Kind {
 impl Panel {
     pub(super) fn new(state: &State) -> Self {
         let v = state.frozen_library.borrow();
+        let mut history_previews = previews::Previews::default();
+        history_previews.open();
         Self {
             window: None,
             history: state.capture_history.clone(),
+            history_previews,
+            frozen_index: [None, None],
+            frozen_thumbs: [Vec::new(), Vec::new()],
             source: v.source.clone().filter(|_| !v.busy && v.batch.is_empty()),
             workers: v.workers.clone(),
             loading: Default::default(),
@@ -120,6 +114,8 @@ impl Panel {
             if let Some(s) = remove(None)? {
                 self.saving = false;
                 self.source = Some(s);
+                self.frozen_index = [None, None];
+                self.frozen_thumbs = [Vec::new(), Vec::new()];
                 if let Some(win) = self.window.as_ref().filter(|w| w.lib != 0) {
                     self.loading = Default::default();
                     let mut m = win.model.borrow_mut();
@@ -142,28 +138,47 @@ impl Panel {
             return Ok(());
         }
         let Some((cmd, anchor)) = menu.side.anchor else {
-            self.window = None;
+            if let Some(win) = self.window.take() {
+                if win.lib != 0 && self.loading.loaded {
+                    self.frozen_index[win.lib - 1] =
+                        Some(std::mem::take(&mut win.model.borrow_mut().entries));
+                }
+            }
             self.loading = Default::default();
             menu.side.clear();
             return Ok(());
         };
         let lib = cmd - BASE;
         let mut changed = false;
-        if self
-            .window
-            .as_ref()
-            .is_none_or(|w| w.lib != lib || w.anchor != anchor)
-        {
-            self.loading = Default::default();
-            menu.side.dragging = false;
-            self.window = Some(Window::new(
-                anchor,
-                lib,
-                self.history.borrow().data.clone(),
-            )?);
-            changed = true;
-        }
-        let win = self.window.take().unwrap();
+        let data = self.history.borrow().data.clone();
+        let win = match self.window.take() {
+            None => {
+                self.loading = Default::default();
+                menu.side.dragging = false;
+                let win = Window::new(anchor, lib, data)?;
+                self.hydrate_model(&mut win.model.borrow_mut());
+                changed = true;
+                win
+            }
+            Some(mut win) if win.lib != lib || win.anchor != anchor => {
+                let lib_changed = win.lib != lib;
+                if lib_changed {
+                    if win.lib != 0 && self.loading.loaded {
+                        self.frozen_index[win.lib - 1] =
+                            Some(std::mem::take(&mut win.model.borrow_mut().entries));
+                    }
+                    self.loading = Default::default();
+                    menu.side.dragging = false;
+                }
+                win.retarget(anchor, lib, data)?;
+                if lib_changed {
+                    self.hydrate_model(&mut win.model.borrow_mut());
+                }
+                changed = true;
+                win
+            }
+            Some(win) => win,
+        };
         let b = win.bounds;
         menu.side.bounds = Some(b);
         {
@@ -172,7 +187,7 @@ impl Panel {
                 changed |= self.load(&mut m)?;
                 if self.loading.deferred.is_some()
                     && self.loading.job.is_none()
-                    && self.loading.previews.batch(&m.data).is_none()
+                    && self.history_previews.batch(&m.data).is_none()
                 {
                     if let Some(hit) = self.loading.deferred.take() {
                         self.action(&mut m, hit)?;
@@ -239,6 +254,24 @@ impl Panel {
         }
         self.window = Some(win);
         Ok(())
+    }
+
+    fn hydrate_model(&mut self, m: &mut Model) {
+        if m.lib == 0 {
+            m.thumbs = m
+                .data
+                .screenshots
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| Some((i, self.history_previews.get(s)?.small.clone())))
+                .collect();
+        } else if let Some(entries) = self.frozen_index[m.lib - 1].take() {
+            m.entries = entries;
+            m.filter();
+            m.thumbs = self.frozen_thumbs[m.lib - 1].clone();
+            self.loading.loaded = true;
+            self.loading.requested = m.thumbs.iter().map(|(i, _)| *i).collect();
+        }
     }
 }
 #[cfg(test)]

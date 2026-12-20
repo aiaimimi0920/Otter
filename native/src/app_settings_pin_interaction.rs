@@ -117,6 +117,20 @@ impl Document {
         );
         Ok(revision)
     }
+    /// Local standalone preference edit: bumps revision with a valid local request identity
+    /// so stale remote Loom retries still receive a clean revision conflict.
+    pub fn set_local_pin_interaction(
+        &mut self,
+        policy: PinInteractionPolicy,
+    ) -> Result<u64, String> {
+        let current = self.pin_interaction()?;
+        if current.policy == policy {
+            return Ok(current.revision);
+        }
+        let next_id = format!("local-{}", current.revision.saturating_add(1));
+        self.set_pin_interaction("otter-local", &next_id, current.revision, policy)
+            .map_err(str::to_owned)
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +223,32 @@ mod tests {
         assert_eq!(
             Document::default().pin_interaction().unwrap(),
             PinInteractionSettings::default()
+        );
+    }
+
+    #[test]
+    fn local_pin_interaction_edit_bumps_revision_and_persists_cleanly() {
+        let mut doc = Document::decode(br#"{"schemaVersion":2,"foreign":{"keep":1}}"#).unwrap();
+        let next = PinInteractionPolicy {
+            double_click_action: Action::ToggleActualSize,
+            force_redaction: true,
+        };
+        assert_eq!(doc.set_local_pin_interaction(next).unwrap(), 1);
+        assert_eq!(doc.set_local_pin_interaction(next).unwrap(), 1);
+        let mut reopened = Document::decode(&doc.encode().unwrap()).unwrap();
+        assert_eq!(reopened.pin_interaction().unwrap().policy, next);
+        assert_eq!(reopened.pin_interaction().unwrap().revision, 1);
+        assert_eq!(
+            reopened.set_pin_interaction(
+                "loom|dev|gen",
+                "r1",
+                0,
+                PinInteractionPolicy {
+                    double_click_action: Action::Close,
+                    force_redaction: false,
+                }
+            ),
+            Err("pin_interaction_revision_conflict")
         );
     }
 }

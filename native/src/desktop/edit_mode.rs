@@ -54,7 +54,10 @@ pub(super) unsafe fn pointer_down(state: &State, c: &mut Canvas, point: Point, t
     let started =
         c.pointer_down_modified_at(point, time, GetKeyState(VK_CONTROL.0 as i32) < 0, alt);
     if started && alt && matches!(c.tool, Tool::Blur | Tool::Mosaic) {
-        redaction_snap::begin(c, point, &state.extension_document.borrow().store);
+        let geom = redaction_snap::store_geometry(&state.extension_document.borrow().store)
+            .inspect(|g| super::local_ocr_job::remember_snap_geometry(state, &c.editor, g.clone()))
+            .or_else(|| super::local_ocr_job::cached_snap_geometry(state, &c.editor));
+        redaction_snap::begin(c, point, geom.as_ref());
     }
     started
 }

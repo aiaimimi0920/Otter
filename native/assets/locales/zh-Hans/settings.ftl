@@ -1,3 +1,4 @@
+tray-preferences = 偏好设置…
 tray-language = 语言
 tray-tooltip = Otter
 tray-exit = 退出

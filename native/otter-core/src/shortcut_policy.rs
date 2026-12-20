@@ -50,6 +50,10 @@ crate::impl_json_object! {
 }
 
 impl Chord {
+    pub fn is_valid(self, global: bool) -> bool {
+        self.valid(global)
+    }
+
     fn valid(self, global: bool) -> bool {
         let Self { key, modifiers } = self;
         // Only US virtual letters, digits and F1..F11. Never admit Windows-key
@@ -124,12 +128,16 @@ pub const CANVAS: &[(&str, u8)] = &[
     ("tool.ellipse", b'E'),
     ("tool.triangle", b'T'),
     ("tool.polygon", b'P'),
-    ("tool.spotlight", 0),
+    ("tool.spot.rect", 0),
+    ("tool.spot.round", 0),
+    ("tool.spot.ellipse", 0),
     ("tool.magnifier", 0),
 ];
 pub fn canvas_command(id: &str) -> Option<usize> {
     Some(match id {
         "tool.spotlight" | "tool.spot.rect" => 0x21f1,
+        "tool.spot.round" => 0x21f2,
+        "tool.spot.ellipse" => 0x21f3,
         "tool.magnifier" => 0x21f4,
         _ => usize::from(
             CANVAS
@@ -170,6 +178,15 @@ impl Policy {
         if let Some(binding) = self.bindings.iter().find(|b| b.action == action) {
             return binding.chord;
         }
+        if action == "tool.spot.rect" {
+            if let Some(legacy) = self.bindings.iter().find(|b| b.action == "tool.spotlight") {
+                return legacy.chord;
+            }
+        } else if action == "tool.spotlight" {
+            if let Some(rect) = self.bindings.iter().find(|b| b.action == "tool.spot.rect") {
+                return rect.chord;
+            }
+        }
         // A pre-existing custom global binding wins over the new implicit default.
         // Two explicit bindings for the same shortcut still fail validation.
         if action == "capture.freeze" {
@@ -203,22 +220,62 @@ impl Policy {
             })
     }
 
+    /// Update a single action binding cleanly, dropping redundant default entries and preserving order.
+    pub fn set_chord(&mut self, action: &str, chord: Option<Chord>) {
+        if action == "tool.spot.rect" {
+            self.bindings.retain(|b| b.action != "tool.spotlight");
+        }
+        if let Some(existing) = self.bindings.iter_mut().find(|b| b.action == action) {
+            existing.chord = chord;
+        } else {
+            self.bindings.push(Binding {
+                action: action.into(),
+                chord,
+            });
+        }
+        // If another explicit binding already owns the implicit capture.freeze chord, leave freeze explicit;
+        // otherwise prune entries that exactly match an untouched default.
+        let default_policy = Policy::default();
+        self.bindings
+            .retain(|b| b.action == "capture.freeze" || default_policy.chord(&b.action) != b.chord);
+    }
+
+    /// Return the first other action in the same domain already using `chord`.
+    pub fn conflict_for(&self, action: &str, chord: Chord) -> Option<&'static str> {
+        let domain = if GLOBAL.iter().any(|(id, _)| *id == action) {
+            GLOBAL
+        } else if CANVAS.iter().any(|(id, _)| *id == action) {
+            CANVAS
+        } else {
+            return None;
+        };
+        domain
+            .iter()
+            .find(|(id, _)| *id != action && self.chord(id) == Some(chord))
+            .map(|(id, _)| *id)
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.bindings.len() > GLOBAL.len() + CANVAS.len() {
             return Err("shortcut_binding_limit");
         }
         for (index, b) in self.bindings.iter().enumerate() {
             let global = GLOBAL.iter().any(|(id, _)| *id == b.action);
-            if !global && !CANVAS.iter().any(|(id, _)| *id == b.action) {
+            let known_canvas =
+                b.action == "tool.spotlight" || CANVAS.iter().any(|(id, _)| *id == b.action);
+            if !global && !known_canvas {
                 return Err("shortcut_unknown_action");
             }
             if b.chord.is_some_and(|chord| !chord.valid(global)) {
                 return Err("shortcut_reserved_key");
             }
-            if self.bindings[..index]
-                .iter()
-                .any(|previous| previous.action == b.action)
-            {
+            if self.bindings[..index].iter().any(|previous| {
+                previous.action == b.action
+                    || matches!(
+                        (previous.action.as_str(), b.action.as_str()),
+                        ("tool.spotlight", "tool.spot.rect") | ("tool.spot.rect", "tool.spotlight")
+                    )
+            }) {
                 return Err("shortcut_duplicate_action");
             }
         }
@@ -354,5 +411,49 @@ mod tests {
         assert!(legacy.validate().is_ok());
         assert_eq!(legacy.chord("capture.ocr"), None);
         assert_eq!(legacy.chord("capture.quick-save"), None);
+    }
+
+    #[test]
+    fn spotlight_variants_bind_independently_and_accept_legacy_alias() {
+        let mut p = Policy::default();
+        assert_eq!(canvas_command("tool.spot.rect"), Some(0x21f1));
+        assert_eq!(canvas_command("tool.spot.round"), Some(0x21f2));
+        assert_eq!(canvas_command("tool.spot.ellipse"), Some(0x21f3));
+        assert_eq!(canvas_command("tool.spotlight"), Some(0x21f1));
+        p.set_chord(
+            "tool.spot.rect",
+            Some(Chord {
+                key: b'1',
+                modifiers: 0,
+            }),
+        );
+        p.set_chord(
+            "tool.spot.round",
+            Some(Chord {
+                key: b'2',
+                modifiers: 0,
+            }),
+        );
+        p.set_chord(
+            "tool.spot.ellipse",
+            Some(Chord {
+                key: b'3',
+                modifiers: 0,
+            }),
+        );
+        assert!(p.validate().is_ok());
+
+        let legacy = Policy {
+            bindings: vec![binding("tool.spotlight", b'8', 0)],
+            ..Default::default()
+        };
+        assert!(legacy.validate().is_ok());
+        assert_eq!(
+            legacy.chord("tool.spot.rect"),
+            Some(Chord {
+                key: b'8',
+                modifiers: 0
+            })
+        );
     }
 }
