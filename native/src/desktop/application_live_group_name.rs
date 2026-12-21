@@ -69,7 +69,7 @@ impl Application {
                 group.name = value;
                 next.upsert_group(group).map_err(group_error)?;
             }
-            Action::Assign(_) => return Err(Error::new(E_INVALIDARG, "Not a group name request")),
+            _ => return Err(Error::new(E_INVALIDARG, "Not a group name request")),
         }
         self.workspace = next;
         Ok(true)

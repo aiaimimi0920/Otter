@@ -22,7 +22,13 @@ fn live_group_name_create_and_rename_preserve_identity_and_are_saved() {
             .edit_live_group_with(&unit, &create, |app, owner, old| {
                 assert_eq!(owner, hwnd);
                 assert!(app.modals.blocked());
-                assert!(old.is_empty());
+                assert_eq!(
+                    old,
+                    format!(
+                        "{} 1",
+                        crate::ui_text::text("workspace-group-default-prefix")
+                    )
+                );
                 Some("截图组".into())
             })
             .unwrap());

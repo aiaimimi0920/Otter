@@ -68,6 +68,29 @@ impl Removal {
         result
     }
 }
+struct TraySession<'a> {
+    app: &'a mut Application,
+    pending: &'a ui::Pending,
+    flag: &'a Cell<bool>,
+    removal: Removal,
+    group_thumbs:
+        std::collections::HashMap<crate::workspace_id::UnitId, crate::image_thumbnail::Thumbnail>,
+}
+impl popup::TrayOps for TraySession<'_> {
+    unsafe fn remove(
+        &mut self,
+        choice: Option<crate::desktop::frozen_library_ui::Choice>,
+    ) -> Result<Option<crate::session_source::Source>> {
+        self.removal.step(self.app, self.pending, self.flag, choice)
+    }
+    unsafe fn group(
+        &mut self,
+        action: Option<crate::desktop::tray_groups_flyout::GroupAction>,
+    ) -> crate::desktop::tray_groups_flyout::GroupOutcome {
+        self.app
+            .step_group_flyout(self.flag, &mut self.group_thumbs, action)
+    }
+}
 unsafe fn current(app: &Application, pending: &ui::Pending) -> bool {
     app.documents.iter().any(|doc| {
         doc.state.unit_id == pending.origin
@@ -96,14 +119,22 @@ impl Application {
             mut panel,
             finish,
         } = tray::prepare(&doc.state, position)?;
-        let mut removal = Removal::default();
+        let modals = self.modals.clone();
+        let mut session = TraySession {
+            app: self,
+            pending: &pending,
+            flag: &flag,
+            removal: Removal::default(),
+            group_thumbs: std::collections::HashMap::new(),
+        };
         let command = popup::track_tray(
             hwnd,
             contents,
             pending.point,
             &flag,
+            &modals,
             &mut panel,
-            &mut |choice| removal.step(self, &pending, &flag, choice),
+            &mut session,
         );
         if let Some(job) = panel.retire() {
             self.retired_edits.retire_batch_drag(job)
@@ -111,6 +142,9 @@ impl Application {
         let command = command?;
         if !current(self, &pending) || self.exit_requested.get() {
             return Ok(());
+        }
+        if let Some(deferred) = panel.take_deferred_group() {
+            return self.finish_group_flyout_action(hwnd, deferred);
         }
         let state = &self.documents[index].state;
         if !panel.deliver(hwnd, state, pending.point)? {
@@ -173,11 +207,16 @@ impl Application {
                 art_file::Selection::capture(&doc.state),
             )
         };
+        let modals = self.modals.clone();
         let mut removal = Removal::default();
-        let selected =
-            popup::track_contents(hwnd, contents, pending.point, &flag, &mut |choice| {
-                removal.step(self, pending, &flag, choice)
-            })?;
+        let selected = popup::track_contents(
+            hwnd,
+            contents,
+            pending.point,
+            &flag,
+            &modals,
+            &mut |choice| removal.step(self, pending, &flag, choice),
+        )?;
         if !current(self, pending) {
             return Ok(());
         }

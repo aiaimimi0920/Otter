@@ -1,7 +1,7 @@
 //! Hand off explicit appearance changes to the existing profile publisher, including in a nested modal.
 use super::{locale, Application};
 use crate::{
-    app_settings_document::{BeautifySavedTemplate, Document},
+    app_settings_document::{BeautifyPresets, BeautifySavedTemplate, Document},
     desktop::loom_execution_signal::{reap_deadline, Notify},
     settings_source::Source,
 };
@@ -28,7 +28,9 @@ pub(in crate::desktop) struct Shared(Rc<RefCell<Owner>>);
 struct Owner {
     context: Option<Context>,
     projected_document: Option<Arc<Document>>,
-    saved: Option<BeautifySavedTemplate>,
+    saved: Option<(BeautifySavedTemplate, bool)>,
+    beautify_presets: BeautifyPresets,
+    beautify_presets_explicit: bool,
     presets: ToolStylePresets,
     last_tool_profiles: Option<SavedToolProfiles>,
     dirty_tool_profiles: Option<SavedToolProfiles>,
@@ -47,8 +49,13 @@ impl Owner {
             return;
         }
         self.saved = document
-            .export_beautify_default()
+            .export_beautify_memory()
             .expect("validated template");
+        let persisted_presets = document
+            .export_beautify_presets()
+            .expect("validated beautify presets");
+        self.beautify_presets_explicit = persisted_presets.is_some();
+        self.beautify_presets = persisted_presets.unwrap_or_default();
         self.presets = document
             .tool_style_presets()
             .expect("validated style presets");
@@ -127,7 +134,12 @@ impl Shared {
         let source = Source::new(path.clone(), std::fs::read(&path).unwrap()).unwrap();
         let document = source.document().clone();
         Self(Rc::new(RefCell::new(Owner {
-            saved: document.export_beautify_default().unwrap(),
+            saved: document.export_beautify_memory().unwrap(),
+            beautify_presets: document
+                .export_beautify_presets()
+                .unwrap()
+                .unwrap_or_default(),
+            beautify_presets_explicit: document.export_beautify_presets().unwrap().is_some(),
             presets: document.tool_style_presets().unwrap(),
             projected_document: Some(document.clone()),
             context: Some(Context {
@@ -143,8 +155,26 @@ impl Shared {
     pub(in crate::desktop) fn presets(&self) -> ToolStylePresets {
         self.0.borrow().presets
     }
-    pub(in crate::desktop) fn saved_template(&self) -> Option<BeautifySavedTemplate> {
+    pub(in crate::desktop) fn saved_template(&self) -> Option<(BeautifySavedTemplate, bool)> {
         self.0.borrow().saved.clone()
+    }
+    pub(in crate::desktop) fn beautify_presets(&self) -> BeautifyPresets {
+        self.0.borrow().beautify_presets.clone()
+    }
+    pub(in crate::desktop) fn active_beautify_settings(
+        &self,
+    ) -> crate::desktop::export::source_resolution::beautify::Settings {
+        let owner = self.0.borrow();
+        let slot = owner.beautify_presets.active_slot();
+        let (template, balance) = owner
+            .saved
+            .as_ref()
+            .filter(|_| !owner.beautify_presets_explicit)
+            .map(|(t, balance)| (t, *balance))
+            .unwrap_or((&slot.template, slot.auto_balance));
+        crate::desktop::export::source_resolution::beautify::Settings::from_template(
+            template, balance,
+        )
     }
     pub(in crate::desktop) fn available(&self) -> bool {
         let owner = self.0.borrow();

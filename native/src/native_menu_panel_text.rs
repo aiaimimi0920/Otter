@@ -85,6 +85,7 @@ mod tests {
             key: 0,
             label: label.into(),
             thumbnail: None,
+            accent: None,
             deletable: false,
             enabled: true,
             checked: false,

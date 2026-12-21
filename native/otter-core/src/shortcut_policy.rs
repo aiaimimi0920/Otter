@@ -51,15 +51,21 @@ crate::impl_json_object! {
 
 impl Chord {
     pub fn is_valid(self, global: bool) -> bool {
-        self.valid(global)
+        // Historical profiles allowed Ctrl+4. Retain them, but do not offer a
+        // new local binding shadowed by the fixed OCR command.
+        self.valid(global) && (global || self.key != b'4' || self.modifiers != CTRL)
     }
 
     fn valid(self, global: bool) -> bool {
         let Self { key, modifiers } = self;
-        // Only US virtual letters, digits and F1..F11. Never admit Windows-key
-        // bindings, F12 (debugger), shell navigation, IME or modal keys.
+        // Only US virtual letters, digits, F1..F11, and global backtick (`VK_OEM_3 = 0xC0`).
+        // Never admit Windows-key bindings, F12 (debugger), shell navigation, IME or modal keys.
+        let allowed_key = key.is_ascii_uppercase()
+            || key.is_ascii_digit()
+            || (0x70..=0x7a).contains(&key)
+            || (global && key == 0xc0);
         if modifiers & !(CTRL | ALT | SHIFT) != 0
-            || !(key.is_ascii_uppercase() || key.is_ascii_digit() || (0x70..=0x7a).contains(&key))
+            || !allowed_key
             || (key == 0x73 && modifiers & ALT != 0)
         {
             return false;
@@ -68,7 +74,7 @@ impl Chord {
             return modifiers & (CTRL | ALT) != 0 || (0x70..=0x7a).contains(&key);
         }
         // Fixed editing commands, clipboard, colors and style shortcuts remain
-        // outside the tool namespace even when the corresponding tool is unbound.
+        // outside the tool/pin namespace even when the corresponding action is unbound.
         if modifiers & CTRL != 0
             && matches!(
                 key,
@@ -92,6 +98,8 @@ impl Chord {
         }
         if (0x70..=0x7a).contains(&self.key) {
             s.push_str(&format!("F{}", self.key - 0x6f));
+        } else if self.key == 0xc0 {
+            s.push('`');
         } else {
             s.push(char::from(self.key));
         }
@@ -111,7 +119,10 @@ pub const GLOBAL: &[(&str, u8)] = &[
     ("capture.ocr", 0),
     ("capture.quick-save", 0),
     ("capture.freeze", b'1'),
+    ("group.switch-next", 0xc0),
+    ("group.show-all", 0),
 ];
+pub const PIN: &[(&str, u8)] = &[("pin.group-new", b'G')];
 pub const CANVAS: &[(&str, u8)] = &[
     ("tool.pan", b'V'),
     ("tool.select", b'S'),
@@ -146,6 +157,10 @@ pub fn canvas_command(id: &str) -> Option<usize> {
                 .1,
         ),
     })
+}
+
+fn is_local_action(action: &str) -> bool {
+    CANVAS.iter().any(|(id, _)| *id == action) || PIN.iter().any(|(id, _)| *id == action)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -187,17 +202,34 @@ impl Policy {
                 return rect.chord;
             }
         }
-        // A pre-existing custom global binding wins over the new implicit default.
-        // Two explicit bindings for the same shortcut still fail validation.
-        if action == "capture.freeze" {
-            let chord = Chord {
-                key: b'1',
-                modifiers: CTRL | SHIFT,
+        // A pre-existing custom binding wins over implicit defaults.
+        if action == "capture.freeze" || action == "group.switch-next" {
+            let chord = if action == "capture.freeze" {
+                Chord {
+                    key: b'1',
+                    modifiers: CTRL | SHIFT,
+                }
+            } else {
+                Chord {
+                    key: 0xc0,
+                    modifiers: CTRL,
+                }
             };
             return (!self
                 .bindings
                 .iter()
                 .any(|b| b.chord == Some(chord) && GLOBAL.iter().any(|(id, _)| *id == b.action)))
+            .then_some(chord);
+        }
+        if action == "pin.group-new" {
+            let chord = Chord {
+                key: b'G',
+                modifiers: CTRL,
+            };
+            return (!self.bindings.iter().any(|b| {
+                b.chord == Some(chord)
+                    && (is_local_action(&b.action) || b.action == "tool.spotlight")
+            }))
             .then_some(chord);
         }
         GLOBAL
@@ -233,37 +265,41 @@ impl Policy {
                 chord,
             });
         }
-        // If another explicit binding already owns the implicit capture.freeze chord, leave freeze explicit;
-        // otherwise prune entries that exactly match an untouched default.
         let default_policy = Policy::default();
-        self.bindings
-            .retain(|b| b.action == "capture.freeze" || default_policy.chord(&b.action) != b.chord);
+        self.bindings.retain(|b| {
+            b.action == "capture.freeze"
+                || b.action == "group.switch-next"
+                || b.action == "pin.group-new"
+                || default_policy.chord(&b.action) != b.chord
+        });
     }
 
     /// Return the first other action in the same domain already using `chord`.
     pub fn conflict_for(&self, action: &str, chord: Chord) -> Option<&'static str> {
-        let domain = if GLOBAL.iter().any(|(id, _)| *id == action) {
-            GLOBAL
-        } else if CANVAS.iter().any(|(id, _)| *id == action) {
-            CANVAS
-        } else {
-            return None;
-        };
-        domain
-            .iter()
-            .find(|(id, _)| *id != action && self.chord(id) == Some(chord))
-            .map(|(id, _)| *id)
+        if GLOBAL.iter().any(|(id, _)| *id == action) {
+            return GLOBAL
+                .iter()
+                .find(|(id, _)| *id != action && self.chord(id) == Some(chord))
+                .map(|(id, _)| *id);
+        }
+        if is_local_action(action) {
+            return CANVAS
+                .iter()
+                .chain(PIN.iter())
+                .find(|(id, _)| *id != action && self.chord(id) == Some(chord))
+                .map(|(id, _)| *id);
+        }
+        None
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.bindings.len() > GLOBAL.len() + CANVAS.len() {
+        if self.bindings.len() > GLOBAL.len() + CANVAS.len() + PIN.len() {
             return Err("shortcut_binding_limit");
         }
         for (index, b) in self.bindings.iter().enumerate() {
             let global = GLOBAL.iter().any(|(id, _)| *id == b.action);
-            let known_canvas =
-                b.action == "tool.spotlight" || CANVAS.iter().any(|(id, _)| *id == b.action);
-            if !global && !known_canvas {
+            let known_local = b.action == "tool.spotlight" || is_local_action(&b.action);
+            if !global && !known_local {
                 return Err("shortcut_unknown_action");
             }
             if b.chord.is_some_and(|chord| !chord.valid(global)) {
@@ -279,15 +315,24 @@ impl Policy {
                 return Err("shortcut_duplicate_action");
             }
         }
-        for domain in [GLOBAL, CANVAS] {
-            for (i, (id, _)) in domain.iter().enumerate() {
-                if let Some(chord) = self.chord(id) {
-                    if domain[..i]
-                        .iter()
-                        .any(|(prior, _)| self.chord(prior) == Some(chord))
-                    {
-                        return Err("shortcut_conflict");
-                    }
+        for (i, (id, _)) in GLOBAL.iter().enumerate() {
+            if let Some(chord) = self.chord(id) {
+                if GLOBAL[..i]
+                    .iter()
+                    .any(|(prior, _)| self.chord(prior) == Some(chord))
+                {
+                    return Err("shortcut_conflict");
+                }
+            }
+        }
+        let local: Vec<&str> = CANVAS.iter().chain(PIN.iter()).map(|(id, _)| *id).collect();
+        for (i, &id) in local.iter().enumerate() {
+            if let Some(chord) = self.chord(id) {
+                if local[..i]
+                    .iter()
+                    .any(|prior| self.chord(prior) == Some(chord))
+                {
+                    return Err("shortcut_conflict");
                 }
             }
         }
@@ -296,164 +341,5 @@ impl Policy {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn binding(id: &str, key: u8, modifiers: u8) -> Binding {
-        Binding {
-            action: id.into(),
-            chord: Some(Chord { key, modifiers }),
-        }
-    }
-    #[test]
-    fn freeze_default_preserves_an_existing_override_and_respects_unbind() {
-        let mut policy = Policy::default();
-        let key = binding("capture.freeze", b'1', CTRL | SHIFT);
-        assert_eq!(policy.chord("capture.freeze"), key.chord);
-        policy
-            .bindings
-            .push(binding("capture.live", b'1', CTRL | SHIFT));
-        policy.validate().unwrap();
-        assert_eq!(policy.chord("capture.freeze"), None);
-        policy.bindings.push(key);
-        assert_eq!(policy.validate(), Err("shortcut_conflict"));
-        policy.bindings[1].chord = None;
-        policy.bindings.remove(0);
-        policy.validate().unwrap();
-        assert_eq!(policy.chord("capture.freeze"), None);
-    }
-    #[test]
-    fn defaults_unbound_swap_and_collision() {
-        let mut p = Policy::default();
-        assert!(p.validate().is_ok());
-        assert_eq!(
-            p.chord("pin.restore-input"),
-            Some(Chord {
-                key: b'4',
-                modifiers: CTRL | ALT
-            })
-        );
-        assert_eq!(
-            p.fullscreen,
-            Fullscreen {
-                enabled: false,
-                scope: Scope::GamesOnly
-            }
-        );
-        p.bindings.push(binding("capture.region", b'2', CTRL));
-        assert_eq!(p.validate(), Err("shortcut_conflict"));
-        p.bindings.push(binding("capture.live", b'1', CTRL));
-        assert!(p.validate().is_ok());
-        p.bindings[0].chord = None;
-        assert_eq!(p.chord("capture.region"), None);
-        assert!(p.validate().is_ok());
-    }
-    #[test]
-    fn invalid_wire_and_reserved_keys_fail_closed() {
-        assert!(serde_json::from_str::<Binding>(r#"{"action":"capture.region"}"#).is_err());
-        for (id, key, mods) in [
-            ("capture.live", b'A', 0),
-            ("capture.live", 0x73, ALT),
-            ("capture.live", b'A', 8),
-            ("tool.blur", b'S', CTRL),
-            ("tool.blur", b'C', 0),
-            ("tool.unknown", b'A', 0),
-        ] {
-            let p = Policy {
-                bindings: vec![binding(id, key, mods)],
-                ..Default::default()
-            };
-            assert!(p.validate().is_err());
-        }
-    }
-    #[test]
-    fn silent_ocr_and_quick_save_defaults_custom_conflicts_and_legacy_json() {
-        let mut p = Policy::default();
-        assert_eq!(p.chord("capture.ocr"), None);
-        assert_eq!(p.chord("capture.quick-save"), None);
-        assert!(p.validate().is_ok());
-
-        p.bindings.push(binding("capture.ocr", b'T', CTRL | ALT));
-        p.bindings
-            .push(binding("capture.quick-save", b'S', CTRL | ALT));
-        assert!(p.validate().is_ok());
-        assert_eq!(
-            p.chord("capture.ocr"),
-            Some(Chord {
-                key: b'T',
-                modifiers: CTRL | ALT,
-            })
-        );
-        assert_eq!(
-            p.chord("capture.quick-save"),
-            Some(Chord {
-                key: b'S',
-                modifiers: CTRL | ALT,
-            })
-        );
-
-        let mut conflict_primary = Policy::default();
-        conflict_primary
-            .bindings
-            .push(binding("capture.ocr", b'1', CTRL));
-        assert_eq!(conflict_primary.validate(), Err("shortcut_conflict"));
-
-        let mut conflict_pair = Policy::default();
-        conflict_pair
-            .bindings
-            .push(binding("capture.ocr", b'9', CTRL | SHIFT));
-        conflict_pair
-            .bindings
-            .push(binding("capture.quick-save", b'9', CTRL | SHIFT));
-        assert_eq!(conflict_pair.validate(), Err("shortcut_conflict"));
-
-        let legacy_json = r#"{"bindings":[{"action":"capture.region","chord":{"key":49,"modifiers":2}}],"fullscreen":{"enabled":false,"scope":"games_only"}}"#;
-        let legacy: Policy = serde_json::from_str(legacy_json).unwrap();
-        assert!(legacy.validate().is_ok());
-        assert_eq!(legacy.chord("capture.ocr"), None);
-        assert_eq!(legacy.chord("capture.quick-save"), None);
-    }
-
-    #[test]
-    fn spotlight_variants_bind_independently_and_accept_legacy_alias() {
-        let mut p = Policy::default();
-        assert_eq!(canvas_command("tool.spot.rect"), Some(0x21f1));
-        assert_eq!(canvas_command("tool.spot.round"), Some(0x21f2));
-        assert_eq!(canvas_command("tool.spot.ellipse"), Some(0x21f3));
-        assert_eq!(canvas_command("tool.spotlight"), Some(0x21f1));
-        p.set_chord(
-            "tool.spot.rect",
-            Some(Chord {
-                key: b'1',
-                modifiers: 0,
-            }),
-        );
-        p.set_chord(
-            "tool.spot.round",
-            Some(Chord {
-                key: b'2',
-                modifiers: 0,
-            }),
-        );
-        p.set_chord(
-            "tool.spot.ellipse",
-            Some(Chord {
-                key: b'3',
-                modifiers: 0,
-            }),
-        );
-        assert!(p.validate().is_ok());
-
-        let legacy = Policy {
-            bindings: vec![binding("tool.spotlight", b'8', 0)],
-            ..Default::default()
-        };
-        assert!(legacy.validate().is_ok());
-        assert_eq!(
-            legacy.chord("tool.spot.rect"),
-            Some(Chord {
-                key: b'8',
-                modifiers: 0
-            })
-        );
-    }
-}
+#[path = "shortcut_policy_tests.rs"]
+mod tests;

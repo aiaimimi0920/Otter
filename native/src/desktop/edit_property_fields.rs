@@ -78,6 +78,9 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
     if c.crop_mode && c.minified.is_none() {
         return crop::fields_for(c, panel);
     }
+    if c.tool == Tool::Select && c.minified.is_none() && c.selected_indices_ref().len() > 1 {
+        return multi::fields(c);
+    }
     let Some(v) = view(c) else {
         return translation_hud::fields(c);
     };

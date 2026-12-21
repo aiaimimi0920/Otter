@@ -146,3 +146,37 @@ fn live_group_explicit_bulk_close_retires_static_and_live_but_preserves_other_ho
         app.shutdown_live().unwrap();
     }
 }
+#[test]
+fn live_group_zero_modal_create_toggle_leave_solo_and_manual_empty_cleanup() {
+    use crate::desktop::composition::live::window::groups::{
+        CREATE, DELETE_ALL_EMPTY, SHOW_ALL, SOLO,
+    };
+    unsafe {
+        let environment = Environment::new();
+        let mut app = environment.app();
+        let (hwnd, unit) = live(&mut app, true);
+        app.sync_groups();
+        // Zero-modal instant creation names the first group without opening a dialog.
+        command(hwnd, CREATE);
+        app.pending_groups(false).unwrap();
+        assert_eq!(app.workspace.groups().len(), 1);
+        let first_id = app.workspace.groups()[0].id.clone();
+        assert_eq!(app.workspace.group_of(&unit).unwrap().id, first_id);
+        // Solo focuses the Live pin's group and records solo_active for Show All restoration.
+        command(hwnd, SOLO);
+        app.pending_groups(false).unwrap();
+        assert!(!app.workspace.groups()[0].hidden);
+        command(hwnd, SHOW_ALL);
+        app.pending_groups(false).unwrap();
+        // Clicking the already-checked group row removes the Live pin and preserves the empty group.
+        command(hwnd, JOIN);
+        app.pending_groups(false).unwrap();
+        assert!(app.workspace.group_of(&unit).is_none());
+        assert_eq!(app.workspace.groups().len(), 1);
+        // Manual empty-group cleanup deletes only empty groups.
+        command(hwnd, DELETE_ALL_EMPTY);
+        app.pending_groups(false).unwrap();
+        assert!(app.workspace.groups().is_empty());
+        app.shutdown_live().unwrap();
+    }
+}

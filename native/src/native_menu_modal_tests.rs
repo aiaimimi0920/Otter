@@ -51,6 +51,7 @@ fn tree() -> Vec<Item> {
         delete: None,
         preview: None,
         thumbnail: None,
+        accent: None,
     }]
 }
 

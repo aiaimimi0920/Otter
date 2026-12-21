@@ -49,6 +49,12 @@ impl Loaded {
                 .pin_opacity_floor_locked()
                 .map_err(|error| Error::new(E_INVALIDARG, error))?;
             state.opacity_floor_locked.set(opacity_locked);
+            let extras = source
+                .document()
+                .interaction_extras()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?;
+            state.interaction_extras.set(extras);
+            super::pin_edge_hide::set_live_prefs(extras.edge_hide);
             state
                 .appearance
                 .install_startup_tool_profiles(source.document());

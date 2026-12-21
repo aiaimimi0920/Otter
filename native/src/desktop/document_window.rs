@@ -46,7 +46,14 @@ impl DocumentWindow {
             let canvas = self.state.canvas.borrow();
             (canvas.pinned, !canvas.pinned && canvas.image.is_none())
         };
-        if empty || self.state.group_hidden.get() || self.state.shake.hidden.get() {
+        if empty {
+            return;
+        }
+        if self.state.group_hidden.get() {
+            super::tray::groups::defer_initial_show(&self.state, pinned);
+            return;
+        }
+        if self.state.shake.hidden.get() || super::tray::is_hidden(&self.state) {
             return;
         }
         let _ = ShowWindow(self.window.0, command);

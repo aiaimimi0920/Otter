@@ -308,6 +308,7 @@ mod tests {
                 top: 15.0,
                 width: 60.0,
                 height: 20.0,
+                words: Vec::new(),
             }],
         };
         let scene = build_surface_scene(&doc, &bgra);
@@ -347,6 +348,7 @@ mod tests {
                 top: 4.0,
                 width: 30.0,
                 height: 12.0,
+                words: Vec::new(),
             },
         );
         assert_eq!(bg, "#303030");

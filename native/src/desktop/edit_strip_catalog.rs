@@ -9,6 +9,7 @@ pub(in crate::desktop) const LABEL: u16 = 0x6105;
 pub(in crate::desktop) const EFFECT: u16 = 0x6106;
 pub(super) const OCR: u16 = 0x6108;
 pub(super) const TRANSLATE: u16 = 0x6109;
+pub(super) const AUTO_REDACT: u16 = crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE as u16;
 pub(in crate::desktop) const CROP: u16 = crate::desktop::crop_input::START as u16;
 pub(super) const RULER: u16 = crate::desktop::pixel_ruler_hud::TOGGLE as u16;
 pub(super) use super::icons::icon;
@@ -32,6 +33,12 @@ pub(super) fn items() -> Vec<Item> {
             TRANSLATE,
             "edit-translation-result",
             TRANSLATE as usize,
+            false,
+        ),
+        button(
+            AUTO_REDACT,
+            "tool-auto-redact-sensitive",
+            AUTO_REDACT as usize,
             false,
         ),
         Item::Divider,
@@ -59,7 +66,6 @@ pub(in crate::desktop) fn choices(id: u16) -> &'static [usize] {
             0x47,
             0x21f1,
             0x21f4,
-            crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE,
         ],
         CROP => &[
             crate::desktop::crop_input::START,

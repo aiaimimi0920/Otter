@@ -4,6 +4,7 @@ use super::*;
 impl Canvas {
     pub fn cancel_gesture(&mut self) -> bool {
         self.redaction_snap = None;
+        self.highlighter_snap = None;
         let marquee = self.marquee.take().is_some();
         let callout = self.callout_drag.take().is_some() | self.text_box_drag.take().is_some();
         let cropped = self.crop_drag.take().is_some();

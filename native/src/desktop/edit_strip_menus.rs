@@ -33,6 +33,7 @@ unsafe fn show_group(owner: HWND, state: &State, id: u16) -> Result<usize> {
         let Some(_modal) = crate::desktop::file_dialog::Guard::begin(&state.file_dialog) else {
             return Ok(0);
         };
+        let _popup = state.modals.enter_popup(&state.file_dialog);
         neuro_mini_ui::track_menu(panel, anchor, entries, false)?
     };
     Ok(
@@ -48,9 +49,6 @@ unsafe fn show_group(owner: HWND, state: &State, id: u16) -> Result<usize> {
 }
 pub(in crate::desktop) fn label(command: usize) -> &'static str {
     match command {
-        crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE => {
-            crate::ui_text::text("tool-auto-redact-sensitive")
-        }
         0x1022 => crate::ui_text::text("edit-rasterize-selection"),
         0x1023 => crate::ui_text::text("edit-rasterize-all"),
         crate::desktop::crop_input::START => crate::ui_text::text("crop-mode-rect"),

@@ -33,6 +33,7 @@ unsafe fn show_preset_menu(h: HWND, identity: *const HeaderState, frame: HWND) {
             delete: None,
             preview: None,
             thumbnail: None,
+            accent: None,
         })
         .collect();
     let mut rc = RECT::default();

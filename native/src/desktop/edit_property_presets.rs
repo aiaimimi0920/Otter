@@ -121,6 +121,7 @@ unsafe fn menu(state: &State, panel: HWND, id: u16) -> Result<Option<u16>> {
     let Some(_guard) = super::super::file_dialog::Guard::begin(&state.file_dialog) else {
         return Ok(None);
     };
+    let _popup = state.modals.enter_popup(&state.file_dialog);
     let entries = ["preset-slot-save", "preset-slot-reset"]
         .into_iter()
         .enumerate()

@@ -95,17 +95,20 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
     let sw_w = px(dpi, 38);
     let sw_h = px(dpi, 22);
     let sel_w = px(dpi, 210);
-    let sb_pad = if state.page == Page::General && state.draft.watermark.enabled {
-        px(dpi, 10)
+    let sb_pad = if state.page == Page::General {
+        px(dpi, 12)
     } else {
         0
     };
-    let in_r = sheet_r - px(dpi, 18) - sb_pad;
+    let card_r = (sheet_r - sb_pad).max(sheet_l + 1);
+    let in_r = card_r - px(dpi, 18);
     let mut sheet = r(sheet_l, sheet_t, sheet_r, max_sheet_b);
     let mut grid_viewport = r(sheet_l, sheet_t, sheet_r, max_sheet_b);
+    let mut cards = Vec::new();
+    let mut extras_start = None;
 
     let push_row = |rows: &mut Vec<RECT>, y: &mut i32, rh: i32| {
-        let rc = r(sheet_l, *y, sheet_r, *y + rh);
+        let rc = r(sheet_l, *y, card_r, *y + rh);
         rows.push(rc);
         *y += rh;
         rc
@@ -116,6 +119,7 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
         Page::General => {
             let mut y = sheet_t;
             let rh = px(dpi, 46);
+            // Container 1: 4 basic General preferences (Language, Autostart, Close to tray, Fullscreen DND).
             let r0 = push_row(&mut rows, &mut y, rh);
             hits.push((
                 Hit::LangSelect,
@@ -139,6 +143,11 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
                 Hit::FullscreenSelect,
                 r(in_r - sel_w, cy(r3, ctl_h), in_r, cy(r3, ctl_h) + ctl_h),
             ));
+            cards.push(r(sheet_l, sheet_t, card_r, y));
+
+            // Container 2: Special & feature-specific preferences (detail modals hold watermark/beautify params).
+            y += px(dpi, 12);
+            let card1_top = y;
 
             let r4 = push_row(&mut rows, &mut y, rh);
             hits.push((
@@ -193,56 +202,11 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
             ));
             hits.push((Hit::WmToggle, sw_rc));
 
-            if state.draft.watermark.enabled {
-                let r9 = push_row(&mut rows, &mut y, rh);
-                let pos_w = px(dpi, 120);
-                let pat_w = px(dpi, 210);
-                hits.push((
-                    Hit::WmPosSelect,
-                    r(in_r - pos_w, cy(r9, ctl_h), in_r, cy(r9, ctl_h) + ctl_h),
-                ));
-                let pat_r = in_r - pos_w - px(dpi, 8);
-                push_edit(
-                    &mut edits,
-                    EditSlot::WmPattern,
-                    r(pat_r - pat_w, cy(r9, ctl_h), pat_r, cy(r9, ctl_h) + ctl_h),
-                    dpi,
-                );
-
-                let r10 = push_row(&mut rows, &mut y, rh);
-                let col_w = px(dpi, 36);
-                let num_w = px(dpi, 66);
-                hits.push((
-                    Hit::WmColorPick,
-                    r(in_r - col_w, cy(r10, ctl_h), in_r, cy(r10, ctl_h) + ctl_h),
-                ));
-                let op_r = in_r - col_w - px(dpi, 50);
-                let op_rc = r(op_r - num_w, cy(r10, ctl_h), op_r, cy(r10, ctl_h) + ctl_h);
-                push_edit(&mut edits, EditSlot::WmOpacity, op_rc, dpi);
-                let sz_r = op_rc.left - px(dpi, 70);
-                push_edit(
-                    &mut edits,
-                    EditSlot::WmSize,
-                    r(sz_r - num_w, cy(r10, ctl_h), sz_r, cy(r10, ctl_h) + ctl_h),
-                    dpi,
-                );
-
-                if state.draft.watermark.position == 0 {
-                    let r11 = push_row(&mut rows, &mut y, rh);
-                    let sy_rc = r(in_r - num_w, cy(r11, ctl_h), in_r, cy(r11, ctl_h) + ctl_h);
-                    push_edit(&mut edits, EditSlot::WmStepY, sy_rc, dpi);
-                    let sx_r = sy_rc.left - px(dpi, 50);
-                    let sx_rc = r(sx_r - num_w, cy(r11, ctl_h), sx_r, cy(r11, ctl_h) + ctl_h);
-                    push_edit(&mut edits, EditSlot::WmStepX, sx_rc, dpi);
-                    let ang_r = sx_rc.left - px(dpi, 50);
-                    push_edit(
-                        &mut edits,
-                        EditSlot::WmAngle,
-                        r(ang_r - num_w, cy(r11, ctl_h), ang_r, cy(r11, ctl_h) + ctl_h),
-                        dpi,
-                    );
-                }
-            }
+            extras_start = Some(rows.len());
+            super::preferences_interactions_tab::layout_general_extras(
+                state, dpi, sheet_l, &mut y, card_r, in_r, rh, &mut rows, &mut hits,
+            );
+            cards.push(r(sheet_l, card1_top, card_r, y));
             sheet.bottom = y.min(max_sheet_b);
             scroll_thumb = apply_sheet_scroll(
                 state.scroll,
@@ -253,6 +217,7 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
                 sheet_r,
                 sheet_hit_start,
                 &mut rows,
+                &mut cards,
                 &mut hits,
                 &mut edits,
             );
@@ -272,13 +237,9 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
             scroll_thumb = sg.scroll_thumb;
         }
         Page::Interactions => {
-            let mut y = sheet_t;
-            let r0 = push_row(&mut rows, &mut y, px(dpi, 48));
-            hits.push((
-                Hit::DblClickSelect,
-                r(in_r - sel_w, cy(r0, ctl_h), in_r, cy(r0, ctl_h) + ctl_h),
-            ));
-            sheet.bottom = y;
+            sheet.bottom = super::preferences_interactions_tab::layout(
+                state, dpi, sheet_l, sheet_t, sheet_r, in_r, &mut rows, &mut hits,
+            );
         }
         Page::Naming => {
             let mut y = sheet_t;
@@ -487,6 +448,8 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
         hits,
         edits,
         rows,
+        cards,
+        extras_start,
         shortcut_rows,
         scroll_thumb,
     }

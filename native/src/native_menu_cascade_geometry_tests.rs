@@ -44,6 +44,7 @@ fn item(command: usize) -> Item {
         delete: None,
         preview: None,
         thumbnail: None,
+        accent: None,
     }
 }
 fn relocate(menu: &Cascade, level: usize) -> RECT {

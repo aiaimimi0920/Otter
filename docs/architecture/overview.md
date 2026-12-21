@@ -11,6 +11,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 
 ## 1. Runtime boundaries
 
+- Static and Live pins each own a temporary `otter-core` edge-hide tracker for one drag.
+  A fast cursor impact is remembered through pauses, but only bypasses the ordinary size
+  thresholds if the pin still crosses that monitor edge on release. Cancellation discards it.
 - Static pin layers are local documents. A bounded ordered stack owns raster planes in source coordinates;
   Canvas and export paint visible raster planes and annotations in the same tree preorder, with
   each parent behind its children and the last sibling on top. Flat pins keep the composite fast path.

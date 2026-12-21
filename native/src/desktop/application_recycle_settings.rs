@@ -56,15 +56,16 @@ impl Application {
             })
             .unwrap_or((0, 0));
         let history_count = self.capture_history.view.borrow().data.screenshots.len();
-        let beautify_template = self
+        let (beautify_template, beautify_presets) = self
             .naming_document
-            .export_beautify_default()
+            .beautify_preferences()
             .map_err(|e| Error::new(E_FAIL, e))?;
         Ok(Draft {
             general: GeneralDraft {
                 language: crate::ui_text::current_language(),
                 autostart: startup.and_then(|snapshot| snapshot.enabled_for_current_exe().ok()),
                 beautify_template,
+                beautify_presets,
             },
             watermark,
             interactions: InteractionsDraft {
@@ -94,10 +95,67 @@ impl Application {
         &mut self,
         visible: bool,
     ) -> Result<()> {
-        let result = self.edit_preferences_with(|_, hwnd, page, anchor, old| {
-            preferences_dialog::show(hwnd, page, anchor, old)
-        });
-        self.reference_result(result, visible)
+        if !self.modals.blocked() {
+            let (request, page, anchor) = {
+                let mut view = self.frozen_library.borrow_mut();
+                (
+                    view.configure_recycle.take(),
+                    std::mem::take(&mut view.preferences_page),
+                    view.preferences_anchor.take(),
+                )
+            };
+            if let Some(unit) = request {
+                if let Some(session) = &mut self.preferences_window {
+                    session.focus_page(page, visible);
+                } else if self.preferences_busy() {
+                    let err = Err(Error::new(
+                        E_ABORT,
+                        "Workspace is busy during recycle settings request",
+                    ));
+                    self.reference_result(err, visible)?;
+                } else {
+                    let anchor_hwnd = self.source_window(&unit).or_else(|| {
+                        self.documents
+                            .iter()
+                            .find(|d| d.is_alive())
+                            .map(|d| d.window.0)
+                    });
+                    if let Some(hwnd) = anchor_hwnd {
+                        let startup = crate::autostart::Snapshot::current().ok();
+                        match self.preferences_from_snapshot(startup.as_ref()) {
+                            Ok(before) => {
+                                let source = self.naming_document.clone();
+                                self.preferences_window = preferences_dialog::Session::open(
+                                    hwnd, page, anchor, before, startup, source, visible,
+                                );
+                            }
+                            Err(err) => self.reference_result(Err(err), visible)?,
+                        }
+                    }
+                }
+            }
+        }
+        let outcome = self
+            .preferences_window
+            .as_mut()
+            .map(|session| session.poll());
+        match outcome {
+            Some(preferences_dialog::Poll::Cancelled) => {
+                self.preferences_window = None;
+            }
+            Some(preferences_dialog::Poll::Applied {
+                before,
+                next,
+                startup,
+                source,
+            }) => {
+                self.preferences_window = None;
+                let result = self.commit_preferences(*before, *next, startup, source);
+                self.reference_result(result, visible)?;
+            }
+            Some(preferences_dialog::Poll::Open) | None => {}
+        }
+        Ok(())
     }
 
     #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
@@ -147,31 +205,34 @@ impl Application {
                 "Workspace is busy during recycle settings request",
             ));
         }
-        let doc = self
-            .documents
-            .iter()
-            .find(|doc| doc.state.unit_id == unit && doc.is_alive())
+        let hwnd = self
+            .source_window(&unit)
             .ok_or_else(|| Error::new(E_ABORT, "Recycle settings requester closed"))?;
-        let hwnd = doc.window.0;
-        let flag = doc.state.file_dialog.clone();
         let startup = crate::autostart::Snapshot::current().ok();
         let before = self.preferences_from_snapshot(startup.as_ref())?;
         let source = self.naming_document.clone();
-        let guard = crate::desktop::file_dialog::Guard::begin(&flag)
-            .ok_or_else(|| Error::new(E_ABORT, "Another dialog is active"))?;
-        let next = choose(self, hwnd, page, anchor, before.clone());
-        drop(guard);
-        let Some(next) = next else {
+        let Some(next) = choose(self, hwnd, page, anchor, before.clone()) else {
             return Ok(());
         };
-        if self.preferences_busy() || self.source_window(&unit) != Some(hwnd) {
+        self.commit_preferences(before, next, startup, source)
+    }
+
+    unsafe fn commit_preferences(
+        &mut self,
+        before: Draft,
+        next: Draft,
+        startup: Option<crate::autostart::Snapshot>,
+        source: std::sync::Arc<crate::app_settings_document::Document>,
+    ) -> Result<()> {
+        if self.preferences_busy() || !self.documents.iter().any(|d| d.is_alive()) {
             return Err(Error::new(E_ABORT, "Preferences owner changed or busy"));
         }
         let persist = before.shortcuts != next.shortcuts
             || before.interactions != next.interactions
             || before.runtime_prefs != next.runtime_prefs
             || before.general.language != next.general.language
-            || before.general.beautify_template != next.general.beautify_template;
+            || before.general.beautify_template != next.general.beautify_template
+            || before.general.beautify_presets != next.general.beautify_presets;
         // Workspace draft edits invalidate a staged naming save at publication. They must
         // not be blocked by it, but never race another profile writer or external action.
         if self.naming_save_job.is_some()
@@ -210,20 +271,28 @@ impl Application {
         if !next.watermark.valid() {
             return Err(Error::new(E_INVALIDARG, "Invalid watermark settings"));
         }
-        if self.source_window(&unit) != Some(hwnd)
-            || self.preferences_profile_dir() != before.storage_stats.profile_dir
-            || crate::ui_text::current_language() != before.general.language
-            || startup != crate::autostart::Snapshot::current().ok()
-            || self.recycle_policy != before.recycle
-            || self.cache_policy.get() != before.cache
-            || *self.naming.borrow() != before.naming
-            || *self.shortcut_policy.borrow() != before.shortcuts
-            || self.pin_interaction.get() != before.interactions.pin_interaction
-            || self.opacity_floor_locked.get() != before.interactions.opacity_floor_locked
-            || self.ruler_options.get() != before.interactions.rulers
-            || *self.runtime_prefs.borrow() != before.runtime_prefs
-            || !std::sync::Arc::ptr_eq(&source, &self.naming_document)
-        {
+        // Per-field conflict check so concurrent pin interactions while Preferences is open
+        // never abort unrelated Preferences edits.
+        let conflict = self.preferences_profile_dir() != before.storage_stats.profile_dir
+            || (next.general.language != before.general.language
+                && crate::ui_text::current_language() != before.general.language)
+            || (next.general.autostart != before.general.autostart
+                && startup != crate::autostart::Snapshot::current().ok())
+            || (next.recycle != before.recycle && self.recycle_policy != before.recycle)
+            || (next.cache != before.cache && self.cache_policy.get() != before.cache)
+            || (next.naming != before.naming && *self.naming.borrow() != before.naming)
+            || (next.shortcuts != before.shortcuts
+                && *self.shortcut_policy.borrow() != before.shortcuts)
+            || (next.interactions.pin_interaction != before.interactions.pin_interaction
+                && self.pin_interaction.get() != before.interactions.pin_interaction)
+            || (next.interactions.opacity_floor_locked != before.interactions.opacity_floor_locked
+                && self.opacity_floor_locked.get() != before.interactions.opacity_floor_locked)
+            || (next.interactions.rulers != before.interactions.rulers
+                && self.ruler_options.get() != before.interactions.rulers)
+            || (next.runtime_prefs != before.runtime_prefs
+                && *self.runtime_prefs.borrow() != before.runtime_prefs)
+            || (persist && !std::sync::Arc::ptr_eq(&source, &self.naming_document));
+        if conflict {
             return Err(Error::new(
                 E_ABORT,
                 "Recycle preferences changed during dialog",
@@ -245,9 +314,12 @@ impl Application {
         } else {
             None
         };
-        let held = self
-            .apply_local_shortcuts(next.shortcuts.clone())
-            .map_err(|e| Error::new(E_FAIL, e))?;
+        let held = if next.shortcuts != before.shortcuts {
+            self.apply_local_shortcuts(next.shortcuts.clone())
+                .map_err(|e| Error::new(E_FAIL, e))?
+        } else {
+            None
+        };
         let mut changes = Box::new(Pending {
             before,
             next,
@@ -283,14 +355,18 @@ impl Application {
                 .ok_or("Language revision overflow")?;
             document.set_display_language(next.general.language, revision, None)?;
         }
-        if next.general.beautify_template != before.general.beautify_template {
-            document.set_export_beautify_default(next.general.beautify_template.clone())?;
+        if next.general.beautify_template != before.general.beautify_template
+            || next.general.beautify_presets != before.general.beautify_presets
+        {
+            let balance = next.general.beautify_presets.active_slot().auto_balance;
+            document.set_export_beautify_memory(
+                next.general.beautify_template.clone().map(|t| (t, balance)),
+            )?;
         }
-        document.set_local_shortcuts(next.shortcuts.clone())?;
-        document.set_local_runtime_prefs(next.runtime_prefs.clone())?;
-        document.set_local_pin_interaction(next.interactions.pin_interaction)?;
-        document.set_pin_opacity_floor_locked(next.interactions.opacity_floor_locked);
-        document.set_ruler_options(next.interactions.rulers)?;
+        if next.general.beautify_presets != before.general.beautify_presets {
+            document.set_export_beautify_presets(next.general.beautify_presets.clone())?;
+        }
+        next.write_local_changes(before, &mut document)?;
         Ok(document)
     }
 
@@ -307,12 +383,32 @@ impl Application {
             self.ruler_options.set(next.interactions.rulers);
         }
         if *self.runtime_prefs.borrow() == before.runtime_prefs {
+            let next_edge = next.runtime_prefs.interactions.edge_hide;
+            let edge_changed = next_edge != before.runtime_prefs.interactions.edge_hide;
+            self.interaction_extras.set(next.runtime_prefs.interactions);
+            crate::desktop::pin_edge_hide::set_live_prefs(next_edge);
+            if edge_changed {
+                for doc in &self.documents {
+                    if doc.is_alive() {
+                        crate::desktop::pin_edge_hide::sync_prefs(
+                            doc.window.0,
+                            &doc.state,
+                            next_edge,
+                        );
+                    }
+                }
+                for session in &self.live_sessions {
+                    session.sync_edge_prefs(next_edge);
+                }
+            }
             *self.runtime_prefs.borrow_mut() = next.runtime_prefs;
         }
         if next.general.language != before.general.language {
             self.refresh_display_language();
         }
-        if next.general.beautify_template != before.general.beautify_template {
+        if next.general.beautify_template != before.general.beautify_template
+            || next.general.beautify_presets != before.general.beautify_presets
+        {
             self.refresh_appearance_context();
         }
         if *self.naming.borrow() == before.naming {

@@ -23,7 +23,14 @@ pub(super) fn place(a: RECT, work: RECT, w: i32, h: i32) -> RECT {
         bottom: top + h,
     }
 }
-unsafe fn target(anchor: RECT) -> Result<(RECT, u32)> {
+fn width_dip(lib: usize) -> i32 {
+    if lib == super::GROUPS_LIB {
+        crate::desktop::tray_groups_flyout::PANEL_WIDTH
+    } else {
+        356
+    }
+}
+unsafe fn target(anchor: RECT, w_dip: i32) -> Result<(RECT, u32)> {
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     let monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
     let mut mi = MONITORINFO {
@@ -37,7 +44,7 @@ unsafe fn target(anchor: RECT) -> Result<(RECT, u32)> {
     let fit = |extent: i32, dip: u32| (extent.max(0) as u32).saturating_mul(96) / dip;
     Ok((
         work,
-        dx.min(fit(work.right - work.left, 356))
+        dx.min(fit(work.right - work.left, w_dip as u32))
             .min(fit(work.bottom - work.top, 390))
             .max(48),
     ))
@@ -45,7 +52,8 @@ unsafe fn target(anchor: RECT) -> Result<(RECT, u32)> {
 
 impl Window {
     pub unsafe fn new(anchor: RECT, lib: usize, data: Arc<Data>) -> Result<Self> {
-        let (work, dpi) = target(anchor)?;
+        let w_dip = width_dip(lib);
+        let (work, dpi) = target(anchor, w_dip)?;
         let h = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             w!("STATIC"),
@@ -65,8 +73,9 @@ impl Window {
         m.lib = lib;
         m.data = data;
         m.dpi = dpi;
+        m.groups.dpi = dpi;
         m.filter();
-        let (width, height) = (m.px(356), m.px(390));
+        let (width, height) = (m.px(w_dip), m.px(390));
         let b = place(anchor, work, width, height);
         let this = Self {
             hwnd: h,
@@ -75,12 +84,6 @@ impl Window {
             bounds: b,
             model: Rc::new(RefCell::new(m)),
         };
-        SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
-        let mut affinity = 0;
-        GetWindowDisplayAffinity(h, &mut affinity)?;
-        if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
-            return Err(E_ACCESSDENIED.into());
-        }
         let ptr = Rc::into_raw(this.model.clone());
         if !SetWindowSubclass(h, Some(proc), 1, ptr as usize).as_bool() {
             drop(Rc::from_raw(ptr));
@@ -100,21 +103,26 @@ impl Window {
     /// Reuse the live flyout HWND across History / Recent / Favorites switches so adjacent
     /// tray menu transitions never destroy-and-recreate or flash blank frames.
     pub unsafe fn retarget(&mut self, anchor: RECT, lib: usize, data: Arc<Data>) -> Result<()> {
-        let (work, dpi) = target(anchor)?;
+        let w_dip = width_dip(lib);
+        let (work, dpi) = target(anchor, w_dip)?;
         let (width, height) = {
             let mut m = self.model.borrow_mut();
             if self.lib != lib {
                 *m = Model::default();
                 m.dpi = dpi;
+                m.groups.dpi = dpi;
                 m.lib = lib;
                 m.data = data;
                 m.filter();
             } else if m.dpi != dpi {
                 m.dpi = dpi;
+                m.groups.dpi = dpi;
                 m.release_capture_state();
                 m.hot = None;
+                m.groups.release_capture_state();
+                m.groups.hot = None;
             }
-            (m.px(356), m.px(390))
+            (m.px(w_dip), m.px(390))
         };
         let b = place(anchor, work, width, height);
         if b != self.bounds {
@@ -135,6 +143,17 @@ impl Window {
     }
     pub unsafe fn redraw(&self) {
         let _ = InvalidateRect(Some(self.hwnd), None, false);
+    }
+    pub unsafe fn raise_topmost(&self) {
+        let _ = SetWindowPos(
+            self.hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
     #[cfg(test)]
     pub(super) fn handle(&self) -> HWND {
@@ -180,9 +199,10 @@ unsafe extern "system" fn proc(
             let mut ps = PAINTSTRUCT::default();
             let target = BeginPaint(h, &mut ps);
             if let Ok(m) = model.try_borrow() {
-                if let Ok(Some(frame)) =
-                    desktop::buffered_paint::Frame::begin(target, &m.rect(0, 0, 356, 390))
-                {
+                if let Ok(Some(frame)) = desktop::buffered_paint::Frame::begin(
+                    target,
+                    &m.rect(0, 0, width_dip(m.lib), 390),
+                ) {
                     super::paint::paint(frame.dc, &m);
                     let _ = frame.commit();
                 }

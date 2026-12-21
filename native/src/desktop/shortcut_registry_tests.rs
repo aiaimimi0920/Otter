@@ -74,7 +74,7 @@ fn occupied_primary_aborts_edits_but_restore_registers_other_available_keys() {
     transition(&mut actual, want, false, apply).unwrap();
     assert_eq!(
         actual.map(|v| v.is_some()),
-        [false, true, true, false, false, false, false, false, false, false, false]
+        [false, true, true, false, false, false, false, false, false, false, false, false, false]
     );
 }
 
@@ -104,7 +104,10 @@ fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
         for scroll in [false, true] {
             assert_eq!(
                 wanted(&p, true, enabled, suppressed, scroll).map(|c| c.is_some()),
-                [false, false, scroll, false, true, true, false, false, false, false, false]
+                [
+                    false, false, scroll, false, true, true, false, false, false, false, false,
+                    false, false
+                ]
             );
             assert_eq!(
                 wanted(&p, false, enabled, suppressed, scroll),

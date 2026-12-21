@@ -18,28 +18,29 @@ fn final_pin_tree_retains_favorite_binding_without_tray_or_clipboard_roots() {
         let contents = contents(&state, menu.0, false).unwrap();
         assert!(contents.history.is_none() && contents.frozen.is_some());
         let t = contents.tree;
-        assert_eq!(t.len(), 12);
+        assert_eq!(t.len(), 14);
         for (i, id) in [
             (0, copy_job::COMMAND),
-            (1, out::PUSH),
-            (2, context_menu::EXPORT),
-            (5, pin_palette_dock::COMMAND),
-            (6, out::PRINT),
-            (8, reference::SET),
-            (9, group_lock::pin::COMMAND),
-            (11, reference::RECYCLE),
+            (1, copy_job::COMMAND_BEAUTIFIED),
+            (2, out::PUSH),
+            (3, context_menu::EXPORT),
+            (6, pin_palette_dock::COMMAND),
+            (7, out::PRINT),
+            (10, reference::SET),
+            (11, group_lock::pin::COMMAND),
+            (13, reference::RECYCLE),
         ] {
             assert_eq!(t[i].command, id, "row {i}");
         }
-        assert!(!t[8].enabled);
-        for i in [3, 7, 10] {
+        assert!(!t[10].enabled);
+        for i in [4, 9, 12] {
             assert!(t[i].separator)
         }
         for (i, key) in [
             (0, "Ctrl+C"),
-            (1, "Ctrl+Shift+L"),
-            (2, "Ctrl+S"),
-            (6, "Ctrl+P"),
+            (2, "Ctrl+Shift+L"),
+            (3, "Ctrl+S"),
+            (7, "Ctrl+P"),
         ] {
             assert!(
                 t[i].label.ends_with(&format!("\t{key}")),
@@ -47,10 +48,12 @@ fn final_pin_tree_retains_favorite_binding_without_tray_or_clipboard_roots() {
                 t[i].label
             )
         }
-        let arts = t[4].children.as_ref().unwrap();
+        let arts = t[5].children.as_ref().unwrap();
         assert_eq!(arts.len(), 1);
         assert_eq!(arts[0].command, crate::desktop::capability_catalog::COMMAND);
         assert!(arts[0].label.ends_with("\tShift+1"));
-        assert_eq!(t.iter().filter(|i| i.children.is_some()).count(), 1);
+        let groups = t[8].children.as_ref().unwrap();
+        assert_eq!(groups[0].command, crate::desktop::group_menu::CREATE);
+        assert_eq!(t.iter().filter(|i| i.children.is_some()).count(), 2);
     }
 }

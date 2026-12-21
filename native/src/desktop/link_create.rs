@@ -254,7 +254,6 @@ unsafe extern "system" fn procedure(
     }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lparam.0);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = modal_shell::install(hwnd, &[], &[SOURCE, OUTPUT, INPUT], &[IDOK.0, IDCANCEL.0]);
         SendMessageW(hwnd, DM_SETDEFID, Some(WPARAM(IDOK.0 as usize)), None);
         let pointer = lparam.0 as *mut Dialog;

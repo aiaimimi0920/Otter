@@ -76,7 +76,7 @@ impl Window {
             let mut rect = RECT::default();
             GetWindowRect(source, &mut rect)?;
             let hwnd = CreateWindowExW(
-                WS_EX_DLGMODALFRAME,
+                WS_EX_APPWINDOW,
                 w!("Otter.Native.CaptureHistory"),
                 &HSTRING::from(crate::ui_text::text("capture-history-title")),
                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN,
@@ -84,7 +84,7 @@ impl Window {
                 rect.top.saturating_add(24),
                 470,
                 650,
-                Some(source),
+                None,
                 None,
                 Some(HINSTANCE(GetModuleHandleW(None)?.0)),
                 Some((&*state as *const State).cast()),

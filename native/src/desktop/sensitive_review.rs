@@ -138,10 +138,52 @@ fn commit(state: &State, choice: &[(Point, Point)]) -> Result<bool> {
     if choice.is_empty() {
         return Ok(false);
     }
+    use crate::editor::effect_rect::RedactionFill;
+    use crate::stroke_style::Color;
+    use otter_core::wave2_prefs::AutoRedactStyle;
+    let style = state.interaction_extras.get().redact_style;
     let mut canvas = state.canvas.borrow_mut();
+    let styled: Vec<(Point, Point, RedactionFill)> = match style {
+        AutoRedactStyle::SolidBlack => choice
+            .iter()
+            .map(|&(a, b)| (a, b, RedactionFill::Solid(Color(0, 0, 0))))
+            .collect(),
+        AutoRedactStyle::Mosaic => choice
+            .iter()
+            .map(|&(a, b)| (a, b, RedactionFill::Mosaic { cell: 12.0 }))
+            .collect(),
+        AutoRedactStyle::AutoMatchFill => {
+            let sample_src = canvas
+                .editor
+                .layers()
+                .map(|l| (l.base.as_ref(), l.size.0, l.size.1))
+                .or_else(|| {
+                    canvas
+                        .image
+                        .as_ref()
+                        .map(|im| (im.pixels.as_ref(), im.width, im.height))
+                });
+            choice
+                .iter()
+                .map(|&(a, b)| {
+                    let rgb = sample_src
+                        .map(|(px, w, h)| {
+                            otter_core::sensitive_patterns::sample_perimeter_rgb(
+                                px,
+                                w,
+                                h,
+                                [a.x, a.y, b.x, b.y],
+                            )
+                        })
+                        .unwrap_or([0, 0, 0]);
+                    (a, b, RedactionFill::Solid(Color(rgb[0], rgb[1], rgb[2])))
+                })
+                .collect()
+        }
+    };
     if !canvas
         .editor
-        .redact_rectangles(choice)
+        .redact_rectangles_styled(&styled)
         .map_err(|_| Error::new(E_FAIL, tr("review-mask-unavailable")))?
     {
         return Err(E_ABORT.into());

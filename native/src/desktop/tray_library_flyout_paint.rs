@@ -220,6 +220,10 @@ unsafe fn draw_footer(dc: HDC, m: &Model, ui: HGDIOBJ, badge: HGDIOBJ) {
 }
 
 pub(super) unsafe fn paint(dc: HDC, m: &Model) {
+    if m.lib == super::GROUPS_LIB {
+        desktop::tray_groups_flyout_paint::paint(dc, &m.groups);
+        return;
+    }
     let r = m.px(6);
     let ui_font = make_font(m.px(12), 400);
     let badge_font = make_font(m.px(11), 600);

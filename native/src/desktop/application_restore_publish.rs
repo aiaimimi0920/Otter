@@ -133,6 +133,8 @@ impl Application {
         self.reset_pin_layout();
         let previous = std::mem::replace(&mut self.documents, batch.documents);
         self.workspace = workspace;
+        self.active_group_filter.clear();
+        self.switch_hidden_ungrouped.clear();
         self.workspace_autosave.disable();
         self.reset_projection_inbox();
         if let Some(mut previous) = self.restored_session.replace(record) {
@@ -142,6 +144,7 @@ impl Application {
         self.display_cache.borrow_mut().take();
         self.display_composition.borrow_mut().invalidate();
         *self.group_catalog.borrow_mut() = groups;
+        *self.group_meta.borrow_mut() = self.build_group_meta();
         *self.capture_windows.borrow_mut() = capture_windows;
         // manifest already validated candidate State group membership/lock/visibility; do not trigger group commands during the swap.
         if visible {

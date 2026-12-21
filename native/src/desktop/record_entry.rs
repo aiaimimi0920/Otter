@@ -145,6 +145,9 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
     let Some(_dialog) = file_dialog::Guard::begin(&state.file_dialog) else {
         return;
     };
+    let _icons = super::desktop_icons::TempHideGuard::enter(
+        state.interaction_extras.get().hide_desktop_icons,
+    );
     super::capture_countdown::cancel();
     if let Err(e) = run(owner) {
         if IsWindow(Some(owner)).as_bool() {

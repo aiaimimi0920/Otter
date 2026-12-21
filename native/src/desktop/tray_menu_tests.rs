@@ -7,7 +7,7 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         let tree = super::super::popup_menu::contents(&state, menu.0, true)
             .unwrap()
             .tray_tree();
-        assert_eq!(tree.len(), 18);
+        assert_eq!(tree.len(), 20);
         for (i, key) in [
             (0, "tray-capture"),
             (1, "tray-live-capture"),
@@ -20,16 +20,20 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             (10, "tray-receive"),
             (11, "tray-open-image"),
             (12, "tray-clear-pins"),
-            (14, "tray-preferences"),
-            (15, "tray-language"),
-            (17, "tray-exit"),
+            (13, "tray-groups-menu"),
+            (15, "tray-hide-desktop-icons"),
+            (16, "tray-preferences"),
+            (17, "tray-language"),
+            (19, "tray-exit"),
         ] {
             assert_eq!(tree[i].label, crate::ui_text::text(key));
         }
         assert_eq!(tree[12].command, actions::CLEAR_PINS);
         assert!(tree[12].enabled);
-        assert_eq!(tree[14].command, PREFERENCES);
-        assert!(tree[14].enabled);
+        assert_eq!(tree[15].command, HIDE_DESKTOP_ICONS);
+        assert!(tree[15].enabled);
+        assert_eq!(tree[16].command, PREFERENCES);
+        assert!(tree[16].enabled);
         assert!(tree.iter().all(|i| {
             i.command != super::super::capture_input::QUICK_SAVE
                 && i.command != super::super::capture_history_ui::COMMAND
@@ -43,7 +47,7 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         assert_eq!(checked_tree.len(), tree.len());
         assert!(!checked_tree[11].enabled);
         assert!(checked_tree[12].enabled);
-        assert!(!checked_tree[14].enabled);
+        assert!(!checked_tree[16].enabled);
         assert!(!super::super::reference_ui::preferences_available(&state));
         state.file_dialog.set(false);
         state.exit_requested.set(true);
@@ -54,10 +58,10 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             .iter()
             .all(|i| i.command != crate::desktop::pin_click_through::RESTORE));
         for (index, item) in tree.iter().enumerate() {
-            assert_eq!(item.separator, matches!(index, 5 | 9 | 13));
+            assert_eq!(item.separator, matches!(index, 5 | 9 | 14));
             assert_eq!(
                 item.children.is_some(),
-                matches!(index, 4 | 6 | 7 | 8 | 10 | 15)
+                matches!(index, 4 | 6 | 7 | 8 | 10 | 13 | 17)
             );
         }
         let more = tree[4].children.as_ref().unwrap();
@@ -83,10 +87,10 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             assert_eq!(item.radio, key == "integration-receive", "{key}: radio");
             assert_eq!(item.checked, key == "integration-receive", "{key}: checked");
         }
-        assert!(tree[16]
+        assert!(tree[18]
             .label
             .starts_with(crate::ui_text::text("tray-autostart")));
-        assert_eq!(tree[15].children.as_ref().unwrap().len(), 2);
+        assert_eq!(tree[17].children.as_ref().unwrap().len(), 2);
     }
 }
 #[test]
@@ -139,4 +143,32 @@ fn version_four_event_rejects_other_icon_and_decodes_keyboard_activation() {
     );
     assert_eq!(event(LPARAM(((2 << 16) | NIN_SELECT) as isize)), None);
     assert_eq!(event(LPARAM(WM_CONTEXTMENU as isize)), None);
+}
+#[test]
+fn tray_groups_entry_anchors_tabbed_groups_flyout_when_groups_exist() {
+    use crate::workspace::Group;
+    use crate::workspace_id::UnitId;
+    unsafe {
+        let state = State::new(None, false).unwrap();
+        *state.group_catalog.borrow_mut() = vec![Group {
+            id: UnitId::parse("tray-g1").unwrap(),
+            name: "工作流".into(),
+            hidden: false,
+            locked: false,
+        }];
+        let (menu, _) = build_menu(&state).unwrap();
+        let tree = super::super::popup_menu::contents(&state, menu.0, true)
+            .unwrap()
+            .tray_tree();
+        let groups_sub = tree
+            .iter()
+            .find(|item| item.label == crate::ui_text::text("tray-groups-menu"))
+            .and_then(|item| item.children.as_ref())
+            .unwrap();
+        assert_eq!(groups_sub.len(), 1);
+        assert_eq!(
+            groups_sub[0].command,
+            super::super::tray_library_flyout::GROUPS_CMD
+        );
+    }
 }

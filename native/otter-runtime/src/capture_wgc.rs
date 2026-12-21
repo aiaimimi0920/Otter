@@ -15,7 +15,7 @@ use windows::{
         SizeInt32,
     },
     Win32::{
-        Foundation::{HMODULE, S_OK},
+        Foundation::{HMODULE, HWND, S_OK},
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*, Dxgi::IDXGIDevice, Gdi::HMONITOR,
         },
@@ -89,6 +89,92 @@ pub fn monitor_region_sdr(
         cancel,
         |context, texture| unsafe {
             capture_readback::sdr::region(context, texture, region, cancel)
+        },
+    )
+}
+/// One-shot isolated HWND capture preserving premultiplied BGRA8 alpha for clean rounded window output,
+/// automatically cropping invisible Win32 resize borders down to `DWMWA_EXTENDED_FRAME_BOUNDS`.
+pub fn window_pbgra(hwnd: HWND, cancel: &AtomicBool) -> Result<SdrFrame, Error> {
+    use windows::Win32::{
+        Foundation::RECT,
+        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
+        UI::WindowsAndMessaging::GetWindowRect,
+    };
+    check(cancel)?;
+    if hwnd.0.is_null() {
+        return Err(Error::InvalidMonitor);
+    }
+    let _apartment = lifetime::Apartment::new().map_err(Error::Api)?;
+    if !factory::supported().map_err(Error::Api)? {
+        return Err(Error::Unsupported);
+    }
+    let mut wr = RECT::default();
+    let has_wr = unsafe { GetWindowRect(hwnd, &mut wr).is_ok() };
+    let mut ext = wr;
+    let has_ext = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut ext as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+    };
+    let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+        .map_err(Error::Api)?;
+    let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(hwnd).map_err(Error::Api)? };
+    let size = item.Size().map_err(Error::Api)?;
+    item::capture_window_item(
+        &item,
+        size,
+        Format::Bgra8,
+        cancel,
+        |context, texture, content| unsafe {
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            texture.GetDesc(&mut desc);
+            let cw = (content.Width.max(0) as u32).min(desc.Width);
+            let ch = (content.Height.max(0) as u32).min(desc.Height);
+            if cw == 0 || ch == 0 {
+                return Err(capture_readback::Error::Layout);
+            }
+            let area = if has_wr && has_ext {
+                let wr_w = (wr.right - wr.left).max(0) as u32;
+                let wr_h = (wr.bottom - wr.top).max(0) as u32;
+                let ext_w = (ext.right - ext.left).max(0) as u32;
+                let ext_h = (ext.bottom - ext.top).max(0) as u32;
+                if cw == ext_w && ch == ext_h && ext_w > 0 && ext_h > 0 {
+                    capture_readback::Region {
+                        left: 0,
+                        top: 0,
+                        width: ext_w,
+                        height: ext_h,
+                    }
+                } else if cw == wr_w && ch == wr_h && ext_w > 0 && ext_h > 0 {
+                    let dl = (ext.left - wr.left).clamp(0, cw.saturating_sub(1) as i32) as u32;
+                    let dt = (ext.top - wr.top).clamp(0, ch.saturating_sub(1) as i32) as u32;
+                    capture_readback::Region {
+                        left: dl,
+                        top: dt,
+                        width: ext_w.min(cw - dl),
+                        height: ext_h.min(ch - dt),
+                    }
+                } else {
+                    capture_readback::Region {
+                        left: 0,
+                        top: 0,
+                        width: cw,
+                        height: ch,
+                    }
+                }
+            } else {
+                capture_readback::Region {
+                    left: 0,
+                    top: 0,
+                    width: cw,
+                    height: ch,
+                }
+            };
+            capture_readback::sdr::window_pbgra(context, texture, area, cancel)
         },
     )
 }

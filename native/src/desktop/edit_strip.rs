@@ -382,6 +382,15 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bo
         refresh(state);
         return;
     }
+    if id == catalog::AUTO_REDACT {
+        if !dropdown && allowed(state, available, id as usize) {
+            if let Err(e) = crate::desktop::sensitive_review::auto_redact(owner, state) {
+                eprintln!("native-auto-redact: {e}");
+            }
+        }
+        refresh(state);
+        return;
+    }
     if id == catalog::MODE {
         // Do not consume old dropdown requests; primary buttons directly toggle selection admission without entering modal menus.
         if !dropdown {

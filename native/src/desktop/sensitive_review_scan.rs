@@ -1,13 +1,9 @@
-//! Classify borrowed OCR lines. Never keep matched values in the dialog or diagnostics.
+//! Classify borrowed OCR lines and locate word-level secret spans without ever retaining values.
 use crate::viewport::Point;
+use otter_core::sensitive_patterns::{self, SensitiveKind};
 use serde_json::Value;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Kind {
-    Credential,
-    Email,
-    Phone,
-}
+pub(super) type Kind = SensitiveKind;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Candidate {
@@ -16,72 +12,95 @@ pub(super) struct Candidate {
 }
 
 pub(super) fn classify(line: &str) -> Option<Kind> {
-    let bytes = line.as_bytes();
-    // Bound the search to known prefixes / labels, not arbitrary alphanumeric words.
-    for prefix in [
-        "bearer ",
-        "basic ",
-        "ghp_",
-        "github_pat_",
-        "gho_",
-        "ghs_",
-        "sk-",
-        "xoxb-",
-        "xoxp-",
-        "glpat-",
-        "akia",
-        "asia",
-        "api_key",
-        "api-key",
-        "apikey",
-        "access_token",
-        "client_secret",
-        "password",
-        "private key",
-        "口令",
-        "密钥",
-        "密码",
-    ] {
-        for (start, candidate) in bytes.windows(prefix.len()).enumerate() {
-            if candidate.eq_ignore_ascii_case(prefix.as_bytes())
-                && (start == 0 || !bytes[start - 1].is_ascii_alphanumeric())
-            {
-                let rest = &bytes[start + prefix.len()..];
-                let len = rest
-                    .iter()
-                    .filter(|b| b.is_ascii_alphanumeric())
-                    .take(6)
-                    .count();
-                if len == 6 || (prefix == "private key" && start >= 5) {
-                    return Some(Kind::Credential);
-                }
-            }
-        }
+    sensitive_patterns::classify(line)
+}
+
+struct WordRect {
+    s: usize,
+    e: usize,
+    l: f64,
+    t: f64,
+    r: f64,
+    b: f64,
+}
+
+fn parse_words(line: &Value, text: &str, bounds: [f64; 4]) -> Option<Vec<WordRect>> {
+    let arr = line.get("words")?.as_array()?;
+    if arr.len() > 256 {
+        return None;
     }
-    for word in line.split(|c: char| !c.is_ascii_alphanumeric() && !".@_+-".contains(c)) {
-        if word.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && domain
-                    .trim_matches('.')
-                    .split_once('.')
-                    .is_some_and(|(name, suffix)| !name.is_empty() && suffix.len() >= 2)
-        }) {
-            return Some(Kind::Email);
+    let mut out = Vec::with_capacity(arr.len());
+    let mut cursor = 0;
+    for w in arr {
+        let (Some(s), Some(e), Some(l), Some(t), Some(ww), Some(hh)) = (
+            w["s"].as_u64(),
+            w["e"].as_u64(),
+            w["l"].as_f64(),
+            w["t"].as_f64(),
+            w["w"].as_f64(),
+            w["h"].as_f64(),
+        ) else {
+            return None;
+        };
+        let (s, e) = (usize::try_from(s).ok()?, usize::try_from(e).ok()?);
+        if s >= e || !text.is_char_boundary(e) || !text.get(cursor..s)?.trim().is_empty() {
+            return None;
         }
-    }
-    for word in line.split(|c: char| !c.is_ascii_digit() && !"+- ()".contains(c)) {
-        let digits = word.bytes().filter(u8::is_ascii_digit);
-        let count = digits.clone().count();
-        let mut national = digits.clone().skip(count.saturating_sub(11));
-        if ((count == 11 || count == 13 && digits.clone().take(2).eq(*b"86"))
-            && national.next() == Some(b'1')
-            && matches!(national.next(), Some(b'3'..=b'9')))
-            || (word.trim_start().starts_with('+') && (8..=15).contains(&count))
+        cursor = e;
+        let (r, b) = (l + ww, t + hh);
+        if !l.is_finite()
+            || !t.is_finite()
+            || !ww.is_finite()
+            || !hh.is_finite()
+            || ww <= 0.0
+            || hh <= 0.0
+            || l < bounds[0] - 1.0
+            || t < bounds[1] - 1.0
+            || r > bounds[2] + 1.0
+            || b > bounds[3] + 1.0
         {
-            return Some(Kind::Phone);
+            return None;
         }
+        out.push(WordRect { s, e, l, t, r, b });
     }
-    None
+    (text[cursor..].trim().is_empty() && !out.is_empty()).then_some(out)
+}
+
+fn span_rect(
+    span: std::ops::Range<usize>,
+    line_rect: [f64; 4],
+    words: Option<&[WordRect]>,
+    size: [u32; 2],
+) -> (Point, Point) {
+    let pad = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        (
+            Point {
+                x: (x0.floor() - 2.0).max(0.0) as f32,
+                y: (y0.floor() - 2.0).max(0.0) as f32,
+            },
+            Point {
+                x: (x1.ceil() + 2.0).min(f64::from(size[0])) as f32,
+                y: (y1.ceil() + 2.0).min(f64::from(size[1])) as f32,
+            },
+        )
+    };
+    // Never approximate glyph widths or discard disjoint portions of a secret.
+    // Missing/inconsistent word offsets require a conservative whole-line mask.
+    let [l, t, r, b] = words
+        .unwrap_or_default()
+        .iter()
+        .filter(|w| w.e > span.start && w.s < span.end)
+        .map(|w| [w.l, w.t, w.r, w.b])
+        .reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        })
+        .unwrap_or(line_rect);
+    pad(l, t, r, b)
 }
 
 /// Missing, stale, oversized and malformed results are *unscanned*, not zero matches.
@@ -98,6 +117,7 @@ pub(super) fn scan(data: &Value, size: [u32; 2]) -> Option<Vec<Candidate>> {
     }
     let mut result = Vec::new();
     let mut scanned = false;
+    let mut key_block = false;
     for line in lines {
         let text = line["text"].as_str()?;
         if text.len() > 16_384 {
@@ -111,31 +131,38 @@ pub(super) fn scan(data: &Value, size: [u32; 2]) -> Option<Vec<Candidate>> {
             let a = line[start].as_f64()?;
             let b = a + line[length].as_f64()?;
             let limit = f64::from(limit);
-            if a < 0. || a >= limit || b <= a || b > limit + 1.0 {
+            if !a.is_finite()
+                || !b.is_finite()
+                || a < 0.0
+                || a >= limit
+                || b <= a
+                || b > limit + 1.0
+            {
                 return None;
             }
-            // Pad both sides of the reported line, including anti-aliased edges.
-            Some((
-                (a.floor() - 2.).max(0.) as f32,
-                (b.ceil() + 2.).min(limit) as f32,
-            ))
+            Some((a, b))
         };
-        let (x, right) = axis("left", "width", size[0])?;
-        let (y, bottom) = axis("top", "height", size[1])?;
-        if let Some(kind) = classify(text) {
+        let (lx, lr) = axis("left", "width", size[0])?;
+        let (ly, lb) = axis("top", "height", size[1])?;
+        let bounds = [lx, ly, lr, lb];
+        if key_block || (text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----")) {
+            key_block = !(text.contains("-----END ") && text.contains("PRIVATE KEY-----"));
             result.push(Candidate {
-                kind,
-                area: (
-                    Point { x, y },
-                    Point {
-                        x: right,
-                        y: bottom,
-                    },
-                ),
+                kind: Kind::Credential,
+                area: span_rect(0..text.len(), bounds, None, size),
+            });
+            continue;
+        }
+        let words = parse_words(line, text, bounds);
+        for span in sensitive_patterns::find_spans(text) {
+            let area = span_rect(span.start..span.end, bounds, words.as_deref(), size);
+            result.push(Candidate {
+                kind: span.kind,
+                area,
             });
         }
     }
-    scanned.then_some(result)
+    (scanned && !key_block).then_some(result)
 }
 
 #[cfg(test)]
@@ -159,6 +186,80 @@ mod tests {
     }
 
     #[test]
+    fn split_secret_and_incomplete_word_maps_never_leave_a_partial_mask() {
+        let mut data = serde_json::json!({"sourceWidth":400,"sourceHeight":40,"textBlocks":[{
+            "left":0,"top":1,"width":350,"height":12,"text":"138 1234 5678",
+            "words":[{"s":0,"e":3,"l":10,"t":2,"w":30,"h":10},
+                     {"s":4,"e":8,"l":120,"t":2,"w":40,"h":10},
+                     {"s":9,"e":13,"l":300,"t":2,"w":40,"h":10}]}]});
+        let covers = |data: &Value| {
+            let found = scan(data, [400, 40]).unwrap();
+            assert!(
+                found
+                    .iter()
+                    .any(|c| c.area.0.x <= 10. && c.area.1.x >= 340.),
+                "{found:?}"
+            );
+        };
+        covers(&data);
+        data["textBlocks"][0]["words"]
+            .as_array_mut()
+            .unwrap()
+            .remove(1);
+        covers(&data);
+        data["textBlocks"][0]["text"] = "电话：138 1234 5678".into();
+        data["textBlocks"][0]["words"][0]["e"] = 1.into();
+        covers(&data);
+        data["textBlocks"][0]["width"] = 2.into();
+        assert!(!scan(&data, [400, 40]).unwrap().is_empty());
+    }
+    #[test]
+    fn multiline_private_key_includes_payload_and_requires_end_marker() {
+        let mut data = serde_json::json!({"sourceWidth":400,"sourceHeight":40,"textBlocks":[]});
+        for (i, text) in [
+            "-----BEGIN PRIVATE KEY-----",
+            "synthetic payload",
+            "-----END PRIVATE KEY-----",
+            "ordinary",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            data["textBlocks"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"text":text,"left":0,"top":10*i,"width":90,"height":10}));
+            if i == 1 {
+                assert!(scan(&data, [400, 40]).is_none());
+            }
+        }
+        let matches = scan(&data, [400, 40]).unwrap();
+        assert_eq!(matches.len(), 3);
+        assert_eq!(matches[1].area.0.y, 8.);
+    }
+    #[test]
+    fn word_level_boxes_isolate_secret_value_and_leave_label_visible() {
+        let data = serde_json::json!({
+            "sourceWidth": 400,
+            "sourceHeight": 40,
+            "textBlocks": [{
+                "left": 10.0, "top": 8.0, "width": 320.0, "height": 18.0,
+                "text": "Authorization: Bearer sk-proj-9f8a7b6c5d",
+                "words": [
+                    {"s": 0,  "e": 14, "l": 10.0,  "t": 8.0, "w": 110.0, "h": 18.0},
+                    {"s": 15, "e": 21, "l": 128.0, "t": 8.0, "w": 52.0,  "h": 18.0},
+                    {"s": 22, "e": 40, "l": 188.0, "t": 8.0, "w": 142.0, "h": 18.0}
+                ]
+            }]
+        });
+        let found = scan(&data, [400, 40]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, Kind::Credential);
+        assert_eq!(found[0].area.0, Point { x: 186.0, y: 6.0 });
+        assert_eq!(found[0].area.1, Point { x: 332.0, y: 28.0 });
+    }
+
+    #[test]
     fn truncated_or_unlocated_native_text_is_not_a_clean_scan() {
         use otter_core::native_ocr_text::{to_attachment_payload, LineBox, OcrDocument};
         let line = LineBox {
@@ -167,6 +268,7 @@ mod tests {
             top: 1.,
             width: 12.,
             height: 10.,
+            words: Vec::new(),
         };
         let mut doc = OcrDocument {
             source_width: 100,

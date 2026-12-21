@@ -118,10 +118,10 @@ impl LiveStamp {
 pub(super) fn automatic_static_ready(app: &Application) -> bool {
     // Background snapshots capture only post-interaction state; never freeze and serialize the whole workspace on wheel/system-move hot paths.
     app.live_freeze_job.is_none()
-        && !app
-            .documents
-            .iter()
-            .any(|doc| crate::desktop::pin_window::animation::busy(&doc.state))
+        && !app.documents.iter().any(|doc| {
+            crate::desktop::pin_window::animation::busy(&doc.state)
+                || crate::desktop::pin_edge_hide::animating(&doc.state)
+        })
 }
 pub(super) fn automatic_ready(app: &Application) -> Result<bool> {
     Ok(automatic_static_ready(app) && live::automatic_ready(app)?)
@@ -263,13 +263,16 @@ impl Application {
         // Use the same physical geometry for the payload and its receipt. The
         // checks above and after Live capture still query the actual windows.
         for (doc, (rect, dpi)) in self.documents.iter().zip(guard.geometries()) {
-            let frame = PinRect {
-                x: rect.left,
-                y: rect.top,
-                width: u32::try_from(i64::from(rect.right) - i64::from(rect.left))
-                    .map_err(|_| Error::new(E_INVALIDARG, "Invalid snapshot width"))?,
-                height: u32::try_from(i64::from(rect.bottom) - i64::from(rect.top))
-                    .map_err(|_| Error::new(E_INVALIDARG, "Invalid snapshot height"))?,
+            let frame = match crate::desktop::pin_edge_hide::expanded_rect(&doc.state) {
+                Some(expanded) => expanded,
+                None => PinRect {
+                    x: rect.left,
+                    y: rect.top,
+                    width: u32::try_from(i64::from(rect.right) - i64::from(rect.left))
+                        .map_err(|_| Error::new(E_INVALIDARG, "Invalid snapshot width"))?,
+                    height: u32::try_from(i64::from(rect.bottom) - i64::from(rect.top))
+                        .map_err(|_| Error::new(E_INVALIDARG, "Invalid snapshot height"))?,
+                },
             };
             space
                 .logical(frame, None)

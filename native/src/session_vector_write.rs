@@ -231,6 +231,7 @@ fn fields(stroke: &Stroke, z: Value, old: Value) -> Result<(Fields, Fields), Err
             "zoomPercent",
             "clippedType",
             "visualClip",
+            "groupId",
         ] {
             object.remove(key);
         }
@@ -243,6 +244,9 @@ fn fields(stroke: &Stroke, z: Value, old: Value) -> Result<(Fields, Fields), Err
         }
     }
     otter_core::btree::put_json(&mut object, "zIndex", z);
+    if let Some(group_id) = stroke.group_id {
+        otter_core::btree::put_json(&mut object, "groupId", group_id.into());
+    }
     let mut style = match object.remove("style") {
         Some(Value::Object(style)) => style,
         None => Map::new(),

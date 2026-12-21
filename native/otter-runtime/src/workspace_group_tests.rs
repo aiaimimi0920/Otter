@@ -25,6 +25,7 @@ fn assignment_is_atomic_single_group_and_deduplicated() {
         .assign_group(&[id("a"), id("a"), id("b")], Some(&id("one")))
         .unwrap();
     assert_eq!(workspace.memberships.len(), 2);
+    assert_eq!(workspace.group_member_counts(), [2, 0]);
     let before = workspace.memberships.clone();
     assert_eq!(
         workspace.assign_group(&[id("a"), id("missing")], Some(&id("two"))),
@@ -40,7 +41,9 @@ fn assignment_is_atomic_single_group_and_deduplicated() {
         .unwrap();
     assert_eq!(workspace.group_of(&id("a")).unwrap().id, id("two"));
     assert_eq!(workspace.group_of(&id("b")).unwrap().id, id("one"));
+    assert_eq!(workspace.group_member_counts(), [1, 1]);
     workspace.assign_group(&[id("a")], None).unwrap();
+    assert_eq!(workspace.group_member_counts(), [1, 0]);
     assert!(workspace.group_of(&id("a")).is_none());
 }
 #[test]

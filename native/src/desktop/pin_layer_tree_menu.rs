@@ -77,11 +77,13 @@ pub(super) unsafe fn show_context_menu(hwnd: HWND, host: &TreeHost, screen_pt: P
     let avail = actions::menu_availability(state);
     let owner = host.owner.get();
     let dialog = state.file_dialog.clone();
+    let modals = state.modals.clone();
     let stamp = state.canvas.borrow().editor.document_stamp();
     let command = {
         let Some(_modal) = crate::desktop::file_dialog::Guard::begin(&dialog) else {
             return;
         };
+        let _popup = modals.enter_popup(&dialog);
         menu_items(avail)
             .and_then(|items| crate::native_menu::cascade::track_slim(owner, items, screen_pt))
     };

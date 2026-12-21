@@ -35,6 +35,7 @@ fn menu_item(
         delete: None,
         preview: None,
         thumbnail: None,
+        accent: None,
     }
 }
 

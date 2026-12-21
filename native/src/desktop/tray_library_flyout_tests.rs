@@ -97,6 +97,9 @@ fn flyout_hwnd_neither_takes_focus_nor_capture() {
         .unwrap();
         assert_eq!((GetForegroundWindow(), GetCapture()), before);
         assert!(win.bounds.right > win.bounds.left);
+        let mut affinity = 99;
+        GetWindowDisplayAffinity(win.handle(), &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_NONE.0);
         let hit = SendMessageW(
             win.handle(),
             WM_NCHITTEST,

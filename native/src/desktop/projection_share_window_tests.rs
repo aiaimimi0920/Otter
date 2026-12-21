@@ -221,7 +221,7 @@ fn share_dialog_removed_or_wrong_origin_binding_clears_output_and_blocks_copy() 
 }
 #[test]
 fn share_views_reuse_window_extend_beyond_pin_follow_move_and_cancel_decoder() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let f = Fixture::new(false, true);
         let binding = invitation();
         let expected_link = binding.envelope().link().unwrap();
@@ -285,7 +285,7 @@ fn share_views_reuse_window_extend_beyond_pin_follow_move_and_cancel_decoder() {
         assert!(signal.load(Ordering::Acquire));
         assert!(f.popup.model.cancel.load(Ordering::Acquire));
         assert_eq!(Rc::strong_count(&f.popup.model), 1);
-    }
+    });
 }
 #[test]
 fn share_empty_output_refresh_does_not_self_invalidate_idle_window() {

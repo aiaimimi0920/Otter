@@ -173,6 +173,7 @@ pub(super) fn apply_sheet_scroll(
     sheet_r: i32,
     sheet_hit_start: usize,
     rows: &mut [RECT],
+    cards: &mut [RECT],
     hits: &mut Vec<(Hit, RECT)>,
     edits: &mut [EditPlacement],
 ) -> Option<(RECT, i32, i32)> {
@@ -186,6 +187,9 @@ pub(super) fn apply_sheet_scroll(
     if scroll > 0 {
         for row in rows.iter_mut() {
             offset_rc(row, -scroll);
+        }
+        for card in cards.iter_mut() {
+            offset_rc(card, -scroll);
         }
         for (_, rc) in &mut hits[sheet_hit_start..] {
             offset_rc(rc, -scroll);
@@ -245,6 +249,7 @@ fn tiny_scroll_tracks_do_not_panic_or_escape_the_viewport() {
                 320,
                 400,
                 0,
+                &mut [],
                 &mut [],
                 &mut Vec::new(),
                 &mut [],

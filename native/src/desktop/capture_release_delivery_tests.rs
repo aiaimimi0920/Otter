@@ -59,6 +59,22 @@ fn cancellation_and_selector_failure_never_start_capture() {
 }
 
 #[test]
+fn selected_rectangle_keeps_physical_negative_coordinates_and_rejects_overflow() {
+    assert_eq!(
+        screen(POINT { x: -1920, y: -200 }, 300, 400).unwrap(),
+        RECT {
+            left: -1920,
+            top: -200,
+            right: -1620,
+            bottom: 200
+        }
+    );
+    assert!(screen(POINT { x: i32::MAX, y: 0 }, 1, 1).is_err());
+    assert!(screen(POINT { x: 0, y: i32::MAX }, 1, 1).is_err());
+    assert!(screen(POINT::default(), 0, 1).is_err());
+}
+
+#[test]
 fn only_a_selected_replacement_prompts_and_declining_never_acquires_pixels() {
     for (new_pin, intent, accept, prompts, captures) in [
         (false, Intent::Pin, true, true, true),
@@ -145,6 +161,7 @@ fn direct_outputs_reuse_checked_hdr_preview_without_requesting_a_document_cache(
         let shared = preview.pixels.clone();
         let delivery = prepare_with(
             area,
+            false,
             intent,
             || Ok(Some(outcome)),
             |_| panic!("direct output must not resolve a profile or stage an HDR original"),
@@ -166,6 +183,7 @@ fn direct_outputs_reuse_checked_hdr_preview_without_requesting_a_document_cache(
     for intent in [Intent::Pin, Intent::PinAndEdit] {
         let rejected = prepare_with(
             area,
+            false,
             intent,
             || panic!("a pin must prepare the original"),
             |_| Err(Error::new(E_FAIL, "Profile unavailable")),
@@ -196,6 +214,7 @@ fn direct_output_rejects_mismatched_selection_and_malformed_frame_bytes() {
         }
         let rejected = prepare_with(
             selected,
+            false,
             Intent::CopyOnly,
             || Ok(Some(outcome)),
             |_| panic!("not a pin"),

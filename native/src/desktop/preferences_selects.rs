@@ -220,21 +220,6 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
                 };
             })
         }
-        Hit::WmPosSelect => {
-            let keys = [
-                "watermark-tile",
-                "watermark-tl",
-                "watermark-tr",
-                "watermark-bl",
-                "watermark-br",
-                "watermark-bc",
-            ];
-            let items: Vec<String> = keys.iter().map(|k| text(k).into()).collect();
-            let cur = state.draft.watermark.position.min(5) as usize;
-            menu(items, cur, move |state, idx| {
-                state.draft.watermark.position = idx as u8;
-            })
-        }
         Hit::DblClickSelect => {
             let keys = [
                 "preferences-dblclick-minify-opt",

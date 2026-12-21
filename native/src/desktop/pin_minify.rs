@@ -46,6 +46,7 @@ pub(in crate::desktop) unsafe fn collapse(
         return Ok(false);
     }
     prepare(hwnd, state)?;
+    super::super::pin_edge_hide::clear(hwnd, state);
     let mut rect = RECT::default();
     GetWindowRect(hwnd, &mut rect)?;
     let before = PinRect {

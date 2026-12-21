@@ -16,6 +16,7 @@ pub(in crate::desktop) struct SelectedCapture {
     pub screen: RECT,
     pub intent: Intent,
     pub boolean_mask: Option<(EvaluatedRegion, GapFill)>,
+    pub window_target: Option<crate::desktop::capture_window_clean::WindowCaptureTarget>,
 }
 
 impl SelectedCapture {
@@ -24,6 +25,7 @@ impl SelectedCapture {
             screen,
             intent,
             boolean_mask: None,
+            window_target: None,
         }
     }
 }
@@ -126,6 +128,64 @@ pub(super) unsafe fn wait_cached_masked(
     } else {
         crate::desktop::capture::wait_cached(owner, request)
     }
+}
+
+pub(super) unsafe fn wait_quick_selection(
+    owner: HWND,
+    screen: RECT,
+    mode: Mode,
+    mask: Option<(EvaluatedRegion, GapFill)>,
+    clean: Option<crate::desktop::capture_window_clean::WindowCaptureTarget>,
+    soft_shadow: bool,
+) -> Result<Option<Outcome>, String> {
+    match clean {
+        Some(target) => wait_quick_clean_window(owner, screen, target, soft_shadow),
+        None => wait_quick_masked(owner, screen, mode, mask),
+    }
+}
+
+pub(super) unsafe fn wait_cached_selection(
+    owner: HWND,
+    request: CachedRequest,
+    mask: Option<(EvaluatedRegion, GapFill)>,
+    clean: Option<crate::desktop::capture_window_clean::WindowCaptureTarget>,
+    soft_shadow: bool,
+) -> Result<Option<PreparedCapture>, String> {
+    match clean {
+        Some(target) => wait_cached_clean_window(owner, request, target, soft_shadow),
+        None => wait_cached_masked(owner, request, mask),
+    }
+}
+
+pub(super) unsafe fn wait_quick_clean_window(
+    owner: HWND,
+    screen: RECT,
+    target: crate::desktop::capture_window_clean::WindowCaptureTarget,
+    soft_shadow: bool,
+) -> Result<Option<Outcome>, String> {
+    crate::desktop::capture::run_quiet(owner, screen, move |cancel| {
+        crate::desktop::capture_window_clean::capture(target, soft_shadow, cancel)
+    })
+}
+
+pub(super) unsafe fn wait_cached_clean_window(
+    owner: HWND,
+    request: CachedRequest,
+    target: crate::desktop::capture_window_clean::WindowCaptureTarget,
+    soft_shadow: bool,
+) -> Result<Option<PreparedCapture>, String> {
+    let screen = request.screen;
+    crate::desktop::capture::run_quiet(owner, screen, move |cancel| {
+        let outcome = crate::desktop::capture_window_clean::capture(target, soft_shadow, cancel)?;
+        PreparedCapture::prepare(
+            outcome,
+            &request.profile,
+            &request.stem,
+            request.policy,
+            cancel,
+        )
+        .map_err(|error| error.to_string())
+    })
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]

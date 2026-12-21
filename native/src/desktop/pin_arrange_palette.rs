@@ -200,7 +200,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let s = &mut *(lp.0 as *mut Session<'_>);
         let mut btns = vec![
             SCOPE_ALL, SCOPE_SEL, SCOPE_GRP, GAP_MINUS, GAP_PLUS, UNDO_BTN, IDCANCEL.0,

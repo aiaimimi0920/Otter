@@ -30,6 +30,7 @@ struct Selection {
     delay: Cell<delay::Seconds>,
     purpose: Purpose,
     whole: Cell<bool>,
+    clicked_window: Cell<bool>,
     element: std::cell::RefCell<element::Hover>,
     intent: Cell<Intent>,
     preset_intent: Option<Intent>,
@@ -309,13 +310,22 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             state.last_motion.set(Some(std::time::Instant::now()));
             let before = state.preview();
-            state
-                .hover
-                .set(super::super::capture_windows::pick(&state.windows, point));
+            let in_click_deadzone = GetCapture() == hwnd
+                && !state.adjusting.get()
+                && state.hover.get().is_some()
+                && state
+                    .press
+                    .get()
+                    .is_some_and(|p| (point.x - p.x).abs().max((point.y - p.y).abs()) <= 3);
+            if !in_click_deadzone {
+                state
+                    .hover
+                    .set(super::super::capture_windows::pick(&state.windows, point));
+            }
             if GetCapture() != hwnd && !state.adjusting.get() {
                 element::moved(hwnd, state, point);
             }
-            if GetCapture() == hwnd {
+            if GetCapture() == hwnd && !in_click_deadzone {
                 let mut model = state.model.get();
                 model.mouse(point, wp);
                 state.model.set(model);
@@ -331,14 +341,28 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
         }
         WM_LBUTTONUP if GetCapture() == hwnd => {
+            let press = state.press.take();
+            let jitter = if state.hover.get().is_some() && !state.adjusting.get() {
+                3
+            } else {
+                0
+            };
+            let clicked =
+                press.is_some_and(|p| (point.x - p.x).abs().max((point.y - p.y).abs()) <= jitter);
             let mut model = state.model.get();
-            model.mouse(point, wp);
+            if !clicked {
+                model.mouse(point, wp);
+            }
             model.release();
-            if state.press.take() == Some(point)
-                && model.rect.is_none()
-                && state.purpose != Purpose::Recording
-            {
+            if clicked && model.rect.is_none() && state.purpose != Purpose::Recording {
                 model.rect = state.hover.get();
+                let top =
+                    press.and_then(|p| super::super::capture_windows::pick(&state.windows, p));
+                state
+                    .clicked_window
+                    .set(model.rect.is_some() && model.rect == top);
+            } else {
+                state.clicked_window.set(false);
             }
             state.model.set(model);
             if state.purpose == Purpose::Delayed {

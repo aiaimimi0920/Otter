@@ -47,6 +47,7 @@ fn prepare(
         solid_mask: None,
         serial_arrow_tip: None,
         lens: None,
+        group_id: None,
     })
 }
 impl Stroke {

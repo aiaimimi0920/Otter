@@ -244,13 +244,42 @@ impl Session {
             .filter(|window| window.take_input_notice())
             .and_then(LiveWindow::group_dialog_owner)
     }
+    pub(in crate::desktop) fn sync_edge_prefs(
+        &self,
+        prefs: otter_core::wave2_prefs::EdgeHidePrefs,
+    ) {
+        if let Some(window) = &self.window {
+            window.sync_edge_prefs(prefs);
+        }
+    }
+    pub(in crate::desktop) fn set_switch_hidden(&self, hidden: bool) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|window| window.set_switch_hidden(hidden))
+    }
+    pub(in crate::desktop) fn sync_group_menu_extras(
+        &self,
+        ungrouped_count: usize,
+        new_group_chord: Option<crate::shortcut_policy::Chord>,
+    ) {
+        if let Some(window) = &self.window {
+            window.sync_group_menu_extras(ungrouped_count, new_group_chord);
+        }
+    }
     pub(in crate::desktop) fn sync_groups(
         &self,
         workspace: &crate::workspace::Workspace,
+        meta: &crate::desktop::group_menu::Meta,
+        filtered_out: bool,
     ) -> windows::core::Result<()> {
         if self.belongs_to(workspace) {
             if let Some(window) = &self.window {
-                window.sync_groups(workspace)?;
+                window.sync_group_view(
+                    workspace,
+                    meta.solo_active,
+                    &meta.member_counts,
+                    filtered_out,
+                )?;
             }
         }
         Ok(())

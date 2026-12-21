@@ -109,6 +109,43 @@ fn live_selection_rejects_missing_registration_modal_disabled_closed_and_borrowe
     }
 }
 #[test]
+fn popup_menu_scope_admits_capture_hotkey_without_host_restore_while_real_modal_still_blocks() {
+    unsafe {
+        let window = window();
+        let state = State::new(None, false).unwrap();
+        state.modals.register(&state.file_dialog);
+        update(&state, true, |_, _| Ok(())).unwrap();
+        let mut fired = Vec::new();
+        {
+            let _dialog = crate::desktop::file_dialog::Guard::begin(&state.file_dialog).unwrap();
+            assert!(state.modals.blocked());
+            assert!(!state.modals.has_active_popup());
+            dispatch_with(
+                window.0,
+                &state,
+                WM_HOTKEY,
+                WPARAM(ID as usize),
+                LPARAM(((KEY << 16) | MOD_CONTROL.0) as isize),
+                |_| panic!("real modal must still block capture hotkey"),
+            );
+            let _popup = state.modals.enter_popup(&state.file_dialog);
+            assert!(state.modals.blocked());
+            assert!(state.modals.has_active_popup());
+            dispatch_with(
+                window.0,
+                &state,
+                WM_HOTKEY,
+                WPARAM(ID as usize),
+                LPARAM(((KEY << 16) | MOD_CONTROL.0) as isize),
+                |cmd| fired.push(cmd),
+            );
+        }
+        assert_eq!(fired, [crate::desktop::capture_input::DEFAULT]);
+        assert!(!state.file_dialog.get());
+        update(&state, false, |_, _| Ok(())).unwrap();
+    }
+}
+#[test]
 fn menu_reports_each_independent_secondary_degradation_on_every_document() {
     let _language = LanguageReset(ui_text::current_language());
     let owner = State::new(None, false).unwrap();
@@ -120,14 +157,13 @@ fn menu_reports_each_independent_secondary_degradation_on_every_document() {
     // update() simulates the original three registrations. Supply the fourth
     // from the shared registry snapshot, just as a production window does.
     for state in [&owner, &other] {
-        state
-            .shortcut_policy
-            .borrow_mut()
-            .bindings
-            .push(crate::shortcut_policy::Binding {
-                action: "pin.restore-input".into(),
+        let mut policy = state.shortcut_policy.borrow_mut();
+        for action in ["pin.restore-input", "group.switch-next"] {
+            policy.bindings.push(crate::shortcut_policy::Binding {
+                action: action.into(),
                 chord: None,
             });
+        }
     }
     for (language, normal, prefix, suffix) in [
         (

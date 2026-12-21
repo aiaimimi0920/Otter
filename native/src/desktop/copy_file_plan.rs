@@ -3,6 +3,7 @@ use super::super::State;
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 pub(in crate::desktop) struct Plan {
     pub zoom: Option<crate::desktop::export::zoom::Request>,
+    pub beautify: Option<crate::desktop::export::source_resolution::beautify::Settings>,
     pub root: PathBuf,
     pub stem: String,
     pub policy: crate::cache_policy::Policy,
@@ -24,6 +25,7 @@ impl Plan {
                 .ok_or("Missing native clipboard profile")?;
         Ok(Self {
             zoom: None,
+            beautify: None,
             root: selected
                 .path
                 .parent()

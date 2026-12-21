@@ -2,12 +2,23 @@
 use super::*;
 use windows::Win32::UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*};
 
+#[path = "composition_live_edge_hide.rs"]
+pub(super) mod edge_hide;
+
 #[derive(Default)]
 pub(super) struct Pin {
     pub selected: Cell<bool>,
     pub request: Cell<Option<(usize, isize, [u8; 256])>>,
     pub board: super::super::board::SharedLiveBoard,
     pub corner_hovered: Cell<bool>,
+    pub edge_hide: edge_hide::LiveEdgeHide,
+}
+
+impl Pin {
+    pub(super) unsafe fn stop(&self, hwnd: HWND) {
+        self.board.stop(hwnd);
+        self.edge_hide.stop(hwnd);
+    }
 }
 
 impl State {
@@ -69,6 +80,9 @@ pub(super) unsafe fn board_input(
     }
     if state.closed.get() || state.group_locked.get() || state.group_hidden.get() {
         return false;
+    }
+    if edge_hide::handle(hwnd, state, msg, wp) {
+        return true;
     }
     if msg == WM_TIMER && wp.0 == super::super::board::LIVE_BOARD_TIMER {
         state.pin.board.on_timer(hwnd);
@@ -192,6 +206,28 @@ pub(super) unsafe fn handle(hwnd: HWND, state: &State, msg: u32, wp: WPARAM, lp:
                 {
                     SendMessageW(hwnd, WM_CLOSE, None, None);
                 }
+            } else if GetKeyState(VK_LWIN.0 as i32) >= 0
+                && GetKeyState(VK_RWIN.0 as i32) >= 0
+                && u8::try_from(wp.0).ok().is_some_and(|vk| {
+                    let modifiers = [
+                        (VK_MENU, crate::shortcut_policy::ALT),
+                        (VK_CONTROL, crate::shortcut_policy::CTRL),
+                        (VK_SHIFT, crate::shortcut_policy::SHIFT),
+                    ]
+                    .iter()
+                    .fold(0, |bits, (k, bit)| {
+                        if GetKeyState(k.0 as i32) < 0 {
+                            bits | bit
+                        } else {
+                            bits
+                        }
+                    });
+                    state.groups.borrow().new_group_chord
+                        == Some(crate::shortcut_policy::Chord { key: vk, modifiers })
+                })
+            {
+                super::groups::queue(state, super::groups::CREATE);
+                let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             } else if !matches!(wp.0, 0x10..=0x12 | 0x5b | 0x5c) {
                 queue_key(hwnd, state, wp, lp, false);
             }

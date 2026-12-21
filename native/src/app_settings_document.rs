@@ -104,6 +104,7 @@ impl Document {
         document.shortcut_settings()?;
         document.pin_interaction()?;
         document.export_beautify_default()?;
+        document.export_beautify_presets()?;
         document.tool_style_presets()?;
         document.ruler_options()?;
         document.pin_opacity_floor_locked()?;
@@ -328,6 +329,8 @@ mod rulers;
 pub use rulers::RulerOptions;
 #[path = "app_settings_beautify.rs"]
 mod beautify;
+#[path = "app_settings_beautify_presets.rs"]
+mod beautify_presets;
 #[path = "app_settings_network.rs"]
 mod network;
 pub use network::{
@@ -338,6 +341,7 @@ mod pin_interaction;
 #[path = "app_settings_pin_opacity.rs"]
 mod pin_opacity;
 pub(crate) use beautify::*;
+pub(crate) use beautify_presets::*;
 #[path = "app_settings_style_presets.rs"]
 mod style_presets;
 #[path = "app_settings_tool_profiles.rs"]

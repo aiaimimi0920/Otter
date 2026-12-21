@@ -208,6 +208,7 @@ pub(super) fn streamlined_items(hwnd: HWND, state: &State) -> Vec<crate::native_
             delete: None,
             preview: None,
             thumbnail: None,
+            accent: None,
             command,
             label: label.to_owned(),
             enabled,
@@ -221,6 +222,7 @@ pub(super) fn streamlined_items(hwnd: HWND, state: &State) -> Vec<crate::native_
         delete: None,
         preview: None,
         thumbnail: None,
+        accent: None,
         command: 0,
         label: String::new(),
         enabled: false,
@@ -258,6 +260,9 @@ pub(super) fn streamlined_items(hwnd: HWND, state: &State) -> Vec<crate::native_
         unlocked,
         unsafe { is_topmost(hwnd) },
     ));
+    if let Some(group_sub) = groups::menu_item(state) {
+        items.push(group_sub);
+    }
     items.push(sep());
     items.push(entry(0x1fe0, tr("live-menu-freeze-pin"), unlocked, false));
     items.push(sep());

@@ -55,6 +55,7 @@ impl Category {
 pub(super) enum BindingKind {
     Global(&'static str),
     Tool(&'static str),
+    Pin(&'static str),
     Fixed(&'static [&'static str]),
 }
 
@@ -71,7 +72,7 @@ impl Entry {
     ) -> Option<(&'static str, bool)> {
         match self.kind {
             BindingKind::Global(id) => Some((id, true)),
-            BindingKind::Tool(id) => Some((id, false)),
+            BindingKind::Tool(id) | BindingKind::Pin(id) => Some((id, false)),
             BindingKind::Fixed(_) => None,
         }
     }
@@ -83,10 +84,12 @@ impl Entry {
     /// Resolve localized keycap sequences (outer = `or` alternatives, inner = `+` chord parts).
     pub(super) fn keycaps(self, policy: &Policy) -> Vec<Vec<String>> {
         match self.kind {
-            BindingKind::Global(id) | BindingKind::Tool(id) => match policy.chord(id) {
-                Some(chord) => vec![chord.label().split('+').map(display_token).collect()],
-                None => Vec::new(),
-            },
+            BindingKind::Global(id) | BindingKind::Tool(id) | BindingKind::Pin(id) => {
+                match policy.chord(id) {
+                    Some(chord) => vec![chord.label().split('+').map(display_token).collect()],
+                    None => Vec::new(),
+                }
+            }
             BindingKind::Fixed(alts) => alts
                 .iter()
                 .map(|alt| alt.split('+').map(display_token).collect())
@@ -177,7 +180,22 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         label_key: "shortcut-action-force-close",
         kind: BindingKind::Fixed(&["Esc × 3"]),
     },
-    // 2. Pin operations (9)
+    // 2. Pin operations (12)
+    Entry {
+        category: Category::Sticker,
+        label_key: "shortcut-action-pin-group-new",
+        kind: BindingKind::Pin("pin.group-new"),
+    },
+    Entry {
+        category: Category::Sticker,
+        label_key: "shortcut-action-group-switch-next",
+        kind: BindingKind::Global("group.switch-next"),
+    },
+    Entry {
+        category: Category::Sticker,
+        label_key: "shortcut-action-group-show-all",
+        kind: BindingKind::Global("group.show-all"),
+    },
     Entry {
         category: Category::Sticker,
         label_key: "shortcut-action-save",
@@ -359,6 +377,11 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         category: Category::Edit,
         label_key: "shortcut-action-multi-select",
         kind: BindingKind::Fixed(&["Shift+Click"]),
+    },
+    Entry {
+        category: Category::Edit,
+        label_key: "shortcut-action-group-annotations",
+        kind: BindingKind::Fixed(&["Ctrl+G", "Ctrl+Shift+G"]),
     },
     Entry {
         category: Category::Edit,

@@ -41,6 +41,11 @@ pub(super) const DEFAULT: usize = NEW_PIN;
 pub(super) fn exclusive_available(state: &State) -> bool {
     !state.capture_active.get() && !state.file_dialog.get() && !state.modals.blocked()
 }
+pub(super) fn hotkey_available(state: &State) -> bool {
+    !state.capture_active.get()
+        && (!state.file_dialog.get() || state.modals.is_popup_flag(&state.file_dialog))
+        && !state.modals.blocked_excluding_popup()
+}
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "capture_input_smoke.rs"]
 mod smoke;
@@ -118,6 +123,12 @@ pub(super) unsafe fn without_hosts<T>(
     sample()
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
+    start_inner(hwnd, state, command, false);
+}
+pub(super) unsafe fn start_from_hotkey(hwnd: HWND, state: &State, command: usize) {
+    start_inner(hwnd, state, command, true);
+}
+unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bool) {
     if command == super::whiteboard_overlay::COMMAND {
         super::whiteboard_overlay::start(hwnd, state);
         return;
@@ -129,20 +140,34 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
     let Some(route) = route::Route::resolve(command) else {
         return;
     };
-    if !exclusive_available(state) {
+    let available = if allow_popup {
+        hotkey_available(state)
+    } else {
+        exclusive_available(state)
+    };
+    if !available {
         return;
     }
-    if !super::tool_panel_availability::Availability::capture(state)
-        .is_some_and(|value| value.allows(command))
-    {
+    let availability = if allow_popup {
+        super::tool_panel_availability::Availability::hotkey_capture(state)
+    } else {
+        super::tool_panel_availability::Availability::capture(state)
+    };
+    if !availability.is_some_and(|value| value.allows(command)) {
         return;
     }
     let Some(_capture) = super::file_dialog::Guard::begin(&state.capture_active) else {
         return;
     };
-    let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
-        return;
+    let _dialog = if allow_popup && state.modals.is_popup_flag(&state.file_dialog) {
+        None
+    } else {
+        let Some(guard) = super::file_dialog::Guard::begin(&state.file_dialog) else {
+            return;
+        };
+        Some(guard)
     };
+    let _suspend_popup = allow_popup.then(|| state.modals.suspend_popup());
     if !route.quick_region && !route.new_pin && !super::open_image::confirm_replace(hwnd, state) {
         return;
     }
@@ -150,8 +175,12 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) {
     if is_silent(command) {
         super::silent_capture_job::supersede();
     }
+    let hide_icons = state.interaction_extras.get().hide_desktop_icons;
     let intent = std::cell::Cell::new(route.preset_intent);
     let result = run_delivery(hwnd, state, route.new_pin, |owner| {
+        // Scope temporary desktop-icon hiding strictly to selection & pixel acquisition so icons
+        // restore immediately before the new pin window opens and begins interactive dragging.
+        let _icons = super::desktop_icons::TempHideGuard::enter(hide_icons);
         // Freeze before enumerating windows or changing the visible desktop. The
         // SDR crop must never be resampled through the ordinary HDR release path.
         if command == FROZEN {
@@ -239,9 +268,11 @@ pub(super) unsafe fn recapture(hwnd: HWND, state: &State, last: crate::capture_l
         return;
     };
     super::capture_countdown::cancel();
+    let hide_icons = state.interaction_extras.get().hide_desktop_icons;
     let regions = state.capture_history.borrow().recent_regions_snapshot();
     let intent = std::cell::Cell::new(None);
     let result = run_delivery(hwnd, state, true, |owner| {
+        let _icons = super::desktop_icons::TempHideGuard::enter(hide_icons);
         dynamic::acquire_with(
             true,
             || {
@@ -287,7 +318,7 @@ unsafe fn run_with(
 ) -> Result<()> {
     run_destination(hwnd, state, false, capture)
 }
-pub(super) unsafe fn select_delay_region(hwnd: HWND, state: &State) -> Result<Option<RECT>> {
+pub(super) unsafe fn select_delay_region(_hwnd: HWND, state: &State) -> Result<Option<RECT>> {
     if !super::capture_countdown::ready(state) || !exclusive_available(state) {
         return Ok(None);
     }
@@ -298,8 +329,8 @@ pub(super) unsafe fn select_delay_region(hwnd: HWND, state: &State) -> Result<Op
         return Ok(None);
     };
     state.canvas.borrow_mut().cancel_gesture();
-    if GetCapture() == hwnd {
-        ReleaseCapture()?;
+    if !GetCapture().is_invalid() {
+        let _ = ReleaseCapture();
     }
     let last = state.capture_history.borrow().last_region.clone();
     super::capture_region::select_delayed(super::capture_windows::snapshot()?, last)
@@ -355,8 +386,8 @@ unsafe fn run_delivery(
     capture: impl FnOnce(&dyn Fn() -> Result<bool>) -> Result<Option<Delivery>>,
 ) -> Result<()> {
     state.canvas.borrow_mut().cancel_gesture();
-    if GetCapture() == hwnd {
-        ReleaseCapture()?;
+    if !GetCapture().is_invalid() {
+        let _ = ReleaseCapture();
     }
     let stamp = state.canvas.borrow().editor.document_stamp();
     let owner = || {
@@ -430,15 +461,17 @@ unsafe fn run_delivery(
                     })
                 })
                 .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
-                let last = remember_rect
-                    .then(|| {
-                        super::capture_monitors::remember(
-                            origin,
-                            captured.preview.width,
-                            captured.preview.height,
-                        )
-                    })
-                    .flatten();
+                // Remember the selection, not its optional decorative shadow.
+                let last = remember_rect.and_then(|rect| {
+                    super::capture_monitors::remember(
+                        POINT {
+                            x: rect.left,
+                            y: rect.top,
+                        },
+                        rect.right.abs_diff(rect.left),
+                        rect.bottom.abs_diff(rect.top),
+                    )
+                });
                 Ok(super::open_job::Input::Ordinary(
                     captured, origin, last, meta,
                 ))
@@ -461,37 +494,3 @@ unsafe fn run_delivery(
 #[cfg(test)]
 #[path = "capture_input_tests.rs"]
 mod visibility_tests;
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn hidden_window_guard_preserves_hidden_state_and_tolerates_destroyed_windows() {
-        unsafe {
-            let window = crate::desktop::Window(
-                CreateWindowExW(
-                    WINDOW_EX_STYLE::default(),
-                    w!("STATIC"),
-                    w!("capture guard fixture"),
-                    WS_POPUP,
-                    0,
-                    0,
-                    1,
-                    1,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-                .unwrap(),
-            );
-            let guard = Hidden::new(&[window.0, HWND::default()]);
-            assert_eq!(guard.0.len(), 1);
-            assert!(!IsWindowVisible(window.0).as_bool());
-            drop(guard);
-            assert!(!IsWindowVisible(window.0).as_bool());
-            let guard = Hidden::new(&[window.0]);
-            DestroyWindow(window.0).unwrap();
-            drop(guard);
-        }
-    }
-}

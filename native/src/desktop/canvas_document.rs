@@ -90,6 +90,7 @@ impl Canvas {
             drag: None,
             draft_pointer: None,
             redaction_snap: None,
+            highlighter_snap: None,
             motion_epoch: std::time::Instant::now(),
             message_clock: crate::message_clock::MessageClock::default(),
             last_pointer_time: 0.0,

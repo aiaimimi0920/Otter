@@ -46,6 +46,7 @@ fn row(command: usize) -> Item {
         delete: None,
         preview: None,
         thumbnail: None,
+        accent: None,
     }
 }
 #[test]

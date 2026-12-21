@@ -223,6 +223,7 @@ impl ModalHost {
         }
         self.result = Some(next);
         self.done = true;
+        let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
     }
 
     unsafe fn start_detect(&mut self, hwnd: HWND, input: watermark_detector::Input) {
@@ -281,7 +282,10 @@ impl ModalHost {
 
     pub(super) unsafe fn handle_hit(&mut self, hwnd: HWND, hit: WHit) {
         match hit {
-            WHit::Close | WHit::Cancel => self.done = true,
+            WHit::Close | WHit::Cancel => {
+                self.done = true;
+                let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            }
             WHit::Confirm => self.confirm(hwnd),
             WHit::Tab(i) => {
                 self.tab = i.min(2) as u8;

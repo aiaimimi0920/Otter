@@ -3,6 +3,8 @@ use super::Document;
 use serde::Serialize;
 
 const KEY: &str = "exportBeautifyDefault";
+// Keep the legacy deny_unknown template readable by older builds.
+const BALANCE: &str = "exportBeautifyAutoBalance";
 pub const MAX_PADDING: i32 = 240;
 pub const MAX_RADIUS: i32 = 128;
 pub const MAX_STRENGTH: i32 = 100;
@@ -87,7 +89,7 @@ otter_core::impl_json_object! {
     }
 }
 impl BeautifySavedTemplate {
-    fn validate(&self) -> Result<(), String> {
+    pub(super) fn validate(&self) -> Result<(), String> {
         if !BACKGROUNDS.contains(&self.background.as_str())
             || self.padding > MAX_PADDING as u32
             || self.radius > MAX_RADIUS as u32
@@ -100,6 +102,16 @@ impl BeautifySavedTemplate {
 }
 impl Document {
     pub fn export_beautify_default(&self) -> Result<Option<BeautifySavedTemplate>, String> {
+        Ok(self.export_beautify_memory()?.map(|(template, _)| template))
+    }
+    pub fn export_beautify_memory(&self) -> Result<Option<(BeautifySavedTemplate, bool)>, String> {
+        let balance = self
+            .root
+            .get(BALANCE)
+            .map(|raw| serde_json::from_str::<bool>(raw.get()))
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(false);
         let Some(raw) = self.root.get(KEY) else {
             return Ok(None);
         };
@@ -110,12 +122,20 @@ impl Document {
         if let Some(template) = &stored.template {
             template.validate()?;
         }
-        Ok(stored.template)
+        Ok(stored.template.map(|t| (t, balance)))
     }
+    #[cfg(test)]
     pub fn set_export_beautify_default(
         &mut self,
         template: Option<BeautifySavedTemplate>,
     ) -> Result<(), String> {
+        self.set_export_beautify_memory(template.map(|t| (t, false)))
+    }
+    pub fn set_export_beautify_memory(
+        &mut self,
+        saved: Option<(BeautifySavedTemplate, bool)>,
+    ) -> Result<(), String> {
+        let (template, balance) = saved.unzip();
         if let Some(template) = &template {
             template.validate()?;
         }
@@ -123,7 +143,13 @@ impl Document {
             remembered: template.is_some(),
             template,
         };
-        otter_core::btree::raw_put(&mut self.root, KEY, super::raw_value(&value)?);
+        let raw = super::raw_value(&value)?;
+        if balance == Some(true) {
+            otter_core::btree::raw_put(&mut self.root, BALANCE, super::raw_value(&true)?);
+        } else {
+            self.root.remove(BALANCE);
+        }
+        otter_core::btree::raw_put(&mut self.root, KEY, raw);
         Ok(())
     }
 }
@@ -152,11 +178,24 @@ mod tests {
         doc.set_export_beautify_default(Some(template.clone()))
             .unwrap();
         let mut reloaded = Document::decode(&doc.encode().unwrap()).unwrap();
-        assert_eq!(reloaded.export_beautify_default().unwrap(), Some(template));
+        assert_eq!(
+            reloaded.export_beautify_memory().unwrap(),
+            Some((template.clone(), false))
+        );
+        reloaded
+            .set_export_beautify_memory(Some((template.clone(), true)))
+            .unwrap();
+        let mut reloaded = Document::decode(&reloaded.encode().unwrap()).unwrap();
+        assert_eq!(
+            reloaded.export_beautify_memory().unwrap(),
+            Some((template, true))
+        );
         reloaded.set_export_beautify_default(None).unwrap();
         assert_eq!(reloaded.export_beautify_default().unwrap(), None);
         let root: serde_json::Value = serde_json::from_slice(&reloaded.encode().unwrap()).unwrap();
         assert_eq!(root[KEY], json!({"remembered":false,"template":null}));
+        assert!(root.get(BALANCE).is_none());
+        assert!(Document::decode(br#"{"exportBeautifyAutoBalance":"true"}"#).is_err());
         assert_eq!(root["foreign"], json!({"keep":123}));
     }
 

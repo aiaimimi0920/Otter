@@ -27,10 +27,7 @@ pub(in crate::desktop::application) unsafe fn verify_shared_preferences(
         open(app, command)?;
         app.edit_preferences_with(|app, owner, page, _, draft| {
             assert_eq!(owner, hwnd);
-            assert!(page == expected && draft == before && app.modals.blocked());
-            // A second document must not queue another dialog while this one owns the modal.
-            let other = &app.documents[1];
-            context_menu::execute(other.window.0, &other.state, cache).unwrap();
+            assert!(page == expected && draft == before && !app.modals.blocked());
             None
         })?;
         unchanged(app);
@@ -128,7 +125,7 @@ unsafe fn edit(app: &mut Application, count: usize) -> Result<()> {
     app.sync_frozen_menu();
     queue(app)?;
     app.edit_recycle_settings_with(|app, _, _| {
-        assert!(app.modals.blocked());
+        assert!(!app.modals.blocked());
         Some(policy(count))
     })
 }
@@ -164,7 +161,7 @@ pub(in crate::desktop::application) unsafe fn run(instance: HINSTANCE) -> Result
     queue(&app)?;
     queue(&app)?;
     app.edit_recycle_settings_with(|app, _, _| {
-        assert!(app.modals.blocked());
+        assert!(!app.modals.blocked());
         None
     })?;
     if app.frozen_library.borrow().configure_recycle.is_some()

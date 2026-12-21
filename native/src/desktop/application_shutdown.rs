@@ -11,8 +11,11 @@ impl Application {
         crate::desktop::silent_quick_save::shutdown();
         unsafe {
             crate::desktop::silent_capture_toast::shutdown();
+            crate::desktop::desktop_icons::restore_on_shutdown();
+            self.restore_switch_hidden_ungrouped();
             self.chrome.close();
         }
+        self.preferences_window.take();
         self.close_history_window();
         for doc in &self.documents {
             crate::desktop::capture_history_ui::sync_annotations(&doc.state);

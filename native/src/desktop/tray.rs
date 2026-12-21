@@ -14,6 +14,8 @@ pub(super) const COMMAND: usize = 0x1047;
 pub(super) mod actions;
 #[path = "tray_capture_delay.rs"]
 mod delay;
+#[path = "tray_groups.rs"]
+pub(in crate::desktop) mod groups;
 #[path = "tray_language.rs"]
 mod language;
 #[path = "tray_startup.rs"]
@@ -31,6 +33,8 @@ pub(super) struct Tray {
     pub(super) clear_pins: std::rc::Rc<Cell<bool>>,
     resident: Cell<bool>,
     hidden: Cell<bool>,
+    // Group filters must not revive a pin that the user independently sent to the tray.
+    pub(super) hidden_by_group: Cell<bool>,
     panel_visible: Cell<bool>,
     restarted: Cell<u32>,
     empty_fallback: Cell<bool>,
@@ -194,6 +198,7 @@ pub(super) unsafe fn hide_with(
     let _ = ShowWindow(state.parameters_ui.window(), SW_HIDE);
     let _ = ShowWindow(state.tool_panel.get(), SW_HIDE);
     let _ = ShowWindow(hwnd, SW_HIDE);
+    super::pin_edge_hide::clear(hwnd, state);
     state.canvas.borrow_mut().discard_device();
     Ok(())
 }
@@ -213,6 +218,8 @@ pub(super) unsafe fn restore(hwnd: HWND, state: &State) {
             ) {
                 eprintln!("native-group-restore: {error}");
                 restore_window(hwnd, state);
+            } else {
+                state.tray.hidden_by_group.set(true);
             }
             return;
         }
@@ -231,6 +238,16 @@ pub(super) unsafe fn restore_window(hwnd: HWND, state: &State) {
         },
     );
 }
+pub(super) unsafe fn restore_window_noactivate(hwnd: HWND, state: &State) {
+    restore_with(
+        hwnd,
+        state,
+        |window, _| {
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        },
+        |_| {},
+    );
+}
 pub(super) unsafe fn restore_with(
     hwnd: HWND,
     state: &State,
@@ -240,6 +257,7 @@ pub(super) unsafe fn restore_with(
     if !state.tray.hidden.replace(false) || !IsWindow(Some(hwnd)).as_bool() {
         return;
     }
+    state.tray.hidden_by_group.set(false);
     let panel = state.tray.panel_visible.replace(false);
     if state.shake.hidden.get() {
         state.shake.panel.set(panel);
@@ -298,11 +316,24 @@ impl Drop for Menu {
     }
 }
 const PREFERENCES: usize = 3;
+const HIDE_DESKTOP_ICONS: usize = 4;
 
 unsafe fn build_menu(state: &State) -> Result<(Menu, Option<crate::autostart::Status>)> {
     let menu = Menu(CreatePopupMenu()?);
     actions::append(menu.0, state)?;
+    groups::append(menu.0, state)?;
     AppendMenuW(menu.0, MF_SEPARATOR, 0, None)?;
+    AppendMenuW(
+        menu.0,
+        MF_STRING
+            | if super::desktop_icons::is_manually_hidden() {
+                MF_CHECKED
+            } else {
+                MF_UNCHECKED
+            },
+        HIDE_DESKTOP_ICONS,
+        &windows::core::HSTRING::from(crate::ui_text::text("tray-hide-desktop-icons")),
+    )?;
     AppendMenuW(
         menu.0,
         MF_STRING
@@ -385,6 +416,9 @@ pub(super) unsafe fn finish(
                     Some(point),
                 )?;
             }
+            HIDE_DESKTOP_ICONS => {
+                super::desktop_icons::toggle_manual();
+            }
             startup::COMMAND => startup::execute(hwnd, state, startup),
             id if super::device_authorization_ui::policy::handles(id) => {
                 if state.lifetime.owns(hwnd)
@@ -396,7 +430,8 @@ pub(super) unsafe fn finish(
                 }
             }
             _ => {
-                if !delay::execute(hwnd, state, command)?
+                if !groups::execute(hwnd, state, command)?
+                    && !delay::execute(hwnd, state, command)?
                     && !language::execute(hwnd, state, command)?
                     && !actions::execute(hwnd, state, command)?
                 {

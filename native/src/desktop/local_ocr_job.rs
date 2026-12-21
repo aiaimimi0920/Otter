@@ -479,6 +479,7 @@ fn committed_ink_retires_ocr_text_but_preserves_snap_geometry() {
             top: 2.,
             width: 25.,
             height: 12.,
+            words: Vec::new(),
         }],
     };
     *state.local_ocr.borrow_mut() = Some(Cached {

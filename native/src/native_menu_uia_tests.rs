@@ -52,6 +52,7 @@ fn row(key: usize) -> Row {
         key,
         deletable: false,
         thumbnail: None,
+        accent: None,
         label: format!("&命令 {key}\tCtrl+O"),
         enabled: true,
         checked: false,

@@ -374,6 +374,7 @@ unsafe fn show_slim_menu(
 ) -> Option<usize> {
     let dialog = state.file_dialog.clone();
     let _modal = crate::desktop::file_dialog::Guard::begin(&dialog)?;
+    let _popup = state.modals.enter_popup(&dialog);
     let menu = CreatePopupMenu().ok()?;
     for &(id, label, enabled, checked) in entries {
         let wide = HSTRING::from(label);

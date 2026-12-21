@@ -25,10 +25,15 @@ impl Default for Selection {
     }
 }
 
-fn while_open<T: Default>(busy: &Cell<bool>, show: impl FnOnce() -> Result<T>) -> Result<T> {
+fn while_open<T: Default>(
+    busy: &Cell<bool>,
+    modals: Option<&super::modal_scope::Scope>,
+    show: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let Some(_modal) = super::file_dialog::Guard::begin(busy) else {
         return Ok(T::default());
     };
+    let _popup = modals.map(|scope| scope.enter_popup(busy));
     show()
 }
 pub(super) unsafe fn track(
@@ -38,7 +43,7 @@ pub(super) unsafe fn track(
     point: POINT,
     current: impl FnOnce() -> bool,
 ) -> Result<usize> {
-    let selection = while_open(&state.file_dialog, || {
+    let selection = while_open(&state.file_dialog, Some(&state.modals), || {
         choose(hwnd, state, menu, point, false)
     })?;
     match selection {
@@ -107,6 +112,7 @@ pub(super) fn contents(state: &State, menu: HMENU, tray: bool) -> Result<Content
     // The business builder still owns HMENU; the owner-drawn host consumes only bounded read-only snapshots.
     // Do not fall back to another nested menu on failure, avoiding input replay or bypass of capture/foreground protection.
     let mut tree = crate::native_menu::snapshot(menu)?;
+    super::group_menu::catalog::decorate_menu_tree(state, &mut tree);
     let (source, workers) = {
         let view = state.frozen_library.borrow();
         let source = if view.busy { None } else { view.source.clone() };
@@ -140,9 +146,10 @@ pub(super) fn track_contents(
     contents: Contents,
     point: POINT,
     busy: &Cell<bool>,
+    modals: &super::modal_scope::Scope,
     remove: &mut Remove<'_>,
 ) -> Result<Selection> {
-    while_open(busy, || {
+    while_open(busy, Some(modals), || {
         choose_contents(hwnd, contents, point, false, Some(remove))
     })
 }
@@ -201,19 +208,31 @@ pub(in crate::desktop) unsafe fn deliver_history(
     delivery::deliver(hwnd, state, entry)
 }
 
+pub(super) trait TrayOps {
+    unsafe fn remove(
+        &mut self,
+        choice: Option<super::frozen_library_ui::Choice>,
+    ) -> Result<Option<crate::session_source::Source>>;
+    unsafe fn group(
+        &mut self,
+        action: Option<super::tray_groups_flyout::GroupAction>,
+    ) -> super::tray_groups_flyout::GroupOutcome;
+}
+
 /// The tray owner remains hidden; only the temporary menu root panel participates in foreground activation.
 pub(super) unsafe fn track_tray(
     hwnd: HWND,
     contents: Contents,
     point: POINT,
     flag: &Cell<bool>,
+    modals: &super::modal_scope::Scope,
     panel: &mut super::tray_library_flyout::Panel,
-    remove: &mut Remove<'_>,
+    ops: &mut dyn TrayOps,
 ) -> Result<usize> {
-    while_open(flag, || {
+    while_open(flag, Some(modals), || {
         Ok(
             crate::native_menu::cascade::track_tray_live(hwnd, contents.tree, point, |menu| {
-                panel.tick(hwnd, menu, remove)
+                panel.tick(hwnd, menu, ops)
             })?
             .unwrap_or(0),
         )
@@ -226,10 +245,10 @@ mod tests {
     fn blocks_nested_popup_and_releases_gate_before_returning_command() {
         let busy = Cell::new(false);
         assert_eq!(
-            while_open(&busy, || {
+            while_open(&busy, None, || {
                 assert!(busy.get());
                 assert_eq!(
-                    while_open::<usize>(&busy, || panic!("nested popup")).unwrap(),
+                    while_open::<usize>(&busy, None, || panic!("nested popup")).unwrap(),
                     0
                 );
                 assert!(busy.get());
@@ -243,13 +262,13 @@ mod tests {
     #[test]
     fn snapshot_failure_releases_gate_without_running_another_menu() {
         let busy = Cell::new(false);
-        let result: Result<usize> = while_open(&busy, || {
+        let result: Result<usize> = while_open(&busy, None, || {
             crate::native_menu::snapshot(HMENU::default())?;
             panic!("invalid menu must fail before command delivery")
         });
         assert!(result.is_err());
         assert!(!busy.get());
-        assert_eq!(while_open(&busy, || Ok(7)).unwrap(), 7);
+        assert_eq!(while_open(&busy, None, || Ok(7)).unwrap(), 7);
     }
 }
 #[cfg(test)]

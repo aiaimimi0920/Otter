@@ -113,3 +113,18 @@ fn replace_region_rechecks_document_after_selection_and_after_discard_prompt() {
         }
     }
 }
+
+#[test]
+fn hidden_window_guard_preserves_hidden_state_and_tolerates_destroyed_windows() {
+    unsafe {
+        let window = window(false);
+        let guard = Hidden::new(&[window.0, HWND::default()]);
+        assert_eq!(guard.0.len(), 1);
+        assert!(!IsWindowVisible(window.0).as_bool());
+        drop(guard);
+        assert!(!IsWindowVisible(window.0).as_bool());
+        let guard = Hidden::new(&[window.0]);
+        DestroyWindow(window.0).unwrap();
+        drop(guard);
+    }
+}

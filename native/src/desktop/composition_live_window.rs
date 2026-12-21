@@ -98,7 +98,7 @@ impl State {
         self.closed.set(true);
         self.watch.stop(hwnd);
         unsafe {
-            self.pin.board.stop(hwnd);
+            self.pin.stop(hwnd);
         }
         drop(self.host.take());
     }

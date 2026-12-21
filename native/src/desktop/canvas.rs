@@ -131,6 +131,7 @@ pub struct Canvas {
     pub drag: Option<Point>,
     pub(super) draft_pointer: Option<Point>,
     pub(super) redaction_snap: Option<super::edit_mode::redaction_snap::Gesture>,
+    pub(super) highlighter_snap: Option<super::edit_mode::highlighter_snap::Gesture>,
     pub(super) motion_epoch: std::time::Instant,
     pub(super) message_clock: crate::message_clock::MessageClock,
     pub(super) last_pointer_time: f64,
@@ -457,6 +458,18 @@ impl Canvas {
                                 );
                             }
                         }
+                        super::multi_select_guides::draw(
+                            target,
+                            &resources.brush,
+                            super::multi_select_guides::GuideState {
+                                editor: &self.editor,
+                                viewport: self.viewport,
+                                group,
+                                group_preview: &self.group_preview,
+                                selection_drag: self.selection_drag,
+                                selected,
+                            },
+                        );
                         overlays::paint_interaction_overlays(
                             overlays::OverlayRefs {
                                 editor: &self.editor,

@@ -1,5 +1,5 @@
 //! Decorative chrome has fixed geometry and no API for window titles or other metadata.
-#[derive(Clone, Copy, Default, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub(in crate::desktop) enum Header {
     #[default]
     None,

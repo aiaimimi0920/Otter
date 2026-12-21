@@ -369,6 +369,7 @@ fn row(command: usize, label: String, enabled: bool) -> Item {
         delete: None,
         preview: None,
         thumbnail: None,
+        accent: None,
     }
 }
 

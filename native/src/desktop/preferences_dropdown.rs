@@ -127,7 +127,7 @@ pub(super) unsafe fn choose(
     ) else {
         return None;
     };
-    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    // Keep Preferences dropdown menus capturable alongside PreferencesWindow.
     let dark: BOOL = true.into();
     let corner = DWMWCP_ROUND.0 as u32;
     let _ = DwmSetWindowAttribute(

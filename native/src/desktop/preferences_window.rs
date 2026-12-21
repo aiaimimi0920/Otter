@@ -101,14 +101,14 @@ pub(super) unsafe fn create_window(
         y,
         w,
         h,
-        if owner.0.is_null() { None } else { Some(owner) },
+        None,
         None,
         None,
         Some(std::ptr::from_mut(&mut *host).cast()),
     ) else {
         return None;
     };
-    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    // Keep Preferences capturable (WDA_NONE) so users can screenshot Otter's own settings pages.
     let dark: BOOL = true.into();
     let corner = DWMWCP_ROUND.0 as u32;
     let border = gdi_rgb(LINE).0;
@@ -139,85 +139,6 @@ pub(super) unsafe fn create_window(
         host.start_update(hwnd, None);
     }
     Some((hwnd, host))
-}
-
-pub(super) unsafe fn run_modal(
-    owner: HWND,
-    page: Page,
-    anchor: Option<POINT>,
-    initial: Draft,
-) -> Option<Draft> {
-    let Some((hwnd, mut host)) = create_window(owner, page, anchor, initial) else {
-        return None;
-    };
-    let had_owner = !owner.0.is_null() && IsWindowEnabled(owner).as_bool();
-    if had_owner {
-        let _ = EnableWindow(owner, false);
-    }
-    let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-    let _ = SetForegroundWindow(hwnd);
-    let _ = SetFocus(Some(hwnd));
-
-    let mut msg = MSG::default();
-    let mut deferred: Option<MSG> = None;
-    while IsWindow(Some(hwnd)).as_bool() && !(*host).state.done {
-        if let Some((hit, rc)) = host.pending_popup.take() {
-            if matches!(hit, Hit::BeautifyConfig | Hit::WmConfig) {
-                super::preferences_window_edits::configure(hwnd, &mut *host, hit);
-            } else {
-                deferred = super::preferences_selects::run(hwnd, &mut *host, hit, rc);
-            }
-            continue;
-        }
-        let res = if let Some(click) = deferred.take() {
-            if !IsWindow(Some(click.hwnd)).as_bool() {
-                continue;
-            }
-            msg = click;
-            BOOL(1)
-        } else {
-            GetMessageW(&mut msg, None, 0, 0)
-        };
-        if res.0 <= 0 {
-            if res.0 == 0 {
-                PostQuitMessage(msg.wParam.0 as i32);
-            }
-            break;
-        }
-        if msg.message == WM_KEYDOWN
-            && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd).as_bool())
-            && (msg.wParam.0 as u16 == VK_ESCAPE.0 || msg.wParam.0 as u16 == VK_RETURN.0)
-            && IsWindow(Some(hwnd)).as_bool()
-            && (*host).state.armed_slot.is_none()
-        {
-            if msg.wParam.0 as u16 == VK_ESCAPE.0 {
-                (*host).state.done = true;
-                continue;
-            }
-            if msg.wParam.0 as u16 == VK_RETURN.0 {
-                (*host).handle_hit(hwnd, Hit::Apply, RECT::default());
-                continue;
-            }
-        }
-        let _ = TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-    let result = if IsWindow(Some(hwnd)).as_bool() {
-        (*host).state.result.take()
-    } else {
-        None
-    };
-    if had_owner && IsWindow(Some(owner)).as_bool() {
-        let restore_focus = GetForegroundWindow() == hwnd;
-        let _ = EnableWindow(owner, true);
-        if restore_focus {
-            let _ = SetForegroundWindow(owner);
-        }
-    }
-    if IsWindow(Some(hwnd)).as_bool() {
-        let _ = DestroyWindow(hwnd);
-    }
-    result
 }
 
 fn register_class() {
@@ -304,6 +225,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_CLOSE => {
             host.state.done = true;
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
             return LRESULT(0);
         }
         WM_ERASEBKGND => return LRESULT(1),

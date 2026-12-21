@@ -18,6 +18,9 @@ impl Application {
         let capture_active = initial.state.capture_active.clone();
         let capture_windows = initial.state.capture_windows.clone();
         let workspace_autosave = initial.state.workspace_autosave.clone();
+        let interaction_extras = initial.state.interaction_extras.clone();
+        let group_switch_next = initial.state.group_switch_next.clone();
+        let group_show_all = initial.state.group_show_all.clone();
         *capture_windows.borrow_mut() = vec![initial.window.0, initial.panel.0];
         let execution_wake = wake::Wake::new();
         initial
@@ -68,6 +71,9 @@ impl Application {
                 execution_wake.callback(),
             ),
             history_window: None,
+            preferences_window: None,
+            switch_hidden_ungrouped: Vec::new(),
+            active_group_filter: Vec::new(),
             authorization_owner: Default::default(),
             local_loom: Default::default(),
             authorization: initial.state.authorization.clone(),
@@ -99,6 +105,7 @@ impl Application {
             naming_autosave_request: false,
             catalog: initial.state.catalog.clone(),
             group_catalog: initial.state.group_catalog.clone(),
+            group_meta: initial.state.group_meta.clone(),
             workspace: crate::workspace::Workspace::with_initial(initial.state.unit_id.clone()),
             executions: crate::graph_requests::Requests::default(),
             execution_jobs,
@@ -137,6 +144,9 @@ impl Application {
             pending_library_clears: Default::default(),
             recycle_policy: Default::default(),
             runtime_prefs: Default::default(),
+            interaction_extras,
+            group_switch_next,
+            group_show_all,
             saved_state: None,
             exit_after_save: false,
             exit_saved: None,

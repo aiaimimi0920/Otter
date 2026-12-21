@@ -84,6 +84,7 @@ fn tool_catalog_keeps_command_groups_and_valid_icons() {
         0x1023,
         catalog::OCR as usize,
         catalog::TRANSLATE as usize,
+        catalog::AUTO_REDACT as usize,
     ]
     .into_iter()
     .chain(
@@ -212,10 +213,28 @@ fn auto_redact_restored_attachment_preserves_effect_slot_and_never_exports_ocr()
         assert!(pin_egress_ocr::Proof::text(s).is_none());
         let id = catalog::EFFECT;
         let panel = f.panel.0;
-        assert_eq!(catalog::choices(id).last(), Some(&cmd));
+        assert!(!catalog::choices(id).contains(&cmd));
+        assert!(catalog::choices(catalog::AUTO_REDACT).is_empty());
+        let items = catalog::items();
+        let tr_pos = items
+            .iter()
+            .position(
+                |it| matches!(it, neuro_mini_ui::Item::Button(b) if b.id == catalog::TRANSLATE),
+            )
+            .unwrap();
+        assert!(matches!(
+            &items[tr_pos + 1],
+            neuro_mini_ui::Item::Button(b) if b.id == catalog::AUTO_REDACT && !b.dropdown
+        ));
+        assert!(matches!(items[tr_pos + 2], neuro_mini_ui::Item::Divider));
+        assert!(matches!(
+            &items[tr_pos + 3],
+            neuro_mini_ui::Item::Button(b) if b.id == catalog::SHAPE
+        ));
+        assert!(GetDlgItem(Some(panel), i32::from(catalog::AUTO_REDACT)).is_ok());
         catalog::icon(cmd).validate().unwrap();
         SetPropW(panel, &key(id), Some(HANDLE(0x47usize as *mut _))).unwrap();
-        apply_choice(f.owner.0, s, panel, id, true, cmd);
+        execute(f.owner.0, s, usize::from(catalog::AUTO_REDACT), false);
         assert_eq!(choice(panel, id), 0x47);
         assert_eq!(s.canvas.borrow().editor.elements().len(), 1);
         assert!(s.canvas.borrow_mut().editor.undo());

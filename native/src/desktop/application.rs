@@ -90,6 +90,8 @@ mod extension_views;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "application_group_lock_smoke.rs"]
 mod group_lock_smoke;
+#[path = "application_group_switch.rs"]
+pub(super) mod group_switch;
 #[path = "application_group_visibility.rs"]
 mod group_visibility;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
@@ -213,6 +215,8 @@ mod surface_recovery;
 mod surface_remount;
 #[path = "application_surface_start.rs"]
 mod surface_start;
+#[path = "application_tray_groups.rs"]
+mod tray_groups;
 #[path = "application_wake.rs"]
 mod wake;
 #[path = "application_watermark_remote.rs"]
@@ -236,6 +240,9 @@ pub(super) struct Application {
     capture_history: history::worker::Owner,
     edit_palette: super::edit_palette::Shared,
     history_window: Option<history::window::Window>,
+    preferences_window: Option<super::preferences_dialog::Session>,
+    switch_hidden_ungrouped: Vec<crate::workspace_id::UnitId>,
+    active_group_filter: Vec<super::tray_groups_flyout::GroupFilterId>,
     authorization_owner: crate::device_authorization_owner::Owner,
     local_loom: crate::loom_local_connection::owner::Owner,
     authorization: std::rc::Rc<std::cell::RefCell<super::device_authorization_ui::View>>,
@@ -280,6 +287,7 @@ pub(super) struct Application {
     shader_installation: Option<super::shader_prepare::Installation>,
     shader_cache: super::shader_recipe_cache::Cache,
     group_catalog: std::rc::Rc<std::cell::RefCell<Vec<crate::workspace::Group>>>,
+    group_meta: std::rc::Rc<std::cell::RefCell<super::group_menu::Meta>>,
     documents: Vec<DocumentWindow>,
     naming: std::rc::Rc<std::cell::RefCell<crate::file_naming_settings::Settings>>,
     cache_policy: std::rc::Rc<std::cell::Cell<crate::cache_policy::Policy>>,
@@ -305,6 +313,9 @@ pub(super) struct Application {
     pending_library_clears: std::collections::VecDeque<crate::session_library::Kind>,
     recycle_policy: crate::session_library::recycle::policy::Policy,
     runtime_prefs: std::cell::RefCell<crate::app_settings_document::LocalRuntimePrefs>,
+    interaction_extras: std::rc::Rc<std::cell::Cell<otter_core::wave2_prefs::InteractionExtras>>,
+    group_switch_next: std::rc::Rc<std::cell::Cell<bool>>,
+    group_show_all: std::rc::Rc<std::cell::Cell<bool>>,
     saved_state: Option<save_state::Stamp>,
     exit_after_save: bool,
     exit_saved: Option<exit_intent::Intent>,
@@ -395,6 +406,7 @@ impl Application {
         self.collect_closed();
         self.settle_pin_shake();
         self.settle_pin_click(visible);
+        self.settle_group_switch(visible);
         self.process_live(visible)?;
         self.process_frozen_menu(visible)?;
         self.process_authorization();

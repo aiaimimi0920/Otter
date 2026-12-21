@@ -20,6 +20,26 @@ pub unsafe fn window(
 ) -> Result<SdrFrame, Error> {
     read(context, source, area, cancel, true)
 }
+/// Read a captured HWND texture preserving premultiplied BGRA8 alpha (clamping RGB <= alpha)
+/// so clean transparent rounded window captures keep transparent corners intact.
+pub unsafe fn window_pbgra(
+    context: &ID3D11DeviceContext,
+    source: &ID3D11Texture2D,
+    area: Region,
+    cancel: &AtomicBool,
+) -> Result<SdrFrame, Error> {
+    read_mapped(
+        context,
+        source,
+        Some(area),
+        Format::Bgra8,
+        cancel,
+        crate::pixels::reserve,
+        |data, width, height, stride| {
+            copy_pbgra(data, width, height, stride, cancel, crate::pixels::reserve)
+        },
+    )
+}
 unsafe fn read(
     context: &ID3D11DeviceContext,
     source: &ID3D11Texture2D,
@@ -76,6 +96,60 @@ fn copy(
                 bytes.extend_from_slice(&[0, 0, 0, 255]);
             } else {
                 bytes.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+        }
+    }
+    check(cancel)?;
+    Ok(SdrFrame {
+        width,
+        height,
+        pixels: Pixels::from_reserved(bytes, lease),
+    })
+}
+
+fn copy_pbgra(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+    cancel: &AtomicBool,
+    reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
+) -> Result<SdrFrame, Error> {
+    check(cancel)?;
+    let row_bytes = width as usize * 4;
+    let length = row_bytes * height as usize;
+    let mut lease = reserve(length).ok_or(Error::Budget)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).map_err(|_| Error::Budget)?;
+    if !lease.grow_to(bytes.capacity()) {
+        return Err(Error::Budget);
+    }
+    let mut any_alpha = false;
+    let mut any_rgb = false;
+    for row in data.chunks_exact(stride).take(height as usize) {
+        check(cancel)?;
+        for px in row[..row_bytes].chunks_exact(4) {
+            if px[3] != 0 {
+                any_alpha = true;
+            }
+            if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                any_rgb = true;
+            }
+        }
+    }
+    let opaque_fallback = !any_alpha && any_rgb;
+    for row in data.chunks_exact(stride).take(height as usize) {
+        check(cancel)?;
+        for px in row[..row_bytes].chunks_exact(4) {
+            if opaque_fallback {
+                bytes.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            } else {
+                let a = px[3];
+                if a == 0 {
+                    bytes.extend_from_slice(&[0, 0, 0, 0]);
+                } else {
+                    bytes.extend_from_slice(&[px[0].min(a), px[1].min(a), px[2].min(a), a]);
+                }
             }
         }
     }

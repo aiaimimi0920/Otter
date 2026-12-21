@@ -1,8 +1,11 @@
 //! Core state, hit targets, value formatters, and tray-adjacent placement for the fixed-size
 //! (`860 × 580` DIP) Loom-aligned Preferences window.
-use super::{preferences_shortcuts_catalog::Category, preferences_theme::px};
+pub(super) use super::preferences_placement::{fit_dpi, initial_bounds, place_near_anchor};
+use super::preferences_shortcuts_catalog::Category;
 use crate::{
-    app_settings_document::{BeautifySavedTemplate, LocalRuntimePrefs, RulerOptions},
+    app_settings_document::{
+        BeautifyPresets, BeautifySavedTemplate, LocalRuntimePrefs, RulerOptions,
+    },
     app_updater::ReleaseInfo,
     cache_policy,
     desktop::export::watermark::Settings as WatermarkSettings,
@@ -13,14 +16,7 @@ use crate::{
 };
 use otter_core::pin_interaction_policy::PinInteractionPolicy;
 use std::path::PathBuf;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{
-        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-        WindowsAndMessaging::*,
-    },
-};
+use windows::Win32::Foundation::RECT;
 
 pub(super) const WIN_W: i32 = 860;
 pub(super) const WIN_H: i32 = 580;
@@ -93,6 +89,7 @@ pub(in crate::desktop) struct GeneralDraft {
     pub language: DisplayLanguage,
     pub autostart: Option<bool>,
     pub beautify_template: Option<BeautifySavedTemplate>,
+    pub beautify_presets: BeautifyPresets,
 }
 
 impl Default for GeneralDraft {
@@ -101,6 +98,7 @@ impl Default for GeneralDraft {
             language: DisplayLanguage::SimplifiedChinese,
             autostart: None,
             beautify_template: None,
+            beautify_presets: BeautifyPresets::default(),
         }
     }
 }
@@ -154,6 +152,32 @@ pub(in crate::desktop) struct Draft {
     pub restart_for_update: Option<std::sync::Arc<crate::app_updater::Staged>>,
 }
 
+impl Draft {
+    /// A modal draft is a snapshot, not permission to overwrite unrelated live settings.
+    pub(in crate::desktop) fn write_local_changes(
+        &self,
+        before: &Self,
+        document: &mut crate::app_settings_document::Document,
+    ) -> Result<(), String> {
+        if self.shortcuts != before.shortcuts {
+            document.set_local_shortcuts(self.shortcuts.clone())?;
+        }
+        if self.runtime_prefs != before.runtime_prefs {
+            document.set_local_runtime_prefs(self.runtime_prefs.clone())?;
+        }
+        if self.interactions.pin_interaction != before.interactions.pin_interaction {
+            document.set_local_pin_interaction(self.interactions.pin_interaction)?;
+        }
+        if self.interactions.opacity_floor_locked != before.interactions.opacity_floor_locked {
+            document.set_pin_opacity_floor_locked(self.interactions.opacity_floor_locked);
+        }
+        if self.interactions.rulers != before.interactions.rulers {
+            document.set_ruler_options(self.interactions.rulers)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum UpdateUi {
     #[default]
@@ -168,28 +192,16 @@ pub(super) enum UpdateUi {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditSlot {
-    WmPattern = 0,
-    WmSize = 1,
-    WmOpacity = 2,
-    WmAngle = 3,
-    WmStepX = 4,
-    WmStepY = 5,
-    NameSave = 6,
-    NameDrag = 7,
-    NameClip = 8,
-    NameTitleLen = 9,
-    NetAddress = 10,
+    NameSave = 0,
+    NameDrag = 1,
+    NameClip = 2,
+    NameTitleLen = 3,
+    NetAddress = 4,
 }
 
 impl EditSlot {
-    pub(super) const COUNT: usize = 11;
+    pub(super) const COUNT: usize = 5;
     pub(super) const ALL: [Self; Self::COUNT] = [
-        Self::WmPattern,
-        Self::WmSize,
-        Self::WmOpacity,
-        Self::WmAngle,
-        Self::WmStepX,
-        Self::WmStepY,
         Self::NameSave,
         Self::NameDrag,
         Self::NameClip,
@@ -207,23 +219,13 @@ impl EditSlot {
     }
 
     pub(super) fn is_numeric(self) -> bool {
-        matches!(
-            self,
-            Self::WmSize
-                | Self::WmOpacity
-                | Self::WmAngle
-                | Self::WmStepX
-                | Self::WmStepY
-                | Self::NameTitleLen
-        )
+        matches!(self, Self::NameTitleLen)
     }
 
     pub(super) fn max_chars(self) -> usize {
         match self {
-            Self::WmPattern | Self::NetAddress => 256,
-            Self::WmSize | Self::WmOpacity | Self::NameTitleLen => 3,
-            Self::WmAngle => 4,
-            Self::WmStepX | Self::WmStepY => 7,
+            Self::NetAddress => 256,
+            Self::NameTitleLen => 3,
             Self::NameSave | Self::NameDrag | Self::NameClip => 4096,
         }
     }
@@ -243,13 +245,23 @@ pub(super) enum Hit {
     BeautifyToggle,
     WmConfig,
     WmToggle,
-    WmPosSelect,
-    WmColorPick,
     ShortcutCat(usize),
     ShortcutPresetSelect,
     ShortcutReset,
     ShortcutCell(usize),
     DblClickSelect,
+    EdgeHideToggle,
+    EdgeHideLeft,
+    EdgeHideRight,
+    EdgeHideTop,
+    EdgeHideBottom,
+    WinCapModeClean,
+    WinCapModeLegacy,
+    WinCapShadowToggle,
+    HideDesktopIconsToggle,
+    RedactStyleAutoFill,
+    RedactStyleMosaic,
+    RedactStyleSolid,
     RedactToggle,
     OpacityLockToggle,
     RulerKindSelect,
@@ -301,6 +313,8 @@ pub(super) struct Layout {
     pub(super) hits: Vec<(Hit, RECT)>,
     pub(super) edits: Vec<EditPlacement>,
     pub(super) rows: Vec<RECT>,
+    pub(super) cards: Vec<RECT>,
+    pub(super) extras_start: Option<usize>,
     pub(super) shortcut_rows: Vec<ShortcutRow>,
     pub(super) scroll_thumb: Option<(RECT, i32, i32)>,
 }
@@ -311,10 +325,6 @@ impl Layout {
             .iter()
             .find(|(h, _)| *h == target)
             .map(|(_, r)| *r)
-    }
-
-    pub(super) fn edit_of(&self, slot: EditSlot) -> Option<RECT> {
-        self.edits.iter().find(|e| e.slot == slot).map(|e| e.box_rc)
     }
 
     pub(super) fn hit_test(&self, x: i32, y: i32) -> Option<Hit> {
@@ -409,114 +419,5 @@ pub(super) fn format_bytes(bytes: u64) -> String {
         format!("{value:.0} {}", UNITS[unit])
     } else {
         format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
-pub(super) fn place_near_anchor(
-    anchor: POINT,
-    work: RECT,
-    w: i32,
-    h: i32,
-    margin: i32,
-) -> (i32, i32) {
-    let min_x = work.left + margin;
-    let max_x = (work.right - w - margin).max(min_x);
-    let min_y = work.top + margin;
-    let max_y = (work.bottom - h - margin).max(min_y);
-    let mid_x = (work.left + work.right) / 2;
-    let mid_y = (work.top + work.bottom) / 2;
-    let raw_x = if anchor.x >= mid_x {
-        anchor.x - w + 24
-    } else {
-        anchor.x - 24
-    };
-    let raw_y = if anchor.y >= mid_y {
-        anchor.y - h - margin
-    } else {
-        anchor.y + margin
-    };
-    (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
-}
-
-// Fit the fixed DIP layout to the actual target monitor, not a hidden tray owner.
-pub(super) fn fit_dpi(dpi: u32, work: RECT, width: i32, height: i32) -> u32 {
-    let fit = |size: i32, dip: i32| (size.max(0) as u64 * 96 / (dip + 24) as u64) as u32;
-    dpi.min(fit(work.right - work.left, width))
-        .min(fit(work.bottom - work.top, height))
-        .max(48)
-}
-
-pub(super) unsafe fn initial_bounds(
-    owner: HWND,
-    anchor: Option<POINT>,
-    width: i32,
-    height: i32,
-) -> (i32, i32, i32, i32, u32) {
-    let mut rc = RECT::default();
-    let centered = anchor.is_none()
-        && !owner.0.is_null()
-        && IsWindowVisible(owner).as_bool()
-        && !IsIconic(owner).as_bool()
-        && GetWindowRect(owner, &mut rc).is_ok();
-    let mut pt = anchor.unwrap_or_default();
-    let monitor = if centered {
-        MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST)
-    } else {
-        if anchor.is_none() {
-            let _ = GetCursorPos(&mut pt);
-        }
-        MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-    };
-    let mut mi = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    let work = if GetMonitorInfoW(monitor, &mut mi).as_bool() {
-        mi.rcWork
-    } else {
-        RECT {
-            right: GetSystemMetrics(SM_CXSCREEN),
-            bottom: GetSystemMetrics(SM_CYSCREEN),
-            ..Default::default()
-        }
-    };
-    let (mut dx, mut dy) = (96, 96);
-    let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-    let dpi = fit_dpi(dx, work, width, height);
-    let (w, h) = (px(dpi, width), px(dpi, height));
-    let margin = px(dpi, 12)
-        .min(((work.right - work.left - w) / 2).max(0))
-        .min(((work.bottom - work.top - h) / 2).max(0));
-    let (x, y) = if centered {
-        let axis = |start: i32, end: i32, lower: i32, upper: i32, dim: i32| {
-            ((start + end - dim) / 2)
-                .clamp(lower + margin, (upper - dim - margin).max(lower + margin))
-        };
-        (
-            axis(rc.left, rc.right, work.left, work.right, w),
-            axis(rc.top, rc.bottom, work.top, work.bottom, h),
-        )
-    } else {
-        place_near_anchor(pt, work, w, h, margin)
-    };
-    (x, y, w, h, dpi)
-}
-
-#[test]
-fn preferences_scale_fits_short_work_area_and_keeps_full_dpi_when_possible() {
-    for requested in [96, 120, 144, 192] {
-        for (width, height) in [(1920, 1040), (3840, 2120), (1280, 680), (800, 480)] {
-            let work = RECT {
-                left: -width,
-                top: 0,
-                right: 0,
-                bottom: height,
-            };
-            let dpi = fit_dpi(requested, work, WIN_W, WIN_H);
-            assert!(px(dpi, WIN_W) <= width && px(dpi, WIN_H) <= height);
-            if width == 3840 {
-                assert_eq!(dpi, requested);
-            }
-        }
     }
 }

@@ -42,6 +42,7 @@ pub struct Row {
     /// Stable item index within the current panel model; visible slots cannot replace it after scrolling.
     pub key: usize,
     pub thumbnail: Option<crate::image_thumbnail::Thumbnail>,
+    pub accent: Option<u32>,
     pub label: String,
     pub enabled: bool,
     pub checked: bool,

@@ -65,111 +65,146 @@ fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     }
 }
 
-pub(super) unsafe fn configure(owner: HWND, current: &Mark) -> Option<Mark> {
-    REGISTER.call_once(|| {
-        let wc = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(wnd_proc),
-            lpszClassName: CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            ..Default::default()
+pub(super) struct Sheet {
+    hwnd: HWND,
+    owner: HWND,
+    had_owner: bool,
+    host: Box<ModalHost>,
+}
+
+impl Sheet {
+    pub(super) unsafe fn open(owner: HWND, current: &Mark) -> Option<Self> {
+        REGISTER.call_once(|| {
+            let wc = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(wnd_proc),
+                lpszClassName: CLASS,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+        });
+        let (x, y, w, h, dpi) = super::preferences_layout::initial_bounds(owner, None, WM_W, WM_H);
+        let fonts = Fonts::create(dpi);
+        let mut host = Box::new(ModalHost {
+            mark: current.clone(),
+            tab: 0,
+            dpi,
+            hover: None,
+            focused: None,
+            edits: [HWND::default(); WSlot::COUNT],
+            edit_bg: CreateSolidBrush(gdi_rgb(CONTROL)),
+            fonts,
+            det_job: None,
+            det_selecting: false,
+            det_status: text("watermark-detect-idle").into(),
+            det_meta: String::new(),
+            det_payload: String::new(),
+            det_ok: false,
+            error: String::new(),
+            result: None,
+            done: false,
+        });
+        let Ok(hwnd) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS,
+            &HSTRING::from(text("watermark-title")),
+            WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            x,
+            y,
+            w,
+            h,
+            if owner.0.is_null() { None } else { Some(owner) },
+            None,
+            None,
+            Some(std::ptr::from_mut(&mut *host).cast()),
+        ) else {
+            return None;
         };
-        let _ = RegisterClassW(&wc);
-    });
-    let (x, y, w, h, dpi) = super::preferences_layout::initial_bounds(owner, None, WM_W, WM_H);
-    let fonts = Fonts::create(dpi);
-    let mut host = Box::new(ModalHost {
-        mark: current.clone(),
-        tab: 0,
-        dpi,
-        hover: None,
-        focused: None,
-        edits: [HWND::default(); WSlot::COUNT],
-        edit_bg: CreateSolidBrush(gdi_rgb(CONTROL)),
-        fonts,
-        det_job: None,
-        det_selecting: false,
-        det_status: text("watermark-detect-idle").into(),
-        det_meta: String::new(),
-        det_payload: String::new(),
-        det_ok: false,
-        error: String::new(),
-        result: None,
-        done: false,
-    });
-    let Ok(hwnd) = CreateWindowExW(
-        WINDOW_EX_STYLE(0),
-        CLASS,
-        &HSTRING::from(text("watermark-title")),
-        WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-        x,
-        y,
-        w,
-        h,
-        if owner.0.is_null() { None } else { Some(owner) },
-        None,
-        None,
-        Some(std::ptr::from_mut(&mut *host).cast()),
-    ) else {
-        return None;
-    };
-    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-    apply_dwm(hwnd);
-    host.init_edits(hwnd);
-    if host.edits.iter().any(|ctl| ctl.is_invalid()) {
-        let _ = DestroyWindow(hwnd);
-        return None;
-    }
-
-    let had_owner = !owner.0.is_null() && IsWindowEnabled(owner).as_bool();
-    if had_owner {
-        let _ = EnableWindow(owner, false);
-    }
-    let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-    let _ = SetForegroundWindow(hwnd);
-
-    let mut msg = MSG::default();
-    while IsWindow(Some(hwnd)).as_bool() && !(*host).done {
-        let res = GetMessageW(&mut msg, None, 0, 0);
-        if res.0 <= 0 {
-            if res.0 == 0 {
-                PostQuitMessage(msg.wParam.0 as i32);
-            }
-            break;
+        // Keep Settings modals capturable (WDA_NONE) alongside PreferencesWindow.
+        apply_dwm(hwnd);
+        host.init_edits(hwnd);
+        if host.edits.iter().any(|ctl| ctl.is_invalid()) {
+            let _ = DestroyWindow(hwnd);
+            return None;
         }
-        if msg.message == WM_KEYDOWN
-            && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd).as_bool())
-            && IsWindow(Some(hwnd)).as_bool()
+        let had_owner = !owner.0.is_null() && IsWindowEnabled(owner).as_bool();
+        if had_owner {
+            let _ = EnableWindow(owner, false);
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = SetForegroundWindow(hwnd);
+        Some(Self {
+            hwnd,
+            owner,
+            had_owner,
+            host,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub(super) unsafe fn focus(&self) {
+        if IsWindow(Some(self.hwnd)).as_bool() {
+            let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
+            let _ = SetForegroundWindow(self.hwnd);
+        }
+    }
+
+    pub(super) unsafe fn is_done(&self) -> bool {
+        !IsWindow(Some(self.hwnd)).as_bool() || self.host.done
+    }
+
+    pub(super) unsafe fn take_result(&mut self) -> Option<Mark> {
+        IsWindow(Some(self.hwnd))
+            .as_bool()
+            .then(|| self.host.result.take())
+            .flatten()
+    }
+
+    pub(super) unsafe fn translate(&mut self, msg: &MSG) -> bool {
+        if msg.message != WM_KEYDOWN
+            || !IsWindow(Some(self.hwnd)).as_bool()
+            || (msg.hwnd != self.hwnd && !IsChild(self.hwnd, msg.hwnd).as_bool())
         {
-            if msg.wParam.0 as u16 == VK_ESCAPE.0 {
-                (*host).done = true;
-                continue;
+            return false;
+        }
+        let vk = msg.wParam.0 as u16;
+        if vk == VK_ESCAPE.0 {
+            self.host.done = true;
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            return true;
+        }
+        if vk == VK_RETURN.0 {
+            self.host.confirm(self.hwnd);
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            return true;
+        }
+        false
+    }
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                let _ = KillTimer(Some(self.hwnd), DETECTOR_TIMER);
             }
-            if msg.wParam.0 as u16 == VK_RETURN.0 {
-                (*host).confirm(hwnd);
-                continue;
+            if self.had_owner && IsWindow(Some(self.owner)).as_bool() {
+                let restore_focus = GetForegroundWindow() == self.hwnd;
+                let _ = EnableWindow(self.owner, true);
+                if restore_focus {
+                    let _ = SetForegroundWindow(self.owner);
+                }
+            }
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                let _ = DestroyWindow(self.hwnd);
             }
         }
-        let _ = TranslateMessage(&msg);
-        DispatchMessageW(&msg);
     }
-    let result = if IsWindow(Some(hwnd)).as_bool() {
-        let _ = KillTimer(Some(hwnd), DETECTOR_TIMER);
-        (*host).result.take()
-    } else {
-        None
-    };
-    if had_owner && IsWindow(Some(owner)).as_bool() {
-        let restore_focus = GetForegroundWindow() == hwnd;
-        let _ = EnableWindow(owner, true);
-        if restore_focus {
-            let _ = SetForegroundWindow(owner);
-        }
-    }
-    if IsWindow(Some(hwnd)).as_bool() {
-        let _ = DestroyWindow(hwnd);
-    }
-    result
 }
 
 impl ModalHost {
@@ -235,6 +270,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_CLOSE => {
             host.done = true;
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
             return LRESULT(0);
         }
         WM_ERASEBKGND => return LRESULT(1),

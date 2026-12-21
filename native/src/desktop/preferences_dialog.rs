@@ -1,8 +1,16 @@
-//! Fixed-size (`860 × 580` DIP) Direct2D Loom-style Preferences window across all seven aligned
+//! Fixed-size (`860 × 580` DIP) modeless Direct2D Loom-style Preferences window across all
 //! tabs (`General`, `Shortcuts`, `Interactions`, `Naming`, `Cache`, `Network`, `About`).
-//! Preserves one atomic modal `Draft` contract so invalid input never publishes partial changes.
+//! Driven from `Application::run_loop` so screenshots, tray actions, and pins never block.
 use super::pin_layer_tree_paint;
-use windows::Win32::Foundation::{HWND, POINT};
+use std::sync::Arc;
+use windows::Win32::{
+    Foundation::{HWND, POINT, RECT},
+    Graphics::Gdi::InvalidateRect,
+    UI::{
+        Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_RETURN},
+        WindowsAndMessaging::*,
+    },
+};
 
 #[path = "preferences_actions.rs"]
 mod preferences_actions;
@@ -12,6 +20,8 @@ mod preferences_beautify_modal;
 mod preferences_beautify_modal_layout;
 #[path = "preferences_beautify_modal_paint.rs"]
 mod preferences_beautify_modal_paint;
+#[path = "preferences_beautify_modal_presets.rs"]
+mod preferences_beautify_modal_presets;
 #[path = "preferences_dpi.rs"]
 mod preferences_dpi;
 #[path = "preferences_dropdown.rs"]
@@ -20,6 +30,8 @@ mod preferences_dropdown;
 mod preferences_geometry;
 #[path = "preferences_geometry_shortcuts.rs"]
 mod preferences_geometry_shortcuts;
+#[path = "preferences_interactions_tab.rs"]
+mod preferences_interactions_tab;
 #[path = "preferences_layout.rs"]
 mod preferences_layout;
 #[path = "preferences_paint.rs"]
@@ -32,6 +44,8 @@ mod preferences_paint_tabs;
 mod preferences_paint_tabs_extra;
 #[path = "preferences_paint_tabs_text.rs"]
 mod preferences_paint_tabs_text;
+#[path = "preferences_placement.rs"]
+mod preferences_placement;
 #[path = "preferences_selects.rs"]
 mod preferences_selects;
 #[path = "preferences_shortcuts_catalog.rs"]
@@ -57,13 +71,190 @@ pub(in crate::desktop) use preferences_layout::{
     Draft, GeneralDraft, InteractionsDraft, Page, StorageClears, StorageStats,
 };
 
-pub(super) unsafe fn show(
-    owner: HWND,
-    page: Page,
-    anchor: Option<POINT>,
-    initial: Draft,
-) -> Option<Draft> {
-    preferences_window::run_modal(owner, page, anchor, initial)
+pub(in crate::desktop) enum Poll {
+    Open,
+    Cancelled,
+    Applied {
+        before: Box<Draft>,
+        next: Box<Draft>,
+        startup: Option<crate::autostart::Snapshot>,
+        source: Arc<crate::app_settings_document::Document>,
+    },
+}
+
+pub(in crate::desktop) struct Session {
+    hwnd: HWND,
+    host: Box<preferences_window::WindowHost>,
+    beautify: Option<preferences_beautify_modal::Sheet>,
+    watermark: Option<preferences_watermark_modal::Sheet>,
+    before: Option<Box<Draft>>,
+    startup: Option<crate::autostart::Snapshot>,
+    source: Option<Arc<crate::app_settings_document::Document>>,
+}
+
+impl Session {
+    pub(in crate::desktop) unsafe fn open(
+        anchor_owner: HWND,
+        page: Page,
+        anchor: Option<POINT>,
+        before: Draft,
+        startup: Option<crate::autostart::Snapshot>,
+        source: Arc<crate::app_settings_document::Document>,
+        visible: bool,
+    ) -> Option<Self> {
+        let (hwnd, host) =
+            preferences_window::create_window(anchor_owner, page, anchor, before.clone())?;
+        if visible {
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+        Some(Self {
+            hwnd,
+            host,
+            beautify: None,
+            watermark: None,
+            before: Some(Box::new(before)),
+            startup,
+            source: Some(source),
+        })
+    }
+
+    pub(in crate::desktop) unsafe fn focus_page(&mut self, page: Page, visible: bool) {
+        if let Some(sheet) = &self.beautify {
+            if visible {
+                sheet.focus();
+            }
+            return;
+        }
+        if let Some(sheet) = &self.watermark {
+            if visible {
+                sheet.focus();
+            }
+            return;
+        }
+        if IsWindow(Some(self.hwnd)).as_bool() {
+            self.host.switch_page(self.hwnd, page);
+            if visible {
+                let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
+                let _ = SetForegroundWindow(self.hwnd);
+            }
+        }
+    }
+
+    pub(in crate::desktop) unsafe fn translate(&mut self, msg: &MSG) -> bool {
+        if let Some(sheet) = self.beautify.as_mut() {
+            return sheet.translate(msg);
+        }
+        if let Some(sheet) = self.watermark.as_mut() {
+            return sheet.translate(msg);
+        }
+        if msg.message == WM_KEYDOWN
+            && IsWindow(Some(self.hwnd)).as_bool()
+            && (msg.hwnd == self.hwnd || IsChild(self.hwnd, msg.hwnd).as_bool())
+            && self.host.state.armed_slot.is_none()
+        {
+            let vk = msg.wParam.0 as u16;
+            if vk == VK_ESCAPE.0 {
+                self.host.state.done = true;
+                return true;
+            }
+            if vk == VK_RETURN.0 {
+                self.host
+                    .handle_hit(self.hwnd, preferences_layout::Hit::Apply, RECT::default());
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(in crate::desktop) unsafe fn poll(&mut self) -> Poll {
+        if self.beautify.as_ref().is_some_and(|s| s.is_done()) {
+            let mut sheet = self.beautify.take().unwrap();
+            if let Some((tpl, next_presets)) = sheet.take_result() {
+                if !self.host.state.done
+                    && IsWindow(Some(self.hwnd)).as_bool()
+                    && next_presets != self.host.state.draft.general.beautify_presets
+                {
+                    self.host.state.draft.general.beautify_template = Some(tpl);
+                    self.host.state.draft.general.beautify_presets = next_presets;
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+            drop(sheet);
+        }
+        if self.watermark.as_ref().is_some_and(|s| s.is_done()) {
+            let mut sheet = self.watermark.take().unwrap();
+            if let Some(updated) = sheet.take_result() {
+                if !self.host.state.done && IsWindow(Some(self.hwnd)).as_bool() {
+                    self.host.state.draft.watermark = updated;
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+            drop(sheet);
+        }
+        if self.beautify.is_none()
+            && self.watermark.is_none()
+            && IsWindow(Some(self.hwnd)).as_bool()
+            && !self.host.state.done
+        {
+            if let Some((hit, rc)) = self.host.pending_popup.take() {
+                match hit {
+                    preferences_layout::Hit::BeautifyConfig => {
+                        self.beautify = preferences_beautify_modal::Sheet::open(
+                            self.hwnd,
+                            &self.host.state.draft.general.beautify_presets,
+                        );
+                    }
+                    preferences_layout::Hit::WmConfig => {
+                        let cur = self.host.state.draft.watermark.clone();
+                        self.watermark = preferences_watermark_modal::Sheet::open(self.hwnd, &cur);
+                    }
+                    _ => {
+                        if let Some(deferred) =
+                            preferences_selects::run(self.hwnd, &mut *self.host, hit, rc)
+                        {
+                            if IsWindow(Some(deferred.hwnd)).as_bool() {
+                                let _ = TranslateMessage(&deferred);
+                                DispatchMessageW(&deferred);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !IsWindow(Some(self.hwnd)).as_bool() || self.host.state.done {
+            self.beautify = None;
+            self.watermark = None;
+            let result = if IsWindow(Some(self.hwnd)).as_bool() {
+                self.host.state.result.take()
+            } else {
+                None
+            };
+            return match (result, self.before.take(), self.source.take()) {
+                (Some(next), Some(before), Some(source)) => Poll::Applied {
+                    before,
+                    next: Box::new(next),
+                    startup: self.startup.take(),
+                    source,
+                },
+                _ => Poll::Cancelled,
+            };
+        }
+        Poll::Open
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.beautify = None;
+        self.watermark = None;
+        unsafe {
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                let _ = DestroyWindow(self.hwnd);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -73,3 +264,7 @@ mod lifecycle;
 #[cfg(test)]
 #[path = "preferences_dialog_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "preferences_interactions_tests.rs"]
+mod interactions_tests;

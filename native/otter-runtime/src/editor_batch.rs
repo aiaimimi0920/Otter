@@ -33,10 +33,7 @@ impl Editor {
             .iter()
             .map(|index| {
                 let mut moved = self.elements[*index].clone();
-                for point in &mut moved.points {
-                    point.x += offset.x;
-                    point.y += offset.y;
-                }
+                moved.apply_valid_translation_preview(&self.elements[*index], offset);
                 (*index, moved)
             })
             .collect();

@@ -305,6 +305,7 @@ fn standalone_offline_ocr_scene_renders_in_place_and_copies_block_on_click() {
                 top: 16.0,
                 width: 48.0,
                 height: 16.0,
+                words: Vec::new(),
             }],
         };
         let scene = otter_core::native_ocr_scene::build_surface_scene(&doc, &bgra);

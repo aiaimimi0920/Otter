@@ -41,9 +41,14 @@ impl<'a> Button<'a> {
     }
 }
 
-pub(super) fn initial(template: Option<BeautifySavedTemplate>) -> Controls {
+pub(super) fn initial(
+    template: Option<(BeautifySavedTemplate, bool)>,
+    presets: crate::app_settings_document::BeautifyPresets,
+) -> Controls {
     let mut controls = Controls::default();
-    if let Some(t) = template {
+    controls.presets = presets;
+    if let Some((t, balance)) = template {
+        controls.auto_balance = balance;
         controls.enabled = t.enabled;
         controls.background = BACKGROUNDS
             .iter()
@@ -69,8 +74,8 @@ pub(super) fn initial(template: Option<BeautifySavedTemplate>) -> Controls {
     controls
 }
 
-fn snapshot(c: &Controls) -> Option<BeautifySavedTemplate> {
-    Some(BeautifySavedTemplate {
+fn snapshot(c: &Controls) -> Option<(BeautifySavedTemplate, bool)> {
+    let template = BeautifySavedTemplate {
         enabled: c.enabled,
         background: BACKGROUNDS[c.background].into(),
         ratio: match c.ratio {
@@ -90,7 +95,8 @@ fn snapshot(c: &Controls) -> Option<BeautifySavedTemplate> {
             Header::Windows => SavedHeader::Windows,
         },
         colors: c.colors,
-    })
+    };
+    Some((template, c.auto_balance))
 }
 
 pub(super) unsafe fn event(panel: &mut Panel, forget: bool) {
@@ -107,7 +113,7 @@ pub(super) unsafe fn event(panel: &mut Panel, forget: bool) {
     } else {
         draft
     };
-    match profile.save_template(|doc| doc.set_export_beautify_default(next)) {
+    match profile.save_template(|doc| doc.set_export_beautify_memory(next)) {
         Ok(receipt) => {
             panel.remember.saving = Some(receipt);
             panel.custom_status = None;

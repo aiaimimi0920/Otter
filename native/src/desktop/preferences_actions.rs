@@ -7,11 +7,9 @@ use super::{
 use crate::{
     app_settings_document::{ProxyMode, ProxySettings},
     app_updater::{self, CheckOutcome, ReleaseInfo},
-    desktop::color_dialog,
     file_naming,
     shortcut_policy::{Chord, ALT, CTRL, GLOBAL, SHIFT},
     shortcut_presets::Preset,
-    stroke_style::Color,
     ui_text::{format, format1, text},
 };
 use std::sync::{
@@ -37,18 +35,6 @@ pub(super) const UPDATE_TIMER: usize = 0x530;
 pub(super) enum UpdateEvent {
     Checked(Result<CheckOutcome, String>),
     InstallFinished(Result<app_updater::Staged, String>),
-}
-
-pub(super) unsafe fn pick_watermark_color(hwnd: HWND, state: &mut PrefsState) {
-    let rgb = state.draft.watermark.rgb;
-    let cur = Color(
-        ((rgb >> 16) & 0xff) as u8,
-        ((rgb >> 8) & 0xff) as u8,
-        (rgb & 0xff) as u8,
-    );
-    if let Some(Color(r, g, b)) = color_dialog::choose(hwnd, cur) {
-        state.draft.watermark.rgb = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
-    }
 }
 
 pub(super) const CACHE_TIMER: usize = 0x531;

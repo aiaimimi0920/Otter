@@ -71,7 +71,6 @@ unsafe extern "system" fn procedure(
     }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lparam.0);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = modal_shell::install(
             hwnd,
             &[INPUT],

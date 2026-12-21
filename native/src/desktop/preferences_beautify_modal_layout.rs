@@ -5,7 +5,10 @@ use super::{
     preferences_theme::{px, LINE},
 };
 use crate::{
-    app_settings_document::{BeautifySavedTemplate, SavedHeader, SavedRatio, BACKGROUNDS},
+    app_settings_document::{
+        BeautifyPresets, BeautifySavedTemplate, SavedHeader, SavedRatio, BACKGROUNDS,
+        MAX_BEAUTIFY_PRESETS,
+    },
     ui_text::text,
 };
 use windows::{
@@ -20,7 +23,7 @@ use windows::{
 };
 
 pub(super) const MOD_W: i32 = 580;
-pub(super) const MOD_H: i32 = 504;
+pub(super) const MOD_H: i32 = 546;
 pub(super) const RATIOS: [SavedRatio; 5] = [
     SavedRatio::Auto,
     SavedRatio::Landscape,
@@ -60,7 +63,11 @@ pub(super) enum MHit {
     Close,
     Cancel,
     Confirm,
+    Preset(usize),
+    PresetAdd,
+    PresetDel,
     Enable,
+    AutoBalance,
     BgSwatch(usize),
     ColorA,
     ColorB,
@@ -119,6 +126,7 @@ pub(super) fn header_short_label(header: SavedHeader) -> &'static str {
 pub(super) struct MLayout {
     pub(super) header: RECT,
     pub(super) title_pill: RECT,
+    pub(super) preset_bar: RECT,
     pub(super) preview: RECT,
     pub(super) sheet: RECT,
     pub(super) footer: RECT,
@@ -138,7 +146,12 @@ fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
 }
 
 impl MLayout {
-    pub(super) fn compute(tpl: &BeautifySavedTemplate, client: RECT, dpi: u32) -> Self {
+    pub(super) fn compute(
+        tpl: &BeautifySavedTemplate,
+        presets: &BeautifyPresets,
+        client: RECT,
+        dpi: u32,
+    ) -> Self {
         let w = (client.right - client.left).max(1);
         let h = (client.bottom - client.top).max(1);
         let pad_x = px(dpi, 20);
@@ -153,8 +166,15 @@ impl MLayout {
         let title_pill = r(pad_x, pill_y, pad_x + px(dpi, 118), pill_y + pill_h);
 
         let sh_t = hdr_h + pad_y;
-        let prev_h = px(dpi, 142);
-        let preview = r(pad_x, sh_t, w - pad_x, sh_t + prev_h);
+        let bar_h = px(dpi, 42);
+        let preset_bar = r(pad_x, sh_t, w - pad_x, sh_t + bar_h);
+        let prev_h = px(dpi, 136);
+        let preview = r(
+            pad_x,
+            preset_bar.bottom,
+            w - pad_x,
+            preset_bar.bottom + prev_h,
+        );
         let rh = px(dpi, 46);
         let bg_h = px(dpi, 50);
         let r0_t = preview.bottom;
@@ -170,13 +190,14 @@ impl MLayout {
             r(pad_x, r4_t, w - pad_x, r4_t + rh),
         ];
         let sheet = r(pad_x, sh_t, w - pad_x, rows[4].bottom);
+        let in_l = sheet.left + px(dpi, 14);
         let in_r = sheet.right - px(dpi, 18);
         let ctl_h = px(dpi, 30);
         let sw_w = px(dpi, 38);
         let sw_h = px(dpi, 22);
         let cy = |row: RECT, ch: i32| row.top + ((row.bottom - row.top) - ch) / 2;
 
-        let mut hits = Vec::with_capacity(28);
+        let mut hits = Vec::with_capacity(38);
         let cs = px(dpi, 28);
         hits.push((
             MHit::Close,
@@ -190,9 +211,49 @@ impl MLayout {
         hits.push((MHit::Cancel, r(ca_r - ca_w, by, ca_r, by + ctl_h)));
         hits.push((MHit::Confirm, ok_rc));
 
-        // Row 0: Enable switch
+        // Preset slot strip above preview
+        let p_h = px(dpi, 26);
+        let p_y = cy(preset_bar, p_h);
+        let gap_p = px(dpi, 5);
+        let add_w = px(dpi, 26);
+        let del_w = px(dpi, 26);
+        let show_del = !presets.active_slot().is_builtin() && presets.slots.len() > 1;
+        let show_add = presets.slots.len() < MAX_BEAUTIFY_PRESETS;
+        let mut right_bound = sheet.right - px(dpi, 14);
+        if show_del {
+            hits.push((
+                MHit::PresetDel,
+                r(right_bound - del_w, p_y, right_bound, p_y + p_h),
+            ));
+            right_bound -= del_w + gap_p;
+        }
+        if show_add {
+            hits.push((
+                MHit::PresetAdd,
+                r(right_bound - add_w, p_y, right_bound, p_y + p_h),
+            ));
+            right_bound -= add_w + gap_p;
+        }
+        let n = presets.slots.len().max(1);
+        let avail = (right_bound - in_l - gap_p * (n as i32 - 1)).max(n as i32 * px(dpi, 48));
+        let chip_w = (avail / n as i32).min(px(dpi, 108));
+        let mut px_cur = in_l;
+        for i in 0..presets.slots.len() {
+            hits.push((MHit::Preset(i), r(px_cur, p_y, px_cur + chip_w, p_y + p_h)));
+            px_cur += chip_w + gap_p;
+        }
+
+        // Row 0: Enable switch + Auto-Balance pill
         let y0 = cy(rows[0], sw_h);
         hits.push((MHit::Enable, r(in_r - sw_w, y0, in_r, y0 + sw_h)));
+        let bal_h = px(dpi, 26);
+        let bal_y = cy(rows[0], bal_h);
+        let bal_w = px(dpi, 114);
+        let bal_r = in_r - sw_w - px(dpi, 12);
+        hits.push((
+            MHit::AutoBalance,
+            r(bal_r - bal_w, bal_y, bal_r, bal_y + bal_h),
+        ));
 
         // Row 1: 10 background gradient swatches (+ inline custom start/end color swatches)
         let dot = px(dpi, 24);
@@ -258,6 +319,7 @@ impl MLayout {
         Self {
             header,
             title_pill,
+            preset_bar,
             preview,
             sheet,
             footer,

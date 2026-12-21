@@ -38,6 +38,32 @@ impl Editor {
         self.commit_bezier(index, changed);
         Ok(true)
     }
+
+    /// Dragging the midpoint bow handle bends a single-segment Bezier smoothly while keeping endpoints fixed.
+    pub fn move_bezier_bow(&mut self, index: usize, target_mid: Point) -> Result<bool, EditError> {
+        validate(target_mid)?;
+        if self.draft.is_some() {
+            return Ok(false);
+        }
+        let Some(source) = self
+            .elements
+            .get(index)
+            .filter(|s| valid(s) && s.points.len() == 4)
+        else {
+            return Ok(false);
+        };
+        if self.retained_points + source.points.len() > MAX_TOTAL_POINTS {
+            return Err(EditError::BudgetExceeded);
+        }
+        let Some(changed) = source.preview_bezier_bow(target_mid)? else {
+            return Ok(false);
+        };
+        if changed.points == source.points {
+            return Ok(false);
+        }
+        self.commit_bezier(index, changed);
+        Ok(true)
+    }
 }
 
 impl Stroke {
@@ -81,6 +107,23 @@ impl Stroke {
             }
         }
         preserve_rotation_center(source, &mut changed)?;
+        Ok(Some(changed))
+    }
+
+    pub fn preview_bezier_bow(&self, target_mid: Point) -> Result<Option<Self>, EditError> {
+        validate(target_mid)?;
+        if !valid(self) || self.points.len() != 4 {
+            return Ok(None);
+        }
+        let Some([c1, c2]) = crate::bezier_geometry::bow_controls(&self.points, target_mid) else {
+            return Ok(None);
+        };
+        validate(c1)?;
+        validate(c2)?;
+        let mut changed = self.clone();
+        changed.points[1] = c1;
+        changed.points[2] = c2;
+        preserve_rotation_center(self, &mut changed)?;
         Ok(Some(changed))
     }
 }
@@ -276,5 +319,22 @@ mod tests {
             Err(EditError::BudgetExceeded)
         );
         assert_eq!(editor.revision(), revision);
+    }
+
+    #[test]
+    fn midpoint_bow_handle_bends_single_segment_and_undoes_cleanly() {
+        let mut editor = document();
+        let start = editor.elements()[0].points[0];
+        let end = editor.elements()[0].points[3];
+        let target = p(40.0, -25.0);
+        assert!(editor.move_bezier_bow(0, target).unwrap());
+        let pts = &editor.elements()[0].points;
+        assert_eq!(pts[0], start);
+        assert_eq!(pts[3], end);
+        let mid = crate::bezier_geometry::midpoint(pts).unwrap();
+        assert!((mid.x - target.x).abs() < 0.01);
+        assert!((mid.y - target.y).abs() < 0.01);
+        assert!(editor.undo());
+        assert_eq!(editor.elements()[0].points[0], start);
     }
 }

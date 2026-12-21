@@ -20,6 +20,12 @@ pub(super) unsafe fn build_with(
         MF_STRING | MF_GRAYED
     };
     label(menu, copy_job::COMMAND, tr("pin-context-copy"), flags)?;
+    label(
+        menu,
+        copy_job::COMMAND_BEAUTIFIED,
+        tr("pin-context-copy-beautified"),
+        flags,
+    )?;
     d::pin_export_zoom::append(menu, state)?;
     if out::eligible(state) {
         label(menu, out::PUSH, tr("pin-mcp-menu"), MF_STRING)?
@@ -39,6 +45,7 @@ pub(super) unsafe fn build_with(
     }
     d::extension_structured_input::append(menu, state)?;
     d::pin_anim_extract::menu(menu, state)?;
+    d::group_menu::catalog::append_pin_menu(menu, state)?;
     layout(menu)?;
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
     refs::append_menu(menu, state)?;

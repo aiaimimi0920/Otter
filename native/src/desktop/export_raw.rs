@@ -54,6 +54,50 @@ fn encode_pixels(
     encoding: Encoding,
     cancel: &AtomicBool,
 ) -> Result<crate::pixels::Pixels> {
+    let _apartment = Apartment::new()?;
+    let (wic, bitmap) = raw_bitmap(width, height, pixels, encoding, cancel)?;
+    let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap)?;
+    drop(bitmap);
+    check(cancel)?;
+    if size > 64 * 1024 * 1024 {
+        return Err(Error::new(
+            E_FAIL,
+            "Raw PNG exceeds session resource budget",
+        ));
+    }
+    let pixels = stream_pixels(stream, size)?;
+    // WIC and stream copying cannot be forcibly interrupted; even late cancellation forbids result delivery.
+    check(cancel)?;
+    Ok(pixels)
+}
+
+pub(in crate::desktop) fn clipboard_raw(
+    image: &Image,
+) -> Result<crate::desktop::clipboard_bitmap::Payload> {
+    let _apartment = Apartment::new()?;
+    let (wic, bitmap) = raw_bitmap(
+        image.width,
+        image.height,
+        &image.pixels,
+        Encoding::WicPremultiplied,
+        &AtomicBool::new(false),
+    )?;
+    let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap)?;
+    let dibv5 = crate::desktop::clipboard_bitmap::encode(&wic, &bitmap.bitmap)?;
+    drop(bitmap);
+    Ok(crate::desktop::clipboard_bitmap::Payload {
+        png: stream_pixels(stream, size)?,
+        dibv5,
+    })
+}
+
+fn raw_bitmap(
+    width: u32,
+    height: u32,
+    pixels: &crate::pixels::Pixels,
+    encoding: Encoding,
+    cancel: &AtomicBool,
+) -> Result<(IWICImagingFactory, ComposedImage)> {
     check(cancel)?;
     if checked_image_bytes(width, height) != Some(pixels.len()) {
         return Err(Error::new(
@@ -61,7 +105,6 @@ fn encode_pixels(
             "Invalid raw image dimensions",
         ));
     }
-    let _apartment = Apartment::new()?;
     // WIC copies input pixels; charge shared budgets separately instead of treating this memory as zero-copy.
     let bitmap_lease = crate::pixels::reserve(pixels.len()).ok_or_else(|| {
         Error::new(
@@ -82,20 +125,13 @@ fn encode_pixels(
         }
     };
     check(cancel)?;
-    let (stream, size) = encode_bitmap(&wic, &bitmap)?;
-    drop(bitmap);
-    drop(bitmap_lease);
-    check(cancel)?;
-    if size > 64 * 1024 * 1024 {
-        return Err(Error::new(
-            E_FAIL,
-            "Raw PNG exceeds session resource budget",
-        ));
-    }
-    let pixels = stream_pixels(stream, size)?;
-    // WIC and stream copying cannot be forcibly interrupted; even late cancellation forbids result delivery.
-    check(cancel)?;
-    Ok(pixels)
+    Ok((
+        wic,
+        ComposedImage {
+            bitmap,
+            _lease: bitmap_lease,
+        },
+    ))
 }
 fn check(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Acquire) {
@@ -111,6 +147,21 @@ fn check(cancel: &AtomicBool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transparent_raw_clipboard_formats_share_colors_and_alpha() {
+        let _apartment = Apartment::new().unwrap();
+        let image = Image {
+            width: 2,
+            height: 1,
+            pixels: crate::pixels::Pixels::from_reserved(
+                vec![0, 0, 128, 128, 0, 0, 0, 0],
+                crate::pixels::reserve(8).unwrap(),
+            ),
+        };
+        let payload = clipboard_raw(&image).unwrap();
+        assert_eq!(&payload.dibv5[124..], &[0, 0, 255, 128, 0, 0, 0, 0]);
+        assert_eq!(&*decode_png(payload.png.to_vec()).pixels, &*image.pixels);
+    }
     #[test]
     fn raw_png_preserves_dimensions_alpha_and_pixel_order_without_compositing() {
         let _apartment = Apartment::new().unwrap();

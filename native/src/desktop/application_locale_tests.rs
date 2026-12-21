@@ -308,6 +308,16 @@ fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_defers
             app.snapshot_preferences_draft().unwrap().watermark,
             desired.watermark
         );
+        queue(&app);
+        app.edit_preferences_with(|app, _, _, _, draft| {
+            assert!(app.shortcut_policy.borrow().chord("tool.blur").is_some());
+            app.shortcut_policy
+                .borrow_mut()
+                .set_chord("tool.blur", None);
+            Some(draft)
+        })
+        .unwrap();
+        assert_eq!(app.shortcut_policy.borrow().chord("tool.blur"), None);
         app.shutdown();
     }
 }

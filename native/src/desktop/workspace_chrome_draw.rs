@@ -129,9 +129,9 @@ pub(super) unsafe fn paint(hwnd: HWND, ui: &Ui) {
         return;
     }
     let _scope = Paint(hwnd, paint);
-    if ui.capturing() {
+    if ui.frozen() {
         ui.redraw_after_capture.set(true);
-        return; // Retain committed frames during screenshots and disable only input; the application supplies a frame afterward.
+        return; // Retain committed frames during screenshots/menus/modals and disable only input.
     }
     let result = (|| -> Result<()> {
         if hwnd == ui.drawing.get() {

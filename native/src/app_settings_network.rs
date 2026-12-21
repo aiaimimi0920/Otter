@@ -7,6 +7,7 @@ const PROXY_KEY: &str = "networkProxy";
 const LOG_KEY: &str = "logLevel";
 const CLOSE_TO_TRAY_KEY: &str = "closeToTray";
 const AUTO_UPDATE_KEY: &str = "autoUpdate";
+const INTERACTION_EXTRAS_KEY: &str = "interactionExtras";
 pub const MAX_PROXY_ADDRESS_LEN: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -111,6 +112,7 @@ pub struct LocalRuntimePrefs {
     pub log_level: LogLevel,
     pub close_to_tray: bool,
     pub auto_update: bool,
+    pub interactions: otter_core::wave2_prefs::InteractionExtras,
 }
 
 impl Default for LocalRuntimePrefs {
@@ -120,6 +122,7 @@ impl Default for LocalRuntimePrefs {
             log_level: LogLevel::Info,
             close_to_tray: true,
             auto_update: false,
+            interactions: Default::default(),
         }
     }
 }
@@ -182,12 +185,28 @@ impl Document {
         Ok(())
     }
 
+    pub fn interaction_extras(&self) -> Result<otter_core::wave2_prefs::InteractionExtras, String> {
+        match self.root.get(INTERACTION_EXTRAS_KEY) {
+            None => Ok(Default::default()),
+            Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string()),
+        }
+    }
+
+    pub fn set_interaction_extras(
+        &mut self,
+        extras: otter_core::wave2_prefs::InteractionExtras,
+    ) -> Result<(), String> {
+        otter_core::btree::raw_put(&mut self.root, INTERACTION_EXTRAS_KEY, raw_value(&extras)?);
+        Ok(())
+    }
+
     pub fn local_runtime_prefs(&self) -> Result<LocalRuntimePrefs, String> {
         Ok(LocalRuntimePrefs {
             proxy: self.network_proxy()?,
             log_level: self.log_level()?,
             close_to_tray: self.close_to_tray()?,
             auto_update: self.auto_update()?,
+            interactions: self.interaction_extras()?,
         })
     }
 
@@ -196,6 +215,7 @@ impl Document {
         self.set_log_level(prefs.log_level)?;
         self.set_close_to_tray(prefs.close_to_tray)?;
         self.set_auto_update(prefs.auto_update)?;
+        self.set_interaction_extras(prefs.interactions)?;
         Ok(())
     }
 }
@@ -256,6 +276,7 @@ mod tests {
             log_level: LogLevel::Debug,
             close_to_tray: false,
             auto_update: true,
+            interactions: Default::default(),
         })
         .unwrap();
         let reloaded = Document::decode(&doc.encode().unwrap()).unwrap();

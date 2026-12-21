@@ -171,7 +171,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
         let d = &mut *(lp.0 as *mut Draft);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = modal_shell::install(hwnd, &[7], &[], &[CREATE_PIN, 2, 3, 4, 5, 6, FILE]);
         SendMessageW(hwnd, DM_SETDEFID, Some(WPARAM(CREATE_PIN as usize)), None);
         let _ = modal_shell::field::set_unit(hwnd, 7, Unit::Px);

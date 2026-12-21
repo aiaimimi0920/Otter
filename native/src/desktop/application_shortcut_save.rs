@@ -48,18 +48,21 @@ impl Application {
             .is_some_and(|snapshot| {
                 snapshot.shortcuts().map_or(true, |items| {
                     items.iter().any(|item| {
-                        let domain = if item.global {
-                            crate::shortcut_policy::GLOBAL
-                        } else {
-                            crate::shortcut_policy::CANVAS
-                        };
-                        domain.iter().any(|(id, _)| {
+                        let check = |(id, _): &(&str, u8)| {
                             next.chord(id).is_some_and(|c| {
                                 previous.chord(id) != Some(c)
                                     && u32::from(c.key) == item.chord.key
                                     && u32::from(c.modifiers) == item.chord.modifiers
                             })
-                        })
+                        };
+                        if item.global {
+                            crate::shortcut_policy::GLOBAL.iter().any(check)
+                        } else {
+                            crate::shortcut_policy::CANVAS
+                                .iter()
+                                .chain(crate::shortcut_policy::PIN.iter())
+                                .any(check)
+                        }
                     })
                 })
             })
@@ -132,6 +135,7 @@ impl Application {
         for doc in self.documents.iter().filter(|doc| doc.is_alive()) {
             crate::desktop::tool_panel::refresh_language(&doc.state);
         }
+        self.sync_live_groups();
         Ok(())
     }
     pub(super) unsafe fn start_shortcut_save(

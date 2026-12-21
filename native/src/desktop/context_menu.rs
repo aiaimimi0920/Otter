@@ -210,7 +210,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         // A rejected close must not cancel an in-progress edit.
         super::reference_ui::check_recycle(state)?;
     }
-    if !matches!(command, EXPORT | super::copy_job::COMMAND) {
+    if !matches!(
+        command,
+        EXPORT | super::copy_job::COMMAND | super::copy_job::COMMAND_BEAUTIFIED
+    ) {
         super::menu_transition::prepare(hwnd, state)?;
     }
     match command {
@@ -255,6 +258,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         super::paste_input::COMMAND => super::paste_input::start(hwnd, state),
         super::paste_input::REPLACE => super::paste_input::start_with(hwnd, state, false),
         super::copy_job::COMMAND => super::copy_job::start(hwnd, state),
+        super::copy_job::COMMAND_BEAUTIFIED => super::copy_job::start_beautified(hwnd, state),
         super::flip_input::HORIZONTAL | super::flip_input::VERTICAL => {
             super::flip_input::start(hwnd, state, command)
         }
@@ -386,12 +390,14 @@ unsafe fn execute_canvas_command(hwnd: HWND, state: &State, command: usize) -> R
         }
         key => {
             if let Some(tool) = tool_for_command(key) {
-                {
+                let warm_highlighter = {
                     let mut canvas = state.canvas.borrow_mut();
                     state.appearance.sync_to_canvas(&mut canvas);
                     canvas.select_tool(tool);
-                }
-                if tool == crate::editor::Tool::Mosaic {
+                    tool == crate::editor::Tool::Brush
+                        && canvas.tool_profiles.brush_highlighter_enabled()
+                };
+                if tool == crate::editor::Tool::Mosaic || warm_highlighter {
                     super::local_ocr_job::warm_cache(hwnd, state);
                 }
             }

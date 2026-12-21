@@ -170,9 +170,9 @@ pub(super) unsafe fn dispatch(
 ) -> Option<LRESULT> {
     dispatch_with(hwnd, state, msg, wp, lp, |command| {
         if command == super::capture_input::live::COMMAND {
-            super::capture_input::live::start(hwnd, state);
+            super::capture_input::live::start_from_hotkey(hwnd, state);
         } else {
-            super::capture_input::start(hwnd, state, command);
+            super::capture_input::start_from_hotkey(hwnd, state, command);
         }
     })
 }
@@ -204,6 +204,16 @@ unsafe fn dispatch_with(
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         return Some(LRESULT(0));
     }
+    if command == super::application::group_switch::COMMAND_NEXT {
+        state.group_switch_next.set(true);
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        return Some(LRESULT(0));
+    }
+    if command == super::application::group_switch::COMMAND_SHOW_ALL {
+        state.group_show_all.set(true);
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        return Some(LRESULT(0));
+    }
     if command == COMMAND {
         toggle(hwnd, state);
         return Some(LRESULT(0));
@@ -226,9 +236,10 @@ unsafe fn dispatch_with(
     {
         return Some(LRESULT(0));
     }
+    let popup_open = state.modals.has_active_popup();
     let ready = || {
         IsWindow(Some(hwnd)).as_bool()
-            && super::capture_input::exclusive_available(state)
+            && super::capture_input::hotkey_available(state)
             && !state.shortcut_host.suppressed.get()
             && super::shortcut_registry::owns(state)
             && super::shortcut_registry::route(state, wp, lp) == Some(command)
@@ -246,14 +257,14 @@ unsafe fn dispatch_with(
             }
             && IsWindowEnabled(hwnd).as_bool()
             && if command == super::capture_input::live::COMMAND {
-                super::capture_input::live::available(state)
+                super::capture_input::live::hotkey_available(state)
             } else {
-                super::tool_panel_availability::Availability::capture(state)
+                super::tool_panel_availability::Availability::hotkey_capture(state)
                     .is_some_and(|availability| availability.allows(command))
             }
     };
-    // Restoring a hidden host would dismiss the popup we want to freeze.
-    if command == super::capture_input::FROZEN {
+    // Restoring a hidden host would dismiss an active tray/context popup we want to capture or freeze.
+    if command == super::capture_input::FROZEN || popup_open {
         if ready() {
             start(command);
         }

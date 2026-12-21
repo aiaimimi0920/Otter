@@ -23,6 +23,7 @@ pub struct Item {
     pub delete: Option<usize>,
     pub preview: Option<panel::Preview>,
     pub thumbnail: Option<crate::image_thumbnail::Thumbnail>,
+    pub accent: Option<u32>,
     pub command: usize,
     /// Preserve & mnemonics and tab-separated shortcuts; drawing parses them without changing business labels.
     pub label: String,
@@ -118,6 +119,7 @@ fn read(menu: HMENU, depth: usize, budget: &mut Budget) -> Result<Vec<Item>> {
             delete: None,
             preview: None,
             thumbnail: None,
+            accent: None,
             command: info.wID as usize,
             label,
             enabled: info.fState.0 & (MFS_DISABLED.0 | MFS_GRAYED.0) == 0,

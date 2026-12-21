@@ -16,7 +16,7 @@ use windows::{
 };
 
 pub(super) unsafe fn style_frame(hwnd: HWND) -> Result<()> {
-    SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+    // Keep Capture History capturable so users can screenshot Otter's own workspace UI.
     crate::desktop::modal_shell::apply_dark_frame(hwnd);
     let _ = SetWindowTheme(hwnd, w!("DarkMode_Explorer"), None);
     let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), None);

@@ -28,7 +28,6 @@ pub(super) unsafe extern "system" fn procedure<P: Panel>(
     }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         enable(hwnd, ACCEPT, false);
         let slot = &*(lp.0 as *const Slot<P>);
         slot.header.install(hwnd);

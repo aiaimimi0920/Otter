@@ -93,6 +93,7 @@ pub(super) unsafe fn execute(
         let Some(_guard) = super::super::file_dialog::Guard::begin(&state.file_dialog) else {
             return Ok(());
         };
+        let _popup = state.modals.enter_popup(&state.file_dialog);
         neuro_mini_ui::set_property_expanded(panel, id, true)?;
         let result = neuro_mini_ui::track_menu(panel, anchor, entries, compact);
         if neuro_mini_ui::is_toolbar(panel) {

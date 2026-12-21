@@ -32,7 +32,9 @@ pub(super) const SHADOW_SLIDER: i32 = 313;
 pub(super) const NOTE: i32 = 314;
 pub(super) const BACKGROUND_LABEL: i32 = 315;
 pub(super) const RATIO_LABEL: i32 = 316;
+pub(super) const AUTO_BALANCE: i32 = 318;
 
+pub(super) const PRESET_BASE: i32 = 370; // 370..=375 (up to 6 named beautify presets)
 pub(super) const BG_BASE: i32 = 380; // 380..=389; 360..=363 belong to output density.
 pub(super) const RATIO_BASE: i32 = 390; // 390..=394 (5 ratios)
 pub(super) const HEADER_BASE: i32 = 395; // 395..=397 (3 headers)
@@ -49,6 +51,8 @@ pub(super) const RATIOS: [(Ratio, &str); 5] = [
 
 pub(super) struct Controls {
     pub(super) enabled: bool,
+    pub(super) auto_balance: bool,
+    pub(super) presets: crate::app_settings_document::BeautifyPresets,
     pub(super) background: usize,
     pub(super) ratio: Ratio,
     pub(super) padding: u32,
@@ -63,6 +67,8 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             enabled: false,
+            auto_balance: false,
+            presets: crate::app_settings_document::BeautifyPresets::default(),
             background: 0,
             ratio: Ratio::Auto,
             padding: 24,
@@ -78,11 +84,45 @@ impl Default for Controls {
 
 impl Controls {
     pub(super) fn button_ids() -> impl Iterator<Item = i32> {
-        [TOGGLE, FIRST_COLOR, LAST_COLOR]
+        [TOGGLE, FIRST_COLOR, LAST_COLOR, AUTO_BALANCE]
             .into_iter()
+            .chain(PRESET_BASE..PRESET_BASE + 6)
             .chain(BG_BASE..BG_BASE + 10)
             .chain(RATIO_BASE..RATIO_BASE + 5)
             .chain(HEADER_BASE..HEADER_BASE + 3)
+    }
+
+    pub(super) fn apply_preset_slot(&mut self, index: usize) -> bool {
+        use crate::app_settings_document::{SavedHeader, SavedRatio};
+        let Some(slot) = self.presets.slots.get(index).cloned() else {
+            return false;
+        };
+        self.presets.active = index;
+        self.enabled = true;
+        self.auto_balance = slot.auto_balance;
+        if let Some(bg) = BACKGROUNDS
+            .iter()
+            .position(|&id| id == slot.template.background)
+        {
+            self.background = bg;
+        }
+        self.ratio = match slot.template.ratio {
+            SavedRatio::Auto => Ratio::Auto,
+            SavedRatio::Landscape => Ratio::Landscape,
+            SavedRatio::Classic => Ratio::Classic,
+            SavedRatio::Square => Ratio::Square,
+            SavedRatio::Portrait => Ratio::Portrait,
+        };
+        self.header = match slot.template.header {
+            SavedHeader::None => Header::None,
+            SavedHeader::Mac => Header::Mac,
+            SavedHeader::Windows => Header::Windows,
+        };
+        self.padding = slot.template.padding;
+        self.radius = slot.template.radius;
+        self.strength = slot.template.strength;
+        self.colors = slot.template.colors;
+        true
     }
 
     pub(super) fn is_custom_bg(&self) -> bool {
@@ -99,6 +139,15 @@ impl Controls {
                 on: self.enabled,
                 note: crate::ui_text::text("beautify-collapsed-note"),
             }),
+            AUTO_BALANCE => Some(Style::InlineSwitch {
+                on: self.auto_balance,
+            }),
+            id if (PRESET_BASE..PRESET_BASE + 6).contains(&id) => {
+                let idx = (id - PRESET_BASE) as usize;
+                Some(Style::Segment {
+                    active: self.enabled && self.presets.active == idx,
+                })
+            }
             id if id == BG_BASE => Some(Style::AdaptiveSwatch {
                 active: self.enabled && self.background == 0,
             }),
@@ -178,6 +227,7 @@ impl Controls {
         if let Some(value) = &mut settings {
             value.ratio = self.ratio;
             value.transparent = BACKGROUNDS[self.background] == "transparent";
+            value.auto_balance = self.auto_balance;
             value.strength = f64::from(self.strength) / 100.;
             value.header = self.header;
             if BACKGROUNDS[self.background] == "custom" {

@@ -207,6 +207,7 @@ impl Editor {
             serial_arrow_tip: None,
             lens: (tool == Tool::Magnifier).then(Lens::default),
             blur: None,
+            group_id: None,
         });
         self.retained_points += count;
         Ok(())

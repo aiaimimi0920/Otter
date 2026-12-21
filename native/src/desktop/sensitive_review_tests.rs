@@ -101,3 +101,31 @@ fn sensitive_review_masks_only_approved_pixels_and_invalidates_original_ocr() {
     assert!(state.canvas.borrow().editor.elements().is_empty());
     assert!(!state.canvas.borrow_mut().editor.undo());
 }
+
+#[test]
+fn auto_match_fill_samples_exterior_and_mosaic_commits_opaque_cells() {
+    use otter_core::wave2_prefs::{AutoRedactStyle, InteractionExtras};
+    let state = fixture();
+    // Auto-match fill picks the green exterior RGB (R=0, G=255, B=17) and commits as solid_mask.
+    state.interaction_extras.set(InteractionExtras {
+        redact_style: AutoRedactStyle::AutoMatchFill,
+        ..Default::default()
+    });
+    let selected = candidates(&state).unwrap();
+    assert!(commit(&state, &[selected[0].area]).unwrap());
+    assert_eq!(
+        state.canvas.borrow().editor.elements()[0].solid_mask,
+        Some(crate::stroke_style::Color(0, 255, 17))
+    );
+    assert!(state.canvas.borrow_mut().editor.undo());
+
+    // Coarse mosaic commits effect_rect with solid_mask=None and mosaic_cell=12.0.
+    state.interaction_extras.set(InteractionExtras {
+        redact_style: AutoRedactStyle::Mosaic,
+        ..Default::default()
+    });
+    assert!(commit(&state, &[selected[0].area]).unwrap());
+    let canvas = state.canvas.borrow();
+    let el = &canvas.editor.elements()[0];
+    assert!(el.effect_rect && el.solid_mask.is_none() && el.mosaic_cell == 12.0);
+}

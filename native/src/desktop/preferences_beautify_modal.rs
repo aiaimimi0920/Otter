@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     app_settings_document::{
-        BeautifySavedTemplate, BACKGROUNDS, MAX_PADDING, MAX_RADIUS, MAX_STRENGTH,
+        BeautifyPresets, BeautifySavedTemplate, BACKGROUNDS, MAX_PADDING, MAX_RADIUS, MAX_STRENGTH,
     },
     desktop::color_dialog,
     stroke_style::Color,
@@ -27,6 +27,7 @@ use windows::{
     },
 };
 
+#[cfg(test)]
 pub(super) use layout::default_template;
 
 const CLASS: windows::core::PCWSTR = w!("Otter.PrefsBeautifyModal");
@@ -34,6 +35,9 @@ static REGISTER: Once = Once::new();
 
 struct ModalHost {
     tpl: BeautifySavedTemplate,
+    presets: BeautifyPresets,
+    auto_balance: bool,
+    syncing_edits: bool,
     dpi: u32,
     hover: Option<MHit>,
     focused: Option<MSlot>,
@@ -41,7 +45,7 @@ struct ModalHost {
     edit_bg: HBRUSH,
     fonts: Fonts,
     error: String,
-    result: Option<BeautifySavedTemplate>,
+    result: Option<(BeautifySavedTemplate, BeautifyPresets)>,
     done: bool,
 }
 
@@ -64,157 +68,175 @@ fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     }
 }
 
-pub(super) unsafe fn configure(
+pub(super) struct Sheet {
+    hwnd: HWND,
     owner: HWND,
-    current: Option<&BeautifySavedTemplate>,
-) -> Option<BeautifySavedTemplate> {
-    REGISTER.call_once(|| {
-        let wc = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(wnd_proc),
-            lpszClassName: CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            ..Default::default()
+    had_owner: bool,
+    host: Box<ModalHost>,
+}
+
+impl Sheet {
+    pub(super) unsafe fn open(owner: HWND, current_presets: &BeautifyPresets) -> Option<Self> {
+        REGISTER.call_once(|| {
+            let wc = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(wnd_proc),
+                lpszClassName: CLASS,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+        });
+        let (x, y, w, h, dpi) =
+            super::preferences_layout::initial_bounds(owner, None, MOD_W, MOD_H);
+        let fonts = Fonts::create(dpi);
+        let presets = current_presets.clone();
+        let tpl = presets.active_slot().template.clone();
+        let auto_balance = presets.active_slot().auto_balance;
+        let mut host = Box::new(ModalHost {
+            tpl,
+            presets,
+            auto_balance,
+            syncing_edits: false,
+            dpi,
+            hover: None,
+            focused: None,
+            edits: [HWND::default(); 3],
+            edit_bg: CreateSolidBrush(gdi_rgb(CONTROL)),
+            fonts,
+            error: String::new(),
+            result: None,
+            done: false,
+        });
+        // Use WINDOW_EX_STYLE(0) — never WS_EX_DLGMODALFRAME, which adds a classic gray Win32 dialog bezel.
+        let Ok(hwnd) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS,
+            &HSTRING::from(text("preferences-beautify-modal-title")),
+            WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            x,
+            y,
+            w,
+            h,
+            if owner.0.is_null() { None } else { Some(owner) },
+            None,
+            None,
+            Some(std::ptr::from_mut(&mut *host).cast()),
+        ) else {
+            return None;
         };
-        let _ = RegisterClassW(&wc);
-    });
-    let (x, y, w, h, dpi) = super::preferences_layout::initial_bounds(owner, None, MOD_W, MOD_H);
-    let fonts = Fonts::create(dpi);
-    let tpl = current.cloned().unwrap_or_else(default_template);
-    let mut host = Box::new(ModalHost {
-        tpl,
-        dpi,
-        hover: None,
-        focused: None,
-        edits: [HWND::default(); 3],
-        edit_bg: CreateSolidBrush(gdi_rgb(CONTROL)),
-        fonts,
-        error: String::new(),
-        result: None,
-        done: false,
-    });
-    // Use WINDOW_EX_STYLE(0) — never WS_EX_DLGMODALFRAME, which adds a classic gray Win32 dialog bezel.
-    let Ok(hwnd) = CreateWindowExW(
-        WINDOW_EX_STYLE(0),
-        CLASS,
-        &HSTRING::from(text("preferences-beautify-modal-title")),
-        WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-        x,
-        y,
-        w,
-        h,
-        if owner.0.is_null() { None } else { Some(owner) },
-        None,
-        None,
-        Some(std::ptr::from_mut(&mut *host).cast()),
-    ) else {
-        return None;
-    };
-    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-    layout::apply_dwm(hwnd);
-    host.init_edits(hwnd);
-    if host.edits.iter().any(|ctl| ctl.is_invalid()) {
-        let _ = DestroyWindow(hwnd);
-        return None;
-    }
-
-    let had_owner = !owner.0.is_null() && IsWindowEnabled(owner).as_bool();
-    if had_owner {
-        let _ = EnableWindow(owner, false);
-    }
-    let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-    let _ = SetForegroundWindow(hwnd);
-
-    let mut msg = MSG::default();
-    while IsWindow(Some(hwnd)).as_bool() && !(*host).done {
-        let res = GetMessageW(&mut msg, None, 0, 0);
-        if res.0 <= 0 {
-            if res.0 == 0 {
-                PostQuitMessage(msg.wParam.0 as i32);
-            }
-            break;
+        // Keep Settings modals capturable (WDA_NONE) alongside PreferencesWindow.
+        layout::apply_dwm(hwnd);
+        host.init_edits(hwnd);
+        if host.edits.iter().any(|ctl| ctl.is_invalid()) {
+            let _ = DestroyWindow(hwnd);
+            return None;
         }
-        if msg.message == WM_KEYDOWN
-            && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd).as_bool())
-            && IsWindow(Some(hwnd)).as_bool()
+        let had_owner = !owner.0.is_null() && IsWindowEnabled(owner).as_bool();
+        if had_owner {
+            let _ = EnableWindow(owner, false);
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = SetForegroundWindow(hwnd);
+        Some(Self {
+            hwnd,
+            owner,
+            had_owner,
+            host,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub(super) unsafe fn focus(&self) {
+        if IsWindow(Some(self.hwnd)).as_bool() {
+            let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
+            let _ = SetForegroundWindow(self.hwnd);
+        }
+    }
+
+    pub(super) unsafe fn is_done(&self) -> bool {
+        !IsWindow(Some(self.hwnd)).as_bool() || self.host.done
+    }
+
+    pub(super) unsafe fn take_result(
+        &mut self,
+    ) -> Option<(BeautifySavedTemplate, BeautifyPresets)> {
+        IsWindow(Some(self.hwnd))
+            .as_bool()
+            .then(|| self.host.result.take())
+            .flatten()
+    }
+
+    pub(super) unsafe fn translate(&mut self, msg: &MSG) -> bool {
+        if msg.message != WM_KEYDOWN
+            || !IsWindow(Some(self.hwnd)).as_bool()
+            || (msg.hwnd != self.hwnd && !IsChild(self.hwnd, msg.hwnd).as_bool())
         {
-            if msg.wParam.0 as u16 == VK_ESCAPE.0 {
-                (*host).done = true;
-                continue;
+            return false;
+        }
+        let vk = msg.wParam.0 as u16;
+        if vk == VK_ESCAPE.0 {
+            self.host.done = true;
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            return true;
+        }
+        if vk == VK_RETURN.0 {
+            self.host.confirm(self.hwnd);
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            return true;
+        }
+        false
+    }
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        unsafe {
+            if self.had_owner && IsWindow(Some(self.owner)).as_bool() {
+                let restore_focus = GetForegroundWindow() == self.hwnd;
+                let _ = EnableWindow(self.owner, true);
+                if restore_focus {
+                    let _ = SetForegroundWindow(self.owner);
+                }
             }
-            if msg.wParam.0 as u16 == VK_RETURN.0 {
-                (*host).confirm(hwnd);
-                continue;
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                let _ = DestroyWindow(self.hwnd);
             }
         }
-        let _ = TranslateMessage(&msg);
-        DispatchMessageW(&msg);
     }
-    let result = if IsWindow(Some(hwnd)).as_bool() {
-        (*host).result.take()
-    } else {
-        None
-    };
-    if had_owner && IsWindow(Some(owner)).as_bool() {
-        let restore_focus = GetForegroundWindow() == hwnd;
-        let _ = EnableWindow(owner, true);
-        if restore_focus {
-            let _ = SetForegroundWindow(owner);
-        }
-    }
-    if IsWindow(Some(hwnd)).as_bool() {
-        let _ = DestroyWindow(hwnd);
-    }
-    result
 }
 
 impl ModalHost {
     unsafe fn init_edits(&mut self, hwnd: HWND) {
-        let vals = [
-            self.tpl.padding.to_string(),
-            self.tpl.radius.to_string(),
-            self.tpl.strength.to_string(),
-        ];
         let mut rc = RECT::default();
         let _ = GetClientRect(hwnd, &mut rc);
-        let lay = MLayout::compute(&self.tpl, rc, self.dpi);
-        for (i, &(_, _, er)) in lay.edit_boxes.iter().enumerate() {
-            let style = WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | WINDOW_STYLE((ES_CENTER | ES_AUTOHSCROLL) as u32);
-            let Ok(ctl) = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("EDIT"),
-                &HSTRING::from(vals[i].as_str()),
-                style,
-                er.left,
-                er.top,
-                (er.right - er.left).max(1),
-                (er.bottom - er.top).max(1),
-                Some(hwnd),
-                Some(HMENU(MSlot::ALL[i].id() as usize as _)),
-                None,
-                None,
-            ) else {
-                continue;
-            };
-            SendMessageW(
-                ctl,
-                WM_SETFONT,
-                Some(WPARAM(self.fonts.mono.0 as usize)),
-                Some(LPARAM(0)),
-            );
-            SendMessageW(ctl, 0x00c5, Some(WPARAM(3)), Some(LPARAM(0)));
-            self.edits[i] = ctl;
-        }
+        let lay = MLayout::compute(&self.tpl, &self.presets, rc, self.dpi);
+        self.edits = super::preferences_beautify_modal_presets::create_edits(
+            hwnd,
+            &self.tpl,
+            &lay,
+            self.fonts.mono,
+        );
     }
 
     unsafe fn read_num(&self, slot: MSlot) -> Option<u32> {
-        let ctl = self.edits[slot as usize];
-        let mut buf = [0u16; 16];
-        let n = GetWindowTextW(ctl, &mut buf) as usize;
-        String::from_utf16_lossy(&buf[..n]).trim().parse().ok()
+        super::preferences_beautify_modal_presets::read_num(&self.edits, slot as usize)
+    }
+
+    unsafe fn sync_edits_from_tpl(&mut self) {
+        self.syncing_edits = true;
+        super::preferences_beautify_modal_presets::sync_edits(&self.edits, &self.tpl);
+        self.syncing_edits = false;
+    }
+
+    fn flush_active_slot(&mut self) {
+        let slot = self.presets.active_slot_mut();
+        slot.template = self.tpl.clone();
+        slot.auto_balance = self.auto_balance;
     }
 
     unsafe fn sync_live_numbers(&mut self) {
@@ -233,9 +255,10 @@ impl ModalHost {
                 self.tpl.strength = st as u8;
             }
         }
+        self.flush_active_slot();
     }
 
-    unsafe fn confirm(&mut self, hwnd: HWND) {
+    unsafe fn validate_numbers(&mut self, hwnd: HWND) -> bool {
         let (Some(p), Some(rd), Some(st)) = (
             self.read_num(MSlot::Padding),
             self.read_num(MSlot::Radius),
@@ -243,31 +266,70 @@ impl ModalHost {
         ) else {
             self.error = text("preferences-beautify-invalid").into();
             let _ = InvalidateRect(Some(hwnd), None, false);
-            return;
+            return false;
         };
         if p > MAX_PADDING as u32 || rd > MAX_RADIUS as u32 || st > MAX_STRENGTH as u32 {
             self.error = text("preferences-beautify-invalid").into();
             let _ = InvalidateRect(Some(hwnd), None, false);
-            return;
+            return false;
         }
         self.tpl.padding = p;
         self.tpl.radius = rd;
         self.tpl.strength = st as u8;
-        self.result = Some(self.tpl.clone());
+        self.flush_active_slot();
+        true
+    }
+
+    unsafe fn confirm(&mut self, hwnd: HWND) {
+        if !self.validate_numbers(hwnd) {
+            return;
+        }
+        self.result = Some((self.tpl.clone(), self.presets.clone()));
         self.done = true;
     }
 
     unsafe fn handle_hit(&mut self, hwnd: HWND, hit: MHit) {
         match hit {
-            MHit::Close | MHit::Cancel => self.done = true,
-            MHit::Confirm => self.confirm(hwnd),
+            MHit::Close | MHit::Cancel => {
+                self.done = true;
+                let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            }
+            MHit::Confirm => {
+                self.confirm(hwnd);
+                if self.done {
+                    let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+                }
+            }
+            MHit::Preset(_) | MHit::PresetAdd | MHit::PresetDel => {
+                if !matches!(hit, MHit::PresetDel) && !self.validate_numbers(hwnd) {
+                    return;
+                }
+                if super::preferences_beautify_modal_presets::apply_preset_hit(
+                    hit,
+                    &mut self.presets,
+                    &mut self.tpl,
+                    &mut self.auto_balance,
+                    text("beautify-preset-custom"),
+                ) {
+                    self.sync_edits_from_tpl();
+                    self.error.clear();
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
             MHit::Enable => {
                 self.tpl.enabled = !self.tpl.enabled;
+                self.flush_active_slot();
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            MHit::AutoBalance => {
+                self.auto_balance = !self.auto_balance;
+                self.flush_active_slot();
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             MHit::BgSwatch(i) => {
                 if let Some(&bg) = BACKGROUNDS.get(i) {
                     self.tpl.background = bg.into();
+                    self.flush_active_slot();
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }
@@ -277,18 +339,21 @@ impl ModalHost {
                 if let Some(Color(cr, cg, cb)) = color_dialog::choose(hwnd, Color(c[0], c[1], c[2]))
                 {
                     self.tpl.colors[ci] = [cr, cg, cb];
+                    self.flush_active_slot();
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }
             MHit::Ratio(i) => {
                 if let Some(&rat) = RATIOS.get(i) {
                     self.tpl.ratio = rat;
+                    self.flush_active_slot();
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }
             MHit::Header(i) => {
                 if let Some(&hdr) = HEADERS.get(i) {
                     self.tpl.header = hdr;
+                    self.flush_active_slot();
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }
@@ -304,12 +369,14 @@ impl ModalHost {
             (rc.right - rc.left).max(1),
             (rc.bottom - rc.top).max(1),
         );
-        let lay = MLayout::compute(&self.tpl, local, self.dpi);
+        let lay = MLayout::compute(&self.tpl, &self.presets, local, self.dpi);
         paint::paint_modal(
             hdc,
             local,
             self.dpi,
             &self.tpl,
+            &self.presets,
+            self.auto_balance,
             &lay,
             self.hover,
             self.focused,
@@ -337,20 +404,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 resize.apply(hwnd, &host.edits, &mut host.fonts);
                 let mut rc = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rc);
-                let layout = MLayout::compute(&host.tpl, rc, host.dpi);
-                for (&edit, &(_, _, er)) in host.edits.iter().zip(&layout.edit_boxes) {
-                    if !edit.is_invalid() {
-                        let _ = SetWindowPos(
-                            edit,
-                            None,
-                            er.left,
-                            er.top,
-                            er.right - er.left,
-                            er.bottom - er.top,
-                            SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
-                    }
-                }
+                let layout = MLayout::compute(&host.tpl, &host.presets, rc, host.dpi);
+                super::preferences_beautify_modal_presets::reposition_edits(&host.edits, &layout);
             }
             return LRESULT(0);
         }
@@ -361,6 +416,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_CLOSE => {
             host.done = true;
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
             return LRESULT(0);
         }
         WM_ERASEBKGND => return LRESULT(1),
@@ -388,7 +444,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 match notify {
                     EN_SETFOCUS => host.focused = Some(slot),
                     EN_KILLFOCUS if host.focused == Some(slot) => host.focused = None,
-                    EN_CHANGE => {
+                    EN_CHANGE if !host.syncing_edits => {
                         host.error.clear();
                         host.sync_live_numbers();
                     }
@@ -403,7 +459,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
             let mut rc = RECT::default();
             let _ = GetClientRect(hwnd, &mut rc);
-            let lay = MLayout::compute(&host.tpl, rc, host.dpi);
+            let lay = MLayout::compute(&host.tpl, &host.presets, rc, host.dpi);
             if let Some(hit) = lay.hit_test(x, y) {
                 host.handle_hit(hwnd, hit);
                 return LRESULT(0);
@@ -419,7 +475,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
             let mut rc = RECT::default();
             let _ = GetClientRect(hwnd, &mut rc);
-            let next = MLayout::compute(&host.tpl, rc, host.dpi).hit_test(x, y);
+            let next = MLayout::compute(&host.tpl, &host.presets, rc, host.dpi).hit_test(x, y);
             if next != host.hover {
                 host.hover = next;
                 let mut tme = TRACKMOUSEEVENT {

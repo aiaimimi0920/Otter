@@ -278,6 +278,10 @@ impl Application {
                 .history_window
                 .as_ref()
                 .is_some_and(|window| window.translate(message))
+            && !self
+                .preferences_window
+                .as_mut()
+                .is_some_and(|window| window.translate(message))
             && !self.documents.iter().any(|document| {
                 document
                     .parameters

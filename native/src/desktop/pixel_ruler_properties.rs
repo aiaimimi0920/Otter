@@ -141,6 +141,7 @@ pub(super) unsafe fn execute(
         let Some(_guard) = super::super::file_dialog::Guard::begin(&state.file_dialog) else {
             return Ok(());
         };
+        let _popup = state.modals.enter_popup(&state.file_dialog);
         neuro_mini_ui::set_property_expanded(panel, id, true)?;
         let active = windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow();
         let menu_owner = if neuro_mini_ui::owner(panel) == Some(owner)
@@ -193,6 +194,7 @@ pub(in crate::desktop) fn visibility_entries(
             delete: None,
             preview: None,
             thumbnail: Some(icons::thumbnail(2 + i)?),
+            accent: None,
             command: i + 1,
             label: format!(
                 "{}{}",

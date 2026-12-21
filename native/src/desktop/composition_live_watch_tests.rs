@@ -357,7 +357,7 @@ fn live_watch_halo_is_owned_click_through_and_follows_host_lifetime() {
                     .assign_group(&[window.unit_id().clone()], Some(&id))
                     .unwrap();
             }
-            window.sync_groups(&workspace).unwrap();
+            window.sync_groups(&workspace, false).unwrap();
             assert_eq!(popup().is_none(), hidden);
         }
         assert!(!IsWindow(Some(shown)).as_bool());

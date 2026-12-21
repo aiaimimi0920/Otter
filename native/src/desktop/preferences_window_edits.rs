@@ -1,11 +1,10 @@
 //! Native EDIT child host, draft validation, and click hit dispatcher for `WindowHost`.
 use super::{
-    preferences_actions, preferences_beautify_modal,
+    preferences_actions,
     preferences_geometry::compute_layout,
     preferences_layout::{Draft, EditSlot, Hit, Page, UpdateUi, NAMING_CHIPS},
     preferences_selects,
     preferences_shortcuts_catalog::Category,
-    preferences_watermark_modal,
     preferences_window::WindowHost,
 };
 use crate::ui_text::text;
@@ -20,59 +19,10 @@ use windows::{
     },
 };
 
-// Keep nested modal dispatch out of handle_hit: the owner can paint, resize or close.
-pub(super) unsafe fn configure(hwnd: HWND, host: *mut WindowHost, hit: Hit) {
-    match hit {
-        Hit::BeautifyConfig => {
-            let cur = (*host).state.draft.general.beautify_template.clone();
-            if let Some(tpl) = preferences_beautify_modal::configure(hwnd, cur.as_ref())
-                .filter(|_| !(*host).state.done)
-            {
-                (*host).state.draft.general.beautify_template = Some(tpl);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-        }
-        Hit::WmConfig => {
-            let mut cur = (*host).state.draft.watermark.clone();
-            cur.pattern = (*host).read_edit(EditSlot::WmPattern);
-            if let Ok(v) = (*host).read_edit(EditSlot::WmSize).trim().parse() {
-                cur.size = v;
-            }
-            if let Ok(v) = (*host).read_edit(EditSlot::WmOpacity).trim().parse() {
-                cur.opacity = v;
-            }
-            if let Ok(v) = (*host).read_edit(EditSlot::WmAngle).trim().parse() {
-                cur.angle = v;
-            }
-            if let (Ok(x), Ok(y)) = (
-                (*host).read_edit(EditSlot::WmStepX).trim().parse(),
-                (*host).read_edit(EditSlot::WmStepY).trim().parse(),
-            ) {
-                cur.step = [x, y];
-            }
-            if let Some(updated) =
-                preferences_watermark_modal::configure(hwnd, &cur).filter(|_| !(*host).state.done)
-            {
-                (*host).state.draft.watermark = updated;
-                (*host).sync_watermark_edits();
-                (*host).sync_edits(hwnd);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-        }
-        _ => unreachable!(),
-    }
-}
-
 impl WindowHost {
     pub(super) unsafe fn init_edits(&mut self, hwnd: HWND) {
         let d = &self.state.draft;
         let initials = [
-            d.watermark.pattern.clone(),
-            d.watermark.size.to_string(),
-            d.watermark.opacity.to_string(),
-            d.watermark.angle.to_string(),
-            d.watermark.step[0].to_string(),
-            d.watermark.step[1].to_string(),
             d.naming.sticker_save_pattern.clone(),
             d.naming.drag_export_pattern.clone(),
             d.naming.clipboard_file_pattern.clone(),
@@ -145,16 +95,6 @@ impl WindowHost {
         }
     }
 
-    pub(super) unsafe fn sync_watermark_edits(&self) {
-        let wm = &self.state.draft.watermark;
-        self.set_edit(EditSlot::WmPattern, &wm.pattern);
-        self.set_edit(EditSlot::WmSize, &wm.size.to_string());
-        self.set_edit(EditSlot::WmOpacity, &wm.opacity.to_string());
-        self.set_edit(EditSlot::WmAngle, &wm.angle.to_string());
-        self.set_edit(EditSlot::WmStepX, &wm.step[0].to_string());
-        self.set_edit(EditSlot::WmStepY, &wm.step[1].to_string());
-    }
-
     pub(super) unsafe fn sync_naming_edits(&mut self) {
         self.syncing_naming = true;
         let n = self.state.draft.naming.clone();
@@ -200,36 +140,6 @@ impl WindowHost {
 
     pub(super) unsafe fn parse_draft(&self) -> Result<Draft, Page> {
         let mut next = self.state.draft.clone();
-        if next.watermark.enabled {
-            next.watermark.pattern = self.read_edit(EditSlot::WmPattern);
-            next.watermark.size = self
-                .read_edit(EditSlot::WmSize)
-                .trim()
-                .parse()
-                .map_err(|_| Page::General)?;
-            next.watermark.opacity = self
-                .read_edit(EditSlot::WmOpacity)
-                .trim()
-                .parse()
-                .map_err(|_| Page::General)?;
-            if next.watermark.position == 0 {
-                next.watermark.angle = self
-                    .read_edit(EditSlot::WmAngle)
-                    .trim()
-                    .parse()
-                    .map_err(|_| Page::General)?;
-                next.watermark.step = [
-                    self.read_edit(EditSlot::WmStepX)
-                        .trim()
-                        .parse()
-                        .map_err(|_| Page::General)?,
-                    self.read_edit(EditSlot::WmStepY)
-                        .trim()
-                        .parse()
-                        .map_err(|_| Page::General)?,
-                ];
-            }
-        }
         if !next.watermark.valid() {
             return Err(Page::General);
         }
@@ -272,11 +182,15 @@ impl WindowHost {
                     self.switch_page(hwnd, target);
                 }
             }
-            Hit::Close | Hit::Cancel => self.state.done = true,
+            Hit::Close | Hit::Cancel => {
+                self.state.done = true;
+                let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            }
             Hit::Apply => match self.parse_draft() {
                 Ok(draft) => {
                     self.state.result = Some(draft);
                     self.state.done = true;
+                    let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
                 }
                 Err(err_page) => {
                     self.switch_page(hwnd, err_page);
@@ -297,24 +211,21 @@ impl WindowHost {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             Hit::BeautifyToggle => {
-                if let Some(tpl) = &mut self.state.draft.general.beautify_template {
-                    tpl.enabled = !tpl.enabled;
-                } else {
-                    self.state.draft.general.beautify_template =
-                        Some(preferences_beautify_modal::default_template());
-                }
+                let general = &mut self.state.draft.general;
+                let enabled = !general
+                    .beautify_template
+                    .as_ref()
+                    .is_some_and(|tpl| tpl.enabled);
+                let slot = general.beautify_presets.active_slot_mut();
+                slot.template.enabled = enabled;
+                general
+                    .beautify_template
+                    .get_or_insert_with(|| slot.template.clone())
+                    .enabled = enabled;
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             Hit::WmToggle => {
                 self.state.draft.watermark.enabled = !self.state.draft.watermark.enabled;
-                if !self.state.draft.watermark.enabled {
-                    self.state.scroll = 0;
-                }
-                self.sync_edits(hwnd);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            Hit::WmColorPick => {
-                preferences_actions::pick_watermark_color(hwnd, &mut self.state);
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             Hit::ShortcutCat(i) => {
@@ -433,7 +344,6 @@ impl WindowHost {
             | Hit::WmConfig
             | Hit::LangSelect
             | Hit::FullscreenSelect
-            | Hit::WmPosSelect
             | Hit::ShortcutPresetSelect
             | Hit::DblClickSelect
             | Hit::RulerKindSelect
@@ -448,9 +358,15 @@ impl WindowHost {
             | Hit::AboutLogSelect => {
                 if self.menu.is_none() {
                     self.pending_popup = Some((hit, hit_rc));
+                    let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
                 }
             }
             Hit::Scrollbar => {}
+            other => {
+                if super::preferences_interactions_tab::handle_hit(&mut self.state, other) {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
         }
     }
 }

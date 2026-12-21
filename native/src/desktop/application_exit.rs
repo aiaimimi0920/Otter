@@ -232,6 +232,7 @@ impl Application {
             }
         }
         self.exit_committed = true;
+        self.preferences_window.take();
         self.checkpoint_exiting();
         // Saving/checkpointing has completed; from here, driver or restore waits must not leave a windowless host resident forever.
         crate::emergency_watchdog::shutdown::begin();

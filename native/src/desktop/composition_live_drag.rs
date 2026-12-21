@@ -1,6 +1,8 @@
 //! Live local dragging exclusively owns capture; calculate from initial screen coordinates instead of accumulating error in the moving client area.
+use super::super::pin::edge_hide;
 use super::*;
 use crate::pin_geometry::PinRect;
+use otter_core::pin_edge_hide::DragTracker;
 
 #[derive(Clone, Copy)]
 pub(in crate::desktop::composition::live::window) struct Drag {
@@ -12,10 +14,17 @@ pub(in crate::desktop::composition::live::window) struct Drag {
 }
 pub(in crate::desktop::composition::live::window) unsafe fn cancel(hwnd: HWND, state: &State) {
     state.drag_starting.set(false);
-    // Retire state before releasing capture; ReleaseCapture synchronously reenters WM_CAPTURECHANGED.
-    if state.drag.take().is_some() && GetCapture() == hwnd {
+    end_capture(hwnd, state);
+}
+unsafe fn end_capture(hwnd: HWND, state: &State) -> Option<DragTracker> {
+    // Detach both owners before ReleaseCapture synchronously reenters WM_CAPTURECHANGED.
+    state.drag.take()?;
+    let tracker = state.pin.edge_hide.take_drag();
+    let revision = state.drag_revision.get();
+    if GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }
+    tracker.filter(|_| state.drag_revision.get() == revision)
 }
 unsafe fn screen_point(hwnd: HWND, lp: LPARAM) -> Option<(i32, i32)> {
     let mut point = POINT {
@@ -76,10 +85,23 @@ pub(in crate::desktop::composition::live::window) unsafe fn handle(
             return true;
         }
         if message == WM_LBUTTONUP {
-            let owner = state.drag.get().map(|drag| drag.owner);
+            let snap = state.drag.get();
             update(hwnd, state, lp);
-            if state.drag.get().map(|drag| drag.owner) == owner {
-                cancel(hwnd, state);
+            let after = state.drag.get();
+            if after.map(|d| d.owner) == snap.map(|d| d.owner) {
+                let moved = after.is_some_and(|d| d.moved);
+                let resize = after.is_some_and(|d| d.resize);
+                let Some(tracker) = end_capture(hwnd, state) else {
+                    return true;
+                };
+                edge_hide::on_drag_end(
+                    hwnd,
+                    state,
+                    tracker,
+                    moved,
+                    resize,
+                    crate::desktop::pin_edge_hide::live_prefs(),
+                );
             }
             return true;
         }
@@ -149,7 +171,12 @@ unsafe fn begin_with(
         owner,
     }));
     SetCapture(hwnd);
-    if GetCapture() != hwnd {
+    if !state.drag.get().is_some_and(|d| d.owner == owner) {
+        return true;
+    }
+    if GetCapture() == hwnd {
+        edge_hide::on_drag_start(hwnd, state, pointer);
+    } else {
         cancel(hwnd, state);
     }
     true
@@ -158,6 +185,8 @@ unsafe fn update(hwnd: HWND, state: &State, lp: LPARAM) {
     let (Some(mut drag), Some(pointer)) = (state.drag.get(), screen_point(hwnd, lp)) else {
         return;
     };
+    // Use the event's screen point (including button-up), not a later cursor poll.
+    edge_hide::on_drag_move(state, pointer);
     let revision = state.drag_revision.get().wrapping_add(1);
     state.drag_revision.set(revision);
     let current = || {

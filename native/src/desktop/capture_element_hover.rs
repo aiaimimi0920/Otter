@@ -11,6 +11,38 @@ type Candidate = crate::desktop::capture_windows::Candidate;
 const TIMER: usize = 0x3c21;
 const REFINE_TICK_MS: u32 = 10;
 const SLOT_RETRY_MS: u32 = 125;
+const AIM_DWELL_DELAY: Duration = Duration::from_millis(55);
+const ENTER_DWELL_DELAY: Duration = Duration::from_millis(100);
+const SWEEP_DWELL_DELAY: Duration = Duration::from_millis(145);
+const SETTLE_RADIUS_PX: i32 = 8;
+const FAST_SWEEP_PX: i32 = 28;
+const FAST_SWEEP_SPEED_PX_PER_SEC: f32 = 700.0;
+const BORDER_WHOLE_MIN_W: i32 = 240;
+const BORDER_WHOLE_MIN_H: i32 = 160;
+const BORDER_WHOLE_MARGIN_PX: i32 = 6;
+
+fn on_window_outer_border(root: Rect, x: i32, y: i32) -> bool {
+    let (w, h) = (root[2] - root[0], root[3] - root[1]);
+    if w < BORDER_WHOLE_MIN_W || h < BORDER_WHOLE_MIN_H {
+        return false;
+    }
+    x - root[0] < BORDER_WHOLE_MARGIN_PX
+        || root[2] - 1 - x < BORDER_WHOLE_MARGIN_PX
+        || y - root[1] < BORDER_WHOLE_MARGIN_PX
+        || root[3] - 1 - y < BORDER_WHOLE_MARGIN_PX
+}
+
+fn is_fast_sweep(prev: Option<(POINT, Instant)>, cur: POINT, now: Instant) -> bool {
+    let Some((last, last_at)) = prev else {
+        return false;
+    };
+    let step = (cur.x - last.x).abs().max((cur.y - last.y).abs());
+    if step >= FAST_SWEEP_PX {
+        return true;
+    }
+    let dt = now.duration_since(last_at).as_secs_f32();
+    dt >= 0.004 && dt <= 0.25 && (step as f32 / dt) >= FAST_SWEEP_SPEED_PX_PER_SEC
+}
 type Start = fn() -> std::result::Result<Session, StartError>;
 fn array(r: RECT) -> Rect {
     [r.left, r.top, r.right, r.bottom]
@@ -32,7 +64,11 @@ pub(super) struct Hover {
     hierarchy: Option<Hierarchy>,
     owner: Option<usize>,
     since: Instant,
+    dwell: Duration,
     submitted: Option<Instant>,
+    dwell_anchor: Option<POINT>,
+    last_point: Option<(POINT, Instant)>,
+    wheel_pinned: bool,
 }
 impl Hover {
     pub fn new(candidates: Vec<Candidate>) -> Self {
@@ -52,7 +88,11 @@ impl Hover {
             hierarchy: None,
             owner: None,
             since: Instant::now(),
+            dwell: AIM_DWELL_DELAY,
             submitted: None,
+            dwell_anchor: None,
+            last_point: None,
+            wheel_pinned: false,
         }
     }
     pub fn point(&self) -> Option<POINT> {
@@ -80,12 +120,22 @@ impl Hover {
         self.hierarchy = None;
         self.owner = None;
         self.submitted = None;
+        self.dwell = AIM_DWELL_DELAY;
+        self.dwell_anchor = None;
+        self.last_point = None;
+        self.wheel_pinned = false;
     }
     fn interval(&self) -> u32 {
+        self.interval_at(Instant::now())
+    }
+    fn interval_at(&self, now: Instant) -> u32 {
         if matches!(self.session, Err(StartError::Busy)) {
             SLOT_RETRY_MS
-        } else {
+        } else if self.submitted.is_some() {
             REFINE_TICK_MS
+        } else {
+            let rem = self.dwell.saturating_sub(now.duration_since(self.since));
+            (rem.as_millis() as u32).clamp(REFINE_TICK_MS, self.dwell.as_millis().max(1) as u32)
         }
     }
     fn update(&mut self, now: Instant) -> Option<Rect> {
@@ -122,8 +172,7 @@ impl Hover {
             }
         } else if now.duration_since(self.since) > Duration::from_secs(2) {
             self.request = None;
-        } else if now.duration_since(self.since) >= Duration::from_millis(20) && s.request(req, now)
-        {
+        } else if now.duration_since(self.since) >= self.dwell && s.request(req, now) {
             self.submitted = Some(now);
         }
         None
@@ -138,6 +187,13 @@ pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
     let mut e = state.element.borrow_mut();
     let previous = e.hierarchy.take();
     let previous_owner = e.owner.take();
+    let now = Instant::now();
+    let prev_anchor = e.dwell_anchor;
+    let prev_since = e.since;
+    let prev_dwell = e.dwell;
+    let prev_last = e.last_point;
+    let prev_wheel_pinned = e.wheel_pinned;
+    let prev_req_hwnd = e.request.map(|(r, _)| r.hwnd);
     e.clear();
     let (Some(x), Some(y)) = (
         p.x.checked_add(state.origin.x),
@@ -151,17 +207,31 @@ pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
         .iter()
         .find(|c| hit(array(c.0), [x, y]))
         .copied();
+    let fast_sweep = is_fast_sweep(prev_last, p, now);
     e.point = Some(p);
-    e.hierarchy = previous.and_then(|mut t| {
-        (fallback == local(t.root(), state.origin)
-            && previous_owner
-                .is_none_or(|owner| candidate.is_some_and(|(_, hwnd, _)| hwnd == owner))
-            && t.retain_at([x, y]))
-        .then_some(t)
-    });
-    if let Some(selected) = e.hierarchy.as_ref().map(Hierarchy::selected) {
-        e.owner = previous_owner;
-        state.hover.set(local(selected, state.origin));
+    e.last_point = Some((p, now));
+    let same_owner =
+        previous_owner.is_none_or(|owner| candidate.is_some_and(|(_, hwnd, _)| hwnd == owner));
+    if prev_wheel_pinned && !fast_sweep && same_owner {
+        if let Some(t) = previous
+            .filter(|t| fallback == local(t.root(), state.origin) && hit(t.selected(), [x, y]))
+        {
+            let selected = t.selected();
+            e.hierarchy = Some(t);
+            e.owner = previous_owner;
+            e.wheel_pinned = true;
+            state.hover.set(local(selected, state.origin));
+            return;
+        }
+    } else if !fast_sweep {
+        e.hierarchy = previous.and_then(|mut t| {
+            (fallback == local(t.root(), state.origin) && same_owner && t.retain_at([x, y]))
+                .then_some(t)
+        });
+        if let Some(selected) = e.hierarchy.as_ref().map(Hierarchy::selected) {
+            e.owner = previous_owner;
+            state.hover.set(local(selected, state.origin));
+        }
     }
     if matches!(e.session, Err(StartError::Unavailable)) {
         return;
@@ -186,15 +256,40 @@ pub(super) unsafe fn moved(h: HWND, state: &Selection, p: POINT) {
     let Ok(root) = crate::desktop::capture_crop::screen_rectangle(state.origin, fallback) else {
         return;
     };
+    let root_arr = array(root);
+    // Hovering a real window's outer border prioritizes instant whole-window capture.
+    if on_window_outer_border(root_arr, x, y) {
+        e.hierarchy = None;
+        e.owner = Some(hwnd);
+        state.hover.set(Some(fallback));
+        return;
+    }
+    let within_settle = !fast_sweep
+        && prev_req_hwnd == Some(hwnd)
+        && prev_anchor
+            .is_some_and(|a| (p.x - a.x).abs().max((p.y - a.y).abs()) <= SETTLE_RADIUS_PX);
+    let desired_dwell = if fast_sweep {
+        SWEEP_DWELL_DELAY
+    } else if prev_req_hwnd != Some(hwnd) && previous_owner != Some(hwnd) {
+        ENTER_DWELL_DELAY
+    } else {
+        AIM_DWELL_DELAY
+    };
     e.point = Some(p);
-    e.since = Instant::now();
+    e.dwell_anchor = if within_settle { prev_anchor } else { Some(p) };
+    e.since = if within_settle { prev_since } else { now };
+    e.dwell = if within_settle {
+        prev_dwell
+    } else {
+        desired_dwell
+    };
     e.request = Some((
         Request {
             hwnd,
             pid,
             point: [x, y],
         },
-        array(root),
+        root_arr,
     ));
     SetTimer(Some(h), TIMER, e.interval(), None);
 }
@@ -225,13 +320,16 @@ pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) 
             .as_mut()
             .map(|tree| tree.wheel((wp.0 >> 16) as i16));
         // A probe started by the preceding motion must not undo the user's
-        // explicit wheel selection while the pointer remains stationary.
-        if selected.is_some() && e.request.take().is_some() {
-            if let Ok(session) = &mut e.session {
-                session.invalidate();
+        // explicit wheel selection while the pointer remains inside that box.
+        if selected.is_some() {
+            e.wheel_pinned = true;
+            if e.request.take().is_some() {
+                if let Ok(session) = &mut e.session {
+                    session.invalidate();
+                }
+                e.submitted = None;
+                let _ = KillTimer(Some(h), TIMER);
             }
-            e.submitted = None;
-            let _ = KillTimer(Some(h), TIMER);
         }
         selected
     };
@@ -250,149 +348,5 @@ pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) 
 #[path = "capture_element_provider_tests.rs"]
 mod provider_tests;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn realtime_wheel_then_click_commits_the_displayed_level() {
-        crate::desktop::workspace_window_fixture::with_private_input_desktop(exercise_wheel);
-    }
-    fn exercise_wheel() {
-        let root = RECT {
-            left: -100,
-            top: -20,
-            right: 100,
-            bottom: 100,
-        };
-        let leaf = [-96, -16, -80, 0];
-        let parent = [-100, -20, -50, 30];
-        let result = select_with(root, vec![root], false, |h| unsafe {
-            let p = POINT { x: 8, y: 8 };
-            let lp = LPARAM(8 | (8 << 16));
-            SendMessageW(h, WM_MOUSEMOVE, None, Some(lp));
-            let state = &*(GetWindowLongPtrW(h, GWLP_USERDATA) as *const Selection);
-            {
-                let mut e = state.element.borrow_mut();
-                e.point = Some(p);
-                e.hierarchy = Hierarchy::new(array(root), [-92, -12], &[leaf, parent]);
-            }
-            SendMessageW(h, WM_MOUSEMOVE, None, Some(LPARAM(9 | (8 << 16))));
-            assert_eq!(
-                state.hover.get(),
-                local(leaf, state.origin),
-                "a one-pixel jitter cannot publish the root while waiting"
-            );
-            state.element.borrow_mut().request = Some((
-                Request {
-                    hwnd: 1,
-                    pid: 1,
-                    point: [-91, -12],
-                },
-                array(root),
-            ));
-            SendMessageW(h, WM_MOUSEWHEEL, Some(WPARAM(120 << 16)), None);
-            assert_eq!(state.hover.get(), local(parent, state.origin));
-            assert!(
-                state.element.borrow().request.is_none(),
-                "late refinement must not undo wheel selection"
-            );
-            SendMessageW(
-                h,
-                WM_MOUSEWHEEL,
-                Some(WPARAM(((-120i16) as u16 as usize) << 16)),
-                None,
-            );
-            assert_eq!(state.hover.get(), local(leaf, state.origin));
-            SendMessageW(h, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
-            SendMessageW(h, WM_LBUTTONUP, None, Some(lp));
-        })
-        .unwrap()
-        .unwrap();
-        assert_eq!(array(result), leaf);
-        let pixels: Vec<u8> = (0..120u8)
-            .flat_map(|y| (0..200u8).flat_map(move |x| [x, y, 17, 255]))
-            .collect();
-        let image = Image {
-            width: 200,
-            height: 120,
-            pixels: pixels.into(),
-        };
-        let crop = capture_crop::crop(
-            &image,
-            local(
-                array(result),
-                POINT {
-                    x: root.left,
-                    y: root.top,
-                },
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!((crop.width, crop.height), (16, 16));
-        for (i, p) in crop.pixels.chunks_exact(4).enumerate() {
-            assert_eq!(p, &[4 + (i % 16) as u8, 4 + (i / 16) as u8, 17, 255]);
-        }
-    }
-    #[test]
-    fn overlapping_foreground_window_replaces_retained_background_control() {
-        crate::desktop::workspace_window_fixture::with_private_input_desktop(
-            exercise_foreground_switch,
-        );
-    }
-    fn exercise_foreground_switch() {
-        let root = RECT {
-            left: -100,
-            top: -20,
-            right: 200,
-            bottom: 180,
-        };
-        let background = RECT {
-            left: -90,
-            top: -10,
-            right: 190,
-            bottom: 170,
-        };
-        let foreground = RECT {
-            left: 10,
-            top: 40,
-            right: 90,
-            bottom: 100,
-        };
-        let panel = [-70, 10, 150, 130];
-        let result = select_with(root, vec![foreground, background], false, |h| unsafe {
-            let bg_point = LPARAM(45 | (45 << 16));
-            SendMessageW(h, WM_MOUSEMOVE, None, Some(bg_point));
-            let state = &*(GetWindowLongPtrW(h, GWLP_USERDATA) as *const Selection);
-            {
-                let mut e = state.element.borrow_mut();
-                e.candidates = vec![(foreground, 1, 100), (background, 2, 100)];
-                e.owner = Some(2);
-                e.hierarchy = Hierarchy::new(array(background), [-55, 25], &[panel]);
-            }
-            SendMessageW(h, WM_MOUSEMOVE, None, Some(LPARAM(46 | (45 << 16))));
-            assert_eq!(
-                state.hover.get(),
-                local(panel, state.origin),
-                "moving inside the same background control keeps it retained"
-            );
-            // Move into the foreground window sitting inside `panel` bounds.
-            let fg_point = LPARAM(120 | (80 << 16));
-            SendMessageW(h, WM_MOUSEMOVE, None, Some(fg_point));
-            assert_eq!(
-                state.hover.get(),
-                local(array(foreground), state.origin),
-                "entering an overlapping foreground window must drop the obscured control"
-            );
-            assert!(!state.element.borrow().recognizes(
-                POINT { x: 120, y: 80 },
-                state.origin,
-                local(array(foreground), state.origin),
-            ));
-            SendMessageW(h, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(fg_point));
-            SendMessageW(h, WM_LBUTTONUP, None, Some(fg_point));
-        })
-        .unwrap()
-        .unwrap();
-        assert_eq!(result, foreground);
-    }
-}
+#[path = "capture_element_hover_tests.rs"]
+mod tests;

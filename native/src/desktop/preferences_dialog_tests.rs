@@ -70,22 +70,28 @@ fn local_watermark_write_round_trips_both_visible_and_invisible_config() {
 
 #[test]
 fn preferences_shortcuts_catalog_matches_loom_56_item_5_section_structure() {
-    assert_eq!(CATALOG.len(), 56);
-    let editable = CATALOG.iter().filter(|e| e.editable()).count();
-    assert_eq!(editable, 30);
+    assert_eq!(CATALOG.len(), 60);
+    assert_eq!(CATALOG.iter().filter(|e| e.editable()).count(), 33);
     for (cat, count) in [
         (Category::Capture, 14),
-        (Category::Sticker, 9),
+        (Category::Sticker, 12),
         (Category::Annotate, 19),
-        (Category::Edit, 12),
+        (Category::Edit, 13),
         (Category::Art, 2),
     ] {
         assert_eq!(CATALOG.iter().filter(|e| e.category == cat).count(), count);
     }
-    for action in ["tool.spot.rect", "tool.spot.round", "tool.spot.ellipse"] {
+    for (action, global) in [
+        ("tool.spot.rect", false),
+        ("tool.spot.round", false),
+        ("tool.spot.ellipse", false),
+        ("pin.group-new", false),
+        ("group.switch-next", true),
+        ("group.show-all", true),
+    ] {
         assert!(CATALOG
             .iter()
-            .any(|e| e.policy_action() == Some((action, false))));
+            .any(|e| e.policy_action() == Some((action, global))));
     }
 }
 
@@ -205,7 +211,19 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             px_rgb(&pixels, apply_rc.left + 4, apply_rc.top + 4),
             preferences_theme::SIGNAL
         );
-        // General tab now hosts CloseToTray, Redact, OpacityLock, Ruler, BeautifyConfig/Toggle, WmConfig.
+        // General tab splits top 4 basic preferences and bottom 9 special preferences into 2 cards.
+        assert_eq!(lay.cards.len(), 2);
+        assert_eq!(lay.cards[0].top, lay.rows[0].top);
+        assert_eq!(lay.cards[0].bottom, lay.rows[3].bottom);
+        assert!(lay.cards[1].top > lay.cards[0].bottom);
+        assert_eq!(lay.cards[1].top, lay.rows[4].top);
+        assert_eq!(lay.cards[1].bottom, lay.rows[12].bottom);
+        // The 12 DIP gap between Basic and Special cards must reveal SURFACE (#090C11) obsidian canvas.
+        let gap_y = (lay.cards[0].bottom + lay.cards[1].top) / 2;
+        assert_eq!(
+            px_rgb(&pixels, lay.cards[0].left + 24, gap_y),
+            preferences_theme::SURFACE
+        );
         for h in [
             Hit::CloseToTrayToggle,
             Hit::RedactToggle,
@@ -224,7 +242,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             assert_eq!(measure(), initial_size, "tab {i} resized window");
         }
 
-        // General tab: toggle close_to_tray, redaction, watermark scroll, clear beautify.
+        // General tab: toggle close_to_tray, redaction, watermark (detail-only modal, no inline sub-rows), clear beautify.
         (*host).switch_page(hwnd, Page::General);
         assert!(compute_layout(&(*host).state, client, host.dpi)
             .edits
@@ -235,14 +253,10 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         assert_eq!(measure(), initial_size);
         let wm_lay = compute_layout(&(*host).state, client, host.dpi);
         assert!(wm_lay.scroll_thumb.is_some());
-        assert!(!wm_lay.edits.is_empty());
-        (*host).set_edit(EditSlot::WmPattern, "Internal {date}");
+        assert!(wm_lay.edits.is_empty());
+        assert_eq!(wm_lay.rows.len(), 13);
+        (*host).state.draft.watermark.pattern = "Internal {date}".into();
         (*host).state.draft.watermark.position = 0;
-        (*host).sync_edits(hwnd);
-        assert_eq!(
-            compute_layout(&(*host).state, client, host.dpi).edits.len(),
-            6
-        );
         // Toggle Beautify switch OFF: keeps saved template fields intact while setting enabled=false.
         (*host).handle_hit(hwnd, Hit::BeautifyToggle, RECT::default());
         assert!((*host)
@@ -253,12 +267,13 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             .as_ref()
             .is_some_and(|t| !t.enabled));
 
-        // Interactions tab: single clean row (Double-click pin only, no moved switches).
+        // Interactions tab: pure gesture/action mapping (Double-click pin).
         (*host).switch_page(hwnd, Page::Interactions);
         let ilay = compute_layout(&(*host).state, client, host.dpi);
         assert_eq!(ilay.rows.len(), 1);
         assert!(ilay.rect_of(Hit::DblClickSelect).is_some());
         assert!(ilay.rect_of(Hit::RedactToggle).is_none());
+        assert!(ilay.rect_of(Hit::EdgeHideToggle).is_none());
         (*host)
             .state
             .draft
@@ -413,12 +428,10 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             .is_empty());
         host.state.draft.runtime_prefs.proxy.mode = ProxyMode::Custom;
         host.set_edit(EditSlot::NetAddress, "127.0.0.1:7890");
-        host.set_edit(EditSlot::WmStepX, "");
+        host.state.draft.watermark.step = [10, 10];
         assert_eq!(host.parse_draft().err(), Some(Page::General));
-        host.state.draft.watermark.position = 1;
+        host.state.draft.watermark.step = [260, 180];
         assert!(host.parse_draft().is_ok());
-        host.state.draft.watermark.position = 0;
-        host.set_edit(EditSlot::WmStepX, "1000000");
 
         // About tab (Scheme B): compact 4-row baseline when Idle/UpToDate, and 5th conditional
         // PANEL_SUB strip when Available/Downloading/Failed with lime primary Update CTA or Retry.

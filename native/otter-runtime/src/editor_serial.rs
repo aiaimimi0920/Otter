@@ -107,6 +107,7 @@ impl Editor {
             solid_mask: None,
             serial_arrow_tip: None,
             lens: None,
+            group_id: None,
         };
         self.draft = Some(stroke);
         Ok(true)

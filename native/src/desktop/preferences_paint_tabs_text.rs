@@ -1,16 +1,13 @@
 //! ClearType GDI text painter for Preferences tabs (`General`, `Interactions`, `Naming`) and
 //! shared `TabTextCtx` typography helpers reused by `preferences_paint_tabs_extra`.
 use super::{
-    preferences_layout::{EditSlot, Hit, Layout, Page, PrefsState, NAMING_CHIPS},
+    preferences_layout::{Hit, Layout, Page, PrefsState, NAMING_CHIPS},
     preferences_paint_tabs_extra,
     preferences_selects::naming_preset_label,
     preferences_theme::*,
 };
 use crate::{display_language::DisplayLanguage, shortcut_policy::Scope, ui_text::text};
-use otter_core::{
-    pin_interaction_policy::PinDoubleClickAction,
-    pixel_rulers::{Kind, Visibility},
-};
+use otter_core::pixel_rulers::{Kind, Visibility};
 use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
 pub(super) const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
@@ -54,31 +51,17 @@ impl<'a> TabTextCtx<'a> {
             draw_text(self.dc, self.fonts.body, rc, lbl, col, DT_CENTER);
         }
     }
-
-    pub(super) unsafe fn field_lbl(&self, anchor: RECT, w_dip: i32, key: &str) {
-        let rc = rect(
-            anchor.left - px(self.dpi, w_dip),
-            anchor.top,
-            anchor.left - px(self.dpi, 6),
-            anchor.bottom,
-        );
-        draw_text(self.dc, self.fonts.small, rc, text(key), MUTED, DT_RIGHT);
-    }
 }
 
 pub(super) unsafe fn paint_text(dc: HDC, fonts: &Fonts, state: &PrefsState, lay: &Layout) {
-    let sb_pad = if lay.scroll_thumb.is_some() {
-        px(lay.dpi, 10)
-    } else {
-        0
-    };
+    let right_edge = lay.cards.first().map_or(lay.sheet.right, |card| card.right);
     let ctx = TabTextCtx {
         dc,
         fonts,
         lay,
         dpi: lay.dpi,
         in_l: lay.sheet.left + px(lay.dpi, 18),
-        in_r: lay.sheet.right - px(lay.dpi, 18) - sb_pad,
+        in_r: right_edge - px(lay.dpi, 18),
     };
     let rgn = CreateRectRgn(
         lay.sheet.left + 1,
@@ -198,75 +181,13 @@ unsafe fn paint_general(c: &TabTextCtx<'_>, state: &PrefsState) {
         }
         c.btn(Hit::WmConfig, text("preferences-config-detail"), TEXT);
     }
-    if state.draft.watermark.enabled && rows.len() >= 11 {
-        c.title(
-            rows[9],
-            text("preferences-wm-content-pos"),
-            in_r - px(dpi, 350),
-        );
-        let pos = [
-            "watermark-tile",
-            "watermark-tl",
-            "watermark-tr",
-            "watermark-bl",
-            "watermark-br",
-            "watermark-bc",
-        ];
-        c.sel(
-            Hit::WmPosSelect,
-            text(pos[state.draft.watermark.position.min(5) as usize]),
-        );
-        c.title(
-            rows[10],
-            text("preferences-wm-text-style"),
-            in_r - px(dpi, 360),
-        );
-        if let Some(rc) = c.lay.edit_of(EditSlot::WmSize) {
-            c.field_lbl(rc, 44, "preferences-wm-size");
-        }
-        if let Some(rc) = c.lay.edit_of(EditSlot::WmOpacity) {
-            c.field_lbl(rc, 62, "preferences-wm-opacity-pct");
-        }
-        if let Some(rc) = c.lay.rect_of(Hit::WmColorPick) {
-            c.field_lbl(rc, 44, "preferences-wm-color");
-        }
-    }
-    if state.draft.watermark.enabled && state.draft.watermark.position == 0 && rows.len() >= 12 {
-        c.title(
-            rows[11],
-            text("preferences-wm-tile-spacing"),
-            in_r - px(dpi, 360),
-        );
-        for (slot, key) in [
-            (EditSlot::WmAngle, "preferences-wm-angle-short"),
-            (EditSlot::WmStepX, "preferences-wm-step-x"),
-            (EditSlot::WmStepY, "preferences-wm-step-y"),
-        ] {
-            if let Some(rc) = c.lay.edit_of(slot) {
-                c.field_lbl(rc, 44, key);
-            }
-        }
+    if let Some(base) = c.lay.extras_start {
+        super::preferences_interactions_tab::paint_general_extras_text(c, state, base);
     }
 }
 
 unsafe fn paint_interactions(c: &TabTextCtx<'_>, state: &PrefsState) {
-    let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);
-    if rows.is_empty() {
-        return;
-    }
-    let dbl_k = match state.draft.interactions.pin_interaction.double_click_action {
-        PinDoubleClickAction::Minify => "preferences-dblclick-minify-opt",
-        PinDoubleClickAction::CopyAndClose => "preferences-dblclick-copy-close",
-        PinDoubleClickAction::Close => "preferences-dblclick-close",
-        PinDoubleClickAction::ToggleActualSize => "preferences-dblclick-actual-size",
-        PinDoubleClickAction::None => "preferences-dblclick-none",
-    };
-    c.title(
-        rows[0],
-        text("preferences-dblclick-title"),
-        in_r - px(dpi, 224),
-    );
-    c.sel(Hit::DblClickSelect, text(dbl_k));
+    super::preferences_interactions_tab::paint_text(c, state);
 }
 
 unsafe fn paint_naming(c: &TabTextCtx<'_>, state: &PrefsState) {

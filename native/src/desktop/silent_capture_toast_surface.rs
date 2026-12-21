@@ -162,23 +162,35 @@ pub(super) unsafe fn paint_current(hwnd: HWND) -> Result<()> {
     let ticket = super::super::silent_capture_job::Ticket::get();
     // UpdateLayeredWindow can deliver position messages synchronously.
     // Keep ownership of the cached DIB locally and release the RefCell first.
-    let (tone, title, subtitle, action_label, hover_button, alpha, phase, anchor, mut cached) =
-        TOAST.with_borrow_mut(|c| {
-            let cached = c.cached.take();
-            (
-                c.tone,
-                c.title.clone(),
-                c.subtitle.clone(),
-                action_label(&c.action),
-                c.hover_button,
-                c.alpha,
-                c.phase(),
-                c.anchor,
-                cached,
-            )
-        });
+    let (
+        tone,
+        accent,
+        title,
+        subtitle,
+        action_label,
+        hover_button,
+        alpha,
+        phase,
+        anchor,
+        mut cached,
+    ) = TOAST.with_borrow_mut(|c| {
+        let cached = c.cached.take();
+        (
+            c.tone,
+            c.accent,
+            c.title.clone(),
+            c.subtitle.clone(),
+            action_label(&c.action),
+            c.hover_button,
+            c.alpha,
+            c.phase(),
+            c.anchor,
+            cached,
+        )
+    });
     let spec = DrawSpec {
         tone,
+        accent,
         title: &title,
         subtitle: &subtitle,
         action_label,

@@ -192,6 +192,7 @@ impl Cascade {
                 deletable: item.delete.is_some(),
                 key: index,
                 thumbnail: item.thumbnail.clone(),
+                accent: item.accent,
                 label: item.label.clone(),
                 enabled: item.enabled,
                 checked: item.checked,
@@ -291,6 +292,26 @@ impl Cascade {
             self.pages[level].panel.announce_tray_popup()?;
         }
         Ok(())
+    }
+    pub fn raise_topmost(&self) {
+        if !self.tray_mode {
+            return;
+        }
+        for page in &self.pages {
+            if let Ok(hwnd) = page.panel.handle() {
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
+            }
+        }
     }
     fn refresh(&self, level: usize) -> Result<()> {
         self.refresh_frame(level, false)

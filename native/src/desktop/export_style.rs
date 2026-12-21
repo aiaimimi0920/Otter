@@ -5,6 +5,7 @@ use crate::{crop_geometry::Rect, pin_frame_style::Style};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::desktop) struct Snapshot {
     pub zoom: Option<super::zoom::Request>,
+    pub beautify: Option<source_resolution::beautify::Settings>,
     pub style: Style,
     logical: (f64, f64),
     pub(in crate::desktop) translation: Option<super::super::translation_export_bake::Frozen>,
@@ -57,6 +58,7 @@ impl Snapshot {
         };
         Self {
             zoom: None,
+            beautify: None,
             style: c.frame_style,
             logical,
             translation: None,
@@ -177,6 +179,31 @@ impl Snapshot {
         let wic: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
         let bitmap = self.compose_cancellable(image, editor, &wic, opacity, stop)?;
+        let bitmap = if let Some(settings) = &self.beautify {
+            let wrapped = source_resolution::beautify::apply(&bitmap.bitmap, settings, stop)?;
+            drop(bitmap);
+            let lease = crate::pixels::reserve(wrapped.pixels.len()).ok_or_else(|| {
+                Error::new(
+                    windows::Win32::Foundation::E_OUTOFMEMORY,
+                    "Beautify clipboard budget exhausted",
+                )
+            })?;
+            let bmp = unsafe {
+                wic.CreateBitmapFromMemory(
+                    wrapped.width,
+                    wrapped.height,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    wrapped.width * 4,
+                    &wrapped.pixels,
+                )?
+            };
+            ComposedImage {
+                bitmap: bmp,
+                _lease: lease,
+            }
+        } else {
+            bitmap
+        };
         if stop.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::from(windows::Win32::Foundation::E_ABORT));
         }

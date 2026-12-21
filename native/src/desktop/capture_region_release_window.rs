@@ -68,9 +68,11 @@ pub(in crate::desktop) fn select_capture_with_preset(
         y: screen.top,
     };
     let _paint = crate::desktop::buffered_paint::Session::new()?;
+    let window_targets = targets.clone();
     let state = Selection {
         purpose,
         whole: Cell::new(false),
+        clicked_window: Cell::new(false),
         element: std::cell::RefCell::new(element::Hover::new(targets)),
         intent: Cell::new(preset_intent.unwrap_or(Intent::Pin)),
         preset_intent,
@@ -229,12 +231,8 @@ pub(in crate::desktop) fn select_capture_with_preset(
             )?;
         }
         if visible
-            && matches!(
-                Some(state.intent.get())
-                    .filter(|_| state.accepted.get())
-                    .or(preset_intent),
-                Some(Intent::SilentOcr | Intent::QuickSave)
-            )
+            && (state.accepted.get()
+                || matches!(preset_intent, Some(Intent::SilentOcr | Intent::QuickSave)))
             && GetForegroundWindow() == input.0
             && IsWindow(Some(previous_foreground)).as_bool()
         {
@@ -274,6 +272,7 @@ pub(in crate::desktop) fn select_capture_with_preset(
                 screen,
                 intent: state.intent.get(),
                 boolean_mask,
+                window_target: None,
             },
             false,
         )));
@@ -286,13 +285,20 @@ pub(in crate::desktop) fn select_capture_with_preset(
         .transpose()
         .map(|r| {
             r.map(|r| {
-                (
+                let mut selected =
                     crate::desktop::capture_boolean_mask_delivery::SelectedCapture::plain(
                         r,
                         state.intent.get(),
-                    ),
-                    state.whole.get(),
-                )
+                    );
+                if state.purpose == Purpose::Ordinary && state.clicked_window.get() {
+                    selected.window_target =
+                        crate::desktop::capture_window_clean::resolve_candidate(
+                            &window_targets,
+                            screen,
+                            r,
+                        );
+                }
+                (selected, state.whole.get())
             })
         })
 }

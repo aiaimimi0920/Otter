@@ -104,6 +104,14 @@ impl RangeSlider {
         (*self.state).value.get()
     }
 
+    pub(in crate::desktop) unsafe fn set_value(&self, next: i32) {
+        let s = &*self.state;
+        let clamped = next.clamp(s.min, s.max);
+        if s.value.replace(clamped) != clamped {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
     pub(in crate::desktop) unsafe fn set_visible(&self, visible: bool) {
         modal_shell::set_child_visible_quiet(self.hwnd, visible);
         if IsWindowEnabled(self.hwnd).as_bool() != visible {

@@ -46,8 +46,20 @@ impl Controls {
             )?,
         };
         self.sliders = Some(sliders);
+        for (i, slot) in self.presets.slots.iter().take(6).enumerate() {
+            let _ = label(h, PRESET_BASE + i as i32, &slot.display_label());
+        }
         self.sync_labels(h)?;
         Ok(())
+    }
+
+    unsafe fn sync_sliders(&self, h: HWND) {
+        if let Some(sl) = &self.sliders {
+            sl.padding.set_value(self.padding as i32);
+            sl.radius.set_value(self.radius as i32);
+            sl.shadow.set_value(i32::from(self.strength));
+        }
+        let _ = self.sync_labels(h);
     }
 
     pub(in super::super) unsafe fn sync_labels(&self, h: HWND) -> Result<()> {
@@ -123,6 +135,16 @@ impl Controls {
         place_dlu(h, HEADER_BASE, 17, hy, 60, 13, on);
         place_dlu(h, HEADER_BASE + 1, 80, hy, 60, 13, on);
         place_dlu(h, HEADER_BASE + 2, 143, hy, 60, 13, on);
+
+        let pry = card_y + 141;
+        let count = self.presets.slots.len().clamp(1, 6) as i32;
+        let gap = 2;
+        let cw = (186 - gap * (count - 1)) / count;
+        for i in 0..6 {
+            let show = on && i < count;
+            place_dlu(h, PRESET_BASE + i, 17 + i * (cw + gap), pry, cw, 13, show);
+        }
+        place_dlu(h, AUTO_BALANCE, 16, card_y + 157, 130, 14, on);
     }
 
     pub(in super::super) unsafe fn event(&mut self, h: HWND, id: i32, notify: u16) -> bool {
@@ -147,6 +169,20 @@ impl Controls {
             TOGGLE => {
                 self.enabled = !self.enabled;
                 true
+            }
+            AUTO_BALANCE => {
+                self.auto_balance = !self.auto_balance;
+                self.enabled = true;
+                true
+            }
+            id if (PRESET_BASE..PRESET_BASE + 6).contains(&id) => {
+                let idx = (id - PRESET_BASE) as usize;
+                if self.apply_preset_slot(idx) {
+                    self.sync_sliders(h);
+                    true
+                } else {
+                    false
+                }
             }
             id if (BG_BASE..BG_BASE + 10).contains(&id) => {
                 self.background = (id - BG_BASE) as usize;

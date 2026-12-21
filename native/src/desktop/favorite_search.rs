@@ -65,7 +65,6 @@ pub(super) fn select(owner: HWND, entries: &[Entry]) -> Result<Option<usize>> {
 }
 
 unsafe fn controls(h: HWND) -> Result<()> {
-    SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
     let title = crate::ui_text::text("library-search-favorites");
     SetWindowTextW(h, &HSTRING::from(title))?;
     let mut r = RECT::default();

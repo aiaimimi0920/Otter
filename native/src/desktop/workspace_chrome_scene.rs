@@ -10,6 +10,9 @@ impl Gates {
     pub fn blocked(&self) -> bool {
         self.modals.blocked() || self.session.paused() || self.capture.get() || self.exit.get()
     }
+    pub fn frozen(&self) -> bool {
+        (self.capture.get() || self.modals.blocked()) && !self.session.paused() && !self.exit.get()
+    }
 }
 pub(super) struct Scene {
     pub catalog: Rc<Catalog>,

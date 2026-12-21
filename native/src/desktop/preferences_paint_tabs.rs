@@ -70,15 +70,35 @@ unsafe fn fill_dot(rt: &ID2D1DCRenderTarget, cx: f32, cy: f32, r: f32, hex: u32)
 
 pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay: &Layout) {
     let dpi = lay.dpi;
-    fill_rr(rt, lay.sheet, pxf(dpi, 6.0), PANEL);
+    let multi_card = !lay.cards.is_empty();
+    if !multi_card {
+        fill_rr(rt, lay.sheet, pxf(dpi, 6.0), PANEL);
+    }
 
-    let clip = D2D_RECT_F {
-        left: (lay.sheet.left + 1) as f32,
-        top: (lay.sheet.top + 1) as f32,
-        right: (lay.sheet.right - 1) as f32,
-        bottom: (lay.sheet.bottom - 1) as f32,
+    let clip = if multi_card {
+        D2D_RECT_F {
+            left: lay.sheet.left as f32,
+            top: lay.sheet.top as f32,
+            right: lay.sheet.right as f32,
+            bottom: lay.sheet.bottom as f32,
+        }
+    } else {
+        D2D_RECT_F {
+            left: (lay.sheet.left + 1) as f32,
+            top: (lay.sheet.top + 1) as f32,
+            right: (lay.sheet.right - 1) as f32,
+            bottom: (lay.sheet.bottom - 1) as f32,
+        }
     };
     rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+
+    if multi_card {
+        for &card in &lay.cards {
+            if card.bottom > lay.sheet.top && card.top < lay.sheet.bottom {
+                fill_stroke_rr(rt, card, pxf(dpi, 6.0), PANEL, LINE, pxf(dpi, 1.0));
+            }
+        }
+    }
 
     if state.page == Page::About && about_has_band(&state.update) && lay.rows.len() > 1 {
         let band = lay.rows[1];
@@ -93,22 +113,14 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
             PANEL_SUB,
         );
     }
-    if state.page == Page::General && state.draft.watermark.enabled && lay.rows.len() > 9 {
-        let sub = RECT {
-            left: lay.sheet.left + 1,
-            top: lay.rows[9].top,
-            right: lay.sheet.right - 1,
-            bottom: lay.rows.last().map_or(lay.sheet.bottom, |r| r.bottom),
-        };
-        fill_rect(rt, sub, PANEL_SUB);
-    }
     for row in lay.rows.iter().skip(1) {
-        if row.top > lay.sheet.top && row.top < lay.sheet.bottom {
+        let is_card_top = multi_card && lay.cards.iter().any(|c| c.top == row.top);
+        if !is_card_top && row.top > lay.sheet.top && row.top < lay.sheet.bottom {
             draw_line(
                 rt,
-                lay.sheet.left as f32 + 1.0,
+                row.left as f32 + 1.0,
                 row.top as f32 + 0.5,
-                lay.sheet.right as f32 - 1.0,
+                row.right as f32 - 1.0,
                 row.top as f32 + 0.5,
                 DIVIDER,
                 1.0,
@@ -192,6 +204,7 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                     dpi,
                 );
             }
+            super::preferences_interactions_tab::paint_general_extras_d2d(rt, state, lay, &is_hot);
             if let Some(rc) = lay.rect_of(Hit::BeautifyConfig) {
                 draw_button_chrome(
                     rt,
@@ -231,26 +244,9 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                     dpi,
                 );
             }
-            draw_sel(Hit::WmPosSelect);
-            if let Some(rc) = lay.rect_of(Hit::WmColorPick) {
-                let border = if is_hot(Hit::WmColorPick) {
-                    LINE_HOT
-                } else {
-                    LINE
-                };
-                fill_stroke_rr(rt, rc, pxf(dpi, 5.0), CONTROL, border, pxf(dpi, 1.0));
-                let inset = px(dpi, 4);
-                let sw = RECT {
-                    left: rc.left + inset,
-                    top: rc.top + inset,
-                    right: rc.right - inset,
-                    bottom: rc.bottom - inset,
-                };
-                fill_rr(rt, sw, pxf(dpi, 2.5), state.draft.watermark.rgb);
-            }
         }
         Page::Interactions => {
-            draw_sel(Hit::DblClickSelect);
+            super::preferences_interactions_tab::paint_d2d(rt, state, lay, &is_hot, &is_open);
         }
         Page::Naming => {
             draw_sel(Hit::NamingPresetSelect);
@@ -495,5 +491,7 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
         fill_rr(rt, thumb, (thumb.right - thumb.left) as f32 * 0.5, col);
     }
     rt.PopAxisAlignedClip();
-    stroke_rr(rt, lay.sheet, pxf(dpi, 6.0), LINE, pxf(dpi, 1.0));
+    if !multi_card {
+        stroke_rr(rt, lay.sheet, pxf(dpi, 6.0), LINE, pxf(dpi, 1.0));
+    }
 }

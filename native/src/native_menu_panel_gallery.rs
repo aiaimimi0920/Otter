@@ -155,6 +155,7 @@ mod tests {
                         crate::image_thumbnail::Thumbnail::from_rgba(1, 1, &[40, 50, 60, 255])
                             .unwrap(),
                     ),
+                    accent: None,
                     label: String::new(),
                     enabled: true,
                     checked: false,

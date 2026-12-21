@@ -46,6 +46,7 @@ fn item(command: usize) -> Item {
         delete: None,
         preview: None,
         thumbnail: None,
+        accent: None,
     }
 }
 fn tree() -> Vec<Item> {

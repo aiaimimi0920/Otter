@@ -41,8 +41,11 @@ use input::{Hit, Model};
 mod load;
 #[path = "tray_library_flyout_window.rs"]
 mod window;
+use crate::desktop::tray_groups_flyout::{DeferredGroupAction, GroupOutcome};
 use window::Window;
 pub(super) const BASE: usize = 0x26d0;
+pub(super) const GROUPS_LIB: usize = 3;
+pub(super) const GROUPS_CMD: usize = BASE + GROUPS_LIB;
 pub(super) enum Images {
     History(previews::Decoded),
     Frozen(Vec<(usize, Thumbnail)>),
@@ -71,6 +74,7 @@ pub(super) struct Panel {
     workers: popup_menu::Workers,
     loading: Loading,
     intent: Option<Intent>,
+    deferred_group: Option<DeferredGroupAction>,
     deletes: VecDeque<Choice>,
     saving: bool,
     copy: Option<(u32, desktop::drag_batch_prepare::Job)>,
@@ -97,26 +101,31 @@ impl Panel {
             workers: v.workers.clone(),
             loading: Default::default(),
             intent: None,
+            deferred_group: None,
             deletes: VecDeque::new(),
             saving: false,
             copy: None,
         }
     }
 
+    pub(in crate::desktop) fn take_deferred_group(&mut self) -> Option<DeferredGroupAction> {
+        self.deferred_group.take()
+    }
+
     pub(super) unsafe fn tick(
         &mut self,
         hwnd: HWND,
         menu: &mut Cascade,
-        remove: &mut popup_menu::Remove<'_>,
+        ops: &mut dyn popup_menu::TrayOps,
     ) -> Result<()> {
-        menu.side.commands = BASE..BASE + 3;
+        menu.side.commands = BASE..BASE + 4;
         if self.saving {
-            if let Some(s) = remove(None)? {
+            if let Some(s) = ops.remove(None)? {
                 self.saving = false;
                 self.source = Some(s);
                 self.frozen_index = [None, None];
                 self.frozen_thumbs = [Vec::new(), Vec::new()];
-                if let Some(win) = self.window.as_ref().filter(|w| w.lib != 0) {
+                if let Some(win) = self.window.as_ref().filter(|w| matches!(w.lib, 1 | 2)) {
                     self.loading = Default::default();
                     let mut m = win.model.borrow_mut();
                     m.entries.clear();
@@ -129,7 +138,7 @@ impl Panel {
         if !self.saving {
             if let Some(mut c) = self.deletes.pop_front() {
                 c.source = self.source.clone().ok_or_else(|| Error::from(E_ABORT))?;
-                remove(Some(c))?;
+                ops.remove(Some(c))?;
                 self.saving = true
             }
         }
@@ -139,7 +148,7 @@ impl Panel {
         }
         let Some((cmd, anchor)) = menu.side.anchor else {
             if let Some(win) = self.window.take() {
-                if win.lib != 0 && self.loading.loaded {
+                if matches!(win.lib, 1 | 2) && self.loading.loaded {
                     self.frozen_index[win.lib - 1] =
                         Some(std::mem::take(&mut win.model.borrow_mut().entries));
                 }
@@ -151,19 +160,21 @@ impl Panel {
         let lib = cmd - BASE;
         let mut changed = false;
         let data = self.history.borrow().data.clone();
+        let mut group_entered = false;
         let win = match self.window.take() {
             None => {
                 self.loading = Default::default();
                 menu.side.dragging = false;
                 let win = Window::new(anchor, lib, data)?;
                 self.hydrate_model(&mut win.model.borrow_mut());
+                group_entered = lib == GROUPS_LIB;
                 changed = true;
                 win
             }
             Some(mut win) if win.lib != lib || win.anchor != anchor => {
                 let lib_changed = win.lib != lib;
                 if lib_changed {
-                    if win.lib != 0 && self.loading.loaded {
+                    if matches!(win.lib, 1 | 2) && self.loading.loaded {
                         self.frozen_index[win.lib - 1] =
                             Some(std::mem::take(&mut win.model.borrow_mut().entries));
                     }
@@ -173,6 +184,7 @@ impl Panel {
                 win.retarget(anchor, lib, data)?;
                 if lib_changed {
                     self.hydrate_model(&mut win.model.borrow_mut());
+                    group_entered = lib == GROUPS_LIB;
                 }
                 changed = true;
                 win
@@ -181,6 +193,98 @@ impl Panel {
         };
         let b = win.bounds;
         menu.side.bounds = Some(b);
+        if lib == GROUPS_LIB {
+            let mut raised = false;
+            {
+                let mut m = win.model.borrow_mut();
+                m.groups.dpi = m.dpi;
+                if group_entered {
+                    if let GroupOutcome::Refresh {
+                        snapshot,
+                        sync_preview,
+                    } = ops.group(None)
+                    {
+                        m.groups.apply_snapshot(snapshot, sync_preview);
+                    }
+                }
+                if m.queued_wheel != 0 {
+                    let delta = std::mem::take(&mut m.queued_wheel);
+                    let mut cursor = POINT::default();
+                    let local = if GetCursorPos(&mut cursor).is_ok() {
+                        POINT {
+                            x: cursor.x - b.left,
+                            y: cursor.y - b.top,
+                        }
+                    } else {
+                        POINT {
+                            x: m.px(200),
+                            y: m.px(80),
+                        }
+                    };
+                    let prev = (m.groups.scroll, m.groups.rail_scroll);
+                    m.groups.apply_wheel(delta, local);
+                    if (m.groups.scroll, m.groups.rail_scroll) != prev {
+                        m.groups.clear_press_and_hover(local);
+                        changed = true;
+                    }
+                }
+                while let Some((msg, w, p)) = menu.side.events.pop_front() {
+                    let p = POINT {
+                        x: p.x - b.left,
+                        y: p.y - b.top,
+                    };
+                    if msg == WM_KEYDOWN && matches!(w, 27 | 0x25) && !m.groups.is_editing() {
+                        menu.side.clear();
+                        return Ok(());
+                    }
+                    let prev = (
+                        m.groups.scroll,
+                        m.groups.rail_scroll,
+                        m.groups.hot,
+                        m.groups.scroll_hot,
+                        m.groups.scroll_drag.is_some(),
+                        m.groups.is_editing(),
+                    );
+                    let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+                    if let Some(action) = m.groups.input(msg, w, p, ctrl) {
+                        match ops.group(Some(action)) {
+                            GroupOutcome::Refresh {
+                                snapshot,
+                                sync_preview,
+                            } => {
+                                m.groups.apply_snapshot(snapshot, sync_preview);
+                                changed = true;
+                                raised = true;
+                            }
+                            GroupOutcome::Defer(deferred) => {
+                                self.deferred_group = Some(deferred);
+                                menu.cancel();
+                                return Ok(());
+                            }
+                        }
+                    }
+                    let next = (
+                        m.groups.scroll,
+                        m.groups.rail_scroll,
+                        m.groups.hot,
+                        m.groups.scroll_hot,
+                        m.groups.scroll_drag.is_some(),
+                        m.groups.is_editing(),
+                    );
+                    changed |= msg != WM_MOUSEMOVE || prev != next;
+                }
+                menu.side.dragging = m.groups.scroll_drag.is_some();
+            }
+            if changed {
+                win.redraw();
+            }
+            if raised {
+                menu.raise_topmost();
+                win.raise_topmost();
+            }
+            self.window = Some(win);
+            return Ok(());
+        }
         {
             let mut m = win.model.borrow_mut();
             if !self.saving {
@@ -257,6 +361,9 @@ impl Panel {
     }
 
     fn hydrate_model(&mut self, m: &mut Model) {
+        if m.lib == GROUPS_LIB {
+            return;
+        }
         if m.lib == 0 {
             m.thumbs = m
                 .data

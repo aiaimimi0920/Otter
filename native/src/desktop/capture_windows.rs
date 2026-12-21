@@ -47,9 +47,23 @@ unsafe extern "system" fn enumerate<T, F: FnMut(HWND, RECT) -> T>(
     }
     true.into()
 }
-unsafe fn eligible_bounds(hwnd: HWND) -> Option<RECT> {
+pub(super) unsafe fn eligible_bounds(hwnd: HWND) -> Option<RECT> {
     if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
         return None;
+    }
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if (ex & WS_EX_TRANSPARENT.0) != 0 {
+        return None;
+    }
+    if (ex & WS_EX_LAYERED.0) != 0 {
+        let mut alpha = 255u8;
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_ok()
+            && (flags.0 & LWA_ALPHA.0) != 0
+            && alpha == 0
+        {
+            return None;
+        }
     }
     let mut cloaked = 0u32;
     if DwmGetWindowAttribute(

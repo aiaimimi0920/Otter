@@ -289,7 +289,7 @@ fn live_drag_group_lock_and_hide_cancel_active_owner_and_reject_new_drag() {
             workspace
                 .assign_group(&[window.unit_id().clone()], Some(&id))
                 .unwrap();
-            window.sync_groups(&workspace).unwrap();
+            window.sync_groups(&workspace, false).unwrap();
             begin(&window, false);
             workspace
                 .upsert_group(crate::workspace::Group {
@@ -299,7 +299,7 @@ fn live_drag_group_lock_and_hide_cancel_active_owner_and_reject_new_drag() {
                     locked: !hidden,
                 })
                 .unwrap();
-            window.sync_groups(&workspace).unwrap();
+            window.sync_groups(&workspace, false).unwrap();
             assert!(window.state.drag.get().is_none());
             assert_ne!(GetCapture(), window.hwnd);
             let before = client_rect(window.hwnd).unwrap();

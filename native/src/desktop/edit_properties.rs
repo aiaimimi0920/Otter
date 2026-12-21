@@ -23,6 +23,8 @@ pub(in crate::desktop) mod fields;
 pub(in crate::desktop) mod font_picker;
 #[path = "edit_property_menus.rs"]
 mod menus;
+#[path = "edit_property_multi.rs"]
+pub(in crate::desktop) mod multi;
 #[path = "edit_property_preset_capture.rs"]
 mod preset_capture;
 #[path = "edit_property_preset_selection.rs"]
@@ -245,6 +247,8 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         if super::spotlight_blur_input::apply(owner, state, edit.value.as_deref())? {
             return Ok(());
         }
+    } else if multi::handles(id) {
+        multi::execute(&mut state.canvas.borrow_mut(), id);
     } else {
         let mut canvas = state.canvas.borrow_mut();
         apply::value(&mut canvas, id, edit.value.as_deref())?;
@@ -260,6 +264,7 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
 unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
     if state.lifetime.owns(owner) {
         if !translation_hud::handles(id)
+            && !multi::handles(id)
             && !matches!(
                 id,
                 CROP_SEAM_HINT
@@ -276,6 +281,15 @@ unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
         }
         if id == STRENGTH {
             super::blur_input::start(owner, state);
+        }
+        if id == GLOW
+            && state
+                .canvas
+                .borrow()
+                .tool_profiles
+                .brush_highlighter_enabled()
+        {
+            super::local_ocr_job::warm_cache(owner, state);
         }
         super::text_input::inline::sync_active(owner, state);
         super::hit_region::update(owner, state)?;

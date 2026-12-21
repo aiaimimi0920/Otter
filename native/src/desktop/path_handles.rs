@@ -33,6 +33,7 @@ enum Handle {
     Callout(usize),
     Text(usize),
     Point(usize),
+    Bow,
     Extend(bool),
     Shape(usize),
 }
@@ -130,17 +131,22 @@ impl Canvas {
                             if source.tool != Tool::Bezier {
                                 return None;
                             }
-                            crate::bezier_geometry::extension_handles(&source.points).and_then(
-                                |points| {
-                                    points
-                                        .iter()
-                                        .position(|p| {
-                                            (p.x - local.x).hypot(p.y - local.y)
-                                                <= 6.0 / self.viewport.scale
+                            let tol = 6.5 / self.viewport.scale;
+                            crate::bezier_geometry::midpoint(&source.points)
+                                .filter(|p| (p.x - local.x).hypot(p.y - local.y) <= tol)
+                                .map(|_| Handle::Bow)
+                                .or_else(|| {
+                                    crate::bezier_geometry::extension_handles(&source.points)
+                                        .and_then(|points| {
+                                            points
+                                                .iter()
+                                                .position(|p| {
+                                                    (p.x - local.x).hypot(p.y - local.y)
+                                                        <= 6.0 / self.viewport.scale
+                                                })
+                                                .map(|side| Handle::Extend(side == 0))
                                         })
-                                        .map(|side| Handle::Extend(side == 0))
-                                },
-                            )
+                                })
                         })
                 })
         };
@@ -192,6 +198,7 @@ impl Canvas {
                 source.preview_line_endpoint(handle, point)
             }
             Handle::Point(handle) => source.preview_bezier_handle(handle, point),
+            Handle::Bow => source.preview_bezier_bow(point),
             Handle::Extend(from_start) => source.preview_extend_bezier(point, from_start),
         };
         match preview {
@@ -239,6 +246,7 @@ impl Canvas {
             Handle::Point(handle) => self
                 .editor
                 .move_bezier_handle(drag.index, handle, drag.point),
+            Handle::Bow => self.editor.move_bezier_bow(drag.index, drag.point),
             Handle::Extend(from_start) => self
                 .editor
                 .extend_bezier(drag.index, drag.point, from_start),
@@ -419,6 +427,29 @@ pub(super) unsafe fn draw(
     }
     if stroke.tool != Tool::Bezier {
         return;
+    }
+    if let Some(mid) = crate::bezier_geometry::midpoint(&stroke.points) {
+        let pt = convert(mid);
+        brush.SetColor(&D2D1_COLOR_F {
+            r: 0.85,
+            g: 1.0,
+            b: 0.22,
+            a: 1.0,
+        });
+        target.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: pt,
+                radiusX: 4.5,
+                radiusY: 4.5,
+            },
+            brush,
+        );
+        brush.SetColor(&D2D1_COLOR_F {
+            r: 0.1,
+            g: 0.8,
+            b: 1.0,
+            a: 1.0,
+        });
     }
     if let Some(handles) = crate::bezier_geometry::extension_handles(&stroke.points) {
         for handle in handles {

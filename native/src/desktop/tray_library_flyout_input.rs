@@ -34,6 +34,7 @@ pub(super) struct Model {
     pub scroll_drag: Option<(i32, i32)>,
     pub thumbs: Vec<(usize, Thumbnail)>,
     pub busy: bool,
+    pub groups: crate::desktop::tray_groups_flyout::GroupModel,
 }
 #[derive(Clone, Copy)]
 pub(super) struct ScrollBar {

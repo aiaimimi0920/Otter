@@ -193,6 +193,7 @@ pub fn restore_with_resources(
         ) {
             text::append(&mut editor, element, kind, &mut measure)?;
             apply_clip(&mut editor, clip)?;
+            apply_group_id(&mut editor, element)?;
             ids.push(id.to_owned());
             continue;
         }
@@ -384,6 +385,7 @@ pub fn restore_with_resources(
                 .map_err(|_| Error::Geometry)?;
         }
         apply_clip(&mut editor, clip)?;
+        apply_group_id(&mut editor, element)?;
         ids.push(id.to_owned());
     }
     Ok(Restored {
@@ -425,6 +427,14 @@ fn apply_clip(editor: &mut Editor, clip: Option<crate::crop_geometry::Rect>) -> 
         editor
             .restore_visual_clip(clip)
             .map_err(|_| Error::Geometry)?;
+    }
+    Ok(())
+}
+
+fn apply_group_id(editor: &mut Editor, element: &Value) -> Result<(), Error> {
+    if let Some(raw) = element.get("groupId") {
+        let gid = raw.as_u64().filter(|&v| v > 0).ok_or(Error::Shape)?;
+        editor.restore_group_id(gid).map_err(|_| Error::Shape)?;
     }
     Ok(())
 }

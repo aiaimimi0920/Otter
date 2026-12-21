@@ -5,6 +5,7 @@ fn row() -> Row {
         key: 0,
         deletable: false,
         thumbnail: None,
+        accent: None,
         label: "&打开 && 编辑\tCtrl+O".into(),
         enabled: true,
         checked: false,

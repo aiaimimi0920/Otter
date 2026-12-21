@@ -201,7 +201,7 @@ pub(super) unsafe fn refresh(ui: &Ui) -> Result<()> {
 }
 pub(super) unsafe fn refresh_at(ui: &Ui, translated: bool) -> Result<()> {
     keyboard::reconcile(ui);
-    if ui.capturing() {
+    if ui.frozen() {
         ui.redraw_after_capture.set(true);
         ui.cancel();
         return Ok(());
@@ -219,6 +219,10 @@ pub(super) unsafe fn refresh_drawing(ui: &Ui) -> Result<()> {
     if ui.nodes.borrow().is_empty() {
         ui.surface.borrow_mut().take();
         hide(ui);
+        return Ok(());
+    }
+    if ui.frozen() {
+        ui.redraw_after_capture.set(true);
         return Ok(());
     }
     if ui.blocked() {
@@ -306,6 +310,10 @@ pub(super) unsafe fn refresh_drawing(ui: &Ui) -> Result<()> {
         WDA_NONE
     };
     affinity_if_changed(drawing, affinity)?;
+    if ui.frozen() {
+        ui.redraw_after_capture.set(true);
+        return Ok(());
+    }
     if ui.blocked() {
         hide(ui);
         return Ok(());

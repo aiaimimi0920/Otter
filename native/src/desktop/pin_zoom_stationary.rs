@@ -11,6 +11,7 @@ pub(in crate::desktop) fn active(state: &State) -> bool {
 pub(in crate::desktop) fn eligible(state: &State) -> bool {
     if crate::desktop::pin_image_wipe::active(state)
         || crate::desktop::pin_palette_dock::opened(state)
+        || crate::desktop::pin_edge_hide::docked(state)
     {
         return false;
     }

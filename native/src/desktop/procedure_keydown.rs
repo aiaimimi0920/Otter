@@ -101,6 +101,54 @@ pub(super) unsafe fn dispatch(
         );
         return LRESULT(0);
     }
+    let (is_select, pinned) = {
+        let canvas = state.canvas.borrow();
+        (canvas.tool == crate::editor::Tool::Select, canvas.pinned)
+    };
+    if is_select && control && key == 0x47 && GetKeyState(VK_MENU.0 as i32) >= 0 {
+        let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+        let changed = super::super::edit_properties::multi::group_shortcut(
+            &mut state.canvas.borrow_mut(),
+            shift,
+        );
+        if changed {
+            super::super::tool_panel::refresh(hwnd);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        return LRESULT(0);
+    }
+    if GetKeyState(VK_LWIN.0 as i32) >= 0 && GetKeyState(VK_RWIN.0 as i32) >= 0 {
+        if let Ok(vk) = u8::try_from(key) {
+            let modifiers = [
+                (VK_MENU, crate::shortcut_policy::ALT),
+                (VK_CONTROL, crate::shortcut_policy::CTRL),
+                (VK_SHIFT, crate::shortcut_policy::SHIFT),
+            ]
+            .iter()
+            .fold(0, |bits, (k, bit)| {
+                if GetKeyState(k.0 as i32) < 0 {
+                    bits | bit
+                } else {
+                    bits
+                }
+            });
+            let pressed = crate::shortcut_policy::Chord { key: vk, modifiers };
+            if state.shortcut_policy.borrow().chord("pin.group-new") == Some(pressed) {
+                if lp.0 & (1 << 30) == 0
+                    && pinned
+                    && !state.group_locked.get()
+                    && !state.group_hidden.get()
+                {
+                    let _ = super::super::group_menu::execute(
+                        hwnd,
+                        state,
+                        super::super::group_menu::CREATE,
+                    );
+                }
+                return LRESULT(0);
+            }
+        }
+    }
     // Esc delivered to the canvas always cancels; a still-held Ctrl must not suppress it.
     let handled = key == 0x1B
         || if control {

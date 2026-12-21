@@ -15,7 +15,7 @@ pub(super) enum Delivery {
         origin: POINT,
         meta: Option<crate::desktop::capture_window_meta::Meta>,
         edit: bool,
-        remember_rect: bool,
+        remember_rect: Option<RECT>,
     },
 }
 pub(super) fn recording_context(
@@ -87,20 +87,37 @@ pub(super) unsafe fn prepare(
     state: &State,
     selected: SelectedCapture,
 ) -> Result<Option<Delivery>> {
-    let (screen, intent) = (selected.screen, selected.intent);
-    let remember_rect = selected.boolean_mask.is_none();
+    let intent = selected.intent;
+    let remember_rect = selected.boolean_mask.is_none().then_some(selected.screen);
+    let wincap = state.interaction_extras.get().window_capture;
+    let (clean_target, screen) = crate::desktop::capture_window_clean::resolve_selection(
+        wincap,
+        selected.boolean_mask.is_some(),
+        selected.window_target,
+        selected.screen,
+    );
     let mask = std::cell::Cell::new(selected.boolean_mask);
     let mode = crate::capture_dynamic::Mode::parse(
         std::env::var("OTTER_CAPTURE_DYNAMIC_RANGE").ok().as_deref(),
     );
     // The selector (and any replacement confirmation) must leave the compositor before sampling.
     crate::desktop::smoke_timing::run("capture-release-flush", || DwmFlush())?;
+    let clean = clean_target.is_some();
+    let shadow = clean && wincap.soft_shadow;
     let mut delivery = prepare_with(
         screen,
+        clean,
         intent,
         || {
             crate::desktop::smoke_timing::run("capture-acquire-preview", || {
-                capture_boolean_mask_delivery::wait_quick_masked(hwnd, screen, mode, mask.take())
+                capture_boolean_mask_delivery::wait_quick_selection(
+                    hwnd,
+                    screen,
+                    mode,
+                    mask.take(),
+                    clean_target,
+                    wincap.soft_shadow,
+                )
             })
             .map_err(|error| Error::new(E_FAIL, error))
         },
@@ -119,18 +136,21 @@ pub(super) unsafe fn prepare(
                 screen.bottom.abs_diff(screen.top),
             );
             crate::desktop::smoke_timing::run("capture-acquire-and-stage", || {
-                capture_boolean_mask_delivery::wait_cached_masked(
+                let req = crate::desktop::capture::CachedRequest {
+                    screen,
+                    mode,
+                    standard_region: true,
+                    gain: 1.0,
+                    profile,
+                    stem: "Otter_hdr_capture".into(),
+                    policy: state.cache_policy.get(),
+                };
+                capture_boolean_mask_delivery::wait_cached_selection(
                     hwnd,
-                    crate::desktop::capture::CachedRequest {
-                        screen,
-                        mode,
-                        standard_region: true,
-                        gain: 1.0,
-                        profile,
-                        stem: "Otter_hdr_capture".into(),
-                        policy: state.cache_policy.get(),
-                    },
+                    req,
                     mask.take(),
+                    clean_target,
+                    wincap.soft_shadow,
                 )
             })
             .map(|result| result.map(|prepared| (prepared, meta)))
@@ -139,15 +159,18 @@ pub(super) unsafe fn prepare(
     )?;
     if let Some(Delivery::Prepared {
         remember_rect: remember,
+        origin,
         ..
     }) = &mut delivery
     {
         *remember = remember_rect;
+        *origin = crate::desktop::capture_window_clean::pin_origin(screen, clean, shadow);
     }
     Ok(delivery)
 }
 fn prepare_with(
     screen: RECT,
+    clean: bool,
     intent: Intent,
     direct: impl FnOnce() -> Result<Option<crate::capture_dynamic::Outcome>>,
     document: impl FnOnce(
@@ -171,17 +194,19 @@ fn prepare_with(
                     origin,
                     meta,
                     edit: intent == Intent::PinAndEdit,
-                    remember_rect: true,
+                    remember_rect: Some(screen),
                 }),
             )
         }
         Intent::CopyOnly | Intent::ExportDialog | Intent::SilentOcr | Intent::QuickSave => {
             direct()?
                 .map(|outcome| {
-                    let frame = outcome
-                        .frame
-                        .into_checked_preview(screen)
-                        .map_err(|_| Error::new(E_INVALIDARG, "Invalid capture preview"))?;
+                    let frame = crate::desktop::capture_window_clean::checked_preview(
+                        outcome.frame,
+                        screen,
+                        clean,
+                    )
+                    .map_err(|_| Error::new(E_INVALIDARG, "Invalid capture preview"))?;
                     let image = Image {
                         width: frame.width,
                         height: frame.height,
@@ -276,7 +301,7 @@ mod tests {
                     origin: POINT::default(),
                     meta: None,
                     edit: false,
-                    remember_rect: true,
+                    remember_rect: None,
                 }))
             })
             .unwrap();
@@ -322,7 +347,7 @@ mod tests {
                     origin: POINT { x: -30, y: 10 },
                     meta: None,
                     edit: false,
-                    remember_rect: true,
+                    remember_rect: None,
                 }))
             })
             .unwrap();
@@ -359,6 +384,7 @@ mod tests {
                     |selected| {
                         prepare_with(
                             selected.screen,
+                            false,
                             selected.intent,
                             || panic!("not a flat output"),
                             |_| Ok(Some((prepared(), None))),
@@ -467,27 +493,12 @@ mod tests {
                     origin: POINT::default(),
                     meta: None,
                     edit: false,
-                    remember_rect: true,
+                    remember_rect: None,
                 }))
             });
             assert!(result.is_err());
             assert!(state.open_job.borrow().is_none());
             assert!(state.new_pin.borrow().is_none());
         }
-    }
-    #[test]
-    fn selected_rectangle_keeps_physical_negative_coordinates_and_rejects_overflow() {
-        assert_eq!(
-            screen(POINT { x: -1920, y: -200 }, 300, 400).unwrap(),
-            RECT {
-                left: -1920,
-                top: -200,
-                right: -1620,
-                bottom: 200
-            }
-        );
-        assert!(screen(POINT { x: i32::MAX, y: 0 }, 1, 1).is_err());
-        assert!(screen(POINT { x: 0, y: i32::MAX }, 1, 1).is_err());
-        assert!(screen(POINT::default(), 0, 1).is_err());
     }
 }

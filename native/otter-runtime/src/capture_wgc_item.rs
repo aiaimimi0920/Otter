@@ -58,6 +58,60 @@ pub(super) fn capture_item<T>(
     drop(device);
     Ok(output)
 }
+/// Window-specific WGC acquisition: tolerates `ContentSize != item.Size()` (DWM extended frame vs
+/// `GetWindowRect`), suppresses the Win11 yellow capture border best-effort, and passes the actual
+/// `ContentSize` alongside the texture so callers can crop invisible Win32 resize borders.
+pub(super) fn capture_window_item<T>(
+    item: &GraphicsCaptureItem,
+    size: SizeInt32,
+    format: Format,
+    cancel: &AtomicBool,
+    consume: impl FnOnce(
+        &ID3D11DeviceContext,
+        &ID3D11Texture2D,
+        SizeInt32,
+    ) -> Result<T, capture_readback::Error>,
+) -> Result<T, Error> {
+    check(cancel)?;
+    let _pool_budget = crate::pixels::reserve(pool_bytes(size, format)?).ok_or(Error::Budget)?;
+    check(cancel)?;
+    let (device, context, winrt) = device().map_err(Error::Api)?;
+    let mut resources = lifetime::Resources::default();
+    let pixel_format = match format {
+        Format::Fp16 => DirectXPixelFormat::R16G16B16A16Float,
+        Format::Bgra8 => DirectXPixelFormat::B8G8R8A8UIntNormalized,
+    };
+    resources.pool =
+        Some(factory::pool(&winrt, pixel_format, POOL_FRAMES, size).map_err(Error::Api)?);
+    let pool = resources.pool.as_ref().unwrap();
+    resources.session = Some(pool.CreateCaptureSession(item).map_err(Error::Api)?);
+    let session = resources.session.as_ref().unwrap();
+    let _ = session.SetIsBorderRequired(false);
+    session
+        .SetIsCursorCaptureEnabled(false)
+        .map_err(Error::Api)?;
+    check(cancel)?;
+    session.StartCapture().map_err(Error::Api)?;
+    let frame = lifetime::Frame(wait(cancel, Duration::from_secs(1), || {
+        pending(pool.TryGetNextFrame())
+    })?);
+    check(cancel)?;
+    let content = frame.0.ContentSize().map_err(Error::Api)?;
+    let surface = frame.0.Surface().map_err(Error::Api)?;
+    let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(Error::Api)?;
+    let texture: ID3D11Texture2D = unsafe { access.GetInterface().map_err(Error::Api)? };
+    let output = consume(&context, &texture, content).map_err(Error::Readback)?;
+    check(cancel)?;
+    drop(texture);
+    drop(access);
+    drop(surface);
+    drop(frame);
+    drop(resources);
+    drop(winrt);
+    drop(context);
+    drop(device);
+    Ok(output)
+}
 pub(super) fn device() -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext, IDirect3DDevice)>
 {
     unsafe {

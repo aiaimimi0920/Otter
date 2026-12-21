@@ -89,6 +89,12 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
             preferences_window::create_window(HWND::default(), Page::General, None, draft())
                 .unwrap();
         let _guard = crate::desktop::Window(hwnd);
+        let mut affinity = u32::MAX;
+        GetWindowDisplayAffinity(hwnd, &mut affinity).unwrap();
+        assert_eq!(
+            affinity, WDA_NONE.0,
+            "PreferencesWindow must remain capturable during screenshots"
+        );
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         for language in [DisplayLanguage::English, DisplayLanguage::SimplifiedChinese] {
             ui_text::set_language(language);
@@ -144,12 +150,6 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
 }
 
 const DRIVE: u32 = WM_APP + 631;
-struct Probe {
-    watermark: bool,
-    dpi: u32,
-    modal: std::cell::Cell<HWND>,
-    passed: std::cell::Cell<bool>,
-}
 
 unsafe extern "system" fn drive(
     owner: HWND,
@@ -157,56 +157,14 @@ unsafe extern "system" fn drive(
     wp: WPARAM,
     lp: LPARAM,
     _id: usize,
-    data: usize,
+    _data: usize,
 ) -> LRESULT {
     if msg != DRIVE {
         return DefSubclassProc(owner, msg, wp, lp);
     }
     if wp.0 != 0 {
         SendMessageW(owner, wp.0 as u32, None, None);
-        return LRESULT(0);
     }
-    let probe = &*(data as *const Probe);
-    let mut current = GetTopWindow(None);
-    while let Ok(child) = current {
-        if GetWindow(child, GW_OWNER).ok() == Some(owner) && IsWindowVisible(child).as_bool() {
-            probe.modal.set(child);
-            let (w, h) = if probe.watermark {
-                (620, 524)
-            } else {
-                (580, 504)
-            };
-            let mut valid = !IsWindowEnabled(owner).as_bool() && resize(child, probe.dpi, w, h);
-            if probe.watermark {
-                use preferences_watermark_modal_layout::{WHit, WLayout};
-                let ptr = GetWindowLongPtrW(child, GWLP_USERDATA)
-                    as *mut preferences_watermark_modal::ModalHost;
-                if ptr.is_null() {
-                    valid = false;
-                } else {
-                    let mut rc = RECT::default();
-                    let _ = GetClientRect(child, &mut rc);
-                    for i in [1, 2, 0] {
-                        let layout = WLayout::compute((*ptr).tab, &(*ptr).mark, rc, (*ptr).dpi);
-                        if let Some(r) = layout.rect_of(WHit::Tab(i)) {
-                            let xy = ((r.top + r.bottom) / 2) << 16 | ((r.left + r.right) / 2);
-                            SendMessageW(child, WM_LBUTTONDOWN, None, Some(LPARAM(xy as isize)));
-                            let _ = UpdateWindow(child);
-                            valid &= (*ptr).tab == i as u8;
-                        } else {
-                            valid = false;
-                        }
-                    }
-                }
-            }
-            probe.passed.set(valid);
-            SendMessageW(child, WM_CLOSE, None, None);
-            return LRESULT(0);
-        }
-        current = GetWindow(child, GW_HWNDNEXT);
-    }
-    // Never panic across the native callback or leave a failed fixture waiting for input.
-    PostQuitMessage(1);
     LRESULT(0)
 }
 
@@ -216,28 +174,46 @@ unsafe fn cycle(dpi: u32) {
     let guard = crate::desktop::Window(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     assert!(resize(hwnd, dpi, WIN_W, WIN_H));
+    assert!(GetWindow(hwnd, GW_OWNER).unwrap_or_default().0.is_null());
     for watermark in [false, true] {
-        let probe = Probe {
-            watermark,
-            dpi,
-            modal: Default::default(),
-            passed: Default::default(),
-        };
-        assert!(
-            SetWindowSubclass(hwnd, Some(drive), 1, std::ptr::from_ref(&probe) as usize).as_bool()
-        );
-        PostMessageW(Some(hwnd), DRIVE, WPARAM(0), LPARAM(0)).unwrap();
-        let config = if watermark {
-            Hit::WmConfig
+        if watermark {
+            let sheet = preferences_watermark_modal::Sheet::open(hwnd, &host.state.draft.watermark)
+                .unwrap();
+            let child = sheet.hwnd();
+            assert!(!IsWindowEnabled(hwnd).as_bool());
+            assert!(resize(child, dpi, 620, 524));
+            use preferences_watermark_modal_layout::{WHit, WLayout};
+            let ptr = GetWindowLongPtrW(child, GWLP_USERDATA)
+                as *mut preferences_watermark_modal::ModalHost;
+            assert!(!ptr.is_null());
+            let mut rc = RECT::default();
+            let _ = GetClientRect(child, &mut rc);
+            for i in [1, 2, 0] {
+                let layout = WLayout::compute((*ptr).tab, &(*ptr).mark, rc, (*ptr).dpi);
+                let r = layout.rect_of(WHit::Tab(i)).unwrap();
+                let xy = ((r.top + r.bottom) / 2) << 16 | ((r.left + r.right) / 2);
+                SendMessageW(child, WM_LBUTTONDOWN, None, Some(LPARAM(xy as isize)));
+                let _ = UpdateWindow(child);
+                assert_eq!((*ptr).tab, i as u8);
+            }
+            SendMessageW(child, WM_CLOSE, None, None);
+            assert!(sheet.is_done());
+            drop(sheet);
+            assert!(!IsWindow(Some(child)).as_bool());
         } else {
-            Hit::BeautifyConfig
-        };
-        host.handle_hit(hwnd, config, RECT::default());
-        let (hit, _) = host.pending_popup.take().unwrap();
-        preferences_window_edits::configure(hwnd, &mut *host, hit);
-        assert!(RemoveWindowSubclass(hwnd, Some(drive), 1).as_bool());
-        assert!(probe.passed.get(), "watermark={watermark} dpi={dpi}");
-        assert!(!IsWindow(Some(probe.modal.get())).as_bool());
+            let sheet = preferences_beautify_modal::Sheet::open(
+                hwnd,
+                &host.state.draft.general.beautify_presets,
+            )
+            .unwrap();
+            let child = sheet.hwnd();
+            assert!(!IsWindowEnabled(hwnd).as_bool());
+            assert!(resize(child, dpi, 580, 546));
+            SendMessageW(child, WM_CLOSE, None, None);
+            assert!(sheet.is_done());
+            drop(sheet);
+            assert!(!IsWindow(Some(child)).as_bool());
+        }
         assert!(IsWindowEnabled(hwnd).as_bool());
     }
     let rc = RECT {

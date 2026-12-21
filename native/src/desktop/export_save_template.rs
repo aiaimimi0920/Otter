@@ -60,7 +60,7 @@ pub(super) struct CardLayout {
 pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
     let c1_h = (if flags.lossy { 68 } else { 40 }) + flags.zoom_height;
     let beautify_y = 30 + c1_h + 5;
-    let c2_h = if flags.beautify { 142 } else { 30 };
+    let c2_h = if flags.beautify { 174 } else { 30 };
     let wm_y = beautify_y + c2_h + 5;
     let c3_h = if flags.lsb_hint { 50 } else { 25 };
     let dest_y = wm_y + c3_h;

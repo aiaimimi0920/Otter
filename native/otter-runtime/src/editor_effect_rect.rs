@@ -1,10 +1,27 @@
 //! Rectangle redactions retain their four perimeter vertices through arbitrary
 //! document transforms. They never fall back to a polyline mask.
 use super::*;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RedactionFill {
+    Solid(Color),
+    Mosaic { cell: f32 },
+}
+
 impl Editor {
-    /// Commit reviewed OCR lines as one undoable edit. Build private drafts so
-    /// invalid geometry or ID exhaustion cannot partially alter the document.
+    /// Commit reviewed OCR lines as one undoable solid-black edit.
     pub fn redact_rectangles(&mut self, regions: &[(Point, Point)]) -> Result<bool, EditError> {
+        let styled: Vec<_> = regions
+            .iter()
+            .map(|&(a, b)| (a, b, RedactionFill::Solid(Color(0, 0, 0))))
+            .collect();
+        self.redact_rectangles_styled(&styled)
+    }
+
+    /// Commit reviewed redactions with explicit irreversible fill styles as one atomic undo entry.
+    pub fn redact_rectangles_styled(
+        &mut self,
+        regions: &[(Point, Point, RedactionFill)],
+    ) -> Result<bool, EditError> {
         if regions.is_empty() || self.draft.is_some() {
             return Ok(false);
         }
@@ -16,8 +33,20 @@ impl Editor {
         }
         let mut prepared = Vec::with_capacity(regions.len());
         let mut builder = Editor::default();
-        builder.set_style(StrokeStyle::default().with_solid_mask(Some(Color(0, 0, 0))));
-        for &(start, end) in regions {
+        for &(start, end, fill) in regions {
+            let style = match fill {
+                RedactionFill::Solid(color) => StrokeStyle::default().with_solid_mask(Some(color)),
+                RedactionFill::Mosaic { cell } => {
+                    if !cell.is_finite() || cell < 2.0 {
+                        return Err(EditError::InvalidPoint);
+                    }
+                    StrokeStyle::default()
+                        .with_solid_mask(None)
+                        .with_mosaic_cell_value(cell.round())
+                        .ok_or(EditError::InvalidPoint)?
+                }
+            };
+            builder.set_style(style);
             builder.begin(Tool::Mosaic, start)?;
             builder.snap_effect_rect(start, end)?;
             prepared.push(builder.draft.take().ok_or(EditError::InvalidPoint)?);

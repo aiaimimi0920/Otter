@@ -28,21 +28,35 @@ impl Availability {
     }
     pub(super) fn capture(state: &State) -> Option<Self> {
         let canvas = state.canvas.try_borrow().ok()?;
-        Self::read(state, &canvas)
+        Self::read_with(state, &canvas, false)
+    }
+    pub(super) fn hotkey_capture(state: &State) -> Option<Self> {
+        let canvas = state.canvas.try_borrow().ok()?;
+        Self::read_with(state, &canvas, true)
     }
     pub(super) fn read(state: &State, canvas: &Canvas) -> Option<Self> {
+        Self::read_with(state, canvas, false)
+    }
+    fn read_with(state: &State, canvas: &Canvas, allow_popup: bool) -> Option<Self> {
         let image = canvas.image.is_some() || state.resolved_display.try_borrow().ok()?.is_some();
         let target = if canvas.tool == Tool::Select {
             canvas.selected_index().is_some() || canvas.selected_group().is_some()
         } else {
             !canvas.editor.elements().is_empty()
         };
-        let busy = state.file_dialog.get()
+        let file_busy = state.file_dialog.get()
+            && !(allow_popup && state.modals.is_popup_flag(&state.file_dialog));
+        let busy = file_busy
             || state.open_job.try_borrow().ok()?.is_some()
             || state.erase_job.try_borrow().ok()?.is_busy()
             || state.crop_job.try_borrow().ok()?.is_some()
             || state.rasterize_job.try_borrow().ok()?.is_some()
             || state.resize_job.try_borrow().ok()?.is_busy();
+        let available = if allow_popup {
+            super::capture_input::hotkey_available(state)
+        } else {
+            super::capture_input::exclusive_available(state)
+        };
         Some(Self {
             static_lens: !state.live_pin.get()
                 && !canvas.live_pin
@@ -50,8 +64,7 @@ impl Availability {
                 && state.resolved_display.try_borrow().ok()?.is_none(),
             locked: state.group_locked.get(),
             minified: canvas.minified.is_some(),
-            capture_blocked: !super::capture_input::exclusive_available(state)
-                || state.new_pin.try_borrow().ok()?.is_some(),
+            capture_blocked: !available || state.new_pin.try_borrow().ok()?.is_some(),
             blur_tool: canvas.tool == Tool::Blur,
             mosaic_tool: canvas.tool == Tool::Mosaic && !canvas.tool_profiles.solid_redact,
             selected_blur: super::blur_input::selected_strength(canvas).is_some(),
@@ -70,6 +83,7 @@ impl Availability {
                 menu::OPEN
                     | menu::EXPORT
                     | super::copy_job::COMMAND
+                    | super::copy_job::COMMAND_BEAUTIFIED
                     | super::capture_input::NEW_PIN
                     | super::capture_input::FROZEN
                     | super::capture_input::NEW_FULL_PIN
@@ -116,7 +130,9 @@ impl Availability {
             | super::capture_input::SILENT_OCR
             | super::capture_input::QUICK_SAVE => !self.capture_blocked,
             menu::EXPORT => self.image && !self.exporting,
-            super::copy_job::COMMAND => self.image && !self.copying,
+            super::copy_job::COMMAND | super::copy_job::COMMAND_BEAUTIFIED => {
+                self.image && !self.copying
+            }
             menu::APPLY_STYLE => self.image && self.target,
             super::blur_numeric::COMMAND => self.image && self.selected_blur,
             super::blur_default::COMMAND => self.image && self.blur_tool,

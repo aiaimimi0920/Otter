@@ -59,6 +59,7 @@ impl Fixture {
     fn plan(&self) -> file_plan::Plan {
         file_plan::Plan {
             zoom: None,
+            beautify: None,
             root: self.root.clone(),
             stem: "复制🙂".into(),
             policy: Default::default(),

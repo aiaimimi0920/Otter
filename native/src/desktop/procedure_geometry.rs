@@ -94,7 +94,9 @@ pub(super) unsafe fn should_refresh_tool_panel(hwnd: HWND, msg: u32, lp: LPARAM)
 // System dragging uses only the attached windows' existing geometry-following path. Preserve default message dispatch and queued wakes,
 // but they must not repeatedly recalculate tool/settings fields; size, DPI, task, and drag-end refreshes remain unchanged.
 pub(super) unsafe fn drag_position_only(state: &State, msg: u32, lp: LPARAM) -> bool {
-    if !crate::desktop::pin_window::animation::moving(state) {
+    if !crate::desktop::pin_window::animation::moving(state)
+        && !crate::desktop::pin_edge_hide::animating(state)
+    {
         return false;
     }
     match msg {
@@ -116,6 +118,9 @@ pub(super) unsafe fn before_dispatch(
     lp: LPARAM,
 ) -> Option<LRESULT> {
     crate::desktop::pin_shake_input::observe(hwnd, state, msg, wp);
+    if let Some(res) = crate::desktop::pin_edge_hide::observe(hwnd, state, msg, wp) {
+        return Some(res);
+    }
     crate::desktop::pin_window::preview::click_dispatch(hwnd, state, msg, wp, lp)
         .or_else(|| crate::desktop::pin_window::animation::dispatch(hwnd, state, msg, wp))
         .or_else(|| crate::desktop::session_end::dispatch(hwnd, state, msg, wp, lp))

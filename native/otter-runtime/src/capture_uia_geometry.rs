@@ -178,25 +178,31 @@ impl Scanner {
         }
         Err(deny())
     }
-    /// Do not hide the overlay or forward mouse events. Descend only into a
-    /// containing branch of the window cached before showing the selector.
+    /// Do not hide the overlay or forward mouse events. Descend into the tightest
+    /// containing branch of the window cached before showing the selector so
+    /// full-window backdrop siblings do not mask actual UI controls underneath.
     unsafe fn under_overlay(
         &self,
         mut node: IUIAutomationElement,
         walker: &IUIAutomationTreeWalker,
         req: Request,
     ) -> Result<Vec<Rect>> {
+        let area_of = |[l, t, r, b]: Rect| -> i64 {
+            (i64::from(r) - i64::from(l)).max(0) * (i64::from(b) - i64::from(t)).max(0)
+        };
         let mut path = vec![geometry(&node, req.pid)?];
-        let mut remaining = 64;
+        let mut remaining = 192usize;
         while path.len() < MAX_DEPTH && remaining > 0 {
             let Ok(mut sibling) = walker.GetFirstChildElementBuildCache(&node, &self.cache) else {
                 break;
             };
-            let next = loop {
-                if remaining == 0 {
-                    break None;
-                }
+            let parent_area = path.last().copied().map(area_of).unwrap_or(i64::MAX);
+            let mut best: Option<(IUIAutomationElement, Rect, i64)> = None;
+            let mut level_steps = 48usize;
+            let mut post_tight_hits = 0usize;
+            while remaining > 0 && level_steps > 0 {
                 remaining -= 1;
+                level_steps -= 1;
                 if sibling.CachedProcessId()? == req.pid as i32 {
                     let r = sibling.CachedBoundingRectangle()?;
                     let bounds = [r.left, r.top, r.right, r.bottom];
@@ -204,16 +210,28 @@ impl Scanner {
                         if sibling.CachedIsPassword()?.as_bool() {
                             return Err(deny());
                         }
-                        break Some((sibling, bounds));
+                        let area = area_of(bounds);
+                        if area > 0 && best.as_ref().is_none_or(|(_, _, ba)| area < *ba) {
+                            best = Some((sibling.clone(), bounds, area));
+                            post_tight_hits = 0;
+                        }
+                    }
+                }
+                if let Some((_, _, ba)) = &best {
+                    if *ba <= parent_area / 4 {
+                        post_tight_hits += 1;
+                        if post_tight_hits >= 10 {
+                            break;
+                        }
                     }
                 }
                 let Ok(other) = walker.GetNextSiblingElementBuildCache(&sibling, &self.cache)
                 else {
-                    break None;
+                    break;
                 };
                 sibling = other;
-            };
-            let Some((child, r)) = next else { break };
+            }
+            let Some((child, r, _)) = best else { break };
             node = child;
             path.push(r);
         }

@@ -169,12 +169,28 @@ pub(in crate::desktop) fn compose_scaled(
     if checked_image_bytes(inner.width, inner.height) != Some(inner.pixels.len()) {
         return Err(Error::new(E_INVALIDARG, "Invalid beautify source"));
     }
-    let canvas = otter_core::beautify_layout::Canvas::fit(
-        (inner.width, inner.height),
-        settings.padding,
-        header,
-        settings.ratio,
-    )
+    let canvas = if settings.auto_balance {
+        let offset = otter_core::beautify_balance::compute_balance_offset(
+            &inner.pixels,
+            inner.width,
+            inner.height,
+            settings.padding,
+        );
+        otter_core::beautify_balance::fit_balanced(
+            (inner.width, inner.height),
+            settings.padding,
+            header,
+            settings.ratio,
+            offset,
+        )
+    } else {
+        otter_core::beautify_layout::Canvas::fit(
+            (inner.width, inner.height),
+            settings.padding,
+            header,
+            settings.ratio,
+        )
+    }
     .ok_or_else(|| Error::new(E_INVALIDARG, "Beautify dimensions exceed pixel limits"))?;
     let (width, height) = (canvas.width, canvas.height);
     let (mut bytes, lease) = allocate((width, height))?;

@@ -28,7 +28,7 @@ use crate::{
 pub(super) use drag::png_with_opacity;
 #[path = "export_source_resolution.rs"]
 pub(super) mod source_resolution;
-pub(super) use raw::{png_checkpoint, png_raw, png_straight_bgra};
+pub(super) use raw::{clipboard_raw, png_checkpoint, png_raw, png_straight_bgra};
 use std::{io::Write, path::Path};
 #[cfg(test)]
 pub(super) use tests::decode_png;

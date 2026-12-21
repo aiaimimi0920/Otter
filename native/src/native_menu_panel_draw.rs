@@ -119,17 +119,13 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
             let layout = columns::columns_with(rect, data.dpi, shortcut_width, data.slim.get());
             let (label, shortcut) = content.parts();
             SelectObject(dc, data.fonts.object(false));
+            let bg = if row.focused && row.enabled {
+                0x2c2218
+            } else {
+                0x18120e
+            };
             if let Some(image) = &row.thumbnail {
-                if !thumbnail::draw(
-                    dc,
-                    layout.mark,
-                    image,
-                    if row.focused && row.enabled {
-                        0x2c2218
-                    } else {
-                        0x18120e
-                    },
-                ) {
+                if !thumbnail::draw(dc, layout.mark, image, bg) {
                     data.failed.set(true);
                 }
             } else if row.checked {
@@ -144,11 +140,85 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
             if row.submenu {
                 text(dc, &mut ['›' as u16], layout.arrow, DT_CENTER | DT_NOPREFIX);
             }
+            let mut label_rect = layout.label;
+            if let Some(rgb) = row.accent.filter(|_| row.thumbnail.is_none()) {
+                let dot_d = font::scaled(7, data.dpi).clamp(5, 28);
+                let dot_gap = font::scaled(7, data.dpi).max(4);
+                if label_rect.right - label_rect.left >= dot_d {
+                    let cy = (label_rect.top + label_rect.bottom) / 2;
+                    draw_accent_dot(dc, label_rect.left, cy, dot_d, rgb, bg, row.enabled);
+                    label_rect.left = (label_rect.left + dot_d + dot_gap).min(label_rect.right);
+                }
+            }
             SelectObject(dc, data.fonts.object(row.default));
-            text(dc, label, layout.label, DT_LEFT);
+            text(dc, label, label_rect, DT_LEFT);
         }
         data.paints.set(data.paints.get().saturating_add(1));
     }
+}
+
+unsafe fn draw_accent_dot(
+    dc: HDC,
+    left: i32,
+    cy: i32,
+    diameter: i32,
+    rgb: u32,
+    bg_bgr: u32,
+    enabled: bool,
+) {
+    let d = diameter.clamp(5, 32) as usize;
+    let mut buf = [0u8; 32 * 32 * 4];
+    let (fr, fg, fb) = (
+        ((rgb >> 16) & 0xff) as f32,
+        ((rgb >> 8) & 0xff) as f32,
+        (rgb & 0xff) as f32,
+    );
+    let (br, bg, bb) = (
+        (bg_bgr & 0xff) as f32,
+        ((bg_bgr >> 8) & 0xff) as f32,
+        ((bg_bgr >> 16) & 0xff) as f32,
+    );
+    let scale = if enabled { 1.0 } else { 0.45 };
+    let center = (d as f32 - 1.0) * 0.5;
+    let radius = d as f32 * 0.5 - 0.5;
+    for y in 0..d {
+        for x in 0..d {
+            let dist = (x as f32 - center).hypot(y as f32 - center);
+            let a = (radius + 0.5 - dist).clamp(0.0, 1.0) * scale;
+            let idx = (y * d + x) * 4;
+            buf[idx] = (fb * a + bb * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+            buf[idx + 1] = (fg * a + bg * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+            buf[idx + 2] = (fr * a + br * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+            buf[idx + 3] = 255;
+        }
+    }
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: d as i32,
+            biHeight: -(d as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let _ = StretchDIBits(
+        dc,
+        left,
+        cy - d as i32 / 2,
+        d as i32,
+        d as i32,
+        0,
+        0,
+        d as i32,
+        d as i32,
+        Some(buf.as_ptr().cast()),
+        &info,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+    );
 }
 
 unsafe fn text(dc: HDC, value: &mut [u16], mut rect: RECT, flags: DRAW_TEXT_FORMAT) {

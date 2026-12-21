@@ -98,29 +98,35 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
         let state = State::new(None, true).unwrap();
         let m = pin::build(&state).unwrap();
         let t = crate::native_menu::snapshot(m.0).unwrap();
-        assert_eq!(t.len(), 9);
+        assert_eq!(t.len(), 11);
         assert_eq!(
             [
                 t[0].command,
                 t[1].command,
-                t[5].command,
-                t[6].command,
-                t[8].command
+                t[2].command,
+                t[7].command,
+                t[8].command,
+                t[10].command
             ],
             [
                 copy_job::COMMAND,
+                copy_job::COMMAND_BEAUTIFIED,
                 EXPORT,
                 r::SET,
                 group_lock::pin::COMMAND,
                 r::RECYCLE
             ]
         );
-        assert!(t[2].separator && t[4].separator && t[7].separator);
+        assert!(t[3].separator && t[6].separator && t[9].separator);
         assert_eq!(
-            t[3].children.as_ref().unwrap().last().unwrap().command,
+            t[4].children.as_ref().unwrap().last().unwrap().command,
             crate::desktop::capability_catalog::COMMAND
         );
-        assert!(!t[0].enabled && !t[1].enabled && !t[6].checked);
+        assert_eq!(
+            t[5].children.as_ref().unwrap()[0].command,
+            crate::desktop::group_menu::CREATE
+        );
+        assert!(!t[0].enabled && !t[1].enabled && !t[2].enabled && !t[8].checked);
     }
 }
 #[test]

@@ -182,6 +182,18 @@ pub(super) fn transfer_guarded(
 }
 pub(super) unsafe fn copy_image(owner: HWND, image: &Image, rect: RECT) -> Result<()> {
     let size = dib_size(image, rect)?;
+    let full = rect.left == 0
+        && rect.top == 0
+        && rect.right == image.width as i32
+        && rect.bottom == image.height as i32;
+    if full && otter_core::window_corner_mask::has_transparency(&image.pixels) {
+        let payload = super::export::clipboard_raw(image)?;
+        // A failure can happen after EmptyClipboard. Never retry as opaque CF_DIB.
+        return match copy_formats_checked(owner, &payload, &[], None, &mut None)? {
+            Attempt::Finished(_) => Ok(()),
+            Attempt::Busy(error) => Err(error),
+        };
+    }
     publish(owner, 8, size, |bytes| encode_dib(image, rect, bytes)) // CF_DIB
 }
 pub(super) unsafe fn copy_region(

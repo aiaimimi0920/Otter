@@ -91,6 +91,7 @@ fn gallery_accessibility_uses_the_same_columns_and_excludes_the_scrollbar() {
             key,
             deletable: false,
             thumbnail: None,
+            accent: None,
             label: key.to_string(),
             enabled: true,
             checked: false,

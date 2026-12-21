@@ -21,6 +21,7 @@ impl Editor {
             })?;
         }
         let mut duplicated = source.clone();
+        duplicated.group_id = None;
         duplicated.annotation_id = annotation_id::AnnotationId::new()?;
         for point in &mut duplicated.points {
             point.x += 12.0;

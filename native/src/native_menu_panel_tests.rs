@@ -34,6 +34,7 @@ fn rows() -> Vec<Row> {
         key: 0,
         deletable: false,
         thumbnail: None,
+        accent: None,
         label: "原生菜单测试(&T)\tCtrl+Shift+C".into(),
         enabled: true,
         checked: true,

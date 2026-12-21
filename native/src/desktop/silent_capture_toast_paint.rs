@@ -13,6 +13,7 @@ use windows::{
 
 pub(super) struct DrawSpec<'a> {
     pub tone: Tone,
+    pub accent: Option<u32>,
     pub title: &'a str,
     pub subtitle: &'a str,
     pub action_label: Option<&'a str>,
@@ -84,10 +85,10 @@ pub(super) unsafe fn draw(
     let dw = super::super::annotation_text::shared_factory()?;
     let s = |v: f32| v * dpi as f32 / 96.0;
     let (w, h) = (size.cx as f32, size.cy as f32);
-    let accent = match spec.tone {
+    let accent = spec.accent.unwrap_or(match spec.tone {
         Tone::Loading | Tone::Success => 0xD9FF38,
         Tone::Warning => 0xF5C451,
-    };
+    });
     let mut btn_rc = RECT::default();
     let btn_layout = spec
         .action_label

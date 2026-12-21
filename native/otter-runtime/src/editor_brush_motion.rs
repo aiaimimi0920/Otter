@@ -12,6 +12,39 @@ impl Editor {
         Ok(started)
     }
 
+    /// Snap an active highlighter draft to an OCR text line segment and exact line height.
+    pub fn snap_highlighter_line(
+        &mut self,
+        start: Point,
+        end: Point,
+        width: f32,
+    ) -> Result<bool, EditError> {
+        validate(start)?;
+        validate(end)?;
+        if !width.is_finite() || !(1.0..=999.0).contains(&width) {
+            return Err(EditError::InvalidPoint);
+        }
+        let Some(draft) = self.draft.as_mut().filter(|s| s.tool == Tool::Highlighter) else {
+            return Ok(false);
+        };
+        let points = [start, end];
+        let next = if start == end {
+            &points[..1]
+        } else {
+            &points[..]
+        };
+        if self.retained_points + next.len() > MAX_TOTAL_POINTS {
+            return Err(EditError::BudgetExceeded);
+        }
+        if draft.points == next && draft.width == width {
+            return Ok(false);
+        }
+        draft.points.clear();
+        draft.points.extend_from_slice(next);
+        draft.width = width;
+        Ok(true)
+    }
+
     pub fn begin_timed(&mut self, tool: Tool, point: Point, time: f64) -> Result<bool, EditError> {
         let started = self.begin(tool, point)?;
         if started && tool == Tool::Paintbrush {
@@ -53,6 +86,21 @@ mod glow_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejected_highlighter_snap_preserves_single_point_and_width() {
+        let mut editor = Editor::default();
+        editor.retained_points = MAX_TOTAL_POINTS - 1;
+        assert!(editor.begin(Tool::Highlighter, p(3., 4.)).unwrap());
+        let width = editor.draft().unwrap().width;
+        let revision = editor.revision();
+        assert_eq!(
+            editor.snap_highlighter_line(p(4., 6.), p(30., 6.), 12.),
+            Err(EditError::BudgetExceeded)
+        );
+        assert_eq!(editor.draft().unwrap().points, [p(3., 4.)]);
+        assert_eq!(editor.draft().unwrap().width, width);
+        assert_eq!(editor.revision(), revision);
+    }
     #[test]
     fn rejected_sample_does_not_advance_clock_or_weights() {
         let mut editor = Editor::default();
@@ -128,5 +176,19 @@ mod tests {
         assert_eq!(editor.draft().unwrap().brush_weights.len(), 3);
         editor.cancel();
         assert!(editor.draft_motion.is_none());
+    }
+
+    #[test]
+    fn snap_highlighter_line_commits_two_point_line_with_target_height() {
+        let mut editor = Editor::default();
+        assert!(editor.begin_brush_highlighter(p(10.0, 20.0)).unwrap());
+        assert!(editor
+            .snap_highlighter_line(p(16.0, 24.0), p(120.0, 24.0), 18.0)
+            .unwrap());
+        assert!(editor.commit());
+        let s = &editor.elements()[0];
+        assert_eq!(s.tool, Tool::Highlighter);
+        assert_eq!(s.points, vec![p(16.0, 24.0), p(120.0, 24.0)]);
+        assert_eq!(s.width, 18.0);
     }
 }

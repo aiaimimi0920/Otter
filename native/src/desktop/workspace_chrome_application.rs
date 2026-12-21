@@ -9,14 +9,20 @@ impl Application {
         for session in &self.live_sessions {
             session.bind_workspace_chrome(self.chrome.bind());
         }
-        if visible && self.capture_active.get() {
+        if visible
+            && (self.capture_active.get() || self.modals.blocked())
+            && !self.session_end.paused()
+            && !self.exit_requested.get()
+            && self.restore_job.is_none()
+            && (self.save_job.is_none() || self.automatic_save_pending())
+        {
             drawer::cancel(&self.chrome.ui);
             candidate_auxiliary::cancel(&self.chrome.ui);
             self.chrome.ui.redraw_after_capture.set(true);
             self.chrome.ui.keyboard.retire();
             self.chrome.ui.cancel();
             self.chrome.ui.pending.borrow_mut().take();
-            return; // Screenshots block interaction only, without hiding existing borders and flashing everything back.
+            return; // Screenshots and popup menus/modals freeze interaction only, keeping pin borders visible.
         }
         if !visible
             || self.modals.blocked()

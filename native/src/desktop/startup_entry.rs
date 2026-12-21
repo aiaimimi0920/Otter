@@ -71,11 +71,19 @@ pub(super) unsafe fn run_window(
         app.install_capture_history()?;
     }
     app.install_shader(shader.installation);
+    let icon_profile = workspace
+        .as_ref()
+        .and_then(|p| p.path.parent())
+        .or_else(|| settings.default_target.as_deref().and_then(Path::parent))
+        .map(Path::to_path_buf);
     app.install_profile_target(settings.default_target);
     if let Some(settings) = settings.source {
         app.install_startup_settings(settings)?;
     }
     let restart_check = workspace.as_ref().is_some_and(|p| p.claimed.is_some());
+    if !smoke && !hidden_check && !restart_check && !workspace_check {
+        super::desktop_icons::recover_if_needed(icon_profile.as_deref());
+    }
     app.install_workspace_checkpoint(workspace, workspace_check)?;
     if restart_check {
         return app.verify_hidden_restore();

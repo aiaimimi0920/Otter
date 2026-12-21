@@ -75,6 +75,7 @@ unsafe fn open(
                 SendDlgItemMessageW(h, id, WM_KEYDOWN, WPARAM(0x27), LPARAM(0));
             }
             if pass == 1 {
+                click(beautify::AUTO_BALANCE);
                 click(remember::ID);
             }
         } else if pass < 4 {
@@ -82,6 +83,10 @@ unsafe fn open(
             assert!(swatches());
             assert_eq!(Some(labels()), stored_labels);
             if pass == 2 {
+                click(beautify::AUTO_BALANCE);
+                badge("beautify-update-default");
+                click(beautify::AUTO_BALANCE);
+                badge("beautify-remembered");
                 click(beautify::BG_BASE + 3);
                 badge("beautify-update-default");
             } else {
@@ -180,11 +185,12 @@ fn beautify_explicit_memory_survives_reopen_and_drafts_never_write() {
         assert_eq!(fs::read(&profile).unwrap(), initial);
         let (_, labels) = open(owner.0, &profile, 1, None);
         let stored = fs::read(&profile).unwrap();
-        let template = Document::decode(&stored)
+        let (template, balance) = Document::decode(&stored)
             .unwrap()
-            .export_beautify_default()
+            .export_beautify_memory()
             .unwrap()
             .unwrap();
+        assert!(balance);
         assert_eq!(template.background, beautify::BACKGROUNDS[2]);
         assert!(template.enabled);
         assert_ne!(template.padding, beautify::Controls::default().padding);

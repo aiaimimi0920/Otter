@@ -27,6 +27,23 @@ impl Workspace {
     pub fn groups(&self) -> &[Group] {
         &self.groups
     }
+    /// Apply a view filter in catalog order without cloning or replacing the groups.
+    pub fn set_group_visibility(&mut self, visible: impl Fn(&UnitId) -> bool) {
+        for group in &mut self.groups {
+            group.hidden = !visible(&group.id);
+        }
+    }
+    /// Catalog order, including empty groups. Count once for all menu consumers.
+    pub fn group_member_counts(&self) -> Vec<usize> {
+        let mut counts = HashMap::with_capacity(self.groups.len());
+        for id in self.memberships.values() {
+            *counts.entry(id).or_insert(0) += 1;
+        }
+        self.groups
+            .iter()
+            .map(|g| counts.get(&g.id).copied().unwrap_or(0))
+            .collect()
+    }
     pub fn group_of(&self, unit: &UnitId) -> Option<&Group> {
         let id = self.memberships.get(unit)?;
         self.groups.iter().find(|group| group.id == *id)

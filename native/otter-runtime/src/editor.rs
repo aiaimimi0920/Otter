@@ -9,6 +9,8 @@ use crate::viewport::Point;
 pub mod adopt;
 #[path = "editor_adoption.rs"]
 pub mod adoption;
+#[path = "editor_align.rs"]
+pub mod align;
 #[path = "editor_annotation_id.rs"]
 pub mod annotation_id;
 #[path = "editor_annotations.rs"]
@@ -163,6 +165,7 @@ pub struct Stroke {
     pub serial_arrow_tip: Option<Point>,
     pub lens: Option<Lens>,
     pub blur: Option<crate::blur_image::BlurImage>,
+    pub group_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,6 +270,7 @@ impl Editor {
             } else {
                 Vec::new()
             },
+            group_id: None,
         });
         Ok(true)
     }

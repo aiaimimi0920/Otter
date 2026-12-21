@@ -133,8 +133,6 @@ unsafe extern "system" fn procedure(
                 let _ = EndDialog(hwnd, 0);
                 return 0;
             }
-        } else {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         }
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER), lparam.0);
         let _ = modal_shell::install(hwnd, &[INPUT], &[], &[IDOK.0, IDCANCEL.0]);

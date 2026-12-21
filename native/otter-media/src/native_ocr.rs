@@ -2,8 +2,8 @@
 //! Must run off the Win32 UI STA thread; owns bounded MTA COM initialization, language pack selection,
 //! tiled oversized handling, and coordinate remapping back to source pixels.
 use otter_core::native_ocr_text::{
-    join_line_words, map_rect_to_source, materialize_band, plan_steps, LineBox, OcrDocument,
-    DEFAULT_MAX_DIM,
+    join_line_words_with_spans, map_rect_to_source, materialize_band, plan_steps, LineBox,
+    OcrDocument, WordBox, DEFAULT_MAX_DIM,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -256,17 +256,20 @@ pub fn recognize(
             let words = line.Words().map_err(engine_error)?;
             let word_count = words.Size().map_err(engine_error)?;
             let mut texts = Vec::with_capacity(word_count as usize);
+            let mut raw_rects = Vec::with_capacity(word_count as usize);
             let mut bounds: Option<[f64; 4]> = None;
             for wi in 0..word_count {
                 let word = words.GetAt(wi).map_err(engine_error)?;
                 texts.push(word.Text().map_err(engine_error)?.to_string_lossy());
                 let r = word.BoundingRect().map_err(engine_error)?;
-                let cur = [
+                let rect = [
                     f64::from(r.X),
                     f64::from(r.Y),
-                    f64::from(r.X + r.Width),
-                    f64::from(r.Y + r.Height),
+                    f64::from(r.Width),
+                    f64::from(r.Height),
                 ];
+                raw_rects.push(rect);
+                let cur = [rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]];
                 bounds = Some(match bounds {
                     Some([x0, y0, x1, y1]) => [
                         x0.min(cur[0]),
@@ -278,7 +281,7 @@ pub fn recognize(
                 });
             }
             let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-            let text = join_line_words(&refs);
+            let (text, spans) = join_line_words_with_spans(&refs);
             if text.is_empty() {
                 continue;
             }
@@ -287,12 +290,28 @@ pub fn recognize(
                 if let Some([left, top, w, h]) =
                     map_rect_to_source([x0, y0, x1 - x0, y1 - y0], step, width, height)
                 {
+                    let mut word_boxes = Vec::with_capacity(spans.len());
+                    for (span, rect) in spans.into_iter().zip(raw_rects.into_iter()) {
+                        if let (Some((byte_start, byte_end)), Some([wl, wt, ww, wh])) =
+                            (span, map_rect_to_source(rect, step, width, height))
+                        {
+                            word_boxes.push(WordBox {
+                                byte_start,
+                                byte_end,
+                                left: wl,
+                                top: wt,
+                                width: ww,
+                                height: wh,
+                            });
+                        }
+                    }
                     lines.push(LineBox {
                         text,
                         left,
                         top,
                         width: w,
                         height: h,
+                        words: word_boxes,
                     });
                 }
             }

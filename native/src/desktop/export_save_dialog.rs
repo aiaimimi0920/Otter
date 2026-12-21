@@ -169,6 +169,9 @@ pub(super) unsafe fn choose_remembered(
         resolve: &resolve,
         beautify: remember::initial(
             profile.and_then(crate::desktop::application::appearance::Shared::saved_template),
+            profile
+                .map(crate::desktop::application::appearance::Shared::beautify_presets)
+                .unwrap_or_default(),
         ),
         remember: remember::Button::new(profile),
         preview: worker::Preview::new(source),

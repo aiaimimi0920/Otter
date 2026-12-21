@@ -10,6 +10,17 @@ const TINY_MAX_EDGE: u32 = 160;
 const TINY_MIN_EDGE: u32 = 64;
 const TINY_PAD: u32 = 16;
 const MAX_BLOCKS: usize = 128;
+const MAX_WORDS_PER_BLOCK: usize = 256;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WordBox {
+    pub byte_start: usize,
+    pub byte_end: usize,
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineBox {
@@ -18,6 +29,7 @@ pub struct LineBox {
     pub top: f64,
     pub width: f64,
     pub height: f64,
+    pub words: Vec<WordBox>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,13 +66,16 @@ pub fn is_cjk_like(ch: char) -> bool {
     )
 }
 
-/// Join WinRT `OcrWord` tokens cleanly: remove artificial spaces between CJK characters while keeping Latin word spacing.
-pub fn join_line_words(words: &[&str]) -> String {
+/// Join WinRT `OcrWord` tokens cleanly and return the joined text along with `(byte_start, byte_end)`
+/// spans corresponding to each input word index (`None` for trimmed-empty words).
+pub fn join_line_words_with_spans(words: &[&str]) -> (String, Vec<Option<(usize, usize)>>) {
     let mut out = String::new();
+    let mut spans = Vec::with_capacity(words.len());
     let mut prev_last: Option<char> = None;
     for raw in words {
         let word = raw.trim();
         if word.is_empty() {
+            spans.push(None);
             continue;
         }
         let first = word.chars().next().expect("non-empty word");
@@ -69,10 +84,17 @@ pub fn join_line_words(words: &[&str]) -> String {
                 out.push(' ');
             }
         }
+        let start = out.len();
         out.push_str(word);
+        spans.push(Some((start, out.len())));
         prev_last = word.chars().last();
     }
-    out
+    (out, spans)
+}
+
+/// Join WinRT `OcrWord` tokens cleanly: remove artificial spaces between CJK characters while keeping Latin word spacing.
+pub fn join_line_words(words: &[&str]) -> String {
+    join_line_words_with_spans(words).0
 }
 
 /// Plan bounded horizontal recognition steps respecting `max_dim`, upscaling tiny UI snippets for better accuracy.
@@ -246,7 +268,7 @@ pub fn to_attachment_payload(doc: &OcrDocument) -> Value {
         .take(MAX_BLOCKS)
         .filter(|l| !l.text.trim().is_empty() && l.width > 0.0 && l.height > 0.0)
         .map(|l| {
-            crate::json_obj_lit! {
+            let mut obj = crate::json_obj_lit! {
                 "text" => l.text.as_str(),
                 "left" => l.left,
                 "top" => l.top,
@@ -254,7 +276,31 @@ pub fn to_attachment_payload(doc: &OcrDocument) -> Value {
                 "height" => l.height,
                 "textColor" => "#ffffff",
                 "backgroundColor" => "#111111",
+            };
+            if !l.words.is_empty() {
+                let words: Vec<Value> = l
+                    .words
+                    .iter()
+                    .take(MAX_WORDS_PER_BLOCK)
+                    .filter(|w| w.width > 0.0 && w.height > 0.0 && w.byte_end > w.byte_start)
+                    .map(|w| {
+                        crate::json_obj_lit! {
+                            "s" => w.byte_start,
+                            "e" => w.byte_end,
+                            "l" => w.left,
+                            "t" => w.top,
+                            "w" => w.width,
+                            "h" => w.height,
+                        }
+                    })
+                    .collect();
+                if !words.is_empty() {
+                    if let Value::Object(map) = &mut obj {
+                        map.insert("words".into(), Value::Array(words));
+                    }
+                }
             }
+            obj
         })
         .collect();
     crate::json_obj_lit! {
@@ -360,11 +406,20 @@ mod tests {
                 top: 24.0,
                 width: 180.0,
                 height: 22.0,
+                words: vec![WordBox {
+                    byte_start: 7,
+                    byte_end: 16,
+                    left: 88.0,
+                    top: 24.0,
+                    width: 104.0,
+                    height: 22.0,
+                }],
             }],
         };
         let payload = to_attachment_payload(&doc);
         assert_eq!(payload["fullText"], "Bearer sk-123456");
         assert_eq!(payload["sourceWidth"], 400);
         assert_eq!(payload["textBlocks"][0]["left"], 12.0);
+        assert_eq!(payload["textBlocks"][0]["words"][0]["s"], 7);
     }
 }

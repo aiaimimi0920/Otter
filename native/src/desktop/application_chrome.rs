@@ -145,6 +145,14 @@ impl Ui {
             .as_ref()
             .is_some_and(|g| g.capture.get())
     }
+    fn frozen(&self) -> bool {
+        !self.closed.get()
+            && self
+                .gates
+                .borrow()
+                .as_ref()
+                .is_some_and(scene::Gates::frozen)
+    }
     fn fail(&self, error: Error) {
         if self.reported.get() != Some(error.code()) && self.failure.borrow().is_none() {
             eprintln!("native-workspace-chrome: {error}");
@@ -320,6 +328,8 @@ pub(in crate::desktop) unsafe fn geometry(binding: &Binding, hwnd: HWND, msg: u3
             } else {
                 node.rect = Rect::default();
             }
+        } else {
+            return; // Untracked/hidden hosts (such as the tray owner) must not trigger chrome refreshes.
         }
     } else {
         return;
@@ -329,7 +339,7 @@ pub(in crate::desktop) unsafe fn geometry(binding: &Binding, hwnd: HWND, msg: u3
 
 pub(in crate::desktop) fn border_visible(binding: &Binding, hwnd: HWND) -> bool {
     binding.borrow().upgrade().is_none_or(|ui| {
-        !ui.blocked()
+        (!ui.blocked() || ui.frozen())
             && ui
                 .nodes
                 .borrow()

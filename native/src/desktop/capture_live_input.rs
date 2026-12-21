@@ -27,27 +27,50 @@ pub(in crate::desktop) fn available(state: &State) -> bool {
         && super::super::tool_panel_availability::Availability::capture(state)
             .is_some_and(|value| value.allows(NEW_PIN))
 }
+pub(in crate::desktop) fn hotkey_available(state: &State) -> bool {
+    super::hotkey_available(state)
+        && state
+            .live_request
+            .try_borrow()
+            .is_ok_and(|request| request.is_none())
+        && super::super::tool_panel_availability::Availability::hotkey_capture(state)
+            .is_some_and(|value| value.allows(NEW_PIN))
+}
 pub(in crate::desktop) unsafe fn start(hwnd: HWND, state: &State) {
-    start_with(hwnd, state, false);
+    start_with(hwnd, state, false, false);
+}
+pub(in crate::desktop) unsafe fn start_from_hotkey(hwnd: HWND, state: &State) {
+    start_with(hwnd, state, false, true);
 }
 pub(in crate::desktop) unsafe fn start_window(hwnd: HWND, state: &State) {
-    start_with(hwnd, state, true);
+    start_with(hwnd, state, true, false);
 }
-unsafe fn start_with(hwnd: HWND, state: &State, window: bool) {
-    if !available(state) {
+unsafe fn start_with(hwnd: HWND, state: &State, window: bool, allow_popup: bool) {
+    let ok = if allow_popup {
+        hotkey_available(state)
+    } else {
+        available(state)
+    };
+    if !ok {
         return;
     }
     let Some(_capture) = super::super::file_dialog::Guard::begin(&state.capture_active) else {
         return;
     };
-    let Some(_dialog) = super::super::file_dialog::Guard::begin(&state.file_dialog) else {
-        return;
+    let _dialog = if allow_popup && state.modals.is_popup_flag(&state.file_dialog) {
+        None
+    } else {
+        let Some(guard) = super::super::file_dialog::Guard::begin(&state.file_dialog) else {
+            return;
+        };
+        Some(guard)
     };
+    let _suspend_popup = allow_popup.then(|| state.modals.suspend_popup());
     crate::desktop::capture_countdown::cancel();
     let result = (|| -> Result<()> {
         state.canvas.borrow_mut().cancel_gesture();
-        if GetCapture() == hwnd {
-            ReleaseCapture()?;
+        if !GetCapture().is_invalid() {
+            let _ = ReleaseCapture();
         }
         if window {
             if let Some(target) = picker::select(hwnd)? {

@@ -23,6 +23,7 @@ pub(in super::super) unsafe fn start_private(
                 b.sequence,
                 file_plan::Plan {
                     zoom: None,
+                    beautify: None,
                     root: b.root.clone(),
                     stem: "synthetic".into(),
                     policy: s.cache_policy.get(),

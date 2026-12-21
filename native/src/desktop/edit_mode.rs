@@ -1,5 +1,7 @@
 //! Selection toggle and silent hit testing; only current annotation handles/modifiers initiate transforms, without separate transform-mode state.
 use super::{canvas::Canvas, State};
+#[path = "highlighter_ocr_snap.rs"]
+pub(super) mod highlighter_snap;
 #[path = "redaction_ocr_snap.rs"]
 pub(super) mod redaction_snap;
 use crate::{editor::Tool, viewport::Point};
@@ -58,6 +60,12 @@ pub(super) unsafe fn pointer_down(state: &State, c: &mut Canvas, point: Point, t
             .inspect(|g| super::local_ocr_job::remember_snap_geometry(state, &c.editor, g.clone()))
             .or_else(|| super::local_ocr_job::cached_snap_geometry(state, &c.editor));
         redaction_snap::begin(c, point, geom.as_ref());
+    }
+    if started && c.tool == Tool::Brush && c.tool_profiles.brush_highlighter_enabled() {
+        let geom = redaction_snap::store_geometry(&state.extension_document.borrow().store)
+            .inspect(|g| super::local_ocr_job::remember_snap_geometry(state, &c.editor, g.clone()))
+            .or_else(|| super::local_ocr_job::cached_snap_geometry(state, &c.editor));
+        highlighter_snap::begin(c, point, geom.as_ref());
     }
     started
 }

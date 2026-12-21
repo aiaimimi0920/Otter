@@ -5,13 +5,14 @@ use super::{
     preferences_beautify_modal_layout::{
         header_short_label, ratio_label, MHit, MLayout, MSlot, HEADERS, RATIOS,
     },
+    preferences_beautify_modal_presets::{
+        backdrop_colors, paint_gradient_rr, paint_preset_strip_d2d, paint_preset_strip_text,
+        paint_preview_d2d, rgb_hex,
+    },
     preferences_theme::*,
 };
 use crate::{
-    app_settings_document::{
-        BeautifySavedTemplate, SavedHeader, SavedRatio, BACKGROUNDS, MAX_PADDING, MAX_RADIUS,
-    },
-    desktop::export::source_resolution::beautify::Settings as BeautifyStyle,
+    app_settings_document::{BeautifyPresets, BeautifySavedTemplate, BACKGROUNDS},
     ui_text::text,
 };
 use windows::Win32::{
@@ -31,16 +32,14 @@ fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     }
 }
 
-fn rgb_hex(c: [u8; 3]) -> u32 {
-    (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2])
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn paint_modal(
     hdc: HDC,
     local: RECT,
     dpi: u32,
     tpl: &BeautifySavedTemplate,
+    presets: &BeautifyPresets,
+    auto_balance: bool,
     lay: &MLayout,
     hover: Option<MHit>,
     focused: Option<MSlot>,
@@ -89,6 +88,7 @@ pub(super) unsafe fn paint_modal(
             bottom: (lay.sheet.bottom - 1) as f32,
         };
         rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+        paint_preset_strip_d2d(rt, lay, presets, hover, dpi);
         fill_rect(rt, lay.preview, PANEL_SUB);
         paint_preview_d2d(rt, lay.preview, tpl, dpi);
         for row in &lay.rows {
@@ -102,6 +102,14 @@ pub(super) unsafe fn paint_modal(
                 DIVIDER,
                 1.0,
             );
+        }
+        if let Some(rc) = lay.rect_of(MHit::AutoBalance) {
+            let kind = if auto_balance {
+                BtnKind::TabActive
+            } else {
+                BtnKind::Secondary
+            };
+            draw_button_chrome(rt, rc, kind, hover == Some(MHit::AutoBalance), false, dpi);
         }
         if let Some(rc) = lay.rect_of(MHit::Enable) {
             draw_switch(rt, rc, tpl.enabled, hover == Some(MHit::Enable), false, dpi);
@@ -207,6 +215,22 @@ pub(super) unsafe fn paint_modal(
             TEXT,
             DT_CENTER,
         );
+        paint_preset_strip_text(mem, &fonts, lay, presets, hover);
+        if let Some(rc) = lay.rect_of(MHit::AutoBalance) {
+            let col = if auto_balance || hover == Some(MHit::AutoBalance) {
+                TEXT
+            } else {
+                MUTED
+            };
+            draw_text(
+                mem,
+                fonts.small,
+                rc,
+                text("beautify-auto-balance"),
+                col,
+                DT_CENTER,
+            );
+        }
         let in_l = lay.sheet.left + px(dpi, 18);
         let labels = [
             ("preferences-beautify-enable-short", 200),
@@ -319,186 +343,4 @@ unsafe fn paint_bg_swatch(
         (LINE, pxf(dpi, 1.0))
     };
     stroke_rr(rt, rc, rad, border, bw);
-}
-
-fn backdrop_colors(id: &str, custom: [[u8; 3]; 2]) -> ([u8; 3], [u8; 3]) {
-    if id == "custom" {
-        (custom[0], custom[1])
-    } else if id == "adaptive" {
-        ([40, 108, 152], [22, 48, 76])
-    } else {
-        BeautifyStyle::preset_colors(id)
-    }
-}
-
-unsafe fn paint_gradient_rr(
-    rt: &ID2D1DCRenderTarget,
-    rc: RECT,
-    rad: f32,
-    c0: [u8; 3],
-    c1: [u8; 3],
-) {
-    let stops = [
-        D2D1_GRADIENT_STOP {
-            position: 0.0,
-            color: d2d_color(rgb_hex(c0), 1.0),
-        },
-        D2D1_GRADIENT_STOP {
-            position: 1.0,
-            color: d2d_color(rgb_hex(c1), 1.0),
-        },
-    ];
-    let Ok(sc) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-    else {
-        return;
-    };
-    let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-        startPoint: D2D_POINT_2F {
-            x: rc.left as f32,
-            y: rc.top as f32,
-        },
-        endPoint: D2D_POINT_2F {
-            x: rc.right as f32,
-            y: rc.bottom as f32,
-        },
-    };
-    if let Ok(brush) = rt.CreateLinearGradientBrush(&props, None, &sc) {
-        let rr = D2D1_ROUNDED_RECT {
-            rect: d2d_rect(rc),
-            radiusX: rad,
-            radiusY: rad,
-        };
-        rt.FillRoundedRectangle(&rr, &brush);
-    }
-}
-
-unsafe fn paint_preview_d2d(
-    rt: &ID2D1DCRenderTarget,
-    box_rc: RECT,
-    tpl: &BeautifySavedTemplate,
-    dpi: u32,
-) {
-    let avail_w = (box_rc.right - box_rc.left - px(dpi, 36)).max(40) as f32;
-    let avail_h = (box_rc.bottom - box_rc.top - px(dpi, 22)).max(40) as f32;
-    let aspect = match tpl.ratio {
-        SavedRatio::Auto | SavedRatio::Landscape => 16.0 / 9.0,
-        SavedRatio::Classic => 4.0 / 3.0,
-        SavedRatio::Square => 1.0,
-        SavedRatio::Portrait => 9.0 / 16.0,
-    };
-    let (fw, fh) = if avail_w / avail_h > aspect {
-        (avail_h * aspect, avail_h)
-    } else {
-        (avail_w, avail_w / aspect)
-    };
-    let fx = (box_rc.left + box_rc.right) as f32 * 0.5 - fw * 0.5;
-    let fy = (box_rc.top + box_rc.bottom) as f32 * 0.5 - fh * 0.5;
-    let frame = r(fx as i32, fy as i32, (fx + fw) as i32, (fy + fh) as i32);
-
-    if !tpl.enabled {
-        fill_stroke_rr(rt, frame, pxf(dpi, 5.0), CONTROL, LINE, pxf(dpi, 1.0));
-        return;
-    }
-    if tpl.background == "transparent" {
-        fill_rr(rt, frame, pxf(dpi, 5.0), 0x1A2029);
-        let cell = px(dpi, 10).max(4);
-        let (mut cy, mut row) = (frame.top, 0);
-        while cy < frame.bottom {
-            let (mut cx, mut col) = (frame.left, row);
-            while cx < frame.right {
-                if col % 2 == 0 {
-                    fill_rect(
-                        rt,
-                        r(
-                            cx,
-                            cy,
-                            (cx + cell).min(frame.right),
-                            (cy + cell).min(frame.bottom),
-                        ),
-                        0x262E3A,
-                    );
-                }
-                cx += cell;
-                col += 1;
-            }
-            cy += cell;
-            row += 1;
-        }
-    } else {
-        let (c0, c1) = backdrop_colors(&tpl.background, tpl.colors);
-        paint_gradient_rr(rt, frame, pxf(dpi, 5.0), c0, c1);
-    }
-
-    let pad_ratio = (tpl.padding as f32 / MAX_PADDING as f32).clamp(0.0, 1.0);
-    let ix = (fw * (0.06 + 0.24 * pad_ratio)) as i32;
-    let iy = (fh * (0.08 + 0.24 * pad_ratio)) as i32;
-    let card = r(
-        (frame.left + ix).min(frame.right - 16),
-        (frame.top + iy).min(frame.bottom - 14),
-        (frame.right - ix).max(frame.left + 16),
-        (frame.bottom - iy).max(frame.top + 14),
-    );
-    let max_r = (card.bottom - card.top) as f32 * 0.45;
-    let rad = ((tpl.radius as f32 / MAX_RADIUS as f32) * pxf(dpi, 12.0)).min(max_r);
-    if tpl.strength > 0 {
-        let off = px(dpi, 2 + (tpl.strength as i32) / 25);
-        let alpha = 0.14 + (tpl.strength as f32 / 100.0) * 0.38;
-        if let Ok(b) = rt.CreateSolidColorBrush(&d2d_color(0x000000, alpha), None) {
-            let sr = r(
-                card.left + off / 2,
-                card.top + off,
-                card.right + off / 2,
-                card.bottom + off,
-            );
-            let rr = D2D1_ROUNDED_RECT {
-                rect: d2d_rect(sr),
-                radiusX: rad,
-                radiusY: rad,
-            };
-            rt.FillRoundedRectangle(&rr, &b);
-        }
-    }
-    fill_stroke_rr(rt, card, rad, 0x111720, 0x334050, pxf(dpi, 1.0));
-    paint_card_header(rt, card, tpl.header, dpi);
-}
-
-unsafe fn paint_card_header(rt: &ID2D1DCRenderTarget, card: RECT, header: SavedHeader, dpi: u32) {
-    if header == SavedHeader::None {
-        return;
-    }
-    let hh = px(dpi, 13).min((card.bottom - card.top) / 3);
-    let hbar = r(card.left + 1, card.top + 1, card.right - 1, card.top + hh);
-    fill_rect(rt, hbar, 0x1B2330);
-    let cy = (hbar.top + hbar.bottom) as f32 * 0.5;
-    if header == SavedHeader::Mac {
-        let rd = pxf(dpi, 2.2);
-        for (i, hex) in [0xFF5F57u32, 0xFEBC2E, 0x28C840].iter().enumerate() {
-            if let Ok(b) = rt.CreateSolidColorBrush(&d2d_color(*hex, 1.0), None) {
-                let pt = D2D_POINT_2F {
-                    x: hbar.left as f32 + pxf(dpi, 7.0 + i as f32 * 7.0),
-                    y: cy,
-                };
-                rt.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: pt,
-                        radiusX: rd,
-                        radiusY: rd,
-                    },
-                    &b,
-                );
-            }
-        }
-    } else {
-        let x0 = hbar.right as f32 - pxf(dpi, 22.0);
-        let x1 = hbar.right as f32 - pxf(dpi, 16.0);
-        draw_line(rt, x0, cy, x1, cy, MUTED, 1.0);
-        draw_close_x(
-            rt,
-            hbar.right as f32 - pxf(dpi, 8.0),
-            cy,
-            pxf(dpi, 2.5),
-            MUTED,
-            dpi,
-        );
-    }
 }

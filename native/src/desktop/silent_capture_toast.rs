@@ -44,6 +44,7 @@ pub(super) struct Controller {
     pub(super) owner: HWND,
     pub(super) anchor: POINT,
     pub(super) tone: Tone,
+    pub(super) accent: Option<u32>,
     pub(super) title: String,
     pub(super) subtitle: String,
     pub(super) action: Action,
@@ -133,6 +134,30 @@ pub(super) unsafe fn show(
         owner,
         anchor,
         tone,
+        None,
+        title.into(),
+        subtitle.into(),
+        action,
+        hold_ms,
+    )
+}
+
+#[inline]
+pub(super) unsafe fn show_accented(
+    owner: HWND,
+    anchor: Option<POINT>,
+    tone: Tone,
+    accent: Option<u32>,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    action: Action,
+    hold_ms: Option<u64>,
+) -> Result<()> {
+    show_owned(
+        owner,
+        anchor,
+        tone,
+        accent,
         title.into(),
         subtitle.into(),
         action,
@@ -141,10 +166,12 @@ pub(super) unsafe fn show(
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 unsafe fn show_owned(
     owner: HWND,
     anchor: Option<POINT>,
     tone: Tone,
+    accent: Option<u32>,
     title: String,
     subtitle: String,
     action: Action,
@@ -165,7 +192,7 @@ unsafe fn show_owned(
             c.staged = None;
         }
         c.cached = None;
-        (c.tone, c.hover_button, c.alpha) = (tone, false, 255);
+        (c.tone, c.accent, c.hover_button, c.alpha) = (tone, accent, false, 255);
         (c.title, c.subtitle, c.action) = (title, subtitle, action);
         c.hold = hold_ms.map(|ms| (Duration::from_millis(ms), now + Duration::from_millis(ms)));
         (c.fade_start, c.hover_start, c.started_at) = (None, None, Some(now));

@@ -97,6 +97,8 @@ fn command(i: usize) -> usize {
         super::capture_input::SILENT_OCR,
         super::capture_input::QUICK_SAVE,
         super::capture_input::FROZEN,
+        super::application::group_switch::COMMAND_NEXT,
+        super::application::group_switch::COMMAND_SHOW_ALL,
     ][i]
 }
 pub(super) fn route(state: &State, wp: WPARAM, lp: LPARAM) -> Option<usize> {

@@ -163,7 +163,6 @@ unsafe fn spawn(
 }
 
 pub(super) unsafe fn populate(hwnd: HWND, state: &State) -> Result<()> {
-    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     SetWindowTextW(hwnd, &HSTRING::from(state.spec.caption.as_str()))?;
     let font = create_ui_font(hwnd);
     state.font.set(font);

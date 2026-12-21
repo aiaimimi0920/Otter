@@ -91,10 +91,13 @@ pub(super) fn width(owner: HWND, rows: &[Row], slim: bool) -> Result<i32> {
     let mut units = Vec::new();
     for row in rows.iter().filter(|row| !row.separator) {
         let (label, shortcut) = row.label.split_once('\t').unwrap_or((&row.label, ""));
-        for (value, bold, flags, target) in [
+        for (index, (value, bold, flags, target)) in [
             (label, row.default, DT_LEFT, &mut label_width),
             (shortcut, false, DT_NOPREFIX, &mut shortcut_width),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut rect = RECT::default();
             units.clear();
             units.extend(value.encode_utf16());
@@ -111,7 +114,12 @@ pub(super) fn width(owner: HWND, rows: &[Row], slim: bool) -> Result<i32> {
                     return Err(Error::new(E_FAIL, "Cannot measure native menu label"));
                 }
             }
-            *target = (*target).max(rect.right - rect.left);
+            let extra = if index == 0 && row.accent.is_some() && row.thumbnail.is_none() {
+                scaled(14, dpi)
+            } else {
+                0
+            };
+            *target = (*target).max(rect.right - rect.left + extra);
         }
     }
     let chrome = if slim {

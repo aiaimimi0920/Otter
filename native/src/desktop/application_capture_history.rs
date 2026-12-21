@@ -36,11 +36,14 @@ impl Application {
         Ok(())
     }
     unsafe fn history_source(&self, origin: &Origin) -> Option<&DocumentWindow> {
-        self.documents.iter().find(|document| {
-            document.is_alive()
-                && document.state.unit_id == origin.unit
-                && std::rc::Rc::ptr_eq(&document.state.file_dialog, &origin.lifetime)
-        })
+        self.documents
+            .iter()
+            .find(|document| {
+                document.is_alive()
+                    && document.state.unit_id == origin.unit
+                    && std::rc::Rc::ptr_eq(&document.state.file_dialog, &origin.lifetime)
+            })
+            .or_else(|| self.documents.iter().find(|document| document.is_alive()))
     }
     #[inline(never)]
     unsafe fn open_history_window(&mut self, origin: Origin, visible: bool) {

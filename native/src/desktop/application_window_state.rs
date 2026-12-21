@@ -136,9 +136,13 @@ impl Application {
         state.extension_target = self.extension_shortcuts.target.clone();
         state.authorization = self.authorization.clone();
         state.group_catalog = self.group_catalog.clone();
+        state.group_meta = self.group_meta.clone();
         state.hotkey_enabled = self.hotkey_enabled.clone();
         state.shortcut_policy = self.shortcut_policy.clone();
         state.pin_interaction = self.pin_interaction.clone();
+        state.interaction_extras = self.interaction_extras.clone();
+        state.group_switch_next = self.group_switch_next.clone();
+        state.group_show_all = self.group_show_all.clone();
         state.appearance = self.appearance.clone();
         state
             .appearance

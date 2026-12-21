@@ -12,6 +12,7 @@ use windows::{
 
 pub(super) const TIMER: usize = 0x4F5C;
 pub(super) const COMMAND: usize = 0x1040;
+pub(super) const COMMAND_BEAUTIFIED: usize = 0x21f9;
 pub(super) type Authority = std::rc::Rc<std::cell::RefCell<Arc<AtomicBool>>>;
 #[cfg(test)]
 #[path = "copy_contention_tests.rs"]
@@ -28,6 +29,7 @@ struct Ready {
 }
 pub(super) struct Job {
     zoom: Option<super::export::zoom::Request>,
+    beautify: Option<super::export::source_resolution::beautify::Settings>,
     ready_to_join: Arc<AtomicBool>,
     pending: Option<publication::Pending>,
     permit: Option<crate::edit_worker_budget::Permit<'static>>,
@@ -64,6 +66,7 @@ pub(super) fn install_gated(
     let worker_cancel = cancel.clone();
     *state.copy_job.borrow_mut() = Some(Job {
         zoom: None,
+        beautify: None,
         ready_to_join: Default::default(),
         pending: None,
         permit: Some(crate::edit_worker_budget::Permit::acquire_output().unwrap()),
@@ -126,8 +129,11 @@ fn prepare_with_plan(
         style.translation = None;
     }
     let zoom = plan.as_ref().and_then(|p| p.zoom);
+    let beautify = plan.as_ref().and_then(|p| p.beautify);
     style.zoom = zoom;
+    style.beautify = beautify;
     let preserve_edits = zoom.is_none()
+        && beautify.is_none()
         && style.translation.is_none()
         && canvas.minified.is_none()
         && plan.as_ref().is_none_or(|plan| plan.original.is_none());
@@ -203,6 +209,7 @@ fn prepare_with_plan(
     .map_err(|error| error.to_string())?;
     Ok(Some(Job {
         zoom,
+        beautify,
         ready_to_join,
         pending: None,
         permit: Some(permit),
@@ -222,6 +229,23 @@ fn eligible(canvas: &Canvas, frame: Option<&super::display_frame::Frame>, job: &
 }
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
     start_kind(hwnd, state, false, false);
+}
+pub(super) unsafe fn start_beautified(hwnd: HWND, state: &State) {
+    if state.modals.blocked()
+        || state.file_dialog.get()
+        || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
+    {
+        return;
+    }
+    super::extension_notices::clear_image_receipt(state);
+    match file_plan::Plan::from_state(state) {
+        Ok(mut plan) => {
+            plan.beautify = Some(state.appearance.active_beautify_settings());
+            let sequence = windows::Win32::System::DataExchange::GetClipboardSequenceNumber();
+            start_guarded(hwnd, state, Some(plan), Some(sequence));
+        }
+        Err(error) => report(hwnd, &error),
+    }
 }
 pub(super) unsafe fn start_close_on_confirmation(hwnd: HWND, state: &State) {
     if state.copy_job.borrow().is_some() {
@@ -320,6 +344,7 @@ unsafe fn start_guarded_with_intent(
         }
         if state.anim_pin.borrow().is_none()
             && job.zoom == plan.as_ref().and_then(|p| p.zoom)
+            && job.beautify == plan.as_ref().and_then(|p| p.beautify)
             && job.sequence == sequence
             && eligible(
                 &state.canvas.borrow(),

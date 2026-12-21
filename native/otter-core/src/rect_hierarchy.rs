@@ -15,6 +15,13 @@ fn substantial([l, t, r, b]: Rect) -> bool {
     i64::from(r) - i64::from(l) >= 8 && i64::from(b) - i64::from(t) >= 8
 }
 
+fn near_duplicate(a: Rect, b: Rect) -> bool {
+    (i64::from(a[0]) - i64::from(b[0])).abs() <= 2
+        && (i64::from(a[1]) - i64::from(b[1])).abs() <= 2
+        && (i64::from(a[2]) - i64::from(b[2])).abs() <= 2
+        && (i64::from(a[3]) - i64::from(b[3])).abs() <= 2
+}
+
 #[derive(Debug)]
 pub struct Hierarchy {
     // Smallest first, ending at the exact top-level fallback, not the UIA root.
@@ -32,12 +39,15 @@ impl Hierarchy {
         if leaf_first.len() <= MAX_DEPTH {
             for &candidate in leaf_first {
                 if candidate != root
+                    && !near_duplicate(candidate, root)
                     && substantial(candidate)
                     && encloses(root, candidate)
                     && hit(candidate, point)
-                    && chain
-                        .last()
-                        .is_none_or(|&prev| prev != candidate && encloses(candidate, prev))
+                    && chain.last().is_none_or(|&prev| {
+                        prev != candidate
+                            && !near_duplicate(prev, candidate)
+                            && encloses(candidate, prev)
+                    })
                 {
                     chain.push(candidate);
                 }
@@ -164,5 +174,20 @@ mod tests {
         }
         let tiny = [0, 0, 2, 3];
         assert_eq!(Hierarchy::new(tiny, [0, 0], &[]).unwrap().selected(), tiny);
+    }
+
+    #[test]
+    fn near_duplicate_wrapper_rects_collapse_for_crisp_wheel_stepping() {
+        let wrappers = [
+            BUTTON,
+            [-25, -11, -15, -1], // 1px wrapper around BUTTON
+            PANEL,
+            [-91, -21, 51, 81],   // 1px wrapper around PANEL
+            [-99, -49, 399, 349], // 1px wrapper inside ROOT
+        ];
+        let mut tree = Hierarchy::new(ROOT, POINT, &wrappers).unwrap();
+        assert_eq!(tree.selected(), BUTTON);
+        assert_eq!(tree.wheel(120), PANEL);
+        assert_eq!(tree.wheel(120), ROOT);
     }
 }

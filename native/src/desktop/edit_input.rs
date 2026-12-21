@@ -103,6 +103,18 @@ impl Canvas {
                     eprintln!("native-selection: {error}");
                 }
             }
+            if let Some(idx) = self.selected_index() {
+                if let Some(members) = self.editor.group_members(idx) {
+                    if members.iter().all(|&m| self.can_select_annotation(m)) {
+                        let rev = self.editor.revision();
+                        self.selected = Some((members[0], rev));
+                        self.multi_selection = Some((members, rev));
+                        if self.begin_group_translation(point) {
+                            return true;
+                        }
+                    }
+                }
+            }
             if self.selected_index().is_some_and(|i| {
                 let s = &self.editor.elements()[i];
                 s.tool == Tool::Magnifier && s.lens.is_some_and(|l| l.offset != Point::default())
@@ -310,6 +322,14 @@ impl Canvas {
         if let Some(snap) = self.redaction_snap.as_mut() {
             return snap.update(&mut self.editor, image_point);
         }
+        if !shift {
+            if let Some(snap) = self.highlighter_snap.as_ref() {
+                if let Some(changed) = snap.update(&mut self.editor, image_point) {
+                    return changed;
+                }
+                self.highlighter_snap = None;
+            }
+        }
         if let Some(draft) = self.editor.draft() {
             if matches!(draft.tool, Tool::Line | Tool::Arrow) {
                 image_point = crate::linear_constraint::configured_endpoint(
@@ -435,6 +455,7 @@ impl Canvas {
         self.drag = None;
         self.draft_pointer = None;
         self.redaction_snap = None;
+        self.highlighter_snap = None;
         let committed = self
             .editor
             .commit_smoothed(self.tool_profiles.smoothing(self.tool) as f32);
