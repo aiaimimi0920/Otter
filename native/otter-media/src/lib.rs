@@ -97,6 +97,7 @@ pub mod loom_extension_snapshot;
 #[cfg(windows)]
 pub mod loom_http_transport;
 pub mod loom_tls_trust;
+pub mod native_barcode;
 #[cfg(windows)]
 pub mod native_ocr;
 pub mod pin_frame_style;

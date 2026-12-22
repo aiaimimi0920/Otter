@@ -160,10 +160,10 @@ unsafe fn anchor_screen(hwnd: HWND, rc: RECT) -> RECT {
     }
 }
 
-struct Selection {
-    items: Vec<String>,
-    current: usize,
-    apply: Box<dyn FnOnce(&mut PrefsState, usize)>,
+pub(super) struct Selection {
+    pub(super) items: Vec<String>,
+    pub(super) current: usize,
+    pub(super) apply: Box<dyn FnOnce(&mut PrefsState, usize)>,
 }
 
 fn menu(
@@ -425,6 +425,9 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
             menu(items, cur, move |state, idx| {
                 state.draft.runtime_prefs.log_level = vals[idx];
             })
+        }
+        Hit::QaMaxCountSelect | Hit::QaAutoFoldSelect | Hit::QaCornerSelect => {
+            super::preferences_quick_access::prepare_select(state, hit)
         }
         _ => None,
     }

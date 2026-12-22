@@ -20,6 +20,48 @@ pub struct Region {
     pub width: i32,
     pub height: i32,
 }
+/// Odd generations belong to another picker. Check both sides of GDI reads
+/// so even a picker which opened and closed during one sample invalidates it.
+#[derive(Clone, Default)]
+pub(super) struct SampleGate(std::sync::Arc<std::sync::atomic::AtomicU64>);
+pub(super) struct Pause(SampleGate);
+impl SampleGate {
+    pub(super) fn pause(&self) -> Pause {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        Pause(self.clone())
+    }
+    fn generation(&self) -> Result<u64, String> {
+        let n = self.0.load(Ordering::Acquire);
+        if n & 1 == 0 {
+            Ok(n)
+        } else {
+            Err(scroll::TARGET_COVERED.into())
+        }
+    }
+    fn verify(&self, stamp: u64) -> Result<(), String> {
+        if self.generation()? == stamp {
+            Ok(())
+        } else {
+            Err(scroll::TARGET_COVERED.into())
+        }
+    }
+}
+impl Drop for Pause {
+    fn drop(&mut self) {
+        self.0 .0.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+#[test]
+fn picker_invalidates_samples_even_if_it_closes_before_the_read_finishes() {
+    let gate = SampleGate::default();
+    let in_flight = gate.generation().unwrap();
+    let picker = gate.pause();
+    assert_eq!(gate.generation().unwrap_err(), scroll::TARGET_COVERED);
+    drop(picker);
+    assert_eq!(gate.verify(in_flight).unwrap_err(), scroll::TARGET_COVERED);
+    gate.verify(gate.generation().unwrap()).unwrap();
+}
 /// first comes from confirmed selection; later capture commands let the same worker capture/append that physical rectangle.
 /// The application must complete existing PER_MONITOR_AWARE_V2 initialization first; hosts stop sessions on screen-layout changes.
 pub fn start(
@@ -71,7 +113,7 @@ pub fn start_scrollable(
     SessionJob::start_with_source(session, owner::Source::new(region, axis, Some(target)))
         .map_err(|error| error.to_string())
 }
-/// Freeze targets before controls appear. Observation sources cannot actively send input; old active-capture entry points are unchanged.
+/// Bind before controls appear. Passive sampling never sends input; only a panoramic navigation command can request a step.
 pub fn start_recording(region: Region) -> Result<(SessionJob, scroll::Target), String> {
     super::capture::validate_region(region.left, region.top, region.width, region.height)
         .map_err(|error| error.to_string())?;
@@ -84,6 +126,25 @@ pub fn start_recording(region: Region) -> Result<(SessionJob, scroll::Target), S
         &std::sync::atomic::AtomicBool::new(false),
     )?;
     let job = SessionJob::start_detecting_for(first, source, OutputTarget::Document)
+        .map_err(|error| error.to_string())?;
+    Ok((job, target))
+}
+pub(super) fn start_recording_with_prefs(
+    region: Region,
+    prefs: otter_core::wave3_prefs::LongCapturePrefs,
+    gate: SampleGate,
+) -> Result<(SessionJob, scroll::Target), String> {
+    super::capture::validate_region(region.left, region.top, region.width, region.height)
+        .map_err(|error| error.to_string())?;
+    unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.map_err(|error| error.to_string())?;
+    let target = scroll::Target::bind(region)?;
+    let mut source = owner::Source::recording(region, target.clone());
+    source.gate = gate;
+    let first = source.capture(
+        CaptureMode::Current,
+        &std::sync::atomic::AtomicBool::new(false),
+    )?;
+    let job = SessionJob::start_panoramic_for(first, source, prefs, OutputTarget::Document)
         .map_err(|error| error.to_string())?;
     Ok((job, target))
 }

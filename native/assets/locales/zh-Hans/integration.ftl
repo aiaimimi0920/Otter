@@ -95,6 +95,7 @@ pin-ai-confirm =
 ai-bundle-copy = 复制 AI 任务包…
 ai-bundle-private = 复制隐私版 AI 任务包…
 ai-bundle-details = 要复制包含本地合成 PNG 路径、尺寸、批注文字和坐标、可用的有效 OCR 原文及截图信息的 JSON 吗？如已记录，应用名和窗口标题也会包含在内。批注文字可能含被遮挡的内容。此操作不上传，请只在愿意分享这些信息时粘贴。
+ai-bundle-private-details = 复制包含已审核合成 PNG 路径和尺寸的本地 JSON？不包含 OCR 原文和批注详情。下方选项仅用于本次复制，不会上传图片。
 integration-copy-failed = 复制失败
 integration-copy-retry = 请再次点击文本重试。
 integration-extension-incomplete = 扩展操作未完成

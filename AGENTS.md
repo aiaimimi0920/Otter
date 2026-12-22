@@ -116,6 +116,18 @@ formal release.
 
 ## Fast iteration and build-cache discipline
 
+- Start routine local hand-testing with `scripts/build-native-local-fast.ps1`
+  (`-PlanOnly` prints the command). The explicit local-fast profile uses incremental
+  compilation and avoids cross-crate full LTO; it never replaces release builds,
+  package provenance, runtime/performance gates, or CI. Serialize builds and use
+  the existing release script when measuring release behavior.
+- Batch related file reads, use existing test/build evidence, and verify at the
+  lowest owning layer first. Stop when the stated acceptance criteria and required
+  gates pass; do not repeat unchanged builds, tests, or broad searches without new
+  evidence. For well-scoped work, prefer High reasoning where quality is maintained;
+  reserve XHigh for complex design or diagnosis. Summarize completed changes and
+  remaining risks at natural task boundaries rather than repeatedly compacting.
+
 - Read related Rust modules and build/test scripts in parallel, plan 150-500
   effective-line module splits upfront, and implement each complete vertical
   slice in one coordinated batch so you do not pay a second split-and-relink pass.

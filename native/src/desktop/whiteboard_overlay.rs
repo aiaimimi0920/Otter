@@ -203,6 +203,7 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
         return;
     };
     super::capture_countdown::cancel();
+    let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
     let _ = (template, proc, Board::new);
     if let Err(e) = run_screen_whiteboard(owner, state) {
         crate::desktop::modal_message::show(

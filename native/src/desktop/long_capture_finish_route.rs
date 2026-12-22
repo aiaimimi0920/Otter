@@ -19,6 +19,7 @@ struct Route {
     token: usize,
     capture: Rc<Cell<bool>>,
     queued: Cell<bool>,
+    detached: Cell<bool>,
 }
 impl Route {
     unsafe fn alive(&self) -> bool {
@@ -60,32 +61,45 @@ impl Registration {
             token,
             capture,
             queued: Cell::new(false),
+            detached: Cell::new(false),
         });
         ACTIVE.with(|active| *active.borrow_mut() = Rc::downgrade(&route));
         crate::desktop::shortcut_registry::finish_changed();
         Ok(Self(route))
     }
+    pub fn detach(&self) {
+        self.0.detached.set(true);
+    }
     pub unsafe fn accept(&self, hwnd: HWND, wp: WPARAM, lp: LPARAM) -> bool {
         if self.0.hwnd != hwnd
             || wp.0 != self.0.token
             || lp.0 != 0
-            || !self.0.capture.get()
+            || !(self.0.detached.get() || self.0.capture.get())
             || !self.0.alive()
         {
             return false;
         }
         self.0.queued.set(false);
-        true
+        !suspended(hwnd)
     }
 }
+/// The ordinary picker owns Enter/Esc and the desktop while selecting.
+pub(super) fn suspended(hwnd: HWND) -> bool {
+    ACTIVE.with(|active| {
+        active
+            .borrow()
+            .upgrade()
+            .is_some_and(|r| r.hwnd == hwnd && r.detached.get() && r.capture.get())
+    })
+}
 pub(in crate::desktop) unsafe fn active(capture: &Rc<Cell<bool>>) -> bool {
-    capture.get()
-        && ACTIVE.with(|active| {
-            active
-                .borrow()
-                .upgrade()
-                .is_some_and(|route| Rc::ptr_eq(capture, &route.capture) && route.alive())
+    ACTIVE.with(|active| {
+        active.borrow().upgrade().is_some_and(|route| {
+            (capture.get() || route.detached.get())
+                && Rc::ptr_eq(capture, &route.capture)
+                && route.alive()
         })
+    })
 }
 /// Do not reenter dialogs synchronously; enqueue at most one notice, collectible only by in-flight capture in the same Application.
 pub(in crate::desktop) unsafe fn request(capture: &Rc<Cell<bool>>) -> bool {
@@ -93,8 +107,14 @@ pub(in crate::desktop) unsafe fn request(capture: &Rc<Cell<bool>>) -> bool {
     let Some(route) = route else {
         return false;
     };
-    if !capture.get() || !Rc::ptr_eq(capture, &route.capture) || !route.alive() {
+    if !(capture.get() || route.detached.get())
+        || !Rc::ptr_eq(capture, &route.capture)
+        || !route.alive()
+    {
         return false;
+    }
+    if suspended(route.hwnd) {
+        return true;
     }
     if !route.queued.replace(true) {
         if let Err(error) = PostMessageW(Some(route.hwnd), MESSAGE, WPARAM(route.token), LPARAM(0))

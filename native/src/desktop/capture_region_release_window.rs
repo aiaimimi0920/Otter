@@ -75,7 +75,6 @@ pub(in crate::desktop) fn select_capture_with_preset(
         clicked_window: Cell::new(false),
         element: std::cell::RefCell::new(element::Hover::new(targets)),
         intent: Cell::new(preset_intent.unwrap_or(Intent::Pin)),
-        preset_intent,
         cycle: std::cell::RefCell::new(cycle::CycleState::new(regions, prefill)),
         adjusting: Cell::new(false),
         delay: Cell::new(delay::Seconds::default()),
@@ -232,7 +231,10 @@ pub(in crate::desktop) fn select_capture_with_preset(
         }
         if visible
             && (state.accepted.get()
-                || matches!(preset_intent, Some(Intent::SilentOcr | Intent::QuickSave)))
+                || matches!(
+                    preset_intent,
+                    Some(Intent::SilentOcr | Intent::QuickSave | Intent::QuickAccess)
+                ))
             && GetForegroundWindow() == input.0
             && IsWindow(Some(previous_foreground)).as_bool()
         {

@@ -36,20 +36,20 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
     let mut bounds = RECT::default();
     GetClientRect(hwnd, &mut bounds)?;
     let preset = (state.purpose == Purpose::Ordinary)
-        .then(|| match state.preset_intent {
-            Some(Intent::SilentOcr) => Some(crate::ui_text::text("capture-badge-silent-ocr")),
-            Some(Intent::QuickSave) => Some(crate::ui_text::text("capture-badge-quick-save")),
+        .then(|| match state.intent.get() {
+            Intent::SilentOcr => Some(crate::ui_text::text("capture-badge-silent-ocr")),
+            Intent::QuickSave => Some(crate::ui_text::text("capture-badge-quick-save")),
+            Intent::Pin => Some(crate::ui_text::text("capture-size-quick")),
+            Intent::QuickAccess => Some(crate::ui_text::text("capture-size-quick-on")),
             _ => None,
         })
         .flatten();
     let cycle_tag = (state.purpose == Purpose::Ordinary)
         .then(|| state.cycle.borrow().badge_text())
         .flatten();
-    let suffix = match (preset, cycle_tag) {
+    let suffix = match (preset, cycle_tag.as_deref()) {
         (Some(p), Some(c)) => Some(format!("{p} · {c}")),
-        (Some(p), None) => Some(p.to_string()),
-        (None, Some(c)) => Some(c),
-        (None, None) => None,
+        _ => None,
     };
     if state.purpose == Purpose::Ordinary && state.boolean.borrow().active {
         super::boolean_paint::render(hwnd, state, frame.dc, bounds, preset)?;
@@ -60,8 +60,15 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
             windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).clamp(96, 768),
             state.adjusting.get(),
             true,
-            (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some(bounds),
-            suffix.as_deref(),
+            (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some((
+                bounds,
+                if state.intent.get() == Intent::QuickAccess {
+                    "capture-release-quick-hint"
+                } else {
+                    "capture-release-hint"
+                },
+            )),
+            suffix.as_deref().or(preset).or(cycle_tag.as_deref()),
         )?;
     }
     delay::paint(state, frame.dc);

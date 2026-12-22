@@ -128,3 +128,39 @@ pub(in crate::desktop) fn prepare(paths: &[PathBuf]) -> Result<Payload> {
         })
     }
 }
+
+pub(in crate::desktop) fn attach_dibv5(object: &IDataObject, dibv5: &[u8]) -> Result<()> {
+    let mut lease = crate::pixels::reserve(dibv5.len())
+        .ok_or_else(|| Error::new(E_OUTOFMEMORY, "Native drag DIBV5 exceeds budget"))?;
+    unsafe {
+        let memory = Memory(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, dibv5.len())?);
+        if !lease.grow_to(GlobalSize(memory.0)) {
+            return Err(Error::new(
+                E_OUTOFMEMORY,
+                "Native drag DIBV5 allocation exceeds budget",
+            ));
+        }
+        let pointer = GlobalLock(memory.0);
+        if pointer.is_null() {
+            return Err(Error::from_win32());
+        }
+        let locked = Locked(memory.0);
+        std::ptr::copy_nonoverlapping(dibv5.as_ptr(), pointer.cast(), dibv5.len());
+        drop(locked);
+        let fmt = FORMATETC {
+            cfFormat: 17, // CF_DIBV5
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+            ..Default::default()
+        };
+        let medium = STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: memory.0 },
+            ..Default::default()
+        };
+        object.SetData(&fmt, &medium, true)?;
+        std::mem::forget(memory);
+        Ok(())
+    }
+}

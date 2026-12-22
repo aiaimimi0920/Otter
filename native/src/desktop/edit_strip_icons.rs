@@ -20,6 +20,12 @@ pub(in crate::desktop) fn icon(command: usize) -> Icon {
         crate::desktop::tool_commands::SOLID_REDACT => Icon::svg(
             r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 5.5h16M4 18.5h16"/><rect x="3.5" y="8.5" width="17" height="7" rx="1.6" fill="currentColor" stroke="none"/></svg>"#,
         ),
+        crate::desktop::tool_commands::MAGIC_ERASER => Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 19"/><path d="M18 3l.8 2.2L21 6l-2.2.8L18 9l-.8-2.2L15 6l2.2-.8zM5 13l5 5M7 21h14"/></svg>"#,
+        ),
+        crate::desktop::tool_commands::SIMPLIFY => Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="6.5" y="8" width="5" height="5" rx="2.5" fill="currentColor" stroke="none"/><rect x="13" y="8.5" width="4.5" height="2" rx="1" fill="currentColor" stroke="none"/><rect x="13" y="12" width="3.5" height="2" rx="1" fill="currentColor" stroke="none"/><rect x="6.5" y="15.2" width="11" height="2" rx="1" fill="currentColor" stroke="none"/></svg>"#,
+        ),
         crate::desktop::tool_commands::CALLOUT => svg!("PropertyCallout"),
         0x56 => svg!("MoveMode"),
         0x53 | 0x6101 => svg!("SelectMode"),

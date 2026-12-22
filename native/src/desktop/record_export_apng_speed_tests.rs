@@ -3,7 +3,7 @@ use otter_core::record_timeline_edits::{SegmentOp, TimelinePlan};
 use otter_runtime::record_session::audio::fixture::sine_track;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
-fn solid_movie(
+pub(super) fn solid_movie(
     dir: &Path,
     size: [u16; 2],
     fps: u32,
@@ -202,20 +202,58 @@ fn export_apng_and_multisegment_mp4_gif_end_to_end() {
 #[test]
 fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
     private_export_process::run(|| unsafe {
+        // Check a scaled secondary work area and the Chinese studio in a private child.
+        ui_text::set_language(ui_text::DisplayLanguage::SimplifiedChinese);
+        let work = RECT {
+            left: -1366,
+            top: 0,
+            right: 0,
+            bottom: 728,
+        };
+        assert_eq!(layout::font_points(work, 96), 9);
+        assert_eq!(layout::font_points(work, 120), 7);
+        assert_eq!(
+            layout::font_points(
+                RECT {
+                    bottom: 768,
+                    ..work
+                },
+                120
+            ),
+            8
+        );
         let d = Dir::new();
         let stop = AtomicBool::new(false);
+        let mut pointer = otter_core::record_pointer_log::PointerLog::new([640, 360]);
+        pointer.push_sample(0, 285., 215.);
+        pointer.push_sample(500, 325., 178.);
+        pointer.push_click(
+            500,
+            325.,
+            178.,
+            otter_core::record_burnin_model::RippleButton::Right,
+            true,
+        );
         let idle_mov = solid_movie(
             &d.0,
-            [32, 32],
+            [640, 360],
             30,
             &[
-                (0, [10, 20, 30, 255]),
+                (0, [31, 23, 15, 255]),
                 (500, [80, 90, 100, 255]),
                 (2_900, [200, 10, 20, 255]),
             ],
             3_200,
-        );
+        )
+        .with_auto_zoom_meta(true, true, Some(pointer), None)
+        .with_audio(Some(sine_track(&[
+            (320, 420.),
+            (180, 0.),
+            (2400, 880.),
+            (300, 660.),
+        ])));
         let (_, p) = preview::prepare(idle_mov, &stop).unwrap();
+        assert!(p.waveform.is_some());
         assert_eq!(p.idle_spans, vec![[500, 2_900]]);
         let s = State::new(p);
         let h = CreateDialogIndirectParamW(
@@ -227,7 +265,79 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
         )
         .unwrap();
         let _win = crate::desktop::Window(h);
+        let rect = |id: u16| {
+            let mut rc = RECT::default();
+            GetWindowRect(GetDlgItem(Some(h), i32::from(id)).unwrap(), &mut rc).unwrap();
+            rc
+        };
+        let (timeline, zoom_bar) = (rect(TIMELINE_ID), rect(zoom_ui::ID_ZOOM_TRACK));
+        assert_eq!(
+            (timeline.left, timeline.right),
+            (zoom_bar.left, zoom_bar.right)
+        );
+        assert!(timeline.bottom < zoom_bar.top && rect(30).bottom < timeline.top);
+        assert!(rect(30).right < rect(beautify_ui::ID_B_ENABLE).left);
+        let camera = [
+            beautify_ui::PIP_LABEL,
+            beautify_ui::ID_PIP_SIZE,
+            beautify_ui::PIP_VALUE,
+            beautify_ui::ID_PIP_RESET,
+        ]
+        .map(rect);
+        let center = i32::midpoint(camera[1].top, camera[1].bottom);
+        assert!(camera.iter().all(|r| r.top < center && center < r.bottom));
+        assert!(camera.windows(2).all(|pair| pair[0].right <= pair[1].left));
+        assert!(camera[3].right <= rect(beautify_ui::ID_B_ENABLE).right);
+        assert!(rect(layout::ID_SEG_AUTO_IDLE).right < rect(layout::ID_SEG_CLEAR_SPEED).left);
+        assert!(rect(layout::ID_SEG_CLEAR_SPEED).bottom < timeline.top);
+        let row = rect(ID_PLAY);
+        let mut previous = row.right;
+        for id in [
+            layout::ID_REWIND,
+            layout::ID_SEG_CUT,
+            layout::ID_SEG_AUTO_IDLE,
+            layout::ID_SEG_2X,
+            layout::ID_SEG_4X,
+            layout::ID_SEG_8X,
+            layout::ID_SEG_DELETE_SPEED,
+            layout::ID_SEG_CLEAR_SPEED,
+            zoom_ui::ID_ZOOM_AUTO,
+            zoom_ui::ID_ZOOM_RIGHT,
+            zoom_ui::ID_ZOOM_S15,
+            zoom_ui::ID_ZOOM_S18,
+            zoom_ui::ID_ZOOM_S22,
+            zoom_ui::ID_ZOOM_S25,
+            zoom_ui::ID_ZOOM_DELETE,
+            zoom_ui::ID_ZOOM_CLEAR,
+        ] {
+            let button = rect(id);
+            assert!(
+                button.left >= previous && button.right <= rect(30).right,
+                "button {id}"
+            );
+            assert!(
+                button.top < row.bottom && button.bottom > row.top,
+                "button {id}"
+            );
+            previous = button.right;
+        }
+        let metadata = read_item_string(h, i32::from(layout::ID_METADATA));
+        assert!(
+            metadata.contains("30 fps") && metadata.contains("3.20"),
+            "{metadata}"
+        );
         let auto_btn = GetDlgItem(Some(h), i32::from(layout::ID_SEG_AUTO_IDLE)).unwrap();
+        let clear = GetDlgItem(Some(h), i32::from(layout::ID_SEG_CLEAR_SPEED)).unwrap();
+        assert_eq!(
+            read_item_string(h, i32::from(layout::ID_SEG_AUTO_IDLE)),
+            "智能生成加速"
+        );
+        assert_eq!(
+            read_item_string(h, i32::from(layout::ID_SEG_CLEAR_SPEED)),
+            "清空加速"
+        );
+        assert!(IsWindowEnabled(auto_btn).as_bool());
+        assert!(!IsWindowEnabled(clear).as_bool());
         SendMessageW(
             h,
             WM_COMMAND,
@@ -244,6 +354,102 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
         );
         let ok_btn = GetDlgItem(Some(h), 1).unwrap();
         assert!(IsWindowEnabled(ok_btn).as_bool());
+
+        let click = |id: u16| {
+            let btn = GetDlgItem(Some(h), i32::from(id)).unwrap();
+            SendMessageW(
+                h,
+                WM_COMMAND,
+                Some(WPARAM(usize::from(id))),
+                Some(LPARAM(btn.0 as isize)),
+            );
+        };
+        assert!(IsWindowEnabled(clear).as_bool());
+        assert!(!IsWindowEnabled(auto_btn).as_bool());
+        click(layout::ID_SEG_DELETE_SPEED);
+        assert!(s.plan.borrow().is_empty());
+        click(layout::ID_SEG_AUTO_IDLE);
+        assert_eq!(s.plan.borrow().len(), 1);
+        for (id, title) in [
+            (layout::ID_SEG_DELETE_SPEED, "删除加速"),
+            (zoom_ui::ID_ZOOM_AUTO, "智能生成缩放"),
+            (zoom_ui::ID_ZOOM_RIGHT, "智能生成右键点击缩放"),
+            (zoom_ui::ID_ZOOM_DELETE, "删除缩放"),
+            (zoom_ui::ID_ZOOM_CLEAR, "清空缩放"),
+            (beautify_ui::ID_PIP_RESET, "重置"),
+        ] {
+            assert_eq!(read_item_string(h, i32::from(id)), title);
+        }
+        for gone in [94, 95, 97] {
+            assert!(GetDlgItem(Some(h), gone).is_err());
+        }
+        let bar = GetDlgItem(Some(h), i32::from(zoom_ui::ID_ZOOM_TRACK)).unwrap();
+        let send = |msg, pct| {
+            let x: i32 = (zoom_bar.right - zoom_bar.left) * pct / 100;
+            SendMessageW(bar, msg, None, Some(LPARAM(x as isize)));
+        };
+        send(WM_LBUTTONDOWN, 55);
+        send(WM_MOUSEMOVE, 10);
+        assert!(s.zoom.borrow().is_empty());
+        send(WM_CANCELMODE, 10);
+        assert!(s.zoom.borrow().is_empty());
+        send(WM_LBUTTONDOWN, 55);
+        send(WM_MOUSEMOVE, 10);
+        send(WM_LBUTTONUP, 10);
+        let zoom = *s.zoom.borrow();
+        assert_eq!(zoom.len(), 1);
+        assert_eq!(s.selected_zoom.get(), Some(0));
+        let seg = zoom.segments()[0];
+        assert!(seg.start_ms < 400 && seg.end_ms > 1600);
+        send(WM_LBUTTONDOWN, 90);
+        send(WM_LBUTTONUP, 20);
+        assert_eq!(s.zoom.borrow().len(), 2);
+        assert_eq!(s.zoom.borrow().segments()[0], seg);
+        assert_eq!(s.zoom.borrow().segments()[1].start_ms, seg.end_ms);
+        click(zoom_ui::ID_ZOOM_DELETE);
+        send(WM_LBUTTONDOWN, 30);
+        send(WM_LBUTTONUP, 30);
+        assert_eq!(*s.zoom.borrow(), zoom);
+        click(79);
+        click(76);
+        assert_eq!(s.beautify.get().preset, 4);
+        s.focus.set(ScrubFocus::Playhead(450));
+        crate::desktop::modal_bitmap_fixture::print(h, "recording-studio-zh");
+        let audio_note = || read_item_string(h, i32::from(ID_AUDIO_NOTE));
+        click(layout::ID_FORMAT_APNG);
+        assert!(audio_note().contains("APNG"));
+        click(22); // MP4 keeps the audio track.
+        assert!(audio_note().is_empty());
+        s.selected_seg.set(None);
+        click(layout::ID_SEG_CLEAR_SPEED);
+        assert!(s.plan.borrow().is_empty());
+        assert_eq!(*s.zoom.borrow(), zoom);
+        assert!(!IsWindowEnabled(clear).as_bool());
+        {
+            let mut plan = s.plan.borrow_mut();
+            plan.upsert_segment(1200, 1500, SegmentOp::Cut).unwrap();
+            plan.upsert_segment(1700, 2100, SegmentOp::Speed8x).unwrap();
+        }
+        click(layout::ID_SEG_AUTO_IDLE);
+        assert_eq!(s.plan.borrow().len(), 5);
+        assert_eq!(s.plan.borrow().segments()[3].op, SegmentOp::Speed8x);
+        s.selected_seg.set(Some(1));
+        click(layout::ID_SEG_CLEAR_SPEED);
+        assert_eq!(s.selected_seg.get(), Some(0));
+        assert_eq!(s.plan.borrow().len(), 1);
+        assert_eq!(s.plan.borrow().segments()[0].op, SegmentOp::Cut);
+        assert_eq!(s.plan.borrow().trim, [0, 3200]);
+        assert_eq!(*s.zoom.borrow(), zoom);
+        assert!(!IsWindowEnabled(clear).as_bool());
+        assert!(IsWindowEnabled(auto_btn).as_bool());
+
+        click(zoom_ui::ID_ZOOM_DELETE);
+        assert!(s.zoom.borrow().is_empty());
+        click(layout::ID_SEG_DELETE_SPEED);
+        assert_eq!(s.plan.borrow().len(), 1);
+        s.focus.set(ScrubFocus::Playhead(2100));
+        click(layout::ID_REWIND);
+        assert_eq!(s.focus.get(), ScrubFocus::Start);
 
         // Cut entire trim span -> confirm button disabled and ID=35 shows all-cut warning.
         {

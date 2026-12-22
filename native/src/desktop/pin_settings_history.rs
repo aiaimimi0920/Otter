@@ -140,6 +140,7 @@ fn refresh_presentation(c: &mut super::canvas::Canvas, selected: Vec<usize>) {
 }
 unsafe fn apply(hwnd: HWND, state: &State, value: PinValue) -> Result<()> {
     match value {
+        PinValue::LocalText(id) => super::local_ocr_inline::restore_edit(state, id)?,
         PinValue::Frame(next) => {
             let before = frame(hwnd)?;
             super::pin_window::animation::stop(hwnd, state);

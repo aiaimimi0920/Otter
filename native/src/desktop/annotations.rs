@@ -368,6 +368,9 @@ unsafe fn draw_stroke(
         return super::annotation_blur::draw(target, stroke, viewport, cache);
     }
     // Obscuring tools do not inherit ordinary brush opacity/dashes, preventing shared styles from accidentally exposing the base image.
+    if matches!(stroke.tool, Tool::MagicEraser | Tool::Simplify) {
+        return super::annotation_inpaint::draw(target, stroke, viewport);
+    }
     if stroke.tool == Tool::Mosaic {
         if let Some(color) = stroke.solid_mask {
             return solid::draw(target, stroke, viewport, color);
@@ -435,7 +438,9 @@ unsafe fn draw_opaque_stroke(
         Tool::SpotRect | Tool::SpotRounded | Tool::SpotEllipse | Tool::Magnifier => {
             unreachable!("document effects use staged composition")
         }
-        Tool::Mosaic | Tool::Blur => unreachable!("effects are drawn before ordinary opacity"),
+        Tool::Mosaic | Tool::Blur | Tool::MagicEraser | Tool::Simplify => {
+            unreachable!("effects are drawn before ordinary opacity")
+        }
         Tool::Serial => super::annotation_serial::draw(target, brush, stroke, viewport)?,
         Tool::Text => {
             super::annotation_text::draw_cached(target, brush, stroke, viewport, cacheable, cache)?

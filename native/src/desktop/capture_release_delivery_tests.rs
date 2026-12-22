@@ -81,6 +81,7 @@ fn only_a_selected_replacement_prompts_and_declining_never_acquires_pixels() {
         (false, Intent::Pin, false, true, false),
         (false, Intent::CopyOnly, false, false, true),
         (false, Intent::ExportDialog, false, false, true),
+        (false, Intent::QuickAccess, false, false, true),
         (false, Intent::PinAndEdit, false, false, true),
         (true, Intent::Pin, false, false, true),
     ] {
@@ -152,7 +153,7 @@ fn direct_outputs_reuse_checked_hdr_preview_without_requesting_a_document_cache(
         right: -2,
         bottom: 8,
     };
-    for intent in [Intent::CopyOnly, Intent::ExportDialog] {
+    for intent in [Intent::CopyOnly, Intent::ExportDialog, Intent::QuickAccess] {
         let outcome = hdr();
         let Frame::Hdr { image, preview } = &outcome.frame else {
             unreachable!()
@@ -174,6 +175,19 @@ fn direct_outputs_reuse_checked_hdr_preview_without_requesting_a_document_cache(
                 image
             }
             (Intent::ExportDialog, Delivery::Export(image)) => image,
+            (
+                Intent::QuickAccess,
+                Delivery::QuickAccess {
+                    image,
+                    origin,
+                    remember_rect,
+                    meta: None,
+                },
+            ) => {
+                assert_eq!(origin, POINT { x: -3, y: 7 });
+                assert_eq!(remember_rect, Some(area));
+                image
+            }
             _ => panic!("incorrect delivery for {intent:?}"),
         };
         assert_eq!((image.width, image.height), (1, 1));

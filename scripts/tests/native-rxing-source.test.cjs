@@ -33,7 +33,8 @@ function fixture(t) {
   });
   const pkg = { name: rxing.NAME, version: rxing.VERSION, source: rxing.SOURCE,
     id: 'fixture-rxing', license: 'Apache-2.0', manifest_path: path.join(checkout, 'Cargo.toml') };
-  const metadata = { packages: [pkg], resolve: { nodes: [{ id: pkg.id, features: ['decoders', 'encoding_rs', 'qrcode'] }] } };
+  const features = ['decoders', 'encoding_rs', 'qrcode', 'multi_barcode_readers', 'datamatrix', 'pdf417'];
+  const metadata = { packages: [pkg], resolve: { nodes: [{ id: pkg.id, features }] } };
   const blobs = ['Cargo.toml', 'LICENSE', 'README.md', 'src/lib.rs'].map(name => {
     const bytes = fs.readFileSync(path.join(checkout, name));
     return `${name.endsWith('.rs') ? '100755' : '100644'} blob ${
@@ -94,12 +95,16 @@ test('source inventory is byte-bound and refuses duplicate or missing dependency
   assert.throws(() => rxing.directory(f.root, f.pkg), /pinned Git blob/);
 });
 
-test('the resolved graph cannot silently enable client support, encoders or extra formats', t => {
+test('the resolved graph requires exactly the offline matrix readers and no extra capabilities', t => {
   const f = fixture(t);
-  for (const features of [[], ['decoders', 'qrcode'], ['decoders', 'encoding_rs', 'qrcode', 'client_support'],
-    ['decoders', 'encoding_rs', 'qrcode', 'encoders'], ['decoders', 'encoding_rs', 'qrcode', 'oned']]) {
+  const required = f.metadata.resolve.nodes[0].features;
+  assert.equal(rxing.selectedPackage(f.metadata), f.pkg);
+  const extras = ['client_support', 'wasm_support', 'encoders', 'oned', 'aztec', 'qrcode'];
+  for (const features of [[], ['decoders', 'encoding_rs', 'qrcode'],
+    ...required.map(omit => required.filter(name => name !== omit)),
+    ...extras.map(extra => [...required, extra])]) {
     f.metadata.resolve.nodes[0].features = features;
-    assert.throws(() => rxing.sourceFiles(f.root, f.metadata), /resolved features/);
+    assert.throws(() => rxing.sourceFiles(f.root, f.metadata), /resolved features/, features.join(','));
   }
   f.metadata.resolve.nodes = [];
   assert.throws(() => rxing.sourceFiles(f.root, f.metadata), /resolved features/);

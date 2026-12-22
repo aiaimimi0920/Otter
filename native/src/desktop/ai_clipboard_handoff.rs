@@ -29,7 +29,11 @@ pub(super) const TIMER: usize = 0x4f9d;
 // A delayed worker/UI wake must not publish on the strength of an old click.
 // This deadline is for the pending offer, not retention of a delivered PNG.
 const OFFER_TTL: Duration = Duration::from_secs(30);
-type Prepared = (crate::clipboard_cache::Prepared, Vec<File>);
+type Prepared = (
+    crate::clipboard_cache::Prepared,
+    Vec<File>,
+    otter_core::ai_vision_optimize::Transform,
+);
 #[derive(Default)]
 pub(super) struct Owner {
     pub job: Option<Job>,
@@ -108,21 +112,19 @@ pub(super) unsafe fn start(h: HWND, s: &State, id: usize) -> Result<()> {
         .ok_or_else(failure)?
         .pixels
         .downgrade();
-    if private {
-        if !super::sensitive_review::confirm(h, s)? {
-            return Ok(());
+    if private && !super::sensitive_review::confirm(h, s)? {
+        return Ok(());
+    }
+    let mut vision = s.ai_vision_prefs.get();
+    if bundle {
+        if !s.lifetime.owns(h) || private != s.force_redaction() {
+            return Err(failure());
         }
-    } else if bundle {
         let _modal = super::file_dialog::Guard::begin(&s.file_dialog).ok_or_else(failure)?;
-        if super::modal_message::show(
-            Some(h),
-            text("ai-bundle-details"),
-            text("ai-bundle-copy"),
-            MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
-        ) != IDOK
-        {
+        let Some(choice) = super::modal_message::confirm_ai_bundle(h, vision, private) else {
             return Ok(());
-        }
+        };
+        vision = choice;
     }
     if !s.lifetime.owns(h)
         || private != s.force_redaction()
@@ -137,19 +139,31 @@ pub(super) unsafe fn start(h: HWND, s: &State, id: usize) -> Result<()> {
     {
         return Err(failure());
     }
-    launch(
+    launch_with_vision(
         h,
         s,
         super::drag_input::profile().map_err(|_| failure())?,
         sequence,
         bundle,
+        vision,
     )
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<()> {
     launch(h, s, root, sequence, false)
 }
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 unsafe fn launch(h: HWND, s: &State, root: PathBuf, sequence: u32, bundle: bool) -> Result<()> {
+    launch_with_vision(h, s, root, sequence, bundle, s.ai_vision_prefs.get())
+}
+unsafe fn launch_with_vision(
+    h: HWND,
+    s: &State,
+    root: PathBuf,
+    sequence: u32,
+    bundle: bool,
+    vision: otter_core::wave3_prefs::AiVisionPrefs,
+) -> Result<()> {
     if !s.lifetime.owns(h)
         || !available(s, bundle)
         || s.ai_path.borrow().job.is_some()
@@ -163,8 +177,9 @@ unsafe fn launch(h: HWND, s: &State, root: PathBuf, sequence: u32, bundle: bool)
     let (image, editor) = display_snapshot::capture(&c, None).ok_or_else(failure)?;
     let private = s.force_redaction();
     let base = image.pixels.downgrade();
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).clamp(96, 768);
     let bundle = bundle
-        .then(|| bundle::Context::capture(s, &image, &editor, private))
+        .then(|| bundle::Context::capture(s, &image, &editor, private, dpi))
         .transpose()?;
     let style = super::export::style::Snapshot::capture_output(&c, None);
     let opacity = c.normal_opacity;
@@ -200,8 +215,8 @@ unsafe fn launch(h: HWND, s: &State, root: PathBuf, sequence: u32, bundle: bool)
                 "cancelled",
             ));
         }
-        let png = style
-            .encoded_png(&image, &editor, opacity)
+        let (png, transform) = style
+            .encoded_optimized_png(&image, &editor, opacity, vision, &signal)
             .map_err(std::io::Error::other)?;
         // A fixed stem avoids exposing document titles or naming-template metadata.
         Ok((
@@ -213,6 +228,7 @@ unsafe fn launch(h: HWND, s: &State, root: PathBuf, sequence: u32, bundle: bool)
                 policy,
             )?,
             pins,
+            transform,
         ))
     });
     let worker = work.map_err(|_| {
@@ -285,7 +301,8 @@ unsafe fn finish_with_clock(
         return Err(Error::new(E_ABORT, text("ai-path-failed")));
     }
     // Keep native stage diagnostics separate from the path-free user notice.
-    let (cache, pins) = result.map_err(|e| Error::new(E_FAIL, format!("AI path staging: {e}")))?;
+    let (cache, pins, transform) =
+        result.map_err(|e| Error::new(E_FAIL, format!("AI path staging: {e}")))?;
     let (path, file) = cache
         .commit_leased(&job.cancel)
         .map_err(|e| Error::new(E_FAIL, format!("AI path lease: {e}")))?;
@@ -293,7 +310,11 @@ unsafe fn finish_with_clock(
     if path.is_empty() || path.contains(['\r', '\n', '\0']) {
         return Err(failure());
     }
-    let json = job.bundle.as_ref().map(|b| b.publish(path)).transpose()?;
+    let json = job
+        .bundle
+        .as_ref()
+        .map(|b| b.publish(path, &transform))
+        .transpose()?;
     // EmptyClipboard changes the sequence itself. Recheck the policy, pixels
     // and OCR a final time after any previous owner's reentrant notifications.
     super::clipboard::copy_extension_text_guarded(
@@ -308,3 +329,6 @@ unsafe fn finish_with_clock(
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "ai_clipboard_handoff_tests.rs"]
 mod tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+#[path = "ai_vision_handoff_tests.rs"]
+mod vision_tests;

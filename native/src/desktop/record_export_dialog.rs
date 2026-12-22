@@ -1,4 +1,4 @@
-//! Dark-glass screen-recording export modal with interactive dual-handle trim bar,
+//! Modeless recording studio with interactive dual-handle trim bar,
 //! loop preview playback, output scaling, validated filename, and direct save-and-copy.
 #[path = "record_export_panel.rs"]
 mod export_panel;
@@ -14,6 +14,7 @@ use super::{
 use crate::desktop::modal_shell::{self, controls::Style};
 use otter_core::record_timecode::{parse_timecode_or_ms, ScalePreset};
 use otter_core::record_timeline_edits::TimelinePlan;
+use otter_core::record_webcam_pip::PipEdit;
 use std::cell::{Cell, RefCell};
 use windows::Win32::{
     System::SystemServices::SS_OWNERDRAW,
@@ -27,18 +28,29 @@ const USER: WINDOW_LONG_PTR_INDEX =
 const TIMELINE_ID: u16 = 36;
 const TIMELINE_SUB: usize = 0x5245_4354;
 
+#[path = "record_export_beautify_ui.rs"]
+pub(super) mod beautify_ui;
 #[path = "record_export_deliver.rs"]
 pub(super) mod deliver;
 #[path = "record_export_layout.rs"]
 pub(super) mod layout;
 #[path = "record_export_player.rs"]
 pub(super) mod player;
+#[path = "record_export_preview_input.rs"]
+mod preview_input;
+#[path = "record_export_seek.rs"]
+mod seek;
 #[path = "record_export_segments_ui.rs"]
 pub(super) mod segments_ui;
+#[path = "record_export_studio.rs"]
+pub(in crate::desktop) mod studio;
+#[path = "record_export_zoom_ui.rs"]
+pub(super) mod zoom_ui;
 
+#[cfg(test)]
+use layout::template;
 use layout::{
-    template, CARDS, FOOTER_Y, ID_AUDIO_NOTE, ID_FILENAME, ID_PLAY, ID_SAVE_AS, ID_SCALE_100,
-    ID_SCALE_50, ID_SCALE_75,
+    CARDS, ID_AUDIO_NOTE, ID_FILENAME, ID_PLAY, ID_SAVE_AS, ID_SCALE_100, ID_SCALE_50, ID_SCALE_75,
 };
 use player::{preview_ms, preview_tag, timeline_proc, ScrubFocus, PLAY_TIMER_ID};
 
@@ -54,12 +66,28 @@ pub(super) struct State {
     pub(super) preview: preview::Preview,
     anchor: Option<RECT>,
     ready: Cell<bool>,
+    modal: std::rc::Rc<Cell<bool>>,
+    paint: std::cell::OnceCell<crate::desktop::buffered_paint::Session>,
     drag_end: Cell<Option<segments_ui::TimelineDrag>>,
+    pub(in crate::desktop::record_entry::export_dialog) zoom_drag: Cell<Option<zoom_ui::ZoomDrag>>,
     pub(super) focus: Cell<ScrubFocus>,
     pub(super) playing: Cell<bool>,
+    seeking: Cell<bool>,
     selected: Cell<Format>,
     scale: Cell<ScalePreset>,
     pub(super) plan: RefCell<TimelinePlan>,
+    pub(super) zoom: RefCell<otter_core::record_auto_zoom::ZoomPlan>,
+    suggestions: [otter_core::record_auto_zoom::ZoomPlan; 2],
+    pip_shrink: Cell<bool>,
+    pip_edit: Cell<PipEdit>,
+    preview_drag: Cell<Option<preview_input::Drag>>,
+    pub(super) selected_zoom: Cell<Option<usize>>,
+    pub(super) default_zoom_scale: Cell<otter_core::wave3_prefs::ZoomScalePreset>,
+    pub(super) beautify: Cell<otter_core::record_video_beautify::VideoBeautifyConfig>,
+    sliders: RefCell<Vec<crate::desktop::modal_slider::RangeSlider>>,
+    pub(in crate::desktop::record_entry::export_dialog) bake_cache:
+        RefCell<Option<render::PreviewBakeCache>>,
+    preview_map: Cell<Option<preview_input::PreviewMap>>,
     selected_seg: Cell<Option<usize>>,
     folder: RefCell<Option<std::path::PathBuf>>,
     stem: RefCell<String>,
@@ -70,20 +98,62 @@ pub(super) struct State {
 impl State {
     #[cfg(test)]
     pub(super) fn new(preview: preview::Preview) -> Self {
-        Self::with_anchor(preview, None)
+        Self::with_anchor(preview, None, Default::default())
     }
-    fn with_anchor(preview: preview::Preview, anchor: Option<RECT>) -> Self {
+    fn with_anchor(
+        preview: preview::Preview,
+        anchor: Option<RECT>,
+        prefs: otter_core::wave3_prefs::AutoZoomPrefs,
+    ) -> Self {
         let dur = preview.duration;
+        // The log is immutable. Cluster once, not on each slider or playback tick.
+        let suggestions = preview
+            .pointer_log
+            .as_ref()
+            .filter(|_| preview.auto_zoom_enabled)
+            .map(|log| {
+                use otter_core::record_auto_zoom::ZoomPlan;
+                let scale = prefs.default_scale.as_f32();
+                [
+                    ZoomPlan::cluster_clicks(log, dur, scale, false),
+                    ZoomPlan::cluster_right_clicks(log, dur, scale),
+                ]
+            })
+            .unwrap_or_default();
+        let initial_zoom = suggestions[0];
+        let initial_sel = (!initial_zoom.is_empty()).then_some(0);
+        let beautify = otter_core::record_video_beautify::VideoBeautifyConfig {
+            enabled: prefs.beautify_enabled,
+            preset: prefs.beautify_preset,
+            aspect_ratio: prefs.aspect_ratio,
+            smooth_cursor: prefs.smooth_cursor,
+            ..Default::default()
+        };
         Self {
             preview,
             anchor,
             ready: Cell::new(false),
+            modal: Default::default(),
+            paint: Default::default(),
             drag_end: Cell::new(None),
+            zoom_drag: Cell::new(None),
             focus: Cell::new(ScrubFocus::Start),
             playing: Cell::new(false),
+            seeking: Cell::new(false),
             selected: Cell::new(Format::Mp4),
             scale: Cell::new(ScalePreset::Original),
             plan: RefCell::new(TimelinePlan::full(dur)),
+            zoom: RefCell::new(initial_zoom),
+            suggestions,
+            pip_shrink: Cell::new(true),
+            pip_edit: Cell::default(),
+            preview_drag: Cell::new(None),
+            selected_zoom: Cell::new(initial_sel),
+            default_zoom_scale: Cell::new(prefs.default_scale),
+            beautify: Cell::new(beautify),
+            sliders: RefCell::new(Vec::new()),
+            bake_cache: RefCell::new(None),
+            preview_map: Cell::new(None),
             selected_seg: Cell::new(None),
             folder: RefCell::new(None),
             stem: RefCell::new(deliver::default_recording_stem()),
@@ -91,15 +161,37 @@ impl State {
             error: Cell::new(None),
         }
     }
+
+    pub(super) fn updated_prefs(
+        &self,
+        initial: otter_core::wave3_prefs::AutoZoomPrefs,
+        mut current: otter_core::wave3_prefs::AutoZoomPrefs,
+    ) -> otter_core::wave3_prefs::AutoZoomPrefs {
+        // Settings can now change while this window is open. Only commit edited fields.
+        let b = self.beautify.get();
+        if b.smooth_cursor != initial.smooth_cursor {
+            current.smooth_cursor = b.smooth_cursor;
+        }
+        if self.default_zoom_scale.get() != initial.default_scale {
+            current.default_scale = self.default_zoom_scale.get();
+        }
+        if b.enabled != initial.beautify_enabled {
+            current.beautify_enabled = b.enabled;
+        }
+        if b.preset != initial.beautify_preset {
+            current.beautify_preset = b.preset;
+        }
+        if b.aspect_ratio != initial.aspect_ratio {
+            current.aspect_ratio = b.aspect_ratio;
+        }
+        current
+    }
 }
 
 unsafe fn confirm(h: HWND, s: &State, save_as: bool) {
-    if let Err(e) = hints::protected(h) {
-        s.choice.set(None);
-        s.error.set(Some(e));
-        let _ = EndDialog(h, 0);
+    let Some(_modal) = file_dialog::Guard::begin(&s.modal) else {
         return;
-    }
+    };
     player::stop_play(h, s);
     let Some(span) = range(h, s) else { return };
     let stem = read_item_string(h, i32::from(ID_FILENAME));
@@ -113,8 +205,8 @@ unsafe fn confirm(h: HWND, s: &State, save_as: bool) {
     }
     if save_as {
         match crate::desktop::session_asset_dialog::choose_path(h, ui_text::text("record-folder")) {
-            Ok(Some(folder)) if IsWindow(Some(h)).as_bool() => s.folder.replace(Some(folder)),
-            Err(e) if IsWindow(Some(h)).as_bool() => {
+            Ok(Some(folder)) if s.ready.get() => s.folder.replace(Some(folder)),
+            Err(e) if s.ready.get() => {
                 crate::desktop::modal_message::show(
                     Some(h),
                     e.to_string(),
@@ -130,7 +222,25 @@ unsafe fn confirm(h: HWND, s: &State, save_as: bool) {
 }
 
 pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
-    if let Some(r) = modal_shell::handle_chrome(h, msg, wp, lp, &CARDS, Some(FOOTER_Y)) {
+    if msg == WM_NCHITTEST && preview_input::is_drag_area(h, lp) {
+        SetWindowLongPtrW(
+            h,
+            WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32),
+            HTCAPTION as isize,
+        );
+        return 1;
+    }
+    if msg == WM_ERASEBKGND && wp.0 != 0 {
+        modal_shell::paint_surface_with_dividers(
+            h,
+            HDC(wp.0 as _),
+            &CARDS,
+            &layout::DIVIDERS,
+            None,
+        );
+        return 1;
+    }
+    if let Some(r) = modal_shell::handle_chrome(h, msg, wp, lp, &CARDS, None) {
         return r;
     }
     if msg == WM_INITDIALOG {
@@ -143,7 +253,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_INITDIALOG => {
             if let Err(e) = init_dialog(h, s) {
                 s.error.set(Some(e));
-                let _ = EndDialog(h, 0);
+                close(h);
             }
             1
         }
@@ -151,7 +261,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             player::on_play_tick(h, s);
             1
         }
-        WM_COMMAND if s.ready.get() => {
+        WM_COMMAND if s.ready.get() && !s.modal.get() => {
             let (id, notify) = ((wp.0 & 0xffff) as u16, (wp.0 >> 16) as u32);
             let clicked = notify == BN_CLICKED
                 && GetDlgItem(Some(h), i32::from(id)).is_ok_and(|b| b.0 as isize == lp.0);
@@ -164,8 +274,17 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 s.scale.set(sc);
             } else if clicked && segments_ui::handle_segment_command(h, s, id) {
                 player::stop_play(h, s);
+            } else if clicked && zoom_ui::handle_command(s, id) {
+                player::stop_play(h, s);
+            } else if (clicked && beautify_ui::handle_command(s, id))
+                || beautify_ui::slider_change(h, s, id, notify, lp)
+            {
+                // Redraws preview below.
             } else if id == ID_PLAY && clicked {
                 player::toggle_play(h, s);
+            } else if id == layout::ID_REWIND && clicked {
+                player::stop_play(h, s);
+                s.focus.set(ScrubFocus::Start);
             } else if (id == 1 || id == ID_SAVE_AS)
                 && notify == BN_CLICKED
                 && (lp.0 == 0 || clicked)
@@ -195,48 +314,34 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             1
         }
         WM_DRAWITEM if lp.0 != 0 && s.ready.get() => draw_item(h, s, lp),
-        WM_CLOSE => {
+        WM_CLOSE if s.ready.get() => {
             request_discard(h, s);
             1
         }
         WM_NCDESTROY => {
+            let was_open = s.ready.replace(false);
+            s.sliders.borrow_mut().clear();
             player::stop_play(h, s);
             SetWindowLongPtrW(h, USER, 0);
+            if was_open && s.anchor.is_some() {
+                // A synchronous SendMessage can close the studio outside GetMessage's dispatch.
+                let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
+            }
             0
         }
         _ => 0,
     }
 }
 
-pub(super) unsafe fn choose_delivery(
-    owner: HWND,
-    preview: preview::Preview,
-    anchor: Option<RECT>,
-) -> Result<Option<deliver::Delivery>> {
-    let s = State::with_anchor(preview, anchor);
-    let code = DialogBoxIndirectParamW(
-        None,
-        template().as_ptr().cast(),
-        Some(owner),
-        Some(proc),
-        LPARAM(&s as *const _ as isize),
-    );
-    if code == -1 {
-        return Err(Error::from_win32());
+unsafe fn close(h: HWND) {
+    if let Err(error) = DestroyWindow(h) {
+        eprintln!("native-record-studio-close: {error}");
     }
-    if let Some(e) = s.error.take() {
-        return Err(e);
-    }
-    Ok(s.choice
-        .get()
-        .filter(|_| code == 1)
-        .map(|choice| deliver::Delivery {
-            choice,
-            stem: s.stem.borrow().clone(),
-            folder: s.folder.borrow_mut().take(),
-        }))
 }
 
+#[cfg(test)]
+#[path = "record_auto_zoom_export_tests.rs"]
+mod auto_zoom_export_tests;
 #[cfg(test)]
 #[path = "record_export_tests.rs"]
 mod tests;

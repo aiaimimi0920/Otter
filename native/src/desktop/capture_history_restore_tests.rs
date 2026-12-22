@@ -291,6 +291,30 @@ fn application_persists_non_destructive_vectors_on_pin_close_restores_live_edito
                 .unwrap();
             canvas.editor.set_spotlight_percent(45).unwrap();
         }
+        // Include a local correction in the same on-disk sidecar as the strokes.
+        use crate::desktop::{
+            local_ocr_inline, translation_blocks::Blocks, translation_overrides::Table,
+        };
+        let payload = serde_json::json!({"sourceWidth":320,"sourceHeight":180,"textBlocks":[
+            {"left":22,"top":30,"width":75,"height":19,"text":"Before"},
+            {"left":22,"top":55,"width":75,"height":19,"text":"Untouched"}]});
+        let digest = local_ocr_inline::payload_digest(&payload).unwrap();
+        let region = crate::crop_geometry::Rect {
+            x: 0.,
+            y: 0.,
+            width: 320.,
+            height: 180.,
+        };
+        let blocks = Blocks::read_local_ocr(&payload, &digest, 0, (320, 180), region).unwrap();
+        let mut table = Table::default();
+        assert!(table.change(&blocks.key, 0, Some("After".into())));
+        table.toggle_mode(&blocks.key);
+        assert!(table.bind_local(&blocks, [320, 180]));
+        pin_doc
+            .state
+            .extension_document
+            .borrow_mut()
+            .translation_changed(table);
         crate::desktop::application::chrome::close_pin(pin_hwnd, &pin_doc.state);
         app.capture_history.shutdown();
 
@@ -310,6 +334,9 @@ fn application_persists_non_destructive_vectors_on_pin_close_restores_live_edito
         );
 
         // Reopen from history and verify full editable vector editor + base layers + exact capture identity.
+        let stored = std::fs::read(&first_vec_path).unwrap();
+        assert!(!std::str::from_utf8(&stored).unwrap().contains("Untouched"));
+        assert!(Table::from_history(&stored, [321, 180]).is_err());
         let origin = crate::desktop::capture_history_ui::origin(&app.documents[0].state);
         let thumb = crate::capture_history::image::decode_preview(&shot.thumbnail)
             .unwrap()
@@ -359,7 +386,21 @@ fn application_persists_non_destructive_vectors_on_pin_close_restores_live_edito
             );
             assert_eq!(canvas.editor.elements()[2].tool, Tool::Serial);
             assert_eq!(canvas.editor.spotlight_percent(), 45);
+            let layer = canvas.translation.as_ref().unwrap();
+            assert!(layer.current(&canvas, None) && layer.has_edits());
+            assert_eq!(layer.render.0.blocks[0].text, "After");
+            assert_eq!(
+                layer.mode,
+                crate::desktop::translation_overrides::Mode::FrostedOverlay
+            );
+            assert_eq!(layer.blocks.items.len(), 1);
             // Re-edit the restored pin and clear all annotations; closing must prune old sidecar.
+            reopened
+                .state
+                .extension_document
+                .borrow_mut()
+                .translation_changed(Table::default());
+            canvas.translation = None;
             assert!(canvas.editor.remove_many(&[0, 1, 2]).unwrap());
             canvas.editor.set_spotlight_percent(60).unwrap();
         }

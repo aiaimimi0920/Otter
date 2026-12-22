@@ -18,17 +18,19 @@ pub(super) const LONG_RECORDING: usize = 0x10BE;
 pub(super) const SILENT_OCR: usize = 0x10BF;
 pub(super) const QUICK_SAVE: usize = 0x231F;
 pub(super) const FROZEN: usize = 0x2370;
+pub(super) const QUICK_ACCESS: usize = 0x2371;
+pub(super) const TUTORIAL: usize = 0x2372;
 pub(super) fn is_silent(command: usize) -> bool {
     matches!(command, SILENT_OCR | QUICK_SAVE)
 }
 #[path = "capture_input_dynamic.rs"]
-mod dynamic;
+pub(super) mod dynamic;
 #[path = "long_capture_finish_route.rs"]
 pub(super) mod finish_route;
 #[path = "capture_live_input.rs"]
 pub(super) mod live;
 #[path = "long_capture_dialog.rs"]
-mod long_capture_dialog;
+pub(super) mod long_capture_dialog;
 pub(super) use long_capture_dialog::preview as thumbnail_display;
 #[path = "capture_route.rs"]
 mod route;
@@ -111,6 +113,8 @@ pub(super) unsafe fn without_hosts<T>(
         .ok_or_else(|| Error::from(E_ABORT))?;
     let _dialog =
         super::file_dialog::Guard::begin(&state.file_dialog).ok_or_else(|| Error::from(E_ABORT))?;
+    let _pause = state.long_recorder.pause();
+    let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
     let hidden = Hidden::for_state(hwnd, state);
     if hidden
         .0
@@ -129,17 +133,22 @@ pub(super) unsafe fn start_from_hotkey(hwnd: HWND, state: &State, command: usize
     start_inner(hwnd, state, command, true);
 }
 unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bool) {
-    if command == super::whiteboard_overlay::COMMAND {
-        super::whiteboard_overlay::start(hwnd, state);
-        return;
-    }
-    if command == super::record_entry::COMMAND {
-        super::record_entry::start(hwnd, state);
-        return;
+    match command {
+        c if c == super::whiteboard_overlay::COMMAND => {
+            return super::whiteboard_overlay::start(hwnd, state)
+        }
+        c if c == super::record_entry::COMMAND => return super::record_entry::start(hwnd, state),
+        TUTORIAL => return super::sop_capture_session::start(hwnd, state),
+        _ => {}
     }
     let Some(route) = route::Route::resolve(command) else {
         return;
     };
+    if state.long_recorder.occupied()
+        && matches!(command, LONG_RECORDING | LONG_VERTICAL | LONG_HORIZONTAL)
+    {
+        return;
+    }
     let available = if allow_popup {
         hotkey_available(state)
     } else {
@@ -168,6 +177,7 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
         Some(guard)
     };
     let _suspend_popup = allow_popup.then(|| state.modals.suspend_popup());
+    let _pause = state.long_recorder.pause();
     if !route.quick_region && !route.new_pin && !super::open_image::confirm_replace(hwnd, state) {
         return;
     }
@@ -178,6 +188,7 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
     let hide_icons = state.interaction_extras.get().hide_desktop_icons;
     let intent = std::cell::Cell::new(route.preset_intent);
     let result = run_delivery(hwnd, state, route.new_pin, |owner| {
+        let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
         // Scope temporary desktop-icon hiding strictly to selection & pixel acquisition so icons
         // restore immediately before the new pin window opens and begins interactive dragging.
         let _icons = super::desktop_icons::TempHideGuard::enter(hide_icons);
@@ -189,7 +200,9 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
                 super::capture_windows::snapshot,
                 super::capture_region::select_positioned,
             )
-            .map(|selection| selection.map(|(image, origin)| Delivery::Delayed(image, origin)));
+            .map(|sel| {
+                sel.map(|(img, org)| super::quick_access_actions::frozen_delivery(state, img, org))
+            });
         }
         // Ordinary region captures preserve the current desktop; specialized Live/scrolling captures retain their own visibility policies.
         if route.quick_region {
@@ -200,7 +213,7 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
                     let selected = super::capture_region::select_with_intent(
                         regions,
                         None,
-                        route.preset_intent,
+                        super::quick_access_actions::capture_preset(state, route.preset_intent),
                     )?;
                     if let Some(selected) = &selected {
                         intent.set(Some(selected.intent));
@@ -229,8 +242,8 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
             else {
                 return Ok(None);
             };
-            return long_capture_dialog::show_recording(hwnd, rect, &state.capture_active)
-                .map(|result| result.map(Delivery::Recording));
+            state.long_recorder.start(state, rect, _hidden, _icons)?;
+            return Ok(None);
         }
         let acquired = route.acquire_with(
             super::capture_windows::snapshot,
@@ -267,19 +280,21 @@ pub(super) unsafe fn recapture(hwnd: HWND, state: &State, last: crate::capture_l
     let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
         return;
     };
+    let _pause = state.long_recorder.pause();
     super::capture_countdown::cancel();
     let hide_icons = state.interaction_extras.get().hide_desktop_icons;
     let regions = state.capture_history.borrow().recent_regions_snapshot();
     let intent = std::cell::Cell::new(None);
     let result = run_delivery(hwnd, state, true, |owner| {
+        let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
         let _icons = super::desktop_icons::TempHideGuard::enter(hide_icons);
         dynamic::acquire_with(
             true,
             || {
-                let selected =
-                    super::capture_region::select_with_intent(regions, Some(last), None)?;
-                intent.set(selected.as_ref().map(|selection| selection.intent));
-                Ok(selected)
+                let preset = super::quick_access_actions::capture_preset(state, None);
+                let s = super::capture_region::select_with_intent(regions, Some(last), preset)?;
+                intent.set(s.as_ref().map(|selection| selection.intent));
+                Ok(s)
             },
             owner,
             || true,
@@ -293,24 +308,8 @@ pub(super) unsafe fn recapture(hwnd: HWND, state: &State, last: crate::capture_l
     });
     report_failure(hwnd, intent.get(), result);
 }
-unsafe fn report_failure(hwnd: HWND, intent: Option<Intent>, result: Result<()>) {
-    if let Err(error) = result {
-        if matches!(intent, Some(Intent::SilentOcr | Intent::QuickSave)) {
-            super::silent_capture_toast::report_capture_failure(hwnd, &error);
-        } else if IsWindow(Some(hwnd)).as_bool() {
-            crate::desktop::modal_message::show(
-                Some(hwnd),
-                &HSTRING::from(crate::ui_text::format1(
-                    "capture-failed",
-                    "error",
-                    error.to_string(),
-                )),
-                w!("Otter"),
-                MB_OK | MB_ICONWARNING,
-            );
-        }
-    }
-}
+use route::report_failure;
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 unsafe fn run_with(
     hwnd: HWND,
     state: &State,
@@ -328,11 +327,13 @@ pub(super) unsafe fn select_delay_region(_hwnd: HWND, state: &State) -> Result<O
     let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
         return Ok(None);
     };
+    let _pause = state.long_recorder.pause();
     state.canvas.borrow_mut().cancel_gesture();
     if !GetCapture().is_invalid() {
         let _ = ReleaseCapture();
     }
     let last = state.capture_history.borrow().last_region.clone();
+    let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
     super::capture_region::select_delayed(super::capture_windows::snapshot()?, last)
 }
 
@@ -346,7 +347,9 @@ pub(super) unsafe fn delayed(hwnd: HWND, state: &State, region: RECT) -> Result<
     let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
         return Ok(());
     };
+    let _pause = state.long_recorder.pause();
     run_delivery(hwnd, state, true, |_| {
+        let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
         let width = region.right.saturating_sub(region.left);
         let height = region.bottom.saturating_sub(region.top);
         let image = super::capture::region(region.left, region.top, width, height)?;
@@ -414,10 +417,6 @@ unsafe fn run_delivery(
             let last = super::capture_monitors::remember(origin, image.width, image.height);
             super::open_job::start_ordinary_sdr(hwnd, state, image, origin, last)
         }
-        Delivery::Recording(output) => {
-            let (origin, context) = dynamic::recording_context(&output)?;
-            super::open_job::start_long_context(hwnd, state, output.image, origin, context)
-        }
         Delivery::Long(image, origin, axis, source_size) => {
             super::open_job::start_long(hwnd, state, image, origin, axis, source_size)
         }
@@ -446,6 +445,12 @@ unsafe fn run_delivery(
             super::silent_quick_save::start(hwnd, state, image, origin);
             Ok(())
         }
+        Delivery::QuickAccess {
+            image,
+            origin,
+            remember_rect,
+            meta,
+        } => super::quick_access_dock::enqueue(hwnd, state, image, origin, remember_rect, meta),
         Delivery::Prepared {
             prepared,
             origin,

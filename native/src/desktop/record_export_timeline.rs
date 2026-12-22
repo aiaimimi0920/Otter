@@ -7,14 +7,10 @@ use otter_core::record_timeline_edits::SegmentOp;
 pub(in crate::desktop::record_entry::export_dialog) fn preview_tag(
     focus: ScrubFocus,
     span: [u32; 2],
+    duration: u32,
 ) -> String {
     let ms = preview_ms(focus, span);
-    let key = match focus {
-        ScrubFocus::Start => "record-preview-start-tag",
-        ScrubFocus::End => "record-preview-end-tag",
-        ScrubFocus::Playhead(_) => "record-preview-play-tag",
-    };
-    ui_text::format1(key, "time", format_timecode(ms))
+    format!("{} / {}", format_timecode(ms), format_timecode(duration))
 }
 
 unsafe fn draw_segment_block(
@@ -38,21 +34,7 @@ unsafe fn draw_segment_block(
             0xD9FF38,
         )
     };
-    modal_shell::aa::rounded(dc, rc, modal_shell::px(bar, 3), fill, border);
-    if selected {
-        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        SetDCBrushColor(dc, modal_shell::bgr(0xF7F8EF));
-        let ew = modal_shell::px(bar, 2).max(2);
-        for ex in [rc.left, (rc.right - ew).max(rc.left)] {
-            let ear = RECT {
-                left: ex,
-                top: rc.top + 1,
-                right: (ex + ew).min(rc.right),
-                bottom: rc.bottom - 1,
-            };
-            FillRect(dc, &ear, brush);
-        }
-    }
+    super::layout::draw_clip(dc, bar, rc, fill, border, selected);
     if rc.right - rc.left >= modal_shell::px(bar, 14) {
         if font.0 != 0 {
             SelectObject(dc, HGDIOBJ(font.0 as _));
@@ -99,9 +81,9 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn paint_timeline(
             bottom: rc.bottom - 2,
         };
         FillRect(dc, &sel_rc, brush);
-        if let Some(wave) = &s.preview.waveform {
-            let inner_h = (th - 6).max(4);
-            let bar_w = ((span_px as usize) / wave.len()).max(1) as i32;
+        if let Some(wave) = s.preview.waveform.as_ref().filter(|wave| !wave.is_empty()) {
+            let inner_h = (th - modal_shell::px(bar, 12)).max(4);
+            let bar_w = ((span_px as usize) / wave.len() / 2).max(1) as i32;
             for (i, &amp) in wave.iter().enumerate() {
                 let x = rc.left + pad + ((i as i64 * span_px) / wave.len() as i64) as i32;
                 let bh = ((i32::from(amp) * inner_h) / 255).max(2);
@@ -146,9 +128,9 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn paint_timeline(
             if xe > xs + 1 {
                 let seg_rc = RECT {
                     left: xs,
-                    top: rc.top + 2,
+                    top: rc.top + modal_shell::px(bar, 5),
                     right: xe,
-                    bottom: rc.bottom - 2,
+                    bottom: rc.bottom - modal_shell::px(bar, 5),
                 };
                 draw_segment_block(bar, dc, seg_rc, seg.op, selected_idx == Some(i), font);
             }

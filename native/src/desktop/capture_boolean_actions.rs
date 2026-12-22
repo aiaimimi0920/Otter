@@ -173,7 +173,7 @@ pub(super) unsafe fn dispatch_key(
                     0x53 => Intent::QuickSave,
                     0x54 => Intent::SilentOcr,
                     _ if shift_k => Intent::ExportDialog,
-                    _ => state.preset_intent.unwrap_or(Intent::Pin),
+                    _ => state.intent.get(),
                 };
                 state.intent.set(intent);
                 state.accepted.set(true);

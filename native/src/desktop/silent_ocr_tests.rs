@@ -25,6 +25,7 @@ impl Drop for Cleanup {
     fn drop(&mut self) {
         unsafe {
             shutdown();
+            crate::desktop::quick_access_dock::shutdown();
             silent_capture_toast::shutdown();
         }
     }
@@ -232,6 +233,7 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
                 &doc.state,
                 sample_image(),
                 origin,
+                None,
                 11,
                 || panic!("offline fallback must not open a Loom connection"),
                 |_, _, _| Ok(Some("NATIVE_OCR_OK".into())),
@@ -251,6 +253,7 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
                 &doc.state,
                 sample_image(),
                 origin,
+                None,
                 12,
                 || panic!("missing pack must not open a Loom connection"),
                 |_, _, _| Err(NativeOcrError::NoLanguagePack),
@@ -274,6 +277,7 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
                 &doc.state,
                 sample_image(),
                 origin,
+                None,
                 13,
                 || panic!("missing Loom OCR command must use native OCR without connecting"),
                 |_, _, _| Ok(None),
@@ -333,6 +337,7 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
             &doc.state,
             probe,
             origin,
+            None,
             19,
             || panic!("offline expiry probe must not connect"),
             |_, _, _| Ok(None),
@@ -341,6 +346,91 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
         poll_with_sequence(doc.window.0, || 19);
         silent_capture_toast::test_expire_now();
         assert!(!silent_capture_toast::test_snapshot().2 && weak.upgrade().is_none());
+        #[cfg(any(not(feature = "scoped-tests"), feature = "test-capture"))]
+        {
+            use crate::desktop::quick_access_dock as dock;
+            let _language = dock::test_notice_language();
+            use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IsWindowVisible};
+            dock::enqueue(doc.window.0, &doc.state, sample_image(), origin, None, None).unwrap();
+            let id = dock::test_card_ids()[0];
+            let title = || {
+                let notice = dock::test_notice(id).expect("card-local OCR feedback");
+                assert!(IsWindowVisible(notice).as_bool());
+                let (toast, _, staged) = silent_capture_toast::test_snapshot();
+                assert!(!IsWindowVisible(toast).as_bool() && !staged);
+                let mut buf = [0; 160];
+                let n = GetWindowTextW(notice, &mut buf);
+                String::from_utf16_lossy(&buf[..n as usize])
+            };
+            for (outcome, label, copied) in [
+                (
+                    Ok(None),
+                    crate::ui_text::text("qa-notice-empty").to_owned(),
+                    false,
+                ),
+                (
+                    Err(NativeOcrError::NoLanguagePack),
+                    crate::ui_text::text("qa-notice-no-pack").to_owned(),
+                    false,
+                ),
+                (
+                    Ok(Some("private".into())),
+                    crate::ui_text::format1("qa-notice-ocr-done", "count", "7"),
+                    true,
+                ),
+            ] {
+                let writes = capture_extension_copy(|| {
+                    start_with_runner(
+                        doc.window.0,
+                        &doc.state,
+                        sample_image(),
+                        origin,
+                        Some(id),
+                        20,
+                        || panic!("unexpected Loom connection"),
+                        move |_, _, _| outcome,
+                    );
+                    assert!(title().contains(crate::ui_text::text("qa-notice-recognizing")));
+                    test_wait_finished();
+                    poll_with_sequence(doc.window.0, || 20);
+                });
+                assert_eq!(writes.len(), usize::from(copied));
+                if copied {
+                    dock::test_print_notice(id, "quick-ocr");
+                }
+                assert!(title().starts_with(&label) && !title().contains("private"));
+                assert!(!dock::test_delivery_pending(id));
+            }
+            // Reentrant replacement during clipboard publication cannot strand a spinner
+            // or clear the progress of the new operation on that same card.
+            for replace in [false, true] {
+                let writes = capture_extension_copy(|| {
+                    start_with_runner(
+                        doc.window.0,
+                        &doc.state,
+                        sample_image(),
+                        origin,
+                        Some(id),
+                        21,
+                        || panic!("unexpected Loom connection"),
+                        |_, _, _| Ok(Some("old".into())),
+                    );
+                    test_wait_finished();
+                    poll_with_sequence(doc.window.0, || {
+                        let ticket = crate::desktop::silent_capture_job::supersede();
+                        if replace {
+                            dock::finish_card(id, dock::Receipt::Saving(ticket));
+                        }
+                        21
+                    });
+                });
+                assert!(writes.is_empty());
+                assert_eq!(dock::test_notice(id).is_some(), replace);
+                if replace {
+                    assert!(title().contains(crate::ui_text::text("qa-notice-saving")));
+                }
+            }
+        }
     });
 }
 

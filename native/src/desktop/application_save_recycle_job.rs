@@ -50,6 +50,46 @@ impl Job {
 }
 
 impl Job {
+    pub fn start_quick_access_recycle(
+        original: crate::session_source::Source,
+        space: crate::session_placement::Space,
+        image: crate::desktop::image::Image,
+        origin: windows::Win32::Foundation::POINT,
+        request: Request,
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Self> {
+        Self::start_library(notify, move |cancel| {
+            let source = crate::session_document::decode(&original)
+                .map_err(|error| format!("Invalid recycle source: {error:?}"))?;
+            let revision = source.revision;
+            let snapshot = super::FrozenData::encode_standalone_sticker(
+                &request.unit,
+                image,
+                origin,
+                space,
+                cancel,
+            )
+            .map_err(|error| format!("Quick Access recycle snapshot: {error:?}"))?;
+            let bytes = recycle::prepare(
+                &original,
+                recycle::Request {
+                    snapshot: &snapshot,
+                    unit: &request.unit,
+                    entry_id: &request.entry_id,
+                    created_at: &request.created_at,
+                },
+                request.policy,
+                request.now_ms,
+                cancel,
+            )?;
+            Ok(Some(Candidate {
+                bytes,
+                expected_revision: revision,
+                revision,
+            }))
+        })
+    }
+
     pub fn start_prune(
         source: crate::session_source::Source,
         policy: recycle::policy::Policy,

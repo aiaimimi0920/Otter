@@ -132,6 +132,13 @@ impl Data {
         let frost = overrides.is_some_and(|o| o.mode() == Mode::FrostedOverlay);
         for item in &blocks.items {
             check()?;
+            if blocks.ocr_only && overrides.and_then(|o| o.edit(item.index)).is_none() {
+                theme.push(Theme {
+                    paper: [15, 23, 42],
+                    ink: [247, 248, 239],
+                });
+                continue;
+            }
             let patch = inpaint_block(&image.pixels, (image.width, image.height), item.rect, frost)
                 .map_err(|_| windows::core::Error::from(E_OUTOFMEMORY))?;
             replace(&mut base, image.width as usize, patch.rect, &patch.pixels);
@@ -179,9 +186,15 @@ impl Data {
         let mut out = Vec::with_capacity(blocks.items.len().min(self.theme.len()));
         for (position, (item, theme)) in blocks.items.iter().zip(self.theme.iter()).enumerate() {
             check()?;
-            let text = overrides
-                .and_then(|o| o.edit(item.index))
-                .unwrap_or(&item.machine);
+            let edit = overrides.and_then(|o| o.edit(item.index));
+            if blocks.ocr_only && edit.is_none() {
+                out.push(Arc::new(Rendered {
+                    text: item.machine.clone(),
+                    glyphs: Arc::new(paint::Glyphs::fit(item.rect, item.lines, theme.ink, "")?),
+                }));
+                continue;
+            }
+            let text = edit.unwrap_or(&item.machine);
             if let Some(old) = self.blocks.get(position).filter(|r| r.text == text) {
                 out.push(old.clone());
                 continue;

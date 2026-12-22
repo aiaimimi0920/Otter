@@ -151,6 +151,28 @@ fn move_steps_are_overlapping_bounded_and_clamped_at_negative_desktop_edges() {
     assert_eq!(candidate(region, 111, desktop).unwrap().2, 20);
     assert_eq!(candidate(region, 109, desktop).unwrap().1, -10);
     assert_eq!(candidate(region, 108, desktop).unwrap().2, -10);
+    for (id, x, y, dx, dy) in [
+        (108, -490, -501, 0, 0),
+        (109, -490, -501, 0, 0),
+        (111, 601, 899, 0, 0),
+        (110, 599, 899, 1, 0),
+        (111, 599, 899, 0, 1),
+    ] {
+        let result = candidate(
+            Region {
+                left: x,
+                top: y,
+                ..region
+            },
+            id,
+            desktop,
+        );
+        assert_eq!(
+            result.map(|(_, x, y)| (x, y)),
+            ((dx, dy) != (0, 0)).then_some((dx, dy)),
+            "command {id} at {x},{y}"
+        );
+    }
     assert!(candidate(
         Region {
             left: -500,

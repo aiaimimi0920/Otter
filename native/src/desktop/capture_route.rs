@@ -4,6 +4,25 @@ use crate::desktop::capture::Frame;
 
 use otter_core::capture_commit_intent::Intent;
 
+pub(super) unsafe fn report_failure(hwnd: HWND, intent: Option<Intent>, result: Result<()>) {
+    if let Err(error) = result {
+        if matches!(intent, Some(Intent::SilentOcr | Intent::QuickSave)) {
+            crate::desktop::silent_capture_toast::report_capture_failure(hwnd, &error);
+        } else if IsWindow(Some(hwnd)).as_bool() {
+            crate::desktop::modal_message::show(
+                Some(hwnd),
+                &HSTRING::from(crate::ui_text::format1(
+                    "capture-failed",
+                    "error",
+                    error.to_string(),
+                )),
+                w!("Otter"),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+    }
+}
+
 pub(super) fn freeze(
     capture: impl FnOnce() -> Result<Frame>,
     snapshot: impl FnOnce() -> Result<Vec<RECT>>,
@@ -28,12 +47,16 @@ impl Route {
             NEW_FULL_PIN => (true, false, None),
             SILENT_OCR => (true, true, Some(Intent::SilentOcr)),
             QUICK_SAVE => (true, true, Some(Intent::QuickSave)),
+            QUICK_ACCESS => (true, true, Some(Intent::QuickAccess)),
             LONG_RECORDING | LONG_VERTICAL | LONG_HORIZONTAL => (true, true, None),
             _ => return None,
         };
         Some(Self {
             new_pin,
-            quick_region: matches!(command, COMMAND | NEW_PIN | SILENT_OCR | QUICK_SAVE),
+            quick_region: matches!(
+                command,
+                COMMAND | NEW_PIN | SILENT_OCR | QUICK_SAVE | QUICK_ACCESS
+            ),
             preset_intent,
             region,
         })
@@ -69,6 +92,7 @@ mod tests {
             (NEW_FULL_PIN, true, false, None),
             (SILENT_OCR, true, true, Some(Intent::SilentOcr)),
             (QUICK_SAVE, true, true, Some(Intent::QuickSave)),
+            (QUICK_ACCESS, true, true, Some(Intent::QuickAccess)),
             (LONG_VERTICAL, true, true, None),
             (LONG_RECORDING, true, true, None),
             (LONG_HORIZONTAL, true, true, None),
@@ -80,7 +104,10 @@ mod tests {
             );
             assert_eq!(
                 route.quick_region,
-                matches!(command, COMMAND | NEW_PIN | SILENT_OCR | QUICK_SAVE)
+                matches!(
+                    command,
+                    COMMAND | NEW_PIN | SILENT_OCR | QUICK_SAVE | QUICK_ACCESS
+                )
             );
         }
         assert!(Route::resolve(usize::MAX).is_none());

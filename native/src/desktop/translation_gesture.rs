@@ -50,9 +50,13 @@ pub(super) fn allowed(state: &State, editing: bool) -> bool {
 
 pub(super) fn can_interact(state: &State) -> bool {
     let panel = state.tool_panel.get();
-    (unsafe { IsWindowVisible(panel).as_bool() }) && allowed(state, true) && {
+    allowed(state, true) && {
         let c = state.canvas.borrow();
-        c.tool == Tool::Select && c.selection_enabled
+        if unsafe { IsWindowVisible(panel).as_bool() } {
+            c.tool == Tool::Select && c.selection_enabled
+        } else {
+            c.translation.as_ref().is_some_and(|l| l.blocks.ocr_only)
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! Draw bounded thumbnails on demand, without bitmap/GPU caches.
 use crate::desktop::image::Image;
-use windows::Win32::{Graphics::Gdi::*, UI::Controls::DRAWITEMSTRUCT};
+use windows::Win32::{Foundation::RECT, Graphics::Gdi::*, UI::Controls::DRAWITEMSTRUCT};
 /// Process transparency only upon new previews; preserve capture coverage data, and opaque images share original storage directly.
 pub(in crate::desktop) fn prepare(image: Image) -> Result<Image, crate::long_capture::Error> {
     prepare_with(image, crate::pixels::reserve)
@@ -89,18 +89,36 @@ pub(in crate::desktop) unsafe fn paint_on(
     paint_pixels(item, image);
 }
 
-pub(in crate::desktop) unsafe fn paint_pixels(item: &DRAWITEMSTRUCT, image: Option<&Image>) {
+/// Share the integer letterbox transform between painting and pointer hit-testing.
+pub(in crate::desktop) fn fitted_rect(stage: RECT, [iw, ih]: [u32; 2]) -> RECT {
+    let width = stage.right - stage.left;
+    let height = stage.bottom - stage.top;
+    let ratio = (width as f64 / iw.max(1) as f64).min(height as f64 / ih.max(1) as f64);
+    let w = (iw as f64 * ratio).round().max(1.0) as i32;
+    let h = (ih as f64 * ratio).round().max(1.0) as i32;
+    let left = stage.left + (width - w) / 2;
+    let top = stage.top + (height - h) / 2;
+    RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
+pub(in crate::desktop) unsafe fn paint_pixels(
+    item: &DRAWITEMSTRUCT,
+    image: Option<&Image>,
+) -> bool {
     let Some(image) = image else {
-        return;
+        return false;
     };
     let width = item.rcItem.right - item.rcItem.left;
     let height = item.rcItem.bottom - item.rcItem.top;
     if width <= 0 || height <= 0 {
-        return;
+        return false;
     }
-    let ratio = (width as f64 / image.width as f64).min(height as f64 / image.height as f64);
-    let w = (image.width as f64 * ratio).round().max(1.0) as i32;
-    let h = (image.height as f64 * ratio).round().max(1.0) as i32;
+    let dest = fitted_rect(item.rcItem, [image.width, image.height]);
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -114,10 +132,10 @@ pub(in crate::desktop) unsafe fn paint_pixels(item: &DRAWITEMSTRUCT, image: Opti
     };
     StretchDIBits(
         item.hDC,
-        item.rcItem.left + (width - w) / 2,
-        item.rcItem.top + (height - h) / 2,
-        w,
-        h,
+        dest.left,
+        dest.top,
+        dest.right - dest.left,
+        dest.bottom - dest.top,
         0,
         0,
         image.width as i32,
@@ -126,7 +144,7 @@ pub(in crate::desktop) unsafe fn paint_pixels(item: &DRAWITEMSTRUCT, image: Opti
         &info,
         DIB_RGB_COLORS,
         SRCCOPY,
-    );
+    ) > 0
 }
 
 #[cfg(test)]

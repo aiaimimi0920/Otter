@@ -220,8 +220,39 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
         };
         click(20);
         assert!(hud_state.flags.effective_audio_sources().microphone);
+        let positions = || {
+            [0, 23, 38, 40, 34, 35, 39, 36, 37, 32, 29, 12, 13, 2].map(|id| {
+                let mut rc = RECT::default();
+                GetWindowRect(
+                    if id == 0 {
+                        h
+                    } else {
+                        GetDlgItem(Some(h), id).unwrap()
+                    },
+                    &mut rc,
+                )
+                .unwrap();
+                rc
+            })
+        };
+        let enabled = |id| {
+            windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
+                GetDlgItem(Some(h), id).unwrap(),
+            )
+            .as_bool()
+        };
+        let before = positions();
+        assert!(!enabled(32) && !enabled(13) && enabled(40));
+        click(38);
+        click(40);
+        assert!(hud_state.flags.follow_enabled.load(Ordering::Acquire));
+        assert!(hud_state.flags.auto_zoom_enabled.load(Ordering::Acquire));
+        crate::desktop::modal_bitmap_fixture::print_with_surface(h, "record-hud-ready", 0x090C11);
         click(12);
+        assert_eq!(positions(), before);
+        assert!(enabled(32) && enabled(13) && enabled(38) && !enabled(40));
         hud_state.flags.elapsed.store(14_000, Ordering::Release);
+        crate::desktop::modal_bitmap_fixture::print_with_surface(h, "record-hud-active", 0x090C11);
         // The legacy setup control is disabled during capture. The live pill
         // is the separately routed ID_AUDIO_MIC (35).
         click(35);
@@ -246,11 +277,9 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
         GetWindowRect(h, &mut rc).unwrap();
         assert_eq!(
             (rc.right - rc.left, rc.bottom - rc.top),
-            (
-                modal_shell::px(h, hud::ACTIVE_W_DIP),
-                modal_shell::px(h, 38)
-            )
+            (modal_shell::px(h, hud::STRIP_W_DIP), modal_shell::px(h, 38))
         );
+        assert_eq!(positions(), before);
         click(13);
         drop(_win);
     }

@@ -91,6 +91,9 @@ pub(super) unsafe fn sync_live_overlays(h: HWND, s: &Hud) {
                 if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
                     fo.set_rect(live_rc);
                 }
+                if let Some(board) = s.ui.board_session.borrow().as_ref() {
+                    board.set_bounds(live_rc);
+                }
             }
         }
         if s.ui
@@ -142,11 +145,22 @@ pub(super) unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()>
         .is_some_and(|(w, h)| Session::supports_direct_size([w, h]));
     let direct = requested && valid_size;
     s.flags.direct_mp4.store(direct, Ordering::Release);
+    if direct {
+        s.flags.auto_zoom_enabled.store(false, Ordering::Release);
+    }
     enable_if_changed(GetDlgItem(Some(h), 19)?, valid_size);
     if let Ok(md) = GetDlgItem(Some(h), layout::ID_MODE_DIRECT) {
         enable_if_changed(md, valid_size);
     }
     SendDlgItemMessageW(h, 19, BM_SETCHECK, WPARAM(direct as usize), LPARAM(0));
+    Ok(())
+}
+
+pub(super) unsafe fn set_auto_zoom(h: HWND, s: &Hud, enabled: bool) -> Result<()> {
+    if enabled && s.flags.direct_mp4.load(Ordering::Acquire) {
+        set_direct(h, s, false)?;
+    }
+    s.flags.auto_zoom_enabled.store(enabled, Ordering::Release);
     Ok(())
 }
 
@@ -262,5 +276,7 @@ pub(super) unsafe fn start_recording_now(h: HWND, s: &Hud) -> Result<()> {
     layout::enter_active_mode(h, s)?;
     s.hint.executed(h, &s.flags.proof, COMMAND)?;
     let _ = EnableWindow(GetDlgItem(Some(h), 18)?, true);
+    // The worker owns the granted target now; ordinary screenshots use their own picker.
+    s.ui.preparing.set(false);
     Ok(())
 }

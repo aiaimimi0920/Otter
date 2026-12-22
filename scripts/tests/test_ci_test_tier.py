@@ -86,6 +86,7 @@ class TierDecisionTests(unittest.TestCase):
             ("scrollbar_motion", "native_menu"),
             ("loom_mcp_pointer_prompt", "loom_mcp|mcp_context"),
             ("pin_targets_entries", "projection_|device_"),
+            ("quick_access_dock", "quick_access_|capture_|session_|settings_"),
         ):
             with self.subTest(module=module):
                 filt = TIER.slim_filter_for_paths([f"native/src/desktop/{module}.rs"])
@@ -116,9 +117,54 @@ class TierDecisionTests(unittest.TestCase):
                 self.assertEqual(TIER.shard_mode("slim", filt), mode)
         self.assertEqual(TIER.shard_mode("full", ""), "balance")
 
+    def test_wave3_paths_select_slim_with_expected_filters(self):
+        for path, needle in (
+            ("native/otter-core/src/quick_access_layout.rs", "quick_access_"),
+            ("native/src/desktop/quick_access_dispatch.rs", "quick_access_"),
+            ("native/src/desktop/record_webcam_playback.rs", "record_"),
+            ("native/src/desktop/sop_review_fields.rs", "sop_"),
+            ("native/src/desktop/record_auto_zoom_export_tests.rs", "record_"),
+            ("native/src/desktop/long_capture_sidecar_ui.rs", "long_capture_"),
+            ("native/src/desktop/inpaint_and_ocr_inline_tests.rs", "inpaint_"),
+            ("native/src/desktop/sop_tests.rs", "sop_"),
+            ("native/src/native_barcode.rs", "native_barcode"),
+            ("native/otter-media/src/native_barcode_symbols.rs", "package(otter-media)"),
+            ("native/otter-core/src/native_ocr_codes.rs", "local_ocr"),
+            ("native/otter-core/src/cli_protocol_wire.rs", "otter_cli_"),
+            ("native/otter-core/src/ai_vision_optimize_tests.rs", "ai_clipboard"),
+            ("native/otter-core/src/wave3_prefs_w36.rs", "w36_tests"),
+            ("native/otter-core/src/shortcut_policy_tests.rs", "package(otter-core)"),
+            ("native/src/app_settings_network_tests.rs", "settings_"),
+            ("native/src/desktop/preferences_w36_tests.rs", "preferences_"),
+            ("native/src/desktop/vault_export.rs", "vault_export"),
+            ("native/src/cli_client.rs", "otter_cli_"),
+            ("native/src/desktop/ai_vision_handoff_tests.rs", "ai_vision"),
+        ):
+            decision = TIER.decide_tier(
+                {"docs_only": False, "paths": [path]},
+                {"publicVersion": "0.3.8", "internalRevision": 1},
+                [],
+            )
+            self.assertEqual(decision["tier"], "slim")
+            self.assertIn(needle, decision["filter"])
+            if path.startswith("native/src/desktop/"):
+                self.assertIn("desktop::", decision["filter"])
+
     def test_domain_regex_matches_nested_names_without_filename_inference(self):
         for path, name in (
             ("native/src/surface_svg_bidi_tests.rs", "image_decode::surface::tests::svg::bidi::case"),
+            ("native/otter-media/src/native_barcode.rs",
+             "native_barcode::tests::decodes_synthetic_qr_and_marks_uri_inert"),
+            ("native/otter-core/src/native_ocr_codes.rs",
+             "desktop::local_ocr_job::tests::unified_offline_pass_emits_qr_text_and_inert_overlay_cards"),
+            ("native/otter-core/src/cli_protocol.rs",
+             "desktop::application::import::otter_cli_pin::positioned_pin_joins_one_group_and_locked_rejection_keeps_workspace_unchanged"),
+            ("native/otter-core/src/ai_vision_optimize.rs",
+             "desktop::ai_clipboard_handoff::vision_tests::ai_vision_handoff_trims_resizes_optimal1568_remaps_callout_and_respects_private_mode"),
+            ("native/otter-core/src/wave3_prefs.rs",
+             "desktop::preferences_dialog::w36_tests::naming_vault_rows_and_general_ai_vision_row_fit_and_toggle_cleanly"),
+            ("native/src/app_settings_network.rs",
+             "app_settings_document::network::tests::network_proxy_and_runtime_prefs_round_trip_and_validate"),
             ("native/src/desktop/parameter_panel_transaction_tests.rs",
              "desktop::document_window::parameter_panel::tests::transactions::ports_run_json_validation_and_external_refresh_enforce_stamps"),
         ):

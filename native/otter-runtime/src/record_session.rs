@@ -17,6 +17,8 @@ mod stage;
 mod stream;
 #[path = "record_wait_timer.rs"]
 pub mod wait_timer;
+#[path = "record_webcam_track.rs"]
+pub mod webcam_track;
 pub use stage::{Recording, RecordingReader};
 
 pub struct Session<'a> {

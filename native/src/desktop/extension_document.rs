@@ -12,6 +12,7 @@ pub(super) struct Owner {
     pub(super) egress_ocr: Option<super::pin_egress_ocr::Proof>,
     pub(super) legacy_text: crate::sticker_extra_text::Legacy,
     pub(super) translations: Table,
+    pub(super) local_history: super::local_ocr_inline::History,
     revision: Option<u64>,
     source: Option<Source>,
     identity: Arc<()>,
@@ -24,6 +25,7 @@ impl Default for Owner {
             egress_ocr: None,
             legacy_text: Default::default(),
             translations: Table::default(),
+            local_history: Default::default(),
             revision: Some(0),
             source: None,
             identity: Arc::new(()),
@@ -79,6 +81,7 @@ impl Owner {
         owner.translations = Table::restore(
             translations,
             super::translation_blocks::source_key(&owner.store, owner.revision),
+            owner.revision,
         );
         owner
     }
@@ -93,6 +96,7 @@ impl Owner {
         });
         Self {
             translations: Table::default(),
+            local_history: Default::default(),
             store,
             egress_ocr: None,
             legacy_text: Default::default(),
@@ -116,12 +120,26 @@ impl Owner {
         {
             return;
         }
-        if self.source.is_some() {
-            self.translations.clear();
+        if let Some(source) = &self.source {
             self.revision = self
                 .revision
                 .and_then(|v| v.checked_add(1))
                 .filter(|v| *v <= MAX_INTEGER);
+            // Magic eraser and Simplify alter recognition evidence but not text
+            // geometry. Keep edits below annotations while invalidating the proof.
+            let stable = source.static_image
+                && frame.is_none()
+                && !canvas.live_pin
+                && canvas.image.is_some()
+                && source.document.matches_snap_geometry(&canvas.editor);
+            if let Some(revision) = self.revision.filter(|_| stable) {
+                self.translations.retain(None);
+                self.translations.rebase_local(revision);
+            } else {
+                self.translations.clear();
+                self.local_history.clear();
+            }
+            self.egress_ocr = None;
             self.identity = Arc::new(());
         }
         if self.source.is_none() && frame.is_none() && self.egress_ocr.is_none() {

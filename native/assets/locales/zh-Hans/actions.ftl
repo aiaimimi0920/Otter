@@ -38,7 +38,9 @@ review-no-match = 已缓存的 OCR 文本行中未检出疑似敏感信息，仍
 review-no-ocr = 未扫描：当前图片没有可验证的 OCR 文本行。请手动检查，或在 OCR 菜单中选择 Recognize without copying（如有）。
 review-manual-check = { $reason }
     已启用强制脱敏。你已检查整张图片并遮盖敏感内容吗？选择“是”将仅使用合成后的图片继续。
-capture-size-more = Z显示更多
+capture-size-more = Z：更多
+capture-size-quick = Z：更多  Q：轻卡
+capture-size-quick-on = Z：更多  Q：轻卡 ✓
 action-shortcut-settings = 在 Loom 中配置快捷键…
 action-shortcut-settings-guide = 请将本机 Otter 连接到 Loom，在 Loom 的「设置 → Otter → 快捷键」中选择本设备并应用配置。断开连接后仍可使用上次保存的键位。
 action-shortcut-import-conflict = 导入文件的快捷键与本配置不同。请通过 Loom 修改快捷键，不要通过命名文件导入。

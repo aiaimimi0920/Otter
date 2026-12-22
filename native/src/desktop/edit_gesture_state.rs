@@ -18,7 +18,9 @@ impl Canvas {
         self.layer_preview = None;
         let layer_drag =
             self.layer_canvas_drag.take().is_some() | self.layer_edit_pending.take().is_some();
-        let erased = self.erase_gesture.take().is_some() | self.erase_pending.take().is_some();
+        let erased = self.erase_gesture.take().is_some()
+            | self.erase_pending.take().is_some()
+            | self.inpaint_draft.take().is_some();
         self.selection_effect_preview = None;
         self.group_translation = None;
         if self.scale_display_revision.is_none() {

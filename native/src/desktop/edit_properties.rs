@@ -21,6 +21,8 @@ pub(in crate::desktop) mod crop;
 pub(in crate::desktop) mod fields;
 #[path = "edit_property_font.rs"]
 pub(in crate::desktop) mod font_picker;
+#[path = "edit_property_inpaint.rs"]
+pub(in crate::desktop) mod inpaint;
 #[path = "edit_property_menus.rs"]
 mod menus;
 #[path = "edit_property_multi.rs"]
@@ -206,6 +208,12 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
     if translation_hud::handles(id) {
         return translation_hud::execute(owner, state, id);
     }
+    if inpaint::handles(id) {
+        let mut canvas = state.canvas.borrow_mut();
+        inpaint::apply(&mut canvas, id, edit.value.as_deref());
+        drop(canvas);
+        return finish(owner, state, id);
+    }
     let menu_req = split::take_menu_request(panel, id);
     if let Some(i) = presets::index(id) {
         presets::apply(owner, state, i)?;
@@ -265,6 +273,7 @@ unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
     if state.lifetime.owns(owner) {
         if !translation_hud::handles(id)
             && !multi::handles(id)
+            && !inpaint::handles(id)
             && !matches!(
                 id,
                 CROP_SEAM_HINT

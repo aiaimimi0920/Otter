@@ -42,6 +42,20 @@ impl State {
         self.queued.borrow_mut().clear();
     }
 }
+// The crop changes only when the worker accepts the step. The panoramic
+// sidecar will refresh with the new minimap, never with stale geometry.
+pub(super) unsafe fn commit(hwnd: HWND, input: &Input, completion: &Completion) -> Result<bool> {
+    let moved = input.movement.completed(completion);
+    if moved {
+        if let Some(outline) = input.outline.borrow().as_ref() {
+            outline.position(input.movement.region())?;
+        }
+        if !input.recording.has_panoramic() {
+            overlay::refresh(hwnd);
+        }
+    }
+    Ok(moved)
+}
 pub(super) unsafe fn controls(hwnd: HWND, input: &Input, busy: bool) {
     let allowed = !input.finish.pending()
         && !input.recording.finalized()
@@ -51,18 +65,56 @@ pub(super) unsafe fn controls(hwnd: HWND, input: &Input, busy: bool) {
         && input.job.borrow().can_move();
     for id in 108..=111 {
         if let Ok(control) = GetDlgItem(Some(hwnd), id) {
-            let _ = EnableWindow(control, allowed);
+            let enabled = if input.recording.has_panoramic() {
+                overlay::navigation::allowed(input, id as usize)
+            } else {
+                allowed
+            };
+            let _ = EnableWindow(control, enabled);
         }
     }
 }
 pub(super) unsafe fn dispatch(hwnd: HWND, input: &Input, command: usize) {
-    let desktop = Region {
+    if input.recording.has_panoramic() {
+        return overlay::navigation::click(hwnd, input, command);
+    }
+    dispatch_with(hwnd, input, command, desktop());
+}
+unsafe fn desktop() -> Region {
+    Region {
         left: GetSystemMetrics(SM_XVIRTUALSCREEN),
         top: GetSystemMetrics(SM_YVIRTUALSCREEN),
         width: GetSystemMetrics(SM_CXVIRTUALSCREEN),
         height: GetSystemMetrics(SM_CYVIRTUALSCREEN),
+    }
+}
+// Stay inside both the originally bound root and the virtual screen. The
+// worker revalidates identity and occlusion before committing this candidate.
+pub(super) unsafe fn pan(
+    hwnd: HWND,
+    input: &Input,
+    command: usize,
+) -> std::result::Result<(), &'static str> {
+    let (l, t, r, b) = input
+        .recording
+        .target_bounds()
+        .ok_or("long-capture-sample-failed")?;
+    let screen = desktop();
+    let left = l.max(screen.left);
+    let top = t.max(screen.top);
+    let limit = Region {
+        left,
+        top,
+        width: r
+            .min(screen.left.saturating_add(screen.width))
+            .saturating_sub(left),
+        height: b
+            .min(screen.top.saturating_add(screen.height))
+            .saturating_sub(top),
     };
-    dispatch_with(hwnd, input, command, desktop);
+    let step =
+        candidate(input.movement.region(), command, limit).ok_or("long-capture-nav-boundary")?;
+    move_to(hwnd, input, step)
 }
 unsafe fn dispatch_with(hwnd: HWND, input: &Input, command: usize, desktop: Region) {
     let allowed = {
@@ -108,15 +160,25 @@ pub(super) unsafe fn drive(hwnd: HWND, input: &Input) {
     }
 }
 unsafe fn begin(hwnd: HWND, input: &Input, command: usize, desktop: Region) {
-    let region = input.movement.region.get();
-    let Some((candidate, dx, dy)) = candidate(region, command, desktop) else {
-        return;
-    };
-    let dispatched = input.job.borrow_mut().move_capture(dx, dy);
-    if dispatched.is_ok() {
-        input.movement.pending.set(Some(candidate));
-        waiting(hwnd, input);
+    if let Some(step) = candidate(input.movement.region(), command, desktop) {
+        if let Err(key) = move_to(hwnd, input, step) {
+            status(hwnd, tr(key));
+        }
     }
+}
+unsafe fn move_to(
+    hwnd: HWND,
+    input: &Input,
+    (candidate, dx, dy): (Region, i32, i32),
+) -> std::result::Result<(), &'static str> {
+    input
+        .job
+        .borrow_mut()
+        .move_capture(dx, dy)
+        .map_err(|_| "long-capture-sample-failed")?;
+    input.movement.pending.set(Some(candidate));
+    waiting(hwnd, input);
+    Ok(())
 }
 fn candidate(region: Region, command: usize, desktop: Region) -> Option<(Region, i32, i32)> {
     let (horizontal, sign) = match command {
@@ -157,6 +219,17 @@ fn candidate(region: Region, command: usize, desktop: Region) -> Option<(Region,
             ..region
         }
     };
+    // Check the *whole* post-step footprint, including the stationary axis.
+    let inside = |start: i32, length: i32, min: i32, extent: i32| {
+        length > 0
+            && start >= min
+            && i64::from(start) + i64::from(length) <= i64::from(min) + i64::from(extent)
+    };
+    if !inside(candidate.left, candidate.width, desktop.left, desktop.width)
+        || !inside(candidate.top, candidate.height, desktop.top, desktop.height)
+    {
+        return None;
+    }
     Some((
         candidate,
         if horizontal { delta } else { 0 },

@@ -22,6 +22,12 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
             status(h, s)?;
             modal_shell::present_atomic(h);
         }
+        ID_AUTO_ZOOM if s.job.borrow().is_none() => {
+            let next = !s.flags.auto_zoom_enabled.load(Ordering::Acquire);
+            set_auto_zoom(h, s, next)?;
+            status(h, s)?;
+            modal_shell::present_atomic(h);
+        }
         ID_FULLSCREEN if s.job.borrow().is_none() && s.window.is_none() => {
             let full = s.ui.monitor_bounds.get().unwrap_or(s.work);
             s.flags.follow_enabled.store(false, Ordering::Release);
@@ -48,12 +54,11 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
                 if next {
                     let cur = s.active_rect();
                     let mon = s.ui.monitor_bounds.get().unwrap_or(s.work);
-                    let mut pt = POINT::default();
-                    let anchor = GetCursorPos(&mut pt).ok().map(|()| [pt.x, pt.y]);
+                    // The cursor is on a toolbar button, not the subject of the capture.
                     let sh = otter_core::record_follow_cursor::shrink_fullscreen_for_follow(
                         [cur.left, cur.top, cur.right, cur.bottom],
                         [mon.left, mon.top, mon.right, mon.bottom],
-                        anchor,
+                        None,
                     );
                     let shrunk = RECT {
                         left: sh[0],
@@ -157,7 +162,7 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
             if let Some(job) = s.job.borrow().as_ref() {
                 job.cancel();
             } else {
-                EndDialog(h, 0)?;
+                DestroyWindow(h)?;
             }
         }
         11 if s.job.borrow().is_none() => {
@@ -195,15 +200,13 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
             let _ = EnableWindow(GetDlgItem(Some(h), 18)?, prev);
             s.flags
                 .edge(if prev { Edge::Resume } else { Edge::Pause })?;
-            SetDlgItemTextW(
-                h,
-                12,
-                &HSTRING::from(ui_text::text(if prev {
-                    "record-pause"
-                } else {
-                    "record-resume"
-                })),
-            )?;
+            let action = ui_text::text(if prev {
+                "record-pause"
+            } else {
+                "record-resume"
+            });
+            SetDlgItemTextW(h, 12, &HSTRING::from(action))?;
+            s.ui.theme.bind_tooltips(h, &[(12, action)]);
             if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
                 fo.set_recording_state(true, !prev);
             }

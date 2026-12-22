@@ -26,6 +26,7 @@ pub struct Snapshot {
     pub spatial_position: Option<(i64, i64)>,
     pub frame_count: usize,
     pub confirmed_edges: Option<(u32, u32)>,
+    pub panoramic: Option<PanoramicStatus>,
 }
 impl Snapshot {
     pub fn unconfirmed_edges(self) -> bool {
@@ -36,6 +37,7 @@ pub enum Completion {
     SpatialAppend(Result<SpatialAppend, Error>),
     SpatialCompose(Result<SpatialComposite, Error>),
     SpatialPreview(Result<SpatialComposite, Error>),
+    PanoramicPreview(Result<PanoramicMinimap, Error>),
     Append(Result<Append, Error>),
     Compose(Result<Composite, Error>),
     Preview(Result<Composite, Error>),
@@ -57,6 +59,11 @@ enum Command {
     Capture,
     Preview,
     ScrollCapture(bool),
+    Navigate(Axis, Option<bool>),
+    SetPanoramicMode(crate::wave3_prefs::LongCaptureMode),
+    SetStickyFilter(bool),
+    SetCropMode(crate::wave3_prefs::PanoramicCropMode),
+    SetPanoramicPrefs(crate::wave3_prefs::LongCapturePrefs),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureMode {
@@ -99,6 +106,38 @@ impl SessionJob {
                 std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{error:?}"))
             })?;
         Self::start_active(active::Active::Detecting(session), Some(Box::new(source)))
+    }
+    pub fn start_panoramic_for(
+        first: Frame,
+        source: impl CaptureSource + 'static,
+        prefs: crate::wave3_prefs::LongCapturePrefs,
+        output: OutputTarget,
+    ) -> std::io::Result<Self> {
+        let session = PanoramicSession::new(first, prefs, output).map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{error:?}"))
+        })?;
+        Self::start_active(active::Active::Panoramic(session), Some(Box::new(source)))
+    }
+    pub fn set_panoramic_mode(
+        &mut self,
+        mode: crate::wave3_prefs::LongCaptureMode,
+    ) -> Result<(), DispatchError> {
+        self.dispatch(Command::SetPanoramicMode(mode))
+    }
+    pub fn set_sticky_filter(&mut self, enabled: bool) -> Result<(), DispatchError> {
+        self.dispatch(Command::SetStickyFilter(enabled))
+    }
+    pub fn set_panoramic_prefs(
+        &mut self,
+        prefs: crate::wave3_prefs::LongCapturePrefs,
+    ) -> Result<(), DispatchError> {
+        self.dispatch(Command::SetPanoramicPrefs(prefs))
+    }
+    pub fn set_crop_mode(
+        &mut self,
+        mode: crate::wave3_prefs::PanoramicCropMode,
+    ) -> Result<(), DispatchError> {
+        self.dispatch(Command::SetCropMode(mode))
     }
     /// Capture sources run only on explicit worker commands; closures must not read mutable UI state.
     pub fn start_with_capture(
@@ -178,6 +217,19 @@ impl SessionJob {
             return Err(DispatchError::Unavailable);
         }
         self.dispatch(Command::ScrollCapture(forward))
+    }
+    pub fn navigate(&mut self, axis: Axis, forward: bool) -> Result<(), DispatchError> {
+        self.navigation_step(axis, Some(forward))
+    }
+    /// Observe a delayed first paint on the requested axis without re-sending input.
+    pub fn observe_navigation(&mut self, axis: Axis) -> Result<(), DispatchError> {
+        self.navigation_step(axis, None)
+    }
+    fn navigation_step(&mut self, axis: Axis, wheel: Option<bool>) -> Result<(), DispatchError> {
+        if self.snapshot.panoramic.is_none() {
+            return Err(DispatchError::Unavailable);
+        }
+        self.dispatch(Command::Navigate(axis, wheel))
     }
     pub fn is_finished(&self) -> bool {
         self.worker
@@ -277,6 +329,7 @@ fn snapshot(session: &Session) -> Snapshot {
         spatial_position: None,
         frame_count: session.frame_count(),
         confirmed_edges: session.confirmed_edges(),
+        panoramic: None,
     }
 }
 fn run(
@@ -324,6 +377,55 @@ fn run(
                 _ => Completion::Compose(Err(Error::UnconfirmedEdges)),
             },
             Command::Preview => session.preview(&cancel),
+            Command::SetPanoramicPrefs(prefs) => {
+                if let active::Active::Panoramic(p) = &mut session {
+                    p.set_mode(prefs.last_mode);
+                    p.set_sticky_enabled(prefs.sticky_filter);
+                    p.set_crop_mode(prefs.crop_mode);
+                }
+                session.preview(&cancel)
+            }
+            Command::SetPanoramicMode(mode) => {
+                if let active::Active::Panoramic(p) = &mut session {
+                    p.set_mode(mode);
+                }
+                session.preview(&cancel)
+            }
+            Command::SetStickyFilter(enabled) => {
+                if let active::Active::Panoramic(p) = &mut session {
+                    p.set_sticky_enabled(enabled);
+                }
+                session.preview(&cancel)
+            }
+            Command::SetCropMode(mode) => {
+                if let active::Active::Panoramic(p) = &mut session {
+                    p.set_crop_mode(mode);
+                }
+                session.preview(&cancel)
+            }
+            Command::Navigate(axis, wheel) => {
+                if let Err(error) = session.admit_next() {
+                    Completion::SpatialAppend(Err(error))
+                } else if let (Some(source), active::Active::Panoramic(p)) =
+                    (capture.as_mut(), &mut session)
+                {
+                    let sample = match wheel {
+                        Some(forward) => source.navigate(axis, forward, &cancel),
+                        None => source.capture(CaptureMode::Current, &cancel),
+                    };
+                    match sample {
+                        Ok(frame) => Completion::SpatialAppend(p.append_on_axis(
+                            frame,
+                            (0, 0),
+                            Some(axis),
+                            &cancel,
+                        )),
+                        Err(error) => Completion::CaptureFailed(error),
+                    }
+                } else {
+                    Completion::CaptureFailed("Scroll source unavailable".into())
+                }
+            }
             Command::ScrollCapture(forward) => {
                 if let Err(error) = session.admit_next() {
                     Completion::Append(Err(error))

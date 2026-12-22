@@ -92,6 +92,8 @@ impl Availability {
                     | super::capture_input::LONG_HORIZONTAL
                     | super::capture_input::SILENT_OCR
                     | super::capture_input::QUICK_SAVE
+                    | super::capture_input::QUICK_ACCESS
+                    | super::capture_input::TUTORIAL
             )
         {
             return false;
@@ -117,6 +119,7 @@ impl Availability {
             | super::tool_commands::CALLOUT
             | super::tool_commands::SPOT_ROUND
             | super::tool_commands::SPOT_ELLIPSE => self.image,
+            super::tool_commands::MAGIC_ERASER | super::tool_commands::SIMPLIFY => self.static_lens,
             super::capture_input::COMMAND
             | super::record_entry::COMMAND
             | super::whiteboard_overlay::COMMAND
@@ -128,7 +131,9 @@ impl Availability {
             | super::capture_input::LONG_VERTICAL
             | super::capture_input::LONG_HORIZONTAL
             | super::capture_input::SILENT_OCR
-            | super::capture_input::QUICK_SAVE => !self.capture_blocked,
+            | super::capture_input::QUICK_SAVE
+            | super::capture_input::QUICK_ACCESS
+            | super::capture_input::TUTORIAL => !self.capture_blocked,
             menu::EXPORT => self.image && !self.exporting,
             super::copy_job::COMMAND | super::copy_job::COMMAND_BEAUTIFIED => {
                 self.image && !self.copying
@@ -227,6 +232,7 @@ mod tests {
             super::super::capture_input::LONG_HORIZONTAL,
             super::super::capture_input::SILENT_OCR,
             super::super::capture_input::QUICK_SAVE,
+            super::super::capture_input::QUICK_ACCESS,
         ] {
             assert!(ready.allows(command));
             assert!(!Availability {
@@ -272,6 +278,7 @@ mod tests {
             super::super::capture_input::LONG_HORIZONTAL,
             super::super::capture_input::SILENT_OCR,
             super::super::capture_input::QUICK_SAVE,
+            super::super::capture_input::QUICK_ACCESS,
         ] {
             assert!(!state.allows(command));
         }

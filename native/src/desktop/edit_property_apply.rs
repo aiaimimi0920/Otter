@@ -123,6 +123,9 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
     let Some(v) = fields::view(c) else {
         return Ok(());
     };
+    if inpaint::apply(c, id, raw) {
+        return Ok(());
+    }
     let style = v.style;
     let tool = v.tool;
     let next = match id {

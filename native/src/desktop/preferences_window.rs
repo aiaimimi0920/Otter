@@ -291,6 +291,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                             }
                             host.refresh_naming_preview();
                             let _ = InvalidateRect(Some(hwnd), None, false);
+                        } else if slot == EditSlot::VaultDir {
+                            host.state.draft.runtime_prefs.vault_export.directory =
+                                host.read_edit(EditSlot::VaultDir);
+                        } else if slot == EditSlot::VaultTemplate {
+                            host.state.draft.runtime_prefs.vault_export.template =
+                                host.read_edit(EditSlot::VaultTemplate);
+                            let _ = InvalidateRect(Some(hwnd), None, false);
                         }
                     }
                     _ => {}

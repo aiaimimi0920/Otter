@@ -36,6 +36,23 @@ a hardware acceptance record.
   edit entry and Escape dismissal are blocked; it does not enable pass-through.
   Corner lock badges are display chrome and are not exported.
 
+* **Scrolling capture (`Ctrl+3`):** Select the viewport, then scroll or drag the source itself.
+  The first session uses 1D and locks passive capture to one scrolling axis. Choose 2D for free turns,
+  diagonal movement and retracing; the choice is remembered. Keep at least 35% overlap on
+  each axis. Drag the orange viewport or click an arrow for one wheel step. The panel stays
+  put during a drag. Turning discards queued steps in the old direction. Every step tries
+  scrolling first, even across the current 1D axis. A successful turn
+  changes the lock. If the page stays still after a delayed check, the selection pans up to
+  the original window or desktop edge. A timeout triggers a read, not another wheel. Failed
+  alignment never triggers a pan: return toward the last accepted view. The sticky filter
+  removes floating controls and progress tracks on plain margins and keeps one copy of a
+  docked side list when its motion can be separated from the article. Large fixed panels are
+  backfilled from unobscured frames; content never seen cannot be reconstructed.
+  The dashed blue outline shows the output bounds. In 2D the crop control cycles between the
+  largest complete rectangle, transparent gaps (checkerboard) and background-filled gaps.
+  `Ctrl+1` temporarily suspends sampling for an ordinary screenshot. Finish with `Ctrl+3`,
+  `Enter` or the check mark once. An unmatched tail is excluded after bounded resampling.
+  `Esc` goes to a focused pin first; otherwise it cancels capture.
 * **Recording limits:** Region and window recordings allow up to three minutes of active capture,
   with or without explicitly enabled system audio. Private staging and the final output are each
   capped at 5 GiB and can reach that limit earlier. The selected 15, 30 or 60 fps is an admission

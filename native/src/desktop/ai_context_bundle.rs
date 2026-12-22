@@ -16,7 +16,7 @@ const MAX_LABEL_BYTES: usize = 64 * 1024;
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 
 pub(super) struct Context {
-    size: (u32, u32),
+    dpi: u32,
     details: Option<Details>,
     ocr: Option<Zeroizing<String>>,
 }
@@ -38,6 +38,11 @@ struct Envelope<'a> {
 #[serde(rename_all = "camelCase")]
 struct Details {
     coordinates: &'static str,
+    physical_size: [u32; 2],
+    output_size: [u32; 2],
+    dpi_scale_pct: u32,
+    logical_dip_size: [u32; 2],
+    solid_margin_trimmed: bool,
     annotations: Vec<Label>,
     omitted_labels: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,6 +61,7 @@ struct Label {
     rgb: [u8; 3],
     corners: [[f32; 2]; 4],
     target: [f32; 2],
+    normalized_target_1000: [u16; 2],
 }
 
 impl Context {
@@ -64,19 +70,31 @@ impl Context {
         image: &Image,
         editor: &Editor,
         private: bool,
+        dpi: u32,
     ) -> Result<Self> {
         let size = export::dimensions(image, Some(editor))?;
+        let dpi = dpi.clamp(96, 768);
         if private {
             return Ok(Self {
-                size,
+                dpi,
                 details: None,
                 ocr: None,
             });
         }
         let c = s.canvas.borrow();
         let naming = c.source_naming();
+        let dpi_scale_pct = (dpi * 100 + 48) / 96;
+        let logical_dip_size = [
+            ((size.0 as u64 * 96 + (dpi as u64 / 2)) / dpi as u64).max(1) as u32,
+            ((size.1 as u64 * 96 + (dpi as u64 / 2)) / dpi as u64).max(1) as u32,
+        ];
         let mut details = Details {
             coordinates: "PNG pixels, origin top-left, x right, y down",
+            physical_size: [size.0, size.1],
+            output_size: [size.0, size.1],
+            dpi_scale_pct,
+            logical_dip_size,
+            solid_margin_trimmed: false,
             annotations: Vec::new(),
             omitted_labels: 0,
             capture: c
@@ -102,7 +120,7 @@ impl Context {
             details.omitted_labels += 1;
         }
         Ok(Self {
-            size,
+            dpi,
             details: Some(details),
             ocr: pin_egress_shortcuts::shareable_ocr(s),
         })
@@ -112,13 +130,45 @@ impl Context {
         self.ocr.is_none() || self.ocr == pin_egress_shortcuts::shareable_ocr(s)
     }
 
-    pub(super) fn publish(&self, path: &str) -> Result<Zeroizing<String>> {
+    pub(super) fn publish(
+        &self,
+        path: &str,
+        transform: &otter_core::ai_vision_optimize::Transform,
+    ) -> Result<Zeroizing<String>> {
+        let remapped = self.details.as_ref().map(|d| Details {
+            coordinates: d.coordinates,
+            physical_size: transform.physical_size,
+            output_size: transform.output_size,
+            dpi_scale_pct: (self.dpi * 100 + 48) / 96,
+            logical_dip_size: d.logical_dip_size,
+            solid_margin_trimmed: transform.solid_margin_trimmed,
+            annotations: d
+                .annotations
+                .iter()
+                .map(|lbl| {
+                    let target = transform.map_point(lbl.target);
+                    let normalized_target_1000 = transform.normalize_1000(target);
+                    Label {
+                        kind: lbl.kind,
+                        text: lbl.text.clone(),
+                        rgb: lbl.rgb,
+                        corners: lbl.corners.map(|p| transform.map_point(p)),
+                        target,
+                        normalized_target_1000,
+                    }
+                })
+                .collect(),
+            omitted_labels: d.omitted_labels,
+            capture: d.capture.clone(),
+            source_app: d.source_app.clone(),
+            window_title: d.window_title.clone(),
+        });
         let data = Envelope {
             format: "otter.ai-context.v1",
             png_path: path,
-            width: self.size.0,
-            height: self.size.1,
-            details: self.details.as_ref(),
+            width: transform.output_size[0],
+            height: transform.output_size[1],
+            details: remapped.as_ref(),
             ocr_text: self.ocr.as_deref().map(String::as_str),
         };
         let json =
@@ -228,12 +278,19 @@ impl Projection {
             ("text", c)
         };
         let crate::stroke_style::Color(r, g, b) = stroke.color;
+        let mapped_target = self.point(target)?;
+        let normalized_target_1000 = otter_core::ai_vision_optimize::Transform::identity(
+            self.extent[0].max(1.0) as u32,
+            self.extent[1].max(1.0) as u32,
+        )
+        .normalize_1000(mapped_target);
         Some(Label {
             kind,
             text: text.content().to_owned(),
             rgb: [r, g, b],
             corners: [tl?, tr?, br?, bl?],
-            target: self.point(target)?,
+            target: mapped_target,
+            normalized_target_1000,
         })
     }
 }

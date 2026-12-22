@@ -12,6 +12,18 @@ use windows::{
 #[path = "sensitive_review_scan.rs"]
 mod scan;
 
+pub(super) fn capture_masks(
+    data: &serde_json::Value,
+    size: [u32; 2],
+) -> Option<Vec<(Point, Point)>> {
+    Some(
+        scan::scan(data, size)?
+            .into_iter()
+            .map(|item| item.area)
+            .collect(),
+    )
+}
+
 pub(super) fn eligible(state: &State) -> bool {
     display_snapshot::static_pin_ready(state)
         && !state.pin_locked.get()

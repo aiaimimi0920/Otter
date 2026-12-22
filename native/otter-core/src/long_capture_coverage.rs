@@ -3,7 +3,7 @@ use super::*;
 
 type Rect = (u32, u32, u32, u32);
 
-pub(super) fn largest(
+pub(in crate::long_capture) fn largest(
     frames: &[SpatialFrame],
     left: i64,
     top: i64,

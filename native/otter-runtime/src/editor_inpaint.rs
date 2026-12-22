@@ -1,0 +1,226 @@
+//! Non-destructive Magic Eraser & 4-stage UI Simplify stroke payloads, history commits,
+//! and budgeted display-patch hydration independent of the immutable base image.
+use super::*;
+use crate::tool_profiles::inpaint::MagicEraserMode;
+use otter_core::{
+    magic_inpaint::{inpaint_region, InpaintEngine, InpaintPatch, MaskShape},
+    pixels::Pixels,
+    translation_block_layout::PixelRect,
+    ui_simplify::{render_placeholders, Placeholder, SimplifyPalette, SimplifyScope},
+};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub enum InpaintSpec {
+    MagicEraser {
+        mode: MagicEraserMode,
+        engine: InpaintEngine,
+        brush_size: f32,
+        rect: Option<PixelRect>,
+        points: Vec<[f32; 2]>,
+    },
+    Simplify {
+        scope: SimplifyScope,
+        palette: SimplifyPalette,
+        granularity: u8,
+        rect: PixelRect,
+        placeholders: Vec<Placeholder>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct InpaintLayer {
+    pub spec: InpaintSpec,
+    pub patches: Vec<Arc<InpaintPatch>>,
+}
+
+impl InpaintLayer {
+    pub fn from_magic(
+        mode: MagicEraserMode,
+        engine: InpaintEngine,
+        brush_size: f32,
+        rect: Option<PixelRect>,
+        points: Vec<[f32; 2]>,
+        patch: InpaintPatch,
+    ) -> Self {
+        Self {
+            spec: InpaintSpec::MagicEraser {
+                mode,
+                engine,
+                brush_size,
+                rect,
+                points,
+            },
+            patches: vec![Arc::new(patch)],
+        }
+    }
+
+    pub fn from_simplify(
+        scope: SimplifyScope,
+        palette: SimplifyPalette,
+        granularity: u8,
+        rect: PixelRect,
+        placeholders: Vec<Placeholder>,
+        patches: Vec<InpaintPatch>,
+    ) -> Self {
+        Self {
+            spec: InpaintSpec::Simplify {
+                scope,
+                palette,
+                granularity,
+                rect,
+                placeholders,
+            },
+            patches: patches.into_iter().map(Arc::new).collect(),
+        }
+    }
+}
+
+impl Editor {
+    /// Commit a precomputed Magic Eraser or Simplify stroke into unified `EditHistory`.
+    pub fn commit_inpaint(
+        &mut self,
+        tool: Tool,
+        points: Vec<Point>,
+        layer: InpaintLayer,
+    ) -> Result<bool, EditError> {
+        if !matches!(tool, Tool::MagicEraser | Tool::Simplify) || self.draft.is_some() {
+            return Ok(false);
+        }
+        if self.elements.len() >= MAX_ELEMENTS
+            || self.retained_points + points.len() > MAX_TOTAL_POINTS
+        {
+            return Err(EditError::BudgetExceeded);
+        }
+        for &p in &points {
+            validate(p)?;
+        }
+        let stroke = Stroke {
+            annotation_id: annotation_id::AnnotationId::new()?,
+            tool,
+            points,
+            width: self.style.width(),
+            color: self.style.color(),
+            opacity: 1.0,
+            fill: None,
+            paint_alpha: self.style.paint_alpha(),
+            corner_radius: 0.0,
+            dash: self.style.dash(),
+            sides: self.style.sides(),
+            rotation: 0.0,
+            arrow: false,
+            brush_weights: Vec::new(),
+            text: None,
+            mosaic_cell: self.style.mosaic_cell(),
+            solid_mask: None,
+            effect_rect: true,
+            visual_clip: None,
+            serial_arrow_tip: None,
+            lens: None,
+            blur: None,
+            inpaint: Some(layer),
+            group_id: None,
+        };
+        let index = self.elements.len();
+        self.retained_points += stroke.points.len();
+        self.elements.push(stroke);
+        self.retained_points -= self.history.record(Entry::added(index));
+        self.revision = self.revision.wrapping_add(1);
+        Ok(true)
+    }
+
+    /// Append a restored Magic Eraser or Simplify stroke during sidecar deserialization.
+    pub(crate) fn append_restored_inpaint(
+        &mut self,
+        tool: Tool,
+        points: Vec<Point>,
+        spec: InpaintSpec,
+    ) -> Result<(), EditError> {
+        if self.elements.len() >= MAX_ELEMENTS
+            || self.retained_points + points.len() > MAX_TOTAL_POINTS
+        {
+            return Err(EditError::BudgetExceeded);
+        }
+        let stroke = Stroke {
+            annotation_id: annotation_id::AnnotationId::new()?,
+            tool,
+            points,
+            width: self.style.width(),
+            color: self.style.color(),
+            opacity: 1.0,
+            fill: None,
+            paint_alpha: self.style.paint_alpha(),
+            corner_radius: 0.0,
+            dash: self.style.dash(),
+            sides: self.style.sides(),
+            rotation: 0.0,
+            arrow: false,
+            brush_weights: Vec::new(),
+            text: None,
+            mosaic_cell: self.style.mosaic_cell(),
+            solid_mask: None,
+            effect_rect: true,
+            visual_clip: None,
+            serial_arrow_tip: None,
+            lens: None,
+            blur: None,
+            inpaint: Some(InpaintLayer {
+                spec,
+                patches: Vec::new(),
+            }),
+            group_id: None,
+        };
+        self.retained_points += stroke.points.len();
+        self.elements.push(stroke);
+        Ok(())
+    }
+
+    /// Re-render cached patches for any restored `MagicEraser` / `Simplify` strokes lacking pixels.
+    pub fn hydrate_inpaint(&mut self, base: &Pixels, size: (u32, u32)) {
+        for stroke in &mut self.elements {
+            let Some(layer) = stroke.inpaint.as_mut() else {
+                continue;
+            };
+            if !layer.patches.is_empty() {
+                continue;
+            }
+            match &layer.spec {
+                InpaintSpec::MagicEraser {
+                    mode,
+                    engine,
+                    brush_size,
+                    rect,
+                    points,
+                } => {
+                    let shape = match (mode, rect) {
+                        (MagicEraserMode::Rect, Some(r)) => MaskShape::Rect(*r),
+                        _ if !points.is_empty() => MaskShape::Brush {
+                            points: points.clone(),
+                            radius: brush_size * 0.5,
+                        },
+                        _ => continue,
+                    };
+                    if let Ok(patch) = inpaint_region(base, size, &shape, *engine, || false) {
+                        layer.patches = vec![Arc::new(patch)];
+                    }
+                }
+                InpaintSpec::Simplify {
+                    scope,
+                    rect,
+                    placeholders,
+                    ..
+                } => {
+                    if let Ok(patches) =
+                        render_placeholders(base, size, *rect, *scope, placeholders)
+                    {
+                        layer.patches = patches.into_iter().map(Arc::new).collect();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "editor_inpaint_tests.rs"]
+mod tests;

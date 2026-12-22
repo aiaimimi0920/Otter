@@ -55,6 +55,22 @@ impl Loaded {
                 .map_err(|error| Error::new(E_INVALIDARG, error))?;
             state.interaction_extras.set(extras);
             super::pin_edge_hide::set_live_prefs(extras.edge_hide);
+            let qa = source
+                .document()
+                .quick_access_prefs()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?;
+            state.quick_access_prefs.set(qa);
+            super::quick_access_dock::apply_prefs(qa);
+            let az = source
+                .document()
+                .auto_zoom_prefs()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?;
+            state.auto_zoom_prefs.set(az);
+            let lc = source
+                .document()
+                .long_capture_prefs()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?;
+            state.long_capture_prefs.set(lc);
             state
                 .appearance
                 .install_startup_tool_profiles(source.document());

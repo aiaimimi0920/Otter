@@ -11,13 +11,29 @@ pub(super) struct Preview {
     pub audio: bool,
     pub waveform: Option<[u8; 64]>,
     pub duration: u32,
+    pub fps: u32,
     pub bytes: u64,
     pub dimensions: (u32, u32),
     pub idle_spans: Vec<[u32; 2]>,
+    pub auto_zoom_enabled: bool,
+    pub cursor_hidden: bool,
+    pub pointer_log: Option<otter_core::record_pointer_log::PointerLog>,
     frames: Vec<(u32, Image)>,
+    webcam: Vec<(u32, Option<webcam_playback::Sample>)>,
 }
 
 impl Preview {
+    pub fn has_webcam(&self) -> bool {
+        self.webcam.iter().any(|(_, sample)| sample.is_some())
+    }
+
+    pub fn webcam_at(&self, ms: u32) -> Option<&webcam_playback::Sample> {
+        let i = self
+            .webcam
+            .partition_point(|(t, _)| *t <= ms)
+            .checked_sub(1)?;
+        self.webcam[i].1.as_ref()
+    }
     pub fn at(&self, ms: u32) -> &Image {
         let index = self.frames.partition_point(|(t, _)| *t <= ms);
         &self.frames[index.saturating_sub(1)].1
@@ -126,20 +142,63 @@ pub(super) fn prepare(mut movie: Recording, stop: &AtomicBool) -> io::Result<(Re
         idle_spans.push([run_start, duration]);
     }
     drop(decoder);
+    drop((rgb, previous, _working));
+    let mut webcam = Vec::new();
+    if let Some(track) = movie.webcam_overlay() {
+        // Reserve thumbnail slots for camera starts. A brief off/on between
+        // regular samples must not leave the camera missing after it reopens.
+        let mut times = Vec::with_capacity(MAX_PREVIEW_SAMPLES);
+        let mut visible = false;
+        for stamp in track.stamps() {
+            if stamp.t_ms >= duration {
+                break;
+            }
+            if stamp.visible && !visible && times.len() < MAX_PREVIEW_SAMPLES {
+                times.push(stamp.t_ms);
+            } else if !stamp.visible && visible {
+                webcam.push((stamp.t_ms, None));
+            }
+            visible = stamp.visible;
+        }
+        let first = times.first().copied().unwrap_or(0);
+        let remaining = MAX_PREVIEW_SAMPLES - times.len();
+        for i in 1..=remaining {
+            times.push(first + ((duration - 1 - first) as usize * i / remaining) as u32);
+        }
+        times.sort_unstable();
+        times.dedup();
+        let mut reader = webcam_playback::Playback::new(&mut *track, Vec::new())?;
+        for at in times {
+            webcam.push((at, reader.at(at, stop)?));
+        }
+        drop(reader);
+        // Stable order: a decoded sample wins over a same-millisecond off marker.
+        webcam.sort_by_key(|(ms, _)| *ms);
+        track.rewind()?;
+    }
     check(stop)?;
     movie.rewind()?;
     let audio = movie.has_audio();
+    let fps = movie.fps();
     let waveform = movie.audio_waveform();
+    let auto_zoom_enabled = movie.auto_zoom_enabled();
+    let cursor_hidden = movie.cursor_hidden();
+    let pointer_log = movie.pointer_log().cloned();
     Ok((
         movie,
         Preview {
             audio,
+            fps,
             waveform,
             duration,
             bytes,
             dimensions: (w, h),
             idle_spans,
+            auto_zoom_enabled,
+            cursor_hidden,
+            pointer_log,
             frames,
+            webcam,
         },
     ))
 }

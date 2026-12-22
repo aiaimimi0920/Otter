@@ -52,6 +52,13 @@ impl State {
             }
         }
         if state.history_key.get_mut().is_some() {
+            if let Some(table) = prepared.history_text {
+                let mut canvas = state.canvas.borrow_mut();
+                canvas.translation = super::local_ocr_inline::saved_layer(&canvas, &table)?;
+                let owner = state.extension_document.get_mut();
+                owner.observe(&canvas, None);
+                owner.translation_changed(table);
+            }
             state
                 .history_synced_revision
                 .set(Some(state.canvas.borrow().editor.revision()));
@@ -187,6 +194,14 @@ impl State {
             last_pre_actual_rect: Default::default(),
             pin_interaction: Default::default(),
             interaction_extras: Default::default(),
+            quick_access_prefs: Default::default(),
+            auto_zoom_prefs: Default::default(),
+            record_studio: Default::default(),
+            long_recorder: Default::default(),
+            long_capture_prefs: Default::default(),
+            vault_export_prefs: Default::default(),
+            ai_vision_prefs: Default::default(),
+            wave3_prefs_update_requested: Default::default(),
             pixel_view: Default::default(),
             pin_resize: Default::default(),
             pin_animation: Default::default(),

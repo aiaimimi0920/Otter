@@ -95,6 +95,18 @@ impl Application {
             .find(|document| document.state.unit_id == *id && unsafe { document.is_alive() })
             .map(|document| document.window.0)
     }
+    pub(super) fn apply_wave3_runtime_prefs(
+        &self,
+        prefs: &crate::app_settings_document::LocalRuntimePrefs,
+    ) {
+        self.quick_access_prefs.set(prefs.quick_access);
+        self.auto_zoom_prefs.set(prefs.auto_zoom);
+        self.long_capture_prefs.set(prefs.long_capture);
+        *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();
+        self.ai_vision_prefs.set(prefs.ai_vision);
+        crate::desktop::quick_access_dock::apply_prefs(prefs.quick_access);
+    }
+
     pub(super) fn bind_window_state(&self, mut state: State) -> State {
         *state.chrome.borrow_mut() = self.chrome.bind();
         state.shake.signals = self.pin_layout.signals.clone();
@@ -141,6 +153,14 @@ impl Application {
         state.shortcut_policy = self.shortcut_policy.clone();
         state.pin_interaction = self.pin_interaction.clone();
         state.interaction_extras = self.interaction_extras.clone();
+        state.quick_access_prefs = self.quick_access_prefs.clone();
+        state.auto_zoom_prefs = self.auto_zoom_prefs.clone();
+        state.record_studio = self.record_studio.clone();
+        state.long_recorder = self.long_recorder.clone();
+        state.long_capture_prefs = self.long_capture_prefs.clone();
+        state.vault_export_prefs = self.vault_export_prefs.clone();
+        state.ai_vision_prefs = self.ai_vision_prefs.clone();
+        state.wave3_prefs_update_requested = self.wave3_prefs_update_requested.clone();
         state.group_switch_next = self.group_switch_next.clone();
         state.group_show_all = self.group_show_all.clone();
         state.appearance = self.appearance.clone();

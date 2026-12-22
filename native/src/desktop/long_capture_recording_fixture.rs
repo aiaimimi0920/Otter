@@ -21,6 +21,31 @@ pub(super) struct Fixture {
 }
 impl Fixture {
     pub fn start() -> Self {
+        Self::with_page("scrollable")
+    }
+    pub fn vertical_only() -> Self {
+        Self::with_page("vertical")
+    }
+    pub fn animated_footer() -> Self {
+        Self::with_page("animated-footer")
+    }
+    pub fn ignored_steps(&self) -> usize {
+        let mut count = 0;
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                self.hwnd,
+                WM_APP + 3,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                500,
+                Some(&mut count),
+            )
+        };
+        assert_ne!(sent.0, 0);
+        count
+    }
+    fn with_page(page: &str) -> Self {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -30,6 +55,7 @@ impl Fixture {
                 "--test-threads=1",
             ])
             .env("OTTER_CAPTURE_CHILD", "1")
+            .env("OTTER_CAPTURE_PAGE", page)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -103,6 +129,9 @@ impl Fixture {
         } else {
             (0, delta)
         };
+        self.drag_by(x, y);
+    }
+    pub fn drag_by(&mut self, x: i32, y: i32) {
         writeln!(self.child.stdin.as_mut().unwrap(), "drag {x} {y}").unwrap();
         assert_eq!(
             self.events.recv_timeout(Duration::from_secs(5)).unwrap(),
@@ -128,6 +157,9 @@ pub(super) fn pixel(x: i32, y: i32) -> [u8; 4] {
     [value, value / 2, 255 - value, 255]
 }
 struct Scene {
+    ignored_wheel: Option<u32>,
+    ignored_steps: Cell<isize>,
+    pulse: Cell<u8>,
     x: Cell<i32>,
     y: Cell<i32>,
     pointer: Cell<Option<(i32, i32)>>,
@@ -168,7 +200,21 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 println!("CAPTURE_FIXTURE=dragged");
                 return LRESULT(0);
             }
+            value if value == WM_APP + 3 => return LRESULT(scene.ignored_steps.get()),
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                // The right rail of this single HWND does not scroll. A horizontal
+                // pan moves the crop center onto it but not the original wheel hit.
+                if message == WM_MOUSEWHEEL && scene.ignored_wheel == Some(WM_MOUSEHWHEEL) {
+                    let mut rect = RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut rect);
+                    if lp.0 as i16 as i32 - rect.left >= 88 {
+                        return LRESULT(0);
+                    }
+                }
+                if Some(message) == scene.ignored_wheel {
+                    scene.ignored_steps.set(scene.ignored_steps.get() + 1);
+                    return LRESULT(0);
+                }
                 let delta = ((wp.0 >> 16) as u16 as i16 as i32) / 120 * 8;
                 if message == WM_MOUSEWHEEL {
                     scene.y.set(scene.y.get() - delta);
@@ -181,14 +227,25 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 println!("CAPTURE_FIXTURE=scrolled");
                 return LRESULT(0);
             }
+            WM_TIMER if wp.0 == 1 => {
+                scene.pulse.set(scene.pulse.get().wrapping_add(1));
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                return LRESULT(0);
+            }
             WM_PAINT => {
                 let mut paint = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut paint);
-                let bytes = (0..128)
+                let mut bytes = (0..128)
                     .flat_map(|y| {
                         (0..160).flat_map(move |x| pixel(scene.x.get() + x, scene.y.get() + y))
                     })
                     .collect::<Vec<_>>();
+                // The first selection ends at row 103. Only a downward pan
+                // reveals the changing status indicator in the footer.
+                if scene.ignored_wheel == Some(WM_MOUSEWHEEL) {
+                    let i = (110 * 160 + 52) * 4;
+                    bytes[i..i + 4].copy_from_slice(&[scene.pulse.get(), 230, 20, 255]);
+                }
                 let info = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -285,11 +342,22 @@ fn recording_window_child() {
             .unwrap(),
         );
         let scene = Scene {
+            ignored_steps: Cell::new(0),
+            ignored_wheel: match std::env::var("OTTER_CAPTURE_PAGE").unwrap().as_str() {
+                "scrollable" => None,
+                "vertical" => Some(WM_MOUSEHWHEEL),
+                "animated-footer" => Some(WM_MOUSEWHEEL),
+                other => panic!("unknown fixture page: {other}"),
+            },
+            pulse: Cell::new(0),
             x: Cell::new(128),
             y: Cell::new(128),
             pointer: Cell::new(None),
         };
         SetWindowLongPtrW(window.0, GWLP_USERDATA, &scene as *const _ as isize);
+        if scene.ignored_wheel == Some(WM_MOUSEWHEEL) {
+            assert_ne!(SetTimer(Some(window.0), 1, 20, None), 0);
+        }
         let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
         let _ = UpdateWindow(window.0);
         DwmFlush().unwrap();

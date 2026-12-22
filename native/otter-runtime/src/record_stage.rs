@@ -11,7 +11,7 @@ use windows::Win32::{
     System::Com::CoCreateGuid,
 };
 pub(super) const MAX_BYTES: u64 = crate::record_webp::MAX_RECORD_BYTES;
-pub(super) struct Stage {
+pub struct Stage {
     pub(super) file: File,
     _dirs: Vec<File>,
     pos: u64,
@@ -43,7 +43,7 @@ impl Stage {
     pub(super) fn seal(mut self, fps: u32) -> io::Result<Recording> {
         self.flush()?;
         self.seek(SeekFrom::Start(0))?;
-        Ok(Recording(self, fps, None, false))
+        Ok(Recording(self, fps, None, false, RecordingMeta::default()))
     }
     pub(super) fn seal_direct(mut self, fps: u32) -> io::Result<Recording> {
         self.length = self.file.metadata()?.len();
@@ -85,12 +85,66 @@ impl Seek for Stage {
         Ok(self.pos)
     }
 }
+#[derive(Default)]
+struct RecordingMeta {
+    auto_zoom_enabled: bool,
+    cursor_hidden: bool,
+    pointer_log: Option<otter_core::record_pointer_log::PointerLog>,
+    webcam_overlay: Option<super::webcam_track::WebcamOverlayTrack>,
+}
+
+impl Read for Stage {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(dst)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
 /// Read-only preview/export capability. No filename, writable handle or
 /// reopen-by-path is exposed, and dropping it discards the staging artifact.
-pub struct Recording(Stage, u32, Option<super::audio::Track>, bool);
+pub struct Recording(Stage, u32, Option<super::audio::Track>, bool, RecordingMeta);
 impl Recording {
     pub fn direct_mp4(&self) -> bool {
         self.3
+    }
+    pub fn with_auto_zoom_meta(
+        mut self,
+        auto_zoom_enabled: bool,
+        cursor_hidden: bool,
+        pointer_log: Option<otter_core::record_pointer_log::PointerLog>,
+        webcam_overlay: Option<super::webcam_track::WebcamOverlayTrack>,
+    ) -> Self {
+        self.4 = RecordingMeta {
+            auto_zoom_enabled,
+            cursor_hidden,
+            pointer_log,
+            webcam_overlay,
+        };
+        self
+    }
+    pub fn auto_zoom_enabled(&self) -> bool {
+        self.4.auto_zoom_enabled
+    }
+    pub fn cursor_hidden(&self) -> bool {
+        self.4.cursor_hidden
+    }
+    pub fn pointer_log(&self) -> Option<&otter_core::record_pointer_log::PointerLog> {
+        self.4.pointer_log.as_ref()
+    }
+    pub fn take_pointer_log(&mut self) -> Option<otter_core::record_pointer_log::PointerLog> {
+        self.4.pointer_log.take()
+    }
+    pub fn webcam_overlay(&mut self) -> Option<&mut super::webcam_track::WebcamOverlayTrack> {
+        self.4.webcam_overlay.as_mut()
+    }
+    pub fn has_webcam_overlay(&self) -> bool {
+        self.4
+            .webcam_overlay
+            .as_ref()
+            .is_some_and(|t| !t.is_empty())
+    }
+    pub fn take_webcam_overlay(&mut self) -> Option<super::webcam_track::WebcamOverlayTrack> {
+        self.4.webcam_overlay.take()
     }
     pub fn with_audio(mut self, track: Option<super::audio::Track>) -> Self {
         self.2 = track;

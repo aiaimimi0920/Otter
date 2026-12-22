@@ -74,7 +74,10 @@ fn occupied_primary_aborts_edits_but_restore_registers_other_available_keys() {
     transition(&mut actual, want, false, apply).unwrap();
     assert_eq!(
         actual.map(|v| v.is_some()),
-        [false, true, true, false, false, false, false, false, false, false, false, false, false]
+        [
+            false, true, true, false, false, false, false, false, false, false, false, false,
+            false, false, false
+        ]
     );
 }
 
@@ -106,7 +109,7 @@ fn controls_survive_off_and_fullscreen_while_only_active_scroll_is_exempt() {
                 wanted(&p, true, enabled, suppressed, scroll).map(|c| c.is_some()),
                 [
                     false, false, scroll, false, true, true, false, false, false, false, false,
-                    false, false
+                    false, false, false, false
                 ]
             );
             assert_eq!(
@@ -197,6 +200,26 @@ fn silent_ocr_and_quick_save_slots_bind_and_route_when_registered() {
         Some(super::super::capture_input::QUICK_SAVE)
     );
     assert_eq!(match_binding(slots, WPARAM(995), msg_for(ocr)), None);
+}
+
+#[test]
+fn quick_access_slot_binds_and_routes_when_registered() {
+    let mut p = Policy::default();
+    assert_eq!(wanted(&p, true, true, false, false)[13], None);
+    let chord = Chord {
+        key: b'Q',
+        modifiers: crate::shortcut_policy::CTRL | crate::shortcut_policy::ALT,
+    };
+    p.set_chord("capture.quick-access", Some(chord));
+    p.validate().unwrap();
+    assert_eq!(wanted(&p, true, true, false, false)[13], Some(chord));
+    let mut slots = fixture_defaults();
+    slots[13] = Some((997, chord));
+    let msg = LPARAM(((u32::from(chord.key) << 16) | u32::from(chord.modifiers)) as isize);
+    assert_eq!(
+        match_binding(slots, WPARAM(997), msg),
+        Some(super::super::capture_input::QUICK_ACCESS)
+    );
 }
 
 #[test]

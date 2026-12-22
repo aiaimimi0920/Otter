@@ -22,9 +22,9 @@ pub(in crate::desktop::record_entry) unsafe fn set_capsule_collapsed(
     };
     s.ui.collapsed.set(collapse);
     s.ui.hover_since.set(None);
-    for &(id, ..) in &ACTIVE_RECTS {
+    for &(id, ..) in &STRIP_RECTS {
         if let Ok(ctl) = GetDlgItem(Some(h), id) {
-            modal_shell::set_child_visible_quiet(ctl, !collapse);
+            modal_shell::set_child_visible_quiet(ctl, !collapse && strip_visible(id, true));
         }
     }
     let (ew, eh) = s.ui.expanded_size.get();

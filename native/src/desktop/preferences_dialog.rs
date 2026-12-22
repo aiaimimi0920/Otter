@@ -14,6 +14,8 @@ use windows::Win32::{
 
 #[path = "preferences_actions.rs"]
 mod preferences_actions;
+#[path = "preferences_ai_vision.rs"]
+mod preferences_ai_vision;
 #[path = "preferences_beautify_modal.rs"]
 mod preferences_beautify_modal;
 #[path = "preferences_beautify_modal_layout.rs"]
@@ -46,12 +48,16 @@ mod preferences_paint_tabs_extra;
 mod preferences_paint_tabs_text;
 #[path = "preferences_placement.rs"]
 mod preferences_placement;
+#[path = "preferences_quick_access.rs"]
+mod preferences_quick_access;
 #[path = "preferences_selects.rs"]
 mod preferences_selects;
 #[path = "preferences_shortcuts_catalog.rs"]
 mod preferences_shortcuts_catalog;
 #[path = "preferences_theme.rs"]
 mod preferences_theme;
+#[path = "preferences_vault.rs"]
+mod preferences_vault;
 #[path = "preferences_watermark_modal.rs"]
 mod preferences_watermark_modal;
 #[path = "preferences_watermark_modal_actions.rs"]
@@ -268,3 +274,7 @@ mod tests;
 #[cfg(test)]
 #[path = "preferences_interactions_tests.rs"]
 mod interactions_tests;
+
+#[cfg(test)]
+#[path = "preferences_w36_tests.rs"]
+mod w36_tests;

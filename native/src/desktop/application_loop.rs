@@ -37,6 +37,12 @@ impl Application {
         let initial = &self.documents[0];
         self.hotkey_enabled.set(true);
         desktop::global_capture::install(initial.window.0, &initial.state);
+        if self.cli_ipc.is_none() {
+            match desktop::otter_cli_ipc::Server::start(self.execution_wake.callback()) {
+                Ok(server) => self.cli_ipc = Some(server),
+                Err(err) => eprintln!("native-cli-ipc-unavailable: {err}"),
+            }
+        }
         self.ensure_tray();
         for doc in &self.documents {
             doc.observe_priority()?;
@@ -69,7 +75,9 @@ impl Application {
                 }
                 if !self.session_end.ended()
                     && !self.exit_committed
-                    && self.runtime_prefs.borrow().close_to_tray
+                    && (self.runtime_prefs.borrow().close_to_tray
+                        || self.record_studio.occupied()
+                        || self.long_recorder.occupied())
                     && !self.documents.iter().any(|doc| doc.is_alive())
                 {
                     self.resume_empty_workspace(keep_hotkeys)?;
@@ -115,6 +123,12 @@ impl Application {
             }
             // First copy at most 4 owner-validated handles; keyboard translation may dispatch synchronously, so do not borrow the owner across it.
             self.dispatch_local_message(&message);
+            // The initiating pin may have closed. Deliver only after the dialog callback unwinds.
+            if self.record_studio.finished() {
+                if let Some(doc) = self.documents.iter().find(|d| d.is_alive()) {
+                    self.record_studio.settle(doc.window.0, &doc.state);
+                }
+            }
             if self.process_clear_pins() && self.documents.is_empty() {
                 // The last host queued WM_QUIT. Let the normal empty-workspace path reinstall the resident.
                 continue;
@@ -150,6 +164,19 @@ impl Application {
                 },
             );
             self.pending_windows(true)?;
+            // Flush ordinary screenshot delivery before trying to reuse its pin mailbox.
+            if self.long_recorder.finished() {
+                if let Some(doc) = self.documents.iter().find(|d| {
+                    d.is_alive()
+                        && desktop::capture_input::exclusive_available(&d.state)
+                        && d.state.open_job.borrow().is_none()
+                        && d.state.new_pin.borrow().is_none()
+                }) {
+                    self.long_recorder.settle(doc.window.0, &doc.state);
+                    // An immediate Quick Access result also needs a polling turn.
+                    self.execution_wake.callback()();
+                }
+            }
             let archive_error = self.retired_edits.archive().borrow_mut().error.take();
             if let Some(e) = archive_error {
                 if let Some(d) = self.documents.iter().find(|d| d.is_alive()) {
@@ -219,6 +246,9 @@ impl Application {
     }
 
     pub(super) unsafe fn dispatch_local_message(&mut self, message: &MSG) {
+        if self.record_studio.translate(message) || desktop::sop_review_window::translate(message) {
+            return;
+        }
         if self.intercept_spatial_ai_picker(message) {
             return;
         }

@@ -9,6 +9,7 @@ pub struct SpatialFrame {
     pub x: i64,
     pub y: i64,
 }
+#[derive(Clone, Debug)]
 pub struct SpatialComposite {
     pub width: u32,
     pub height: u32,

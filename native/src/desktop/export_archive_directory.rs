@@ -101,7 +101,7 @@ impl Target {
             &std::sync::atomic::AtomicBool::new(false),
         )
     }
-    pub(super) fn begin_file(&self) -> io::Result<super::archive_file::Staged> {
+    pub(in crate::desktop) fn begin_file(&self) -> io::Result<super::archive_file::Staged> {
         // Recheck the same object without following a newly installed junction.
         // Deny concurrent reparse mutation only for the relative staging open;
         // the remaining operations use the exclusive staged file handle.

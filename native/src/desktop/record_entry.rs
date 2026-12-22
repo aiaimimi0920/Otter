@@ -1,6 +1,9 @@
 //! Explicit local recording action. The picker grants a rectangle, never
 //! clipboard/input authority. Display affinity and placement precede readback.
-use super::{capture_input, capture_region, capture_windows, file_dialog, State};
+use super::{
+    capture_input, capture_region, capture_windows, desktop_icons::TempHideGuard, file_dialog,
+    State,
+};
 use crate::{capture_job::CaptureJob, ui_text};
 use otter_runtime::{
     capture_target::Target,
@@ -34,6 +37,7 @@ mod consent;
 mod direct_toast;
 #[path = "record_export_dialog.rs"]
 mod export_dialog;
+pub(super) use export_dialog::studio::Studio;
 #[cfg(test)]
 #[path = "record_export_ux_tests.rs"]
 mod export_ux_tests;
@@ -48,11 +52,15 @@ mod hud;
 mod preview;
 #[path = "record_worker.rs"]
 mod recording_worker;
+#[path = "record_export_render.rs"]
+mod render;
 #[path = "record_source_lifetime.rs"]
 mod source_lifetime;
 #[cfg(test)]
 #[path = "record_ux_tests.rs"]
 mod ux_tests;
+#[path = "record_webcam_playback.rs"]
+mod webcam_playback;
 
 use recording_worker::worker;
 
@@ -62,6 +70,8 @@ const HUD_REFRESH_MS: u32 = 100;
 #[derive(Default)]
 struct Controls {
     direct_mp4: AtomicBool,
+    auto_zoom_enabled: AtomicBool,
+    smooth_cursor: AtomicBool,
     burn: consent::Consent,
     proof: hints::Proof,
     edges: Mutex<Vec<(u64, Edge)>>,
@@ -133,9 +143,18 @@ fn fail(e: impl ToString) -> Error {
 }
 
 pub(super) unsafe fn start(owner: HWND, state: &State) {
+    with_recording(state, |icons| {
+        if let Err(error) = run(state, icons) {
+            report_error(owner, error);
+        }
+    });
+}
+
+unsafe fn with_recording(state: &State, record: impl FnOnce(TempHideGuard)) {
     if !capture_input::exclusive_available(state)
         || !super::tool_panel_availability::Availability::capture(state)
             .is_some_and(|a| a.allows(COMMAND))
+        || state.record_studio.activate()
     {
         return;
     }
@@ -145,26 +164,27 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
     let Some(_dialog) = file_dialog::Guard::begin(&state.file_dialog) else {
         return;
     };
-    let _icons = super::desktop_icons::TempHideGuard::enter(
-        state.interaction_extras.get().hide_desktop_icons,
-    );
+    let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
+    let icons = TempHideGuard::enter(state.interaction_extras.get().hide_desktop_icons);
     super::capture_countdown::cancel();
-    if let Err(e) = run(owner) {
-        if IsWindow(Some(owner)).as_bool() {
-            crate::desktop::modal_message::show(
-                Some(owner),
-                &HSTRING::from(ui_text::format(
-                    "capture-failed",
-                    &[("error", e.to_string().into())],
-                )),
-                w!("Otter"),
-                MB_OK | MB_ICONWARNING,
-            );
-        }
+    record(icons);
+}
+
+unsafe fn report_error(owner: HWND, e: Error) {
+    if IsWindow(Some(owner)).as_bool() {
+        crate::desktop::modal_message::show(
+            Some(owner),
+            &HSTRING::from(ui_text::format(
+                "capture-failed",
+                &[("error", e.to_string().into())],
+            )),
+            w!("Otter"),
+            MB_OK | MB_ICONWARNING,
+        );
     }
 }
 
-unsafe fn run(owner: HWND) -> Result<()> {
+unsafe fn run(state: &State, icons: TempHideGuard) -> Result<()> {
     let candidates = capture_windows::candidates()?;
     let Some((rect, whole)) =
         capture_region::select_record_target(candidates.iter().map(|c| c.0).collect())?
@@ -199,9 +219,24 @@ unsafe fn run(owner: HWND) -> Result<()> {
         ..Default::default()
     };
     GetMonitorInfoW(monitor, &mut info).ok()?;
-    let Some((movie, recorded_rect)) = hud::show(owner, rect, info.rcWork, window)? else {
-        return Ok(());
-    };
+    let strip = hud::prepare(rect, info.rcWork, window, state.auto_zoom_prefs.get());
+    state.record_studio.recorder.open(state, strip, icons)
+}
+
+unsafe fn finish_recording(
+    owner: HWND,
+    state: &State,
+    movie: Recording,
+    recorded_rect: RECT,
+    initial_zoom: bool,
+    az_enabled: bool,
+) -> Result<()> {
+    if az_enabled != initial_zoom {
+        let mut next = state.auto_zoom_prefs.get();
+        next.enabled = az_enabled;
+        state.auto_zoom_prefs.set(next);
+        state.wave3_prefs_update_requested.set(true);
+    }
     if !IsWindow(Some(owner)).as_bool() {
         return Ok(());
     }
@@ -224,10 +259,17 @@ unsafe fn run(owner: HWND) -> Result<()> {
     if !IsWindow(Some(owner)).as_bool() {
         return Ok(());
     }
-    let Some(delivery) = export_dialog::choose_delivery(owner, preview, Some(recorded_rect))?
-    else {
-        return Ok(());
-    };
+    state
+        .record_studio
+        .open(state, movie, preview, recorded_rect)
+}
+
+unsafe fn publish(
+    owner: HWND,
+    recorded_rect: RECT,
+    movie: Recording,
+    delivery: export_dialog::deliver::Delivery,
+) -> Result<()> {
     if let Some(folder) = delivery.folder {
         if let Some(saved) = export_dialog::deliver::publish_to_chosen_folder(
             owner,

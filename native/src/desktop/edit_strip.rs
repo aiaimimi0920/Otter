@@ -198,6 +198,10 @@ pub(super) unsafe fn refresh(state: &State) {
         Some(super::super::tool_commands::SOLID_REDACT)
     } else if tool == crate::editor::Tool::Text && callout {
         Some(super::super::tool_commands::CALLOUT)
+    } else if tool == crate::editor::Tool::MagicEraser {
+        Some(super::super::tool_commands::MAGIC_ERASER)
+    } else if tool == crate::editor::Tool::Simplify {
+        Some(super::super::tool_commands::SIMPLIFY)
     } else {
         None
     };
@@ -274,6 +278,10 @@ pub(super) unsafe fn refresh(state: &State) {
             menus::label(command)
         } else if command == super::super::tool_commands::SOLID_REDACT {
             crate::ui_text::text("tool-solid-redact")
+        } else if command == super::super::tool_commands::MAGIC_ERASER {
+            crate::ui_text::text("tool-magic-eraser")
+        } else if command == super::super::tool_commands::SIMPLIFY {
+            crate::ui_text::text("tool-simplify")
         } else if command == super::super::tool_commands::CALLOUT {
             crate::ui_text::text("tool-callout")
         } else {

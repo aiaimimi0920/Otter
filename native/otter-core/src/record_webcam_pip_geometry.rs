@@ -123,6 +123,76 @@ pub fn pip_rect_on_canvas(
     [x, y, d, d]
 }
 
+/// Studio overrides are relative to the recorded size and the available travel, not
+/// source pixels. A missing anchor keeps every recorded corner transition intact.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PipEdit {
+    pub anchor: Option<(f32, f32)>,
+    pub size_percent: u16,
+}
+
+impl Default for PipEdit {
+    fn default() -> Self {
+        Self {
+            anchor: None,
+            size_percent: 100,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PipPlacement {
+    pub rect: [i32; 4],
+    pub shape: PipShape,
+}
+
+impl PipPlacement {
+    pub fn contains(self, [x, y]: [f32; 2]) -> bool {
+        let [left, top, d, _] = self.rect;
+        let r = d as f32 / 2.;
+        pip_sdf(x - left as f32 - r, y - top as f32 - r, r, self.shape) <= 0.
+    }
+}
+
+impl PipEdit {
+    /// Apply caps and margins at export resolution first. The smaller preview is
+    /// just a projection; its thumbnail DPI must not enlarge the camera bubble.
+    pub fn placement(
+        self,
+        [w, h]: [u32; 2],
+        [pw, ph]: [u32; 2],
+        style: PipStyle,
+        recorded: (f32, f32),
+        zoom: f32,
+    ) -> PipPlacement {
+        let short = w.min(h).max(1);
+        let base = pip_diameter(w, h, 1., style.size) as f32;
+        let diameter = (base * f32::from(self.size_percent.clamp(50, 200)) / 100.)
+            .round()
+            .clamp(1., short as f32);
+        let scaled = (diameter * super::pip_scale_for_zoom(zoom)).round().max(1.);
+        let d = (scaled * (pw as f32 / w.max(1) as f32).min(ph as f32 / h.max(1) as f32))
+            .round()
+            .max(1.) as i32;
+        let axis = |dim: u32, preview: u32, original: f32, user: Option<f32>| {
+            let travel = (preview as i32 - d).max(0);
+            if let Some(u) = user {
+                return (u.clamp(0., 1.) * travel as f32).round() as i32;
+            }
+            let room = (dim as f32 - diameter).max(0.);
+            let margin = (room * 0.5).min(16.);
+            let pos = margin + (dim as f32 - scaled - margin * 2.) * original.clamp(0., 1.);
+            ((pos * preview as f32 / dim.max(1) as f32).round() as i32).clamp(0, travel)
+        };
+        let x = axis(w, pw, recorded.0, self.anchor.map(|p| p.0));
+        let y = axis(h, ph, recorded.1, self.anchor.map(|p| p.1));
+        PipPlacement {
+            rect: [x, y, d, d],
+            shape: style.shape,
+        }
+    }
+}
+
 #[inline]
 pub fn pip_sdf(dx: f32, dy: f32, radius: f32, shape: PipShape) -> f32 {
     match shape {

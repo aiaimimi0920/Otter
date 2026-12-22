@@ -1,15 +1,14 @@
-//! Protected Region Recording 2.0 DIP-accurate Pin-Strip Prepare Bar (`568×38`)
-//! and compact Active Bar (`508×38`) layout, preserving contract IDs `10..=20`.
+//! One protected recording strip, preserving legacy command IDs `10..=20`.
 #[path = "record_hud_template.rs"]
 mod hud_template;
 pub(in crate::desktop::record_entry) use hud_template::template;
-pub(in crate::desktop::record_entry) use hud_template::ACTIVE_W_DIP;
-use hud_template::{control_tooltips, place_group, PREPARE_RECTS};
+pub(in crate::desktop::record_entry) use hud_template::STRIP_W_DIP;
+use hud_template::{control_tooltips, place_strip, STRIP_H_DIP};
 pub(super) use hud_template::{
-    outside, ACTIVE_DIVIDERS, ACTIVE_H_DIP, ACTIVE_RECTS, ID_ACTIVE_READOUT, ID_AUDIO_MIC,
-    ID_AUDIO_MUTE, ID_AUDIO_SYS, ID_BURNIN_KEYS, ID_BURNIN_RIPPLE, ID_DELAY_3S, ID_FOLLOW_CURSOR,
-    ID_FPS_15, ID_FPS_30, ID_FPS_60, ID_FULLSCREEN, ID_GRIP, ID_MODE_DIRECT, ID_MODE_TRIM,
-    ID_REC_BOARD, ID_WEBCAM_PIP, PREPARE_DIVIDERS, PREPARE_H_DIP, PREPARE_W_DIP,
+    outside, strip_visible, ID_ACTIVE_READOUT, ID_AUDIO_MIC, ID_AUDIO_MUTE, ID_AUDIO_SYS,
+    ID_AUTO_ZOOM, ID_BURNIN_KEYS, ID_BURNIN_RIPPLE, ID_DELAY_3S, ID_FOLLOW_CURSOR, ID_FPS_15,
+    ID_FPS_30, ID_FPS_60, ID_FULLSCREEN, ID_GRIP, ID_MODE_DIRECT, ID_MODE_TRIM, ID_REC_BOARD,
+    ID_WEBCAM_PIP, STRIP_DIVIDERS, STRIP_RECTS,
 };
 
 use super::*;
@@ -27,6 +26,7 @@ pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
         ID_FPS_60,
         ID_MODE_TRIM,
         ID_MODE_DIRECT,
+        ID_AUTO_ZOOM,
         ID_AUDIO_SYS,
         ID_AUDIO_MIC,
         ID_WEBCAM_PIP,
@@ -39,10 +39,10 @@ pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
         2,
     ];
     modal_shell::install(h, &[], &[], &btns)?;
-    place_group(h, &PREPARE_RECTS, &[ID_ACTIVE_READOUT, ID_REC_BOARD, 13]);
+    place_strip(h);
     let (pw, ph) = (
-        modal_shell::px(h, PREPARE_W_DIP),
-        modal_shell::px(h, PREPARE_H_DIP),
+        modal_shell::px(h, STRIP_W_DIP),
+        modal_shell::px(h, STRIP_H_DIP),
     );
     let mut cur = RECT::default();
     GetWindowRect(h, &mut cur)?;
@@ -56,6 +56,8 @@ pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
         SWP_NOACTIVATE | SWP_NOREDRAW,
     )?;
     super::theme::apply_strip_region(h, pw, ph);
+    s.ui.expanded_size.set((pw, ph));
+    let _ = EnableWindow(GetDlgItem(Some(h), ID_REC_BOARD)?, false);
     s.ui.theme.bind_tooltips(h, &control_tooltips(false));
     s.ui.theme
         .bind_tooltips(h, &[(2, ui_text::text("common-cancel"))]);
@@ -133,38 +135,20 @@ pub(super) unsafe fn position(h: HWND, rect: RECT, work: RECT, s: &Hud) -> Resul
 }
 
 pub(super) unsafe fn enter_active_mode(h: HWND, s: &Hud) -> Result<()> {
-    place_group(
-        h,
-        &ACTIVE_RECTS,
-        &[
-            ID_MODE_TRIM,
-            ID_MODE_DIRECT,
-            ID_FPS_15,
-            ID_FPS_30,
-            ID_FPS_60,
-            ID_FULLSCREEN,
-            ID_DELAY_3S,
-        ],
+    for &(id, ..) in &STRIP_RECTS {
+        let ctl = GetDlgItem(Some(h), id)?;
+        let visible = strip_visible(id, true);
+        if !visible || matches!(id, ID_AUTO_ZOOM | ID_FULLSCREEN | ID_DELAY_3S) {
+            let _ = EnableWindow(ctl, false);
+        }
+        modal_shell::set_child_visible_quiet(ctl, visible);
+    }
+    let _ = EnableWindow(GetDlgItem(Some(h), ID_REC_BOARD)?, true);
+    let _ = EnableWindow(
+        GetDlgItem(Some(h), ID_AUDIO_MIC)?,
+        s.flags.effective_audio_sources().microphone,
     );
-    let (cw, ch) = (
-        modal_shell::px(h, ACTIVE_W_DIP).max(1),
-        modal_shell::px(h, ACTIVE_H_DIP).max(1),
-    );
-    s.ui.expanded_size.set((cw, ch));
-    let mut cur = RECT::default();
-    GetWindowRect(h, &mut cur)?;
-    SetWindowPos(
-        h,
-        Some(HWND_TOPMOST),
-        cur.left,
-        cur.top,
-        cw,
-        ch,
-        SWP_NOACTIVATE | SWP_NOREDRAW,
-    )?;
-    super::theme::apply_strip_region(h, cw, ch);
     s.ui.theme.bind_tooltips(h, &control_tooltips(true));
-    position(h, s.active_rect(), s.work, s)?;
     modal_shell::present_atomic(h);
     Ok(())
 }

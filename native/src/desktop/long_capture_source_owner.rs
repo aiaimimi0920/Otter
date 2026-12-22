@@ -3,6 +3,7 @@ use super::*;
 use crate::long_capture::CaptureSource;
 use std::sync::atomic::AtomicBool;
 pub(super) struct Source {
+    pub(super) gate: SampleGate,
     region: Region,
     axis: Axis,
     target: Option<scroll::Target>,
@@ -13,6 +14,7 @@ pub(super) struct Source {
 impl Source {
     pub fn new(region: Region, axis: Axis, target: Option<scroll::Target>) -> Self {
         Self {
+            gate: Default::default(),
             region,
             axis,
             target,
@@ -57,8 +59,15 @@ impl Source {
             .map(|target| target.relocate(candidate))
             .transpose()?
             .flatten();
+        // Continuous sampling must never escape the selected window. Only
+        // explicit, one-shot manual capture can relinquish its scroll target.
+        if self.layout.is_some() && self.target.is_some() && target.is_none() {
+            return Err(scroll::TARGET_COVERED.into());
+        }
         capture_headroom(candidate)?;
+        let stamp = self.gate.generation()?;
         let frame = sample(candidate, target.as_ref(), cancel)?;
+        self.gate.verify(stamp)?;
         check(cancel)?;
         // Manual fallback still revalidates old targets; replace bindings only after successful candidate commit.
         self.validate()?;
@@ -76,12 +85,49 @@ impl CaptureSource for Source {
     fn can_move(&self) -> bool {
         true
     }
+    fn navigate(
+        &mut self,
+        axis: Axis,
+        forward: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Frame, String> {
+        check(cancel)?;
+        let stamp = self.gate.generation()?;
+        self.validate_layout()?;
+        let target = self.target.as_ref().ok_or("Scroll source unavailable")?;
+        if self.layout.is_none() || self.remaining == 0 {
+            return Err("Panoramic scroll unavailable or exhausted".into());
+        }
+        capture_headroom(self.region)?;
+        self.gate.verify(stamp)?;
+        self.remaining -= 1;
+        if let Err(error) = target.step(axis, forward, cancel) {
+            // A timeout does not tell us whether the wheel arrived. Only a still
+            // valid binding may return to passive observation, never a retry.
+            if error.starts_with(scroll::DELIVERY_FAILED) {
+                check(cancel)?;
+                self.gate.verify(stamp)?;
+                self.validate_layout()?;
+                target.validate_sample()?;
+            }
+            return Err(error);
+        }
+        // Give the target a paint cycle. Ordinary passive polling captures the
+        // tail of smooth scrolling; never re-send a wheel on a failed match.
+        wait(cancel, std::time::Duration::from_millis(48))?;
+        self.gate.verify(stamp)?;
+        let frame = self.capture(CaptureMode::Current, cancel)?;
+        self.gate.verify(stamp)?;
+        Ok(frame)
+    }
     fn capture(&mut self, mode: CaptureMode, cancel: &AtomicBool) -> Result<Frame, String> {
         check(cancel)?;
         self.validate_layout()?;
         if mode == CaptureMode::Current {
             capture_headroom(self.region)?;
+            let stamp = self.gate.generation()?;
             let frame = capture_bound(self.region, self.target.as_ref(), cancel)?;
+            self.gate.verify(stamp)?;
             self.validate_layout()?;
             return Ok(frame);
         }
@@ -108,7 +154,14 @@ impl CaptureSource for Source {
                 height: GetSystemMetrics(SM_CYVIRTUALSCREEN),
             }
         };
-        self.prepare_with(movement, cancel, desktop, sample)
+        if self.layout.is_some() {
+            // A recording pan sends no wheel. Use the same guarded read as
+            // passive capture: a blinking caret must not stop the session.
+            // Registration still has to accept the overlap before finish_move.
+            self.prepare_with(movement, cancel, desktop, capture_bound)
+        } else {
+            self.prepare_with(movement, cancel, desktop, sample)
+        }
     }
     fn finish_move(&mut self, accepted: bool) {
         if let Some((region, target)) = self.pending.take() {

@@ -309,9 +309,13 @@ unsafe fn contains(
             }
             path(factory, &stroke.points, false)?
         }
-        Tool::Pan | Tool::Select | Tool::Arrow | Tool::Paintbrush | Tool::Eraser => {
-            return Ok(false)
-        }
+        Tool::Pan
+        | Tool::Select
+        | Tool::Arrow
+        | Tool::Paintbrush
+        | Tool::Eraser
+        | Tool::MagicEraser
+        | Tool::Simplify => return Ok(false),
     };
     if filled && geometry.FillContainsPoint(point, None, flatten)?.as_bool() {
         return Ok(true);

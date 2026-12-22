@@ -387,6 +387,7 @@ impl Application {
             let edge_changed = next_edge != before.runtime_prefs.interactions.edge_hide;
             self.interaction_extras.set(next.runtime_prefs.interactions);
             crate::desktop::pin_edge_hide::set_live_prefs(next_edge);
+            self.apply_wave3_runtime_prefs(&next.runtime_prefs);
             if edge_changed {
                 for doc in &self.documents {
                     if doc.is_alive() {

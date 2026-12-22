@@ -45,6 +45,13 @@ impl Application {
             return Ok(());
         }
         // Explicit user save-as/save takes priority and must not be relabeled as automatic work.
+        if self.wave3_prefs_update_requested.replace(false) {
+            let mut rt = self.runtime_prefs.borrow_mut();
+            rt.auto_zoom = self.auto_zoom_prefs.get();
+            rt.long_capture = self.long_capture_prefs.get();
+            drop(rt);
+            self.ruler_update_requested.set(true);
+        }
         if self.ruler_update_requested.get()
             || self.documents.iter().any(|doc| {
                 doc.state.naming_save_requested.get() || doc.state.naming_update_requested.get()
@@ -85,6 +92,7 @@ impl Application {
     pub(super) fn naming_autosave_blocks_exit(&self) -> bool {
         self.naming_save_job.is_some()
             || self.ruler_update_requested.get()
+            || self.wave3_prefs_update_requested.get()
             || self.documents.iter().any(|doc| {
                 (unsafe { doc.is_alive() })
                     && (doc.state.naming_update_requested.get()

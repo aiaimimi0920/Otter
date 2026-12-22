@@ -16,10 +16,56 @@ mod apng_speed;
 mod audio;
 #[path = "record_cadence_tests.rs"]
 mod cadence;
+#[path = "record_export_preview_tests.rs"]
+mod preview_input_tests;
 #[path = "private_export_process.rs"]
 mod private_export_process;
 #[path = "record_export_span_tests.rs"]
 mod span_tests;
+#[path = "record_export_studio_tests.rs"]
+mod studio_tests;
+
+#[test]
+fn record_video_beautify_sliders_send_live_values_and_commit_the_preview_settings() {
+    let dir = Dir::new();
+    let stop = AtomicBool::new(false);
+    let (_, preview) = preview::prepare(movie(&dir, &stop), &stop).unwrap();
+    let s = State::new(preview);
+    unsafe {
+        let h = CreateDialogIndirectParamW(
+            None,
+            template().as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&s as *const _ as isize),
+        )
+        .unwrap();
+        let _win = crate::desktop::Window(h);
+        let mut previous = i32::MIN;
+        for (id, label, expected) in [
+            (beautify_ui::ID_B_PAD, beautify_ui::PAD_VALUE, "63"),
+            (beautify_ui::ID_B_RAD, beautify_ui::RAD_VALUE, "27"),
+            (beautify_ui::ID_B_SHD, beautify_ui::SHD_VALUE, "99%"),
+        ] {
+            let slider = GetDlgItem(Some(h), i32::from(id)).unwrap();
+            let mut rc = RECT::default();
+            GetWindowRect(slider, &mut rc).unwrap();
+            assert!(rc.top >= previous && rc.right > rc.left && rc.bottom > rc.top);
+            previous = rc.bottom;
+            for key in [0x23, 0x25] {
+                // End, then one step left: not a preset value.
+                SendMessageW(slider, WM_KEYDOWN, Some(WPARAM(key)), None);
+            }
+            assert_eq!(read_item_string(h, i32::from(label)), expected);
+            assert!(s.choice.get().is_none());
+        }
+        let cfg = s.beautify.get();
+        assert!(cfg.enabled);
+        assert_eq!((cfg.padding, cfg.corner_radius, cfg.shadow), (63, 27, 99));
+        confirm_button(h);
+        assert_eq!(s.choice.get().unwrap().beautify, cfg);
+    }
+}
 impl Dir {
     fn new() -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -71,9 +117,9 @@ unsafe fn click_with(id: u16, d: &Dir, span: Option<[&str; 2]>, sound: bool) -> 
     .unwrap();
     let _win = crate::desktop::Window(h);
     assert!(!IsWindowVisible(h).as_bool());
-    let mut affinity = 0;
+    let mut affinity = u32::MAX;
     GetWindowDisplayAffinity(h, &mut affinity).unwrap();
-    assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+    assert_eq!(affinity, WDA_NONE.0);
     if let Some([a, b]) = span {
         SetDlgItemTextW(h, 32, &HSTRING::from(a)).unwrap();
         SetDlgItemTextW(h, 34, &HSTRING::from(b)).unwrap();
@@ -145,7 +191,7 @@ unsafe fn inspect_mp4(path: &Path, end_hns: i64) {
     assert!((ends[1] - end_hns).abs() <= 10, "{ends:?}");
 }
 #[test]
-fn protected_format_buttons_publish_matching_decodable_files_without_overwrite() {
+fn studio_format_buttons_publish_matching_decodable_files_without_overwrite() {
     private_export_process::run(check_format_buttons);
 }
 fn check_format_buttons() {

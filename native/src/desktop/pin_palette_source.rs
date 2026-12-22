@@ -85,6 +85,18 @@ pub(super) struct Source {
 }
 
 impl Source {
+    /// Construct a frozen printable/exportable source directly from an in-memory PBGRA image.
+    pub(super) fn from_frozen_image(image: Image) -> Self {
+        let bounds = [0.0, 0.0, image.width as f32, image.height as f32];
+        Self {
+            image,
+            editor: Editor::default(),
+            style: Snapshot::default(),
+            opacity: 1.0,
+            bounds,
+        }
+    }
+
     pub(super) fn display_available(state: &State) -> bool {
         available(state)
     }

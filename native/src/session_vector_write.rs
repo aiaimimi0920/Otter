@@ -7,6 +7,8 @@ use crate::{
 use serde_json::{json, value::RawValue, Map, Value};
 #[path = "session_vector_write_frame.rs"]
 pub mod frame;
+#[path = "session_vector_write_inpaint.rs"]
+mod inpaint;
 pub use frame::{encode_visible, Visible};
 #[path = "session_vector_write_mapping.rs"]
 pub mod mapping;
@@ -201,6 +203,8 @@ fn fields(stroke: &Stroke, z: Value, old: Value) -> Result<(Fields, Fields), Err
         Tool::Blur if stroke.effect_rect => "blur-rect",
         Tool::Mosaic => "mosaic",
         Tool::Blur => "blur",
+        Tool::MagicEraser => "magic-eraser",
+        Tool::Simplify => "ui-simplify",
         _ => return Err(Error::Unsupported),
     };
     // Clear owned fields so removing fill or switching tools cannot revive old parameters; preserve unknown extensions unchanged.
@@ -336,6 +340,8 @@ fn element(
         otter_core::btree::put_json(&mut object, "points", Value::Array(points));
         if effect {
             write_effect(&mut object, stroke, a, b)?;
+        } else if matches!(stroke.tool, Tool::MagicEraser | Tool::Simplify) {
+            inpaint::write_inpaint(&mut object, stroke)?;
         } else {
             otter_core::btree::put_json(
                 &mut object,

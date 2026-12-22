@@ -14,6 +14,7 @@ use windows::Win32::{
 pub(super) enum HudIcon {
     Trim,
     DirectMp4,
+    AutoZoom,
     Fullscreen,
     FollowCursor { locked: bool },
     Speaker { on: bool },
@@ -142,6 +143,12 @@ pub(super) unsafe fn draw_icon(dc: HDC, box_rc: RECT, icon: HudIcon, rgb: u32, b
                 ],
                 true,
             ),
+            HudIcon::AutoZoom => {
+                draw_el(10.5, 10.5, 5.8, 1.0);
+                line(14.8, 14.8, 19.6, 19.6);
+                line(10.5, 7.8, 10.5, 13.2);
+                line(7.8, 10.5, 13.2, 10.5);
+            }
             HudIcon::Fullscreen => {
                 for (x, dx) in [(4.5, 4.2), (19.5, -4.2)] {
                     for (y, dy) in [(4.5, 4.2), (19.5, -4.2)] {

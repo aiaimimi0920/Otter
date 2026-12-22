@@ -8,6 +8,50 @@ use windows::Win32::{
     UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
 };
 
+const OVERLAY: windows::core::PCWSTR = windows::core::w!("Otter.LongCapture.Excluded");
+pub(in crate::desktop) unsafe fn mark_overlay(hwnd: HWND) -> windows::core::Result<()> {
+    SetPropW(hwnd, OVERLAY, Some(HANDLE(hwnd.0)))
+}
+unsafe fn our_overlay(hwnd: HWND) -> bool {
+    let mut pid = 0;
+    let mut affinity = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    pid == GetCurrentProcessId()
+        && GetPropW(hwnd, OVERLAY).0 == hwnd.0
+        && GetWindowDisplayAffinity(hwnd, &mut affinity).is_ok()
+        && affinity == WDA_EXCLUDEFROMCAPTURE.0
+}
+// When both outside margins are narrow the HUD can cover a probe. Only skip
+// our own excluded surfaces; another pin or a foreign occluder still pauses.
+unsafe fn visible_root(point: POINT, expected: isize) -> bool {
+    let mut root = GetAncestor(WindowFromPoint(point), GA_ROOT);
+    if root.0 as isize == expected {
+        return true;
+    }
+    if !our_overlay(root) {
+        return false;
+    }
+    for _ in 0..256 {
+        let Ok(next) = GetWindow(root, GW_HWNDNEXT) else {
+            return false;
+        };
+        root = next;
+        if root.0 as isize == expected {
+            return true;
+        }
+        if !IsWindowVisible(root).as_bool() || IsIconic(root).as_bool() || our_overlay(root) {
+            continue;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(root, &mut r).is_err()
+            || (point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom)
+        {
+            return false;
+        }
+    }
+    false
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Identity {
     window: isize,
@@ -22,6 +66,7 @@ struct Identity {
 #[derive(Clone)]
 pub struct Target {
     identity: Identity,
+    selection: Region,
     point: (i32, i32),
     region: Region,
 }
@@ -66,8 +111,10 @@ unsafe fn identity(window: HWND) -> Result<Identity, String> {
     if process == 0 || thread == 0 {
         return Err("Scroll target identity unavailable".into());
     }
-    let mut rect = RECT::default();
-    GetWindowRect(root, &mut rect).map_err(|error| error.to_string())?;
+    // GetWindowRect can include invisible resize margins. Use the same
+    // physical frame the picker displays, not the shadow outside it.
+    let rect = crate::desktop::capture_windows::eligible_bounds(root)
+        .ok_or("Scroll target is not visible")?;
     let mut child = RECT::default();
     GetWindowRect(window, &mut child).map_err(|error| error.to_string())?;
     Ok(Identity {
@@ -116,6 +163,7 @@ fn send_checked(
     Ok(())
 }
 pub(in crate::desktop) const TARGET_COVERED: &str = "Long capture target region is covered";
+pub(in crate::desktop) const DELIVERY_FAILED: &str = "Scroll delivery failed or timed out";
 
 fn probe_axis(start: i32, length: i32) -> [i32; 3] {
     // Interior witnesses avoid treating window borders as content. Bind/relocate validate the end.
@@ -128,6 +176,22 @@ fn probe_axis(start: i32, length: i32) -> [i32; 3] {
 }
 
 impl Target {
+    pub(in crate::desktop) fn bounds(&self) -> (i32, i32, i32, i32) {
+        let (l, t, r, b) = self.identity.bounds;
+        let (x, y, u, v) = self.identity.child_bounds;
+        // A selection wholly inside a child (e.g. a browser renderer) must
+        // not walk into adjacent browser chrome as its center moves.
+        let initial = self.selection;
+        if initial.left >= x
+            && initial.top >= y
+            && initial.left.saturating_add(initial.width) <= u
+            && initial.top.saturating_add(initial.height) <= v
+        {
+            (l.max(x), t.max(y), r.min(u), b.min(v))
+        } else {
+            (l, t, r, b)
+        }
+    }
     pub(in crate::desktop) fn root(&self) -> isize {
         self.identity.root
     }
@@ -158,16 +222,31 @@ impl Target {
             .top
             .checked_add(region.height)
             .ok_or("Viewfinder coordinate overflow")?;
-        let (left, top, right, bottom) = self.identity.bounds;
+        let (left, top, right, bottom) = self.bounds();
         if region.left < left || region.top < top || moved_right > right || moved_bottom > bottom {
             return Ok(None);
         }
-        // Exceeding original-window/wheel-coordinate bounds revokes scrolling only, without restricting desktop viewfinder movement or authorizing new windows.
-        let Ok(point) = center(region) else {
+        let Ok(mid) = center(region) else {
             return Ok(None);
         };
+        // A pan moves the crop, not the scrollable element. Keep the selected
+        // hit independently per axis while it remains within the crop. Moving
+        // both coordinates to the new center can route the next vertical wheel
+        // into a non-scrolling rail in the very same HWND (and vice versa).
+        let original = center(self.selection)?;
+        let keep = |range: std::ops::Range<i32>, first, previous, fallback| {
+            [first, previous]
+                .into_iter()
+                .find(|p| range.contains(p))
+                .unwrap_or(fallback)
+        };
+        let point = (
+            keep(region.left..moved_right, original.0, self.point.0, mid.0),
+            keep(region.top..moved_bottom, original.1, self.point.1, mid.1),
+        );
         Ok(Some(Self {
             identity: self.identity,
+            selection: self.selection,
             point,
             region,
         }))
@@ -187,9 +266,7 @@ impl Target {
     fn check_visible_region(&self) -> Result<(), String> {
         // Desktop pixels are composited. Probe the center first, then the edges and corners;
         // a differing root is enough to reject, but passing is not proof of full visibility.
-        let same_root = |x, y| unsafe {
-            GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT).0 as isize == self.identity.root
-        };
+        let same_root = |x, y| unsafe { visible_root(POINT { x, y }, self.identity.root) };
         let (x, y) = self.point;
         if !same_root(x, y) {
             return Err(TARGET_COVERED.into());
@@ -233,6 +310,7 @@ impl Target {
             }
             Ok(Self {
                 identity,
+                selection: region,
                 point,
                 region,
             })
@@ -262,7 +340,7 @@ impl Target {
                 );
                 if result.0 == 0 {
                     let code = GetLastError().0;
-                    Err(format!("Scroll delivery failed or timed out ({code})"))
+                    Err(format!("{DELIVERY_FAILED} ({code})"))
                 } else {
                     Ok(())
                 }

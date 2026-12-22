@@ -11,6 +11,8 @@ members = ["hover-hook", "otter-core", "otter-media", "otter-runtime"]
 resolver = "2"
 
 [features]
+# Enable the locked decoder's dependency-free 2D readers. Its optional 1D derive is not locked.
+default = ["rxing/multi_barcode_readers", "rxing/datamatrix", "rxing/pdf417"]
 # Keep scoped-tests disabled by default so normal/CI builds run all unit tests; targeted iteration can enable a domain feature to compile only its tests.
 scoped-tests = []
 test-live = ["scoped-tests"]

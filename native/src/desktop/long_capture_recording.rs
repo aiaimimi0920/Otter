@@ -15,7 +15,10 @@ pub(super) struct State {
     preview_due: Cell<bool>,
     covered: Cell<bool>,
     recovering: Cell<bool>,
-    pub(super) overlay_layout: Cell<Option<(i32, i32, u32)>>,
+    pub(super) overlay_layout: Cell<Option<(i32, i32, u32, Option<RECT>)>>,
+    pub(super) nav: overlay::navigation::State,
+    panoramic_prefs: Cell<Option<otter_core::wave3_prefs::LongCapturePrefs>>,
+    pub(super) minimap: RefCell<Option<crate::long_capture::PanoramicMinimap>>,
 }
 impl State {
     pub fn new(target: Option<long_capture_source::scroll::Target>) -> Self {
@@ -28,7 +31,36 @@ impl State {
             covered: Cell::new(false),
             recovering: Cell::new(false),
             overlay_layout: Cell::new(None),
+            nav: Default::default(),
+            panoramic_prefs: Cell::new(None),
+            minimap: RefCell::new(None),
         }
+    }
+    pub fn with_panoramic(self, prefs: otter_core::wave3_prefs::LongCapturePrefs) -> Self {
+        self.panoramic_prefs.set(Some(prefs));
+        self
+    }
+    pub fn has_panoramic(&self) -> bool {
+        self.panoramic_prefs.get().is_some()
+    }
+    pub fn panoramic_prefs(&self) -> otter_core::wave3_prefs::LongCapturePrefs {
+        self.panoramic_prefs.get().unwrap_or_default()
+    }
+    pub fn set_panoramic_prefs(&self, prefs: otter_core::wave3_prefs::LongCapturePrefs) {
+        self.nav.clear();
+        self.panoramic_prefs.set(Some(prefs));
+    }
+    pub fn can_navigate(&self) -> bool {
+        self.has_panoramic()
+            && self.running()
+            && !self.covered.get()
+            && !self.schedule.borrow().limited(Instant::now())
+    }
+    pub fn target_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        self.target.as_ref().map(|t| t.bounds())
+    }
+    pub fn verify_navigation(&self) {
+        self.schedule.borrow_mut().verify_navigation(Instant::now());
     }
     pub fn enabled(&self) -> bool {
         self.enabled
@@ -40,6 +72,8 @@ impl State {
         self.schedule.borrow().phase() == Phase::Finished
     }
     pub fn cancel(&self) {
+        self.nav.clear();
+        self.nav.surface.borrow_mut().take();
         self.covered.set(false);
         self.recovering.set(false);
         self.overlay_layout.set(None);
@@ -48,6 +82,7 @@ impl State {
         self.preview_due.set(false);
     }
     pub fn stop(&self) {
+        self.nav.clear();
         self.covered.set(false);
         self.recovering.set(false);
         self.hook.borrow_mut().take();
@@ -72,14 +107,18 @@ pub(super) unsafe fn start(hwnd: HWND, input: &Input) {
             status(hwnd, crate::ui_text::text("long-capture-recording"));
         }
         Ok(_) => status(hwnd, crate::ui_text::text("long-capture-record-time-limit")),
-        Err(error) => status(
-            hwnd,
-            &crate::ui_text::format1(
+        Err(error) => {
+            let reason = crate::ui_text::format1(
                 "long-capture-record-start-failed",
                 "error",
                 error.to_string(),
-            ),
-        ),
+            );
+            if input.modeless.get() {
+                *input.error.borrow_mut() = Some(reason);
+                return;
+            }
+            status(hwnd, &reason);
+        }
     }
     controls(hwnd, input, false);
     drive(hwnd, input);
@@ -105,10 +144,17 @@ pub(super) unsafe fn notify(hwnd: HWND, input: &Input, wp: WPARAM) {
         .borrow()
         .as_ref()
         .and_then(|hook| hook.take(wp));
+    // Drain the hook's single queued notification even while another picker owns the desktop.
+    if super::super::finish_route::suspended(hwnd) {
+        return;
+    }
     if let Some(wheel) = wheel {
         receive(hwnd, input, wheel);
     }
-    drive(hwnd, input);
+    // Do not indefinitely postpone the sole worker reply timer on fast wheels.
+    if !input.job.borrow().is_pending() {
+        drive(hwnd, input);
+    }
 }
 unsafe fn receive(hwnd: HWND, input: &Input, wheel: hook::Wheel) {
     let state = &input.recording;
@@ -136,6 +182,8 @@ unsafe fn receive(hwnd: HWND, input: &Input, wheel: hook::Wheel) {
     }
 }
 pub(super) unsafe fn finish(hwnd: HWND, input: &Input) {
+    input.recording.nav.clear();
+    overlay::navigation::release(hwnd, input);
     let pending = input
         .recording
         .hook
@@ -159,6 +207,9 @@ pub(super) unsafe fn finish(hwnd: HWND, input: &Input) {
 /// A handled reply must not also stop the drain or replace the recovery heading.
 pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completion) -> bool {
     let state = &input.recording;
+    if state.nav.completed(hwnd, input, completion) {
+        return true;
+    }
     if !state.enabled() {
         return false;
     }
@@ -191,9 +242,9 @@ pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completio
             let uncovered = state.covered.replace(false);
             let notice = match recovery {
                 Recovery::Waiting => Some("long-capture-wait-overlap"),
-                Recovery::Retrying => Some("long-capture-retrying"),
+                Recovery::Retrying if state.running() => Some("long-capture-retrying"),
                 Recovery::Quiet if uncovered && state.running() => Some("long-capture-retrying"),
-                Recovery::Quiet => None,
+                Recovery::Quiet | Recovery::Retrying => None,
             };
             if let Some(id) = notice {
                 state.recovering.set(true);
@@ -221,7 +272,9 @@ pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completio
         }
         Completion::Preview(Err(crate::long_capture::Error::UnconfirmedEdges)) => {}
         Completion::Compose(Ok(_)) | Completion::SpatialCompose(Ok(_)) => state.cancel(),
-        Completion::Preview(Ok(_)) | Completion::SpatialPreview(Ok(_)) => {}
+        Completion::Preview(Ok(_))
+        | Completion::SpatialPreview(Ok(_))
+        | Completion::PanoramicPreview(_) => {}
         _ => state.stop(),
     }
     false
@@ -232,10 +285,48 @@ pub(super) unsafe fn drive(hwnd: HWND, input: &Input) {
     });
 }
 unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> bool) {
+    // The UI owns one desired snapshot. Merge clicks while a sample is in
+    // flight, then commit the whole snapshot before movement or final drain.
+    if !input.job.borrow().is_pending() && input.recording.has_panoramic() {
+        let prefs = input.recording.panoramic_prefs();
+        let changed = input.job.borrow().snapshot().panoramic.is_some_and(|s| {
+            (s.mode, s.sticky_enabled, s.crop_mode)
+                != (prefs.last_mode, prefs.sticky_filter, prefs.crop_mode)
+        });
+        if changed {
+            let result = input.job.borrow_mut().set_panoramic_prefs(prefs);
+            if result.is_err() {
+                ui::abort_error(
+                    hwnd,
+                    input,
+                    "long-capture-failed",
+                    tr("long-capture-worker-stopped"),
+                );
+                return;
+            }
+            input.recording.preview_due.set(false);
+            waiting(hwnd, input);
+        }
+    }
     if !input.recording.enabled() {
         return;
     }
     movement::drive(hwnd, input);
+    if input.recording.has_panoramic()
+        && !input.finish.pending()
+        && !input.job.borrow().is_pending()
+        && input.recording.preview_due.replace(false)
+    {
+        let queued = input.job.borrow_mut().preview();
+        if queued.is_ok() {
+            waiting(hwnd, input);
+        } else {
+            status(hwnd, tr("long-capture-auto-preview-failed"));
+        }
+    }
+    if input.recording.has_panoramic() {
+        overlay::navigation::drive(hwnd, input);
+    }
     let busy = input.job.borrow().is_pending();
     let action = input
         .recording
@@ -244,7 +335,10 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
         .action(Instant::now(), busy);
     match action {
         Action::Capture => {
-            let result = input.job.borrow_mut().capture();
+            let result = match input.recording.nav.observing_axis() {
+                Some(axis) => input.job.borrow_mut().observe_navigation(axis),
+                None => input.job.borrow_mut().capture(),
+            };
             if result.is_ok() {
                 waiting(hwnd, input);
             } else {
@@ -253,25 +347,9 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
                 status(hwnd, crate::ui_text::text("long-capture-sample-failed"));
             }
         }
-        Action::Compose | Action::ConfirmPartial => {
-            let first_only = input.job.borrow().snapshot().unconfirmed_edges();
-            if first_only || action == Action::ConfirmPartial {
-                // Finished has stopped polling and detached the hook. A fresh Enter
-                // explicitly accepts this exact trusted result; Esc still discards it.
-                input.finish.retry();
-                controls(hwnd, input, false);
-                status(
-                    hwnd,
-                    crate::ui_text::text(if first_only {
-                        "long-capture-first-only"
-                    } else {
-                        "long-capture-confirm-partial"
-                    }),
-                );
-            } else {
-                super::finish::compose(hwnd, input);
-            }
-        }
+        // One finish request commits only accepted pixels, even if the bounded
+        // tail resample failed. The composer handles an unconfirmed first pair.
+        Action::Compose => super::finish::compose(hwnd, input),
         Action::Limit => {
             input.recording.stop();
             input.finish.retry();
@@ -281,7 +359,8 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
         Action::Idle => {
             let can_preview = input.job.borrow().snapshot().confirmed_edges.is_some()
                 || input.job.borrow().snapshot().frame_count == 1
-                || input.job.borrow().snapshot().spatial_position.is_some();
+                || input.job.borrow().snapshot().spatial_position.is_some()
+                || input.job.borrow().snapshot().panoramic.is_some();
             if !busy
                 && !input.finish.pending()
                 && input.recording.preview_due.get()

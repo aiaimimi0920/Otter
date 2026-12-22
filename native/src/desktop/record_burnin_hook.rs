@@ -117,7 +117,9 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                     _ => return,
                 };
                 if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
-                    if bus.ripples_enabled.load(Ordering::Acquire)
+                    let want_ripple = bus.ripples_enabled.load(Ordering::Acquire);
+                    let want_tel = bus.telemetry_enabled.load(Ordering::Acquire);
+                    if (want_ripple || want_tel)
                         && bus.contains(data.pt)
                         && !bus.is_excluded_point(data.pt)
                     {

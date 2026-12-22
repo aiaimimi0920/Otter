@@ -11,9 +11,17 @@ use std::{
 };
 pub(in crate::desktop) const COMMAND: usize = 0x2320;
 pub(super) type Shared = Rc<RefCell<View>>;
+// A burst of shared dock images must neither starve ordinary pins nor bypass the
+// history worker's backpressure. Both lanes consume the same FIFO and pixel budget.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CaptureLane {
+    Ordinary,
+    QuickAccess,
+}
 #[path = "capture_history_previews.rs"]
 pub(super) mod previews;
 pub(super) struct Capture {
+    lane: CaptureLane,
     pub key: Arc<()>,
     pub id: String,
     pub image: Image,
@@ -26,6 +34,7 @@ pub(super) struct Capture {
 pub(super) struct VectorSync {
     pub key: Arc<()>,
     pub editor: crate::editor::Editor,
+    pub local_text: Option<super::translation_overrides::Table>,
     pub ocr_text: Option<String>,
 }
 #[derive(Clone)]
@@ -203,17 +212,25 @@ impl View {
         origin: Option<[i32; 2]>,
         region: Option<&crate::capture_last_region::Last>,
     ) {
-        self.capture_with_source(id, image, origin, region, None);
+        self.capture_with_source(CaptureLane::Ordinary, id, image, origin, region, None);
+    }
+    pub fn has_capacity(&self, lane: CaptureLane) -> bool {
+        let limit = match lane {
+            CaptureLane::Ordinary => 4,
+            CaptureLane::QuickAccess => usize::from(otter_core::wave3_prefs::MAX_MAX_COUNT),
+        };
+        self.captures.iter().filter(|c| c.lane == lane).count() < limit
     }
     pub fn capture_with_source(
         &mut self,
+        lane: CaptureLane,
         id: String,
         image: Image,
         origin: Option<[i32; 2]>,
         region: Option<&crate::capture_last_region::Last>,
         source_app: Option<String>,
     ) -> Option<Arc<()>> {
-        if self.captures.len() >= 4 {
+        if !self.has_capacity(lane) {
             self.status = Some(crate::ui_text::text("capture-history-busy").into());
             return None;
         }
@@ -222,6 +239,7 @@ impl View {
         });
         let key = Arc::new(());
         self.captures.push_back(Capture {
+            lane,
             key: key.clone(),
             id,
             image,
@@ -258,6 +276,7 @@ pub(super) fn record_with_region(state: &State, region: Option<&crate::capture_l
         // The original implementation deduplicates by capture unit identity; replacing the same unit repeatedly updates rather than appends.
         state.history_synced_revision.set(None);
         *state.history_key.borrow_mut() = state.capture_history.borrow_mut().capture_with_source(
+            CaptureLane::Ordinary,
             state.unit_id.to_string(),
             image,
             screen_origin,
@@ -280,6 +299,7 @@ pub(super) fn record_initial(state: &State, capture: bool) {
             state.history_synced_revision.set(None);
             *state.history_key.borrow_mut() =
                 state.capture_history.borrow_mut().capture_with_source(
+                    CaptureLane::Ordinary,
                     state.unit_id.to_string(),
                     image,
                     screen_origin,
@@ -343,7 +363,14 @@ pub(super) fn sync_annotations(state: &State) {
         (revision, snapshot, ocr, had_vectors)
     };
     state.history_synced_revision.set(Some(revision));
-    let has_vectors = crate::capture_history::vectors::has_persisted_vectors(&editor);
+    super::extension_document::observe(state);
+    let local_text = state
+        .extension_document
+        .borrow()
+        .translations
+        .history_edits();
+    let has_vectors =
+        local_text.is_some() || crate::capture_history::vectors::has_persisted_vectors(&editor);
     if !has_vectors && !had_vectors {
         if let Some(text) = ocr_text {
             state.capture_history.borrow_mut().apply_ocr(&key, text);
@@ -356,6 +383,7 @@ pub(super) fn sync_annotations(state: &State) {
         .enqueue_vector_sync(VectorSync {
             key,
             editor,
+            local_text,
             ocr_text,
         });
 }

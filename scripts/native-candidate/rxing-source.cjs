@@ -10,6 +10,8 @@ const VERSION = '0.9.4';
 const REVISION = '912b1083ffd164b29e6b244e4845de9df06b107a';
 const SOURCE = `git+https://github.com/rxing-core/rxing?rev=${REVISION}#${REVISION}`;
 const INPUTS = ['Cargo.toml', 'LICENSE', 'README.md', 'src', 'build.rs'];
+// The product's offline scan enables only the locked reader graph, not rxing's defaults.
+const FEATURES = ['datamatrix', 'decoders', 'encoding_rs', 'multi_barcode_readers', 'pdf417', 'qrcode'];
 const git = (checkout, ...args) => childProcess.execFileSync('git',
   ['--no-optional-locks', '--no-replace-objects', '-C', checkout, ...args],
   { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024 }).trim();
@@ -45,8 +47,10 @@ function selectedPackage(metadata) {
   if (selected.length > 1) throw new Error('Duplicate rxing Git dependency');
   if (!selected.length) throw new Error('Missing rxing Git dependency');
   const nodes = metadata.resolve?.nodes?.filter(node => node.id === selected[0].id);
-  if (nodes?.length !== 1 || JSON.stringify([...nodes[0].features].sort()) !==
-      JSON.stringify(['decoders', 'encoding_rs', 'qrcode'])) throw new Error('Unexpected rxing resolved features');
+  if (nodes?.length !== 1 || !Array.isArray(nodes[0].features) ||
+      JSON.stringify([...nodes[0].features].sort()) !== JSON.stringify(FEATURES)) {
+    throw new Error('Unexpected rxing resolved features');
+  }
   return selected[0];
 }
 

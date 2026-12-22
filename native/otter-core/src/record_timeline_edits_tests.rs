@@ -155,6 +155,23 @@ fn auto_detect_idle_extracts_long_spans_with_150ms_buffers_and_cap() {
     let many: Vec<[u32; 2]> = (0..12u32).map(|i| [i * 3000, i * 3000 + 2500]).collect();
     let capped = TimelinePlan::auto_detect_idle(&many, [0, 40_000]);
     assert_eq!(capped.len(), MAX_SEGMENTS);
+
+    let mut draft = TimelinePlan::new(100, 7500);
+    draft.upsert_segment(2600, 3100, SegmentOp::Cut).unwrap();
+    draft
+        .upsert_segment(5500, 6000, SegmentOp::Speed8x)
+        .unwrap();
+    assert_eq!(draft.add_idle_speeds(&spans), Some(2150));
+    assert_eq!(draft.len(), 6);
+    assert_eq!(draft.segments()[1].op, SegmentOp::Cut);
+    assert_eq!(draft.segments()[4].op, SegmentOp::Speed8x);
+    let original = draft.segments().to_vec();
+    assert_eq!(draft.add_idle_speeds(&spans), None);
+    assert_eq!(draft.segments(), original);
+    draft.clear_speeds();
+    draft.clear_speeds();
+    assert_eq!(draft.trim, [100, 7500]);
+    assert_eq!(draft.segments(), &original[1..2]);
 }
 
 #[test]

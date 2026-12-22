@@ -1,7 +1,7 @@
 //! Recording-only Enter/Esc routing; consume unmodified key edges only, without recording text or changing source-window focus.
 use super::*;
 use windows::Win32::{System::LibraryLoader::GetModuleHandleW, UI::Input::KeyboardAndMouse::*};
-const MESSAGE: u32 = WM_APP + 0x5c2;
+pub(in crate::desktop::capture_input::long_capture_dialog) const MESSAGE: u32 = WM_APP + 0x5c2;
 thread_local! {
     static DESTINATION: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static HELD: Cell<u8> = const { Cell::new(0) };
@@ -71,6 +71,21 @@ unsafe extern "system" fn callback(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     }
 }
 unsafe fn route(key: u32, message: u32, modifiers: bool) -> bool {
+    route_for(key, message, modifiers, GetForegroundWindow())
+}
+
+// A pin may have been created by Ctrl+1 after the picker guard was released.
+// Its normal key handler owns draft cancellation and closing the selected pin.
+unsafe fn document_foreground(foreground: HWND) -> bool {
+    let root = GetAncestor(foreground, GA_ROOT);
+    !root.is_invalid()
+        && GetWindowThreadProcessId(root, None)
+            == windows::Win32::System::Threading::GetCurrentThreadId()
+        && GetClassLongPtrW(root, GCLP_WNDPROC)
+            == crate::desktop::procedure::window_proc as *const () as usize
+}
+
+unsafe fn route_for(key: u32, message: u32, modifiers: bool, foreground: HWND) -> bool {
     let bit = match key {
         13 => 1,
         27 => 2,
@@ -94,7 +109,10 @@ unsafe fn route(key: u32, message: u32, modifiers: bool) -> bool {
     if held & bit != 0 {
         return consumed & bit != 0;
     }
-    if modifiers {
+    if modifiers
+        || crate::desktop::capture_input::finish_route::suspended(hwnd)
+        || (key == 27 && document_foreground(foreground))
+    {
         return false;
     }
     if PostMessageW(
@@ -110,14 +128,21 @@ unsafe fn route(key: u32, message: u32, modifiers: bool) -> bool {
     CONSUMED.with(|v| v.set(consumed | bit));
     true
 }
-pub(super) unsafe fn dispatch(hwnd: HWND, input: &Input, message: &MSG) -> bool {
+pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn dispatch(
+    hwnd: HWND,
+    input: &Input,
+    message: &MSG,
+) -> bool {
     if message.message != MESSAGE || message.hwnd != hwnd {
         return false;
     }
-    if DESTINATION.with(Cell::get) == hwnd && TOKEN.with(Cell::get) == message.wParam.0 {
+    if DESTINATION.with(Cell::get) == hwnd
+        && TOKEN.with(Cell::get) == message.wParam.0
+        && !crate::desktop::capture_input::finish_route::suspended(hwnd)
+    {
         match message.lParam.0 {
             13 => finish::request(hwnd, input),
-            27 => close(hwnd, input),
+            27 if !document_foreground(GetForegroundWindow()) => close(hwnd, input),
             _ => {}
         }
     }
@@ -126,6 +151,87 @@ pub(super) unsafe fn dispatch(hwnd: HWND, input: &Input, message: &MSG) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn focused_pin_owns_escape_even_if_repeat_arrives_after_pin_closes() {
+        use crate::desktop::{self, workspace_window_fixture as fixture};
+        fixture::with_private_input_desktop(|| unsafe {
+            let _com = desktop::Apartment::new().unwrap();
+            let dialog = desktop::Window(
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            );
+            let _hook = Hook::install(dialog.0).unwrap();
+            let instance = fixture::register();
+            let state = Box::new(
+                desktop::State::new(
+                    Some(Image {
+                        width: 4,
+                        height: 4,
+                        pixels: [10u8, 20, 30, 255].repeat(16).into(),
+                    }),
+                    true,
+                )
+                .unwrap(),
+            );
+            let mut pin = desktop::Window(
+                CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("Otter.Native.Workspace"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    160,
+                    120,
+                    None,
+                    None,
+                    Some(instance),
+                    Some((&*state as *const desktop::State).cast()),
+                )
+                .unwrap(),
+            );
+            SetKeyboardState(&[0; 256]).unwrap();
+            assert!(!route_for(27, WM_KEYDOWN, false, pin.0));
+            SendMessageW(pin.0, WM_KEYDOWN, Some(WPARAM(27)), None);
+            assert!(!IsWindow(Some(pin.0)).as_bool());
+            pin.0 = HWND::default();
+            assert!(!route_for(27, WM_KEYDOWN, false, HWND::default()));
+            assert!(!route_for(27, WM_KEYUP, false, HWND::default()));
+            // The last document posts WM_QUIT even with an independent panel.
+            // PeekMessage returns it regardless of the requested message range.
+            let mut quit = MSG::default();
+            assert!(PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool());
+            assert_eq!((quit.message, quit.wParam.0), (WM_QUIT, 0));
+            assert!(!PeekMessageW(
+                &mut MSG::default(),
+                Some(dialog.0),
+                MESSAGE,
+                MESSAGE,
+                PM_REMOVE
+            )
+            .as_bool());
+            assert!(route_for(27, WM_KEYDOWN, false, HWND::default()));
+            assert!(route_for(27, WM_KEYUP, false, HWND::default()));
+            let mut cancel = MSG::default();
+            assert!(
+                PeekMessageW(&mut cancel, Some(dialog.0), MESSAGE, MESSAGE, PM_REMOVE).as_bool()
+            );
+            assert_eq!((cancel.message, cancel.lParam.0), (MESSAGE, 27));
+        });
+    }
     #[test]
     fn only_bare_recording_keys_queue_one_edge_and_cleanup_stops_routing() {
         unsafe {
@@ -147,6 +253,18 @@ mod tests {
                 .unwrap(),
             );
             let hook = Hook::install(window.0).unwrap();
+            let picker = std::rc::Rc::new(Cell::new(true));
+            let registration = crate::desktop::capture_input::finish_route::Registration::new(
+                window.0,
+                picker.clone(),
+            )
+            .unwrap();
+            registration.detach();
+            for key in [13, 27] {
+                assert!(!route(key, WM_KEYDOWN, false));
+                assert!(!route(key, WM_KEYUP, false));
+            }
+            picker.set(false);
             assert!(!route(13, WM_KEYDOWN, true));
             assert!(!route(13, WM_KEYDOWN, false));
             assert!(!route(13, WM_KEYUP, false));

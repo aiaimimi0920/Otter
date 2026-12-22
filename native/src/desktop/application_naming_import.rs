@@ -77,6 +77,12 @@ impl Application {
             .expect("validated profile");
         self.interaction_extras.set(prefs.interactions);
         crate::desktop::pin_edge_hide::set_live_prefs(prefs.interactions.edge_hide);
+        self.quick_access_prefs.set(prefs.quick_access);
+        self.auto_zoom_prefs.set(prefs.auto_zoom);
+        self.long_capture_prefs.set(prefs.long_capture);
+        *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();
+        self.ai_vision_prefs.set(prefs.ai_vision);
+        crate::desktop::quick_access_dock::apply_prefs(prefs.quick_access);
         *self.runtime_prefs.borrow_mut() = prefs;
         self.ruler_options.set(
             source
@@ -316,6 +322,12 @@ impl Application {
                 .expect("validated profile");
             self.interaction_extras.set(prefs.interactions);
             crate::desktop::pin_edge_hide::set_live_prefs(prefs.interactions.edge_hide);
+            self.quick_access_prefs.set(prefs.quick_access);
+            self.auto_zoom_prefs.set(prefs.auto_zoom);
+            self.long_capture_prefs.set(prefs.long_capture);
+            *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();
+            self.ai_vision_prefs.set(prefs.ai_vision);
+            crate::desktop::quick_access_dock::apply_prefs(prefs.quick_access);
             *self.runtime_prefs.borrow_mut() = prefs;
             self.refresh_display_language();
             self.schedule_recycle_maintenance();

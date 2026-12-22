@@ -223,6 +223,9 @@ impl Application {
         }
     }
     unsafe fn close_confirmed(&mut self) -> bool {
+        if !self.record_studio.close_for_exit() {
+            return false;
+        }
         if let Some(stage) = self.staged_update.take() {
             if let Err(error) = stage.launch() {
                 if let Some(doc) = self.documents.iter().find(|doc| doc.is_alive()) {

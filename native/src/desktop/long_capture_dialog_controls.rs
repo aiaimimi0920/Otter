@@ -1,5 +1,47 @@
 //! Scrolling-capture control projection/task waits; disabled buttons do not replace admission checks at command execution.
 use super::*;
+pub(super) unsafe fn prepare_recording(
+    rect: RECT,
+    capture_owner: &std::rc::Rc<Cell<bool>>,
+    prefs: otter_core::wave3_prefs::LongCapturePrefs,
+    gate: long_capture_source::SampleGate,
+) -> Result<(Input, Region)> {
+    let region = Region {
+        left: rect.left,
+        top: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    };
+    let (job, target) = long_capture_source::start_recording_with_prefs(region, prefs, gate)
+        .map_err(|error| Error::new(E_FAIL, error))?;
+    let mut input = Input::new(job, region, Axis::Vertical, capture_owner, Some(target));
+    input.recording = input.recording.with_panoramic(prefs);
+    Ok((input, region))
+}
+#[cfg(test)]
+pub(in crate::desktop::capture_input) unsafe fn show_recording(
+    owner: HWND,
+    rect: RECT,
+    capture_owner: &std::rc::Rc<Cell<bool>>,
+    current: &mut otter_core::wave3_prefs::LongCapturePrefs,
+) -> Result<Option<Output>> {
+    let (input, region) = prepare_recording(rect, capture_owner, *current, Default::default())?;
+    let result = run(owner, &input);
+    *current = input.recording.panoramic_prefs();
+    Ok(output(&input, region, result?))
+}
+pub(super) fn output(input: &Input, region: Region, image: Option<Image>) -> Option<Output> {
+    let snapshot = input.job.borrow().snapshot();
+    image.map(|image| Output {
+        image,
+        axis: snapshot.axis,
+        direction: snapshot.direction,
+        spatial_position: snapshot.spatial_position,
+        frame_count: snapshot.frame_count,
+        source_region: region,
+    })
+}
+
 pub(super) unsafe fn run(owner: HWND, input: &Input) -> Result<Option<Image>> {
     if input.recording.enabled() {
         return overlay::run(owner, input);
@@ -29,6 +71,9 @@ pub(super) unsafe fn route_theme(
     lp: LPARAM,
     input: &Input,
 ) -> Option<isize> {
+    if input.modeless.get() && input.recording.has_panoramic() {
+        return overlay::navigation::message(hwnd, message, wp, lp, input);
+    }
     if input.modeless.get() || message == WM_INITDIALOG {
         return None;
     }
@@ -140,10 +185,31 @@ pub(super) unsafe fn frame_status(hwnd: HWND, input: &Input, count: usize) {
 }
 pub(super) unsafe fn controls(hwnd: HWND, input: &Input, busy: bool) {
     movement::controls(hwnd, input, busy);
-    recording::update_control(hwnd, input, busy);
+    if !input.modeless.get() {
+        recording::update_control(hwnd, input, busy);
+    }
     let scroll = input.job.borrow().can_scroll();
     let running = input.automatic.borrow().running() || input.recording.running();
     let finishing = input.finish.pending();
+    if input.recording.has_panoramic() {
+        use overlay::sidecar_ui::{ID_SC_1D, ID_SC_CROP};
+        let two_d = input.recording.panoramic_prefs().last_mode
+            == otter_core::wave3_prefs::LongCaptureMode::Panoramic2D;
+        for id in ID_SC_1D..=ID_SC_CROP {
+            if let Ok(ctl) = GetDlgItem(Some(hwnd), id) {
+                let _ = EnableWindow(
+                    ctl,
+                    !finishing && !input.recording.finalized() && (id != ID_SC_CROP || two_d),
+                );
+            }
+        }
+    }
+    if input.modeless.get() {
+        if let Ok(control) = GetDlgItem(Some(hwnd), 1) {
+            let _ = EnableWindow(control, !finishing);
+        }
+        return;
+    }
     for id in [101, 102, 105, 107] {
         if let Ok(control) = GetDlgItem(Some(hwnd), id) {
             let _ = EnableWindow(

@@ -1,0 +1,122 @@
+//! Unit tests for offline `rxing` QR & 1D barcode decoding with synthetic generated images.
+use super::*;
+
+pub(crate) fn render_qr_pbgra(text: &str, module_px: u32, quiet_px: u32) -> (u32, u32, Vec<u8>) {
+    let code = qrcode::QrCode::new(text.as_bytes()).expect("encode qr");
+    let modules = code.width() as u32;
+    let size = modules * module_px + quiet_px * 2;
+    let mut pixels = vec![255u8; (size * size * 4) as usize];
+    for my in 0..modules {
+        for mx in 0..modules {
+            if code[(mx as usize, my as usize)] == qrcode::Color::Dark {
+                for dy in 0..module_px {
+                    for dx in 0..module_px {
+                        let x = quiet_px + mx * module_px + dx;
+                        let y = quiet_px + my * module_px + dy;
+                        let i = ((y * size + x) * 4) as usize;
+                        pixels[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+                    }
+                }
+            }
+        }
+    }
+    (size, size, pixels)
+}
+
+/// Pure-Rust ISO/IEC 15417 Code 128C barcode encoding `"123456"` with mod-103 checksum and quiet zones.
+fn render_code128_123456(bar_w: u32, height: u32) -> (u32, u32, Vec<u8>) {
+    // Checksum: (105 + 1*12 + 2*34 + 3*56) % 103 = 353 % 103 = 44.
+    let seq: &[&[u8]] = &[
+        &[2, 1, 1, 2, 3, 2],    // Start C (105)
+        &[1, 1, 2, 2, 3, 2],    // 12
+        &[1, 3, 1, 1, 2, 3],    // 34
+        &[3, 3, 1, 1, 2, 1],    // 56
+        &[1, 3, 2, 1, 3, 1],    // check 44
+        &[2, 3, 3, 1, 1, 1, 2], // Stop (106)
+    ];
+    let quiet = 16usize;
+    let total_modules: usize = quiet * 2
+        + seq
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|&v| v as usize)
+            .sum::<usize>();
+    let w = (total_modules as u32) * bar_w;
+    let mut pixels = vec![255u8; (w * height * 4) as usize];
+    let mut mx = quiet;
+    for sym in seq {
+        let mut black = true;
+        for &mw in *sym {
+            if black {
+                for dy in 16..height.saturating_sub(16) {
+                    for x in mx..(mx + mw as usize) {
+                        for dx in 0..bar_w as usize {
+                            let px = x * bar_w as usize + dx;
+                            let i = (dy as usize * w as usize + px) * 4;
+                            pixels[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+                        }
+                    }
+                }
+            }
+            mx += mw as usize;
+            black = !black;
+        }
+    }
+    (w, height, pixels)
+}
+
+#[test]
+fn decodes_synthetic_qr_and_marks_uri_inert() {
+    let payload = "https://example.invalid/otter?w3=6";
+    let (w, h, pixels) = render_qr_pbgra(payload, 6, 24);
+    let cancel = AtomicBool::new(false);
+    let codes = decode_codes(w, h, &pixels, &cancel);
+    assert_eq!(codes.len(), 1, "codes={codes:?}");
+    assert_eq!(codes[0].format, "QR_CODE");
+    assert_eq!(codes[0].text, payload);
+    assert!(codes[0].bounds.is_some());
+    assert!(otter_core::native_ocr_codes::is_inert_uri(&codes[0].text));
+    assert_eq!(
+        decode_primary_qr(w, h, &pixels, &cancel).as_deref(),
+        Some(payload)
+    );
+}
+
+#[test]
+fn decodes_synthetic_code128_barcode() {
+    let (w, h, pixels) = render_code128_123456(3, 120);
+    let cancel = AtomicBool::new(false);
+    let codes = decode_codes(w, h, &pixels, &cancel);
+    assert!(
+        codes
+            .iter()
+            .any(|c| c.format == "CODE_128" && c.text == "123456"),
+        "expected CODE_128 123456, got {codes:?}"
+    );
+}
+
+#[test]
+fn handles_blank_invalid_cancelled_and_huge_4k_images_cleanly() {
+    let active = AtomicBool::new(false);
+    assert!(decode_codes(0, 0, &[], &active).is_empty());
+    assert!(decode_codes(100, 100, &[255; 16], &active).is_empty());
+    assert!(decode_codes(200, 200, &vec![255; 200 * 200 * 4], &active).is_empty());
+
+    let cancelled = AtomicBool::new(true);
+    let (w, h, qr) = render_qr_pbgra("cancel-test", 4, 16);
+    assert!(decode_codes(w, h, &qr, &cancelled).is_empty());
+
+    let (bw, bh) = (4096u32, 2160u32);
+    let mut big = vec![255u8; (bw * bh * 4) as usize];
+    let (qw, qh, qr_big) = render_qr_pbgra("OTTER-4K-QR", 12, 36);
+    for y in 0..qh {
+        let src = (y * qw * 4) as usize;
+        let dst = (((y + 400) * bw + 600) * 4) as usize;
+        big[dst..dst + (qw * 4) as usize].copy_from_slice(&qr_big[src..src + (qw * 4) as usize]);
+    }
+    let found = decode_codes(bw, bh, &big, &active);
+    assert!(
+        found.iter().any(|c| c.text == "OTTER-4K-QR"),
+        "4K downscale decode missed QR: {found:?}"
+    );
+}

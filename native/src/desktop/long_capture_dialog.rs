@@ -35,6 +35,9 @@ use ui::{
 mod overlay;
 #[path = "long_capture_recording.rs"]
 mod recording;
+#[path = "long_capture_recording_session.rs"]
+mod session;
+pub(in crate::desktop) use session::Recorder;
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
 const TIMER: usize = 0x4f65;
 struct Input {
@@ -52,7 +55,7 @@ struct Input {
     error: RefCell<Option<String>>,
     protect: bool,
 }
-pub(super) struct Output {
+pub(in crate::desktop) struct Output {
     pub image: Image,
     pub axis: Option<Axis>,
     pub direction: Option<crate::long_capture::Direction>,
@@ -85,31 +88,8 @@ impl Input {
         }
     }
 }
-pub(super) unsafe fn show_recording(
-    owner: HWND,
-    rect: RECT,
-    capture_owner: &std::rc::Rc<Cell<bool>>,
-) -> Result<Option<Output>> {
-    let region = Region {
-        left: rect.left,
-        top: rect.top,
-        width: rect.right - rect.left,
-        height: rect.bottom - rect.top,
-    };
-    let (job, target) =
-        long_capture_source::start_recording(region).map_err(|error| Error::new(E_FAIL, error))?;
-    let input = Input::new(job, region, Axis::Vertical, capture_owner, Some(target));
-    let image = run(owner, &input)?;
-    let snapshot = input.job.borrow().snapshot();
-    Ok(image.map(|image| Output {
-        image,
-        axis: snapshot.axis,
-        direction: snapshot.direction,
-        spatial_position: snapshot.spatial_position,
-        frame_count: snapshot.frame_count,
-        source_region: region,
-    }))
-}
+#[cfg(test)]
+pub(super) use ui::show_recording;
 pub(super) unsafe fn show(
     owner: HWND,
     image: Image,
@@ -160,6 +140,21 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
         return handled;
     }
     match message {
+        overlay::KEY_MESSAGE if input.modeless.get() => {
+            overlay::dispatch_key(
+                hwnd,
+                input,
+                &MSG {
+                    hwnd,
+                    message,
+                    wParam: wp,
+                    lParam: lp,
+                    ..Default::default()
+                },
+            );
+            1
+        }
+        WM_TIMER | WM_COMMAND if super::finish_route::suspended(hwnd) => 1,
         WM_INITDIALOG => {
             if !input.modeless.get() {
                 layout::install_modal(hwnd);
@@ -187,8 +182,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
             }
             isize::from(!input.recording.enabled())
         }
-        // The shaped recording window contains only owner-drawn arrows. The preview
-        // is a separate layered HWND, so there is no dialog background to erase.
+        // The shaped recording window mirrors the viewport from the backing DIB
+        // and owns the controls; erasing its background would flash over both.
         WM_ERASEBKGND if input.modeless.get() => {
             SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32), 1);
             1
@@ -242,6 +237,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
             match wp.0 & 0xffff {
                 1 => finish::request(hwnd, input),
                 112 => recording::command(hwnd, input),
+                cmd @ 120..=123 => {
+                    overlay::sidecar_ui::handle_command(hwnd, input, cmd);
+                }
                 command @ 108..=111 => movement::dispatch(hwnd, input, command),
                 2 => close(hwnd, input),
                 107 => {
@@ -312,24 +310,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 let _ = KillTimer(Some(hwnd), TIMER);
                 let handled = recording::completed(hwnd, input, &reply.completion);
                 let compose_after = finish::completed(input, &reply.completion, handled);
-                let moved = input.movement.completed(&reply.completion);
-                if moved {
-                    let positioned = input
-                        .outline
-                        .borrow()
-                        .as_ref()
-                        .map_or(Ok(()), |outline| outline.position(input.movement.region()));
-                    if let Err(error) = positioned {
+                let moved = match movement::commit(hwnd, input, &reply.completion) {
+                    Ok(moved) => moved,
+                    Err(error) => {
                         ui::abort_error(hwnd, input, "long-capture-outline-update-failed", error);
                         return 1;
                     }
-                    overlay::refresh(hwnd);
-                }
+                };
                 let mut next = input
                     .automatic
                     .borrow_mut()
                     .completed(&reply.completion, reply.snapshot.confirmed_edges.is_some());
                 if moved
+                    && !input.recording.has_panoramic()
                     && next == automatic::Next::Stop
                     && !input.finish.pending()
                     && !input.movement.queued()
@@ -338,6 +331,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 }
                 controls(hwnd, input, false);
                 match reply.completion {
+                    Completion::PanoramicPreview(Ok(mm)) => {
+                        *input.recording.minimap.borrow_mut() = Some(mm);
+                        overlay::refresh(hwnd);
+                    }
+                    Completion::PanoramicPreview(Err(error)) => {
+                        ui::status_error(hwnd, "long-capture-preview-failed", format!("{error:?}"))
+                    }
                     Completion::Preview(Ok(crate::long_capture::Composite {
                         width,
                         height,
@@ -467,17 +467,20 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
             recording::drive(hwnd, input);
             1
         }
+        WM_MOUSEACTIVATE if input.modeless.get() => {
+            SetWindowLongPtrW(
+                hwnd,
+                WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32),
+                MA_NOACTIVATE as isize,
+            );
+            MA_NOACTIVATE as isize
+        }
         WM_DRAWITEM if wp.0 == 104 && lp.0 != 0 => {
             let item = &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
             preview::paint(item, input.preview.borrow().as_ref());
             1
         }
-        WM_DRAWITEM if (108..=111).contains(&wp.0) && lp.0 != 0 => {
-            crate::desktop::document_window::parameter_panel::theme::button(
-                &*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT),
-            );
-            1
-        }
+        WM_DRAWITEM if lp.0 != 0 => overlay::sidecar_ui::handle_draw_item(wp, lp, input),
         _ => 0,
     }
 }

@@ -402,6 +402,7 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                 c.erase_annotations_only,
             ),
         ],
+        Tool::MagicEraser | Tool::Simplify => inpaint::fields_for(c, tool),
         _ => Vec::new(),
     };
     // Ordinary text actions do not overlay icons; the theme lays out Dropdown icons, values, and expansion arrows.

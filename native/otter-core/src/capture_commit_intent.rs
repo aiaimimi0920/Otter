@@ -8,6 +8,7 @@ pub enum Intent {
     ExportDialog,
     SilentOcr,
     QuickSave,
+    QuickAccess,
 }
 impl Intent {
     pub fn release(ctrl: bool, alt: bool, shift: bool) -> Self {

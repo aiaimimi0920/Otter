@@ -2,6 +2,7 @@
 //! Preserves exact `MESSAGEBOX_STYLE` button/default-focus/escape contracts and scales cleanly to scrollable confirmations.
 use crate::desktop::modal_shell::{self, controls::Style};
 use crate::ui_text;
+use otter_core::wave3_prefs::{AiMaxLongEdge, AiVisionPrefs};
 use windows::{
     core::{HSTRING, PCWSTR},
     Win32::{
@@ -87,6 +88,7 @@ pub(super) struct ButtonSpec {
 }
 
 pub(super) struct Spec {
+    vision: Option<std::cell::Cell<AiVisionPrefs>>,
     pub owner: Option<HWND>,
     pub caption: String,
     pub body: String,
@@ -173,6 +175,7 @@ pub(super) fn build_spec(
         caption
     };
     Spec {
+        vision: None,
         owner: valid_owner,
         caption,
         body: normalize_newlines(&text),
@@ -200,23 +203,64 @@ unsafe fn show_owned(
     caption: String,
     style: MESSAGEBOX_STYLE,
 ) -> MESSAGEBOX_RESULT {
-    let spec = build_spec(owner, text, caption, style);
-    let cancel_id = spec.cancel_id;
-    let state = State {
+    run(&message_state(build_spec(owner, text, caption, style)))
+}
+
+const VISION_BASE: i32 = 352;
+const EDGES: [AiMaxLongEdge; 3] = [
+    AiMaxLongEdge::Original,
+    AiMaxLongEdge::Optimal1568,
+    AiMaxLongEdge::Compact1092,
+];
+fn vision_state(owner: HWND, prefs: AiVisionPrefs, private: bool) -> State {
+    let mut spec = build_spec(
+        Some(owner),
+        ui_text::text(if private {
+            "ai-bundle-private-details"
+        } else {
+            "ai-bundle-details"
+        })
+        .into(),
+        ui_text::text("ai-bundle-copy").into(),
+        MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
+    );
+    spec.vision = Some(std::cell::Cell::new(prefs));
+    message_state(spec)
+}
+
+/// The dialog owns a temporary copy. Neither accepting nor cancelling changes defaults.
+pub(super) unsafe fn confirm_ai_bundle(
+    owner: HWND,
+    prefs: AiVisionPrefs,
+    private: bool,
+) -> Option<AiVisionPrefs> {
+    let state = vision_state(owner, prefs, private);
+    if run(&state) != IDOK {
+        return None;
+    }
+    state.spec.vision.map(std::cell::Cell::into_inner)
+}
+
+fn message_state(spec: Spec) -> State {
+    State {
         spec,
         font: std::cell::Cell::new(HFONT::default()),
         card_rc: std::cell::Cell::new(RECT::default()),
         text_rc: std::cell::Cell::new(RECT::default()),
         footer_top: std::cell::Cell::new(0),
         scrollable: std::cell::Cell::new(false),
-    };
+    }
+}
+
+unsafe fn run(state: &State) -> MESSAGEBOX_RESULT {
+    let cancel_id = state.spec.cancel_id;
     let template = layout::zero_child_template();
     let code = DialogBoxIndirectParamW(
         None,
         template.as_ptr().cast(),
         state.spec.owner,
         Some(proc),
-        LPARAM(&state as *const State as isize),
+        LPARAM(state as *const State as isize),
     );
     if code <= 0 {
         MESSAGEBOX_RESULT(if code == -1 { 0 } else { cancel_id })
@@ -266,7 +310,21 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     if msg == WM_DRAWITEM && lp.0 != 0 {
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
         let id = item.CtlID as i32;
-        let style = if id == state.spec.default_id {
+        let style = if let Some(v) = state
+            .spec
+            .vision
+            .as_ref()
+            .filter(|_| (VISION_BASE..=VISION_BASE + 3).contains(&id))
+        {
+            match EDGES.get((id - VISION_BASE) as usize) {
+                Some(edge) => Style::Segment {
+                    active: *edge == v.get().max_long_edge,
+                },
+                None => Style::InlineSwitch {
+                    on: v.get().trim_solid_margins,
+                },
+            }
+        } else if id == state.spec.default_id {
             Style::Primary
         } else if state.spec.tone == Tone::Error && (id == IDYES.0 || id == IDOK.0) {
             Style::Danger
@@ -284,6 +342,30 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         let id = (wp.0 & 0xffff) as i32;
         let notify = (wp.0 >> 16) as u32;
         if notify == BN_CLICKED {
+            if let Some(v) = state
+                .spec
+                .vision
+                .as_ref()
+                .filter(|_| (VISION_BASE..=VISION_BASE + 3).contains(&id))
+            {
+                let mut next = v.get();
+                if let Some(edge) = EDGES.get((id - VISION_BASE) as usize) {
+                    next.max_long_edge = *edge;
+                } else {
+                    next.trim_solid_margins = !next.trim_solid_margins;
+                }
+                v.set(next);
+                for id in VISION_BASE..=VISION_BASE + 3 {
+                    if let Ok(button) = GetDlgItem(Some(hwnd), id) {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(button),
+                            None,
+                            false,
+                        );
+                    }
+                }
+                return 1;
+            }
             if state.spec.buttons.iter().any(|b| b.id == id) {
                 let _ = EndDialog(hwnd, id as isize);
                 return 1;

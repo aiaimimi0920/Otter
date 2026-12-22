@@ -4,8 +4,13 @@ use crate::pin_geometry::PinRect;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PinValue {
+    /// Opaque desktop-owned text revision, never an OCR authorization token.
+    LocalText(u64),
     Frame(PinRect),
-    Opacity { mini: bool, value: f32 },
+    Opacity {
+        mini: bool,
+        value: f32,
+    },
     Style(crate::pin_frame_style::Style),
 }
 #[derive(Clone, Copy)]

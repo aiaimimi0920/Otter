@@ -65,6 +65,8 @@ pub(super) struct PersistentWgc {
     wake: mpsc::SyncSender<()>,
     receiver: mpsc::Receiver<()>,
     size: SizeInt32,
+    hide_cursor: bool,
+    cursor_hidden: bool,
     _budget: Option<crate::byte_budget::Lease>,
     // Drop WinRT references before uninitializing the owning MTA apartment.
     _apt: lifetime::Apartment,
@@ -72,8 +74,17 @@ pub(super) struct PersistentWgc {
 }
 
 impl PersistentWgc {
+    #[allow(dead_code)]
     pub(super) fn open(
         region: Option<Region>,
+        create_item: impl FnOnce() -> windows::core::Result<GraphicsCaptureItem>,
+    ) -> io::Result<Self> {
+        Self::open_with_cursor(region, true, create_item)
+    }
+
+    pub(super) fn open_with_cursor(
+        region: Option<Region>,
+        hide_cursor: bool,
         create_item: impl FnOnce() -> windows::core::Result<GraphicsCaptureItem>,
     ) -> io::Result<Self> {
         let apt = lifetime::Apartment::new().map_err(failed)?;
@@ -125,6 +136,8 @@ impl PersistentWgc {
             wake,
             receiver,
             size,
+            hide_cursor,
+            cursor_hidden: false,
             _budget: Some(budget),
             _apt: apt,
             _thread: PhantomData,
@@ -135,6 +148,10 @@ impl PersistentWgc {
 
     pub(super) fn size(&self) -> SizeInt32 {
         self.size
+    }
+
+    pub(super) fn cursor_hidden(&self) -> bool {
+        self.cursor_hidden
     }
 
     /// An empty pool is only a stationary image while the item and device
@@ -171,7 +188,13 @@ impl PersistentWgc {
         self.resources.session = Some(session);
         let session = self.resources.session.as_ref().unwrap();
         // Preserve system capture borders without requesting border-removal permission.
-        session.SetIsCursorCaptureEnabled(false).map_err(failed)?;
+        // Gracefully degrade if the OS or driver rejects `SetIsCursorCaptureEnabled(false)`.
+        if self.hide_cursor {
+            self.cursor_hidden = session.SetIsCursorCaptureEnabled(false).is_ok();
+        } else {
+            let _ = session.SetIsCursorCaptureEnabled(true);
+            self.cursor_hidden = false;
+        }
         session.StartCapture().map_err(failed)?;
         Ok(())
     }

@@ -20,6 +20,7 @@ pub(super) struct Block {
 pub(super) struct Blocks {
     pub(super) key: SourceKey,
     pub(super) items: Vec<Block>,
+    pub(super) ocr_only: bool,
 }
 
 fn ocr(store: &Store) -> Option<&Stored> {
@@ -40,6 +41,66 @@ pub(super) fn source_key(store: &Store, revision: Option<u64>) -> Option<SourceK
 }
 
 impl Blocks {
+    /// Construct inline-editable blocks directly from standalone offline WinRT OCR results
+    /// without requiring a Loom translation plugin attachment.
+    pub(super) fn read_local_ocr(
+        payload: &Value,
+        digest: &str,
+        revision: u64,
+        size: (u32, u32),
+        region: crate::crop_geometry::Rect,
+    ) -> Option<Self> {
+        let w = payload.get("sourceWidth")?.as_f64()?;
+        let h = payload.get("sourceHeight")?.as_f64()?;
+        if ![w, h].iter().all(|n| (1.0..=100_000.).contains(n)) {
+            return None;
+        }
+        let sx = region.width / w;
+        let sy = region.height / h;
+        let raw = payload.get("textBlocks")?.as_array()?;
+        let mut items = Vec::new();
+        for (index, row) in raw.iter().take(MAX_BLOCKS).enumerate() {
+            let x = row.get("left")?.as_f64()?;
+            let y = row.get("top")?.as_f64()?;
+            let width = row.get("width")?.as_f64()?;
+            let height = row.get("height")?.as_f64()?;
+            let Some(rect) = PixelRect::clipped(
+                [
+                    region.x + x * sx,
+                    region.y + y * sy,
+                    width * sx,
+                    height * sy,
+                ],
+                size,
+            ) else {
+                continue;
+            };
+            let Some(text) = row
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|s| valid_text(s))
+            else {
+                continue;
+            };
+            let lines = text.lines().count().max(1);
+            items.push(Block {
+                index,
+                rect,
+                source: text.into(),
+                machine: text.into(),
+                lines,
+            });
+        }
+        (!items.is_empty()).then_some(Self {
+            key: SourceKey {
+                source_revision: revision,
+                ocr_digest: digest.into(),
+            },
+            items,
+            ocr_only: true,
+        })
+    }
+
     pub(super) fn read(
         store: &Store,
         revision: u64,
@@ -146,7 +207,11 @@ impl Blocks {
                 return None;
             }
         }
-        (!items.is_empty()).then_some(Self { key, items })
+        (!items.is_empty()).then_some(Self {
+            key,
+            items,
+            ocr_only: false,
+        })
     }
 }
 

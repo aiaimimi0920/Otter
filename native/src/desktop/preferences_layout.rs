@@ -197,16 +197,20 @@ pub(super) enum EditSlot {
     NameClip = 2,
     NameTitleLen = 3,
     NetAddress = 4,
+    VaultDir = 5,
+    VaultTemplate = 6,
 }
 
 impl EditSlot {
-    pub(super) const COUNT: usize = 5;
+    pub(super) const COUNT: usize = 7;
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::NameSave,
         Self::NameDrag,
         Self::NameClip,
         Self::NameTitleLen,
         Self::NetAddress,
+        Self::VaultDir,
+        Self::VaultTemplate,
     ];
 
     pub(super) fn id(self) -> i32 {
@@ -226,6 +230,8 @@ impl EditSlot {
         match self {
             Self::NetAddress => 256,
             Self::NameTitleLen => 3,
+            Self::VaultDir => 1024,
+            Self::VaultTemplate => 512,
             Self::NameSave | Self::NameDrag | Self::NameClip => 4096,
         }
     }
@@ -262,6 +268,20 @@ pub(super) enum Hit {
     RedactStyleAutoFill,
     RedactStyleMosaic,
     RedactStyleSolid,
+    QaAfterPin,
+    QaAfterQuickAccess,
+    QaMaxCountSelect,
+    QaCornerSelect,
+    QaAutoFoldSelect,
+    AiEdgeOriginal,
+    AiEdgeOptimal1568,
+    AiEdgeCompact1092,
+    AiTrimMarginsToggle,
+    VaultBrowse,
+    VaultPresetObsidian,
+    VaultPresetMarkdown,
+    VaultFmtPng,
+    VaultFmtWebp,
     RedactToggle,
     OpacityLockToggle,
     RulerKindSelect,

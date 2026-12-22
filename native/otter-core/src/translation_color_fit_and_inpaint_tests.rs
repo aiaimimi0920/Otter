@@ -94,7 +94,7 @@ fn translation_inpaint_preserves_linear_and_bilinear_fields() {
 }
 
 #[test]
-fn translation_inpaint_frosts_high_frequency_photos_and_user_selected_overlays() {
+fn translation_inpaint_uses_fmm_for_photos_and_frosts_when_forced() {
     let checker = Pixels::from(fixture(
         |x, y| {
             if (x + y) % 2 == 0 {
@@ -110,20 +110,14 @@ fn translation_inpaint_frosts_high_frequency_photos_and_user_selected_overlays()
         .pixels
         .chunks_exact(4)
         .all(|p| { p[3] == 181 && p[..3].iter().all(|&channel| channel <= p[3]) }));
+    assert_eq!(photo.kind, BackdropKind::Inpaint);
+    assert!(color::contrast(photo.ink, photo.background) >= 4.5);
     let uniform = Pixels::from(fixture(|_, _| [73, 105, 120], 255));
     let forced = inpaint_block(&uniform, SIZE, BLOCK, true).unwrap();
-    for patch in [&photo, &forced] {
-        assert_eq!(patch.kind, BackdropKind::FrostedScrim);
-        assert!(color::contrast(patch.ink, patch.background) >= 4.5);
-    }
+    assert_eq!(forced.kind, BackdropKind::FrostedScrim);
+    assert!(color::contrast(forced.ink, forced.background) >= 4.5);
     let left_top = (photo.rect.y * SIZE.0 as usize + photo.rect.x) * 4;
     assert_eq!(&photo.pixels[..4], &checker[left_top..left_top + 4]);
-    let interior = (5 * photo.rect.width + 6) * 4;
-    let original = ((photo.rect.y + 5) * SIZE.0 as usize + photo.rect.x + 6) * 4;
-    assert_ne!(
-        &photo.pixels[interior..interior + 4],
-        &checker[original..original + 4]
-    );
 }
 
 #[test]

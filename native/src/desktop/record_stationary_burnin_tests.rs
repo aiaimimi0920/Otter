@@ -95,6 +95,39 @@ fn fresh_source_and_resumed_generation_are_admitted_without_a_deep_copy() {
 }
 
 #[test]
+fn editable_camera_reserves_keycap_space_without_baking_the_image() {
+    use otter_core::record_webcam_pip::{PipCorner, PipStyle};
+    let mut model = BurninState::default();
+    assert!(model.push_key(0x74, Modifiers::default(), 0));
+    let mut editable = FrameCompositor::default();
+    let style = PipStyle {
+        corner: PipCorner::BottomLeft,
+        ..Default::default()
+    };
+    assert_eq!(editable.defer_camera(Some(style)), (0., 1.));
+    let canvas: Pixels = [8u8, 65, 110, 255].repeat(480 * 320).into();
+    let key = model.snapshot(30, 1.0, true, true);
+    let right = editable
+        .admit_all(canvas.clone(), [480, 320], 1., &key, None)
+        .unwrap();
+    let changed = |p: &Pixels, half: usize| {
+        p.chunks_exact(480 * 4).any(|row| {
+            row[half * 240 * 4..(half + 1) * 240 * 4]
+                .chunks_exact(4)
+                .any(|px| px != [8, 65, 110, 255])
+        })
+    };
+    assert!(!changed(&right, 0) && changed(&right, 1));
+    let (u, v) = editable.defer_camera(Some(PipStyle::default()));
+    assert!(u > 0. && u < 1. && v == 1.);
+    editable.defer_camera(None);
+    let left = editable
+        .admit_all(canvas, [480, 320], 1., &key, None)
+        .unwrap();
+    assert!(changed(&left, 0) && !changed(&left, 1));
+}
+
+#[test]
 fn staged_size_reads_at_hud_rate_even_while_paused_and_never_catches_up() {
     let (mut next, bytes, mut reads) = (0, AtomicU64::new(0), 0);
     for frame in 0..120 {

@@ -4,10 +4,11 @@ use super::super::{
     document_window::DocumentWindow,
     export,
     image::Image,
+    quick_access_dock as dock,
     silent_capture_toast::{self, Action, Tone},
     State,
 };
-use super::{poll, shutdown as save_shutdown, start, test_wait_finished};
+use super::{shutdown as save_shutdown, start, test_wait_finished};
 use otter_core::capture_commit_intent::Intent;
 use std::{ffi::OsString, fs, path::PathBuf};
 use windows::{
@@ -23,6 +24,7 @@ impl Drop for Cleanup {
     fn drop(&mut self) {
         unsafe {
             save_shutdown();
+            dock::shutdown();
             silent_capture_toast::shutdown();
         }
     }
@@ -114,6 +116,7 @@ fn ctrl_t_ctrl_s_selection_and_quick_save_writes_incremented_png_without_modal()
         GetKeyboardState(&mut original).unwrap();
         let _keys = KeyRestore(original);
         for tab in [false, true] {
+            assert_eq!(drag_key_intent(0x51, None, &[VK_CONTROL], tab), None);
             assert_eq!(
                 drag_key_intent(0x54, None, &[VK_CONTROL], tab),
                 Some(Intent::SilentOcr)
@@ -145,6 +148,7 @@ fn ctrl_t_ctrl_s_selection_and_quick_save_writes_incremented_png_without_modal()
         let _apartment = super::super::Apartment::new().unwrap();
         let _cleanup = Cleanup;
         let guard = EnvDirGuard::new();
+        let _language = dock::test_notice_language();
         let instance = crate::desktop::workspace_window_fixture::register();
         let state = State::new(None, false).unwrap();
         state.naming.borrow_mut().sticker_save_pattern = "Otter_{width}x{height}".into();
@@ -156,20 +160,32 @@ fn ctrl_t_ctrl_s_selection_and_quick_save_writes_incremented_png_without_modal()
             height: 2,
             pixels: color.repeat(4).into(),
         };
-        for _ in 0..2 {
-            start(
-                doc.window.0,
-                &doc.state,
-                image.clone(),
-                POINT { x: 12, y: 24 },
-            );
-            test_wait_finished();
-            poll(doc.window.0, &doc.state);
-        }
+        let origin = POINT { x: 12, y: 24 };
+        start(doc.window.0, &doc.state, image.clone(), origin);
+        test_wait_finished();
+        // Dispatch through the real host: drag-out also consumes timer messages.
+        SendMessageW(doc.window.0, WM_TIMER, Some(WPARAM(super::TIMER)), None);
+        let (toast, tone, _) = silent_capture_toast::test_snapshot();
+        assert_eq!(tone, Tone::Success);
+        assert!(IsWindowVisible(toast).as_bool());
+
+        dock::enqueue(doc.window.0, &doc.state, image.clone(), origin, None, None).unwrap();
+        let id = dock::test_card_ids()[0];
+        super::start_card(doc.window.0, &doc.state, image.clone(), origin, Some(id));
+        test_wait_finished();
+        let progress = dock::test_notice(id).expect("save feedback before completion");
+        dock::test_print_notice(id, "quick-saving");
+        assert!(IsWindowVisible(progress).as_bool());
+        assert!(dock::saved_path(progress).is_none());
+        assert!(!dock::test_delivery_pending(id));
+        SendMessageW(doc.window.0, WM_TIMER, Some(WPARAM(super::TIMER)), None);
+        let notice = dock::test_notice(id).unwrap();
+        dock::test_print_notice(id, "quick-save");
+        assert!(IsWindowVisible(notice).as_bool());
+        assert!(!IsWindowVisible(toast).as_bool());
 
         assert!(!doc.state.modals.blocked());
         assert!(doc.state.new_pin.borrow().is_none());
-        assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Success);
 
         let saved = guard.dir.join("saved");
         let mut files: Vec<PathBuf> = fs::read_dir(&saved)
@@ -180,6 +196,7 @@ fn ctrl_t_ctrl_s_selection_and_quick_save_writes_incremented_png_without_modal()
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].file_name().unwrap(), "Otter_2x2.png");
         assert_eq!(files[1].file_name().unwrap(), "Otter_2x2_2.png");
+        assert_eq!(dock::saved_path(notice).as_ref(), Some(&files[1]));
         for path in &files {
             let decoded = export::decode_png(fs::read(path).unwrap());
             assert_eq!((decoded.width, decoded.height), (2, 2));

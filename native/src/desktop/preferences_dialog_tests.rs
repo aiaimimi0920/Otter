@@ -70,11 +70,11 @@ fn local_watermark_write_round_trips_both_visible_and_invisible_config() {
 
 #[test]
 fn preferences_shortcuts_catalog_matches_loom_56_item_5_section_structure() {
-    assert_eq!(CATALOG.len(), 60);
-    assert_eq!(CATALOG.iter().filter(|e| e.editable()).count(), 33);
+    assert_eq!(CATALOG.len(), 63);
+    assert_eq!(CATALOG.iter().filter(|e| e.editable()).count(), 36);
     for (cat, count) in [
-        (Category::Capture, 14),
-        (Category::Sticker, 12),
+        (Category::Capture, 16),
+        (Category::Sticker, 13),
         (Category::Annotate, 19),
         (Category::Edit, 13),
         (Category::Art, 2),
@@ -82,10 +82,13 @@ fn preferences_shortcuts_catalog_matches_loom_56_item_5_section_structure() {
         assert_eq!(CATALOG.iter().filter(|e| e.category == cat).count(), count);
     }
     for (action, global) in [
+        ("capture.quick-access", true),
+        ("capture.tutorial", true),
         ("tool.spot.rect", false),
         ("tool.spot.round", false),
         ("tool.spot.ellipse", false),
         ("pin.group-new", false),
+        ("pin.export-vault", false),
         ("group.switch-next", true),
         ("group.show-all", true),
     ] {
@@ -211,13 +214,13 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             px_rgb(&pixels, apply_rc.left + 4, apply_rc.top + 4),
             preferences_theme::SIGNAL
         );
-        // General tab splits top 4 basic preferences and bottom 9 special preferences into 2 cards.
+        // General tab splits basic and special preferences into two cards.
         assert_eq!(lay.cards.len(), 2);
         assert_eq!(lay.cards[0].top, lay.rows[0].top);
         assert_eq!(lay.cards[0].bottom, lay.rows[3].bottom);
         assert!(lay.cards[1].top > lay.cards[0].bottom);
         assert_eq!(lay.cards[1].top, lay.rows[4].top);
-        assert_eq!(lay.cards[1].bottom, lay.rows[12].bottom);
+        assert_eq!(lay.cards[1].bottom, lay.rows[13].bottom);
         // The 12 DIP gap between Basic and Special cards must reveal SURFACE (#090C11) obsidian canvas.
         let gap_y = (lay.cards[0].bottom + lay.cards[1].top) / 2;
         assert_eq!(
@@ -254,7 +257,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         let wm_lay = compute_layout(&(*host).state, client, host.dpi);
         assert!(wm_lay.scroll_thumb.is_some());
         assert!(wm_lay.edits.is_empty());
-        assert_eq!(wm_lay.rows.len(), 13);
+        assert_eq!(wm_lay.rows.len(), 14);
         (*host).state.draft.watermark.pattern = "Internal {date}".into();
         (*host).state.draft.watermark.position = 0;
         // Toggle Beautify switch OFF: keeps saved template fields intact while setting enabled=false.
@@ -267,13 +270,16 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             .as_ref()
             .is_some_and(|t| !t.enabled));
 
-        // Interactions tab: pure gesture/action mapping (Double-click pin).
+        // Interactions tab: pin double-click and default capture action.
         (*host).switch_page(hwnd, Page::Interactions);
         let ilay = compute_layout(&(*host).state, client, host.dpi);
-        assert_eq!(ilay.rows.len(), 1);
+        assert_eq!(ilay.rows.len(), 2);
         assert!(ilay.rect_of(Hit::DblClickSelect).is_some());
         assert!(ilay.rect_of(Hit::RedactToggle).is_none());
         assert!(ilay.rect_of(Hit::EdgeHideToggle).is_none());
+        (*host).handle_hit(hwnd, Hit::QaAfterQuickAccess, RECT::default());
+        let _ = render_pixels(hwnd);
+        (*host).handle_hit(hwnd, Hit::QaAfterPin, RECT::default());
         (*host)
             .state
             .draft

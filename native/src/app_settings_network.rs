@@ -8,6 +8,12 @@ const LOG_KEY: &str = "logLevel";
 const CLOSE_TO_TRAY_KEY: &str = "closeToTray";
 const AUTO_UPDATE_KEY: &str = "autoUpdate";
 const INTERACTION_EXTRAS_KEY: &str = "interactionExtras";
+const QUICK_ACCESS_KEY: &str = "quickAccess";
+const AUTO_ZOOM_KEY: &str = "autoZoom";
+const LONG_CAPTURE_KEY: &str = "longCapture";
+const STEP_CAPTURE_KEY: &str = "stepCapture";
+const VAULT_EXPORT_KEY: &str = "vaultExport";
+const AI_VISION_KEY: &str = "aiVision";
 pub const MAX_PROXY_ADDRESS_LEN: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -113,6 +119,12 @@ pub struct LocalRuntimePrefs {
     pub close_to_tray: bool,
     pub auto_update: bool,
     pub interactions: otter_core::wave2_prefs::InteractionExtras,
+    pub quick_access: otter_core::wave3_prefs::QuickAccessPrefs,
+    pub auto_zoom: otter_core::wave3_prefs::AutoZoomPrefs,
+    pub long_capture: otter_core::wave3_prefs::LongCapturePrefs,
+    pub step_capture: otter_core::wave3_prefs::StepCapturePrefs,
+    pub vault_export: otter_core::wave3_prefs::VaultExportPrefs,
+    pub ai_vision: otter_core::wave3_prefs::AiVisionPrefs,
 }
 
 impl Default for LocalRuntimePrefs {
@@ -123,13 +135,25 @@ impl Default for LocalRuntimePrefs {
             close_to_tray: true,
             auto_update: false,
             interactions: Default::default(),
+            quick_access: Default::default(),
+            auto_zoom: Default::default(),
+            long_capture: Default::default(),
+            step_capture: Default::default(),
+            vault_export: Default::default(),
+            ai_vision: Default::default(),
         }
     }
 }
 
 impl LocalRuntimePrefs {
     pub fn validate(&self) -> Result<(), String> {
-        self.proxy.validate()
+        self.proxy.validate()?;
+        self.quick_access.validate().map_err(str::to_owned)?;
+        self.auto_zoom.validate().map_err(str::to_owned)?;
+        self.long_capture.validate().map_err(str::to_owned)?;
+        self.step_capture.validate().map_err(str::to_owned)?;
+        self.vault_export.validate().map_err(str::to_owned)?;
+        self.ai_vision.validate().map_err(str::to_owned)
     }
 }
 
@@ -200,6 +224,118 @@ impl Document {
         Ok(())
     }
 
+    pub fn quick_access_prefs(&self) -> Result<otter_core::wave3_prefs::QuickAccessPrefs, String> {
+        let prefs: otter_core::wave3_prefs::QuickAccessPrefs = match self.root.get(QUICK_ACCESS_KEY)
+        {
+            None => Default::default(),
+            Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string())?,
+        };
+        prefs.validate().map_err(str::to_owned)?;
+        Ok(prefs)
+    }
+
+    pub fn set_quick_access_prefs(
+        &mut self,
+        prefs: otter_core::wave3_prefs::QuickAccessPrefs,
+    ) -> Result<(), String> {
+        prefs.validate().map_err(str::to_owned)?;
+        otter_core::btree::raw_put(&mut self.root, QUICK_ACCESS_KEY, raw_value(&prefs)?);
+        Ok(())
+    }
+
+    pub fn auto_zoom_prefs(&self) -> Result<otter_core::wave3_prefs::AutoZoomPrefs, String> {
+        let prefs: otter_core::wave3_prefs::AutoZoomPrefs = match self.root.get(AUTO_ZOOM_KEY) {
+            None => Default::default(),
+            Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string())?,
+        };
+        prefs.validate().map_err(str::to_owned)?;
+        Ok(prefs)
+    }
+
+    pub fn set_auto_zoom_prefs(
+        &mut self,
+        prefs: otter_core::wave3_prefs::AutoZoomPrefs,
+    ) -> Result<(), String> {
+        prefs.validate().map_err(str::to_owned)?;
+        otter_core::btree::raw_put(&mut self.root, AUTO_ZOOM_KEY, raw_value(&prefs)?);
+        Ok(())
+    }
+
+    pub fn long_capture_prefs(&self) -> Result<otter_core::wave3_prefs::LongCapturePrefs, String> {
+        let prefs: otter_core::wave3_prefs::LongCapturePrefs = match self.root.get(LONG_CAPTURE_KEY)
+        {
+            None => Default::default(),
+            Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string())?,
+        };
+        prefs.validate().map_err(str::to_owned)?;
+        Ok(prefs)
+    }
+
+    pub fn set_long_capture_prefs(
+        &mut self,
+        prefs: otter_core::wave3_prefs::LongCapturePrefs,
+    ) -> Result<(), String> {
+        prefs.validate().map_err(str::to_owned)?;
+        otter_core::btree::raw_put(&mut self.root, LONG_CAPTURE_KEY, raw_value(&prefs)?);
+        Ok(())
+    }
+
+    pub fn step_capture_prefs(&self) -> Result<otter_core::wave3_prefs::StepCapturePrefs, String> {
+        let prefs: otter_core::wave3_prefs::StepCapturePrefs = match self.root.get(STEP_CAPTURE_KEY)
+        {
+            None => Default::default(),
+            Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string())?,
+        };
+        prefs.validate().map_err(str::to_owned)?;
+        Ok(prefs)
+    }
+
+    pub fn set_step_capture_prefs(
+        &mut self,
+        prefs: otter_core::wave3_prefs::StepCapturePrefs,
+    ) -> Result<(), String> {
+        prefs.validate().map_err(str::to_owned)?;
+        otter_core::btree::raw_put(&mut self.root, STEP_CAPTURE_KEY, raw_value(&prefs)?);
+        Ok(())
+    }
+
+    pub fn vault_export_prefs(&self) -> Result<otter_core::wave3_prefs::VaultExportPrefs, String> {
+        let prefs: otter_core::wave3_prefs::VaultExportPrefs = match self.root.get(VAULT_EXPORT_KEY)
+        {
+            None => Default::default(),
+            Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string())?,
+        };
+        prefs.validate().map_err(str::to_owned)?;
+        Ok(prefs)
+    }
+
+    pub fn set_vault_export_prefs(
+        &mut self,
+        prefs: otter_core::wave3_prefs::VaultExportPrefs,
+    ) -> Result<(), String> {
+        prefs.validate().map_err(str::to_owned)?;
+        otter_core::btree::raw_put(&mut self.root, VAULT_EXPORT_KEY, raw_value(&prefs)?);
+        Ok(())
+    }
+
+    pub fn ai_vision_prefs(&self) -> Result<otter_core::wave3_prefs::AiVisionPrefs, String> {
+        let prefs: otter_core::wave3_prefs::AiVisionPrefs = match self.root.get(AI_VISION_KEY) {
+            None => Default::default(),
+            Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string())?,
+        };
+        prefs.validate().map_err(str::to_owned)?;
+        Ok(prefs)
+    }
+
+    pub fn set_ai_vision_prefs(
+        &mut self,
+        prefs: otter_core::wave3_prefs::AiVisionPrefs,
+    ) -> Result<(), String> {
+        prefs.validate().map_err(str::to_owned)?;
+        otter_core::btree::raw_put(&mut self.root, AI_VISION_KEY, raw_value(&prefs)?);
+        Ok(())
+    }
+
     pub fn local_runtime_prefs(&self) -> Result<LocalRuntimePrefs, String> {
         Ok(LocalRuntimePrefs {
             proxy: self.network_proxy()?,
@@ -207,89 +343,33 @@ impl Document {
             close_to_tray: self.close_to_tray()?,
             auto_update: self.auto_update()?,
             interactions: self.interaction_extras()?,
+            quick_access: self.quick_access_prefs()?,
+            auto_zoom: self.auto_zoom_prefs()?,
+            long_capture: self.long_capture_prefs()?,
+            step_capture: self.step_capture_prefs()?,
+            vault_export: self.vault_export_prefs()?,
+            ai_vision: self.ai_vision_prefs()?,
         })
     }
 
     pub fn set_local_runtime_prefs(&mut self, prefs: LocalRuntimePrefs) -> Result<(), String> {
+        // A rejected later section must not leave unrelated preference changes behind.
+        prefs.validate()?;
         self.set_network_proxy(prefs.proxy)?;
         self.set_log_level(prefs.log_level)?;
         self.set_close_to_tray(prefs.close_to_tray)?;
         self.set_auto_update(prefs.auto_update)?;
         self.set_interaction_extras(prefs.interactions)?;
+        self.set_quick_access_prefs(prefs.quick_access)?;
+        self.set_auto_zoom_prefs(prefs.auto_zoom)?;
+        self.set_long_capture_prefs(prefs.long_capture)?;
+        self.set_step_capture_prefs(prefs.step_capture)?;
+        self.set_vault_export_prefs(prefs.vault_export)?;
+        self.set_ai_vision_prefs(prefs.ai_vision)?;
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_proxy_credentials_and_invalid_authorities_even_when_inactive() {
-        for mode in [ProxyMode::Custom, ProxyMode::System, ProxyMode::Disabled] {
-            for address in [
-                "user:secret@example.com:443",
-                "host/path:80",
-                "host:0",
-                "host:+1",
-                "host:65536",
-                "host:80\r",
-                "::1:80",
-                "1.2.3.999:80",
-            ] {
-                let mut doc = Document::decode(b"{}").unwrap();
-                let bad = ProxySettings {
-                    mode,
-                    address: address.into(),
-                    ..Default::default()
-                };
-                assert!(doc.set_network_proxy(bad).is_err());
-                assert_eq!(doc.network_proxy().unwrap(), ProxySettings::default());
-            }
-        }
-        for address in ["[::1]:3128", "localhost:1080", "my-proxy.test:8443"] {
-            assert!(ProxySettings {
-                mode: ProxyMode::Custom,
-                address: address.into(),
-                ..Default::default()
-            }
-            .validate()
-            .is_ok());
-        }
-    }
-
-    #[test]
-    fn network_proxy_and_log_level_round_trip_and_reject_invalid_custom_address() {
-        let mut doc = Document::decode(br#"{"foreign":{"keep":true}}"#).unwrap();
-        assert_eq!(doc.network_proxy().unwrap(), ProxySettings::default());
-        assert_eq!(doc.log_level().unwrap(), LogLevel::Info);
-        assert!(doc.close_to_tray().unwrap());
-        assert!(!doc.auto_update().unwrap());
-
-        let custom = ProxySettings {
-            mode: ProxyMode::Custom,
-            protocol: ProxyProtocol::Socks5,
-            address: "127.0.0.1:7890".into(),
-        };
-        doc.set_local_runtime_prefs(LocalRuntimePrefs {
-            proxy: custom.clone(),
-            log_level: LogLevel::Debug,
-            close_to_tray: false,
-            auto_update: true,
-            interactions: Default::default(),
-        })
-        .unwrap();
-        let reloaded = Document::decode(&doc.encode().unwrap()).unwrap();
-        assert_eq!(reloaded.network_proxy().unwrap(), custom);
-        assert_eq!(reloaded.log_level().unwrap(), LogLevel::Debug);
-        assert!(!reloaded.close_to_tray().unwrap());
-        assert!(reloaded.auto_update().unwrap());
-
-        let bad = ProxySettings {
-            mode: ProxyMode::Custom,
-            protocol: ProxyProtocol::Http,
-            address: "no-port".into(),
-        };
-        assert!(doc.set_network_proxy(bad).is_err());
-    }
-}
+#[path = "app_settings_network_tests.rs"]
+mod tests;

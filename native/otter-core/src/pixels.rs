@@ -17,6 +17,10 @@ pub(crate) fn available() -> usize {
     DECODED_PIXEL_LIMIT - DECODED.used()
 }
 
+pub fn used() -> usize {
+    DECODED.used()
+}
+
 #[derive(Debug)]
 pub struct Storage {
     bytes: Vec<u8>,

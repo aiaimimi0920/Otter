@@ -14,9 +14,10 @@ use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
 pub(super) unsafe fn paint_cache(c: &TabTextCtx<'_>, state: &PrefsState) {
     let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);
-    if rows.len() < 4 {
+    if rows.len() < 5 {
         return;
     }
+    super::preferences_quick_access::paint_cache(c, state, rows[4]);
     let stats = &state.draft.storage_stats;
     let clears = state.draft.storage_clears;
     let draw_stat = |row: RECT, title: &str, stat: &str| {

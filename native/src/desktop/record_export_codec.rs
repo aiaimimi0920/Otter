@@ -4,9 +4,13 @@
 mod export_sink;
 #[path = "record_export_plan_encode.rs"]
 mod plan_encode;
+use super::render;
 use export_sink::Sink;
 
-use otter_core::{record_timecode::ScalePreset, record_timeline_edits::TimelinePlan};
+use otter_core::{
+    record_auto_zoom::ZoomPlan, record_timecode::ScalePreset, record_timeline_edits::TimelinePlan,
+    record_video_beautify::VideoBeautifyConfig,
+};
 use otter_media::record_frame_scale::decode_scaled_bgra;
 use otter_runtime::{
     pixels::{self, Pixels},
@@ -48,6 +52,10 @@ pub(in crate::desktop) struct Choice {
     pub scale: ScalePreset,
     pub strip_audio: bool,
     pub plan: Option<TimelinePlan>,
+    pub zoom: ZoomPlan,
+    pub pip_shrink: bool,
+    pub pip_edit: otter_core::record_webcam_pip::PipEdit,
+    pub beautify: VideoBeautifyConfig,
 }
 
 impl Choice {
@@ -58,7 +66,28 @@ impl Choice {
             scale: ScalePreset::Original,
             strip_audio: false,
             plan: None,
+            zoom: ZoomPlan::empty(),
+            pip_shrink: true,
+            pip_edit: Default::default(),
+            beautify: VideoBeautifyConfig::default(),
         }
+    }
+
+    pub(super) fn effects(&self, cursor_hidden: bool) -> super::render::ExportEffects {
+        super::render::ExportEffects {
+            zoom: self.zoom,
+            beautify: self.beautify,
+            pip_shrink: self.pip_shrink,
+            pip_edit: self.pip_edit,
+            cursor_hidden,
+        }
+    }
+
+    pub fn has_visual_effects(&self, source: &Recording) -> bool {
+        !self.zoom.is_empty()
+            || self.beautify.enabled
+            || source.has_webcam_overlay()
+            || (source.cursor_hidden() && source.pointer_log().is_some())
     }
 }
 
@@ -113,10 +142,12 @@ pub(in crate::desktop) fn encode(
     stop: &AtomicBool,
 ) -> io::Result<()> {
     let has_edits = choice.plan.is_some_and(|p| !p.is_empty());
+    let has_fx = choice.has_visual_effects(&source);
     if source.direct_mp4() {
         if choice.format != Format::Mp4
             || choice.range.is_some()
             || has_edits
+            || has_fx
             || choice.scale != ScalePreset::Original
         {
             return Err(io::Error::other(
@@ -127,6 +158,17 @@ pub(in crate::desktop) fn encode(
     }
     prepare_source(&mut source, out, stop)?;
     let raw_audio = source.take_audio();
+    let cursor_hidden = source.cursor_hidden();
+    let pointer_log = if has_fx {
+        source.take_pointer_log()
+    } else {
+        None
+    };
+    let webcam_track = if has_fx {
+        source.take_webcam_overlay()
+    } else {
+        None
+    };
     let audio = if choice.format != Format::Mp4 {
         if raw_audio.is_some() && !choice.strip_audio {
             return Err(io::Error::other("audio grant requires MP4"));
@@ -138,6 +180,7 @@ pub(in crate::desktop) fn encode(
     if choice.format == Format::Webp
         && choice.range.is_none()
         && !has_edits
+        && !has_fx
         && choice.scale == ScalePreset::Original
     {
         return copy_recording(&mut source, out, stop);
@@ -156,14 +199,23 @@ pub(in crate::desktop) fn encode(
     {
         return Err(io::Error::other("invalid recording timeline"));
     }
+    let fx_meta = has_fx.then_some(plan_encode::FxMeta {
+        cursor_hidden,
+        pointer_log,
+        webcam_track,
+    });
     if let Some(plan) = choice.plan.filter(|p| !p.is_empty()) {
-        return plan_encode::encode_planned(dec, out, choice, plan, audio, fps, duration, stop);
+        return plan_encode::encode_planned(
+            dec, out, choice, plan, audio, fx_meta, fps, duration, stop,
+        );
     }
     // The browser delay floor applies to unedited exports too (e.g. 60 fps).
     if choice.format == Format::Gif {
         let [a, b] = choice.range.unwrap_or([0, duration as u32]);
         let plan = TimelinePlan::new(a, b);
-        return plan_encode::encode_planned(dec, out, choice, plan, audio, fps, duration, stop);
+        return plan_encode::encode_planned(
+            dec, out, choice, plan, audio, fx_meta, fps, duration, stop,
+        );
     }
-    plan_encode::encode_trimmed(dec, out, choice, audio, fps, duration, stop)
+    plan_encode::encode_trimmed(dec, out, choice, audio, fx_meta, fps, duration, stop)
 }

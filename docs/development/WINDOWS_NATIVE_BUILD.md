@@ -18,6 +18,25 @@ an installed nightly toolchain; `test:nextest`, `test:full` and `verify:local` r
 Ordinary builds require neither. Select focused regressions by their actual owning crate
 to avoid zero matches after tests move:
 
+### Fast local hand-test build (not release evidence)
+
+For everyday functional hand-testing, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native-local-fast.ps1` (pass `-Timings` when recording Cargo HTML timings).
+Use `-PlanOnly` to inspect the explicit Cargo command and output locations first.
+Only the Windows local application data folder's `Otter\DevBuildCache` subtree
+on C: is accepted for `-TargetDirectory`. Repository paths must be absolute on C:.
+Keep it private to this user. Reparse points on the checked paths are rejected;
+the checks do not protect against concurrent replacement by an untrusted writer.
+Automatic jobs fall from six to three with competing compilers, less than 6 GiB
+available memory or an unavailable memory reading. Explicit `-Jobs 1..6` overrides this.
+The local-fast profile uses a separate reusable cache under LOCALAPPDATA, incremental
+compilation, optimized build scripts/proc-macros, `line-tables-only` host panic locations,
+and 16 code generation units, without cross-crate full LTO or symbol stripping. The initial
+cold build can still be expensive; subsequent edits benefit from the warm cache.
+The EXE and companion Live DLL remain together. Exit any previous local-fast instance
+before rebuilding. Never run concurrent Cargo builds on the same target cache. This path does not package,
+certify performance or change the existing release and CI quality gates; continue to
+use the documented release candidate path for formal package and runtime verification.
+
 The product CI uses a pinned Nextest runner (`profile = ci`) with process isolation: pure library,
 layout, codec and protocol cases run concurrently across runner cores, while desktop/window/clipboard/UIA
 cases serialize in `win32-serial`. Daily pushes, pull requests and ordinary releases run the `slim`

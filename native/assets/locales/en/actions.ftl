@@ -38,7 +38,9 @@ review-no-match = No matches in cached OCR lines. Sensitive information may stil
 review-no-ocr = Not scanned: no valid OCR lines for this image. Check it manually or use Recognize without copying in the OCR menu if available.
 review-manual-check = { $reason }
     Forced redaction is on. Have you checked the whole image and covered sensitive information? Yes continues with the flattened image only.
-capture-size-more = Z More
+capture-size-more = Z: More
+capture-size-quick = Z: More  Q: Card
+capture-size-quick-on = Z: More  Q: Card ✓
 action-shortcut-settings = Configure shortcuts in Loom…
 action-shortcut-settings-guide = Connect this Otter device to Loom. In Loom, open Settings → Otter → Shortcuts, choose this device, and apply the bindings. Otter keeps its last saved bindings when disconnected.
 action-shortcut-import-conflict = Shortcut settings differ from this profile. Change shortcuts through Loom, not by importing a naming file.

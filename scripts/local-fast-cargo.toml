@@ -1,0 +1,15 @@
+# Explicit local-only Cargo profile. Never apply to public or release-validation builds.
+[profile.local-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = "none"
+
+[profile.local-fast.build-override]
+opt-level = 3
+debug = 0
+
+[profile.local-fast.package.otter-native]
+opt-level = "z"
+debug = "line-tables-only"

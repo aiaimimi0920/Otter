@@ -8,9 +8,19 @@ impl Application {
         crate::desktop::capture_countdown::cancel();
         crate::desktop::silent_ocr_job::shutdown();
         crate::desktop::local_ocr_job::shutdown();
+        crate::desktop::inpaint_job::shutdown();
+        crate::desktop::sop_capture_session::shutdown();
+        crate::desktop::sop_review_window::shutdown();
+        self.record_studio.shutdown();
+        self.long_recorder.shutdown();
+        if let Some(mut ipc) = self.cli_ipc.take() {
+            ipc.shutdown();
+        }
         crate::desktop::silent_quick_save::shutdown();
+        crate::desktop::vault_export::shutdown();
         unsafe {
             crate::desktop::silent_capture_toast::shutdown();
+            crate::desktop::quick_access_dock::shutdown();
             crate::desktop::desktop_icons::restore_on_shutdown();
             self.restore_switch_hidden_ungrouped();
             self.chrome.close();

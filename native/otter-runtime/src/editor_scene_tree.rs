@@ -181,6 +181,8 @@ pub fn default_tool_label(stroke: &Stroke) -> String {
         Tool::Magnifier => "Magnifier".into(),
         Tool::SpotRect | Tool::SpotRounded | Tool::SpotEllipse => "Spotlight".into(),
         Tool::Pan | Tool::Select | Tool::Eraser => "Node".into(),
+        Tool::MagicEraser => "Magic Eraser".into(),
+        Tool::Simplify => "Simplify".into(),
     }
 }
 

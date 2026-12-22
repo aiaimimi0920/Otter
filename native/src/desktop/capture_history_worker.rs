@@ -110,10 +110,17 @@ impl Task {
             )),
             Self::Vectors(sync) => {
                 let never = AtomicBool::new(false);
-                let result = history::vectors::encode_editor(&sync.editor, &never).map(|bytes| {
-                    let digest = bytes.as_deref().map(history::originals::digest);
-                    (digest, bytes)
-                });
+                let result = sync
+                    .local_text
+                    .map(|table| table.history_fields())
+                    .transpose()
+                    .and_then(|fields| {
+                        history::vectors::encode_editor(&sync.editor, fields.as_deref(), &never)
+                    })
+                    .map(|bytes| {
+                        let digest = bytes.as_deref().map(history::originals::digest);
+                        (digest, bytes)
+                    });
                 Output::Vectors {
                     key: sync.key,
                     result,

@@ -10,7 +10,6 @@ pub(super) unsafe fn assert_half_source_estimate(h: HWND, bytes: u64) {
         &[
             ("selected", "150".into()),
             ("total", "300".into()),
-            ("bytes", bytes.to_string().into()),
             ("estimate", bytes.div_ceil(2).to_string().into()),
         ],
     );

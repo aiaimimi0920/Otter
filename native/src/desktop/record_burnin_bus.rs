@@ -6,6 +6,13 @@ use otter_core::{
 };
 use std::sync::{atomic::AtomicU64, Mutex};
 
+#[derive(Default)]
+struct CaptureTelemetry {
+    log: otter_core::record_pointer_log::PointerLog,
+    // Frame-local bookkeeping only. The exported log contains pan times, never origins.
+    previous_origin: Option<[i32; 2]>,
+}
+
 pub(in crate::desktop::record_entry) struct BurninBus {
     pub(in crate::desktop::record_entry) state: Mutex<BurninState>,
     pub(in crate::desktop::record_entry) ripples_enabled: AtomicBool,
@@ -18,6 +25,9 @@ pub(in crate::desktop::record_entry) struct BurninBus {
     consumed_cursor: AtomicU64,
     pub(in crate::desktop::record_entry) window_relative: AtomicBool,
     pub(in crate::desktop::record_entry) follow_hotkey: AtomicBool,
+    pub(in crate::desktop::record_entry) telemetry_enabled: AtomicBool,
+    telemetry: Mutex<CaptureTelemetry>,
+    pending_clicks: Mutex<Vec<(f32, f32, RippleButton, bool)>>,
     excluded_hwnds: Mutex<[isize; 8]>,
 }
 
@@ -34,6 +44,9 @@ impl Default for BurninBus {
             consumed_cursor: AtomicU64::new(0),
             window_relative: AtomicBool::new(false),
             follow_hotkey: AtomicBool::new(false),
+            telemetry_enabled: AtomicBool::new(false),
+            telemetry: Mutex::default(),
+            pending_clicks: Mutex::new(Vec::new()),
             excluded_hwnds: Mutex::new([0; 8]),
         }
     }
@@ -52,10 +65,91 @@ impl BurninBus {
         }
     }
 
+    pub(in crate::desktop::record_entry) fn reset_telemetry(
+        &self,
+        viewport: [u32; 2],
+        enabled: bool,
+    ) {
+        self.telemetry_enabled.store(enabled, Ordering::Release);
+        if let Ok(mut log) = self.telemetry.lock() {
+            *log = CaptureTelemetry {
+                log: otter_core::record_pointer_log::PointerLog::new(viewport),
+                previous_origin: None,
+            };
+        }
+        if let Ok(mut q) = self.pending_clicks.lock() {
+            q.clear();
+        }
+    }
+
+    pub(in crate::desktop::record_entry) fn flush_telemetry(
+        &self,
+        active_ms: u32,
+        last_cursor: Option<(f32, f32)>,
+        origin: [i32; 2],
+        fit: Option<&window_capture::FitMap>,
+    ) {
+        if !self.telemetry_enabled.load(Ordering::Acquire) || self.paused.load(Ordering::Acquire) {
+            return;
+        }
+        let clicks = self
+            .pending_clicks
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+        if let Ok(mut capture) = self.telemetry.lock() {
+            if capture
+                .previous_origin
+                .replace(origin)
+                .is_some_and(|prior| prior != origin)
+            {
+                capture.log.mark_pan(active_ms);
+            }
+            let log = &mut capture.log;
+            let [w, h] = log.viewport;
+            let inside =
+                |&(x, y): &(f32, f32)| (0.0..w as f32).contains(&x) && (0.0..h as f32).contains(&y);
+            if let Some((cx, cy)) = last_cursor.filter(inside) {
+                let _ = log.push_sample(active_ms, cx, cy);
+            }
+            for (cx, cy, btn, down) in clicks {
+                let (cx, cy) = if let Some(map) = fit {
+                    let [w, h] = map.source_size();
+                    if !(0.0..w as f32).contains(&cx) || !(0.0..h as f32).contains(&cy) {
+                        continue;
+                    }
+                    Self::to_canvas(map, cx, cy)
+                } else {
+                    (cx - origin[0] as f32, cy - origin[1] as f32)
+                };
+                if !inside(&(cx, cy)) {
+                    continue;
+                }
+                let _ = log.push_click(active_ms, cx, cy, btn, down);
+            }
+        }
+    }
+
+    pub(in crate::desktop::record_entry) fn take_telemetry(
+        &self,
+    ) -> Option<otter_core::record_pointer_log::PointerLog> {
+        self.telemetry_enabled.store(false, Ordering::Release);
+        if let Ok(mut q) = self.pending_clicks.lock() {
+            q.clear();
+        }
+        let log = self
+            .telemetry
+            .lock()
+            .ok()
+            .map(|mut l| std::mem::take(&mut *l).log)?;
+        (!log.is_empty()).then_some(log)
+    }
+
     pub(in crate::desktop::record_entry) fn record_cursor_screen(&self, pt: POINT) {
         if self.paused.load(Ordering::Acquire)
             || !(self.ripples_enabled.load(Ordering::Acquire)
-                || self.keycast_enabled.load(Ordering::Acquire))
+                || self.keycast_enabled.load(Ordering::Acquire)
+                || self.telemetry_enabled.load(Ordering::Acquire))
         {
             return;
         }
@@ -104,6 +198,15 @@ impl BurninBus {
                 } else {
                     st.release_button(button, now_ms);
                 }
+                if self.telemetry_enabled.load(Ordering::Acquire) {
+                    // Project at frame admission, like ripples: follow can move between
+                    // this hook and the capture. Window gestures are already local.
+                    if let Ok(mut q) = self.pending_clicks.lock() {
+                        if q.len() < 128 {
+                            q.push((x, y, button, down));
+                        }
+                    }
+                }
             }
         }
     }
@@ -112,6 +215,9 @@ impl BurninBus {
         if let Ok(mut st) = self.state.lock() {
             self.discard_cursor();
             st.clear();
+            if let Ok(mut q) = self.pending_clicks.lock() {
+                q.clear();
+            }
         }
     }
 
@@ -154,25 +260,36 @@ impl BurninBus {
                 if self.paused.load(Ordering::Acquire) {
                     return BurninSnapshot::default();
                 }
-                let (r, k) = (
+                let (r, k, tel) = (
                     self.ripples_enabled.load(Ordering::Acquire),
                     self.keycast_enabled.load(Ordering::Acquire),
+                    self.telemetry_enabled.load(Ordering::Acquire),
                 );
-                if r || k {
+                if r || k || tel {
                     if let Some((wx, wy)) =
                         self.consume_cursor().and_then(|pt| self.gesture_coords(pt))
                     {
                         st.update_cursor(wx, wy);
                     }
                 }
-                st.snapshot_at(
+                let snap = st.snapshot_at(
                     now_ms,
                     [origin[0] as f32, origin[1] as f32],
                     dpi_scale,
                     r,
                     k,
-                )
+                );
+                snap
             },
+        )
+    }
+
+    fn to_canvas(map: &window_capture::FitMap, px: f32, py: f32) -> (f32, f32) {
+        let [sw, sh] = map.source_size();
+        let ([x, y], [w, h]) = map.content();
+        (
+            x as f32 + px * w as f32 / sw as f32,
+            y as f32 + py * h as f32 / sh as f32,
         )
     }
 
@@ -181,9 +298,7 @@ impl BurninBus {
         map: &window_capture::FitMap,
     ) {
         let [sw, sh] = map.source_size();
-        let ([x, y], [w, h]) = map.content();
-        let (sx, sy) = (w as f32 / sw as f32, h as f32 / sh as f32);
-        let to_canvas = |px: f32, py: f32| (x as f32 + px * sx, y as f32 + py * sy);
+        let to_canvas = |px: f32, py: f32| Self::to_canvas(map, px, py);
         snapshot
             .ripples
             .retain(|r| (0.0..sw as f32).contains(&r.x) && (0.0..sh as f32).contains(&r.y));
@@ -346,5 +461,34 @@ mod tests {
             Some((90.0, 60.0))
         );
         assert!(!bus.contains(POINT { x: 0, y: -50 }));
+        // Match record_worker_compose: WGC gestures are already local, while
+        // desktop regions supply their current signed origin to the snapshot.
+        for (window, origin) in [(true, [0, 0]), (false, [-1920, -1080])] {
+            bus.window_relative.store(window, Ordering::Release);
+            bus.reset_telemetry([1920, 1080], true);
+            bus.record_button(POINT { x: -1820, y: -1010 }, RippleButton::Left, true, 70);
+            bus.record_cursor_screen(POINT { x: -1830, y: -1020 });
+            let sample = bus.snapshot_at(80, origin, 1.).last_cursor;
+            bus.flush_telemetry(80, sample, origin, None);
+            let log = bus.take_telemetry().unwrap();
+            assert_eq!(log.sample_raw(80), Some((90., 60.)), "window={window}");
+            assert_eq!(log.clicks().len(), 1);
+            assert_eq!((log.clicks()[0].x, log.clicks()[0].y), (100., 70.));
+        }
+        bus.reset_telemetry([1920, 1080], true);
+        bus.flush_telemetry(0, None, [-1920, -1080], None);
+        bus.record_button(POINT { x: -1800, y: -980 }, RippleButton::Left, true, 1);
+        bus.pause(true);
+        bus.pause(false);
+        bus.record_button(POINT { x: -1910, y: -980 }, RippleButton::Left, true, 2);
+        bus.record_button(POINT { x: -1820, y: -1010 }, RippleButton::Left, true, 3);
+        let origin = [-1880, -1060];
+        let sample = bus.snapshot_at(80, origin, 1.).last_cursor;
+        bus.flush_telemetry(80, sample, origin, None);
+        let log = bus.take_telemetry().unwrap();
+        assert_eq!(log.sample_raw(80), Some((60., 50.)));
+        assert_eq!(log.clicks().len(), 1);
+        assert_eq!((log.clicks()[0].x, log.clicks()[0].y), (60., 50.));
+        assert!(otter_core::record_auto_zoom::ZoomPlan::auto_cluster(&log, 2000, 1.8).is_empty());
     }
 }

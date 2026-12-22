@@ -9,13 +9,25 @@ mod palette_tests;
 #[path = "application_paste_target.rs"]
 mod paste_target;
 
+#[cfg(test)]
+#[path = "otter_cli_pin_tests.rs"]
+mod otter_cli_pin;
+
 impl Application {
-    pub(super) unsafe fn add_prepared(
+    pub(in crate::desktop) unsafe fn add_prepared(
         &mut self,
         pins: Vec<super::super::open_image::PreparedDocument>,
         visible: bool,
     ) -> Result<()> {
-        self.add_prepared_with(pins, visible, |app, state, observe, frame| {
+        self.add_grouped(pins, visible, None)
+    }
+    pub(in crate::desktop) unsafe fn add_grouped(
+        &mut self,
+        pins: Vec<super::super::open_image::PreparedDocument>,
+        visible: bool,
+        group: Option<String>,
+    ) -> Result<()> {
+        self.stage_import(pins, visible, group, |app, state, observe, frame| {
             if let Some(frame) = frame {
                 app.prepare_window_at(state, observe, frame)
             } else {
@@ -23,10 +35,25 @@ impl Application {
             }
         })
     }
+    #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
     pub(super) unsafe fn add_prepared_with(
+        &mut self,
+        pins: Vec<super::super::open_image::PreparedDocument>,
+        visible: bool,
+        prepare: impl FnMut(
+            &Self,
+            State,
+            bool,
+            Option<crate::pin_geometry::PinRect>,
+        ) -> Result<DocumentWindow>,
+    ) -> Result<()> {
+        self.stage_import(pins, visible, None, prepare)
+    }
+    unsafe fn stage_import(
         &mut self,
         mut pins: Vec<super::super::open_image::PreparedDocument>,
         visible: bool,
+        group: Option<String>,
         mut prepare: impl FnMut(
             &Self,
             State,
@@ -138,7 +165,34 @@ impl Application {
                     format!("Cannot register imported workspace units: {error:?}"),
                 )
             })?;
+        // Group membership is part of admission, before visibility or history publication.
+        let grouped = group.is_some();
+        if let Some(name) = group {
+            let units: Vec<_> = staged.iter().map(|doc| doc.state.unit_id.clone()).collect();
+            let matches: Vec<_> = self
+                .workspace
+                .groups()
+                .iter()
+                .filter(|g| g.name == name)
+                .cloned()
+                .collect();
+            let result = match matches.as_slice() {
+                [] => self.create_group_for(&units, name, false),
+                [g] if !g.hidden && !g.locked => self.assign_targets_to_group(&units, &g.id),
+                _ => Err(Error::new(
+                    E_INVALIDARG,
+                    "Ambiguous, hidden or locked pin group",
+                )),
+            };
+            if let Err(e) = result {
+                self.workspace.retain_units(|id| !units.contains(id));
+                return Err(e);
+            }
+        }
         self.documents.extend(staged);
+        if grouped {
+            self.sync_groups();
+        }
         for (document, ((captured, _, ordinary, _), region)) in self.documents[start..]
             .iter()
             .zip(presentation.iter().zip(regions))

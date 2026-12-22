@@ -236,6 +236,12 @@ impl Batch {
                 .ok_or_else(unavailable)?;
                 match crate::capture_history::vectors::restore_editor(&bytes, &pin.image, cancel) {
                     Ok(editor) => {
+                        pin.history_text =
+                            crate::desktop::translation_overrides::Table::from_history(
+                                &bytes,
+                                [pin.image.width, pin.image.height],
+                            )
+                            .map_err(|_| unavailable())?;
                         pin.editable = Some(crate::desktop::clipboard_editable::Prepared {
                             fresh_text: false,
                             editor,

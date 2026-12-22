@@ -47,6 +47,7 @@ fn prepare(
         solid_mask: None,
         serial_arrow_tip: None,
         lens: None,
+        inpaint: None,
         group_id: None,
     })
 }

@@ -142,6 +142,16 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
     },
     Entry {
         category: Category::Capture,
+        label_key: "shortcut-action-capture-quick-access",
+        kind: BindingKind::Global("capture.quick-access"),
+    },
+    Entry {
+        category: Category::Capture,
+        label_key: "shortcut-action-capture-tutorial",
+        kind: BindingKind::Global("capture.tutorial"),
+    },
+    Entry {
+        category: Category::Capture,
         label_key: "shortcut-action-capture-record",
         kind: BindingKind::Global("capture.record"),
     },
@@ -185,6 +195,11 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         category: Category::Sticker,
         label_key: "shortcut-action-pin-group-new",
         kind: BindingKind::Pin("pin.group-new"),
+    },
+    Entry {
+        category: Category::Sticker,
+        label_key: "shortcut-action-pin-export-vault",
+        kind: BindingKind::Pin("pin.export-vault"),
     },
     Entry {
         category: Category::Sticker,

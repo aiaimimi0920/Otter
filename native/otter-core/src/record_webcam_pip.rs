@@ -129,6 +129,94 @@ fn rasterize_pip(
     }
 }
 
+pub fn pip_scale_for_zoom(zoom: f32) -> f32 {
+    let z = zoom.clamp(1.0, 3.0);
+    if z <= 1.05 {
+        1.0
+    } else {
+        let t = ((z - 1.05) / 0.45).clamp(0.0, 1.0);
+        1.0 - 0.20 * t
+    }
+}
+
+/// Return the exact painted bounds for the editor's hit-test, including auto-shrink.
+#[allow(clippy::too_many_arguments)]
+pub fn composite_edited_pip(
+    bgra: &mut [u8],
+    canvas: [u32; 2],
+    output: [u32; 2],
+    src: (&[u8], u32),
+    style: PipStyle,
+    anchor: (f32, f32),
+    vu: u16,
+    zoom: f32,
+    edit: PipEdit,
+) -> Option<PipPlacement> {
+    let valid = |[w, h]: [u32; 2]| w.min(h) > 0 && w.max(h) <= 65536;
+    if !valid(canvas)
+        || !valid(output)
+        || !(1..=512).contains(&src.1)
+        || bgra.len() != canvas[0] as usize * canvas[1] as usize * 4
+        || src.0.len() != (src.1 * src.1 * 4) as usize
+    {
+        return None;
+    }
+    let placement = edit.placement(output, canvas, style, anchor, zoom);
+    let dpi = (canvas[0] as f32 / output[0] as f32).clamp(0.25, 4.);
+    rasterize_pip(
+        bgra,
+        canvas,
+        placement.rect,
+        Some(src),
+        (style, vu, dpi, false),
+    );
+    Some(placement)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn composite_webcam_pip_scaled(
+    bgra: &mut [u8],
+    w: u32,
+    h: u32,
+    dpi_scale: f32,
+    src_bgra: &[u8],
+    src_side: u32,
+    style: PipStyle,
+    anchor_uv: (f32, f32),
+    mic_vu: u16,
+    zoom: f32,
+) {
+    let exp = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    let ok = src_side > 0 && src_bgra.len() == (src_side as usize * src_side as usize * 4);
+    if w == 0 || h == 0 || bgra.len() != exp || !ok {
+        return;
+    }
+    let dpi = dpi_scale.clamp(0.5, 4.0);
+    let mut rect = pip_rect_on_canvas(w, h, dpi, style, anchor_uv);
+    let factor = pip_scale_for_zoom(zoom);
+    if factor < 0.999 {
+        let old_d = rect[2];
+        let new_d = ((old_d as f32 * factor).round() as i32).max(24);
+        let delta = old_d - new_d;
+        // Keep the bubble anchored to its nearest corner while shrinking.
+        if anchor_uv.0 > 0.5 {
+            rect[0] += delta;
+        }
+        if anchor_uv.1 > 0.5 {
+            rect[1] += delta;
+        }
+        rect[2] = new_d;
+        rect[3] = new_d;
+    }
+    rasterize_pip(
+        bgra,
+        [w, h],
+        rect,
+        Some((src_bgra, src_side)),
+        (style, mic_vu, dpi, false),
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn composite_webcam_pip(
     bgra: &mut [u8],

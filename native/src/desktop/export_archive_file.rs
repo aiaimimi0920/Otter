@@ -272,6 +272,15 @@ impl Staged {
             self.file.write_all(&chunk[..n])?;
         }
         self.file.sync_all()?;
+        self.commit_incremented(stem, extension, cancel)
+    }
+
+    pub(in crate::desktop) fn commit_incremented(
+        mut self,
+        stem: &str,
+        extension: &str,
+        cancel: &AtomicBool,
+    ) -> io::Result<std::path::PathBuf> {
         let (_, name) = crate::file_naming::allocate::allocate_with(
             Path::new(""),
             stem,
@@ -283,6 +292,26 @@ impl Staged {
         Ok(name)
     }
 
+    /// Write and sync on the worker. The UI still owns the final privacy decision.
+    pub(in crate::desktop) fn stage_bytes(
+        mut self,
+        bytes: &[u8],
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
+        for chunk in bytes.chunks(65536) {
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.file.write_all(chunk)?;
+        }
+        self.file.sync_all()?;
+        Ok(self)
+    }
+    pub(in crate::desktop) fn commit_exact(mut self, name: &Path) -> io::Result<()> {
+        self.publish_name(name, false)?;
+        self.published = true;
+        Ok(())
+    }
     fn publish_name(&self, name: &Path, link: bool) -> io::Result<()> {
         if name.file_name() != Some(name.as_os_str()) || name.as_os_str().is_empty() {
             return Err(io::Error::new(

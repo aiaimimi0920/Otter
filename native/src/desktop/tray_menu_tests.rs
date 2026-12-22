@@ -69,11 +69,12 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
             more.iter().map(|i| i.command).collect::<Vec<_>>(),
             [
                 crate::desktop::capture_input::LONG_RECORDING,
+                crate::desktop::capture_input::TUTORIAL,
                 crate::desktop::whiteboard_overlay::COMMAND,
                 crate::desktop::capture_countdown::START
             ]
         );
-        assert!(more[2].children.is_none());
+        assert!(more[3].children.is_none());
         let receive = tree[10].children.as_ref().unwrap();
         let keys = [
             "integration-pause",

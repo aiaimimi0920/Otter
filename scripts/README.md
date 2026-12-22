@@ -1,7 +1,7 @@
 # Otter scripts
 
 Run from the repository root. See [build and package verification](../docs/development/WINDOWS_NATIVE_BUILD.md)
-for the current PowerShell entry points. `native-candidate/` handles exact inputs, license materials and package checks.
+for the current PowerShell entry points (`build-native-local-fast.ps1` with `local-fast-cargo.toml` is for local hand-testing only, never formal candidate/release receipts). `native-candidate/` handles exact inputs, license materials and package checks.
 `tests/` holds reproducible package, [Live](../docs/features/LIVE_JOINT_TESTING.md) and
 [projection](../docs/development/JOINT_TESTING.md#account-png-joint-testing) verification.
 `tests/first-recognition.py`, `tests/live-hook-package.py` and `tests/joint-peer.py`

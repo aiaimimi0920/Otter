@@ -16,6 +16,7 @@ mod paint;
 mod surface;
 #[path = "silent_capture_toast_window.rs"]
 mod window;
+pub(super) use paint::text_layout;
 use surface::paint_current;
 pub(super) use window::{cursor, dispatch, report_capture_failure};
 

@@ -8,6 +8,15 @@ pub trait CaptureSource: Send {
         false
     }
     fn capture(&mut self, mode: CaptureMode, cancel: &AtomicBool) -> Result<Frame, String>;
+    /// One explicit minimap gesture, never an automatic polling or retry action.
+    fn navigate(
+        &mut self,
+        _axis: Axis,
+        _forward: bool,
+        _cancel: &AtomicBool,
+    ) -> Result<Frame, String> {
+        Err("Panoramic navigation unavailable".into())
+    }
     /// Prepare only candidate frames/regions without overwriting accepted references; errors still receive finish_move(false).
     fn prepare_move(
         &mut self,

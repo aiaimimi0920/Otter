@@ -8,6 +8,11 @@ const FIELD: &str = "translationUserEdits";
 pub(super) const MAX_SAVED_BYTES: usize = 2 * 1024 * 1024;
 const UNDO_STEPS: usize = 32;
 
+// Only edited rows survive a restart. Never persist recognition results, codes, or
+// clipboard proof in an edit record. Rectangles are in original image pixels.
+type LocalRows = BTreeMap<usize, ([u32; 4], String)>;
+type LocalEdit = ([u32; 2], LocalRows);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Mode {
@@ -38,6 +43,8 @@ pub(super) struct TranslationOverrides {
     source: SourceKey,
     mode: Mode,
     edits: BTreeMap<usize, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local: Option<LocalEdit>,
     #[serde(skip)]
     undo_stack: Vec<(usize, Option<String>)>,
 }
@@ -46,6 +53,7 @@ otter_core::impl_json_object! {
         req "source" => source: SourceKey,
         req "mode" => mode: Mode,
         req "edits" => edits: BTreeMap<usize, String>,
+        def "local" => local: Option<LocalEdit>,
     }
     skip { undo_stack }
 }
@@ -54,12 +62,143 @@ otter_core::impl_json_object! {
 pub(super) struct Table(Option<Arc<TranslationOverrides>>);
 
 impl Table {
-    pub(super) fn restore(raw: Option<&RawValue>, source: Option<SourceKey>) -> Self {
-        let value = raw
-            .filter(|r| r.get().len() <= MAX_SAVED_BYTES)
-            .and_then(|r| serde_json::from_str::<TranslationOverrides>(r.get()).ok())
-            .filter(|r| Some(&r.source) == source.as_ref() && r.valid());
+    pub(super) fn restore(
+        raw: Option<&RawValue>,
+        source: Option<SourceKey>,
+        revision: Option<u64>,
+    ) -> Self {
+        let value =
+            raw.filter(|r| r.get().len() <= MAX_SAVED_BYTES)
+                .and_then(|r| serde_json::from_str::<TranslationOverrides>(r.get()).ok())
+                .filter(|r| {
+                    r.valid()
+                        && match &r.local {
+                            None => Some(&r.source) == source.as_ref(),
+                            Some(([w, h], rows)) => {
+                                Some(r.source.source_revision) == revision
+                                    && r.source.ocr_digest.strip_prefix("local:").is_some_and(
+                                        crate::capture_history::originals::valid_digest,
+                                    )
+                                    && (1..=100_000).contains(w)
+                                    && (1..=100_000).contains(h)
+                                    && rows.keys().eq(r.edits.keys())
+                                    && rows.values().all(|([x, y, rw, rh], text)| {
+                                        *rw > 0
+                                            && *rh > 0
+                                            && x.checked_add(*rw).is_some_and(|v| v <= *w)
+                                            && y.checked_add(*rh).is_some_and(|v| v <= *h)
+                                            && valid_text(text)
+                                    })
+                            }
+                        }
+                });
         Self(value.map(Arc::new))
+    }
+
+    pub(super) fn bind_local(
+        &mut self,
+        blocks: &super::translation_blocks::Blocks,
+        size: [u32; 2],
+    ) -> bool {
+        let record = self.for_source(&blocks.key);
+        let rows: LocalRows = blocks
+            .items
+            .iter()
+            .filter(|b| record.edits.contains_key(&b.index))
+            .map(|b| {
+                let r = b.rect;
+                (
+                    b.index,
+                    (
+                        [r.x as u32, r.y as u32, r.width as u32, r.height as u32],
+                        b.source.clone(),
+                    ),
+                )
+            })
+            .collect();
+        if !rows.keys().eq(record.edits.keys()) {
+            return false;
+        }
+        record.local = Some((size, rows));
+        serde_json::to_vec(record).is_ok_and(|b| b.len() <= MAX_SAVED_BYTES)
+    }
+
+    // Only user-authored overlays may follow a stable base through a visual edit.
+    // Never rebase plugin provenance or OCR evidence.
+    pub(super) fn rebase_local(&mut self, revision: u64) {
+        if let Some(record) = self
+            .0
+            .as_mut()
+            .filter(|r| r.local.is_some() && r.source.source_revision != revision)
+        {
+            Arc::make_mut(record).source.source_revision = revision;
+        }
+    }
+
+    pub(super) fn history_edits(&self) -> Option<Self> {
+        self.0
+            .as_ref()
+            .filter(|r| r.local.is_some() && !r.edits.is_empty())
+            .map(|_| self.clone())
+    }
+
+    /// The sidecar starts a new pin, with no extension attachments and revision zero.
+    pub(super) fn history_fields(mut self) -> Result<Box<RawValue>, String> {
+        self.rebase_local(0);
+        let mut fields = Map::new();
+        TranslationOverrides::write(self.0.as_deref(), &mut fields)
+            .map_err(|_| "Invalid local text edits")?;
+        serde_json::value::to_raw_value(&fields).map_err(|e| e.to_string())
+    }
+
+    pub(super) fn from_history(bytes: &[u8], size: [u32; 2]) -> Result<Option<Self>, String> {
+        let fields: BTreeMap<String, &RawValue> =
+            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let Some(raw) = fields.get(FIELD) else {
+            return Ok(None);
+        };
+        let table = Self::restore(Some(raw), None, Some(0));
+        if table.local_blocks(size).is_none() {
+            return Err("Invalid local history text layer".into());
+        }
+        Ok(Some(table))
+    }
+
+    pub(super) fn local_key(&self) -> Option<&SourceKey> {
+        self.0
+            .as_ref()
+            .filter(|r| r.local.is_some())
+            .map(|r| &r.source)
+    }
+
+    pub(super) fn local_blocks(&self, size: [u32; 2]) -> Option<super::translation_blocks::Blocks> {
+        use super::translation_blocks::{Block, Blocks};
+        use otter_core::translation_block_layout::PixelRect;
+        let record = self.0.as_ref()?;
+        let (saved, rows) = record.local.as_ref()?;
+        if *saved != size || rows.is_empty() {
+            return None;
+        }
+        let items = rows
+            .iter()
+            .map(|(&index, ([x, y, w, h], text))| Block {
+                index,
+                rect: PixelRect {
+                    x: *x as usize,
+                    y: *y as usize,
+                    width: *w as usize,
+                    height: *h as usize,
+                },
+                source: text.clone(),
+                machine: text.clone(),
+                lines: text.lines().count().max(1),
+            })
+            .collect();
+        Some(Blocks {
+            key: record.source.clone(),
+            items,
+            ocr_only: true,
+        })
     }
 
     pub(super) fn load(&self, source: &SourceKey) -> Option<&TranslationOverrides> {
@@ -71,7 +210,11 @@ impl Table {
     }
 
     pub(super) fn retain(&mut self, current: Option<&SourceKey>) {
-        if self.0.as_ref().is_some_and(|r| Some(&r.source) != current) {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|r| r.local.is_none() && Some(&r.source) != current)
+        {
             self.clear();
         }
     }
@@ -79,7 +222,7 @@ impl Table {
     pub(super) fn snapshot(&self, source: Option<SourceKey>) -> Option<Arc<TranslationOverrides>> {
         self.0
             .as_ref()
-            .filter(|r| Some(&r.source) == source.as_ref())
+            .filter(|r| r.local.is_some() || Some(&r.source) == source.as_ref())
             .cloned()
     }
 
@@ -89,6 +232,7 @@ impl Table {
                 source: source.clone(),
                 mode: Mode::default(),
                 edits: BTreeMap::new(),
+                local: None,
                 undo_stack: Vec::new(),
             }));
         }

@@ -3,6 +3,7 @@
 use super::{
     capability_job::Source,
     image::Image,
+    quick_access_dock::{self as dock, Receipt},
     silent_capture_job::{self, Jobs, Ticket},
     silent_capture_toast::{self, Action, Tone},
     State,
@@ -35,12 +36,16 @@ thread_local! {
     static JOBS: RefCell<Jobs<OcrOutcome>> = const { RefCell::new(Jobs::new()) };
 }
 
-unsafe fn warn_to_pin(hwnd: HWND, text: &str) {
+unsafe fn warn(hwnd: HWND, card: Option<u64>, key: &'static str) {
+    if let Some(id) = card {
+        dock::finish_card(id, Receipt::OcrWarning(key));
+        return;
+    }
     let _ = silent_capture_toast::show(
         hwnd,
         None,
         Tone::Warning,
-        text,
+        crate::ui_text::text(key),
         "",
         Action::ToPin,
         Some(3200),
@@ -48,13 +53,32 @@ unsafe fn warn_to_pin(hwnd: HWND, text: &str) {
 }
 
 pub(super) unsafe fn retire(owner: Option<HWND>) {
-    JOBS.with_borrow_mut(|jobs| jobs.retire(owner, TIMER));
+    if let Some((id, ticket)) = JOBS.with_borrow_mut(|jobs| jobs.retire(owner, TIMER)) {
+        dock::cancel_progress(id, ticket);
+    }
+}
+
+pub(super) fn is_busy() -> bool {
+    JOBS.with_borrow(Jobs::is_active)
 }
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State, image: Image, origin: POINT) {
     start_with_source(hwnd, state, image, origin, || {
         Source::Discovery(crate::loom_discovery::Config::from_env())
     });
+}
+
+pub(super) unsafe fn start_card(hwnd: HWND, state: &State, image: Image, origin: POINT, id: u64) {
+    start_with_runner(
+        hwnd,
+        state,
+        image,
+        origin,
+        Some(id),
+        GetClipboardSequenceNumber(),
+        || Source::Discovery(crate::loom_discovery::Config::from_env()),
+        default_native_ocr,
+    );
 }
 
 pub(super) unsafe fn start_with_source(
@@ -74,19 +98,20 @@ pub(super) unsafe fn start_with_source(
     );
 }
 
-fn default_native_ocr(
+pub(super) fn default_native_ocr(
     image: &Image,
     prefer_zh: bool,
     cancel: &AtomicBool,
 ) -> Result<Option<String>, NativeOcrError> {
-    let doc = otter_media::native_ocr::recognize(
+    let (doc, codes) = super::local_ocr_job::offline::scan(
         image.width,
         image.height,
         &image.pixels,
         prefer_zh,
         cancel,
     )?;
-    let trimmed = doc.full_text.trim();
+    let merged = otter_core::native_ocr_codes::merge_ocr_and_codes_text(&doc.full_text, &codes);
+    let trimmed = merged.trim();
     Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
 }
 
@@ -103,6 +128,7 @@ unsafe fn start_with_sequence(
         state,
         image,
         origin,
+        None,
         sequence,
         make_source,
         default_native_ocr,
@@ -114,6 +140,7 @@ unsafe fn start_with_runner(
     state: &State,
     image: Image,
     origin: POINT,
+    card: Option<u64>,
     sequence: u32,
     make_source: impl FnOnce() -> Source,
     run_native: impl FnOnce(&Image, bool, &AtomicBool) -> Result<Option<String>, NativeOcrError>
@@ -121,7 +148,9 @@ unsafe fn start_with_runner(
         + 'static,
 ) {
     let ticket = silent_capture_job::supersede();
-    silent_capture_toast::stage_image(hwnd, image.clone(), origin);
+    if card.is_none() {
+        silent_capture_toast::stage_image(hwnd, image.clone(), origin);
+    }
     let catalog = state.extensions.borrow().snapshot.clone();
     let use_loom = catalog.as_ref().is_some_and(|c| client::is_supported(c));
     let loom_target = if use_loom {
@@ -129,7 +158,7 @@ unsafe fn start_with_runner(
             .ok()
             .and_then(|id| Target::new(id.as_str(), 1).ok())
         else {
-            warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-failed"));
+            warn(hwnd, card, "toast-ocr-failed");
             return;
         };
         Some((make_source(), catalog.expect("checked"), target))
@@ -137,13 +166,16 @@ unsafe fn start_with_runner(
         None
     };
     let prefer_zh = crate::ui_text::current_language() == DisplayLanguage::SimplifiedChinese;
-    let loading = crate::ui_text::text("toast-ocr-loading");
-    let _ = silent_capture_toast::show(hwnd, None, Tone::Loading, loading, "", Action::None, None);
+    if card.is_none() {
+        let loading = crate::ui_text::text("toast-ocr-loading");
+        let _ =
+            silent_capture_toast::show(hwnd, None, Tone::Loading, loading, "", Action::None, None);
+    }
     if !ticket.current() {
         return;
     }
     let launch = JOBS.with_borrow_mut(|jobs| {
-        jobs.start(hwnd, ticket, TIMER, "otter-silent-ocr", move |stop| {
+        jobs.start_for_card(hwnd, ticket, TIMER, "otter-silent-ocr", card, move |stop| {
             let map_native = |res: Result<Option<String>, NativeOcrError>| match res {
                 Ok(text) => OcrOutcome::Text(sequence, text),
                 Err(NativeOcrError::Cancelled) => OcrOutcome::Cancelled,
@@ -178,7 +210,9 @@ unsafe fn start_with_runner(
     });
     if let Err(error) = launch {
         eprintln!("native-silent-ocr: {error}");
-        warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-failed"));
+        warn(hwnd, card, "toast-ocr-failed");
+    } else if let Some(id) = card {
+        dock::finish_card(id, Receipt::Recognizing(ticket));
     }
 }
 
@@ -187,31 +221,37 @@ pub(super) unsafe fn poll(hwnd: HWND, _state: &State) {
 }
 
 unsafe fn poll_with_sequence(hwnd: HWND, sequence: impl Fn() -> u32) {
+    let card = JOBS.with_borrow(Jobs::active_card);
     let Some((ticket, result)) = JOBS.with_borrow_mut(|jobs| jobs.take_result(hwnd, TIMER)) else {
         return;
     };
     match result {
         Ok(OcrOutcome::Text(expected, Some(text))) => {
-            publish(hwnd, ticket, expected, text, sequence);
+            publish(hwnd, card, ticket, expected, text, sequence);
         }
-        Ok(OcrOutcome::Text(_, None)) => warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-empty")),
-        Ok(OcrOutcome::Cancelled) => {}
+        Ok(OcrOutcome::Text(_, None)) => warn(hwnd, card, "toast-ocr-empty"),
+        Ok(OcrOutcome::Cancelled) => {
+            if let Some(id) = card {
+                dock::cancel_progress(id, ticket);
+            }
+        }
         Ok(OcrOutcome::NoLanguagePack) => {
-            warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-no-lang-pack"));
+            warn(hwnd, card, "toast-ocr-no-lang-pack");
         }
         Ok(OcrOutcome::Offline(error)) => {
             eprintln!("native-silent-ocr: {error}");
-            warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-offline"));
+            warn(hwnd, card, "toast-ocr-offline");
         }
         Ok(OcrOutcome::Execution(error)) | Err(error) => {
             eprintln!("native-silent-ocr: {error}");
-            warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-failed"));
+            warn(hwnd, card, "toast-ocr-failed");
         }
     }
 }
 
 unsafe fn publish(
     hwnd: HWND,
+    card: Option<u64>,
     ticket: Ticket,
     expected_sequence: u32,
     text: String,
@@ -226,10 +266,18 @@ unsafe fn publish(
     );
     // Clipboard ownership notification is synchronous and may dispatch messages.
     if !valid() {
+        // take_result already detached this worker. A newer operation may now own the same card.
+        if let Some(id) = card {
+            dock::cancel_progress(id, ticket);
+        }
         return;
     }
     if result.is_err() {
-        warn_to_pin(hwnd, crate::ui_text::text("toast-ocr-failed"));
+        warn(hwnd, card, "toast-ocr-failed");
+        return;
+    }
+    if let Some(id) = card {
+        dock::finish_card(id, Receipt::OcrCopied(text.chars().count()));
         return;
     }
     let title = crate::ui_text::format(

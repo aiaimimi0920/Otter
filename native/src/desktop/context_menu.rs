@@ -160,6 +160,8 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
                 command,
                 super::tool_commands::SOLID_REDACT
                     | super::tool_commands::CALLOUT
+                    | super::tool_commands::MAGIC_ERASER
+                    | super::tool_commands::SIMPLIFY
                     | super::crop_input::STRIP_CUT
                     | super::crop_input::STRIP_INSERT
                     | super::flip_input::HORIZONTAL
@@ -174,6 +176,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         return Ok(());
     }
     if super::pin_anim_extract::command(hwnd, state, command) {
+        return Ok(());
+    }
+    if command == super::vault_export::COMMAND {
+        let _ = super::vault_export::start_pin(hwnd, state);
         return Ok(());
     }
     if command == super::pin_export_zoom::COPY_SCALED_VIEW {
@@ -212,7 +218,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     }
     if !matches!(
         command,
-        EXPORT | super::copy_job::COMMAND | super::copy_job::COMMAND_BEAUTIFIED
+        EXPORT
+            | super::vault_export::COMMAND
+            | super::copy_job::COMMAND
+            | super::copy_job::COMMAND_BEAUTIFIED
     ) {
         super::menu_transition::prepare(hwnd, state)?;
     }
@@ -397,7 +406,10 @@ unsafe fn execute_canvas_command(hwnd: HWND, state: &State, command: usize) -> R
                     tool == crate::editor::Tool::Brush
                         && canvas.tool_profiles.brush_highlighter_enabled()
                 };
-                if tool == crate::editor::Tool::Mosaic || warm_highlighter {
+                if tool == crate::editor::Tool::Mosaic
+                    || tool == crate::editor::Tool::Simplify
+                    || warm_highlighter
+                {
                     super::local_ocr_job::warm_cache(hwnd, state);
                 }
             }

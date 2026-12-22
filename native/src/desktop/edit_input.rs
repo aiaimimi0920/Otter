@@ -11,6 +11,7 @@ impl Canvas {
     pub(super) fn blocks_wheel(&self) -> bool {
         self.editor.draft().is_some()
             || self.erase_gesture.is_some()
+            || self.inpaint_draft.is_some()
             || self.selection_drag.is_some()
             || self.marquee.is_some()
             || self.path_drag.is_some()
@@ -42,6 +43,9 @@ impl Canvas {
         }
         if self.tool == Tool::Eraser {
             return self.begin_erase(point);
+        }
+        if matches!(self.tool, Tool::MagicEraser | Tool::Simplify) {
+            return super::inpaint_job::begin(self, point);
         }
         if self.tool == Tool::Select {
             if self.layer_tree_edit && super::pin_layer_canvas_drag::pointer_down(self, point) {
@@ -272,6 +276,9 @@ impl Canvas {
         }
         if self.erase_gesture.is_some() {
             return self.extend_erase(point);
+        }
+        if self.inpaint_draft.is_some() {
+            return super::inpaint_job::extend(self, point);
         }
         if self.path_drag.is_some() {
             return self.move_path_handle_preview(point);

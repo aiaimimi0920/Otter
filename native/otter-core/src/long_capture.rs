@@ -29,6 +29,16 @@ pub use spatial_matching::{match_spatial, SpatialMatch};
 #[path = "long_capture_spatial_session.rs"]
 pub mod spatial_session;
 pub use spatial_session::{SpatialAppend, SpatialSession};
+#[path = "long_capture_panoramic.rs"]
+pub mod panoramic;
+#[path = "long_capture_panoramic_compose.rs"]
+pub mod panoramic_compose;
+#[path = "long_capture_panoramic_session.rs"]
+pub mod panoramic_session;
+#[path = "long_capture_sticky.rs"]
+pub mod sticky;
+pub use panoramic_compose::PanoramicMinimap;
+pub use panoramic_session::{PanoramicSession, PanoramicStatus};
 pub const MAX_FRAMES: usize = 512;
 const MAX_FRAME_AXIS: u32 = 32_768;
 const MAX_FRAME_PIXELS: u64 = 64 * 1024 * 1024;

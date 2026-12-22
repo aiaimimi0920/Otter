@@ -59,6 +59,14 @@ impl Input {
         stem: String,
         policy: crate::cache_policy::Policy,
     ) -> Self {
+        Self::from_quick_access_image(image, root, stem, policy)
+    }
+    pub(super) fn from_quick_access_image(
+        image: super::image::Image,
+        root: PathBuf,
+        stem: String,
+        policy: crate::cache_policy::Policy,
+    ) -> Self {
         Self {
             width: image.width,
             height: image.height,

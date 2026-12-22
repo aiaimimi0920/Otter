@@ -272,6 +272,7 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                     );
                 }
             }
+            super::preferences_vault::paint_d2d(rt, state, lay, &is_hot);
         }
         Page::Cache | Page::Recycle => {
             for h in [
@@ -279,6 +280,8 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                 Hit::CacheDaysSelect,
                 Hit::RecycleLimitSelect,
                 Hit::RecycleDaysSelect,
+                Hit::QaMaxCountSelect,
+                Hit::QaAutoFoldSelect,
             ] {
                 draw_sel(h);
             }

@@ -1,6 +1,11 @@
 # OCR extension: QR codes and barcodes
 
-Unlike [projection invitation QR codes](QR_PROJECTION.md), scanning codes on a pin uses an optional Loom OCR capability.
+Standalone pin OCR (`Ctrl+4`), silent OCR and CLI file OCR combine local Windows text recognition and offline code detection. No additional scanner button, shortcut or network service is needed. A code-only image can supply copyable text even without an OCR language pack. Decoded strings, including URIs, are inert: the offline overlay offers text selection, not link execution.
+
+The default build scans QR, Data Matrix and PDF417 with the locked `rxing` readers and Code 128, EAN-13, EAN-8 and UPC-A with bounded local scan lines. Decoding uses a grayscale working image with a maximum edge of 1600 px. Very small, rotated or damaged symbols may not be recognized. This is separate from [projection invitation QR codes](QR_PROJECTION.md).
+
+### Authorized Loom OCR
+
 Loom owns capability packages, installation, authorization and decoded results. Otter dispatches commands
 for the selected pin, mounts attachments and presents authorized Surfaces.
 Supported symbologies, results and actions come from the currently enabled capability package,

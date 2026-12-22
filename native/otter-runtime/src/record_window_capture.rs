@@ -44,10 +44,16 @@ enum RegionDriver {
 
 impl Region {
     pub fn open(target: crate::capture_target::Target) -> io::Result<Self> {
+        Self::open_with_cursor(target, true)
+    }
+    pub fn open_with_cursor(
+        target: crate::capture_target::Target,
+        hide_cursor: bool,
+    ) -> io::Result<Self> {
         target.validate().map_err(failed)?;
         let area = target.region();
         let monitor = target.monitor();
-        let stream = stream::PersistentWgc::open(Some(area), || {
+        let stream = stream::PersistentWgc::open_with_cursor(Some(area), hide_cursor, || {
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             unsafe { interop.CreateForMonitor(monitor) }
@@ -58,6 +64,9 @@ impl Region {
             stream,
             driver: RegionDriver::Fixed(Default::default()),
         })
+    }
+    pub fn cursor_hidden(&self) -> bool {
+        self.stream.cursor_hidden()
     }
     pub fn frame(&mut self, cancel: &AtomicBool) -> io::Result<pixels::Pixels> {
         if !matches!(self.driver, RegionDriver::Fixed(_)) {
@@ -115,9 +124,12 @@ pub struct Window {
 }
 impl Window {
     pub fn open(target: Target) -> io::Result<Self> {
+        Self::open_with_cursor(target, true)
+    }
+    pub fn open_with_cursor(target: Target, hide_cursor: bool) -> io::Result<Self> {
         bounds(&target)?;
         let hwnd = target.hwnd();
-        let stream = stream::PersistentWgc::open(None, || {
+        let stream = stream::PersistentWgc::open_with_cursor(None, hide_cursor, || {
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             unsafe { interop.CreateForWindow(hwnd) }
@@ -128,6 +140,9 @@ impl Window {
             stream,
             driver: Default::default(),
         })
+    }
+    pub fn cursor_hidden(&self) -> bool {
+        self.stream.cursor_hidden()
     }
     pub fn frame(&mut self, size: [u16; 2], cancel: &AtomicBool) -> io::Result<FittedFrame> {
         let target = &self.target;

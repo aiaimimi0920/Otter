@@ -23,6 +23,7 @@ struct SliderState {
     max: i32,
     command: i32,
     bg_rgb: u32,
+    accent_thumb: Cell<bool>,
     value: Cell<i32>,
 }
 
@@ -66,6 +67,7 @@ impl RangeSlider {
             max: hi,
             command,
             bg_rgb,
+            accent_thumb: Cell::new(false),
             value: Cell::new(initial.clamp(min, hi)),
         }));
         let hwnd = match CreateWindowExW(
@@ -98,6 +100,12 @@ impl RangeSlider {
 
     pub(in crate::desktop) fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    /// Opt in at creation, before the parent dialog is presented.
+    pub(in crate::desktop) unsafe fn with_accent_thumb(self) -> Self {
+        (*self.state).accent_thumb.set(true);
+        self
     }
 
     pub(in crate::desktop) unsafe fn value(&self) -> i32 {
@@ -164,8 +172,13 @@ unsafe fn paint(hwnd: HWND, out_dc: HDC, s: &SliderState) {
         let pad = modal_shell::px(hwnd, 7);
         let cy = (rc.top + rc.bottom) / 2;
         let th = modal_shell::px(hwnd, 4).max(3);
-        SetDCBrushColor(dc, modal_shell::bgr(0x262E3B));
-        SetDCPenColor(dc, modal_shell::bgr(0x262E3B));
+        let track = if s.accent_thumb.get() {
+            0x424C5A
+        } else {
+            0x262E3B
+        };
+        SetDCBrushColor(dc, modal_shell::bgr(track));
+        SetDCPenColor(dc, modal_shell::bgr(track));
         let _ = RoundRect(
             dc,
             rc.left + pad,
@@ -194,21 +207,32 @@ unsafe fn paint(hwnd: HWND, out_dc: HDC, s: &SliderState) {
             );
         }
 
-        let kr = modal_shell::px(hwnd, 6).max(4);
-        SetDCBrushColor(
-            dc,
-            modal_shell::bgr(if enabled { text_main() } else { BG_CARD }),
-        );
-        SetDCPenColor(
-            dc,
-            modal_shell::bgr(if focused && enabled {
+        if s.accent_thumb.get() {
+            let radius = pad.min((rc.bottom - rc.top) / 2);
+            let thumb = RECT {
+                left: kx - radius,
+                top: cy - radius,
+                right: kx + radius,
+                bottom: cy + radius,
+            };
+            let edge = if focused && enabled {
+                text_main()
+            } else {
+                active_rgb
+            };
+            modal_shell::aa::rounded(dc, thumb, radius, active_rgb, edge);
+        } else {
+            let kr = modal_shell::px(hwnd, 6).max(4);
+            let fill = if enabled { text_main() } else { BG_CARD };
+            let edge = if focused && enabled {
                 accent()
             } else {
                 BORDER_FIELD
-            }),
-        );
-        let _ = RoundRect(dc, kx - kr, cy - kr, kx + kr, cy + kr, kr * 2, kr * 2);
-
+            };
+            SetDCBrushColor(dc, modal_shell::bgr(fill));
+            SetDCPenColor(dc, modal_shell::bgr(edge));
+            let _ = RoundRect(dc, kx - kr, cy - kr, kx + kr, cy + kr, kr * 2, kr * 2);
+        }
         let _ = SelectObject(dc, ob);
         let _ = SelectObject(dc, op);
         Ok(())

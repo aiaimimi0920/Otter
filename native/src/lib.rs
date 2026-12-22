@@ -50,6 +50,8 @@ mod capture_history;
 #[cfg(windows)]
 pub mod capture_job;
 #[cfg(windows)]
+pub mod cli_client;
+#[cfg(windows)]
 pub mod clipboard_cache;
 #[cfg(windows)]
 pub mod clipboard_history;
@@ -129,6 +131,8 @@ pub mod loom_shortcut_protocol;
 #[cfg(windows)]
 mod media_websocket;
 pub mod minified_transition;
+#[cfg(windows)]
+pub mod native_barcode;
 #[cfg(windows)]
 pub mod native_menu;
 #[cfg(windows)]

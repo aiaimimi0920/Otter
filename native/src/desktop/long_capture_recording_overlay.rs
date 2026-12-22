@@ -1,8 +1,15 @@
-//! Recording uses sparse non-focus-stealing arrow windows and click-through previews; original Input/SessionJob retain business ownership.
+//! Only the controls and the live panoramic viewport accept input. The rest of the preview passes clicks through.
 use super::*;
 use windows::{core::w, Win32::Graphics::Gdi::*};
+#[path = "long_capture_sidecar_icons.rs"]
+mod icons;
 #[path = "long_capture_recording_keyboard.rs"]
 mod keyboard;
+#[path = "long_capture_navigation.rs"]
+pub(super) mod navigation;
+pub(super) use keyboard::{dispatch as dispatch_key, MESSAGE as KEY_MESSAGE};
+#[path = "long_capture_sidecar_ui.rs"]
+pub(super) mod sidecar_ui;
 const BACKING: windows::core::PCWSTR = w!("Otter.LongCapture.Preview");
 struct OwnedRegion(HRGN);
 impl Drop for OwnedRegion {
@@ -16,11 +23,13 @@ impl Drop for OwnedRegion {
 pub(super) unsafe fn run(owner: HWND, input: &Input) -> Result<Option<Image>> {
     run_with(owner, input, |_| Ok(()))
 }
-pub(super) unsafe fn run_with(
-    owner: HWND,
-    input: &Input,
-    ready: impl FnOnce(HWND) -> Result<()>,
-) -> Result<Option<Image>> {
+pub(super) struct Panel {
+    _keys: keyboard::Hook,
+    pub window: crate::desktop::Window,
+    _backing: crate::desktop::Window,
+}
+// The caller must keep Input at the same address until both HWNDs are gone.
+pub(super) unsafe fn open(owner: HWND, input: &Input) -> Result<Panel> {
     input.modeless.set(true);
     let mut template = layout::template();
     // Use borderless/nonactivating styles at creation; WM_INITDIALOG failures also follow modeless lifecycles.
@@ -29,7 +38,7 @@ pub(super) unsafe fn run_with(
     let window = crate::desktop::Window(CreateDialogIndirectParamW(
         None,
         template.as_ptr().cast(),
-        Some(owner),
+        (!owner.is_invalid()).then_some(owner),
         Some(procedure),
         LPARAM(input as *const _ as isize),
     )?);
@@ -81,16 +90,35 @@ pub(super) unsafe fn run_with(
         0,
         1,
         1,
-        Some(owner),
+        (!owner.is_invalid()).then_some(owner),
         None,
         None,
         None,
     )?);
     SetWindowDisplayAffinity(backing.0, WDA_EXCLUDEFROMCAPTURE)?;
+    long_capture_source::scroll::mark_overlay(hwnd)?;
+    long_capture_source::scroll::mark_overlay(backing.0)?;
     SetPropW(hwnd, BACKING, Some(HANDLE(backing.0 .0)))?;
+    let _tip = sidecar_ui::create_toolbar_buttons(hwnd, input)?;
     let _keys = keyboard::Hook::install(hwnd)?;
     present(hwnd, input)?;
     recording::start(hwnd, input);
+    if let Some(reason) = input.error.take() {
+        return Err(Error::new(E_FAIL, reason));
+    }
+    Ok(Panel {
+        window,
+        _backing: backing,
+        _keys,
+    })
+}
+pub(super) unsafe fn run_with(
+    owner: HWND,
+    input: &Input,
+    ready: impl FnOnce(HWND) -> Result<()>,
+) -> Result<Option<Image>> {
+    let panel = open(owner, input)?;
+    let hwnd = panel.window.0;
     ready(hwnd)?;
     let mut message = MSG::default();
     while IsWindow(Some(hwnd)).as_bool() {
@@ -102,10 +130,8 @@ pub(super) unsafe fn run_with(
             PostQuitMessage(message.wParam.0 as i32);
             break;
         }
-        if !keyboard::dispatch(hwnd, input, &message) {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
+        let _ = TranslateMessage(&message);
+        DispatchMessageW(&message);
     }
     input.recording.cancel();
     input.job.borrow_mut().cancel();
@@ -148,25 +174,20 @@ fn placement(region: Region, screen: RECT, dpi: u32, image: (u32, u32)) -> RECT 
     let gap = px(12, dpi);
     let right = screen.right - (region.left + region.width) - gap * 2;
     let left = region.left - screen.left - gap * 2;
-    let available = if right >= px(80, dpi) {
-        right
-    } else if left >= px(80, dpi) {
-        left
-    } else {
-        screen.right - screen.left - gap * 2
-    };
+    let available = screen.right - screen.left - gap * 2;
     let width = px(240, dpi).min(available).max(1);
     let max_height = px(640, dpi)
         .min(screen.bottom - screen.top - gap * 2)
         .max(1);
     let image_height = (u64::from(image.1) * width.saturating_sub(px(40, dpi)).max(1) as u64
         / u64::from(image.0.max(1))) as i64;
-    let height = (image_height + i64::from(px(100, dpi)))
+    let height = (image_height + i64::from(px(116, dpi)))
+        .max(i64::from(px(192, dpi)))
         .min(i64::from(max_height))
         .max(1) as i32;
-    let x = if right >= px(80, dpi) {
+    let x = if right >= width {
         region.left + region.width + gap
-    } else if left >= px(80, dpi) {
+    } else if left >= width {
         region.left - gap - width
     } else {
         screen.right - gap - width
@@ -205,59 +226,84 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
     .ok()?;
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96);
     let image = input.preview.borrow();
-    let dimensions = image
+    let dimensions = input
+        .recording
+        .minimap
+        .borrow()
         .as_ref()
-        .map_or((region.width as u32, region.height as u32), |i| {
-            (i.width, i.height)
+        .map(|m| m.envelope_size)
+        .unwrap_or_else(|| {
+            image
+                .as_ref()
+                .map_or((region.width as u32, region.height as u32), |i| {
+                    (i.width, i.height)
+                })
         });
-    let rect = placement(region, monitor.rcWork, dpi, dimensions);
+    let rect = input
+        .recording
+        .nav
+        .pinned_panel()
+        .unwrap_or_else(|| placement(region, monitor.rcWork, dpi, dimensions));
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-    let edge = px(20, dpi);
+    let panoramic = input.recording.has_panoramic();
+    let edge = px(if panoramic { 24 } else { 20 }, dpi);
     let header = px(48, dpi);
-    let bottom = (height - px(28, dpi)).max(header + edge);
-    // Content/state updates reuse arrow geometry; rebuild hit regions only after dimension/DPI changes.
-    if input.recording.overlay_layout.get() != Some((width, height, dpi)) {
-        let buttons = [
-            (
-                108,
-                RECT {
-                    left: edge,
-                    top: header,
-                    right: width - edge,
-                    bottom: header + edge,
-                },
-            ),
-            (
-                109,
-                RECT {
-                    left: 0,
-                    top: header + edge,
-                    right: edge,
-                    bottom,
-                },
-            ),
-            (
-                110,
-                RECT {
-                    left: width - edge,
-                    top: header + edge,
-                    right: width,
-                    bottom,
-                },
-            ),
-            (
-                111,
-                RECT {
-                    left: edge,
-                    top: bottom,
-                    right: width - edge,
-                    bottom: bottom + edge,
-                },
-            ),
-        ];
-        let combined = OwnedRegion(CreateRectRgn(0, 0, 0, 0));
+    let bottom = (height - px(28, dpi) - edge).max(header + edge);
+    let preview_rect = RECT {
+        left: edge,
+        top: header + edge,
+        right: width - edge,
+        bottom,
+    };
+    let viewport = sidecar_ui::geometry(preview_rect, input).map(|(_, active, _)| {
+        let minimum = px(14, dpi);
+        let expand = |a: i32, b: i32| (minimum - (b - a)).max(0) / 2;
+        let dx = expand(active.left, active.right);
+        let dy = expand(active.top, active.bottom);
+        RECT {
+            left: (active.left - dx).max(preview_rect.left),
+            right: (active.right + dx).min(preview_rect.right),
+            top: (active.top - dy).max(preview_rect.top),
+            bottom: (active.bottom + dy).min(preview_rect.bottom),
+        }
+    });
+    let key = (width, height, dpi, viewport);
+    let previous = input.recording.overlay_layout.get();
+    let resized = previous.is_none_or(|(w, h, d, _)| (w, h, d) != (width, height, dpi));
+    if previous != Some(key) {
+        let button = |x, y, w, h| RECT {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        };
+        let (x, y) = ((width - edge) / 2, (header + bottom) / 2);
+        let buttons = if panoramic {
+            [
+                (108, button(x, header, edge, edge)),
+                (109, button(0, y, edge, edge)),
+                (110, button(width - edge, y, edge, edge)),
+                (111, button(x, bottom, edge, edge)),
+            ]
+        } else {
+            [
+                (108, button(edge, header, width - 2 * edge, edge)),
+                (109, button(0, header + edge, edge, bottom - header - edge)),
+                (
+                    110,
+                    button(width - edge, header + edge, edge, bottom - header - edge),
+                ),
+                (111, button(edge, bottom, width - 2 * edge, edge)),
+            ]
+        };
+        let r = viewport.unwrap_or_default();
+        let combined = OwnedRegion(CreateRectRgn(r.left, r.top, r.right, r.bottom));
         if combined.0.is_invalid() {
             return Err(Error::from_win32());
+        }
+        if panoramic {
+            let move_toolbar = previous.is_none_or(|(w, _, d, _)| (w, d) != (width, dpi));
+            sidecar_ui::add_toolbar_region(hwnd, combined.0, width, header, dpi, move_toolbar)?;
         }
         for (id, r) in buttons {
             let part = OwnedRegion(CreateRectRgn(r.left, r.top, r.right, r.bottom));
@@ -265,6 +311,9 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
                 || CombineRgn(Some(combined.0), Some(combined.0), Some(part.0), RGN_OR) == RGN_ERROR
             {
                 return Err(Error::from_win32());
+            }
+            if !resized {
+                continue;
             }
             let control = GetDlgItem(Some(hwnd), id)?;
             SetWindowPos(
@@ -274,17 +323,15 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
                 r.top,
                 r.right - r.left,
                 r.bottom - r.top,
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW,
             )?;
         }
         if SetWindowRgn(hwnd, Some(combined.0), false) == 0 {
             return Err(Error::from_win32());
         }
         std::mem::forget(combined); // The window owns the region on success; RAII still releases error paths.
-        input
-            .recording
-            .overlay_layout
-            .set(Some((width, height, dpi)));
+        input.recording.overlay_layout.set(Some(key));
+        input.recording.nav.viewport.set(viewport);
     }
     let bitmap =
         crate::software_dib::Bitmap::new(windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
@@ -305,54 +352,19 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         },
         HBRUSH(GetStockObject(DC_BRUSH).0),
     );
-    let preview_rect = RECT {
-        left: edge,
-        top: header + edge,
-        right: width - edge,
+    sidecar_ui::paint_content(
+        hwnd,
+        dc,
+        preview_rect,
+        width,
+        height,
+        header,
+        edge,
         bottom,
-    };
-    SetDCBrushColor(dc, color(palette.control));
-    preview::paint_on(
-        &windows::Win32::UI::Controls::DRAWITEMSTRUCT {
-            hDC: dc,
-            rcItem: preview_rect,
-            ..Default::default()
-        },
+        dpi,
+        input,
         image.as_ref(),
-        HBRUSH(GetStockObject(DC_BRUSH).0),
     );
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, color(palette.text));
-    let font = SendMessageW(hwnd, WM_GETFONT, None, None);
-    let old = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
-    let mut text: Vec<u16> = crate::ui_text::text("long-capture-preview-help")
-        .encode_utf16()
-        .collect();
-    DrawTextW(
-        dc,
-        &mut text,
-        &mut RECT {
-            left: 4,
-            top: 3,
-            right: width - 4,
-            bottom: px(22, dpi),
-        },
-        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-    );
-    let mut status = [0u16; 256];
-    let length = GetDlgItemTextW(hwnd, 103, &mut status) as usize;
-    DrawTextW(
-        dc,
-        &mut status[..length],
-        &mut RECT {
-            left: 4,
-            top: px(23, dpi),
-            right: width - 4,
-            bottom: header,
-        },
-        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-    );
-    SelectObject(dc, old);
     SetDCBrushColor(dc, color(palette.signal));
     FrameRect(
         dc,
@@ -385,6 +397,11 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         }),
         ULW_ALPHA,
     )?;
+    let stable_z = if IsWindowVisible(hwnd).as_bool() {
+        SWP_NOZORDER
+    } else {
+        SET_WINDOW_POS_FLAGS(0)
+    };
     SetWindowPos(
         backing,
         Some(HWND_TOPMOST),
@@ -392,7 +409,7 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         0,
         0,
         0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | stable_z,
     )?;
     SetWindowPos(
         hwnd,
@@ -401,8 +418,24 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         rect.top,
         width,
         height,
-        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW | stable_z,
     )?;
+    if viewport.is_some() {
+        *input.recording.nav.surface.borrow_mut() = Some(bitmap);
+    }
+    if resized {
+        // The old window region clips the new arrow positions during a resize.
+        // Repaint once after both the clip and the final size are installed.
+        let _ = RedrawWindow(
+            Some(hwnd),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+        );
+    } else if let Some(active) = viewport {
+        let _ = InvalidateRect(Some(hwnd), Some(&active), false);
+        let _ = UpdateWindow(hwnd);
+    }
     Ok(())
 }
 

@@ -42,6 +42,12 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
         return None;
     }
     let held = state.translation_input.press.borrow().is_some();
+    let ocr_only = state
+        .canvas
+        .borrow()
+        .translation
+        .as_ref()
+        .is_some_and(|l| l.blocks.ocr_only);
     let motion = matches!(msg, WM_MOUSEMOVE | WM_NCMOUSEMOVE);
     if !can_interact(state) || !held && modifiers() {
         state.translation_input.last_click.borrow_mut().take();
@@ -51,6 +57,28 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
         return None;
     }
     let (p, location) = point(hwnd, lp, msg == WM_NCMOUSEMOVE)?;
+    // Standalone offline OCR keeps single-click/drag text selection on the OCR Surface;
+    // only double-click (inline edit) and right-click (context menu) are claimed here.
+    if ocr_only && !held {
+        let target = hit(&state.canvas.borrow(), p);
+        if motion {
+            choose(hwnd, state, target);
+            return None;
+        }
+        if msg == WM_LBUTTONDBLCLK {
+            let block = target?;
+            if super::super::procedure::focus_host(hwnd, state) {
+                report(edit::begin(hwnd, state, block));
+            }
+            return handled;
+        }
+        if msg == WM_RBUTTONUP {
+            let generation = state.canvas.borrow().translation.as_ref()?.render.clone();
+            super::super::translation_menu::open(hwnd, state, target?, generation, location);
+            return handled;
+        }
+        return None;
+    }
     if motion {
         if !held {
             let target = hit(&state.canvas.borrow(), p);

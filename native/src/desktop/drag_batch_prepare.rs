@@ -189,12 +189,26 @@ pub(super) unsafe fn run_ole_export(
     cancel: Arc<AtomicBool>,
     after_drag: impl FnOnce(&[PathBuf]) -> Result<(), String>,
 ) -> Result<(), String> {
+    run_ole_export_with_dibv5(ready, None, cancel, after_drag).map(|_| ())
+}
+
+pub(super) unsafe fn run_ole_export_with_dibv5(
+    ready: Ready,
+    dibv5: Option<crate::pixels::Pixels>,
+    cancel: Arc<AtomicBool>,
+    after_drag: impl FnOnce(&[PathBuf]) -> Result<(), String>,
+) -> Result<drag_transport::Outcome, String> {
     let (paths, preview, _cache_lock, _handles) = ready.commit_with_handles(&cancel)?;
     if GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 {
-        return Ok(());
+        return Ok(drag_transport::Outcome::Cancelled);
     }
     complete_drag(
-        drag_transport::drag_export_snapshots(&paths, cancel, &preview),
+        drag_transport::drag_export_snapshots_with_dibv5(
+            &paths,
+            cancel,
+            &preview,
+            dibv5.as_deref(),
+        ),
         &paths,
         after_drag,
     )
@@ -204,14 +218,14 @@ fn complete_drag(
     result: windows::core::Result<drag_transport::Outcome>,
     paths: &[PathBuf],
     after_drag: impl FnOnce(&[PathBuf]) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<drag_transport::Outcome, String> {
     let outcome = result.map_err(|error| error.to_string())?;
     // A Shift MOVE may remove the source names even while our read handles
     // remain valid. Ctrl+C normally cancels OLE and may publish the intact set.
     if outcome != drag_transport::Outcome::Moved {
         after_drag(paths)?;
     }
-    Ok(())
+    Ok(outcome)
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]

@@ -6,6 +6,17 @@ pub(super) fn suggested(state: &State) -> Option<String> {
     suggested_for(state, Pattern::Save)
 }
 pub(super) fn render_capture_stem(state: &State, dimensions: (u32, u32)) -> Option<String> {
+    card_stem(state, dimensions, &state.unit_id, None)
+}
+pub(super) fn save_stem(state: &State) -> Option<String> {
+    suggested_stem(state, Pattern::Save)
+}
+pub(super) fn card_stem(
+    state: &State,
+    dimensions: (u32, u32),
+    unit: &crate::workspace_id::UnitId,
+    meta: Option<&super::capture_window_meta::Meta>,
+) -> Option<String> {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_millis())
@@ -15,7 +26,9 @@ pub(super) fn render_capture_stem(state: &State, dimensions: (u32, u32)) -> Opti
         app: "Otter",
         kind: "image",
         label: "image",
-        unit_id: state.unit_id.as_str(),
+        unit_id: unit.as_str(),
+        source_app: meta.map_or("", |m| m.app.as_str()),
+        window_title: meta.map_or("", |m| m.title.as_str()),
         width: Some(dimensions.0),
         height: Some(dimensions.1),
         ..Default::default()

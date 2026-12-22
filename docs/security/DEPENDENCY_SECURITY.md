@@ -33,9 +33,12 @@ its resolved checkout, commit, files and MIT license. Renderer patches have sepa
 [`third_party`](../../third_party/README.md). The package gate inventories all-platform normal/build dependency materials,
 including exact reviewed license supplements for QuickJS. There are no legacy frontend/runtime npm dependencies.
 
-The QR reader uses upstream `rxing` 0.9.4 at commit
-`912b1083ffd164b29e6b244e4845de9df06b107a`, with only `decoders`, `qrcode` and `encoding_rs`.
-This commit makes `chrono` optional and removes it from the native QR-only dependency graph;
+The offline matrix readers use upstream `rxing` 0.9.4 at commit
+`912b1083ffd164b29e6b244e4845de9df06b107a`. Candidate source and license checks require exactly
+`decoders`, `qrcode`, `encoding_rs`, `multi_barcode_readers`, `datamatrix` and `pdf417`.
+The latter three add no dependencies at this revision. Linear decoding stays in Otter;
+`oned` would add a procedural macro outside the lockfile.
+This commit makes `chrono` optional and removes it from the native reader dependency graph;
 the published 0.9.4 crate still depends on the unmaintained library (`RUSTSEC-2026-0543`).
 Keep the full commit pin until a reviewed registry release contains this fix, and keep the
 candidate source/license checks aligned with the resolved Git checkout. Do not enable

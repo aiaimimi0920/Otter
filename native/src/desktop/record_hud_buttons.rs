@@ -30,7 +30,9 @@ fn item_pressed(item: &DRAWITEMSTRUCT) -> bool {
 fn slot_face(item: &DRAWITEMSTRUCT, active: bool) -> (u32, u32, u32) {
     let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
     let hot = item_pressed(item);
-    if disabled {
+    if disabled && active {
+        (theme::ACTIVE_BG, 0x37543E, 0x90B99A)
+    } else if disabled {
         (0x14181F, 0x1D222A, 0x565D63)
     } else if active {
         (theme::ACTIVE_BG, theme::ACTIVE_BORDER, theme::ACTIVE_BORDER)
@@ -84,7 +86,7 @@ pub(super) unsafe fn draw_icon_btn_tone(
         let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
         let (fill, border, ink) = match tone {
             Some((bg, fg)) if !disabled => (bg, fg, fg),
-            _ => slot_face(item, false),
+            _ => slot_face(item, tone.is_some()),
         };
         let face = inset_slot(h, item.rcItem);
         aa::rounded(dc, face, modal_shell::px(h, 5), fill, border);
@@ -212,12 +214,20 @@ pub(super) unsafe fn draw_stop_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
         aa::fill(dc, item.rcItem, theme::BG_DOCK);
         let face = inset_slot(h, item.rcItem);
         let hot = item_pressed(item);
-        let fill = if hot {
-            theme::STOP_HOVER
+        let (fill, red, ink) = if item.itemState.0 & ODS_DISABLED.0 != 0 {
+            slot_face(item, false)
         } else {
-            theme::STOP_BG
+            (
+                if hot {
+                    theme::STOP_HOVER
+                } else {
+                    theme::STOP_BG
+                },
+                theme::REC_RED,
+                theme::TEXT_MAIN,
+            )
         };
-        aa::rounded(dc, face, modal_shell::px(h, 5), fill, theme::REC_RED);
+        aa::rounded(dc, face, modal_shell::px(h, 5), fill, red);
         let cy = (face.top + face.bottom) / 2;
         let sq = modal_shell::px(h, 7).max(5);
         let pad = modal_shell::px(h, 7);
@@ -228,7 +238,6 @@ pub(super) unsafe fn draw_stop_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
             right: left + sq,
             bottom: top + sq,
         };
-        let red = theme::REC_RED;
         aa::rounded(dc, square, modal_shell::px(h, 1).max(1), red, red);
         let old = s.ui.theme.select_bold(dc, h);
         draw_label(
@@ -239,7 +248,7 @@ pub(super) unsafe fn draw_stop_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
                 ..face
             },
             ui_text::text("record-stop"),
-            theme::TEXT_MAIN,
+            ink,
             DT_CENTER,
         );
         let _ = SelectObject(dc, old);

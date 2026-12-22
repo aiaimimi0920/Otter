@@ -1,0 +1,387 @@
+//! Live 2D coverage minimap renderer and bottom `28 DIP` pure numeric telemetry strip
+//! for the `Ctrl+3` panoramic sidecar HUD.
+use super::icons::{draw_icon, SidecarIcon};
+use super::*;
+use crate::desktop::modal_shell::aa;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+
+const BG_SURFACE: u32 = 0x090C11;
+const BORDER_HAIR: u32 = 0x24282E;
+const ACCENT: u32 = 0xD9FF38;
+const TEXT_MAIN: u32 = 0xF7F8EF;
+const OUTPUT_BLUE: u32 = 0x2388FF;
+
+// Use the exact same letterbox, envelope origin and rounding for hit testing,
+// the live viewport and the crop that compose_panoramic will export.
+fn project(
+    rc: RECT,
+    mm: &crate::long_capture::PanoramicMinimap,
+    area: (u32, u32, u32, u32),
+) -> RECT {
+    let (x, y, w, h) = area;
+    let (ew, eh) = mm.envelope_size;
+    let scale =
+        |p: u32, size: i32, full: u32| (p as f64 * size as f64 / full.max(1) as f64).round() as i32;
+    let px = |p| rc.left + scale(p, rc.right - rc.left, ew);
+    let py = |p| rc.top + scale(p, rc.bottom - rc.top, eh);
+    RECT {
+        left: px(x),
+        top: py(y),
+        right: px(x + w).max(px(x) + 1),
+        bottom: py(y + h).max(py(y) + 1),
+    }
+}
+
+pub(in crate::desktop::capture_input::long_capture_dialog::overlay) fn geometry(
+    rc: RECT,
+    input: &Input,
+) -> Option<(RECT, RECT, RECT)> {
+    let guard = input.recording.minimap.borrow();
+    let mm = guard.as_ref()?;
+    let image = preview::fitted_rect(aa::inset(rc, 5), [mm.image.width, mm.image.height]);
+    let (x, y, w, h) = mm.active_viewport;
+    let active = project(
+        image,
+        mm,
+        ((x - mm.image.x) as u32, (y - mm.image.y) as u32, w, h),
+    );
+    Some((
+        image,
+        active,
+        project(
+            image,
+            mm,
+            mm.output_rect(input.recording.panoramic_prefs().crop_mode),
+        ),
+    ))
+}
+
+unsafe fn dashed(dc: HDC, rc: RECT) {
+    // A two-pixel dash stays legible over both photos and white documents.
+    for x in (rc.left..rc.right).step_by(9) {
+        for y in [rc.top, rc.bottom - 2] {
+            aa::fill(
+                dc,
+                RECT {
+                    left: x,
+                    top: y,
+                    right: (x + 6).min(rc.right),
+                    bottom: y + 2,
+                },
+                OUTPUT_BLUE,
+            );
+        }
+    }
+    for y in (rc.top..rc.bottom).step_by(9) {
+        for x in [rc.left, rc.right - 2] {
+            aa::fill(
+                dc,
+                RECT {
+                    left: x,
+                    top: y,
+                    right: x + 2,
+                    bottom: (y + 6).min(rc.bottom),
+                },
+                OUTPUT_BLUE,
+            );
+        }
+    }
+}
+
+// Dark keylines keep the grab frame legible on white pages and photos.
+// Leave the outer two pixels for the independent blue export dashes.
+unsafe fn viewfinder(dc: HDC, active: RECT, dragging: bool) {
+    let size = (active.right - active.left).min(active.bottom - active.top);
+    let rect = if size >= 14 {
+        aa::inset(active, 2)
+    } else {
+        aa::inset(active, -3)
+    };
+    let ink = if dragging { 0xFF9945 } else { 0xFF6029 };
+    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+    let old = GetDCBrushColor(dc);
+    for (i, color) in [0x171E28, ink, ink, 0x171E28].into_iter().enumerate() {
+        let r = aa::inset(rect, i as i32);
+        if r.left >= r.right || r.top >= r.bottom {
+            break;
+        }
+        SetDCBrushColor(dc, crate::desktop::modal_shell::bgr(color));
+        FrameRect(dc, &r, brush);
+    }
+    SetDCBrushColor(dc, old);
+    if size >= 24 {
+        let d = if dragging { 4 } else { 3 };
+        for x in [rect.left + 2, rect.right - 2] {
+            for y in [rect.top + 2, rect.bottom - 2] {
+                let handle = RECT {
+                    left: x - d,
+                    top: y - d,
+                    right: x + d,
+                    bottom: y + d,
+                };
+                aa::fill(dc, handle, 0x171E28);
+                aa::fill(
+                    dc,
+                    aa::inset(handle, 1),
+                    if dragging { ink } else { 0xFFFFFF },
+                );
+            }
+        }
+    }
+}
+
+/// Only the blue dashed line denotes export.
+pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minimap(
+    dc: HDC,
+    rc: RECT,
+    input: &Input,
+) {
+    aa::fill(dc, rc, 0x0B0F15);
+    let cell = 8;
+    for (row, y) in (rc.top..rc.bottom).step_by(cell).enumerate() {
+        for x in (rc.left + if row % 2 == 0 { cell as i32 } else { 0 }..rc.right).step_by(cell * 2)
+        {
+            aa::fill(
+                dc,
+                RECT {
+                    left: x,
+                    top: y,
+                    right: (x + cell as i32).min(rc.right),
+                    bottom: (y + cell as i32).min(rc.bottom),
+                },
+                0x131922,
+            );
+        }
+    }
+    let Some((dst_rc, active, crop)) = geometry(rc, input) else {
+        return;
+    };
+    let guard = input.recording.minimap.borrow();
+    let Some(mm) = guard.as_ref() else {
+        return;
+    };
+    let prepared = preview::export_preview(
+        Image {
+            width: mm.image.width,
+            height: mm.image.height,
+            pixels: mm.image.pixels.clone(),
+        },
+        false,
+    );
+    if let Ok(mut img) = prepared {
+        if mm.has_holes
+            && input.recording.panoramic_prefs().crop_mode
+                == PanoramicCropMode::FullEnvelopeBackgroundFill
+        {
+            let bg = mm.sampled_background();
+            if let Some(dst) = img.pixels.as_mut_unique() {
+                for (p, orig) in dst.chunks_exact_mut(4).zip(mm.image.pixels.chunks_exact(4)) {
+                    if orig[3] == 0 {
+                        p[..3].copy_from_slice(&bg);
+                    }
+                }
+            }
+        }
+        preview::paint_pixels(
+            &DRAWITEMSTRUCT {
+                hDC: dc,
+                rcItem: dst_rc,
+                ..Default::default()
+            },
+            Some(&img),
+        );
+    }
+    viewfinder(dc, active, input.recording.nav.pinned_panel().is_some());
+
+    if mm.sticky_detected {
+        let badge = RECT {
+            left: rc.right - 20,
+            top: rc.top + 4,
+            right: rc.right - 4,
+            bottom: rc.top + 20,
+        };
+        aa::rounded(dc, badge, 3, 0x252E18, ACCENT);
+        draw_icon(
+            dc,
+            aa::inset(badge, 2),
+            SidecarIcon::Sticky,
+            ACCENT,
+            0x252E18,
+        );
+    }
+    dashed(dc, crop);
+}
+
+/// Paint bottom `28 DIP` pure numeric telemetry strip: `{W}×{H}   {cov}%   [stack] {frames}`.
+pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telemetry_strip(
+    dc: HDC,
+    rc: RECT,
+    input: &Input,
+    font: HGDIOBJ,
+) {
+    aa::fill(dc, rc, BG_SURFACE);
+    aa::fill(
+        dc,
+        RECT {
+            bottom: rc.top + 1,
+            ..rc
+        },
+        BORDER_HAIR,
+    );
+    let snap = input.job.borrow().snapshot();
+    let (w, h, cov, frames) = if let Some(mm) = input.recording.minimap.borrow().as_ref() {
+        (
+            mm.output_rect(input.recording.panoramic_prefs().crop_mode)
+                .2,
+            mm.output_rect(input.recording.panoramic_prefs().crop_mode)
+                .3,
+            mm.coverage_pct,
+            mm.frame_count,
+        )
+    } else if let Some(p) = snap.panoramic {
+        (
+            p.envelope_size.0,
+            p.envelope_size.1,
+            p.coverage_pct,
+            snap.frame_count,
+        )
+    } else {
+        let r = input.movement.region();
+        (r.width as u32, r.height as u32, 100, snap.frame_count)
+    };
+    let old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, crate::desktop::modal_shell::bgr(TEXT_MAIN));
+    let mut left_txt: Vec<u16> = format!("{w}×{h}  {cov}%").encode_utf16().collect();
+    let mut lrc = RECT {
+        left: rc.left + 8,
+        top: rc.top + 2,
+        right: rc.right - 46,
+        bottom: rc.bottom,
+    };
+    DrawTextW(
+        dc,
+        &mut left_txt,
+        &mut lrc,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    let icon_rc = RECT {
+        left: rc.right - 44,
+        top: rc.top + 6,
+        right: rc.right - 28,
+        bottom: rc.bottom - 6,
+    };
+    draw_icon(dc, icon_rc, SidecarIcon::StackFrames, 0x94A3B8, BG_SURFACE);
+    let mut count_txt: Vec<u16> = format!("{frames}").encode_utf16().collect();
+    let mut rrc = RECT {
+        left: rc.right - 26,
+        top: rc.top + 2,
+        right: rc.right - 6,
+        bottom: rc.bottom,
+    };
+    DrawTextW(
+        dc,
+        &mut count_txt,
+        &mut rrc,
+        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(dc, old);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn paint_content(
+    hwnd: HWND,
+    dc: HDC,
+    preview_rect: RECT,
+    width: i32,
+    height: i32,
+    header: i32,
+    edge: i32,
+    bottom: i32,
+    dpi: u32,
+    input: &Input,
+    image: Option<&Image>,
+) {
+    let font_obj = HGDIOBJ(SendMessageW(hwnd, WM_GETFONT, None, None).0 as *mut _);
+    if input.recording.has_panoramic() {
+        paint_minimap(dc, preview_rect, input);
+        let strip = RECT {
+            left: 0,
+            top: bottom + edge,
+            right: width,
+            bottom: height,
+        };
+        let mut status = [0u16; 256];
+        let length = GetDlgItemTextW(hwnd, 103, &mut status) as usize;
+        if length == 0
+            || status[..length]
+                .iter()
+                .copied()
+                .eq(tr("long-capture-recording").encode_utf16())
+        {
+            paint_telemetry_strip(dc, strip, input, font_obj);
+        } else {
+            let old = SelectObject(dc, font_obj);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, COLORREF(0x38FFD9));
+            let mut rc = RECT {
+                left: 6,
+                right: width - 6,
+                ..strip
+            };
+            DrawTextW(
+                dc,
+                &mut status[..length],
+                &mut rc,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            SelectObject(dc, old);
+        }
+        return;
+    }
+    let palette = neuro_mini_ui::Palette::default();
+    let color = |rgb: u32| COLORREF(((rgb & 255) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 255));
+    SetDCBrushColor(dc, color(palette.control));
+    preview::paint_on(
+        &DRAWITEMSTRUCT {
+            hDC: dc,
+            rcItem: preview_rect,
+            ..Default::default()
+        },
+        image,
+        HBRUSH(GetStockObject(DC_BRUSH).0),
+    );
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color(palette.text));
+    let old = SelectObject(dc, font_obj);
+    let mut text: Vec<u16> = crate::ui_text::text("long-capture-preview-help")
+        .encode_utf16()
+        .collect();
+    let mut help_rc = RECT {
+        left: 4,
+        top: 3,
+        right: width - 4,
+        bottom: (22 * dpi as i32) / 96,
+    };
+    DrawTextW(
+        dc,
+        &mut text,
+        &mut help_rc,
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
+    let mut status = [0u16; 256];
+    let length = GetDlgItemTextW(hwnd, 103, &mut status) as usize;
+    let mut status_rc = RECT {
+        left: 4,
+        top: (23 * dpi as i32) / 96,
+        right: width - 4,
+        bottom: header,
+    };
+    DrawTextW(
+        dc,
+        &mut status[..length],
+        &mut status_rc,
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+    SelectObject(dc, old);
+}

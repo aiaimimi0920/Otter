@@ -296,6 +296,9 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
                 cx -= cw + px(dpi, 6);
             }
             let _ = push_row(&mut rows, &mut y, rh);
+            super::preferences_vault::layout_rows(
+                dpi, sheet_l, &mut y, sheet_r, in_r, rh, &mut rows, &mut hits, &mut edits,
+            );
             sheet.bottom = y;
         }
         Page::Cache | Page::Recycle => {
@@ -345,6 +348,8 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
                 Hit::HistoryClear,
                 r(in_r - clr_w, cy(r3, ctl_h), in_r, cy(r3, ctl_h) + ctl_h),
             ));
+            let qa = push_row(&mut rows, &mut y, rh);
+            super::preferences_quick_access::layout_cache(dpi, qa, in_r, &mut hits);
             sheet.bottom = y;
         }
         Page::Network => {

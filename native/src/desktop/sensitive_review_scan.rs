@@ -105,7 +105,11 @@ fn span_rect(
 
 /// Missing, stale, oversized and malformed results are *unscanned*, not zero matches.
 pub(super) fn scan(data: &Value, size: [u32; 2]) -> Option<Vec<Candidate>> {
-    if data.get("incomplete").is_some_and(|v| v != false)
+    // OCR word boxes do not cover barcode payloads. Never report an unreviewed code as clean.
+    if data
+        .get("codes")
+        .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
+        || data.get("incomplete").is_some_and(|v| v != false)
         || data["sourceWidth"].as_u64()? != u64::from(size[0])
         || data["sourceHeight"].as_u64()? != u64::from(size[1])
     {

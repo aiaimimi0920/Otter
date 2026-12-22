@@ -16,6 +16,7 @@ pub(super) fn locally_settled(c: &Canvas) -> bool {
         && c.callout_drag.is_none()
         && c.text_box_drag.is_none()
         && c.erase_pending.is_none()
+        && c.inpaint_draft.is_none()
         && !c.erase_display.as_ref().is_some_and(|r| {
             r.revision == c.editor.revision()
                 && c.editor.layers().is_some_and(|l| l.same_storage(&r.source))

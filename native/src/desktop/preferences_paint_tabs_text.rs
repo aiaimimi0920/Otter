@@ -235,4 +235,5 @@ unsafe fn paint_naming(c: &TabTextCtx<'_>, state: &PrefsState) {
         SIGNAL,
         DT_RIGHT,
     );
+    super::preferences_vault::paint_text(c, state);
 }

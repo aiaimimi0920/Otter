@@ -233,3 +233,74 @@ fn pin_group_shortcuts_support_defaults_custom_rebinding_and_conflict_checks() {
         Some("pin.group-new")
     );
 }
+
+#[test]
+fn quick_access_shortcut_defaults_unbound_binds_and_detects_conflicts() {
+    let mut p = Policy::default();
+    assert_eq!(p.chord("capture.quick-access"), None);
+    assert!(p.validate().is_ok());
+
+    p.set_chord(
+        "capture.quick-access",
+        Some(Chord {
+            key: b'Q',
+            modifiers: CTRL | ALT,
+        }),
+    );
+    assert!(p.validate().is_ok());
+    assert_eq!(
+        p.chord("capture.quick-access"),
+        Some(Chord {
+            key: b'Q',
+            modifiers: CTRL | ALT,
+        })
+    );
+    assert_eq!(
+        p.conflict_for(
+            "capture.ocr",
+            Chord {
+                key: b'Q',
+                modifiers: CTRL | ALT,
+            },
+        ),
+        Some("capture.quick-access")
+    );
+
+    let legacy_json = r#"{"bindings":[{"action":"capture.region","chord":{"key":49,"modifiers":2}}],"fullscreen":{"enabled":false,"scope":"games_only"}}"#;
+    let legacy: Policy = serde_json::from_str(legacy_json).unwrap();
+    assert!(legacy.validate().is_ok());
+    assert_eq!(legacy.chord("capture.quick-access"), None);
+}
+
+#[test]
+fn export_vault_shortcut_defaults_unbound_binds_and_detects_conflicts() {
+    let mut p = Policy::default();
+    assert_eq!(p.chord("pin.export-vault"), None);
+    assert!(p.validate().is_ok());
+
+    p.set_chord(
+        "pin.export-vault",
+        Some(Chord {
+            key: b'M',
+            modifiers: CTRL,
+        }),
+    );
+    assert_eq!(p.validate(), Ok(()));
+    assert_eq!(
+        p.chord("pin.export-vault"),
+        Some(Chord {
+            key: b'M',
+            modifiers: CTRL,
+        })
+    );
+    assert_eq!(
+        p.conflict_for(
+            "pin.group-new",
+            Chord {
+                key: b'M',
+                modifiers: CTRL,
+            },
+        ),
+        Some("pin.export-vault")
+    );
+}

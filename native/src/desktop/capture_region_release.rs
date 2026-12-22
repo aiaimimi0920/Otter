@@ -33,7 +33,6 @@ struct Selection {
     clicked_window: Cell<bool>,
     element: std::cell::RefCell<element::Hover>,
     intent: Cell<Intent>,
-    preset_intent: Option<Intent>,
     cycle: std::cell::RefCell<cycle::CycleState>,
     adjusting: Cell<bool>,
     hud: crate::desktop::capture_loupe_window::Selector,
@@ -229,6 +228,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     {
         return LRESULT(0);
     }
+    // Only the first keydown changes the pending action. Keep the live drag and its bounds.
+    if state.purpose == Purpose::Ordinary
+        && message == WM_KEYDOWN
+        && wp.0 == 0x51
+        && [VK_CONTROL, VK_SHIFT, VK_MENU]
+            .iter()
+            .all(|k| GetKeyState(k.0 as i32) >= 0)
+    {
+        if lp.0 & (1 << 30) == 0 {
+            state.intent.set(match state.intent.get() {
+                Intent::Pin => Intent::QuickAccess,
+                Intent::QuickAccess => Intent::Pin,
+                _ => return LRESULT(0),
+            });
+            state.redraw();
+        }
+        return LRESULT(0);
+    }
     let boolean_active = state.purpose == Purpose::Ordinary && state.boolean.borrow().active;
     let forward_hud = !boolean_active
         || message == crate::desktop::capture_loupe_window::UPDATE
@@ -377,10 +394,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                         GetKeyState(VK_MENU.0 as i32) < 0,
                         wp.0 & 4 != 0,
                     );
-                    state.intent.set(match (released, state.preset_intent) {
-                        (Intent::Pin, Some(preset)) => preset,
-                        _ => released,
-                    });
+                    if released != Intent::Pin {
+                        state.intent.set(released);
+                    }
                 }
                 state.accepted.set(true);
                 state.done.set(true);

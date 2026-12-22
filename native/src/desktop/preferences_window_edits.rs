@@ -28,6 +28,8 @@ impl WindowHost {
             d.naming.clipboard_file_pattern.clone(),
             d.naming.title_max_length.to_string(),
             d.runtime_prefs.proxy.address.clone(),
+            d.runtime_prefs.vault_export.directory.clone(),
+            d.runtime_prefs.vault_export.template.clone(),
         ];
         for (i, &slot) in EditSlot::ALL.iter().enumerate() {
             let align = if slot.is_numeric() {
@@ -156,6 +158,12 @@ impl WindowHost {
         next.recycle = next.recycle.validate().map_err(|_| Page::Recycle)?;
         next.shortcuts.validate().map_err(|_| Page::Shortcuts)?;
         next.runtime_prefs.proxy = self.proxy();
+        next.runtime_prefs.vault_export.directory = self.read_edit(EditSlot::VaultDir);
+        next.runtime_prefs.vault_export.template = self.read_edit(EditSlot::VaultTemplate);
+        next.runtime_prefs
+            .vault_export
+            .validate()
+            .map_err(|_| Page::Naming)?;
         next.runtime_prefs.validate().map_err(|_| Page::Network)?;
         Ok(next)
     }
@@ -355,15 +363,46 @@ impl WindowHost {
             | Hit::RecycleDaysSelect
             | Hit::NetModeSelect
             | Hit::NetProtoSelect
-            | Hit::AboutLogSelect => {
+            | Hit::AboutLogSelect
+            | Hit::QaMaxCountSelect
+            | Hit::QaCornerSelect
+            | Hit::QaAutoFoldSelect => {
                 if self.menu.is_none() {
                     self.pending_popup = Some((hit, hit_rc));
                     let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
                 }
             }
+            Hit::VaultBrowse => match super::preferences_vault::browse_folder(hwnd) {
+                Ok(None) => {}
+                Err(_) => {
+                    super::super::modal_message::show(
+                        Some(hwnd),
+                        text("preferences-vault-browse-failed"),
+                        text("preferences-vault-browse-title"),
+                        MB_OK | MB_ICONWARNING,
+                    );
+                }
+                Ok(Some(dir)) => {
+                    self.state.draft.runtime_prefs.vault_export.directory = dir.clone();
+                    self.set_edit(EditSlot::VaultDir, &dir);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            },
             Hit::Scrollbar => {}
             other => {
-                if super::preferences_interactions_tab::handle_hit(&mut self.state, other) {
+                if matches!(
+                    other,
+                    Hit::VaultPresetObsidian
+                        | Hit::VaultPresetMarkdown
+                        | Hit::VaultFmtPng
+                        | Hit::VaultFmtWebp
+                ) {
+                    if let Some(slot) = super::preferences_vault::handle_hit(&mut self.state, other)
+                    {
+                        self.set_edit(slot, &self.state.draft.runtime_prefs.vault_export.template);
+                    }
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                } else if super::preferences_interactions_tab::handle_hit(&mut self.state, other) {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }

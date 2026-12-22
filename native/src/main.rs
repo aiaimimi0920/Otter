@@ -67,6 +67,19 @@ fn run_tile_entry(command: otter_native::tile_cli::Command) -> windows::core::Re
 #[cfg(windows)]
 #[inline(never)]
 fn try_dispatch_special_cli(args: &[std::ffi::OsString]) -> Option<windows::core::Result<()>> {
+    if matches!(
+        args.first().and_then(|a| a.to_str()),
+        Some("capture" | "pin" | "ocr" | "history")
+    ) {
+        let json = args.iter().any(|a| a == "--json");
+        let parsed = args
+            .iter()
+            .map(|a| a.to_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .and_then(|values| otter_core::cli_protocol::parse_cli_args(&values))
+            .unwrap_or_else(|| Err("Invalid CLI argument encoding".into()));
+        otter_native::cli_client::run(parsed, json);
+    }
     // Windows chooses the desktop token. Private compute entries enforce their
     // own ordinary-token and job limits before reading inherited input.
     if args
@@ -112,6 +125,19 @@ fn try_dispatch_special_cli(args: &[std::ffi::OsString]) -> Option<windows::core
         }
         return Some(run_inherited_worker(
             otter_native::capture_uia_probe::run_inherited,
+        ));
+    }
+    if args
+        .iter()
+        .any(|a| a == otter_native::capture_uia_probe::SOP_FLAG)
+    {
+        if args.len() != 1 {
+            return Some(Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_INVALIDARG,
+            )));
+        }
+        return Some(run_inherited_worker(
+            otter_native::capture_uia_probe::run_sop_inherited,
         ));
     }
     worker_entry!(

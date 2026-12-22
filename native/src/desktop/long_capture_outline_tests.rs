@@ -8,7 +8,19 @@ fn border_rectangles_stay_outside_capture_at_multiple_dpis_and_reject_overflow()
         height: 600,
     };
     for (dpi, thickness) in [(96, 3), (144, 5), (192, 6)] {
-        let rects = rectangles(region, dpi).unwrap();
+        for rect in rectangles(region, dpi, true).unwrap() {
+            assert!(
+                rect.left >= region.left
+                    && rect.top >= region.top
+                    && rect.right <= region.left + region.width
+                    && rect.bottom <= region.top + region.height
+            );
+            assert_eq!(
+                (rect.right - rect.left).min(rect.bottom - rect.top),
+                thickness
+            );
+        }
+        let rects = rectangles(region, dpi, false).unwrap();
         assert_eq!(rects[0].bottom, region.top);
         assert_eq!(rects[1].top, region.top + region.height);
         assert_eq!(rects[2].right, region.left);
@@ -39,7 +51,7 @@ fn border_rectangles_stay_outside_capture_at_multiple_dpis_and_reject_overflow()
             ..region
         },
     ] {
-        assert!(rectangles(region, 96).is_err());
+        assert!(rectangles(region, 96, false).is_err());
     }
 }
 #[test]
@@ -73,7 +85,7 @@ fn hidden_outline_uses_narrow_nonactivating_layered_windows_and_releases_all_han
             ..region
         };
         outline.position(moved).unwrap();
-        let expected = rectangles(moved, GetDpiForWindow(handles[0]).max(96)).unwrap();
+        let expected = rectangles(moved, GetDpiForWindow(handles[0]).max(96), false).unwrap();
         for (handle, expected) in handles.iter().zip(expected) {
             let mut actual = RECT::default();
             GetWindowRect(*handle, &mut actual).unwrap();

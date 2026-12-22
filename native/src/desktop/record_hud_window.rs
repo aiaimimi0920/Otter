@@ -1,4 +1,4 @@
-//! Region Recording 2.0 modal controller (`Hud`):
+//! Modeless recording strip (`Hud`):
 //! - Window lifecycle, countdown/hotkey message dispatch, and timer status refresh.
 use super::*;
 use crate::desktop::{
@@ -13,6 +13,8 @@ pub(super) const TIMER: usize = 0x230b;
 
 #[derive(Default)]
 pub(super) struct UiState {
+    hwnd: Cell<Option<HWND>>,
+    preparing: std::rc::Rc<Cell<bool>>,
     pub interactive: Cell<bool>,
     pub live_rect: Cell<Option<RECT>>,
     pub monitor_bounds: Cell<Option<RECT>>,
@@ -72,6 +74,9 @@ pub(super) mod frame;
 mod layout;
 #[path = "record_hud_paint.rs"]
 mod paint;
+#[path = "record_hud_session.rs"]
+mod session;
+pub(super) use session::Recorder;
 #[path = "record_hud_theme.rs"]
 mod theme;
 #[path = "record_webcam_preview.rs"]
@@ -84,7 +89,7 @@ use controls::{
 use layout::outside;
 pub(super) use layout::template;
 #[cfg(test)]
-pub(super) use layout::ACTIVE_W_DIP;
+pub(super) use layout::STRIP_W_DIP;
 use layout::{init, status};
 
 unsafe fn on_timer(h: HWND, s: &Hud) -> Result<()> {
@@ -106,7 +111,7 @@ unsafe fn on_timer(h: HWND, s: &Hud) -> Result<()> {
             out.map(Some).map_err(fail)
         };
         s.output.borrow_mut().get_or_insert(output);
-        EndDialog(h, 1)
+        DestroyWindow(h)
     } else if !s.closing.get() {
         status(h, s).and_then(|()| s.hint.refresh(h, &s.flags.proof))
     } else {
@@ -125,7 +130,10 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         return res;
     }
     let r = match msg {
-        WM_INITDIALOG => init(h, s),
+        WM_INITDIALOG => {
+            s.ui.hwnd.set(Some(h));
+            init(h, s)
+        }
         frame::MSG_FRAME_RESIZED => {
             on_frame_resized(h, s);
             return 1;
@@ -186,9 +194,13 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_TIMER if wp.0 == TIMER => on_timer(h, s),
         WM_NCDESTROY => {
+            s.ui.hwnd.set(None);
+            s.ui.preparing.set(false);
             cleanup_and_revoke(h, s);
             s.ui.theme.clear();
             SetWindowLongPtrW(h, USER, 0);
+            // Destruction can occur in a nested capture loop, outside the host dispatch.
+            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
             return 0;
         }
         _ => return 0,
@@ -196,23 +208,21 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     let Err(e) = r else { return 1 };
     cleanup_and_revoke(h, s);
     s.output.replace(Some(Err(e)));
-    let has_job = s.job.borrow().is_some();
-    if has_job {
+    if let Some(job) = s.job.borrow().as_ref().filter(|job| job.pending()) {
         s.closing.set(true);
-        s.job.borrow().as_ref().unwrap().cancel();
+        job.cancel();
     } else {
-        let _ = EndDialog(h, 0);
+        let _ = DestroyWindow(h);
     }
     1
 }
 
-pub(super) unsafe fn show(
-    owner: HWND,
+pub(super) unsafe fn prepare(
     rect: RECT,
     work: RECT,
     window: Option<WindowTarget>,
-) -> Result<Option<(Recording, RECT)>> {
-    let tpl = template();
+    auto_zoom_prefs: otter_core::wave3_prefs::AutoZoomPrefs,
+) -> Hud {
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -224,33 +234,27 @@ pub(super) unsafe fn show(
     let ui = UiState::default();
     ui.interactive.set(true);
     ui.monitor_bounds.set(monitor_bounds);
-    let hud = Hud {
+    let flags: Arc<Controls> = Default::default();
+    flags
+        .auto_zoom_enabled
+        .store(auto_zoom_prefs.enabled, Ordering::Release);
+    flags
+        .smooth_cursor
+        .store(auto_zoom_prefs.smooth_cursor, Ordering::Release);
+    Hud {
         hint: Default::default(),
         launch: Box::new(move |rect, fps, flags| worker(rect, source.clone(), fps, flags)),
         window,
         rect,
         work,
-        flags: Default::default(),
+        flags,
         fps: Cell::new(30),
         last_status: Cell::new(None),
         closing: Cell::new(false),
         job: Default::default(),
         output: Default::default(),
         ui,
-    };
-    if DialogBoxIndirectParamW(
-        None,
-        tpl.as_ptr().cast(),
-        Some(owner),
-        Some(proc),
-        LPARAM(&hud as *const _ as isize),
-    ) == -1
-    {
-        return Err(Error::from_win32());
     }
-    let rect = hud.active_rect();
-    let output = hud.output.into_inner().unwrap_or(Ok(None))?;
-    Ok(output.map(|rec| (rec, rect)))
 }
 
 #[cfg(test)]

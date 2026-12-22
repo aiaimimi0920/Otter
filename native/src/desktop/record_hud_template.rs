@@ -21,55 +21,52 @@ pub(in crate::desktop::record_entry::hud) const ID_BURNIN_RIPPLE: i32 = 36;
 pub(in crate::desktop::record_entry::hud) const ID_BURNIN_KEYS: i32 = 37;
 pub(in crate::desktop::record_entry::hud) const ID_FOLLOW_CURSOR: i32 = 38;
 pub(in crate::desktop::record_entry::hud) const ID_WEBCAM_PIP: i32 = 39;
+pub(in crate::desktop::record_entry::hud) const ID_AUTO_ZOOM: i32 = 40;
 
-pub(in crate::desktop::record_entry::hud) const PREPARE_W_DIP: i32 = 568;
-pub(in crate::desktop::record_entry::hud) const PREPARE_H_DIP: i32 = 38;
-pub(in crate::desktop::record_entry) const ACTIVE_W_DIP: i32 = 508;
-pub(in crate::desktop::record_entry::hud) const ACTIVE_H_DIP: i32 = 38;
+pub(in crate::desktop::record_entry) const STRIP_W_DIP: i32 = 686;
+pub(super) const STRIP_H_DIP: i32 = 38;
 const SS_OWNERDRAW_STYLE: u32 = 0x0000_000D;
 
-pub(in crate::desktop::record_entry::hud) const PREPARE_DIVIDERS: [i32; 4] = [84, 252, 366, 466];
-pub(in crate::desktop::record_entry::hud) const ACTIVE_DIVIDERS: [i32; 2] = [144, 378];
+pub(in crate::desktop::record_entry::hud) const STRIP_DIVIDERS: [i32; 4] = [180, 280, 394, 494];
 
-pub(super) const PREPARE_RECTS: [(i32, i32, i32, i32, i32); 16] = [
+// Only the fixed output settings slot becomes a readout; all live controls stay put.
+pub(in crate::desktop::record_entry::hud) const STRIP_RECTS: [(i32, i32, i32, i32, i32); 20] = [
     (ID_GRIP, 6, 5, 12, 28),
     (ID_MODE_TRIM, 20, 5, 28, 28),
     (ID_MODE_DIRECT, 50, 5, 28, 28),
-    (ID_FPS_15, 92, 5, 30, 28),
-    (ID_FPS_30, 124, 5, 30, 28),
-    (ID_FPS_60, 156, 5, 30, 28),
-    (ID_FULLSCREEN, 188, 5, 28, 28),
-    (ID_FOLLOW_CURSOR, 218, 5, 28, 28),
-    (ID_AUDIO_SYS, 260, 5, 28, 28),
-    (ID_AUDIO_MIC, 290, 5, 40, 28),
-    (ID_WEBCAM_PIP, 332, 5, 28, 28),
-    (ID_BURNIN_RIPPLE, 374, 5, 28, 28),
-    (ID_BURNIN_KEYS, 404, 5, 28, 28),
-    (ID_DELAY_3S, 434, 5, 28, 28),
-    (12, 472, 5, 60, 28),
-    (2, 534, 5, 28, 28),
+    (ID_FPS_15, 80, 5, 30, 28),
+    (ID_FPS_30, 112, 5, 30, 28),
+    (ID_FPS_60, 144, 5, 30, 28),
+    (ID_ACTIVE_READOUT, 20, 5, 154, 28),
+    (ID_FULLSCREEN, 186, 5, 28, 28),
+    (ID_FOLLOW_CURSOR, 216, 5, 28, 28),
+    (ID_AUTO_ZOOM, 246, 5, 28, 28),
+    (ID_AUDIO_SYS, 286, 5, 28, 28),
+    (ID_AUDIO_MIC, 316, 5, 42, 28),
+    (ID_WEBCAM_PIP, 360, 5, 28, 28),
+    (ID_BURNIN_RIPPLE, 400, 5, 28, 28),
+    (ID_BURNIN_KEYS, 430, 5, 28, 28),
+    (ID_REC_BOARD, 460, 5, 28, 28),
+    (ID_DELAY_3S, 500, 5, 28, 28),
+    (12, 530, 5, 60, 28),
+    (13, 592, 5, 58, 28),
+    (2, 652, 5, 28, 28),
 ];
 
-pub(in crate::desktop::record_entry::hud) const ACTIVE_RECTS: [(i32, i32, i32, i32, i32); 12] = [
-    (ID_GRIP, 6, 5, 10, 28),
-    (ID_ACTIVE_READOUT, 18, 5, 120, 28),
-    (ID_FOLLOW_CURSOR, 150, 5, 28, 28),
-    (ID_AUDIO_SYS, 180, 5, 28, 28),
-    (ID_AUDIO_MIC, 210, 5, 42, 28),
-    (ID_WEBCAM_PIP, 254, 5, 28, 28),
-    (ID_BURNIN_RIPPLE, 284, 5, 28, 28),
-    (ID_BURNIN_KEYS, 314, 5, 28, 28),
-    (ID_REC_BOARD, 344, 5, 28, 28),
-    (12, 384, 5, 28, 28),
-    (13, 414, 5, 58, 28),
-    (2, 474, 5, 28, 28),
-];
+pub(in crate::desktop::record_entry::hud) fn strip_visible(id: i32, recording: bool) -> bool {
+    match id {
+        ID_ACTIVE_READOUT => recording,
+        ID_MODE_TRIM | ID_MODE_DIRECT | ID_FPS_15 | ID_FPS_30 | ID_FPS_60 => !recording,
+        _ => true,
+    }
+}
 
-pub(super) fn control_tooltips(active_rec: bool) -> [(i32, &'static str); 16] {
+pub(super) fn control_tooltips(active_rec: bool) -> [(i32, &'static str); 17] {
     let tr = ui_text::text;
     [
         (ID_MODE_TRIM, tr("record-mode-trim")),
         (ID_MODE_DIRECT, tr("record-direct-mp4")),
+        (ID_AUTO_ZOOM, tr("record-auto-zoom")),
         (ID_FPS_15, "15 fps"),
         (ID_FPS_30, "30 fps"),
         (ID_FPS_60, "60 fps"),
@@ -106,6 +103,7 @@ fn item_label(id: i32) -> &'static str {
         ID_AUDIO_MUTE => tr("record-audio-mute-short"),
         ID_MODE_TRIM => tr("record-mode-trim-short"),
         ID_MODE_DIRECT => tr("record-mode-direct-short"),
+        ID_AUTO_ZOOM => tr("record-auto-zoom"),
         ID_FPS_15 => "15",
         ID_FPS_30 => "30",
         ID_FPS_60 => "60",
@@ -160,7 +158,7 @@ pub(in crate::desktop::record_entry) fn template() -> Vec<u32> {
         (ID_HINT_SUMMARY, 0x82, SS_OWNERDRAW_STYLE),
         (ID_AUDIO_MUTE, 0x80, bhid),
     ];
-    let total = (legacy.len() + PREPARE_RECTS.len() + 3) as u16;
+    let total = (legacy.len() + STRIP_RECTS.len()) as u16;
     dw(&mut v, WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_SETFONT as u32);
     dw(&mut v, WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
     v.extend([total, 0, 0, 320, 38, 0, 0]);
@@ -170,30 +168,19 @@ pub(in crate::desktop::record_entry) fn template() -> Vec<u32> {
     for (id, class, extra) in legacy {
         push(&mut v, id as u16, class, -32, -32, 1, 1, extra);
     }
-    for &(id, x, y, w, h) in &PREPARE_RECTS {
+    for &(id, x, y, w, h) in &STRIP_RECTS {
+        let is_static = matches!(id, ID_GRIP | ID_ACTIVE_READOUT);
         push(
             &mut v,
             id as u16,
-            if id == ID_GRIP { 0x82 } else { 0x80 },
+            if is_static { 0x82 } else { 0x80 },
             x as i16,
             y as i16,
             w as u16,
             h as u16,
-            if id == ID_GRIP { svis } else { bvis },
+            if is_static { svis } else { bvis },
         );
     }
-    push(
-        &mut v,
-        ID_ACTIVE_READOUT as u16,
-        0x82,
-        18,
-        5,
-        120,
-        28,
-        SS_OWNERDRAW_STYLE,
-    );
-    push(&mut v, ID_REC_BOARD as u16, 0x80, 284, 5, 28, 28, bhid);
-    push(&mut v, 13, 0x80, 354, 5, 58, 28, bhid);
     if v.len() % 2 != 0 {
         v.push(0);
     }
@@ -221,9 +208,9 @@ pub(in crate::desktop::record_entry::hud) fn outside(
         .map(|(x, y)| (x as i32, y as i32))
 }
 
-pub(super) unsafe fn place_group(h: HWND, rects: &[(i32, i32, i32, i32, i32)], hide: &[i32]) {
+pub(super) unsafe fn place_strip(h: HWND) {
     let px = |d| modal_shell::px(h, d);
-    for &(id, x, y, w, hgt) in rects {
+    for &(id, x, y, w, hgt) in &STRIP_RECTS {
         if let Ok(ctl) = GetDlgItem(Some(h), id) {
             let _ = SetWindowPos(
                 ctl,
@@ -234,12 +221,7 @@ pub(super) unsafe fn place_group(h: HWND, rects: &[(i32, i32, i32, i32, i32)], h
                 px(hgt).max(1),
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
             );
-            modal_shell::set_child_visible_quiet(ctl, true);
-        }
-    }
-    for &id in hide {
-        if let Ok(ctl) = GetDlgItem(Some(h), id) {
-            modal_shell::set_child_visible_quiet(ctl, false);
+            modal_shell::set_child_visible_quiet(ctl, strip_visible(id, false));
         }
     }
 }

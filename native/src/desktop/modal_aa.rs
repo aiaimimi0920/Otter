@@ -111,6 +111,31 @@ pub(super) fn mix(a: u32, b: u32, step: u32, span: u32) -> u32 {
     })
 }
 
+/// Small diagonal preset tiles; reuse the same premultiplied corner mask as buttons.
+pub(in crate::desktop) unsafe fn gradient_tile(
+    dc: HDC,
+    rc: RECT,
+    radius: i32,
+    colors: [u32; 2],
+    edge: u32,
+) {
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    if !(2..=512).contains(&w) || !(2..=512).contains(&h) {
+        return;
+    }
+    let r = radius.clamp(1, w.min(h) / 2);
+    dib(dc, rc, |x, y| {
+        let (dx, dy) = (x.min(w - 1 - x), y.min(h - 1 - y));
+        let (inner, outer) = if dx >= r || dy >= r {
+            (if dx == 0 || dy == 0 { 0 } else { 16 }, 16)
+        } else {
+            (coverage(dx, dy, r, 1), coverage(dx, dy, r, 0))
+        };
+        let rgb = mix(colors[0], colors[1], (x + y) as u32, (w + h - 2) as u32);
+        pixel(rgb, edge, inner, outer)
+    });
+}
+
 pub(super) unsafe fn swatch(dc: HDC, rc: RECT, first: u32, last: u32, checker: bool) {
     let d = rc.right - rc.left;
     if !(2..=128).contains(&d) || rc.bottom - rc.top != d {

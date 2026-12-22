@@ -48,6 +48,7 @@ pub struct Webp<'a, W> {
     delta: DeltaEncoder,
     duration_pos: u64,
     held_ms: u32,
+    encoded_frames: u32,
     total_ms: u32,
     end: u64,
     quota: u64,
@@ -76,6 +77,7 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             delta: DeltaEncoder::default(),
             duration_pos: 0,
             held_ms: 0,
+            encoded_frames: 0,
             total_ms: 0,
             end: 0,
             quota: quota.min(MAX_RIFF_WEBP_BYTES),
@@ -124,6 +126,10 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
         self.out.seek(SeekFrom::Start(self.end))?;
         Ok(())
     }
+    /// Consecutive identical frames extend a hold, not the frame index.
+    pub fn encoded_frames(&self) -> u32 {
+        self.encoded_frames
+    }
     pub fn frame(self, current: Pixels, ms: u32) -> io::Result<Self> {
         self.check()?;
         self.frame_opaque(OpaqueFrame::checked(current)?, ms)
@@ -153,6 +159,7 @@ impl<'a, W: Write + Seek> Webp<'a, W> {
             &self.delta.still[12..],
         )?;
         self.last = Some(current);
+        self.encoded_frames += 1;
         Ok(self)
     }
     pub fn finish(mut self) -> io::Result<W> {

@@ -42,14 +42,20 @@ fn interactions_tab_keeps_gestures_and_general_hosts_wave2_workspace_controls() 
         bottom: 580,
     };
     let ilay = compute_layout(&state, client, 96);
-    assert_eq!(ilay.rows.len(), 1);
+    assert_eq!(ilay.rows.len(), 2);
+    let pin = ilay.rect_of(Hit::QaAfterPin).unwrap();
+    let quick = ilay.rect_of(Hit::QaAfterQuickAccess).unwrap();
+    assert_eq!((pin.right, pin.top), (quick.left, quick.top));
+    assert!(ilay.rect_of(Hit::QaCornerSelect).is_none());
+    assert!(ilay.rect_of(Hit::QaAutoFoldSelect).is_none());
+    assert!(ilay.rect_of(Hit::QaMaxCountSelect).is_none());
     assert!(ilay.rect_of(Hit::DblClickSelect).is_some());
     assert!(ilay.rect_of(Hit::EdgeHideToggle).is_none());
 
     state.page = Page::General;
     state.scroll = 260;
     let lay = compute_layout(&state, client, 96);
-    assert_eq!(lay.rows.len(), 13);
+    assert_eq!(lay.rows.len(), 14);
     for hit in [
         Hit::EdgeHideToggle,
         Hit::EdgeHideLeft,
@@ -65,6 +71,15 @@ fn interactions_tab_keeps_gestures_and_general_hosts_wave2_workspace_controls() 
         Hit::RedactStyleSolid,
     ] {
         assert!(lay.rect_of(hit).is_some(), "missing {hit:?}");
+    }
+    for hit in [
+        Hit::QaAfterPin,
+        Hit::QaAfterQuickAccess,
+        Hit::QaMaxCountSelect,
+        Hit::QaCornerSelect,
+        Hit::QaAutoFoldSelect,
+    ] {
+        assert!(lay.rect_of(hit).is_none(), "unexpected {hit:?}");
     }
 
     assert!(preferences_interactions_tab::handle_hit(
@@ -113,5 +128,50 @@ fn interactions_tab_keeps_gestures_and_general_hosts_wave2_workspace_controls() 
     assert_eq!(
         state.draft.runtime_prefs.interactions.redact_style,
         AutoRedactStyle::Mosaic
+    );
+
+    state.page = Page::Cache;
+    state.scroll = 0;
+    let cache = compute_layout(&state, client, 96);
+    assert!(cache.rect_of(Hit::QaMaxCountSelect).is_some());
+    assert!(cache.rect_of(Hit::QaAutoFoldSelect).is_some());
+    assert!(cache.rect_of(Hit::QaAfterPin).is_none());
+    assert!(cache.rect_of(Hit::QaCornerSelect).is_none());
+    state.page = Page::Interactions;
+    assert!(preferences_interactions_tab::handle_hit(
+        &mut state,
+        Hit::QaAfterQuickAccess
+    ));
+    let expanded = compute_layout(&state, client, 96);
+    assert_eq!(expanded.rows.len(), 3);
+    assert!(expanded.rect_of(Hit::QaCornerSelect).unwrap().top > quick.bottom);
+    use otter_core::wave3_prefs::DockCorner;
+    let corners =
+        super::preferences_quick_access::prepare_select(&state, Hit::QaCornerSelect).unwrap();
+    (corners.apply)(
+        &mut state,
+        DockCorner::ALL
+            .iter()
+            .position(|&c| c == DockCorner::BottomLeft)
+            .unwrap(),
+    );
+    assert_eq!(
+        state.draft.runtime_prefs.quick_access.after_capture,
+        otter_core::wave3_prefs::AfterCaptureAction::QuickAccess
+    );
+    assert!(preferences_interactions_tab::handle_hit(
+        &mut state,
+        Hit::QaAfterPin
+    ));
+    assert_eq!(
+        state.draft.runtime_prefs.quick_access.after_capture,
+        otter_core::wave3_prefs::AfterCaptureAction::PinInPlace
+    );
+    assert!(compute_layout(&state, client, 96)
+        .rect_of(Hit::QaCornerSelect)
+        .is_none());
+    assert_eq!(
+        state.draft.runtime_prefs.quick_access.corner,
+        DockCorner::BottomLeft
     );
 }

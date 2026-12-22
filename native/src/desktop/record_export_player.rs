@@ -68,7 +68,7 @@ pub(super) unsafe fn toggle_play(h: HWND, s: &State) {
 }
 
 pub(in crate::desktop::record_entry) unsafe fn on_play_tick(h: HWND, s: &State) {
-    if !s.playing.get() {
+    if !s.playing.get() || s.seeking.get() {
         return;
     }
     let Some([a, b]) = range(h, s) else {
@@ -90,8 +90,13 @@ pub(in crate::desktop::record_entry) unsafe fn on_play_tick(h: HWND, s: &State) 
     invalidate_player_views(h);
 }
 
-unsafe fn invalidate_player_views(h: HWND) {
-    for id in [30, i32::from(TIMELINE_ID)] {
+pub(super) unsafe fn invalidate_player_views(h: HWND) {
+    for id in [
+        30,
+        i32::from(layout::ID_SEEK),
+        i32::from(TIMELINE_ID),
+        i32::from(zoom_ui::ID_ZOOM_TRACK),
+    ] {
         if let Ok(ctl) = GetDlgItem(Some(h), id) {
             let _ = InvalidateRect(Some(ctl), None, false);
         }

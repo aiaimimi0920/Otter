@@ -398,6 +398,10 @@ pub(in crate::desktop) unsafe fn dispatch_pointer_up(
             canvas.crop_mode,
         )
     };
+    let had_inpaint_draft = state.canvas.borrow().inpaint_draft.is_some();
+    if had_inpaint_draft {
+        desktop::inpaint_job::finish(hwnd, state, desktop::procedure::logical_point(hwnd, lp));
+    }
     desktop::erase_input::submit(hwnd, state);
     desktop::resize_input::submit_pending(hwnd, state);
     desktop::pin_layer_canvas_drag::submit_pending(hwnd, state);

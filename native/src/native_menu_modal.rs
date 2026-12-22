@@ -88,17 +88,27 @@ pub fn track_auto_width(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Op
         if foreground != root_owner {
             return track_tray(owner, tree, point);
         }
-        run_updated(
-            owner,
-            tree,
-            point,
-            foreground,
-            (|_| Ok(foreground), |_| {}),
-            |_| Ok(()),
-            true,
-            0,
-        )
+        run_auto_width(owner, tree, point, foreground)
     }
+}
+
+// Keep foreground admission separate from the shared panel and its modal message pump.
+pub(crate) fn run_auto_width(
+    owner: HWND,
+    tree: Vec<Item>,
+    point: POINT,
+    foreground: HWND,
+) -> Result<Option<usize>> {
+    run_updated(
+        owner,
+        tree,
+        point,
+        foreground,
+        (|_| Ok(foreground), |_| {}),
+        |_| Ok(()),
+        true,
+        0,
+    )
 }
 
 /// Snapshot an `HMENU` and run the auto-sized dark right-angle cascade, returning `0` on cancel.

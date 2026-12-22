@@ -2,9 +2,10 @@
 //! plan summary formatting, and pointer hit-testing/drag editing.
 use super::*;
 use layout::{
-    ID_FORMAT_APNG, ID_SEG_2X, ID_SEG_4X, ID_SEG_8X, ID_SEG_AUTO_IDLE, ID_SEG_CUT, ID_SEG_RESET,
+    ID_FORMAT_APNG, ID_SEG_2X, ID_SEG_4X, ID_SEG_8X, ID_SEG_AUTO_IDLE, ID_SEG_CLEAR_SPEED,
+    ID_SEG_CUT, ID_SEG_DELETE_SPEED,
 };
-use otter_core::record_timeline_edits::{SegmentOp, TimelinePlan, MIN_SEG_MS};
+use otter_core::record_timeline_edits::{SegmentOp, MIN_SEG_MS};
 use player::{set_scrub_ms, ScrubFocus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,24 +41,48 @@ pub(super) fn sync_plan_trim(s: &State, span: Option<[u32; 2]>) {
 }
 
 pub(super) unsafe fn handle_segment_command(h: HWND, s: &State, id: u16) -> bool {
-    if id == ID_SEG_AUTO_IDLE {
-        let span = range(h, s).unwrap_or([0, s.preview.duration]);
-        let detected = TimelinePlan::auto_detect_idle(&s.preview.idle_spans, span);
-        s.selected_seg.set((!detected.is_empty()).then_some(0));
-        *s.plan.borrow_mut() = detected;
-        return true;
-    }
-    if let Some(&(_, op)) = SEG_OPS.iter().find(|&&(bid, _)| bid == id) {
-        if let Some(idx) = s.selected_seg.get() {
-            s.plan.borrow_mut().set_op(idx, op);
+    if matches!(id, ID_SEG_AUTO_IDLE | ID_SEG_CLEAR_SPEED) {
+        let mut plan = s.plan.borrow_mut();
+        let keep = s
+            .selected_seg
+            .get()
+            .and_then(|i| plan.segments().get(i))
+            .copied();
+        let mut target = keep.map(|seg| seg.start_ms);
+        if id == ID_SEG_AUTO_IDLE {
+            let Some([a, b]) = range(h, s) else {
+                return true;
+            };
+            plan.set_trim(a, b);
+            target = plan.add_idle_speeds(&s.preview.idle_spans).or(target);
+        } else {
+            plan.clear_speeds();
         }
+        s.selected_seg
+            .set(target.and_then(|ms| plan.hit_segment(ms)));
         return true;
     }
-    if id != ID_SEG_RESET {
+    let op = SEG_OPS
+        .iter()
+        .find(|&&(bid, _)| bid == id)
+        .map(|&(_, op)| op);
+    if op.is_none() && id != ID_SEG_DELETE_SPEED {
         return false;
     }
     if let Some(idx) = s.selected_seg.get() {
         let mut plan = s.plan.borrow_mut();
+        let Some(seg) = plan.segments().get(idx) else {
+            return true;
+        };
+        // Cut toggles itself. Delete speed must never undo a cut.
+        if let Some(op) = op {
+            if op != SegmentOp::Cut || seg.op != SegmentOp::Cut {
+                plan.set_op(idx, op);
+                return true;
+            }
+        } else if seg.op == SegmentOp::Cut {
+            return true;
+        }
         plan.remove(idx);
         s.selected_seg
             .set(plan.len().checked_sub(1).map(|last| idx.min(last)));
@@ -67,11 +92,41 @@ pub(super) unsafe fn handle_segment_command(h: HWND, s: &State, id: u16) -> bool
 
 pub(super) unsafe fn update_segment_controls(h: HWND, s: &State) {
     let len = s.plan.borrow().len();
+    if let Ok(btn) = GetDlgItem(Some(h), i32::from(ID_SEG_CLEAR_SPEED)) {
+        let has_speed = s
+            .plan
+            .borrow()
+            .segments()
+            .iter()
+            .any(|seg| seg.op != SegmentOp::Cut);
+        let _ = EnableWindow(btn, has_speed);
+    }
+    if let Ok(btn) = GetDlgItem(Some(h), i32::from(ID_SEG_AUTO_IDLE)) {
+        let mut candidate = *s.plan.borrow();
+        let _ = EnableWindow(
+            btn,
+            range(h, s).is_some() && candidate.add_idle_speeds(&s.preview.idle_spans).is_some(),
+        );
+    }
     let selected = s.selected_seg.get().filter(|&i| i < len);
     s.selected_seg.set(selected);
-    for id in [ID_SEG_2X, ID_SEG_4X, ID_SEG_8X, ID_SEG_CUT, ID_SEG_RESET] {
+    let speed = selected.is_some_and(|i| s.plan.borrow().segments()[i].op != SegmentOp::Cut);
+    for id in [
+        ID_SEG_2X,
+        ID_SEG_4X,
+        ID_SEG_8X,
+        ID_SEG_CUT,
+        ID_SEG_DELETE_SPEED,
+    ] {
         if let Ok(btn) = GetDlgItem(Some(h), i32::from(id)) {
-            let _ = EnableWindow(btn, selected.is_some());
+            let _ = EnableWindow(
+                btn,
+                if id == ID_SEG_DELETE_SPEED {
+                    speed
+                } else {
+                    selected.is_some()
+                },
+            );
             let _ = InvalidateRect(Some(btn), None, false);
         }
     }
@@ -87,14 +142,12 @@ pub(super) fn summary_info_text(s: &State, span: Option<[u32; 2]>, valid_stem: b
     let plan = s.plan.borrow();
     if plan.is_empty() {
         let est = (s.preview.bytes * u64::from(b - a)).div_ceil(u64::from(s.preview.duration));
-        return ui_text::format4(
+        return ui_text::format3(
             "record-trim-info",
             "selected",
             (b - a).to_string(),
             "total",
             s.preview.duration.to_string(),
-            "bytes",
-            s.preview.bytes.to_string(),
             "estimate",
             est.to_string(),
         );
@@ -127,7 +180,8 @@ pub(super) fn style_for_segment_button(s: &State, id: u16) -> Option<(Style, u32
             .unwrap_or(false);
         return Some((Style::Segment { active }, modal_shell::BG_CARD));
     }
-    (id == ID_SEG_RESET).then(|| (Style::Ghost, modal_shell::BG_CARD))
+    matches!(id, ID_SEG_DELETE_SPEED | ID_SEG_CLEAR_SPEED)
+        .then_some((Style::Ghost, modal_shell::BG_CARD))
 }
 
 unsafe fn bar_metrics(bar: HWND, duration: u32) -> (RECT, i32, i64, i64) {
@@ -162,7 +216,13 @@ fn segment_edge_ms(
     (i64::from(original_ms) + delta_ms).clamp(0, i64::from(duration)) as u32
 }
 
-unsafe fn dragged_edge_ms(bar: HWND, duration: u32, press_x: i32, x: i32, original: u32) -> u32 {
+pub(super) unsafe fn dragged_edge_ms(
+    bar: HWND,
+    duration: u32,
+    press_x: i32,
+    x: i32,
+    original: u32,
+) -> u32 {
     let (_, _, span_px, _) = bar_metrics(bar, duration);
     segment_edge_ms(
         original,

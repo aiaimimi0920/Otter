@@ -150,7 +150,7 @@ pub(super) unsafe fn decorations(
         dpi,
         handles,
         opaque_label,
-        release_hint,
+        release_hint.map(|r| (r, "capture-release-hint")),
         None,
     )
 }
@@ -160,7 +160,7 @@ pub(super) unsafe fn decorations_with_suffix(
     dpi: u32,
     handles: bool,
     opaque_label: bool,
-    release_hint: Option<RECT>,
+    release_hint: Option<(RECT, &'static str)>,
     badge_suffix: Option<&str>,
 ) -> Result<()> {
     if let Some(rect) = selection {
@@ -270,7 +270,7 @@ unsafe fn label(
     rect: RECT,
     dpi: u32,
     opaque: bool,
-    release_hint: Option<RECT>,
+    release_hint: Option<(RECT, &'static str)>,
     badge_suffix: Option<&str>,
 ) -> Result<()> {
     let scale = |value: i32| (value * dpi as i32 + 48) / 96;
@@ -326,14 +326,13 @@ unsafe fn label(
     {
         return Err(Error::from_win32());
     }
-    let mut hint: Vec<_> = crate::ui_text::text("capture-release-hint")
-        .encode_utf16()
-        .collect();
+    let mut hint = Vec::new();
     let mut size = RECT::default();
     let width = measured.right + scale(18);
     let mut left = rect.left;
     let mut top = rect.top - scale(28);
-    if let Some(client) = release_hint {
+    if let Some((client, key)) = release_hint {
+        hint.extend(crate::ui_text::text(key).encode_utf16());
         if DrawTextW(
             dc,
             &mut hint,

@@ -1,4 +1,4 @@
-//! Finish buttons/global shortcuts share stop, drain, and stitch state; failures return retryable state without silently delivering partial results.
+//! Finish once from trusted frames. Real capture and composition errors remain retryable.
 use super::super::finish_route::Registration;
 use super::*;
 use std::rc::Rc;
@@ -43,6 +43,14 @@ impl State {
             .borrow()
             .as_ref()
             .is_some_and(|route| route.accept(hwnd, wp, lp))
+    }
+    pub fn detach(&self) -> Result<()> {
+        self.route
+            .borrow()
+            .as_ref()
+            .ok_or_else(|| Error::from(E_UNEXPECTED))?
+            .detach();
+        Ok(())
     }
     pub fn close(&self) {
         self.phase.set(Phase::Closed);
@@ -98,6 +106,7 @@ pub(super) fn completed(input: &Input, completion: &Completion, handled: bool) -
                         ))
                         | Completion::Preview(Ok(_))
                         | Completion::SpatialPreview(Ok(_))
+                        | Completion::PanoramicPreview(_)
                 );
             // Only the recording scheduler can accept an uncommitted frame for resampling.
             if !accepted {

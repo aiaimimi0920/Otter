@@ -147,6 +147,12 @@ pub(super) unsafe fn dispatch(
                 }
                 return LRESULT(0);
             }
+            if state.shortcut_policy.borrow().chord("pin.export-vault") == Some(pressed) {
+                if lp.0 & (1 << 30) == 0 && pinned && !state.group_hidden.get() {
+                    let _ = super::super::vault_export::start_pin(hwnd, state);
+                }
+                return LRESULT(0);
+            }
         }
     }
     // Esc delivered to the canvas always cancels; a still-held Ctrl must not suppress it.

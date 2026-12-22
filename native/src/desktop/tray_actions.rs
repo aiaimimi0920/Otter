@@ -11,6 +11,7 @@ const ENTRIES: &[(usize, &str)] = &[
     (crate::desktop::record_entry::COMMAND, "record-title"),
     (capture_input::SILENT_OCR, "tray-silent-ocr"),
     (capture_input::LONG_RECORDING, "tray-long-capture"),
+    (capture_input::TUTORIAL, "tray-tutorial-capture"),
     (
         crate::desktop::whiteboard_overlay::COMMAND,
         "tray-whiteboard",
@@ -41,7 +42,7 @@ pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()
         append_action(menu, state, id, key)?;
     }
     let more = Menu(CreatePopupMenu()?);
-    for &(id, key) in &ENTRIES[4..6] {
+    for &(id, key) in &ENTRIES[4..7] {
         append_action(more.0, state, id, key)?;
     }
     super::delay::append(more.0, state)?;
@@ -130,6 +131,7 @@ pub(super) fn tray_label(state: &State, command: usize, label: &str) -> String {
         crate::desktop::record_entry::COMMAND if slots[6] => Some("capture.record"),
         crate::desktop::whiteboard_overlay::COMMAND if slots[7] => Some("canvas.whiteboard"),
         capture_input::SILENT_OCR if slots[8] => Some("capture.ocr"),
+        capture_input::TUTORIAL if slots[14] => Some("capture.tutorial"),
         crate::desktop::capture_countdown::START if slots[3] => Some("capture.delay"),
         _ => None,
     };

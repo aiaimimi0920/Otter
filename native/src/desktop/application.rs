@@ -288,7 +288,7 @@ pub(super) struct Application {
     shader_cache: super::shader_recipe_cache::Cache,
     group_catalog: std::rc::Rc<std::cell::RefCell<Vec<crate::workspace::Group>>>,
     group_meta: std::rc::Rc<std::cell::RefCell<super::group_menu::Meta>>,
-    documents: Vec<DocumentWindow>,
+    pub(in crate::desktop) documents: Vec<DocumentWindow>,
     naming: std::rc::Rc<std::cell::RefCell<crate::file_naming_settings::Settings>>,
     cache_policy: std::rc::Rc<std::cell::Cell<crate::cache_policy::Policy>>,
     copy_authority: crate::desktop::copy_job::Authority,
@@ -314,6 +314,14 @@ pub(super) struct Application {
     recycle_policy: crate::session_library::recycle::policy::Policy,
     runtime_prefs: std::cell::RefCell<crate::app_settings_document::LocalRuntimePrefs>,
     interaction_extras: std::rc::Rc<std::cell::Cell<otter_core::wave2_prefs::InteractionExtras>>,
+    quick_access_prefs: std::rc::Rc<std::cell::Cell<otter_core::wave3_prefs::QuickAccessPrefs>>,
+    auto_zoom_prefs: std::rc::Rc<std::cell::Cell<otter_core::wave3_prefs::AutoZoomPrefs>>,
+    record_studio: super::record_entry::Studio,
+    long_recorder: super::capture_input::long_capture_dialog::Recorder,
+    long_capture_prefs: std::rc::Rc<std::cell::Cell<otter_core::wave3_prefs::LongCapturePrefs>>,
+    vault_export_prefs: std::rc::Rc<std::cell::RefCell<otter_core::wave3_prefs::VaultExportPrefs>>,
+    ai_vision_prefs: std::rc::Rc<std::cell::Cell<otter_core::wave3_prefs::AiVisionPrefs>>,
+    wave3_prefs_update_requested: std::rc::Rc<std::cell::Cell<bool>>,
     group_switch_next: std::rc::Rc<std::cell::Cell<bool>>,
     group_show_all: std::rc::Rc<std::cell::Cell<bool>>,
     saved_state: Option<save_state::Stamp>,
@@ -336,6 +344,7 @@ pub(super) struct Application {
     exit_requested: std::rc::Rc<std::cell::Cell<bool>>,
     exit_committed: bool,
     staged_update: Option<crate::app_updater::Staged>,
+    pub(super) cli_ipc: Option<super::otter_cli_ipc::Server>,
     session_end: std::rc::Rc<super::session_end::Control>,
 }
 
@@ -424,6 +433,15 @@ impl Application {
         self.process_catalog();
         self.sync_extension_views();
         self.process_art_requests(visible)?;
+        super::quick_access_actions::poll_application(self, visible)?;
+        if !self.modals.blocked() && !self.session_end.paused() && !self.exit_committed {
+            super::otter_cli_dispatch::poll(
+                self,
+                visible,
+                self.pin_interaction.get().force_redaction,
+                self.capture_history.view.clone(),
+            );
+        }
         super::pin_ai_spatial::exec::poll_application(self, visible);
         self.process_workflow_sync();
         self.pending_link_changes();
@@ -461,6 +479,33 @@ impl Application {
         self.start_pending_executions();
         // Collect/reap existing tasks before scheduling the retained latest request; even the final completion notification can advance the queue.
         self.start_requested_preparations(visible);
+    }
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+impl Application {
+    pub(in crate::desktop) unsafe fn test_pump_quick_access(&mut self) -> Result<()> {
+        self.pending_windows(false)
+    }
+
+    pub(in crate::desktop) fn test_quick_access_state(&self) -> (bool, usize, usize) {
+        let recycle_count = self
+            .restored_session
+            .as_ref()
+            .and_then(|record| {
+                crate::session_library::decode(
+                    &record.original,
+                    crate::session_library::Kind::RecycleBin,
+                )
+                .ok()
+                .map(|bin| bin.entries().len())
+            })
+            .unwrap_or(0);
+        let hist = self.capture_history.view.borrow();
+        let history_count = hist.captures.len()
+            + hist.data.screenshots.len()
+            + usize::from(hist.encoding.is_some());
+        (self.save_job.is_some(), recycle_count, history_count)
     }
 }
 

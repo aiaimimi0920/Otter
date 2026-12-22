@@ -16,7 +16,14 @@ mod geometry;
 #[cfg(any(test, feature = "test-support"))]
 pub use geometry::physical_pixels_for_test;
 pub const FLAG: &str = "--native-capture-geometry-worker";
+pub const SOP_FLAG: &str = "--native-sop-geometry-worker";
 pub const BUDGET: Duration = Duration::from_millis(40);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SopProbeOutcome {
+    Allowed(Vec<Rect>),
+    Denied,
+}
 const LIMIT: usize = 128 * 1024 * 1024;
 static CAPACITY: LazyLock<Arc<crate::byte_budget::Budget>> =
     LazyLock::new(|| crate::byte_budget::Budget::new(LIMIT));
@@ -122,6 +129,62 @@ impl Worker {
         }
         Ok(Self { pipe, child })
     }
+    pub fn start_sop(stopped: &impl Fn() -> bool) -> io::Result<Self> {
+        Self::start_sop_at(
+            &std::env::current_exe()?,
+            " --native-sop-geometry-worker",
+            stopped,
+        )
+    }
+    fn start_sop_at(
+        exe: &std::path::Path,
+        suffix: &'static str,
+        stopped: &impl Fn() -> bool,
+    ) -> io::Result<Self> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (mut pipe, endpoint) = Pipe::pair()?;
+        let child = bounded::start_at(
+            endpoint.into_handle(),
+            deadline,
+            stopped,
+            bounded::Policy {
+                suffix,
+                maximum: LIMIT,
+                pool: &CAPACITY,
+                environment: bounded::Environment::SystemRoot,
+            },
+            exe,
+        )?;
+        let mut ready = [0; 4];
+        pipe.cancellable_io(deadline, child.handle(), stopped)
+            .read_exact(&mut ready)?;
+        if ready != *b"OCS1" {
+            return Err(io::Error::other(windows::core::Error::from_hresult(
+                windows::core::HRESULT(i32::from_le_bytes(ready)),
+            )));
+        }
+        Ok(Self { pipe, child })
+    }
+    pub fn sample_sop(
+        &mut self,
+        request: Request,
+        deadline: Instant,
+        stopped: &impl Fn() -> bool,
+    ) -> io::Result<SopProbeOutcome> {
+        let mut channel = self
+            .pipe
+            .cancellable_io(deadline, self.child.handle(), stopped);
+        channel.write_all(&request.encode())?;
+        let mut status = [0u8; 1];
+        channel.read_exact(&mut status)?;
+        if status[0] == 1 {
+            return Ok(SopProbeOutcome::Denied);
+        }
+        if status[0] != 0 {
+            return Err(invalid());
+        }
+        Ok(SopProbeOutcome::Allowed(receive(&mut channel)?))
+    }
     pub fn sample(
         &mut self,
         request: Request,
@@ -157,6 +220,42 @@ pub fn run_inherited() -> io::Result<()> {
             for n in rect {
                 frame.extend(n.to_le_bytes())
             }
+        }
+        pipe.io(Some(Instant::now() + BUDGET), None)
+            .write_all(&frame)?;
+    }
+}
+/// SOP privacy-strict geometry-only worker: distinguishes `E_ACCESSDENIED`
+/// (password control or protected window display affinity) from empty hits.
+/// NEVER reads UIA text, name, or value properties.
+pub fn run_sop_inherited() -> io::Result<()> {
+    bounded::require_limits(LIMIT)?;
+    let mut pipe = Pipe::adopt(std::io::stdin().as_handle().try_clone_to_owned()?)?;
+    let scanner = geometry::Scanner::new().map_err(|e| {
+        let _ = pipe
+            .io(Some(Instant::now() + BUDGET), None)
+            .write_all(&e.code().0.to_le_bytes());
+        io::Error::other(e)
+    })?;
+    pipe.io(Some(Instant::now() + Duration::from_secs(2)), None)
+        .write_all(b"OCS1")?;
+    loop {
+        let mut bytes = [0; 20];
+        pipe.io(None, None).read_exact(&mut bytes)?;
+        let request = Request::decode(bytes)?;
+        let mut frame = Vec::with_capacity(2 + 16 * MAX_DEPTH);
+        match scanner.scan(request) {
+            Ok(result) => {
+                frame.push(0);
+                frame.push(result.len() as u8);
+                for rect in result {
+                    for n in rect {
+                        frame.extend(n.to_le_bytes())
+                    }
+                }
+            }
+            // A failed scan is not evidence of a non-password control.
+            Err(_) => frame.push(1),
         }
         pipe.io(Some(Instant::now() + BUDGET), None)
             .write_all(&frame)?;

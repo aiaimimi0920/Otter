@@ -1,6 +1,7 @@
 //! Zero-modal background quick-save to profile `saved/` with reparse validation, atomic increment, and `SHOpenFolderAndSelectItems` locate.
 use super::{
     image::Image,
+    quick_access_dock::{finish_card, Receipt},
     silent_capture_job::{self, Jobs},
     silent_capture_toast::{self, Action, Tone},
     State,
@@ -29,7 +30,8 @@ use windows::{
 #[path = "silent_quick_save_toast_tests.rs"]
 mod tests;
 
-pub(super) const TIMER: usize = 0x4F62;
+// The host dispatches drag_input (0x4F62) before procedure_tasks.
+pub(super) const TIMER: usize = 0x4F7A;
 
 thread_local! {
     static JOBS: RefCell<Jobs<(Result<PathBuf, String>, POINT)>> = const { RefCell::new(Jobs::new()) };
@@ -54,8 +56,12 @@ fn resolve_profile_root() -> Result<PathBuf, String> {
         .map_err(str::to_owned)
 }
 
-unsafe fn warn(hwnd: HWND, anchor: POINT, error: &str) {
+unsafe fn warn(hwnd: HWND, anchor: POINT, card: Option<u64>, error: &str) {
     eprintln!("native-silent-quick-save: {error}");
+    if let Some(id) = card {
+        finish_card(id, Receipt::SaveFailed);
+        return;
+    }
     let _ = silent_capture_toast::show(
         hwnd,
         Some(anchor),
@@ -68,10 +74,21 @@ unsafe fn warn(hwnd: HWND, anchor: POINT, error: &str) {
 }
 
 pub(super) unsafe fn retire(owner: Option<HWND>) {
-    JOBS.with_borrow_mut(|jobs| jobs.retire(owner, TIMER));
+    if let Some((id, ticket)) = JOBS.with_borrow_mut(|jobs| jobs.retire(owner, TIMER)) {
+        super::quick_access_dock::cancel_progress(id, ticket);
+    }
 }
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State, image: Image, origin: POINT) {
+    start_card(hwnd, state, image, origin, None);
+}
+pub(super) unsafe fn start_card(
+    hwnd: HWND,
+    state: &State,
+    image: Image,
+    origin: POINT,
+    card: Option<u64>,
+) {
     let ticket = silent_capture_job::supersede();
     let anchor = POINT {
         x: origin.x.saturating_add(image.width as i32 / 2),
@@ -80,26 +97,29 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State, image: Image, origin: POIN
     let root = match resolve_profile_root() {
         Ok(root) => root,
         Err(err) => {
-            warn(hwnd, anchor, &err);
+            warn(hwnd, anchor, card, &err);
             return;
         }
     };
     let Some(stem) = super::export_naming::render_capture_stem(state, (image.width, image.height))
     else {
-        warn(hwnd, anchor, "Cannot render PNG filename");
+        warn(hwnd, anchor, card, "Cannot render PNG filename");
         return;
     };
     let launch = JOBS.with_borrow_mut(|jobs| {
-        jobs.start(
+        jobs.start_for_card(
             hwnd,
             ticket,
             TIMER,
             "otter-silent-quick-save",
+            card,
             move |stop| Ok((save_to_profile(root, stem, image, &stop.cancel), anchor)),
         )
     });
     if let Err(error) = launch {
-        warn(hwnd, anchor, &error);
+        warn(hwnd, anchor, card, &error);
+    } else if let Some(id) = card {
+        finish_card(id, Receipt::Saving(ticket));
     }
 }
 
@@ -136,12 +156,17 @@ fn save_to_profile(
 }
 
 pub(super) unsafe fn poll(hwnd: HWND, _state: &State) {
+    let card = JOBS.with_borrow(Jobs::active_card);
     let Some((_, result)) = JOBS.with_borrow_mut(|jobs| jobs.take_result(hwnd, TIMER)) else {
         return;
     };
     let (result, anchor) = result.unwrap_or_else(|err| (Err(err), silent_capture_toast::cursor()));
     match result {
         Ok(path) => {
+            if let Some(id) = card {
+                finish_card(id, Receipt::Saved(path));
+                return;
+            }
             let name = path
                 .file_name()
                 .and_then(OsStr::to_str)
@@ -157,7 +182,7 @@ pub(super) unsafe fn poll(hwnd: HWND, _state: &State) {
                 Some(2000),
             );
         }
-        Err(err) => warn(hwnd, anchor, &err),
+        Err(err) => warn(hwnd, anchor, card, &err),
     }
 }
 

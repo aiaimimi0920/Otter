@@ -21,7 +21,7 @@ fn button(id: u16, label: &'static str, command: usize, dropdown: bool) -> Item 
         dropdown,
     })
 }
-pub(super) fn items() -> Vec<Item> {
+pub(in crate::desktop) fn items() -> Vec<Item> {
     let mut items = vec![
         button(SETTINGS, "edit-pin-settings", 0, false),
         button(MODE, "edit-select", 0x53, false),
@@ -47,7 +47,7 @@ pub(super) fn items() -> Vec<Item> {
         button(BRUSH, "edit-pencil", 0x42, true),
         button(LABEL, "edit-text", 0x58, true),
         button(EFFECT, "edit-mosaic", 0x4d, true),
-        button(0x57, "edit-eraser", 0x57, false),
+        button(0x57, "edit-eraser", 0x57, true),
         button(CROP, "edit-crop", CROP as usize, true),
         Item::Divider,
     ];
@@ -66,7 +66,9 @@ pub(in crate::desktop) fn choices(id: u16) -> &'static [usize] {
             0x47,
             0x21f1,
             0x21f4,
+            crate::desktop::tool_commands::SIMPLIFY,
         ],
+        0x57 => &[0x57, crate::desktop::tool_commands::MAGIC_ERASER],
         CROP => &[
             crate::desktop::crop_input::START,
             crate::desktop::crop_input::STRIP_CUT,

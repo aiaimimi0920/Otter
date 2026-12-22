@@ -23,6 +23,34 @@ fn asymmetric_webcam(side: u32) -> Vec<u8> {
 }
 
 #[test]
+fn edited_pip_projects_export_geometry_and_shrinks_without_corner_jumps() {
+    let size = [3840, 2160];
+    let style = PipStyle::default();
+    let at = |u, canvas, zoom| {
+        PipEdit {
+            anchor: Some((u, 0.25)),
+            size_percent: 150,
+        }
+        .placement(size, canvas, style, (1., 1.), zoom)
+    };
+    let full = at(0.5, size, 1.0);
+    assert_eq!(full.rect, [1680, 420, 480, 480]);
+    assert_eq!(at(0.5, [480, 270], 1.0).rect, [210, 53, 60, 60]);
+    assert_eq!(at(0.5, size, 1.05), full);
+    assert_eq!(at(0.5, size, 1.5).rect, [1728, 444, 384, 384]);
+    assert!(at(0.5001, size, 2.).rect[0].abs_diff(at(0.4999, size, 2.).rect[0]) <= 1);
+    let transition = |u| {
+        PipEdit::default()
+            .placement(size, size, style, (u, 1.), 2.)
+            .rect[0]
+    };
+    assert!(transition(0.5001).abs_diff(transition(0.4999)) <= 1);
+    assert!(!full.contains([1680., 420.]));
+    assert!(full.contains([1920., 660.]));
+    assert_eq!(at(1., size, 1.).rect[0], 3360);
+}
+
+#[test]
 fn record_webcam_pip_odd_diameter_preserves_nearest_neighbor_midpoint() {
     let (w, h) = (480, 307);
     for side in [64u32, 320] {

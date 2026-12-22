@@ -21,7 +21,6 @@ pub(super) enum Action {
     Idle,
     Capture,
     Compose,
-    ConfirmPartial,
     Limit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +38,6 @@ pub(super) struct Schedule {
     drain: Option<Instant>,
     dirty: bool,
     final_sample: bool,
-    unresolved_gap: bool,
     tail: u8,
     misses: u8,
 }
@@ -54,7 +52,6 @@ impl Default for Schedule {
             drain: None,
             dirty: false,
             final_sample: false,
-            unresolved_gap: false,
             tail: 0,
             misses: 0,
         }
@@ -86,6 +83,17 @@ impl Schedule {
         self.tail = 2;
         self.due.get_or_insert(now + DELAY);
     }
+    // A delivered wheel can still be waiting for the target's first repaint.
+    // Confirm with one ordinary current-frame poll, never another wheel.
+    pub fn verify_navigation(&mut self, now: Instant) {
+        // Probe responsive targets after 48ms, but keep a total repaint
+        // allowance of at least 154ms before falling back to a physical pan.
+        let due = now + Duration::from_millis(106);
+        self.poll = Some(due);
+        // Reserve this sample so advance() cannot insert an earlier wheel tail.
+        self.dirty = true;
+        self.due = Some(due);
+    }
     pub fn stop(&mut self) {
         if !matches!(self.phase, Phase::Finished | Phase::Cancelled) {
             self.phase = Phase::Stopped;
@@ -93,11 +101,7 @@ impl Schedule {
         self.clear();
     }
     pub fn covered(&mut self, now: Instant) {
-        // Occlusion alone may finish immediately, but it cannot erase an
-        // already observed gap while waiting for the final resample.
-        let unresolved = self.phase == Phase::Draining && self.misses > 0;
         self.clear();
-        self.misses = u8::from(unresolved);
         self.latest = None;
         if self.phase == Phase::Recording {
             self.poll = Some(now + COVER_CHECK);
@@ -105,7 +109,6 @@ impl Schedule {
     }
     pub fn cancel(&mut self) {
         self.phase = Phase::Cancelled;
-        self.unresolved_gap = false;
         self.clear();
     }
     pub fn finish(&mut self, now: Instant) {
@@ -136,7 +139,6 @@ impl Schedule {
     /// Call only after collecting the sole worker task; new in-flight events retain one dirty bit.
     pub fn completed(&mut self, now: Instant) {
         self.misses = 0;
-        self.unresolved_gap = false;
         self.advance(now);
     }
     // The worker has not committed a frame. Only request current pixels, never another
@@ -144,7 +146,6 @@ impl Schedule {
     pub fn unstable(&mut self, now: Instant, edges: bool) -> Option<Recovery> {
         match self.phase {
             Phase::Recording => {
-                self.unresolved_gap = true;
                 self.misses = self.misses.saturating_add(1);
                 if self.misses >= WARN_AFTER {
                     self.dirty = false;
@@ -165,7 +166,6 @@ impl Schedule {
                 })
             }
             Phase::Draining => {
-                self.unresolved_gap = true;
                 // A reply already in flight at finish cannot spend the mandatory final sample.
                 if self.final_sample {
                     return Some(Recovery::Quiet);
@@ -205,17 +205,6 @@ impl Schedule {
     pub fn action(&mut self, now: Instant, busy: bool) -> Action {
         if busy || !matches!(self.phase, Phase::Recording | Phase::Draining) {
             return Action::Idle;
-        }
-        if self.phase == Phase::Draining
-            && (self.misses > 0 || self.unresolved_gap)
-            && (!self.dirty
-                || self.limited(now)
-                || (!self.final_sample && self.drain.is_some_and(|end| now >= end)))
-        {
-            self.clear();
-            self.unresolved_gap = false;
-            self.phase = Phase::Finished;
-            return Action::ConfirmPartial;
         }
         if self.limited(now) {
             if self.phase == Phase::Recording {
@@ -271,7 +260,7 @@ impl Schedule {
         }
         None
     }
-    fn limited(&self, now: Instant) -> bool {
+    pub(super) fn limited(&self, now: Instant) -> bool {
         // SessionJob owns frame/pixel limits; duplicate periodic frames must not exhaust retained-frame quotas.
         self.started
             .is_some_and(|start| now.saturating_duration_since(start) >= Duration::from_secs(300))

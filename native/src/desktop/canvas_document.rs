@@ -99,6 +99,7 @@ impl Canvas {
             erase_pending: None,
             erase_display: None,
             erase_annotations_only: false,
+            inpaint_draft: None,
             paints: 0,
             confirmed_paints: 0,
             editor,

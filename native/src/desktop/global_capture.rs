@@ -153,6 +153,21 @@ fn label(state: &State) -> String {
 #[path = "global_capture_dispatch_tests.rs"]
 mod dispatch_tests;
 #[cfg(test)]
+pub(super) unsafe fn dispatch_primary_for_test(
+    hwnd: HWND,
+    state: &State,
+    start: impl FnOnce(usize),
+) {
+    dispatch_with(
+        hwnd,
+        state,
+        WM_HOTKEY,
+        WPARAM(ID as usize),
+        LPARAM(((KEY << 16) | MOD_CONTROL.0) as isize),
+        start,
+    );
+}
+#[cfg(test)]
 fn command(wp: WPARAM, lp: LPARAM) -> Option<usize> {
     super::shortcut_registry::match_binding(super::shortcut_registry::fixture_defaults(), wp, lp)
 }
@@ -229,7 +244,7 @@ unsafe fn dispatch_with(
         }
         return Some(LRESULT(0));
     }
-    // Active scrolling capture exclusively owns capture and disables the original host; route finish requests first without new-selection admission.
+    // Only the long-capture chord finishes the sidecar; ordinary selectors remain available.
     if command == super::capture_input::LONG_RECORDING
         && state.global_long_capture.get()
         && super::capture_input::finish_route::request(&state.capture_active)
@@ -253,6 +268,9 @@ unsafe fn dispatch_with(
                 super::capture_input::SILENT_OCR => super::shortcut_registry::registered(state)[8],
                 super::capture_input::QUICK_SAVE => super::shortcut_registry::registered(state)[9],
                 super::capture_input::FROZEN => super::shortcut_registry::registered(state)[10],
+                super::capture_input::QUICK_ACCESS => {
+                    super::shortcut_registry::registered(state)[13]
+                }
                 _ => state.global_capture.get(),
             }
             && IsWindowEnabled(hwnd).as_bool()
@@ -264,7 +282,7 @@ unsafe fn dispatch_with(
             }
     };
     // Restoring a hidden host would dismiss an active tray/context popup we want to capture or freeze.
-    if command == super::capture_input::FROZEN || popup_open {
+    if command == super::capture_input::FROZEN || popup_open || state.long_recorder.occupied() {
         if ready() {
             start(command);
         }

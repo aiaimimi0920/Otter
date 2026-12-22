@@ -64,6 +64,8 @@ pub mod raster_refresh;
 pub use raster_refresh::RasterRefreshPlan;
 #[path = "editor_history_state.rs"]
 pub mod history_state;
+#[path = "editor_inpaint.rs"]
+pub mod inpaint;
 #[path = "editor_pin_layers.rs"]
 mod layered;
 #[path = "editor_pin_history.rs"]
@@ -106,6 +108,8 @@ pub enum Tool {
     Serial,
     Mosaic,
     Blur,
+    MagicEraser,
+    Simplify,
     Eraser,
     Brush,
     Highlighter,
@@ -131,7 +135,7 @@ impl Tool {
     pub fn render_rank(self) -> u8 {
         match self {
             Self::Highlighter => 0,
-            Self::Blur => 1,
+            Self::Blur | Self::MagicEraser | Self::Simplify => 1,
             Self::Mosaic => 2,
             Self::SpotRect | Self::SpotRounded | Self::SpotEllipse => 3,
             Self::Magnifier => 4,
@@ -165,6 +169,7 @@ pub struct Stroke {
     pub serial_arrow_tip: Option<Point>,
     pub lens: Option<Lens>,
     pub blur: Option<crate::blur_image::BlurImage>,
+    pub inpaint: Option<inpaint::InpaintLayer>,
     pub group_id: Option<u64>,
 }
 
@@ -230,7 +235,14 @@ impl Editor {
         validate(point)?;
         if matches!(
             tool,
-            Tool::Pan | Tool::Select | Tool::Text | Tool::Serial | Tool::Blur | Tool::Eraser
+            Tool::Pan
+                | Tool::Select
+                | Tool::Text
+                | Tool::Serial
+                | Tool::Blur
+                | Tool::MagicEraser
+                | Tool::Simplify
+                | Tool::Eraser
         ) || self.draft.is_some()
         {
             return Ok(false);
@@ -264,6 +276,7 @@ impl Editor {
             solid_mask: self.style.solid_mask().filter(|_| tool == Tool::Mosaic),
             serial_arrow_tip: None,
             lens: (tool == Tool::Magnifier).then(Lens::default),
+            inpaint: None,
             arrow: self.style.arrow(),
             brush_weights: if tool == Tool::Paintbrush {
                 vec![0.85]

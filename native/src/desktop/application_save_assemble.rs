@@ -178,10 +178,23 @@ impl Data {
     }
 }
 
+#[path = "application_save_standalone.rs"]
+mod standalone;
+
 impl FrozenData {
     pub(super) fn original(&self) -> &crate::session_source::Source {
         &self.0.original
     }
+    pub(super) fn encode_standalone_sticker(
+        unit: &crate::workspace_id::UnitId,
+        image: crate::desktop::image::Image,
+        origin: windows::Win32::Foundation::POINT,
+        space: crate::session_placement::Space,
+        cancel: &AtomicBool,
+    ) -> Result<crate::pixels::Pixels, Error> {
+        standalone::encode_standalone_sticker(unit, image, origin, space, cancel)
+    }
+
     pub(super) fn encode(
         self,
         source: &crate::session_document::Document<'_>,

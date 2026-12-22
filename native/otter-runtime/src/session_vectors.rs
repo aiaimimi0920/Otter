@@ -26,6 +26,8 @@ pub enum Error {
 
 #[path = "session_vector_color.rs"]
 pub mod color_value;
+#[path = "session_vector_inpaint.rs"]
+mod inpaint;
 #[path = "session_vector_text.rs"]
 pub mod text;
 pub use text::Metrics as TextMetrics;
@@ -192,6 +194,13 @@ pub fn restore_with_resources(
             "text" | "text-box" | "text-callout" | "serial" | "serial-arrow"
         ) {
             text::append(&mut editor, element, kind, &mut measure)?;
+            apply_clip(&mut editor, clip)?;
+            apply_group_id(&mut editor, element)?;
+            ids.push(id.to_owned());
+            continue;
+        }
+        if matches!(kind, "magic-eraser" | "ui-simplify") {
+            inpaint::append(&mut editor, element, kind)?;
             apply_clip(&mut editor, clip)?;
             apply_group_id(&mut editor, element)?;
             ids.push(id.to_owned());

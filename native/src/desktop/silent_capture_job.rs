@@ -19,7 +19,7 @@ thread_local! {
     static GENERATION: Cell<usize> = const { Cell::new(0) };
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Ticket(pub(super) usize);
 
 impl Ticket {
@@ -66,6 +66,7 @@ impl Stop {
 
 struct Job<T> {
     owner: HWND,
+    card: Option<u64>,
     ticket: Ticket,
     stop: Arc<Stop>,
     worker: JoinHandle<Result<T, String>>,
@@ -88,7 +89,15 @@ impl<T: Send + 'static> Jobs<T> {
         self.retired.retain(|job| !job.worker.is_finished());
     }
 
-    pub(super) unsafe fn retire(&mut self, owner: Option<HWND>, timer: usize) {
+    pub(super) fn active_card(&self) -> Option<u64> {
+        self.active.as_ref()?.card
+    }
+
+    pub(super) unsafe fn retire(
+        &mut self,
+        owner: Option<HWND>,
+        timer: usize,
+    ) -> Option<(u64, Ticket)> {
         self.reap();
         if self
             .active
@@ -98,8 +107,11 @@ impl<T: Send + 'static> Jobs<T> {
             let job = self.active.take().expect("active job");
             let _ = KillTimer(Some(job.owner), timer);
             job.stop.cancel();
+            let card = job.card.map(|id| (id, job.ticket));
             self.retired.push(job);
+            return card;
         }
+        None
     }
 
     pub(super) unsafe fn start(
@@ -108,6 +120,19 @@ impl<T: Send + 'static> Jobs<T> {
         ticket: Ticket,
         timer: usize,
         name: &str,
+        run: impl FnOnce(&Stop) -> Result<T, String> + Send + 'static,
+    ) -> Result<(), String> {
+        self.start_for_card(owner, ticket, timer, name, None, run)
+    }
+
+    // Keep the destination on the UI thread, including cancellation and worker panic paths.
+    pub(super) unsafe fn start_for_card(
+        &mut self,
+        owner: HWND,
+        ticket: Ticket,
+        timer: usize,
+        name: &str,
+        card: Option<u64>,
         run: impl FnOnce(&Stop) -> Result<T, String> + Send + 'static,
     ) -> Result<(), String> {
         self.reap();
@@ -125,6 +150,7 @@ impl<T: Send + 'static> Jobs<T> {
             Ok(worker) => {
                 self.active = Some(Job {
                     owner,
+                    card,
                     ticket,
                     stop,
                     worker,
@@ -162,6 +188,10 @@ impl<T: Send + 'static> Jobs<T> {
 
     pub(super) fn drain(&mut self) -> Vec<JoinHandle<Result<T, String>>> {
         self.retired.drain(..).map(|job| job.worker).collect()
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.active.is_some()
     }
 
     #[cfg(all(

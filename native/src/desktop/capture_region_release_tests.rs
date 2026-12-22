@@ -171,6 +171,30 @@ fn default_release_commits_plain_and_modifier_shortcuts_without_confirmation() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut keys = [0u8; 256];
         SetKeyboardState(&keys).unwrap();
+        for (preset, presses, flags, expected) in [
+            (None, 1, 0, Intent::QuickAccess),
+            (None, 2, 0, Intent::Pin),
+            (Some(Intent::QuickAccess), 1, 0, Intent::Pin),
+            (Some(Intent::QuickSave), 1, 0, Intent::QuickSave),
+            (None, 1, 8, Intent::CopyOnly),
+        ] {
+            let (selected, _) = window::select_ordinary_test_preset(screen(), preset, |hwnd| {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 25));
+                SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), at(90, 50));
+                for _ in 0..presses {
+                    for lp in [0, 1 << 30] {
+                        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(0x51)), Some(LPARAM(lp)));
+                        assert_eq!(GetCapture(), hwnd);
+                        assert!(!state(hwnd).done.get() && state(hwnd).model.get().is_dragging());
+                    }
+                }
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(flags)), at(130, 75));
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(selected.intent, expected, "preset={preset:?}, Q x{presses}");
+            assert_eq!(selected.screen.right - selected.screen.left, 100);
+        }
         for (flags, alt, expected_done, expected_intent) in [
             (0usize, false, true, Some(Intent::Pin)),
             (4, false, true, Some(Intent::Pin)),

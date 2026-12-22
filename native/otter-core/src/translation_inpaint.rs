@@ -60,9 +60,8 @@ pub fn inpaint_block(
             .ok_or(Error::Budget)?;
     let lease = pixels::reserve(area * 4).ok_or(Error::Budget)?;
     let field = Field::sample(source, size, rect);
-    let frosted = force_frosted || field.photographic;
     let center = (block.x + block.width / 2, block.y + block.height / 2);
-    let background = if frosted {
+    let background = if force_frosted || field.photographic {
         field.tint()
     } else {
         field
@@ -85,12 +84,55 @@ pub fn inpaint_block(
         *sample = original;
         true
     };
-    let final_background = if frosted {
+    let mut use_frost = force_frosted;
+    let final_background = if force_frosted {
         frost::render(source, size, rect, background, &mut patched, |original| {
             record(original, background);
         });
         let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
         color::straight(&patched[i..i + 4])
+    } else if field.photographic {
+        let mut mask = vec![0u8; area];
+        for (y, mrow) in mask.chunks_exact_mut(rect.width).enumerate() {
+            for (original, m) in pairs(y).zip(mrow) {
+                if record(color::straight(original), background) {
+                    *m = 1;
+                }
+            }
+        }
+        // Dilate ink mask slightly so anti-aliased glyph fringes are cleaned by FMM.
+        let mut dmask = vec![MASK_REACH; area];
+        for (d, &m) in dmask.iter_mut().zip(&mask) {
+            if m != 0 {
+                *d = 0;
+            }
+        }
+        dilate(&mut dmask, rect.width);
+        for (m, &d) in mask.iter_mut().zip(&dmask) {
+            if d <= 2 {
+                *m = 1;
+            }
+        }
+        match crate::magic_inpaint::inpaint_with_mask(
+            source,
+            size,
+            rect,
+            &mask,
+            crate::magic_inpaint::InpaintEngine::TeleaFmm,
+            &|| false,
+        ) {
+            Ok(fmm_patch) => {
+                patched.copy_from_slice(&fmm_patch.pixels);
+                let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
+                color::straight(&patched[i..i + 4])
+            }
+            Err(_) => {
+                use_frost = true;
+                frost::render(source, size, rect, background, &mut patched, |_| {});
+                let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
+                color::straight(&patched[i..i + 4])
+            }
+        }
     } else {
         let mut mask = vec![MASK_REACH; area];
         for (y, (out, mask)) in patched
@@ -136,7 +178,7 @@ pub fn inpaint_block(
     Ok(Patch {
         rect,
         pixels: Pixels::from_reserved(patched, lease),
-        kind: if frosted {
+        kind: if use_frost {
             BackdropKind::FrostedScrim
         } else {
             BackdropKind::Inpaint

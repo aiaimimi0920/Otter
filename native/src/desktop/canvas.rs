@@ -140,6 +140,7 @@ pub struct Canvas {
     pub(super) erase_pending: Option<crate::erase_job::Request>,
     pub(super) erase_display: Option<crate::erase_job::Request>,
     pub(super) erase_annotations_only: bool,
+    pub(super) inpaint_draft: Option<super::inpaint_job::Draft>,
     pub paints: u32,
     /// Count only newly submitted frames through the local full-image path, not zero-size, external-display, or thumbnail operations as received presentation.
     pub(super) confirmed_paints: u64,
@@ -471,24 +472,7 @@ impl Canvas {
                             },
                         );
                         overlays::paint_interaction_overlays(
-                            overlays::OverlayRefs {
-                                editor: &self.editor,
-                                image: self.image.as_ref(),
-                                viewport: self.viewport,
-                                show_lock_marks: self.show_lock_marks,
-                                source_link_color: self.source_link_color,
-                                marquee: self.marquee.as_ref(),
-                                crop_mode: self.crop_mode,
-                                crop_drag: self.crop_drag.as_ref(),
-                                crop_strip_mode: self.crop_strip.mode,
-                                erase_gesture: self.erase_gesture.as_ref(),
-                                live_pin: self.live_pin,
-                                inline_callout: self.inline_callout.as_ref(),
-                                callout_drag: self.callout_drag.as_ref(),
-                                text_box_drag: self.text_box_drag.as_ref(),
-                                ruler: &self.ruler,
-                                pixel_hover: &self.pixel_hover,
-                            },
+                            overlays::from_canvas!(self),
                             target,
                             &resources.brush,
                             &mut resources.effects.annotations,

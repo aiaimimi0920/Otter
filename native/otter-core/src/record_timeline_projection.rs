@@ -92,7 +92,18 @@ impl TimelinePlan {
 
     pub fn auto_detect_idle(idle_spans: &[[u32; 2]], trim: [u32; 2]) -> Self {
         let mut plan = Self::new(trim[0], trim[1]);
+        plan.add_idle_speeds(idle_spans);
+        plan
+    }
+
+    /// Fill only unedited gaps. Explicit cuts and chosen speeds take precedence.
+    pub fn add_idle_speeds(&mut self, idle_spans: &[[u32; 2]]) -> Option<u32> {
+        let mut first = None;
+        let trim = self.trim;
         for &[s, e] in idle_spans {
+            if self.len() == MAX_SEGMENTS {
+                break;
+            }
             let a = s.max(trim[0]);
             let b = e.min(trim[1]);
             if b.saturating_sub(a) < IDLE_MIN_MS {
@@ -100,14 +111,34 @@ impl TimelinePlan {
             }
             let sa = a.saturating_add(IDLE_BUFFER_MS);
             let sb = b.saturating_sub(IDLE_BUFFER_MS);
-            if sb.saturating_sub(sa) >= MIN_SEG_MS {
-                if plan.len() >= MAX_SEGMENTS {
-                    break;
+            for gap in self
+                .piecewise_pieces()
+                .into_iter()
+                .filter(|p| p.factor == Some(1))
+            {
+                let start = sa.max(gap.src_start);
+                let end = sb.min(gap.src_end);
+                if end.saturating_sub(start) >= MIN_SEG_MS
+                    && self
+                        .upsert_segment(start, end, SegmentOp::Speed4x)
+                        .is_some()
+                {
+                    first.get_or_insert(start);
+                    if self.len() == MAX_SEGMENTS {
+                        break;
+                    }
                 }
-                let _ = plan.upsert_segment(sa, sb, SegmentOp::Speed4x);
             }
         }
-        plan
+        first
+    }
+
+    pub fn clear_speeds(&mut self) {
+        for idx in (0..self.len()).rev() {
+            if self.segments()[idx].op != SegmentOp::Cut {
+                self.remove(idx);
+            }
+        }
     }
 
     pub fn advance_preview_cursor(&self, cur_ms: u32, tick_ms: u32) -> u32 {

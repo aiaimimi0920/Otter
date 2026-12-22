@@ -61,9 +61,7 @@ impl Application {
             Some(pending) => pending.job.deadline(),
             // A native Save As modal may consume posted thread messages. An unscheduled
             // ruler request gets one turn after it returns, even if the user cancelled.
-            None => self
-                .ruler_update_requested
-                .get()
+            None => (self.ruler_update_requested.get() || self.wave3_prefs_update_requested.get())
                 .then(std::time::Instant::now),
         }
     }
@@ -204,8 +202,14 @@ impl Application {
         }
         let ruler_only = requester.is_none();
         if ruler_only {
+            let wave3 = self.wave3_prefs_update_requested.replace(false);
+            if wave3 {
+                let mut rt = self.runtime_prefs.borrow_mut();
+                rt.auto_zoom = self.auto_zoom_prefs.get();
+                rt.long_capture = self.long_capture_prefs.get();
+            }
             // One attempt per request: a source or filesystem failure must not spin.
-            if !self.ruler_update_requested.replace(false) {
+            if !self.ruler_update_requested.replace(false) && !wave3 {
                 return Ok(None);
             }
         }

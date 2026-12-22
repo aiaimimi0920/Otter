@@ -95,6 +95,7 @@ pin-ai-confirm =
 ai-bundle-copy = Copy AI context bundle…
 ai-bundle-private = Copy private AI bundle…
 ai-bundle-details = Copy JSON with a local flattened PNG path, size, annotation text and coordinates, verified OCR when available, and capture details including any recorded app name and window title? Annotation text can include covered content. Nothing is uploaded. Only paste it where you intend to share these details.
+ai-bundle-private-details = Copy local JSON with the reviewed PNG path and size, without OCR text or annotation details? The options below apply only to this copy. Nothing is uploaded.
 integration-copy-failed = Copy failed
 integration-copy-retry = Click the text again to retry.
 integration-extension-incomplete = Extension action did not complete

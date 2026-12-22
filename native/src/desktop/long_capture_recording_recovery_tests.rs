@@ -3,6 +3,107 @@
 use super::*;
 
 #[test]
+fn panoramic_wheel_timeout_discards_queued_steps_and_resumes_passive_capture() {
+    check_wheel_recovery(true, false);
+    check_wheel_recovery(true, true);
+}
+
+#[test]
+fn panoramic_delayed_scroll_uses_one_wheel_and_never_adds_a_physical_step() {
+    check_wheel_recovery(false, false);
+    check_wheel_recovery(false, true);
+}
+
+fn check_wheel_recovery(timeout: bool, turn: bool) {
+    struct DelayedWheel(Arc<AtomicUsize>, bool, bool);
+    impl CaptureSource for DelayedWheel {
+        fn capture(
+            &mut self,
+            mode: CaptureMode,
+            _: &AtomicBool,
+        ) -> std::result::Result<Frame, String> {
+            assert_eq!(mode, CaptureMode::Current);
+            Ok(frame(if self.2 { 4 } else { 0 }, 4))
+        }
+        fn navigate(
+            &mut self,
+            axis: Axis,
+            forward: bool,
+            _: &AtomicBool,
+        ) -> std::result::Result<Frame, String> {
+            let n = self.0.fetch_add(1, Ordering::AcqRel);
+            assert!(forward);
+            if self.2 && n == 0 {
+                assert_eq!(axis, Axis::Vertical);
+                return Ok(frame(0, 4));
+            }
+            assert_eq!(
+                axis,
+                if self.2 {
+                    Axis::Horizontal
+                } else {
+                    Axis::Vertical
+                }
+            );
+            if !self.1 {
+                return Ok(frame(0, if self.2 { 4 } else { 0 }));
+            }
+            Err(format!(
+                "{} (1460)",
+                long_capture_source::scroll::DELIVERY_FAILED
+            ))
+        }
+    }
+    unsafe {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut input = manual_input();
+        let prefs = Default::default();
+        input.recording = input.recording.with_panoramic(prefs);
+        *input.job.borrow_mut() = SessionJob::start_panoramic_for(
+            frame(0, 0),
+            DelayedWheel(calls.clone(), timeout, turn),
+            prefs,
+            OutputTarget::Document,
+        )
+        .unwrap();
+        input.recording.enabled = true;
+        input.recording.preview_due.set(false);
+        let window = hidden(&input);
+        if turn {
+            command(window.0, 111);
+        }
+        let id = if turn { 110 } else { 111 };
+        command(window.0, id);
+        if timeout {
+            command(window.0, id);
+        }
+        assert!(input.job.borrow().is_pending());
+        let initial = input.movement.region();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while input.job.borrow().snapshot().frame_count < 2 + usize::from(turn) {
+            super::super::super::handle(window.0, WM_TIMER, WPARAM(TIMER), LPARAM(0));
+            assert!(input.recording.running(), "wheel stopped the session");
+            if !timeout {
+                assert_eq!(caption(window.0), tr("long-capture-recording"));
+            }
+            assert!(Instant::now() < deadline, "passive capture did not resume");
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            calls.load(Ordering::Acquire),
+            1 + usize::from(turn),
+            "must not resend input"
+        );
+        assert_eq!(input.movement.region(), initial);
+        assert_eq!(
+            input.job.borrow().snapshot().spatial_position,
+            Some((if turn { 4 } else { 0 }, 4))
+        );
+        assert_eq!(caption(window.0), tr("long-capture-recording"));
+    }
+}
+
+#[test]
 fn axis_change_stops_but_transient_unreliable_frames_keep_recording_without_commit() {
     unsafe {
         for cross_axis in [false, true] {
@@ -22,15 +123,6 @@ fn axis_change_stops_but_transient_unreliable_frames_keep_recording_without_comm
             );
             command(window.0, 1);
             pump(window.0, &input);
-            if !cross_axis {
-                // The fixture stays blank through every final retry. A missing
-                // tail is not silently delivered as a successful full capture.
-                assert_eq!(caption(window.0), tr("long-capture-confirm-partial"));
-                assert!(input.output.borrow().is_none());
-                assert!(!input.finish.pending());
-                command(window.0, 1);
-                pump(window.0, &input);
-            }
             assert_eq!(
                 input.output.borrow().as_ref().unwrap().height,
                 if cross_axis { 52 } else { 48 }
@@ -115,7 +207,7 @@ fn finish_resamples_transient_edges_and_preserves_every_content_row() {
 }
 
 #[test]
-fn persistent_change_needs_confirmation_and_never_promotes_unverified_bars() {
+fn persistent_change_finishes_once_and_never_promotes_unverified_bars() {
     unsafe {
         for confirmed in [true, false] {
             let (input, calls) = prepared(vec![changed()], confirmed);
@@ -124,29 +216,7 @@ fn persistent_change_needs_confirmation_and_never_promotes_unverified_bars() {
             pump(window.0, &input);
             let sampled = calls.load(Ordering::Acquire);
             assert!((1..=4).contains(&sampled));
-            assert!(input.output.borrow().is_none());
-            assert!(!input.finish.pending());
-            assert_eq!(input.recording.schedule.borrow().phase(), Phase::Finished);
-            assert_eq!(
-                input.job.borrow().snapshot().frame_count,
-                if confirmed { 3 } else { 2 }
-            );
-            assert_eq!(
-                caption(window.0),
-                tr(if confirmed {
-                    "long-capture-confirm-partial"
-                } else {
-                    "long-capture-first-only"
-                })
-            );
-            // Neither an arrow nor a raw capture command may mutate the result
-            // covered by the partial-output prompt before it is accepted.
-            command(window.0, 110);
-            command(window.0, 101);
             assert!(!input.job.borrow().is_pending());
-            command(window.0, 1);
-            pump(window.0, &input);
-            assert_eq!(calls.load(Ordering::Acquire), sampled);
             let output = input.output.borrow();
             let image = output.as_ref().unwrap();
             let height = if confirmed { 56 } else { 48 };
@@ -178,7 +248,7 @@ fn close_or_display_change_cancels_pending_resampling() {
                 &input,
                 &Completion::Append(Err(crate::long_capture::Error::ChangedEdges))
             ));
-            assert_eq!(caption(window.0), tr("long-capture-retrying"));
+            assert_eq!(caption(window.0), tr("long-capture-last-frame"));
             super::super::super::handle(window.0, message, WPARAM(0), LPARAM(0));
             assert!(input.output.borrow().is_none());
             assert!(!input.recording.schedule.borrow().needs_timer(false));
@@ -186,12 +256,6 @@ fn close_or_display_change_cancels_pending_resampling() {
                 assert_eq!(input.recording.schedule.borrow().phase(), Phase::Cancelled);
             } else {
                 assert!(!input.finish.pending());
-                command(window.0, 1);
-                pump(window.0, &input);
-                // Stopping cancels resampling, not the gap that prompted it.
-                assert!(input.output.borrow().is_none());
-                assert!(!input.finish.pending());
-                assert_eq!(caption(window.0), tr("long-capture-confirm-partial"));
                 command(window.0, 1);
                 pump(window.0, &input);
                 assert_eq!(

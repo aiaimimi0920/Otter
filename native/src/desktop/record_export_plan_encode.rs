@@ -76,12 +76,42 @@ impl DecoderBuffers {
     }
 }
 
+pub(super) struct FxMeta {
+    pub cursor_hidden: bool,
+    pub pointer_log: Option<otter_core::record_pointer_log::PointerLog>,
+    pub webcam_track: Option<otter_runtime::record_session::webcam_track::WebcamOverlayTrack>,
+}
+
+// A static screen can be one WebP hold even while the pointer, camera and PiP move.
+fn effect_end(from: u32, end: u32, fps: u32, format: Format) -> u32 {
+    let (min, quant) = mapper_grid(format);
+    let step = 1000u32.div_ceil(fps.max(1)).max(min).div_ceil(quant) * quant;
+    if end - from < step + min {
+        end
+    } else {
+        from + step
+    }
+}
+
+fn sink_out_dim(src_dim: [u32; 2], choice: Choice) -> [u32; 2] {
+    if choice.beautify.enabled {
+        otter_core::record_video_beautify::output_dimensions(
+            src_dim,
+            choice.beautify,
+            choice.format == Format::Mp4,
+        )
+    } else {
+        src_dim
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_trimmed(
     mut dec: Decoder<'_>,
     out: &mut File,
     choice: Choice,
     audio: Option<Track>,
+    fx_meta: Option<FxMeta>,
     fps: u32,
     duration: u64,
     stop: &AtomicBool,
@@ -91,8 +121,11 @@ pub(super) fn encode_trimmed(
         return Err(io::Error::other("invalid recording trim"));
     }
     let mut bufs = DecoderBuffers::new(&mut dec, choice.scale)?;
-    let mut sink = Sink::start(out, choice, bufs.out_dim, fps, stop, audio.is_some())?;
-    let mut mp4_bgra = if choice.format == Format::Mp4 {
+    let out_dim = sink_out_dim(bufs.out_dim, choice);
+    let mut sink = Sink::start(out, choice, out_dim, fps, stop, audio.is_some())?;
+    let mut fx_meta = fx_meta;
+    let mut pipeline: Option<render::FrameEffectPipeline> = None;
+    let mut mp4_bgra = if choice.format == Format::Mp4 && fx_meta.is_none() {
         let lease = pixels::reserve(bufs.out_count * 4)
             .ok_or_else(|| io::Error::other("recording conversion budget"))?;
         Some((vec![0u8; bufs.out_count * 4], lease))
@@ -104,41 +137,71 @@ pub(super) fn encode_trimmed(
         let next = bufs.read_next(&mut dec, time, duration, stop)?;
         let (a, b) = (time.max(start), next.min(end));
         if a < b {
-            let audio_slice = audio.as_ref().map(|t| t.slice(a, b)).transpose()?;
-            sink = match (sink, mp4_bgra.as_mut()) {
-                (Sink::Mp4(m), Some((buf, _))) => {
-                    decode_scaled_bgra(
-                        &bufs.rgb,
-                        [bufs.w, bufs.h],
-                        bufs.stride,
+            if pipeline.is_some() || fx_meta.is_some() {
+                let raw = bufs.to_pixels(stop)?;
+                if let Some(meta) = fx_meta.take() {
+                    pipeline = Some(render::FrameEffectPipeline::new(
+                        Some((&raw, bufs.out_dim)),
                         bufs.out_dim,
-                        buf,
+                        choice.effects(meta.cursor_hidden),
+                        Some(&TimelinePlan::new(start, end)),
+                        meta.pointer_log,
+                        meta.webcam_track,
+                        choice.format == Format::Mp4,
                         stop,
-                    )?;
-                    Sink::append_mp4(
-                        m,
-                        buf,
-                        a - start,
-                        b - start,
-                        fps,
-                        stop,
-                        audio_slice,
-                        end - start,
-                    )?
+                    )?);
                 }
-                (sink, _) => {
-                    let px = bufs.to_pixels(stop)?;
-                    sink.append(
-                        px,
-                        a - start,
-                        b - start,
-                        fps,
-                        stop,
-                        audio_slice,
-                        end - start,
-                    )?
+                let pl = pipeline
+                    .as_mut()
+                    .ok_or_else(|| io::Error::other("missing recording renderer"))?;
+                let mut from = a - start;
+                while from < b - start {
+                    let to = effect_end(from, b - start, fps, choice.format);
+                    let px = pl.apply(&raw, from, stop)?;
+                    let pcm = audio
+                        .as_ref()
+                        .map(|t| t.slice(start + from, start + to))
+                        .transpose()?;
+                    sink = sink.append(px, from, to, fps, stop, pcm, end - start)?;
+                    from = to;
                 }
-            };
+            } else {
+                let audio_slice = audio.as_ref().map(|t| t.slice(a, b)).transpose()?;
+                sink = match (sink, mp4_bgra.as_mut()) {
+                    (Sink::Mp4(m), Some((buf, _))) => {
+                        decode_scaled_bgra(
+                            &bufs.rgb,
+                            [bufs.w, bufs.h],
+                            bufs.stride,
+                            bufs.out_dim,
+                            buf,
+                            stop,
+                        )?;
+                        Sink::append_mp4(
+                            m,
+                            buf,
+                            a - start,
+                            b - start,
+                            fps,
+                            stop,
+                            audio_slice,
+                            end - start,
+                        )?
+                    }
+                    (sink, _) => {
+                        let px = bufs.to_pixels(stop)?;
+                        sink.append(
+                            px,
+                            a - start,
+                            b - start,
+                            fps,
+                            stop,
+                            audio_slice,
+                            end - start,
+                        )?
+                    }
+                };
+            }
         }
         time = next;
         if time >= end {
@@ -158,6 +221,7 @@ pub(super) fn encode_planned(
     choice: Choice,
     plan: TimelinePlan,
     audio: Option<Track>,
+    fx_meta: Option<FxMeta>,
     fps: u32,
     duration: u64,
     stop: &AtomicBool,
@@ -180,25 +244,53 @@ pub(super) fn encode_planned(
         None => None,
     };
     let mut bufs = DecoderBuffers::new(&mut dec, choice.scale)?;
+    let src_dim = bufs.out_dim;
+    let out_dim = sink_out_dim(src_dim, choice);
     let mut sink = Some(Sink::start(
         out,
         choice,
-        bufs.out_dim,
+        out_dim,
         fps,
         stop,
         edited_pcm.is_some(),
     )?);
+    let mut fx_meta = fx_meta;
+    let mut pipeline: Option<render::FrameEffectPipeline> = None;
     let mut emit = |p: Pixels, from: u32, to: u32| -> io::Result<()> {
         if from >= to {
             return Ok(());
         }
-        let cur = sink
-            .take()
-            .ok_or_else(|| io::Error::other("missing export sink"))?;
-        let audio_slice = edited_pcm
-            .as_ref()
-            .map(|pcm| &pcm[from as usize * 96..to as usize * 96]);
-        sink = Some(cur.append(p, from, to, fps, stop, audio_slice, out_end_ms)?);
+        if let Some(meta) = fx_meta.take() {
+            pipeline = Some(render::FrameEffectPipeline::new(
+                Some((&p, src_dim)),
+                src_dim,
+                choice.effects(meta.cursor_hidden),
+                Some(&plan),
+                meta.pointer_log,
+                meta.webcam_track,
+                choice.format == Format::Mp4,
+                stop,
+            )?);
+        }
+        let mut a = from;
+        while a < to {
+            let (frame_px, b) = if let Some(pl) = pipeline.as_mut() {
+                (
+                    pl.apply(&p, a, stop)?,
+                    effect_end(a, to, fps, choice.format),
+                )
+            } else {
+                (p.clone(), to)
+            };
+            let cur = sink
+                .take()
+                .ok_or_else(|| io::Error::other("missing export sink"))?;
+            let audio_slice = edited_pcm
+                .as_ref()
+                .map(|pcm| &pcm[a as usize * 96..b as usize * 96]);
+            sink = Some(cur.append(frame_px, a, b, fps, stop, audio_slice, out_end_ms)?);
+            a = b;
+        }
         Ok(())
     };
     let mut time = 0u32;

@@ -20,21 +20,30 @@ fn make_reader_factory(
     h: u32,
     window: Option<WindowTarget>,
     flags: &Arc<Controls>,
-) -> std::result::Result<OpenReader, String> {
+) -> std::result::Result<(OpenReader, Arc<AtomicBool>), String> {
     let bus = flags.burnin.clone();
+    let hide_cursor = !flags.direct_mp4.load(Ordering::Acquire)
+        && flags.auto_zoom_enabled.load(Ordering::Acquire);
+    let cursor_hidden_out = Arc::new(AtomicBool::new(false));
+    let ch_ref = cursor_hidden_out.clone();
     match window {
-        Some(target) => Ok(Box::new(move || {
-            let mut source = window_capture::Window::open(target.clone())?;
-            let (tracked, bus) = (target.clone(), bus.clone());
-            Ok(Box::new(move |stop: &AtomicBool| {
-                if let Ok(live_rc) = window_capture::bounds(&tracked) {
-                    bus.set_rect(live_rc);
-                }
-                source
-                    .frame([w as u16, h as u16], stop)
-                    .map(Candidate::Window)
-            }) as FrameReader)
-        })),
+        Some(target) => Ok((
+            Box::new(move || {
+                let mut source =
+                    window_capture::Window::open_with_cursor(target.clone(), hide_cursor)?;
+                ch_ref.store(source.cursor_hidden(), Ordering::Release);
+                let (tracked, bus) = (target.clone(), bus.clone());
+                Ok(Box::new(move |stop: &AtomicBool| {
+                    if let Ok(live_rc) = window_capture::bounds(&tracked) {
+                        bus.set_rect(live_rc);
+                    }
+                    source
+                        .frame([w as u16, h as u16], stop)
+                        .map(Candidate::Window)
+                }) as FrameReader)
+            }),
+            cursor_hidden_out,
+        )),
         None => {
             let region = Target::resolve(rect).map_err(|e| format!("{e:?}"))?;
             let mb = region.monitor_bounds();
@@ -46,18 +55,23 @@ fn make_reader_factory(
             )));
             let last_step = Arc::new(Mutex::new(Instant::now()));
             let flags_ref = flags.clone();
-            Ok(Box::new(move || {
-                let mut source = window_capture::Region::open(region.clone())?;
-                let (cam, last_step, flags_ref) =
-                    (cam.clone(), last_step.clone(), flags_ref.clone());
-                Ok(Box::new(move |stop: &AtomicBool| {
-                    if !follow {
-                        return source.frame(stop).map(Candidate::Region);
-                    }
-                    let origin = step_follow_origin(&cam, &last_step, &flags_ref, rect);
-                    source.frame_at(Some(origin), stop).map(Candidate::Region)
-                }) as FrameReader)
-            }))
+            Ok((
+                Box::new(move || {
+                    let mut source =
+                        window_capture::Region::open_with_cursor(region.clone(), hide_cursor)?;
+                    ch_ref.store(source.cursor_hidden(), Ordering::Release);
+                    let (cam, last_step, flags_ref) =
+                        (cam.clone(), last_step.clone(), flags_ref.clone());
+                    Ok(Box::new(move |stop: &AtomicBool| {
+                        if !follow {
+                            return source.frame(stop).map(Candidate::Region);
+                        }
+                        let origin = step_follow_origin(&cam, &last_step, &flags_ref, rect);
+                        source.frame_at(Some(origin), stop).map(Candidate::Region)
+                    }) as FrameReader)
+                }),
+                cursor_hidden_out,
+            ))
         }
     }
 }
@@ -89,7 +103,7 @@ fn run_recording_worker(
     flags
         .live_origin
         .store(pack_origin(rect.left, rect.top), Ordering::Release);
-    let open = make_reader_factory(rect, w, h, window, &flags)?;
+    let (open, cursor_hidden_flag) = make_reader_factory(rect, w, h, window, &flags)?;
     if cancel.load(Ordering::Acquire) {
         return Err("recording cancelled".into());
     }
@@ -97,8 +111,13 @@ fn run_recording_worker(
     let mut source = source_lifetime::Source::default();
     let sources = flags.effective_audio_sources();
     let direct = flags.direct_mp4.load(Ordering::Acquire);
+    let auto_zoom = !direct && flags.auto_zoom_enabled.load(Ordering::Acquire);
+    flags.burnin.reset_telemetry([w, h], auto_zoom);
     let mut sound = audio::Input::open_sources(sources, direct, flags.live_mix.clone())
         .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?;
+    let mut webcam_writer: Option<
+        otter_runtime::record_session::webcam_track::WebcamOverlayWriter<'_>,
+    > = None;
     use otter_runtime::record_webp::{MAX_DURATION_MS, MAX_RECORD_BYTES as quota};
     let mut s = if direct {
         Session::direct_mp4_with_fps(
@@ -199,13 +218,27 @@ fn run_recording_worker(
                 .transpose()
                 .map_err(|e| format!("{}: {e}", ui_text::text("record-audio-error")))?
                 .flatten();
+            let pointer_log = flags.burnin.take_telemetry();
+            let cursor_hidden = auto_zoom && cursor_hidden_flag.load(Ordering::Acquire);
+            let webcam_overlay = match webcam_writer.take() {
+                Some(w) => w.finish().map_err(|e| e.to_string())?,
+                None => None,
+            };
             return s
                 .finish(now)
-                .map(|r| r.with_audio(track))
+                .map(|r| {
+                    r.with_audio(track).with_auto_zoom_meta(
+                        auto_zoom,
+                        cursor_hidden,
+                        pointer_log,
+                        webcam_overlay,
+                    )
+                })
                 .map_err(|e| e.to_string());
         }
         let ticket = flags.proof.ticket();
         let previous = s.admitted_frames();
+        let active_ms = s.elapsed_ms().min(u64::from(u32::MAX)) as u32;
         s = s
             .tick_if(now, || {
                 let valid = || {
@@ -226,9 +259,35 @@ fn run_recording_worker(
                 {
                     return Ok(None);
                 }
+                // Keep the camera editable independently of pointer recording consent.
+                if !direct && !paused {
+                    if let Some((cam_frame, seq, style, vu)) = compose::current_webcam(&flags) {
+                        let writer = match webcam_writer.take() {
+                            Some(w) => w,
+                            None => otter_runtime::record_session::webcam_track::WebcamOverlayWriter::start(
+                                &std::env::temp_dir(),
+                                cam_frame.side().min(256),
+                                cancel,
+                            )?,
+                        };
+                        let uv = compositor.defer_camera(Some(style));
+                        webcam_writer = Some(writer.push_owned(active_ms, seq, cam_frame.bgra(), cam_frame.side(), style, uv, vu)?);
+                    } else if let Some(writer) = &mut webcam_writer {
+                        compositor.defer_camera(None);
+                        writer.hide(active_ms)?;
+                    }
+                }
                 Ok(
-                    compose::admit_candidate(&mut compositor, polled, &flags, [w, h], dpi_scale)
-                        .filter(|_| valid()),
+                    compose::admit_candidate_mode(
+                        &mut compositor,
+                        polled,
+                        &flags,
+                        [w, h],
+                        dpi_scale,
+                        !direct,
+                        auto_zoom.then_some(active_ms),
+                    )
+                    .filter(|_| valid()),
                 )
             })
             .map_err(|e| e.to_string())?;

@@ -43,12 +43,13 @@ pub(crate) fn has_persisted_vectors(editor: &Editor) -> bool {
 
 pub(crate) fn encode_editor(
     editor: &Editor,
+    local_fields: Option<&RawValue>,
     cancel: &AtomicBool,
 ) -> Result<Option<Pixels>, String> {
-    if !has_persisted_vectors(editor) {
+    if local_fields.is_none() && !has_persisted_vectors(editor) {
         return Ok(None);
     }
-    let bytes = session_vector_write::encode(editor, None, |text| {
+    let bytes = session_vector_write::encode(editor, local_fields, |text| {
         if cancel.load(Ordering::Acquire) {
             return Err(WriteError::Cancelled);
         }
@@ -124,7 +125,7 @@ pub(crate) fn restore_editor(
         },
     )
     .map_err(|e| format!("History vector restore failed: {e:?}"))?;
-    restored
+    let mut editor = restored
         .editor
         .duplicate_snapshot_with_fallback_base(crate::erase_layers::Layers {
             size: (base.width, base.height),
@@ -132,7 +133,9 @@ pub(crate) fn restore_editor(
             annotations: None,
             annotation_size: None,
         })
-        .map_err(|e| format!("History vector base binding failed: {e:?}"))
+        .map_err(|e| format!("History vector base binding failed: {e:?}"))?;
+    editor.hydrate_inpaint(&base.pixels, (base.width, base.height));
+    Ok(editor)
 }
 
 fn verified(key: &str, bytes: &[u8]) -> bool {

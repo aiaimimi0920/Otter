@@ -67,6 +67,7 @@ unsafe fn start_with(hwnd: HWND, state: &State, window: bool, allow_popup: bool)
     };
     let _suspend_popup = allow_popup.then(|| state.modals.suspend_popup());
     crate::desktop::capture_countdown::cancel();
+    let _qa_suspend = crate::desktop::quick_access_dock::CaptureSuspendGuard::enter();
     let result = (|| -> Result<()> {
         state.canvas.borrow_mut().cancel_gesture();
         if !GetCapture().is_invalid() {

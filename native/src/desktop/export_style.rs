@@ -294,6 +294,72 @@ impl Snapshot {
         drop(bitmap);
         stream_pixels(stream, size)
     }
+    /// Optimize flattened composite ONLY for AI handoff (solid-margin trim + downscale-only resize).
+    pub(in crate::desktop) fn encoded_optimized_png(
+        &self,
+        image: &Image,
+        editor: &Editor,
+        opacity: f32,
+        vision: otter_core::wave3_prefs::AiVisionPrefs,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<(
+        crate::pixels::Pixels,
+        otter_core::ai_vision_optimize::Transform,
+    )> {
+        let _apartment = Apartment::new()?;
+        let wic: IWICImagingFactory =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+        let composed = self.compose_cancellable(image, editor, &wic, opacity, stop)?;
+        let (mut w, mut h) = (0u32, 0u32);
+        unsafe { composed.bitmap.GetSize(&mut w, &mut h)? };
+        let byte_len = checked_image_bytes(w, h)
+            .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid AI handoff image dimensions"))?;
+        let raw_lease = crate::pixels::reserve(byte_len).ok_or_else(|| {
+            Error::new(
+                windows::Win32::Foundation::E_OUTOFMEMORY,
+                "AI handoff pixel budget exhausted",
+            )
+        })?;
+        let mut raw = vec![0u8; byte_len];
+        unsafe {
+            composed
+                .bitmap
+                .CopyPixels(std::ptr::null(), w * 4, &mut raw)?;
+        }
+        drop(composed);
+        let opt = otter_core::ai_vision_optimize::optimize_cancellable(w, h, &raw, vision, stop)
+            .ok_or_else(|| {
+                if stop.load(std::sync::atomic::Ordering::Acquire) {
+                    return Error::from(windows::Win32::Foundation::E_ABORT);
+                }
+                Error::new(
+                    windows::Win32::Foundation::E_OUTOFMEMORY,
+                    "AI vision optimization budget exhausted",
+                )
+            })?;
+        drop(raw);
+        drop(raw_lease);
+        let _bitmap_lease = crate::pixels::reserve(opt.pixels.len())
+            .ok_or_else(|| Error::from(windows::Win32::Foundation::E_OUTOFMEMORY))?;
+        let bmp = unsafe {
+            wic.CreateBitmapFromMemory(
+                opt.width,
+                opt.height,
+                &GUID_WICPixelFormat32bppPBGRA,
+                opt.width * 4,
+                &opt.pixels,
+            )?
+        };
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(Error::from(windows::Win32::Foundation::E_ABORT));
+        }
+        let (stream, size) = encode_bitmap(&wic, &bmp)?;
+        drop(bmp);
+        drop(_bitmap_lease);
+        let transform = opt.transform;
+        drop(opt);
+        Ok((stream_pixels(stream, size)?, transform))
+    }
     pub(in crate::desktop) fn save_incremented(
         &self,
         directory: &Path,

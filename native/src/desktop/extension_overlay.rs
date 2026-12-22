@@ -45,6 +45,7 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
         return refresh_language(hwnd, state);
     }
     let local_visual = local_token.and_then(|_| super::local_ocr_job::visible_visual(state));
+    let local_inline = local_token.and_then(|_| super::local_ocr_job::active_inline_payload(state));
     let mut canvas = state.canvas.borrow_mut();
     cache.bake.revoke();
     canvas.translation_preparing = false;
@@ -98,6 +99,33 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
                     }
                     if active && canvas.translation.is_some() {
                         bound.shared().suppress_translation();
+                    } else if !active && canvas.translation.is_none() {
+                        let saved = document.translations.local_key();
+                        if let Some((ref digest, ref payload)) = local_inline
+                            .as_ref()
+                            .filter(|(digest, _)| saved.is_none_or(|k| &k.ocr_digest == digest))
+                        {
+                            match super::translation_layer::Layer::prepare_local_ocr(
+                                &canvas, &document, revision, None, digest, payload,
+                            ) {
+                                Ok(super::translation_layer::Prepared::Ready(layer)) => {
+                                    canvas.translation = layer;
+                                }
+                                Ok(super::translation_layer::Prepared::Pending(_)) => {}
+                                Err(error) => eprintln!("native-local-ocr-inline: {error}"),
+                            }
+                        } else if saved.is_some() {
+                            match super::local_ocr_inline::saved_layer(
+                                &canvas,
+                                &document.translations,
+                            ) {
+                                Ok(layer) => canvas.translation = layer,
+                                Err(error) => {
+                                    canvas.translation_preparing = true;
+                                    eprintln!("native-local-ocr-inline: {error}");
+                                }
+                            }
+                        }
                     }
                 }
                 canvas.extension_views = Some(bound);
@@ -173,8 +201,15 @@ pub(super) fn current(state: &State) -> bool {
             .as_ref()
             .is_some_and(|s| Arc::ptr_eq(s, &catalog))
     });
-    let local =
-        cache.missing && state.extensions.borrow().snapshot.is_none() && local_token.is_some();
+    let local = cache.missing
+        && state.extensions.borrow().snapshot.is_none()
+        && (local_token.is_some()
+            || state
+                .extension_document
+                .borrow()
+                .translations
+                .local_key()
+                .is_some());
     (remote || local)
         && cache.local_ocr == local_token
         && cache

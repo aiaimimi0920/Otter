@@ -50,12 +50,7 @@ pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, s: &Hud) {
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
         aa::fill(mem, rc, theme::BORDER_DOCK);
         aa::fill(mem, aa::inset(rc, 1), theme::BG_DOCK);
-        let divs: &[i32] = if s.job.borrow().is_none() {
-            &PREPARE_DIVIDERS
-        } else {
-            &ACTIVE_DIVIDERS
-        };
-        for &dx in divs {
+        for dx in STRIP_DIVIDERS {
             let cx = modal_shell::px(h, dx);
             let y0 = modal_shell::px(h, 11);
             aa::fill(
@@ -152,6 +147,12 @@ pub(super) unsafe fn draw_item(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) -> bool 
         ID_ACTIVE_READOUT => draw_active_readout(h, s, item),
         ID_MODE_TRIM => draw_icon_btn(h, item, HudIcon::Trim, !direct),
         ID_MODE_DIRECT => draw_icon_btn(h, item, HudIcon::DirectMp4, direct),
+        ID_AUTO_ZOOM => draw_icon_btn(
+            h,
+            item,
+            HudIcon::AutoZoom,
+            s.flags.auto_zoom_enabled.load(Ordering::Acquire) && !direct,
+        ),
         ID_FPS_15 => draw_fps_chip(h, s, item, s.fps.get() == 15),
         ID_FPS_30 => draw_fps_chip(h, s, item, s.fps.get() == 30),
         ID_FPS_60 => draw_fps_chip(h, s, item, s.fps.get() == 60),

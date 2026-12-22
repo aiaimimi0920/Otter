@@ -22,6 +22,7 @@ pub(super) struct OverlayRefs<'a> {
     pub crop_drag: Option<&'a desktop::crop_input::Drag>,
     pub crop_strip_mode: desktop::edit_properties::crop::Mode,
     pub erase_gesture: Option<&'a crate::erase_job::Request>,
+    pub inpaint_draft: Option<&'a desktop::inpaint_job::Draft>,
     pub live_pin: bool,
     pub inline_callout: Option<&'a crate::editor::Stroke>,
     pub callout_drag: Option<&'a desktop::text_input::callout::Drag>,
@@ -29,6 +30,31 @@ pub(super) struct OverlayRefs<'a> {
     pub ruler: &'a desktop::pixel_ruler_hud::Hud,
     pub pixel_hover: &'a desktop::pin_pixel_hover::Hud,
 }
+
+macro_rules! from_canvas {
+    ($c:expr) => {
+        overlays::OverlayRefs {
+            editor: &$c.editor,
+            image: $c.image.as_ref(),
+            viewport: $c.viewport,
+            show_lock_marks: $c.show_lock_marks,
+            source_link_color: $c.source_link_color,
+            marquee: $c.marquee.as_ref(),
+            crop_mode: $c.crop_mode,
+            crop_drag: $c.crop_drag.as_ref(),
+            crop_strip_mode: $c.crop_strip.mode,
+            erase_gesture: $c.erase_gesture.as_ref(),
+            inpaint_draft: $c.inpaint_draft.as_ref(),
+            live_pin: $c.live_pin,
+            inline_callout: $c.inline_callout.as_ref(),
+            callout_drag: $c.callout_drag.as_ref(),
+            text_box_drag: $c.text_box_drag.as_ref(),
+            ruler: &$c.ruler,
+            pixel_hover: &$c.pixel_hover,
+        }
+    };
+}
+pub(super) use from_canvas;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn paint_interaction_overlays(
@@ -76,6 +102,7 @@ pub(super) unsafe fn paint_interaction_overlays(
     desktop::scale_handle::draw(target, brush, handles.scale);
     desktop::opacity_handle::draw(target, brush, handles.opacity, handles.opacity_level)?;
     desktop::erase_gesture::draw_cursor(target, brush, refs.erase_gesture, refs.viewport);
+    desktop::annotation_inpaint::draw_draft(target, brush, refs.inpaint_draft, refs.viewport);
     if refs.live_pin {
         desktop::live_pin_document::draw(target, brush, size, dpi);
     }

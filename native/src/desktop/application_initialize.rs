@@ -19,6 +19,14 @@ impl Application {
         let capture_windows = initial.state.capture_windows.clone();
         let workspace_autosave = initial.state.workspace_autosave.clone();
         let interaction_extras = initial.state.interaction_extras.clone();
+        let quick_access_prefs = initial.state.quick_access_prefs.clone();
+        let auto_zoom_prefs = initial.state.auto_zoom_prefs.clone();
+        let record_studio = initial.state.record_studio.clone();
+        let long_recorder = initial.state.long_recorder.clone();
+        let long_capture_prefs = initial.state.long_capture_prefs.clone();
+        let vault_export_prefs = initial.state.vault_export_prefs.clone();
+        let ai_vision_prefs = initial.state.ai_vision_prefs.clone();
+        let wave3_prefs_update_requested = initial.state.wave3_prefs_update_requested.clone();
         let group_switch_next = initial.state.group_switch_next.clone();
         let group_show_all = initial.state.group_show_all.clone();
         *capture_windows.borrow_mut() = vec![initial.window.0, initial.panel.0];
@@ -145,6 +153,14 @@ impl Application {
             recycle_policy: Default::default(),
             runtime_prefs: Default::default(),
             interaction_extras,
+            quick_access_prefs,
+            auto_zoom_prefs,
+            record_studio,
+            long_recorder,
+            long_capture_prefs,
+            vault_export_prefs,
+            ai_vision_prefs,
+            wave3_prefs_update_requested,
             group_switch_next,
             group_show_all,
             saved_state: None,
@@ -166,6 +182,7 @@ impl Application {
             exit_requested,
             exit_committed: false,
             staged_update: None,
+            cli_ipc: None,
             session_end,
         }
     }

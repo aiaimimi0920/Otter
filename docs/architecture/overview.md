@@ -1,6 +1,41 @@
 # Otter architecture
 
-The pin menu's local CLI handoff exports a single flattened PNG to the managed cache. It does not grant an AI client access to the desktop or to a Loom context slot.
+The pin menu's AI handoff exports a single flattened PNG to the managed cache. It does not grant an AI client access to the desktop or to a Loom context slot. The local command-line interface below is a separate entry point.
+
+- **Wave 3 (W3-6) offline integrations**:
+  - Standalone pin OCR, silent OCR and CLI file OCR share `local_ocr_offline::scan`. It combines `Windows.Media.Ocr` with a bounded luminance pass, linear readers and the locked `rxing` matrix readers. [Decoded codes](../features/QR_BARCODE_RECOGNITION.md) are inert data, not actions. No separate scan control is needed.
+  - Pure-local Vault Markdown direct export (`vault_export`, `preferences_vault`, `wave3_prefs::VaultExportPrefs`) validates fixed-local directory handles, writes PNG or lossless WebP atomically without overwrite, substitutes `{{name}}`/`{{stem}}` in a single pass, copies Markdown text, and enforces `force_redaction` confirmation via pin context menu, Quick Access right-click menu, or bindable `pin.export-vault`.
+  - Under `force_redaction`, Quick Access opens the selected image as a static pin for the same sensitive-content review as the pin menu. Raw card exports are denied. Vault output is staged off-thread; the UI checks policy, destination and owner again before publishing. A failed clipboard copy does not remove a saved file.
+  - AI Coding visual token optimization (`otter-core::ai_vision_optimize`, `preferences_ai_vision`, `ai_clipboard_handoff`, `ai_context_bundle`) defaults to `Optimal1568` + solid-margin auto-trim solely for AI handoff (leaving ordinary Save/Copy untouched), adding `physicalSize`, `outputSize`, `dpiScalePct`, `logicalDipSize`, `solidMarginTrimmed`, and `normalizedTarget1000` inside non-private bundle metadata.
+
+The Quick Access dock uses the same corner for its ear, cards and reserved toast space. OCR and quick-save progress and results follow the source card across corner changes. Copy, quick save and drag-out leave locked and unlocked cards in place; only feedback expires. Esc targets only the visible card under the pointer, never a menu or drag. A card requires history admission before eviction. The history FIFO reserves separate capacity for up to 20 shared dock images and four ordinary shots; saturation rejects the new card without displacing existing ones.
+
+The application owns one recording workflow independently of the initiating pin. Selection and preparation are exclusive; once recording starts the modeless, capture-excluded HUD shares the host pump with ordinary screenshots and their new pins. Completion waits for any nested picker to unwind before staging or publishing. The editor is normal capturable desktop content. Preview painting commits the letterbox, video and badges together before updating hit testing.
+
+Recording export maps cursor samples, camera frames and zoom edits through the trimmed timeline; the camera decoder retains the current frame, not a decoded recording. Editable captures keep a private camera track independent of pointer recording consent; direct MP4 still burns in the camera. Dragging the camera in the preview and adjusting its size override placement for the whole recording. Dragging an empty zoom track span creates a clip; clicking the picture adjusts its focus. Padding, radius and shadow sliders update the same settings used by the encoder. Large aspect-ratio changes fit both the canvas and its inner viewport within the 4K pixel budget. Panoramic capture remembers a manual mode change independently of whether the result is saved.
+
+Local OCR corrections are editable overlays in the workspace and Capture History vector sidecar, not evidence for a privacy decision. Only corrected rows and their geometry are retained, bound to the source revision and size. History opens a new document at revision zero. SOP capture checks the target before and after sampling and drains accepted steps before review. The review exports the current order, headings and notes. AI resolution and trim controls in the confirmation dialog apply to that handoff only.
+
+### Local command-line interface
+
+All commands require a running Otter in the same Windows session. The client preserves redirected output, otherwise attaching to the parent console without allocating a window. Append `--json` for a structured response on stdout.
+
+```text
+otter-native.exe capture --mode region|window|screen|last [--out <absolute-path>] [--copy] [--quick-access] [--ocr] [--redact] [--json]
+otter-native.exe pin <absolute-image-path> [--group <name>] [--x <x> --y <y>] [--json]
+otter-native.exe ocr <absolute-image-path> [--json]
+otter-native.exe history --search <query> [--limit 20] [--json]
+```
+
+`region` uses the interactive selector; `last` needs a restorable region. Without an output flag, capture creates a pin. `--out` writes PNG without replacing an existing file. Inputs and outputs require local absolute paths outside protected directories. `ocr` returns `fullText`, `textBlocks` and `codes`. `history` searches the resident Capture History data (the existing local JSON store and OCR text, not a separate SQLite database); the limit is 1–100, default 20.
+
+The pipe `\\.\pipe\Otter.Cli.v1.<UserSid>.<SessionId>` has a user-only DACL and rejects remote clients. Both endpoints check user SID, session and integrity. A little-endian length prefixes each JSON body (1–16384 bytes); an oversized reply is an error, not a truncated result. The worker waits on kernel events when idle and is cancelled and joined during shutdown.
+
+Exit codes: `0` success, `1` operation or IPC error, `2` invalid arguments, `3` no resident instance, `4` `E_PRIVACY_POLICY_BLOCKED`. With `force_redaction`, silent capture outputs require `--redact`. Local redaction refuses unavailable or incomplete scans, missing text evidence and detected codes; review those captures interactively. OCR output is computed from the masked pixels.
+
+`capture` reports the mode and chosen destination; `pin` returns the admitted unit ID and actual window origin. `ocr` includes the offline engine and elapsed time, with `text` and compact `blocks` aliases when they fit beside the canonical fields. `history` returns `total` and `truncated` for a bounded page of whole entries, including UTC `createdAt`, `size`, an excerpt and a nullable `originalPath`. It never exposes a pending original and is unavailable under forced redaction. The 16 KiB limit still applies to the whole wire response.
+
+### Workspace
 
 Otter is a Windows desktop application built from the `native/Cargo.toml` Cargo workspace (`otter-core`,
 `otter-media`, `otter-runtime`, `otter-live-hover-hook`, and host crate `otter-native`, with unified process contract tests in
@@ -14,6 +49,15 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 - Static and Live pins each own a temporary `otter-core` edge-hide tracker for one drag.
   A fast cursor impact is remembered through pauses, but only bypasses the ordinary size
   thresholds if the pin still crosses that monitor edge on release. Cancellation discards it.
+- Quick Access (Scheme A multi-card stack) presents captured screenshots in non-activating,
+  topmost, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) layered HWNDs anchored to the monitor
+  work area alongside a same-spot bidirectional ear handle. In ordinary selection, `Q` toggles
+  between pin and card without committing; release commits the current action. Unlocked cards
+  share an idle countdown paused by hover, drag or OCR. Folding keeps locked cards visible and
+  preserves all items. Copy/save receipts belong to the source card. Capture overlays suspend and hide
+  all Quick Access HWNDs via `CaptureSuspendGuard`. Every enqueue records into `Ctrl+H` Capture
+  History immediately; explicit deletion (`×`) and `maxCount` FIFO eviction archive the item into
+  the Recycle Bin via the workspace library worker while preserving Capture History permanently.
 - Static pin layers are local documents. A bounded ordered stack owns raster planes in source coordinates;
   Canvas and export paint visible raster planes and annotations in the same tree preorder, with
   each parent behind its children and the last sibling on top. Flat pins keep the composite fast path.
@@ -110,17 +154,54 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   Pause and trim share the video timeline. Direct MP4 streams PCM through a bounded, zeroized window into AAC;
   editable recordings keep a bounded private track until cancellation or export. The MP4 sink accepts a writable, seekable Media Foundation byte
   stream and pads odd physical dimensions without sampling outside the input.
+  Wave 3 Auto-Zoom demo mode (`record_pointer_log`, `record_cursor_smooth`, `record_auto_zoom`,
+  `record_video_beautify`) stores bounded pointer samples and clicks relative to the sampled
+  viewport, plus pan intervals in active time, on the private recording stage. Automatic zoom
+  targets stationary clicks without chasing a moving follow camera; manual zoom remains editable.
+  Demo mode hides the OS hardware cursor via WGC
+  when available (`cursor_hidden`), defers webcam PiP to a delete-on-close overlay track for
+  foreground auto-scaling, and single-bakes the beautify backdrop + rounded-corner alpha mask once
+  per export. Panoramic `Ctrl+3` long capture (`long_capture_sticky`, `long_capture_panoramic`,
+  `long_capture_panoramic_search`, `long_capture_panoramic_compose`, `long_capture_panoramic_session`)
+  detects translucent/blinking sticky bands (`+4 px` margin), floating buttons and large panels.
+  Registration excludes screen-stationary patches at both ends of a translation; only weak votes
+  require the quarter-scale pyramids. Full-resolution verification and local
+  anchor loop-closure precede 3 finish crop modes (`MaxCompleteRect`, `FullEnvelopeTransparent`,
+  `FullEnvelopeBackgroundFill`). Finished captures go straight through W3-1's post-capture
+  Pin / Quick Access preference. `long_capture_recording_session` holds the sidecar outside the
+  region picker's modal lifetime. A generation check invalidates reads spanning another selection;
+  the host delivers once after the panel closes, even if the initiating pin has since closed.
+  `long_capture_navigation` shares the minimap projection for hit testing and painting. Only
+  explicit viewport drags and arrow clicks queue navigation steps. Each step tries one wheel,
+  including turns in Auto. A delayed read verifies an unchanged view or uncertain delivery
+  before a physical pan inside the bound window. Only accepted page movement changes the lock. The worker
+  revalidates the target and overlap before advancing the outline and the displayed viewport.
+  A drag pins the panel in screen coordinates. A turn discards pending momentum and fallback,
+  not an already delivered wheel. Panning keeps the original wheel hit on each axis where
+  it remains inside the selection. The original visible frame and any enclosing child bound
+  both the candidate and the accepted capture, including the final shortened step.
+  `long_capture_sticky_floating` compares screen and document coordinates within one physical
+  view. Large panels use provisional pair masks and real backfill only. Small controls and flat
+  fills require three frames. The minimap and export share frame-local masks, not registration.
+  Finish drains bounded tail samples and composes trusted frames without a second confirmation.
+  `long_capture_sticky_rail` compares thumb movement with registered vertical motion and limits
+  repair to flat gutters. Unobscured samples take priority over the inferred background.
+  `long_capture_sticky_sidebar` separates a fixed list on a flat margin from moving text.
+  It checks the actual shift at docking and keeps one copy in preview and export. When the
+  remaining overlap is byte-identical, no further floating-panel scan is needed for that pair.
   The recording worker gates pixel acquisition by active time before calling
   the producer. Its lossless preview uses an exclusive, quota-limited disk
   stream deleted by Windows on final handle close, including process exit.
   The region recorder starts sampling only after an explicit Start in the
-  protected out-of-region control strip. A drag grants fixed physical coordinates;
+  protected control strip. The same strip keeps live commands in place while the output and
+  frame-rate controls switch to elapsed time and size. A drag grants a fixed physical region
+  unless the user opts into cursor following within that monitor;
   a double-click binds one WGC window item and never falls back to monitor pixels.
   Window minimization, disappearance or unreadable capture protection fails closed.
   Window frames fit the original encoding canvas after DPI/size changes.
-  Stops return private WebP recordings;
-  a protected format chooser selects GIF, silent H.264 MP4 or animated WebP,
-  and a separate folder choice authorizes saving, never clipboard publication.
+  In editable mode the studio places a playback-only seek bar directly below the preview. It seeks within the trim span without changing the aligned speed and zoom tracks under the toolbar. Camera, background and output settings share the right rail. Smart idle speed-up
+  fills only unedited intervals; clearing speeds preserves cuts, trim and zoom. Save and Copy or
+  Save As delivers H.264 MP4 with optional audio, or silent GIF, animated WebP or APNG.
   Transcoding reads only the sealed lossless recording. The MP4 writer seeks
   within the same exclusive staging handle and may not grow it past quota.
   The recording export stage is created with delete-on-close. Publication adds
@@ -296,6 +377,16 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   through the existing settings transaction. Language publication follows successful persistence;
   changing presentation must not replace document state, editor drafts or business stamps.
   See [display language](../features/DISPLAY_LANGUAGE.md) for defaults and remote request semantics.
+- **Wave 3 Offline Inpainting, Simplify & Tutorial Capture:** `otter-core::magic_inpaint`
+  (UI gradient fast path + bounded `512×512` Telea FMM) and `otter-core::ui_simplify`
+  (4-stage divider-bounded container-aware simplification with SDF placeholders) back
+  non-destructive `EditHistory` strokes, while `local_ocr_inline` upgrades the existing
+  `translation_*` inline text-editing pipeline for standalone offline OCR without Loom.
+  Tutorial Capture (`sop_*`) runs a mouse-only `WH_MOUSE_LL` session (zero keyboard hooks)
+  with an isolated `SOP_FLAG` geometry/password probe, hard-denies password boxes and
+  protected windows, stages lossless PNGs in a delete-on-close session temp directory, and
+  exports strictly offline to Long PNG, Markdown+`assets/`, single-file HTML, or native
+  Print/PDF via `pin_print_dialog`.
 
 ## 2. Repository layout
 

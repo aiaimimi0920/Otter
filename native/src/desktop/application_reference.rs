@@ -1,6 +1,47 @@
 //! Favorites reuse the save snapshot/worker slot and commit only library source content on completion; never report this as a successful disk save.
 use super::*;
 impl Application {
+    pub(in crate::desktop) unsafe fn start_quick_access_recycle(
+        &mut self,
+        unit: crate::workspace_id::UnitId,
+        image: crate::desktop::image::Image,
+        origin: POINT,
+    ) -> Result<bool> {
+        if self.save_job.is_some()
+            || self.restore_job.is_some()
+            || self.exit_requested.get()
+            || self.modals.blocked()
+            || self.session_end.paused()
+        {
+            return Ok(false);
+        }
+        let Some(record) = self.restored_session.as_ref() else {
+            return Ok(false);
+        };
+        let Some(space) = record.space else {
+            return Ok(false);
+        };
+        let original = record.original.clone();
+        let receipt = self.capture_session_receipt()?;
+        let request = self.new_recycle_request(unit)?;
+        let job = save_snapshot::job::Job::start_quick_access_recycle(
+            original,
+            space,
+            image,
+            origin,
+            request,
+            self.execution_wake.callback(),
+        )
+        .map_err(|error| {
+            Error::new(
+                E_FAIL,
+                format!("Cannot start Quick Access recycle: {error}"),
+            )
+        })?;
+        self.save_job = Some((receipt, job));
+        Ok(true)
+    }
+
     pub(in crate::desktop::application) fn new_recycle_request(
         &self,
         unit: crate::workspace_id::UnitId,
@@ -162,6 +203,7 @@ impl Application {
             .unwrap()
             .edit_original(candidate.bytes.into());
         self.saved_state = None;
+        let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
         Ok(())
     }
     pub(in crate::desktop::application) unsafe fn process_reference(

@@ -58,7 +58,7 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
             assert!(
                 Instant::now() < driver.deadline,
                 "recording runtime timed out at stage {}; snapshot={:?}; pending={}; phase={:?}; preview={}; status={}",
-                driver.stage, input.job.borrow().snapshot(), input.job.borrow().is_pending(), input.recording.schedule.borrow().phase(), input.preview.borrow().is_some(), {
+                driver.stage, input.job.borrow().snapshot(), input.job.borrow().is_pending(), input.recording.schedule.borrow().phase(), input.recording.minimap.borrow().is_some(), {
                     let mut text = [0u16; 256]; let count = GetDlgItemTextW(hwnd, 103, &mut text); String::from_utf16_lossy(&text[..count as usize])
                 }
             );
@@ -104,8 +104,7 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
                     driver.stage = 0;
                 }
                 1 | 2
-                    if !input.job.borrow().is_pending()
-                        && input.preview.borrow().is_some()
+                    if input.recording.minimap.borrow().as_ref().is_some_and(|m|m.frame_count==usize::from(driver.stage)+1 && Some((m.active_viewport.0,m.active_viewport.1))==input.job.borrow().snapshot().spatial_position)
                         && input.job.borrow().snapshot().frame_count
                             == usize::from(driver.stage) + 1 =>
                 {
@@ -348,6 +347,7 @@ fn owned_native_window_records_wheel_and_drag_in_four_directions_to_exact_final_
                         bottom: region.top + region.height,
                     },
                     &std::rc::Rc::new(Cell::new(true)),
+                    &mut Default::default(),
                 );
                 KillTimer(None, timer).unwrap();
                 let driver = DRIVER.with(|slot| slot.borrow_mut().take().unwrap());
@@ -449,3 +449,5 @@ fn owned_target_move_is_rejected_without_publishing_new_pixels() {
 
 #[path = "long_capture_first_frame_runtime_tests.rs"]
 mod first_frame;
+#[path = "long_capture_panoramic_runtime_tests.rs"]
+mod panoramic;

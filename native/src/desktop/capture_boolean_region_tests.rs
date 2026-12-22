@@ -135,6 +135,10 @@ fn mid_drag_tab_enters_boolean_mode_resizes_with_locked_hole_adds_island_and_com
                 key(hwnd, 0x47);
                 key(hwnd, 0x47);
                 assert_eq!(s.boolean.borrow().gap, GapFill::Transparent);
+                key(hwnd, 0x51);
+                assert!(!s.done.get());
+                assert_eq!(s.intent.get(), Intent::QuickAccess);
+                key(hwnd, 0x51);
                 key(hwnd, VK_RETURN.0);
                 assert!(s.done.get() && s.accepted.get());
             },

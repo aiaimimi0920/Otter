@@ -27,10 +27,23 @@ pub(super) unsafe fn build_with(
         flags,
     )?;
     d::pin_export_zoom::append(menu, state)?;
+    use d::ai_clipboard_handoff as ai;
+    if ai::eligible(state) {
+        label(menu, ai::COMMAND, tr("ai-path-copy"), MF_STRING)?;
+    }
+    if ai::bundle_eligible(state) {
+        label(menu, ai::BUNDLE, tr("ai-bundle-copy"), MF_STRING)?;
+    }
     if out::eligible(state) {
         label(menu, out::PUSH, tr("pin-mcp-menu"), MF_STRING)?
     }
     label(menu, EXPORT, tr("pin-context-save"), flags)?;
+    label(
+        menu,
+        d::vault_export::COMMAND,
+        tr("pin-context-vault-export"),
+        flags,
+    )?;
     if art_file::available(state) {
         label(menu, art_file::COMMAND, tr("export-art-file"), MF_STRING)?
     }

@@ -73,6 +73,34 @@ fn spec_maps_button_combinations_default_slots_and_escape_targets() {
 }
 
 #[test]
+fn bundle_buttons_edit_only_the_local_choice_and_keep_cancel_default() {
+    unsafe {
+        let state = vision_state(HWND::default(), AiVisionPrefs::default(), false);
+        let template = layout::zero_child_template();
+        let hwnd = CreateDialogIndirectParamW(
+            None,
+            template.as_ptr().cast(),
+            None,
+            Some(proc),
+            LPARAM(&state as *const State as isize),
+        )
+        .unwrap();
+        let _guard = WindowGuard(hwnd);
+        for i in [0, 1, 2, 3] {
+            let button = GetDlgItem(Some(hwnd), VISION_BASE + i).unwrap();
+            SendMessageW(button, BM_CLICK, None, None);
+            let prefs = state.spec.vision.as_ref().unwrap().get();
+            assert_eq!(prefs.max_long_edge, EDGES[i.min(2) as usize]);
+            assert_eq!(prefs.trim_solid_margins, i != 3);
+        }
+        assert_eq!(
+            (SendMessageW(hwnd, DM_GETDEFID, None, None).0 & 0xffff) as i32,
+            IDCANCEL.0
+        );
+    }
+}
+
+#[test]
 fn modeless_hwnd_preserves_long_scrollable_body_default_id_and_dark_surface() {
     unsafe {
         let long_body = "Untrusted payload line: {\"key\": 42}\n".repeat(260);

@@ -3,6 +3,8 @@ use crate::editor::Tool;
 pub(in crate::desktop) const AUTO_REDACT_SENSITIVE: usize = 0x21f7;
 pub(in crate::desktop) const SOLID_REDACT: usize = 0x21f5;
 pub(in crate::desktop) const CALLOUT: usize = 0x21f6;
+pub(in crate::desktop) const MAGIC_ERASER: usize = 0x2201;
+pub(in crate::desktop) const SIMPLIFY: usize = 0x2202;
 pub(in crate::desktop) const SPOT_ROUND: usize = 0x21f2;
 pub(in crate::desktop) const SPOT_ELLIPSE: usize = 0x21f3;
 pub(super) struct ToolCommand {
@@ -119,6 +121,8 @@ pub(super) fn tool_for_command(command: usize) -> Option<Tool> {
     match command {
         SPOT_ROUND => Some(Tool::SpotRounded),
         SPOT_ELLIPSE => Some(Tool::SpotEllipse),
+        MAGIC_ERASER => Some(Tool::MagicEraser),
+        SIMPLIFY => Some(Tool::Simplify),
         _ => TOOLS
             .iter()
             .find(|entry| entry.id == command && entry.tool != Tool::Blur)

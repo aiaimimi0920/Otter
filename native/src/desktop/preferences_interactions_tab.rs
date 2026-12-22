@@ -1,5 +1,5 @@
 //! Layout, Direct2D chrome, ClearType text, and hit dispatch for the Preferences `Interactions` tab
-//! (pure gesture/action mappings) and the Wave 2 workspace/capture rows mounted on `General`.
+//! and the Wave 2 workspace/capture rows mounted on `General`.
 use super::{
     preferences_layout::{Hit, Layout, PrefsState},
     preferences_paint_tabs_text::{rect, TabTextCtx},
@@ -15,10 +15,10 @@ use windows::Win32::{
     Graphics::{Direct2D::ID2D1DCRenderTarget, Gdi::*},
 };
 
-/// Pure gesture/input-action tab (`Page::Interactions`): double-click pin action.
+/// The corner is a dependent row, not a hidden hit target in pin mode.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layout(
-    _state: &PrefsState,
+    state: &PrefsState,
     dpi: u32,
     sheet_l: i32,
     sheet_t: i32,
@@ -37,7 +37,27 @@ pub(super) fn layout(
         Hit::DblClickSelect,
         rect(in_r - sel_w, top, in_r, top + ctl_h),
     ));
-    sheet_t + rh
+    let action = rect(sheet_l, r0.bottom, sheet_r, r0.bottom + rh);
+    rows.push(action);
+    let mid = in_r - px(dpi, 114);
+    let top = top + rh;
+    hits.push((
+        Hit::QaAfterPin,
+        rect(mid - px(dpi, 114), top, mid, top + ctl_h),
+    ));
+    hits.push((Hit::QaAfterQuickAccess, rect(mid, top, in_r, top + ctl_h)));
+    if state.draft.runtime_prefs.quick_access.after_capture
+        == otter_core::wave3_prefs::AfterCaptureAction::QuickAccess
+    {
+        rows.push(rect(sheet_l, action.bottom, sheet_r, action.bottom + rh));
+        hits.push((
+            Hit::QaCornerSelect,
+            rect(in_r - sel_w, top + rh, in_r, top + rh + ctl_h),
+        ));
+        action.bottom + rh
+    } else {
+        action.bottom
+    }
 }
 
 /// Append Wave 2 workspace/capture/redaction rows onto `Page::General` (edge auto-hide with 4
@@ -141,16 +161,18 @@ pub(super) fn layout_general_extras(
         ));
         rr -= r_w + gap;
     }
+    super::preferences_ai_vision::layout_rows(dpi, sheet_l, y, sheet_r, in_r, rh, rows, hits);
 }
 
 pub(super) unsafe fn paint_d2d(
     rt: &ID2D1DCRenderTarget,
-    _state: &PrefsState,
+    state: &PrefsState,
     lay: &Layout,
     is_hot: &dyn Fn(Hit) -> bool,
     is_open: &dyn Fn(Hit) -> bool,
 ) {
     let dpi = lay.dpi;
+    super::preferences_quick_access::paint_d2d(rt, state, lay, is_hot);
     if let Some(rc) = lay.rect_of(Hit::DblClickSelect) {
         draw_select_chrome(
             rt,
@@ -243,6 +265,7 @@ pub(super) unsafe fn paint_general_extras_d2d(
             draw_button_chrome(rt, rc, kind, is_hot(hit), false, dpi);
         }
     }
+    super::preferences_ai_vision::paint_d2d(rt, state, lay, is_hot);
 }
 
 pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState) {
@@ -263,6 +286,7 @@ pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState) {
         in_r - px(dpi, 224),
     );
     c.sel(Hit::DblClickSelect, text(dbl_k));
+    super::preferences_quick_access::paint_text(c, state, 1);
 }
 
 pub(super) unsafe fn paint_general_extras_text(
@@ -392,6 +416,7 @@ pub(super) unsafe fn paint_general_extras_text(
             },
         );
     }
+    super::preferences_ai_vision::paint_text(c, state, base + 4);
 }
 
 pub(super) fn handle_hit(state: &mut PrefsState, hit: Hit) -> bool {
@@ -411,7 +436,10 @@ pub(super) fn handle_hit(state: &mut PrefsState, hit: Hit) -> bool {
         Hit::RedactStyleAutoFill => extras.redact_style = AutoRedactStyle::AutoMatchFill,
         Hit::RedactStyleMosaic => extras.redact_style = AutoRedactStyle::Mosaic,
         Hit::RedactStyleSolid => extras.redact_style = AutoRedactStyle::SolidBlack,
-        _ => return false,
+        _ => {
+            return super::preferences_quick_access::handle_hit(state, hit)
+                || super::preferences_ai_vision::handle_hit(state, hit);
+        }
     }
     true
 }

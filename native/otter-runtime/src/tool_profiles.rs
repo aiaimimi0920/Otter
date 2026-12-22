@@ -2,6 +2,8 @@
 use crate::{editor::Tool, stroke_style::StrokeStyle};
 #[path = "callout_profile.rs"]
 pub mod callout_profile;
+#[path = "tool_inpaint_profiles.rs"]
+pub mod inpaint;
 #[path = "tool_paint_profiles.rs"]
 pub mod paint;
 #[path = "tool_paint_reset.rs"]
@@ -41,6 +43,8 @@ pub struct ToolProfiles {
     paintbrush_smoothing: u8,
     pub spotlight_shape: Tool,
     pub lens: crate::editor::Lens,
+    pub magic_eraser: inpaint::MagicEraserProfile,
+    pub simplify: inpaint::SimplifyProfile,
 }
 
 impl Default for ToolProfiles {
@@ -79,6 +83,8 @@ impl Default for ToolProfiles {
             paintbrush_smoothing: 50,
             spotlight_shape: Tool::SpotRect,
             lens: crate::editor::Lens::default(),
+            magic_eraser: Default::default(),
+            simplify: Default::default(),
         }
     }
 }
@@ -106,6 +112,8 @@ fn index(tool: Tool) -> Option<usize> {
         | Tool::Select
         | Tool::Text
         | Tool::Serial
+        | Tool::MagicEraser
+        | Tool::Simplify
         | Tool::SpotRect
         | Tool::SpotEllipse => None,
     }

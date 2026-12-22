@@ -47,13 +47,8 @@ unsafe fn bounds(anchor: POINT, dpi: u32) -> (POINT, SIZE) {
     let (w, h, m) = (scale(336), scale(54), scale(16));
     let w = w.min((work.right - work.left - 2 * m).max(1));
     let h = h.min((work.bottom - work.top - 2 * m).max(1));
-    (
-        POINT {
-            x: (work.right - w - m).max(work.left + m),
-            y: (work.bottom - h - m).max(work.top + m),
-        },
-        SIZE { cx: w, cy: h },
-    )
+    let (x, y) = super::super::quick_access_dock::toast_position(work, dpi, w, h, m);
+    (POINT { x, y }, SIZE { cx: w, cy: h })
 }
 
 impl Surface {

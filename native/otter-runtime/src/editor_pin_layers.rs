@@ -9,7 +9,10 @@ use crate::{
 
 /// The sole privacy boundary for spatial AI capture and cleanup.
 pub fn is_privacy_redaction(stroke: &Stroke) -> bool {
-    matches!(stroke.tool, Tool::Mosaic | Tool::Blur) || stroke.solid_mask.is_some()
+    matches!(
+        stroke.tool,
+        Tool::Mosaic | Tool::Blur | Tool::MagicEraser | Tool::Simplify
+    ) || stroke.solid_mask.is_some()
 }
 
 pub struct Prepared {

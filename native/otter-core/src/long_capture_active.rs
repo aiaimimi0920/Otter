@@ -4,6 +4,7 @@ pub(super) enum Active {
     Linear(Session),
     Detecting(detect::Detect),
     Spatial(SpatialSession, Option<Direction>),
+    Panoramic(PanoramicSession),
 }
 impl Active {
     pub fn snapshot(&self) -> Snapshot {
@@ -16,6 +17,15 @@ impl Active {
                 frame_count: session.frame_count(),
                 confirmed_edges: None,
                 spatial_position: Some(session.position()),
+                panoramic: None,
+            },
+            Self::Panoramic(session) => Snapshot {
+                axis: session.detected_axis(),
+                direction: session.direction,
+                frame_count: session.frame_count(),
+                confirmed_edges: None,
+                spatial_position: Some(session.position()),
+                panoramic: Some(session.status()),
             },
         }
     }
@@ -26,6 +36,9 @@ impl Active {
         cancel: &AtomicBool,
     ) -> Completion {
         match self {
+            Self::Panoramic(session) => {
+                Completion::SpatialAppend(session.append_at(frame, movement, cancel))
+            }
             Self::Spatial(session, motion) => {
                 Completion::SpatialAppend(append_spatial(session, motion, frame, movement, cancel))
             }
@@ -72,13 +85,17 @@ impl Active {
             Self::Linear(session) => Completion::Compose(session.compose(cancel)),
             Self::Detecting(session) => Completion::Compose(session.compose(cancel)),
             Self::Spatial(session, _) => Completion::SpatialCompose(session.compose(cancel)),
+            Self::Panoramic(session) => Completion::SpatialCompose(session.compose(cancel)),
         }
     }
-    pub fn preview(&self, cancel: &AtomicBool) -> Completion {
+    pub fn preview(&mut self, cancel: &AtomicBool) -> Completion {
         match self {
             Self::Linear(session) => Completion::Preview(session.preview(cancel)),
             Self::Detecting(session) => Completion::Preview(session.preview(cancel)),
             Self::Spatial(session, _) => Completion::SpatialPreview(session.preview(cancel)),
+            Self::Panoramic(session) => {
+                Completion::PanoramicPreview(session.preview_minimap(cancel))
+            }
         }
     }
     pub fn admit_next(&self) -> Result<(), Error> {
@@ -86,6 +103,7 @@ impl Active {
             Self::Linear(session) => session.admit_next(),
             Self::Detecting(session) => session.admit_next(),
             Self::Spatial(session, _) => session.admit_next(),
+            Self::Panoramic(session) => session.admit_next(),
         }
     }
 }

@@ -31,6 +31,7 @@ impl Detect {
             frame_count: self.session.as_ref().map_or(1, Session::frame_count),
             confirmed_edges: self.session.as_ref().and_then(Session::confirmed_edges),
             spatial_position: None,
+            panoramic: None,
         }
     }
     pub fn admit_next(&self) -> Result<(), Error> {

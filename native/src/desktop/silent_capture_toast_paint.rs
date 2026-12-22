@@ -45,7 +45,7 @@ fn rrect(left: f32, top: f32, right: f32, bottom: f32, r: f32) -> D2D1_ROUNDED_R
     }
 }
 
-unsafe fn text_layout(
+pub(in crate::desktop) unsafe fn text_layout(
     dw: &IDWriteFactory,
     text: &str,
     size: f32,

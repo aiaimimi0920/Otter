@@ -28,7 +28,7 @@ mod scroll;
 #[path = "native_menu_cascade_update.rs"]
 mod update;
 #[cfg(test)]
-pub(crate) use modal::COMPACT_REQUEST;
+pub(crate) use modal::{run_auto_width, COMPACT_REQUEST};
 pub use modal::{
     track, track_auto_width, track_compact, track_hmenu, track_live, track_slim, track_tray,
     track_tray_live,

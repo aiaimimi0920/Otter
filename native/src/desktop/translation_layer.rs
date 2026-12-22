@@ -109,6 +109,66 @@ impl Layer {
         ))))
     }
 
+    pub(super) fn prepare_local_ocr(
+        canvas: &Canvas,
+        document: &Owner,
+        revision: u64,
+        cached: Option<Self>,
+        digest: &str,
+        payload: &serde_json::Value,
+    ) -> Result<Prepared> {
+        let Some(image) = canvas.image.as_ref() else {
+            return Ok(Prepared::Ready(None));
+        };
+        let size = (image.width, image.height);
+        let visible = canvas.editor.annotation_frame().unwrap_or(Rect {
+            x: 0.,
+            y: 0.,
+            width: f64::from(size.0),
+            height: f64::from(size.1),
+        });
+        let map = Map::new(canvas.editor.raster_base_projection());
+        let Some(blocks) =
+            Blocks::read_local_ocr(payload, digest, revision, size, map.pixel_region(visible))
+        else {
+            return Ok(Prepared::Ready(None));
+        };
+        let overrides = document.translations.load(&blocks.key);
+        let mode = overrides.map(|o| o.mode()).unwrap_or_default();
+        if let Some(mut old) = cached.filter(|l| {
+            l.source.matches(&canvas.editor, None)
+                && l.blocks.ocr_only
+                && l.mode == mode
+                && *l.blocks == blocks
+        }) {
+            old.active = true;
+            old.editing = None;
+            return Ok(Prepared::Ready(Some(old)));
+        }
+        let data = Data::prepare(&image.clone(), &blocks, map, overrides)?;
+        Ok(Prepared::Ready(Some(Self::new(
+            Source::capture(canvas, None),
+            Arc::new(blocks),
+            data,
+            mode,
+        ))))
+    }
+
+    pub(super) fn has_edits(&self) -> bool {
+        !self.blocks.ocr_only
+            || self
+                .render
+                .0
+                .blocks
+                .iter()
+                .enumerate()
+                .any(|(i, r)| r.text != self.blocks.items[i].machine)
+    }
+
+    pub(super) fn has_blocks(&self) -> bool {
+        !self.blocks.items.is_empty()
+    }
+
     pub(super) fn new(source: Source, blocks: Arc<Blocks>, data: Data, mode: Mode) -> Self {
         Self {
             source,
@@ -168,7 +228,9 @@ pub(super) fn visible(canvas: &Canvas, frame: Option<&Frame>) -> Option<Frozen> 
     canvas
         .translation
         .as_ref()
-        .filter(|layer| layer.current(canvas, frame) && !canvas.crop_mode && !layer.peek())
+        .filter(|layer| {
+            layer.current(canvas, frame) && !canvas.crop_mode && !layer.peek() && layer.has_edits()
+        })
         .map(|layer| layer.render.clone())
 }
 
@@ -177,7 +239,7 @@ pub(super) unsafe fn redraw(hwnd: HWND, state: &State) -> Result<()> {
     super::pin_window::stationary::refresh(hwnd, state)
 }
 
-/// Publish all edit data together, without changing either attachment or editor history.
+/// Remote overrides retain their own undo stack. Local edits share the pin history cursor.
 pub(super) unsafe fn change(
     hwnd: HWND,
     state: &State,
@@ -207,11 +269,20 @@ pub(super) unsafe fn change(
     if !action(&mut table, &layer.blocks) {
         return Ok(());
     }
+    if layer.blocks.ocr_only {
+        let image = canvas.image.as_ref().expect("bound static image");
+        if !table.bind_local(&layer.blocks, [image.width, image.height]) {
+            return Err(windows::core::Error::new(
+                windows::Win32::Foundation::E_FAIL,
+                "Local text edit exceeds the workspace limit",
+            ));
+        }
+    }
     let overrides = table.load(&layer.blocks.key);
     let mode = overrides.map(|o| o.mode()).unwrap_or_default();
     let mut bake = state.extension_overlay.borrow_mut();
     bake.bake.revoke();
-    let data = if mode == old_mode {
+    let data = if mode == old_mode && !layer.blocks.ocr_only {
         layer.render.0.restyle(&layer.blocks, overrides)?
     } else {
         let input = Input {
@@ -220,7 +291,7 @@ pub(super) unsafe fn change(
             map: layer.render.0.map,
             table: table.clone(),
         };
-        if input.heavy() {
+        if input.heavy() && !layer.blocks.ocr_only {
             let request = Request {
                 input,
                 source: Source::capture(&canvas, None),
@@ -232,6 +303,15 @@ pub(super) unsafe fn change(
         Data::prepare(&input.image, &input.blocks, input.map, overrides)?
     };
     drop(bake);
+    if layer.blocks.ocr_only {
+        let before = document.translations.clone();
+        if !document
+            .local_history
+            .record(&mut canvas.editor, before, table.clone())
+        {
+            return Ok(());
+        }
+    }
     document.translation_changed(table);
     let layer = canvas.translation.as_mut().unwrap();
     layer.render = Frozen(Arc::new(data));

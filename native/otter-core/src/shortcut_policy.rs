@@ -121,8 +121,10 @@ pub const GLOBAL: &[(&str, u8)] = &[
     ("capture.freeze", b'1'),
     ("group.switch-next", 0xc0),
     ("group.show-all", 0),
+    ("capture.quick-access", 0),
+    ("capture.tutorial", 0),
 ];
-pub const PIN: &[(&str, u8)] = &[("pin.group-new", b'G')];
+pub const PIN: &[(&str, u8)] = &[("pin.group-new", b'G'), ("pin.export-vault", 0)];
 pub const CANVAS: &[(&str, u8)] = &[
     ("tool.pan", b'V'),
     ("tool.select", b'S'),

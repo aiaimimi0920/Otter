@@ -152,6 +152,7 @@ impl Content {
             ordinary_capture: false,
             record_history: false,
             history_key: None,
+            history_text: None,
             image,
             region,
             capture_origin: None,

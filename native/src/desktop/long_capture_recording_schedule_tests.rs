@@ -1,5 +1,28 @@
 use super::*;
 #[test]
+fn navigation_confirmation_waits_for_repaint_even_with_a_pending_wheel_tail() {
+    let mut schedule = Schedule::default();
+    let start = Instant::now();
+    assert!(schedule.start(start));
+    schedule.notify(start);
+    let now = start + DELAY;
+    assert_eq!(schedule.action(now, false), Action::Capture);
+    schedule.verify_navigation(now);
+    schedule.completed(now);
+    assert_eq!(schedule.action(now + DELAY, false), Action::Idle);
+    assert_eq!(
+        schedule.action(now + Duration::from_millis(105), false),
+        Action::Idle
+    );
+    assert_eq!(
+        schedule.action(now + Duration::from_millis(106), false),
+        Action::Capture
+    );
+    schedule.stop();
+    assert_eq!(schedule.action(now + 4 * POLL, false), Action::Idle);
+}
+
+#[test]
 fn repeated_gaps_back_off_and_a_good_frame_resets_the_warning() {
     let mut now = Instant::now();
     let mut schedule = Schedule::default();
@@ -48,7 +71,7 @@ fn final_resampling_is_bounded_by_attempts_and_deadline_without_skipping_the_fir
                 assert_eq!(schedule.unstable(now, false), Some(Recovery::Quiet));
             }
         }
-        assert_eq!(schedule.action(now, false), Action::ConfirmPartial);
+        assert_eq!(schedule.action(now, false), Action::Compose);
         assert_eq!(schedule.phase(), Phase::Finished);
         assert_eq!(schedule.action(now, false), Action::Idle);
         assert_eq!(schedule.wake_after(now, false), None);
@@ -56,7 +79,7 @@ fn final_resampling_is_bounded_by_attempts_and_deadline_without_skipping_the_fir
 }
 
 #[test]
-fn occlusion_during_a_final_retry_does_not_conceal_an_observed_gap() {
+fn occlusion_during_a_final_retry_composes_trusted_frames() {
     let start = Instant::now();
     let mut schedule = Schedule::default();
     assert!(schedule.start(start));
@@ -66,11 +89,11 @@ fn occlusion_during_a_final_retry_does_not_conceal_an_observed_gap() {
     assert_eq!(schedule.unstable(now, false), Some(Recovery::Retrying));
     assert_eq!(schedule.action(now + POLL, false), Action::Capture);
     schedule.covered(now + POLL);
-    assert_eq!(schedule.action(now + POLL, false), Action::ConfirmPartial);
+    assert_eq!(schedule.action(now + POLL, false), Action::Compose);
 }
 
 #[test]
-fn recording_gaps_survive_stop_or_post_finish_occlusion_until_healed() {
+fn gaps_at_stop_or_post_finish_occlusion_do_not_require_second_confirmation() {
     let start = Instant::now();
     for via_stop in [false, true] {
         let mut schedule = Schedule::default();
@@ -83,10 +106,7 @@ fn recording_gaps_survive_stop_or_post_finish_occlusion_until_healed() {
         if via_stop {
             schedule.stop();
             schedule.finish(start + POLL * 2);
-            assert_eq!(
-                schedule.action(start + POLL * 2, false),
-                Action::ConfirmPartial
-            );
+            assert_eq!(schedule.action(start + POLL * 2, false), Action::Compose);
         } else {
             schedule.finish(start + POLL);
             assert_eq!(
@@ -96,7 +116,7 @@ fn recording_gaps_survive_stop_or_post_finish_occlusion_until_healed() {
             schedule.covered(start + POLL + DELAY);
             assert_eq!(
                 schedule.action(start + POLL + DELAY, false),
-                Action::ConfirmPartial
+                Action::Compose
             );
         }
     }

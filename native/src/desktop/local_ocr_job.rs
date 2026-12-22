@@ -15,10 +15,7 @@ use crate::{
     editor::{DocumentStamp, Editor},
     extension_visual::{self, Visual},
 };
-use otter_core::{
-    native_ocr_scene::build_surface_scene,
-    native_ocr_text::{to_attachment_payload, OcrDocument},
-};
+use otter_core::native_ocr_text::OcrDocument;
 use otter_media::native_ocr::{recognize, NativeOcrError};
 use serde_json::Value;
 use std::{
@@ -38,6 +35,7 @@ fn next_generation() -> u64 {
 struct TextCache {
     evidence: Evidence,
     payload: Value,
+    digest: String,
     scene: Value,
     visible: bool,
     generation: u64,
@@ -62,8 +60,19 @@ struct PinOutcome {
     mode: Mode,
     stamp: DocumentStamp,
     evidence: Evidence,
-    result: Result<(OcrDocument, Value), NativeOcrError>,
+    result: Result<
+        (
+            OcrDocument,
+            Value,
+            Vec<otter_core::native_ocr_codes::DecodedCode>,
+        ),
+        NativeOcrError,
+    >,
 }
+
+#[path = "local_ocr_offline.rs"]
+pub(super) mod offline;
+use offline::{combined_payload, run_unified_offline};
 
 thread_local! {
     static JOBS: RefCell<Jobs<PinOutcome>> = const { RefCell::new(Jobs::new()) };
@@ -132,6 +141,21 @@ pub(super) fn overlay_token(state: &State) -> Option<u64> {
         .as_ref()
         .filter(|t| t.visible && t.evidence.current(state))
         .map(|t| t.generation)
+}
+
+/// Return `(sha256_digest, payload)` when the standalone offline OCR overlay is visible & valid.
+pub(super) fn active_inline_payload(state: &State) -> Option<(String, Value)> {
+    let canvas = state.canvas.borrow();
+    let cache = state.local_ocr.borrow();
+    let entry = cache.as_ref()?;
+    if !entry.stamp.matches_recognition_source(&canvas.editor) {
+        return None;
+    }
+    let text = entry
+        .text
+        .as_ref()
+        .filter(|t| t.visible && t.evidence.current(state))?;
+    Some((text.digest.clone(), text.payload.clone()))
 }
 
 /// Build the sanitized declarative Surface `Visual` for the active offline OCR overlay.
@@ -282,17 +306,21 @@ unsafe fn launch(
         }
         jobs.start(hwnd, ticket, TIMER, "otter-local-ocr", move |stop| {
             let result = match source.compose(&stop.cancel) {
-                Ok(image) => recognize(
+                Ok(image) if matches!(mode, Mode::Warm) => recognize(
                     image.width,
                     image.height,
                     &image.pixels,
                     prefer_zh,
                     &stop.cancel,
                 )
-                .map(|doc| {
-                    let scene = build_surface_scene(&doc, &image.pixels);
-                    (doc, scene)
-                }),
+                .map(|doc| (doc, Value::Null, Vec::new())),
+                Ok(image) => run_unified_offline(
+                    image.width,
+                    image.height,
+                    &image.pixels,
+                    prefer_zh,
+                    &stop.cancel,
+                ),
                 Err(_) if stop.cancel.load(Ordering::Acquire) => Err(NativeOcrError::Cancelled),
                 Err(error) => Err(NativeOcrError::Engine(error.to_string())),
             };
@@ -366,7 +394,7 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
                 crate::ui_text::text("toast-ocr-failed"),
             );
         }
-        Ok((doc, scene)) => {
+        Ok((mut doc, scene, codes)) => {
             let snap = SnapGeometry::from_document(&doc);
             if matches!(outcome.mode, Mode::Warm) {
                 if let Some(snap) = snap {
@@ -374,8 +402,9 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
                 }
                 return;
             }
-            let payload = to_attachment_payload(&doc);
-            let has_text = !doc.full_text.trim().is_empty() && snap.is_some();
+            let payload = combined_payload(&mut doc, &codes);
+            let has_text =
+                !doc.full_text.trim().is_empty() && (snap.is_some() || !codes.is_empty());
             let prev_visible = state
                 .local_ocr
                 .borrow()
@@ -386,9 +415,11 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
                 Mode::Overlay => has_text,
                 Mode::Copy { .. } | Mode::Mask | Mode::Warm => prev_visible && text_current,
             };
+            let digest = super::local_ocr_inline::payload_digest(&payload).unwrap_or_default();
             let text_cache = Some(TextCache {
                 evidence: outcome.evidence.clone(),
                 payload: payload.clone(),
+                digest,
                 scene,
                 visible,
                 generation: next_generation(),
@@ -456,53 +487,6 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
 mod feedback;
 use feedback::{deliver_copy_result, show_warning};
 
-#[test]
-fn committed_ink_retires_ocr_text_but_preserves_snap_geometry() {
-    use crate::{editor::Tool, viewport::Point};
-    let state = State::new(
-        Some(crate::image_decode::Image {
-            width: 64,
-            height: 64,
-            pixels: [17, 255, 0, 255].repeat(64 * 64).into(),
-        }),
-        true,
-    )
-    .unwrap();
-    let (_, evidence) = Source::capture_document(&state).unwrap();
-    let doc = OcrDocument {
-        source_width: 64,
-        source_height: 64,
-        full_text: "stale".into(),
-        lines: vec![otter_core::native_ocr_text::LineBox {
-            text: "stale".into(),
-            left: 1.,
-            top: 2.,
-            width: 25.,
-            height: 12.,
-            words: Vec::new(),
-        }],
-    };
-    *state.local_ocr.borrow_mut() = Some(Cached {
-        stamp: state.canvas.borrow().editor.document_stamp(),
-        snap: SnapGeometry::from_document(&doc),
-        text: Some(TextCache {
-            evidence,
-            payload: to_attachment_payload(&doc),
-            scene: Value::Null,
-            visible: true,
-            generation: 1,
-        }),
-    });
-    assert!(cached_payload(&state).is_some());
-    assert_eq!(overlay_token(&state), Some(1));
-    {
-        let mut c = state.canvas.borrow_mut();
-        c.editor
-            .begin(Tool::Rectangle, Point { x: 2., y: 2. })
-            .unwrap();
-        c.editor.extend(Point { x: 25., y: 25. }).unwrap();
-        assert!(c.editor.commit());
-    }
-    assert!(cached_payload(&state).is_none() && overlay_token(&state).is_none());
-    assert!(cached_snap_geometry(&state, &state.canvas.borrow().editor).is_some());
-}
+#[cfg(test)]
+#[path = "local_ocr_codes_tests.rs"]
+mod tests;

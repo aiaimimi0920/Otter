@@ -18,6 +18,7 @@ fn relocating_preserves_identity_or_downgrades_outside_the_window() {
     };
     let target = Target {
         identity,
+        selection: TEST_REGION,
         point: (0, 0),
         region: TEST_REGION,
     };
@@ -32,6 +33,40 @@ fn relocating_preserves_identity_or_downgrades_outside_the_window() {
     assert_eq!(next.point, (-80, -75));
     assert_eq!(next.region, region);
     assert_eq!(target.point, (0, 0));
+    let back = next
+        .region_target(Region {
+            left: -8,
+            ..TEST_REGION
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        back.point,
+        (50, 50),
+        "restore the scrollable hit instead of moving to the sidebar"
+    );
+    let split = Target {
+        identity: Identity {
+            child_bounds: (-95, -90, 60, 60),
+            ..identity
+        },
+        ..target.clone()
+    };
+    let inside = split.region_target(region).unwrap().unwrap();
+    assert_eq!(
+        inside.bounds(),
+        identity.bounds,
+        "binding cannot shrink while panning"
+    );
+    let child = Target {
+        selection: region,
+        ..inside
+    };
+    assert_eq!(child.bounds(), child.identity.child_bounds);
+    assert!(child
+        .region_target(Region { left: 41, ..region })
+        .unwrap()
+        .is_none());
     assert!(target
         .region_target(Region { left: 90, ..region })
         .unwrap()
@@ -55,6 +90,7 @@ fn relocating_preserves_identity_or_downgrades_outside_the_window() {
             ..identity
         },
         point: (0, 0),
+        selection: TEST_REGION,
         region: TEST_REGION,
     };
     assert!(wide
@@ -129,6 +165,7 @@ fn changed_identity_same_thread_and_cancellation_never_send() {
     };
     let target = Target {
         identity: initial,
+        selection: TEST_REGION,
         point: (50, 50),
         region: TEST_REGION,
     };

@@ -3,7 +3,7 @@ use super::*;
 use crate::desktop::{self, workspace_window_fixture as windows_fixture};
 use std::fs;
 
-struct Root(PathBuf);
+pub(super) struct Root(pub(super) PathBuf);
 fn parent() -> PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -11,7 +11,7 @@ fn parent() -> PathBuf {
         .join(".tmp")
 }
 impl Root {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let parent = parent();
         let _dirs = crate::install_file_leases::shared_directories(&parent).unwrap();
         let root = parent.join(format!(
@@ -50,7 +50,7 @@ impl Drop for Root {
         fs::remove_dir(&self.0).unwrap();
     }
 }
-fn wait(s: &State) {
+pub(super) fn wait(s: &State) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !s.ai_path.borrow().job.as_ref().unwrap().is_finished() {
         assert!(Instant::now() < deadline);
@@ -178,7 +178,10 @@ fn ai_bundle_binds_flat_png_to_explicit_mode_and_refuses_a_late_policy_change() 
         }
         let copy = || {
             let menu = desktop::context_menu::build(s).unwrap();
-            assert_eq!(GetMenuState(menu.0, BUNDLE as u32, MF_BYCOMMAND), u32::MAX);
+            assert_eq!(
+                GetMenuState(menu.0, BUNDLE as u32, MF_BYCOMMAND),
+                MF_STRING.0
+            );
             let offered = desktop::clipboard::capture_extension_copy(|| {
                 launch(h, s, root.0.clone(), 42, true).unwrap();
                 wait(s);
@@ -283,7 +286,10 @@ fn private_pin_offers_only_a_leased_flat_png_path_and_revokes_stale_publication(
         let doc = redacted_pin();
         let (h, s) = (doc.window.0, &*doc.state);
         let menu = desktop::context_menu::build(s).unwrap();
-        assert_eq!(GetMenuState(menu.0, COMMAND as u32, MF_BYCOMMAND), u32::MAX);
+        assert_eq!(
+            GetMenuState(menu.0, COMMAND as u32, MF_BYCOMMAND),
+            MF_STRING.0
+        );
         drop(menu);
         let copies = desktop::clipboard::capture_extension_copy(|| {
             start_at(h, s, root.0.clone(), 17).unwrap();

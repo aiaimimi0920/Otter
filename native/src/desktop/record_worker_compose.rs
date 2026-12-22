@@ -6,7 +6,7 @@ use otter_core::{
     record_burnin_model::BurninSnapshot,
     record_burnin_render::composite_with_pip,
     record_follow_cursor::{pack_origin, unpack_origin, FollowCamera},
-    record_webcam_pip::{composite_webcam_pip, pip_rect_on_canvas, PipAnchor, PipStyle},
+    record_webcam_pip::{composite_webcam_pip, pip_rect_on_canvas, PipAnchor, PipEdit, PipStyle},
 };
 
 pub(super) enum Candidate {
@@ -31,6 +31,7 @@ pub(in crate::desktop::record_entry) struct FrameCompositor {
     dirty: bool,
     last_cam_seq: u64,
     last_style: Option<PipStyle>,
+    deferred_style: Option<PipStyle>,
     last_vu: u16,
     anchor: PipAnchor,
 }
@@ -42,6 +43,7 @@ impl Default for FrameCompositor {
             dirty: false,
             last_cam_seq: 0,
             last_style: None,
+            deferred_style: None,
             last_vu: 0,
             anchor: PipAnchor::default(),
         }
@@ -54,7 +56,21 @@ impl FrameCompositor {
         self.dirty = false;
         self.last_cam_seq = 0;
         self.last_style = None;
+        self.deferred_style = None;
         self.last_vu = 0;
+    }
+
+    // Editable video keeps the camera in its own track. Burned-in keycaps must
+    // still avoid its recorded position, including during corner transitions.
+    pub(super) fn defer_camera(&mut self, style: Option<PipStyle>) -> (f32, f32) {
+        if let Some(s) = style {
+            if self.deferred_style.is_none() {
+                self.anchor = PipAnchor::new(s.corner);
+            }
+            self.anchor.step(s.corner);
+        }
+        self.deferred_style = style;
+        self.anchor.uv()
     }
 
     pub(in crate::desktop::record_entry) fn admit_all(
@@ -127,7 +143,11 @@ impl FrameCompositor {
         }
         let lease = crate::pixels::reserve(px.len())?;
         let mut rendered = px.to_vec();
-        composite_with_pip(&mut rendered, size[0], size[1], dpi, snap, None);
+        let obstacle = self.deferred_style.map(|style| {
+            let pip = PipEdit::default().placement(size, size, style, self.anchor.uv(), 1.);
+            (style.corner, pip.rect)
+        });
+        composite_with_pip(&mut rendered, size[0], size[1], dpi, snap, obstacle);
         self.clean = Some(px);
         self.dirty = true;
         Some(Pixels::from_reserved(rendered, lease))
@@ -192,6 +212,7 @@ pub(super) fn step_follow_origin(
         let mut pt = POINT::default();
         GetCursorPos(&mut pt)
             .ok()
+            .filter(|_| !flags.burnin.is_excluded_point(pt))
             .map(|()| (pt.x as f32, pt.y as f32))
     };
     let origin = cam
@@ -213,25 +234,45 @@ pub(super) fn step_follow_origin(
     origin
 }
 
-pub(super) fn admit_candidate(
+pub(super) fn admit_candidate_mode(
     compositor: &mut FrameCompositor,
     candidate: Candidate,
     flags: &Controls,
     size: [u32; 2],
     dpi: f32,
+    defer_webcam: bool,
+    telemetry_ms: Option<u32>,
 ) -> Option<Pixels> {
     let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
     let (px, snap) = match candidate {
         Candidate::Window(frame) => {
             let mut snap = flags.burnin.snapshot_at(now, [0, 0], dpi);
             burnin_hook::BurninBus::fit_snapshot(&mut snap, frame.mapping());
+            if let Some(active_ms) = telemetry_ms {
+                flags.burnin.flush_telemetry(
+                    active_ms,
+                    snap.last_cursor,
+                    [0, 0],
+                    Some(frame.mapping()),
+                );
+            }
             (frame.into_pixels(), snap)
         }
         Candidate::Region(px) => {
             let origin = unpack_origin(flags.live_origin.load(Ordering::Acquire));
-            (px, flags.burnin.snapshot_at(now, origin, dpi))
+            let snap = flags.burnin.snapshot_at(now, origin, dpi);
+            if let Some(active_ms) = telemetry_ms {
+                // snapshot_at already subtracted the signed monitor origin.
+                flags
+                    .burnin
+                    .flush_telemetry(active_ms, snap.last_cursor, origin, None);
+            }
+            (px, snap)
         }
     };
+    if defer_webcam {
+        return compositor.admit_all(px, size, dpi, &snap, None);
+    }
     let camera = current_webcam(flags);
     let webcam = camera
         .as_ref()
