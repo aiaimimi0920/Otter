@@ -24,6 +24,16 @@ unsafe fn drag_view(hwnd: HWND, input: &Input, dx: i32, dy: i32) {
 }
 
 unsafe fn drag_path(hwnd: HWND, input: &Input, moves: &[(i32, i32)]) {
+    drag_from(hwnd, input, WM_LBUTTONDOWN, moves);
+}
+
+unsafe fn panel_rect(hwnd: HWND) -> RECT {
+    let mut rect = RECT::default();
+    GetWindowRect(hwnd, &mut rect).unwrap();
+    rect
+}
+
+unsafe fn drag_from(hwnd: HWND, input: &Input, down: u32, moves: &[(i32, i32)]) {
     let rect = input.recording.nav.viewport.get().unwrap();
     let (x, y) = ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
     let mut outer = RECT::default();
@@ -38,12 +48,21 @@ unsafe fn drag_path(hwnd: HWND, input: &Input, moves: &[(i32, i32)]) {
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as i32;
     let point = |x: i32, y: i32| LPARAM((x as u16 as u32 | ((y as u16 as u32) << 16)) as isize);
     let mut end = point(x, y);
-    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point(x, y)));
+    SendMessageW(hwnd, down, Some(WPARAM(1)), Some(point(x, y)));
+    assert_eq!(
+        windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
+        hwnd
+    );
     for &(dx, dy) in moves {
         end = point(x + dx * dpi / 96, y + dy * dpi / 96);
         SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(end));
     }
     SendMessageW(hwnd, WM_LBUTTONUP, None, Some(end));
+    assert_ne!(
+        windows::Win32::UI::Input::KeyboardAndMouse::GetCapture(),
+        hwnd
+    );
+    assert_eq!(panel_rect(hwnd), outer);
 }
 
 unsafe fn assert_side_arrows(hwnd: HWND) {
@@ -106,7 +125,8 @@ fn owned_panorama_drag_without_vertical_scroll_captures_an_animated_footer() {
         pump_until("initial viewport", || {
             input.recording.nav.viewport.get().is_some()
         });
-        drag_view(hwnd, &input, 0, 1);
+        let anchor = panel_rect(hwnd);
+        drag_from(hwnd, &input, WM_LBUTTONDBLCLK, &[(0, 2), (1, 4), (0, 6)]);
         pump_until("animated footer not captured", || {
             assert!(input.recording.running(), "{:?}", input.error.borrow());
             input
@@ -123,6 +143,7 @@ fn owned_panorama_drag_without_vertical_scroll_captures_an_animated_footer() {
                 ..r
             }
         );
+        assert_eq!(panel_rect(hwnd), anchor);
         assert_side_arrows(hwnd);
         SendMessageW(GetDlgItem(Some(hwnd), 1).unwrap(), BM_CLICK, None, None);
         pump_until("finish with animation", || !IsWindow(Some(hwnd)).as_bool());
@@ -148,11 +169,13 @@ fn owned_panorama_ignoring_horizontal_wheel_pans_clamps_and_reverses() {
     unsafe {
         initialize_process_dpi();
         let _com = desktop::Apartment::new().unwrap();
+        check_bottom_turn();
         let source = fixture::Fixture::vertical_only();
         let r = source.region;
         let input = prepare_panel(r);
         let panel = overlay::open(HWND::default(), &input).unwrap();
         let hwnd = panel.window.0;
+        let anchor = panel_rect(hwnd);
         let click = |id| {
             SendMessageW(GetDlgItem(Some(hwnd), id).unwrap(), BM_CLICK, None, None);
         };
@@ -167,6 +190,7 @@ fn owned_panorama_ignoring_horizontal_wheel_pans_clamps_and_reverses() {
                     .is_some_and(|m| m.active_viewport == (x.into(), y.into(), 128, 96))
             });
             let current = input.movement.region();
+            assert_eq!(panel_rect(hwnd), anchor, "panel moved at {x},{y}");
             assert_eq!(
                 current,
                 Region {
@@ -232,6 +256,63 @@ fn owned_panorama_ignoring_horizontal_wheel_pans_clamps_and_reverses() {
     }
 }
 
+// Leave the original wheel hit on both axes, then come back up via page
+// scroll, not a physical crop translation of the same desktop pixels.
+unsafe fn check_bottom_turn() {
+    let source = fixture::Fixture::vertical_only();
+    let r = Region {
+        width: 80,
+        height: 72,
+        ..source.region
+    };
+    let input = prepare_panel(r);
+    let panel = overlay::open(HWND::default(), &input).unwrap();
+    let hwnd = panel.window.0;
+    pump_until("bottom turn viewport", || {
+        input.recording.nav.viewport.get().is_some()
+    });
+    let anchor = panel_rect(hwnd);
+    let step = |dx, dy, x, y, page| {
+        drag_view(hwnd, &input, dx, dy);
+        let expected = (i64::from(x), i64::from(y + page), 80, 72);
+        pump_until(&format!("bottom turn {expected:?}"), || {
+            assert!(input.recording.running(), "{:?}", input.error.borrow());
+            input
+                .recording
+                .minimap
+                .borrow()
+                .as_ref()
+                .is_some_and(|m| m.active_viewport == expected)
+        });
+        assert_eq!(
+            input.movement.region(),
+            Region {
+                left: r.left + x,
+                top: r.top + y,
+                ..r
+            }
+        );
+        assert_eq!(panel_rect(hwnd), anchor);
+        let _ = presented_sample(
+            input.movement.region(),
+            fixture::pixel(136 + x, 136 + y + page),
+        );
+    };
+    step(0, 1, 0, 0, 8);
+    for y in [14, 28, 42, 48] {
+        step(0, 1, 0, y, 8);
+    }
+    for x in [16, 32, 48] {
+        step(1, 0, x, 48, 8);
+    }
+    step(0, -1, 48, 48, 0);
+    step(0, 1, 48, 48, 8);
+    assert_eq!(source.ignored_steps(), 3);
+    SendMessageW(GetDlgItem(Some(hwnd), 1).unwrap(), BM_CLICK, None, None);
+    pump_until("finish bottom turn", || !IsWindow(Some(hwnd)).as_bool());
+    assert!(input.output.borrow().is_some());
+}
+
 #[test]
 #[ignore = "explicit visible owned-window GDI gate for viewport drag and arrow scrolling"]
 fn owned_panorama_viewport_drag_and_arrows_scroll_original_window_and_stitch() {
@@ -277,7 +358,7 @@ fn owned_panorama_viewport_drag_and_arrows_scroll_original_window_and_stitch() {
         click(110);
         await_position(8, 8);
         assert_eq!(input.job.borrow().snapshot().axis, Some(Axis::Horizontal));
-        drag(0, -1);
+        drag_path(hwnd, &input, &[(0, -6), (5, -7), (2, -9), (0, -12)]);
         await_position(8, 0);
         drag(0, 1);
         await_position(8, 8);

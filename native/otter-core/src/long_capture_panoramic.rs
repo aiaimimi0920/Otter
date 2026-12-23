@@ -164,10 +164,12 @@ fn fine_sad(
     let moving = dx != 0 || dy != 0;
     let (nx, ny) = (samples.min(ow - 3), samples.min(oh - 3));
     let stride = w as usize * 4;
+    // Stagger both coordinates within each grid cell. A fixed Y midpoint can
+    // sample only the whitespace between baselines across the entire page.
     for j in 0..ny {
-        let y = dy.max(0) as u32 + ((2 * j + 1) * (oh - 3)) / (2 * ny);
-        let cy = (i64::from(y) - dy) as u32;
         for i in 0..nx {
+            let y = dy.max(0) as u32 + (j * (oh - 3) + (i * 43 + j * 17) % (oh - 3)) / ny;
+            let cy = (i64::from(y) - dy) as u32;
             let x = dx.max(0) as u32 + (i * (ow - 3) + (j * 37 + i * 13) % (ow - 3)) / nx;
             let cx = (i64::from(x) - dx) as u32;
             if mask.is_some_and(|m| {
@@ -315,7 +317,7 @@ pub(super) fn register(
         && search.axis != Some(Axis::Horizontal)
         && scores.first().is_none_or(|s| s.0 > MAX_MEAN_ERROR)
     {
-        for side in super::sticky::sidebar::gutters(prev, curr)
+        for side in super::sticky::sidebar::gutters(prev, curr, mask.map_or(0, |m| m.bands.top))
             .into_iter()
             .flatten()
         {

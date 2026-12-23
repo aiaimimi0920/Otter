@@ -183,7 +183,6 @@ unsafe fn receive(hwnd: HWND, input: &Input, wheel: hook::Wheel) {
 }
 pub(super) unsafe fn finish(hwnd: HWND, input: &Input) {
     input.recording.nav.clear();
-    overlay::navigation::release(hwnd, input);
     let pending = input
         .recording
         .hook
@@ -206,6 +205,7 @@ pub(super) unsafe fn finish(hwnd: HWND, input: &Input) {
 }
 /// A handled reply must not also stop the drain or replace the recovery heading.
 pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completion) -> bool {
+    use crate::long_capture::Error::{FrameLimit, InputLimit, OutputLimit};
     let state = &input.recording;
     if state.nav.completed(hwnd, input, completion) {
         return true;
@@ -214,6 +214,19 @@ pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completio
         return false;
     }
     match completion {
+        Completion::SpatialAppend(Err(InputLimit | FrameLimit | OutputLimit))
+            if state.has_panoramic() =>
+        {
+            // Admission is transactional. Never re-sample a full session or
+            // treat an actual composition failure as a successful finish.
+            if state.schedule.borrow().phase() == Phase::Draining {
+                state.schedule.borrow_mut().discard_tail();
+            } else {
+                state.stop();
+                status(hwnd, tr("long-capture-record-capacity"));
+            }
+            return true;
+        }
         Completion::CaptureFailed(error)
             if error == long_capture_source::scroll::TARGET_COVERED
                 && matches!(

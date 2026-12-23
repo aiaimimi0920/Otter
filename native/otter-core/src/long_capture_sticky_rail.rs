@@ -2,6 +2,10 @@
 //! wider thumb and disagreement with page motion before repairing a flat gutter.
 use super::{check, AtomicBool, Error, Frame};
 
+#[path = "long_capture_browser_rail.rs"]
+mod browser;
+pub(crate) use browser::track_start;
+
 type Color = [u8; 3];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,11 +14,20 @@ pub(crate) struct Rail {
     left: u32,
     right: u32,
     bg: Color,
+    buttons: Option<[u32; 4]>,
 }
 
 impl Rail {
-    pub(crate) fn background(self, x: u32) -> Option<Color> {
-        (self.left..self.right).contains(&x).then_some(self.bg)
+    pub(crate) fn background(self, x: u32, y: u32) -> Option<Color> {
+        ((self.left..self.right).contains(&x)
+            || self
+                .buttons
+                .is_some_and(|[l, t, r, b]| (l..r).contains(&x) && (t..b).contains(&y)))
+        .then_some(self.bg)
+    }
+
+    pub(crate) fn browser(self) -> bool {
+        self.x == self.right
     }
 }
 
@@ -104,6 +117,7 @@ fn gutter(
         left: x - 5,
         right: x + 6,
         bg,
+        buttons: None,
     };
     let clean = |lo: u32, hi: u32| {
         let mut old_ink = 0;
@@ -183,7 +197,7 @@ pub(crate) fn detect(
     if dx != 0 || dy == 0 || w < 64 || h < 48 {
         return Ok(None);
     }
-    if let Some(r) = previous {
+    if let Some(r) = previous.filter(|r| !r.browser()) {
         if track(b, r.x, r.bg) {
             return gutter(a, b, r.x, dy, r.bg, cancel);
         }
@@ -207,5 +221,5 @@ pub(crate) fn detect(
             break;
         }
     }
-    Ok(None)
+    browser::detect(a, b, dy, previous, cancel)
 }

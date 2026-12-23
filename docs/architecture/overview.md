@@ -165,7 +165,11 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   `long_capture_panoramic_search`, `long_capture_panoramic_compose`, `long_capture_panoramic_session`)
   detects translucent/blinking sticky bands (`+4 px` margin), floating buttons and large panels.
   Registration excludes screen-stationary patches at both ends of a translation; only weak votes
-  require the quarter-scale pyramids. Full-resolution verification and local
+  require the quarter-scale pyramids. Full-resolution verification staggers both sample
+  coordinates to avoid repeatedly sampling whitespace between text rows. In Auto, a run
+  of exact same-axis translations can drop redundant intermediate frames only where the
+  endpoints cover them without masks. Retained pixels and accepted frames have separate
+  limits. Full-resolution verification and local
   anchor loop-closure precede 3 finish crop modes (`MaxCompleteRect`, `FullEnvelopeTransparent`,
   `FullEnvelopeBackgroundFill`). Finished captures go straight through W3-1's post-capture
   Pin / Quick Access preference. `long_capture_recording_session` holds the sidecar outside the
@@ -176,9 +180,15 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   including turns in Auto. A delayed read verifies an unchanged view or uncertain delivery
   before a physical pan inside the bound window. Only accepted page movement changes the lock. The worker
   revalidates the target and overlap before advancing the outline and the displayed viewport.
-  A drag pins the panel in screen coordinates. A turn discards pending momentum and fallback,
-  not an already delivered wheel. Panning keeps the original wheel hit on each axis where
-  it remains inside the selection. The original visible frame and any enclosing child bound
+  Dragging or using navigation and toolbar buttons pins both sidecar windows in screen
+  coordinates until a display change or session end, including asynchronous preview updates.
+  A turn requires more travel than the initial grab and discards pending momentum and fallback,
+  not an already delivered wheel. Explicit navigation constrains matching, loop closure and
+  physical fallback to the requested axis even on a 2D branch. An unmatched repaint gets one
+  same-axis observation without wheel replay or permission to pan. Passive 2D matching stays free.
+  Recording navigation sends the wheel to the original selection hit, even after a crop pan
+  has left that point behind. The worker rechecks the hit and the current crop before delivery;
+  moving onto a non-scrolling rail must not retarget input. The original visible frame and any enclosing child bound
   both the candidate and the accepted capture, including the final shortened step.
   `long_capture_sticky_floating` compares screen and document coordinates within one physical
   view. Large panels use provisional pair masks and real backfill only. Small controls and flat
@@ -186,8 +196,39 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   Finish drains bounded tail samples and composes trusted frames without a second confirmation.
   `long_capture_sticky_rail` compares thumb movement with registered vertical motion and limits
   repair to flat gutters. Unobscured samples take priority over the inferred background.
-  `long_capture_sticky_sidebar` separates a fixed list on a flat margin from moving text.
-  It checks the actual shift at docking and keeps one copy in preview and export. When the
+  `long_capture_browser_rail` separates the moving scrollbar thumb and fixed stacks of
+  corner buttons from the list. Gutter selection checks for text beyond the separator
+  rather than choosing an empty outer margin. `long_capture_panoramic_retention` checks
+  output headroom before committing a sample. It compacts straight runs within one
+  physical view, retaining turns, dock sources, the newest three samples, and strips
+  visible only between obstructions. Floating masks store fixed-pixel evidence rather
+  than indices into discarded samples. The user-visible count still tracks accepted frames.
+  `long_capture_sticky_chrome` checks fixed edges against document motion, including sparse
+  toolbar outlines. Preview and export keep the outer bars intact and prefer exposed body
+  rows over internal bars and shadows when filling gaps. `long_capture_sticky_sidebar`
+  looks for the column gap below the detected toolbar, then measures a list's shift at
+  docking or release independently of the article. A verified
+  anchor selects one intact list within the same physical view, even if some text baselines
+  changed while scrolling. `long_capture_sidebar_motion` checks that a partial shift
+  has unique, distributed support before using it for newly exposed rows on the final
+  step. A single crossing cannot overwrite earlier links. For an unplaced dock seen in
+  multiple frames, `long_capture_sidebar_anchor` checks the upper view and, if needed, the
+  closest earlier moving view for a unique prefix of matching text rows. The list may gain entries or change spacing below
+  that prefix. Preview and export reuse one intact sample from the first matching
+  line, leaving the toolbar above it in place. At the page bottom, the list may slide
+  partly out of view. During consecutive crop pans the known displacement gives the exact
+  intersection with the last confirmed dock. `long_capture_sidebar_lines` verifies disjoint
+  text runs against either stationary witness, including isolated index marks; a new link
+  is not masked just because the rows around it match. When too little label ink survives
+  to estimate motion, `long_capture_sidebar_markers` compares isolated marks with the
+  retained list and its rejoined tail. Two separate baselines must agree on one world
+  offset before preview and export can mask those strokes. A one-pixel oscillation needs a
+  return to the first phase across three distinct page positions. `long_capture_sidebar_tail`
+  verifies consecutive physical overlaps even after the original dock has left the crop.
+  It tests line spacing, indentation and marker or label ink relative to a whole line's
+  left edge, so a tall trailing badge cannot stand in for its index. It reads each
+  rejoined scanline from its first exposure without building another tall bitmap,
+  leaving unrelated footer pixels in place. When the
   remaining overlap is byte-identical, no further floating-panel scan is needed for that pair.
   The recording worker gates pixel acquisition by active time before calling
   the producer. Its lossless preview uses an exclusive, quota-limited disk

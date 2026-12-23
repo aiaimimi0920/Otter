@@ -11,7 +11,7 @@ pub(crate) struct Mask {
     // means ordinary content; a nonzero index refers to a compact island.
     cells: Vec<u8>,
     fills: Vec<Option<[u8; 3]>>,
-    start: usize,
+    fixed_pixels: Vec<u64>,
     samples: usize,
 }
 
@@ -33,24 +33,35 @@ fn fixed(frames: &[SpatialFrame], x: u32, y: u32) -> bool {
 }
 
 impl Mask {
+    // Visit only obstructed pixels, not the entire screenshot, when proving
+    // that dropping a sample leaves a real source for every exposed strip.
+    pub(crate) fn obstructs(&self, mut needed: impl FnMut(u32, u32) -> bool) -> bool {
+        for (i, &bits) in self.fixed_pixels.iter().enumerate() {
+            if bits == 0 {
+                continue;
+            }
+            let mut remaining = bits;
+            while remaining != 0 {
+                let bit = remaining.trailing_zeros();
+                remaining &= remaining - 1;
+                let x = i as u32 % self.columns * TILE + bit % TILE;
+                let y = i as u32 / self.columns * TILE + bit / TILE;
+                if needed(x, y) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
     pub(crate) fn provisional(&self) -> bool {
         self.samples == 2
     }
     // Check the actual pixel inside a candidate tile, so the halo never removes
     // adjacent moving text. None means visible; Some(None) requires real backfill.
-    pub(crate) fn at(&self, frames: &[SpatialFrame], x: u32, y: u32) -> Option<Option<[u8; 3]>> {
-        let id = *self
-            .cells
-            .get(((y / TILE) * self.columns + x / TILE) as usize)?;
-        if id == 0 {
-            return None;
-        }
-        let samples = frames.get(self.start..self.start + self.samples)?;
-        if samples
-            .iter()
-            .any(|f| x >= f.frame.width || y >= f.frame.height)
-            || !fixed(samples, x, y)
-        {
+    pub(crate) fn at(&self, x: u32, y: u32) -> Option<Option<[u8; 3]>> {
+        let i = ((y / TILE) * self.columns + x / TILE) as usize;
+        let id = *self.cells.get(i)?;
+        if id == 0 || self.fixed_pixels[i] & (1 << ((y % TILE) * TILE + x % TILE)) == 0 {
             return None;
         }
         Some(self.fills[id as usize - 1])
@@ -213,7 +224,7 @@ pub(crate) fn detect(
         columns: cols,
         cells: Vec::new(),
         fills: Vec::new(),
-        start,
+        fixed_pixels: Vec::new(),
         samples: frames.len(),
     };
     let max_area = (n as f32 * StickyConfig::default().max_fab_area_ratio).ceil() as u32;
@@ -272,5 +283,26 @@ pub(crate) fn detect(
             break;
         }
     }
-    Ok((!map.cells.is_empty()).then(|| Arc::new(map)))
+    if map.cells.is_empty() {
+        return Ok(None);
+    }
+    // Freeze the screen-space evidence before its witnesses can be compacted.
+    // One bit per pixel; only tiles claimed by an island need comparisons.
+    const { assert!(TILE * TILE == 64) };
+    map.fixed_pixels.resize(n, 0);
+    for (i, &id) in map.cells.iter().enumerate() {
+        if id == 0 {
+            continue;
+        }
+        check(cancel)?;
+        let (x0, y0) = (i as u32 % cols * TILE, i as u32 / cols * TILE);
+        for y in y0..(y0 + TILE).min(h) {
+            for x in x0..(x0 + TILE).min(w) {
+                if fixed(frames, x, y) {
+                    map.fixed_pixels[i] |= 1 << ((y - y0) * TILE + x - x0);
+                }
+            }
+        }
+    }
+    Ok(Some(Arc::new(map)))
 }

@@ -6,6 +6,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+#[path = "long_capture_sticky_chrome.rs"]
+pub(super) mod chrome;
 #[path = "long_capture_sticky_floating.rs"]
 pub(super) mod floating;
 #[path = "long_capture_sticky_rail.rs"]
@@ -41,6 +43,13 @@ pub struct StickyBands {
 }
 
 impl StickyBands {
+    const EMPTY: Self = Self {
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
+    };
+
     pub fn is_empty(self) -> bool {
         self.top == 0 && self.bottom == 0 && self.left == 0 && self.right == 0
     }
@@ -49,6 +58,7 @@ impl StickyBands {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StickyMask {
     pub bands: StickyBands,
+    pub(super) chrome: StickyBands,
     pub grid_w: u32,
     pub grid_h: u32,
     fab_blocks: Vec<u8>,
@@ -61,12 +71,8 @@ pub struct StickyMask {
 impl StickyMask {
     pub const fn empty() -> Self {
         Self {
-            bands: StickyBands {
-                top: 0,
-                bottom: 0,
-                left: 0,
-                right: 0,
-            },
+            chrome: StickyBands::EMPTY,
+            bands: StickyBands::EMPTY,
             grid_w: 0,
             grid_h: 0,
             fab_blocks: Vec::new(),
@@ -133,7 +139,7 @@ impl StickyMask {
                 .last()
                 .copied()
                 .flatten()
-                .is_some_and(|r| r.background(x).is_some())
+                .is_some_and(|r| r.background(x, y).is_some())
     }
 }
 
@@ -510,6 +516,7 @@ pub fn analyze_temporal_stability(
     }
     Ok(StickyMask {
         bands,
+        chrome: StickyBands::default(),
         grid_w: gw,
         grid_h: gh,
         fab_blocks,

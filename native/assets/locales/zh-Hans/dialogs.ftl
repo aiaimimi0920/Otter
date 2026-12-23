@@ -283,6 +283,7 @@ long-capture-record-resume = 继续录制
 long-capture-recording = 录制中
 long-capture-record-stopped = 录制已停止
 long-capture-record-time-limit = 录制已达到时间上限，可完成或取消
+long-capture-record-capacity = 采集已达上限，可完成已有内容或取消
 long-capture-record-start-failed = 无法开始录制：{ $error }
 long-capture-record-error = 录制已停止：{ $error }
 long-capture-last-frame = 正在收取最后画面…

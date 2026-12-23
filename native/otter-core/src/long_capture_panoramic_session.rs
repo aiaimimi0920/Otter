@@ -3,12 +3,15 @@
 use super::{
     panoramic::{exact_step, local_anchor_resnap, register, PanoramicMatch, Search},
     panoramic_compose::{compose_panoramic, render_minimap, PanoramicMinimap},
-    sticky::{analyze_temporal_stability, StickyConfig, StickyMask},
+    sticky::{analyze_temporal_stability, chrome, StickyBands, StickyConfig, StickyMask},
     Axis, Error, Frame, OutputTarget, SpatialAppend, SpatialComposite, SpatialFrame, MAX_FRAMES,
     MAX_INPUT_PIXELS,
 };
 use crate::wave3_prefs::{LongCaptureMode, LongCapturePrefs, PanoramicCropMode};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[path = "long_capture_panoramic_retention.rs"]
+mod retention;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanoramicStatus {
@@ -38,6 +41,8 @@ pub struct PanoramicSession {
     last_coverage_pct: u8,
     envelope_size: (u32, u32),
     input_total: u64,
+    accepted: usize,
+    view_samples: usize,
     output: OutputTarget,
 }
 
@@ -67,6 +72,8 @@ impl PanoramicSession {
             last_coverage_pct: 100,
             envelope_size: (w, h),
             input_total: total,
+            accepted: 1,
+            view_samples: 1,
             output,
         })
     }
@@ -94,7 +101,7 @@ impl PanoramicSession {
         self.crop_mode = crop_mode;
     }
     pub fn frame_count(&self) -> usize {
-        self.frames.len()
+        self.accepted
     }
     pub fn position(&self) -> (i64, i64) {
         self.cursor
@@ -125,7 +132,17 @@ impl PanoramicSession {
     }
 
     pub fn admit_next(&self) -> Result<(), Error> {
-        if self.frames.len() >= MAX_FRAMES {
+        self.check_limits()?;
+        // The live source needs up to three simultaneous stabilization buffers.
+        let (w, h) = self.frames[0].frame.dimensions();
+        if crate::pixels::available() < w as usize * h as usize * 12 {
+            return Err(Error::InputLimit);
+        }
+        Ok(())
+    }
+
+    fn check_limits(&self) -> Result<(), Error> {
+        if self.accepted >= MAX_FRAMES {
             return Err(Error::FrameLimit);
         }
         let (w, h) = self.frames[0].frame.dimensions();
@@ -155,6 +172,17 @@ impl PanoramicSession {
         requested: Option<Axis>,
         cancel: &AtomicBool,
     ) -> Result<SpatialAppend, Error> {
+        self.append_with_headroom(frame, movement, requested, cancel, crate::pixels::available)
+    }
+
+    fn append_with_headroom(
+        &mut self,
+        frame: Frame,
+        movement: (i64, i64),
+        requested: Option<Axis>,
+        cancel: &AtomicBool,
+        available: impl FnOnce() -> usize,
+    ) -> Result<SpatialAppend, Error> {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
@@ -170,13 +198,12 @@ impl PanoramicSession {
         {
             return Err(Error::CrossAxis);
         }
-        self.admit_next()?;
+        self.check_limits()?;
         let mask_opt =
             (self.sticky_enabled && self.sticky_mask.has_any()).then_some(&self.sticky_mask);
-        let axis_lock = match self.mode {
-            LongCaptureMode::Auto1D => requested.or(self.detected_1d_axis),
-            LongCaptureMode::Panoramic2D => None,
-        };
+        // A drag/arrow is axial even on a 2D canvas. A late horizontal
+        // repaint after a vertical turn must not advance the active branch.
+        let axis_lock = requested.or(self.detected_1d_axis);
         let matched = register(
             prev,
             &frame,
@@ -189,7 +216,7 @@ impl PanoramicSession {
                 },
                 axis: axis_lock,
                 movement,
-                auto: self.mode == LongCaptureMode::Auto1D,
+                auto: self.mode == LongCaptureMode::Auto1D || requested.is_some(),
             },
             mask_opt,
             cancel,
@@ -226,8 +253,19 @@ impl PanoramicSession {
             if let Some(snapped) =
                 local_anchor_resnap(&self.frames, &frame, (pred_x, pred_y), mask_opt, cancel)?
             {
-                final_xy = snapped;
-                loop_closed = true;
+                let consistent = match requested {
+                    Some(Axis::Vertical) => {
+                        snapped.0 == pred_x && (snapped.1 - self.cursor.1).signum() == dy.signum()
+                    }
+                    Some(Axis::Horizontal) => {
+                        snapped.1 == pred_y && (snapped.0 - self.cursor.0).signum() == dx.signum()
+                    }
+                    None => true,
+                };
+                if consistent {
+                    final_xy = snapped;
+                    loop_closed = true;
+                }
             }
         }
         let total =
@@ -241,10 +279,7 @@ impl PanoramicSession {
         let motion = (final_xy.0 - self.cursor.0, final_xy.1 - self.cursor.1);
         self.motions.push(motion);
         let admitted = super::spatial::bounds(&self.frames, cancel).and_then(|bounds| {
-            super::spatial::check_output(self.output, &self.frames, bounds, cancel)?;
-            if self.crop_mode != PanoramicCropMode::MaxCompleteRect {
-                self.output.check(bounds.2, bounds.3)?;
-            }
+            self.check_finish_space(bounds, available(), cancel)?;
             let last = self.frames.len() - 1;
             // A physical step changes screen coordinates relative to the crop.
             // Only compare samples from the same physical viewport.
@@ -258,11 +293,40 @@ impl PanoramicSession {
             let a = &self.frames[last - 1].frame;
             let b = &self.frames[last].frame;
             let exact = steps > 0 && exact_step(a, b, motion, cancel)?;
+            let mut edges = if steps == 0 {
+                StickyBands::default()
+            } else {
+                self.sticky_mask.chrome
+            };
+            if steps > 0 && !exact && motion.0 == 0 {
+                edges.combine_chrome(chrome::detect(a, b, motion.1, cancel)?);
+            }
             let previous_side = self.sticky_mask.sidebars.get(last - 1).copied().flatten();
-            let sidebar = if steps > 0 && !exact {
-                super::sticky::sidebar::detect(&self.frames, steps, previous_side, cancel)?
+            let mut sidebar = if steps > 0 && !exact {
+                super::sticky::sidebar::detect(
+                    &self.frames,
+                    steps,
+                    previous_side,
+                    edges.top,
+                    cancel,
+                )?
             } else {
                 None
+            };
+            let released = match previous_side {
+                Some(side) if steps > 0 && sidebar.is_none() => {
+                    side.on_release(&self.frames, cancel)?
+                }
+                None if steps > 0 && !exact && sidebar.is_none() => {
+                    let crossing = super::sticky::sidebar::crossing(&self.frames, edges, cancel)?;
+                    if motion.1 > 0 {
+                        sidebar = crossing;
+                        None
+                    } else {
+                        crossing
+                    }
+                }
+                _ => None,
             };
             let aligned = match sidebar {
                 Some(s) => s.column.body_aligned(a, b, motion.1, cancel)?,
@@ -288,7 +352,7 @@ impl PanoramicSession {
             if movement != (0, 0) {
                 self.sticky_mask
                     .replace_geometry(StickyMask::empty(), Some(last));
-            } else if (steps + 1).is_multiple_of(3) {
+            } else if (self.view_samples + 1).is_multiple_of(3) {
                 let mask = if aligned && self.previous_exact {
                     StickyMask::empty()
                 } else {
@@ -303,7 +367,14 @@ impl PanoramicSession {
                 };
                 self.sticky_mask.replace_geometry(mask, None);
             }
+            self.sticky_mask.chrome = edges;
+            self.sticky_mask.bands.include_chrome(edges);
             self.previous_exact = aligned;
+            if let Some(released) = released {
+                let map = &mut self.sticky_mask.sidebars;
+                map.resize(last, None);
+                map[previous_side.unwrap_or(released).source..last].fill(Some(released));
+            }
             if let Some(side) = sidebar {
                 let map = &mut self.sticky_mask.sidebars;
                 map.resize(last + 1, None);
@@ -342,6 +413,9 @@ impl PanoramicSession {
         };
         if movement != (0, 0) {
             self.view_start = self.frames.len() - 1;
+            self.view_samples = 1;
+        } else {
+            self.view_samples += 1;
         }
         self.velocity = (motion.0 - movement.0, motion.1 - movement.1);
         self.direction = direction;
@@ -350,6 +424,8 @@ impl PanoramicSession {
         self.loop_closed_last = loop_closed;
         self.envelope_size = (bounds.2, bounds.3);
         self.input_total = total;
+        self.accepted += 1;
+        self.compact_scroll();
 
         Ok(SpatialAppend::Added {
             x: final_xy.0,
@@ -371,7 +447,7 @@ impl PanoramicSession {
     pub fn preview_minimap(&mut self, cancel: &AtomicBool) -> Result<PanoramicMinimap, Error> {
         let (w, h) = self.frames[0].frame.dimensions();
         let active_vp = (self.cursor.0, self.cursor.1, w, h);
-        let mm = render_minimap(
+        let mut mm = render_minimap(
             &self.frames,
             if self.sticky_enabled {
                 &self.sticky_mask
@@ -382,6 +458,7 @@ impl PanoramicSession {
             self.loop_closed_last,
             cancel,
         )?;
+        mm.frame_count = self.accepted;
         self.last_coverage_pct = mm.coverage_pct;
         self.envelope_size = mm.envelope_size;
         Ok(mm)

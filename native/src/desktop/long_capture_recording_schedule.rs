@@ -100,9 +100,12 @@ impl Schedule {
         }
         self.clear();
     }
-    pub fn covered(&mut self, now: Instant) {
+    pub fn discard_tail(&mut self) {
         self.clear();
         self.latest = None;
+    }
+    pub fn covered(&mut self, now: Instant) {
+        self.discard_tail();
         if self.phase == Phase::Recording {
             self.poll = Some(now + COVER_CHECK);
         }

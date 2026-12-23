@@ -3,14 +3,14 @@
 //! and downsampled live 2D minimap rendering.
 use super::{
     spatial::{self, coverage},
-    sticky::StickyMask,
+    sticky::{sidebar::Layout, StickyMask},
     Error, SpatialComposite, SpatialFrame,
 };
 use crate::{pixels::Pixels, wave3_prefs::PanoramicCropMode};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const MAX_PANORAMIC_PIXELS: u64 = 64 * 1024 * 1024;
-const MINIMAP_MAX_SIDE: u32 = 220;
+pub(super) const MAX_PANORAMIC_PIXELS: u64 = 64 * 1024 * 1024;
+pub(super) const MINIMAP_MAX_SIDE: u32 = 220;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -95,6 +95,7 @@ pub fn compose_panoramic(
     let mut covered = vec![Row::Empty; height as usize];
     // A continuously docked column at the end of the sequence has no later
     // unmasked source. Only that suffix can fill new paper in the first pass.
+    let layout = Layout::new(frames, sticky, cancel)?;
     let tail = sticky.sidebars.get(frames.len() - 1).copied().flatten();
     let tail_start = sticky
         .sidebars
@@ -113,12 +114,7 @@ pub fn compose_panoramic(
         let at_left = item.x == env_left;
         let at_right = item.x + i64::from(fw) == env_right;
 
-        let local_y0 = if at_top { 0 } else { bands.top };
-        let local_y1 = if at_bot {
-            fh
-        } else {
-            fh.saturating_sub(bands.bottom)
-        };
+        let rows = view.body_rows(fh, at_top, at_bot);
         let local_x0 = if at_left { 0 } else { bands.left };
         let local_x1 = if at_right {
             fw
@@ -128,8 +124,8 @@ pub fn compose_panoramic(
 
         let sx0 = (item.x + i64::from(local_x0)).max(left);
         let sx1 = (item.x + i64::from(local_x1)).min(right);
-        let sy0 = (item.y + i64::from(local_y0)).max(top);
-        let sy1 = (item.y + i64::from(local_y1)).min(bottom);
+        let sy0 = (item.y + i64::from(rows.start)).max(top);
+        let sy1 = (item.y + i64::from(rows.end)).min(bottom);
         if sx0 >= sx1 || sy0 >= sy1 {
             continue;
         }
@@ -170,18 +166,22 @@ pub fn compose_panoramic(
             let dst_row = line * stride;
             let src_row = ly as usize * src_stride;
             let mut full = sx0 == left && sx1 == right;
-            let retained = side.and_then(|s| s.retained_row(frames, index, gy));
-            if strip && covered[line] == Row::Empty {
+            // A retained toolbar is a single surface. A sidebar or the FAB
+            // halo must not punch holes through its border or icons.
+            let edge = ly < bands.top || ly >= fh.saturating_sub(bands.bottom);
+            let sidebar = if edge { None } else { layout.row(index, gy) };
+            if (strip || (edge && full && fw == width && !rail.is_some_and(|r| r.browser())))
+                && covered[line] == Row::Empty
+            {
                 let dst = &mut pixels[dst_row..dst_row + stride];
                 dst.copy_from_slice(&src_bytes[src_row..src_row + stride]);
-                if let Some(s) = side {
-                    let lo = s.column.lo as usize * 4;
-                    let hi = s.column.hi as usize * 4;
-                    if let Some(y) = retained {
-                        let start = y as usize * stride;
-                        dst[lo..hi].copy_from_slice(&src_bytes[start + lo..start + hi]);
+                if let Some((column, retained)) = sidebar {
+                    let lo = column.lo as usize * 4;
+                    let hi = column.hi as usize * 4;
+                    if let Some(row) = retained {
+                        dst[lo..hi].copy_from_slice(&row[lo..hi]);
                     } else {
-                        let [b, g, r] = s.column.bg;
+                        let [b, g, r] = column.bg;
                         dst[lo..hi].as_chunks_mut::<4>().0.fill([b, g, r, 255]);
                     }
                 }
@@ -208,19 +208,26 @@ pub fn compose_panoramic(
                 } else {
                     None
                 };
-                if side.is_some_and(|s| s.column.contains(lx)) {
-                    if let Some(y) = retained {
-                        let si = y as usize * src_stride + lx as usize * 4;
-                        pixels[di..di + 3].copy_from_slice(&src_bytes[si..si + 3]);
+                if rail.is_some_and(|r| r.browser() && r.background(lx, ly).is_some()) {
+                    if feather.is_none() {
+                        full = false;
+                    }
+                    continue;
+                }
+                if let Some((_, retained)) = sidebar.filter(|(column, _)| column.contains(lx)) {
+                    if let Some(row) = retained {
+                        let si = lx as usize * 4;
+                        pixels[di..di + 3].copy_from_slice(&row[si..si + 3]);
                         pixels[di + 3] = 255;
                     } else if feather.is_none() {
                         full = false;
                     }
                     continue;
                 }
-                if view.is_fab_pixel(lx, ly)
-                    || rail.is_some_and(|r| r.background(lx).is_some())
-                    || floating.is_some_and(|m| m.at(frames, lx, ly).is_some())
+                if !edge
+                    && (view.is_fab_pixel(lx, ly)
+                        || rail.is_some_and(|r| r.background(lx, ly).is_some())
+                        || floating.is_some_and(|m| m.at(lx, ly).is_some()))
                 {
                     if feather.is_none() {
                         full = false;
@@ -260,51 +267,66 @@ pub fn compose_panoramic(
     if sticky.has_any() {
         // Prefer a genuine edge frame over the internal footer of an older
         // frame when no sample ever exposed the pixels under the last FAB.
-        for (index, item) in frames.iter().enumerate().rev() {
-            let rail = sticky.rails.get(index).copied().flatten();
-            let floating = sticky.floating.get(index).and_then(Option::as_deref);
-            let side = sticky.sidebars.get(index).copied().flatten();
-            check(cancel)?;
-            let (fw, fh) = item.frame.dimensions();
-            let sx0 = item.x.max(left);
-            let sx1 = (item.x + i64::from(fw)).min(right);
-            let sy0 = item.y.max(top);
-            let sy1 = (item.y + i64::from(fh)).min(bottom);
-            if sx0 >= sx1 || sy0 >= sy1 {
-                continue;
+        // Defer interior toolbars until every actual body sample has had a
+        // chance, including masked pixels in otherwise blank paragraphs.
+        for edges_only in [false, true] {
+            if edges_only && covered.iter().all(|v| *v == Row::Full) {
+                break;
             }
-            let src_bytes = item.frame.bytes();
-            let src_stride = fw as usize * 4;
-            for gy in sy0..sy1 {
+            for (index, item) in frames.iter().enumerate().rev() {
+                let rail = sticky.rails.get(index).copied().flatten();
+                let floating = sticky.floating.get(index).and_then(Option::as_deref);
                 check(cancel)?;
-                let line = (gy - top) as usize;
-                if covered[line] == Row::Full {
+                let (fw, fh) = item.frame.dimensions();
+                let rows = sticky.geometry(index).body_rows(
+                    fh,
+                    item.y == env_top,
+                    item.y + i64::from(fh) == env_bottom,
+                );
+                let sx0 = item.x.max(left);
+                let sx1 = (item.x + i64::from(fw)).min(right);
+                let sy0 = item.y.max(top);
+                let sy1 = (item.y + i64::from(fh)).min(bottom);
+                if sx0 >= sx1 || sy0 >= sy1 {
                     continue;
                 }
-                let ly = (gy - item.y) as u32;
-                let dst_row = (gy - top) as usize * stride;
-                let src_row = ly as usize * src_stride;
-                for gx in sx0..sx1 {
-                    let lx = (gx - item.x) as u32;
-                    let di = dst_row + (gx - left) as usize * 4;
-                    if pixels[di + 3] != 0 {
+                let src_bytes = item.frame.bytes();
+                let src_stride = fw as usize * 4;
+                for gy in sy0..sy1 {
+                    check(cancel)?;
+                    let line = (gy - top) as usize;
+                    if covered[line] == Row::Full {
                         continue;
                     }
-                    let si = src_row + lx as usize * 4;
-                    if let Some(bg) = side
-                        .filter(|s| s.column.contains(lx))
-                        .map(|s| s.column.bg)
-                        .or_else(|| rail.and_then(|r| r.background(lx)))
-                        .or_else(|| floating?.at(frames, lx, ly)?)
-                    {
-                        pixels[di..di + 3].copy_from_slice(&bg);
-                    } else {
-                        pixels[di..di + 3].copy_from_slice(&src_bytes[si..si + 3]);
+                    let ly = (gy - item.y) as u32;
+                    if rows.contains(&ly) == edges_only {
+                        continue;
                     }
-                    pixels[di + 3] = 255;
-                }
-                if sx0 == left && sx1 == right {
-                    covered[line] = Row::Full;
+                    let dst_row = (gy - top) as usize * stride;
+                    let side = layout.column(index, gy);
+                    let src_row = ly as usize * src_stride;
+                    for gx in sx0..sx1 {
+                        let lx = (gx - item.x) as u32;
+                        let di = dst_row + (gx - left) as usize * 4;
+                        if pixels[di + 3] != 0 {
+                            continue;
+                        }
+                        let si = src_row + lx as usize * 4;
+                        if let Some(bg) = side
+                            .filter(|s| s.contains(lx))
+                            .map(|s| s.bg)
+                            .or_else(|| rail.and_then(|r| r.background(lx, ly)))
+                            .or_else(|| floating?.at(lx, ly)?)
+                        {
+                            pixels[di..di + 3].copy_from_slice(&bg);
+                        } else {
+                            pixels[di..di + 3].copy_from_slice(&src_bytes[si..si + 3]);
+                        }
+                        pixels[di + 3] = 255;
+                    }
+                    if sx0 == left && sx1 == right {
+                        covered[line] = Row::Full;
+                    }
                 }
             }
         }
@@ -378,6 +400,7 @@ pub fn render_minimap(
 ) -> Result<PanoramicMinimap, Error> {
     let (left, top, full_w, full_h) = spatial::bounds(frames, cancel)?;
     let max_rect = coverage::largest(frames, left, top, cancel)?;
+    let layout = Layout::new(frames, sticky, cancel)?;
     let edge = full_w.max(full_h).max(1);
     let mw = ((u64::from(full_w) * u64::from(MINIMAP_MAX_SIDE)) / u64::from(edge))
         .clamp(1, u64::from(full_w)) as u32;
@@ -411,28 +434,44 @@ pub fn render_minimap(
                 {
                     let si = (fy as usize * item.frame.width as usize + fx as usize) * 4;
                     let rgb: [u8; 3] = item.frame.bytes()[si..si + 3].try_into().unwrap();
-                    if let Some(s) = sticky
-                        .sidebars
-                        .get(index)
-                        .copied()
-                        .flatten()
-                        .filter(|s| s.column.contains(fx as u32))
-                    {
-                        if let Some(y) = s.retained_row(frames, index, sy) {
-                            let i = (y as usize * item.frame.width as usize + fx as usize) * 4;
-                            fallback = Some(item.frame.bytes()[i..i + 3].try_into().unwrap());
-                            break;
-                        }
-                        fallback = Some(s.column.bg);
+                    let view = sticky.geometry(index);
+                    let bands = view.bands;
+                    let fh = item.frame.height;
+                    let rows = view.body_rows(
+                        fh,
+                        item.y == top,
+                        item.y + i64::from(fh) == top + i64::from(full_h),
+                    );
+                    if !rows.contains(&(fy as u32)) {
+                        fallback.get_or_insert(rgb);
                         continue;
                     }
-                    if let Some(bg) = sticky
-                        .rails
-                        .get(index)
-                        .copied()
-                        .flatten()
-                        .and_then(|r| r.background(fx as u32))
+                    let rail = sticky.rails.get(index).copied().flatten();
+                    if let Some(bg) = rail
+                        .filter(|r| r.browser())
+                        .and_then(|r| r.background(fx as u32, fy as u32))
                     {
+                        fallback = Some(bg);
+                        continue;
+                    }
+                    if fy < i64::from(bands.top) || fy >= i64::from(fh.saturating_sub(bands.bottom))
+                    {
+                        fallback = Some(rgb);
+                        break;
+                    }
+                    if let Some((column, retained)) = layout
+                        .row(index, sy)
+                        .filter(|(column, _)| column.contains(fx as u32))
+                    {
+                        if let Some(row) = retained {
+                            let i = fx as usize * 4;
+                            fallback = Some(row[i..i + 3].try_into().unwrap());
+                            break;
+                        }
+                        fallback = Some(column.bg);
+                        continue;
+                    }
+                    if let Some(bg) = rail.and_then(|r| r.background(fx as u32, fy as u32)) {
                         fallback = Some(bg);
                         continue;
                     }
@@ -440,18 +479,13 @@ pub fn render_minimap(
                         .floating
                         .get(index)
                         .and_then(Option::as_deref)
-                        .and_then(|m| m.at(frames, fx as u32, fy as u32))
+                        .and_then(|m| m.at(fx as u32, fy as u32))
                     {
                         fallback = Some(fill.unwrap_or(rgb));
                         continue;
                     }
-                    let view = sticky.geometry(index);
-                    let bands = view.bands;
                     let masked = view.is_fab_pixel(fx as u32, fy as u32)
-                        || (item.y != top && fy < i64::from(bands.top))
                         || (item.x != left && fx < i64::from(bands.left))
-                        || (item.y + i64::from(item.frame.height) != top + i64::from(full_h)
-                            && fy >= i64::from(item.frame.height.saturating_sub(bands.bottom)))
                         || (item.x + i64::from(item.frame.width) != left + i64::from(full_w)
                             && fx >= i64::from(item.frame.width.saturating_sub(bands.right)));
                     if !masked {

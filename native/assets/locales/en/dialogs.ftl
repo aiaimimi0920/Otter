@@ -330,6 +330,7 @@ long-capture-record-resume = Resume recording
 long-capture-recording = Recording
 long-capture-record-stopped = Recording stopped
 long-capture-record-time-limit = Recording time limit reached. Finish or cancel.
+long-capture-record-capacity = Capture limit reached. Finish existing content or cancel.
 long-capture-record-start-failed = Could not start recording: { $error }
 long-capture-record-error = Recording stopped: { $error }
 long-capture-last-frame = Collecting the final frame…

@@ -2,6 +2,8 @@
 //! repetitive-stripe rejection, sticky/FAB Keep-Ends composition, and 3-state finish crop modes.
 use super::*;
 
+#[path = "long_capture_chrome_tests.rs"]
+mod chrome;
 #[path = "long_capture_panel_tests.rs"]
 mod panels;
 
@@ -111,6 +113,70 @@ fn long_capture_real_size_text_and_ambiguous_repeated_lines() {
             assert_eq!(got, SpatialAppend::Added { x: 0, y: 173 });
         }
     }
+}
+
+#[test]
+fn thin_document_rows_between_sampling_lines_are_not_a_stationary_page() {
+    let cancel = AtomicBool::new(false);
+    for horizontal in [false, true] {
+        let page = |offset: i32| {
+            let (w, h) = if horizontal { (597, 320) } else { (320, 597) };
+            let mut pixels = vec![255; (w * h * 4) as usize];
+            for line in 0..597 {
+                let row = line + offset;
+                if row % 10 != 4 {
+                    continue;
+                }
+                for col in 28..290 {
+                    let (x, y) = if horizontal { (line, col) } else { (col, line) };
+                    let i = ((y * w + x) * 4) as usize;
+                    pixels[i..i + 3].copy_from_slice(&board_pixel(col, row));
+                }
+            }
+            Frame::new(w as u32, h as u32, pixels.into()).unwrap()
+        };
+        let mut s =
+            PanoramicSession::new(page(0), Default::default(), OutputTarget::Document).unwrap();
+        for d in [74, 0] {
+            let (x, y) = if horizontal { (d, 0) } else { (0, d) };
+            assert_eq!(
+                s.append(page(d), &cancel).unwrap(),
+                SpatialAppend::Added {
+                    x: x.into(),
+                    y: y.into()
+                },
+                "horizontal={horizontal}"
+            );
+        }
+    }
+}
+
+#[test]
+fn smooth_scroll_does_not_retain_every_redundant_full_viewport() {
+    let cancel = AtomicBool::new(false);
+    let mut s = PanoramicSession::new(
+        crop_world(0, 0, 320, 210),
+        Default::default(),
+        OutputTarget::Document,
+    )
+    .unwrap();
+    for y in (7..=210).step_by(7) {
+        assert_eq!(
+            s.append(crop_world(0, y, 320, 210), &cancel).unwrap(),
+            SpatialAppend::Added { x: 0, y: y.into() }
+        );
+    }
+    assert!(
+        s.input_total <= 10 * 320 * 210,
+        "retained {} pixels",
+        s.input_total
+    );
+    assert_eq!(s.frame_count(), 31);
+    assert_eq!(s.preview_minimap(&cancel).unwrap().frame_count, 31);
+    assert_eq!(
+        &s.compose(&cancel).unwrap().pixels[..],
+        crop_world(0, 0, 320, 420).bytes()
+    );
 }
 
 #[test]

@@ -194,6 +194,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED if input.recording.enabled() => {
             input.recording.stop();
+            input.recording.nav.reset_panel();
             input.finish.interrupt_drain();
             let busy = input.job.borrow().is_pending();
             controls(hwnd, input, busy);
@@ -398,6 +399,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                         });
                         input.finish.close();
                         overlay::end(hwnd, input, 1);
+                        return 1;
                     }
                     Completion::Append(Ok(Append::Added { .. }))
                     | Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Added {

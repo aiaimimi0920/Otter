@@ -347,7 +347,7 @@ fn run(
             Command::MoveCapture(movement) => match capture.as_mut() {
                 Some(source) if source.can_move() => {
                     let result = match source.prepare_move(movement, &cancel) {
-                        Ok(frame) => session.append_at(
+                        Ok(frame) => session.append_move(
                             frame,
                             (i64::from(movement.0), i64::from(movement.1)),
                             &cancel,

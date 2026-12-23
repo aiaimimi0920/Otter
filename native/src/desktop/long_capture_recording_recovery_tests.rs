@@ -3,19 +3,78 @@
 use super::*;
 
 #[test]
+fn panoramic_capacity_stops_sampling_and_keeps_the_last_trusted_pixels() {
+    use crate::long_capture::Error;
+    unsafe {
+        for error in [Error::InputLimit, Error::FrameLimit, Error::OutputLimit] {
+            for finishing in [false, true] {
+                let mut input = manual_input();
+                let calls = Arc::new(AtomicUsize::new(0));
+                let first = frame(0, 0);
+                input.recording = input.recording.with_panoramic(Default::default());
+                input.recording.enabled = true;
+                *input.job.borrow_mut() = SessionJob::start_panoramic_for(
+                    first.clone(),
+                    Source {
+                        frames: Default::default(),
+                        last: first.clone(),
+                        calls: calls.clone(),
+                        gate: None,
+                    },
+                    Default::default(),
+                    OutputTarget::Document,
+                )
+                .unwrap();
+                let window = hidden(&input);
+                if finishing {
+                    command(window.0, 1);
+                    assert!(input.finish.pending());
+                }
+                let reply = Completion::SpatialAppend(Err(error.clone()));
+                let handled = completed(window.0, &input, &reply);
+                assert!(handled, "{error:?} finishing={finishing}");
+                super::super::super::finish::completed(&input, &reply, handled);
+                if !finishing {
+                    assert_eq!(caption(window.0), tr("long-capture-record-capacity"));
+                    assert!(!input.recording.running());
+                    assert!(input.output.borrow().is_none());
+                    command(window.0, 1);
+                }
+                drive(window.0, &input);
+                pump(window.0, &input);
+                assert_eq!(calls.load(Ordering::Acquire), 0);
+                assert_eq!(
+                    &*input.output.borrow().as_ref().unwrap().pixels,
+                    first.bytes()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn panoramic_wheel_timeout_discards_queued_steps_and_resumes_passive_capture() {
-    check_wheel_recovery(true, false);
-    check_wheel_recovery(true, true);
+    check_wheel_recovery(true, None, false);
+    check_wheel_recovery(true, Some(Axis::Horizontal), false);
 }
 
 #[test]
 fn panoramic_delayed_scroll_uses_one_wheel_and_never_adds_a_physical_step() {
-    check_wheel_recovery(false, false);
-    check_wheel_recovery(false, true);
+    check_wheel_recovery(false, None, false);
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        for torn in [false, true] {
+            check_wheel_recovery(false, Some(axis), torn);
+        }
+    }
 }
 
-fn check_wheel_recovery(timeout: bool, turn: bool) {
-    struct DelayedWheel(Arc<AtomicUsize>, bool, bool);
+fn check_wheel_recovery(timeout: bool, turn_to: Option<Axis>, torn: bool) {
+    struct DelayedWheel {
+        calls: Arc<AtomicUsize>,
+        timeout: bool,
+        turn_to: Option<Axis>,
+        torn: bool,
+    }
     impl CaptureSource for DelayedWheel {
         fn capture(
             &mut self,
@@ -23,7 +82,7 @@ fn check_wheel_recovery(timeout: bool, turn: bool) {
             _: &AtomicBool,
         ) -> std::result::Result<Frame, String> {
             assert_eq!(mode, CaptureMode::Current);
-            Ok(frame(if self.2 { 4 } else { 0 }, 4))
+            Ok(frame(if self.turn_to.is_some() { 4 } else { 0 }, 4))
         }
         fn navigate(
             &mut self,
@@ -31,22 +90,21 @@ fn check_wheel_recovery(timeout: bool, turn: bool) {
             forward: bool,
             _: &AtomicBool,
         ) -> std::result::Result<Frame, String> {
-            let n = self.0.fetch_add(1, Ordering::AcqRel);
+            let n = self.calls.fetch_add(1, Ordering::AcqRel);
             assert!(forward);
-            if self.2 && n == 0 {
-                assert_eq!(axis, Axis::Vertical);
-                return Ok(frame(0, 4));
+            let previous = || match self.turn_to {
+                Some(Axis::Horizontal) => frame(0, 4),
+                Some(Axis::Vertical) => frame(4, 0),
+                None => frame(0, 0),
+            };
+            if self.turn_to.is_some() && n == 0 {
+                assert_ne!(Some(axis), self.turn_to);
+                return Ok(previous());
             }
-            assert_eq!(
-                axis,
-                if self.2 {
-                    Axis::Horizontal
-                } else {
-                    Axis::Vertical
-                }
-            );
-            if !self.1 {
-                return Ok(frame(0, if self.2 { 4 } else { 0 }));
+            assert_eq!(axis, self.turn_to.unwrap_or(Axis::Vertical));
+            if !self.timeout {
+                // The first repaint can still contain motion on the old axis.
+                return Ok(if self.torn { frame(3, 7) } else { previous() });
             }
             Err(format!(
                 "{} (1460)",
@@ -61,7 +119,12 @@ fn check_wheel_recovery(timeout: bool, turn: bool) {
         input.recording = input.recording.with_panoramic(prefs);
         *input.job.borrow_mut() = SessionJob::start_panoramic_for(
             frame(0, 0),
-            DelayedWheel(calls.clone(), timeout, turn),
+            DelayedWheel {
+                calls: calls.clone(),
+                timeout,
+                turn_to,
+                torn,
+            },
             prefs,
             OutputTarget::Document,
         )
@@ -69,10 +132,15 @@ fn check_wheel_recovery(timeout: bool, turn: bool) {
         input.recording.enabled = true;
         input.recording.preview_due.set(false);
         let window = hidden(&input);
+        let turn = turn_to.is_some();
+        let id = if turn_to == Some(Axis::Horizontal) {
+            110
+        } else {
+            111
+        };
         if turn {
-            command(window.0, 111);
+            command(window.0, if id == 110 { 111 } else { 110 });
         }
-        let id = if turn { 110 } else { 111 };
         command(window.0, id);
         if timeout {
             command(window.0, id);

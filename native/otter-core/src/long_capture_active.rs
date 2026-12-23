@@ -29,6 +29,25 @@ impl Active {
             },
         }
     }
+    // A physical fallback still belongs to the user's directional command.
+    // Reject an old cross-axis repaint before committing the source region.
+    pub fn append_move(
+        &mut self,
+        frame: Frame,
+        movement: (i64, i64),
+        cancel: &AtomicBool,
+    ) -> Completion {
+        let axis = match movement {
+            (0, dy) if dy != 0 => Axis::Vertical,
+            (dx, 0) if dx != 0 => Axis::Horizontal,
+            _ => return self.append_at(frame, movement, cancel),
+        };
+        if let Self::Panoramic(session) = self {
+            Completion::SpatialAppend(session.append_on_axis(frame, movement, Some(axis), cancel))
+        } else {
+            self.append_at(frame, movement, cancel)
+        }
+    }
     pub fn append_at(
         &mut self,
         frame: Frame,

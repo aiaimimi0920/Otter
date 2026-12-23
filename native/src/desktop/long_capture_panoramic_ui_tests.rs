@@ -364,6 +364,61 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
             });
             assert_eq!(center, owner.0, "center minimap must remain click-through");
 
+            // Lock via a toolbar click before the taller minimap reply arrives.
+            handle_command(hwnd, &input, ID_SC_STICKY as usize);
+            input
+                .recording
+                .minimap
+                .replace(Some(crate::long_capture::PanoramicMinimap {
+                    image: crate::long_capture::SpatialComposite {
+                        x: 0,
+                        y: 0,
+                        width: 80,
+                        height: 220,
+                        pixels: vec![255; 80 * 220 * 4].into(),
+                    },
+                    envelope_size: (800, 2200),
+                    max_rect: (0, 0, 800, 2200),
+                    active_viewport: (0, 2190, 800, 10),
+                    coverage_pct: 100,
+                    has_holes: false,
+                    sticky_detected: false,
+                    loop_closed: false,
+                    frame_count: 24,
+                }));
+            super::super::refresh(hwnd);
+            let mut after = RECT::default();
+            GetWindowRect(hwnd, &mut after)?;
+            assert_eq!(after, outer, "toolbar changed the panel placement");
+            GetWindowRect(backing, &mut after)?;
+            assert_eq!(after, outer, "backing diverged from the input window");
+            let hit = input.recording.nav.viewport.get().unwrap();
+            assert!(hit.bottom - hit.top >= 20);
+            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96);
+            let rc = RECT {
+                left: px(24, dpi),
+                top: px(48, dpi) + px(24, dpi),
+                right: outer.right - outer.left - px(24, dpi),
+                bottom: outer.bottom - outer.top - px(28, dpi) - px(24, dpi),
+            };
+            let (_, active, _) = geometry(rc, &input).unwrap();
+            for x in [active.left - 3, active.right + 2] {
+                assert_eq!(
+                    WindowFromPoint(POINT {
+                        x: outer.left + x,
+                        y: outer.top + active.top
+                    }),
+                    hwnd
+                );
+            }
+            assert_eq!(
+                WindowFromPoint(POINT {
+                    x: outer.left + rc.left + 1,
+                    y: outer.top + rc.top + 1
+                }),
+                owner.0
+            );
+
             for id in [ID_SC_1D, ID_SC_2D, ID_SC_STICKY, ID_SC_CROP] {
                 super::super::super::controls(hwnd, &input, true);
                 let ctl = GetDlgItem(Some(hwnd), id)?;

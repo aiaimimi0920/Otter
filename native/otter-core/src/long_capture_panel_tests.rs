@@ -1,6 +1,90 @@
 //! Screen-fixed panels must not vote down real page movement or erase document ink.
 use super::*;
 
+#[test]
+fn vertical_navigation_on_a_horizontal_branch_rejects_lateral_paint_and_keeps_holes() {
+    let cancel = AtomicBool::new(false);
+    let sample = |x, y| crop_world(500 + x, 500 + y, 160, 120);
+    for mode in [LongCaptureMode::Panoramic2D, LongCaptureMode::Auto1D] {
+        let prefs = LongCapturePrefs {
+            last_mode: mode,
+            crop_mode: PanoramicCropMode::FullEnvelopeTransparent,
+            ..Default::default()
+        };
+        let mut s = PanoramicSession::new(sample(0, 0), prefs, OutputTarget::Document).unwrap();
+        let path = [
+            (0, 0),
+            (0, 60),
+            (0, 120),
+            (0, 180),
+            (0, 240),
+            (0, 180),
+            (0, 120),
+            (85, 120),
+            (170, 120),
+            (170, 60),
+            (170, 0),
+            (170, -60),
+            (170, 0),
+            (170, 60),
+            (170, 120),
+            (170, 180),
+            (170, 240),
+        ];
+        for (n, pair) in path.windows(2).enumerate() {
+            let (x, y) = pair[1];
+            let axis = if x == pair[0].0 {
+                Axis::Vertical
+            } else {
+                Axis::Horizontal
+            };
+            if pair[0] == (170, 120) {
+                let late = s
+                    .append_on_axis(sample(182, 120), (0, 0), Some(axis), &cancel)
+                    .unwrap();
+                assert!(
+                    matches!(late, SpatialAppend::Rejected(_)),
+                    "{mode:?}: {late:?}"
+                );
+                let late_pan = s
+                    .append_on_axis(sample(182, 96), (0, -24), Some(axis), &cancel)
+                    .unwrap();
+                assert!(
+                    matches!(late_pan, SpatialAppend::Rejected(_)),
+                    "{mode:?}: {late_pan:?}"
+                );
+                assert_eq!((s.position(), s.frame_count()), ((170, 120), n + 1));
+            }
+            assert_eq!(
+                s.append_on_axis(sample(x, y), (0, 0), Some(axis), &cancel)
+                    .unwrap(),
+                SpatialAppend::Added {
+                    x: x.into(),
+                    y: y.into()
+                }
+            );
+            assert_eq!(
+                s.preview_minimap(&cancel).unwrap().active_viewport,
+                (x.into(), y.into(), 160, 120)
+            );
+        }
+        let out = s.compose(&cancel).unwrap();
+        assert_eq!((out.x, out.y, out.width, out.height), (0, -60, 330, 420));
+        for (i, px) in out.pixels.chunks_exact(4).enumerate() {
+            let (x, y) = ((i % 330) as i32, (i / 330) as i32 - 60);
+            if path
+                .iter()
+                .any(|&(u, v)| (0..160).contains(&(x - u)) && (0..120).contains(&(y - v)))
+            {
+                assert_eq!(&px[..3], board_pixel(500 + x, 500 + y));
+                assert_eq!(px[3], 255);
+            } else {
+                assert_eq!(px[3], 0);
+            }
+        }
+    }
+}
+
 fn panel_frame(x: i32, y: i32, rect: [u32; 4], solid: bool) -> Frame {
     let (w, h) = (320, 240);
     let [left, top, right, bottom] = rect;

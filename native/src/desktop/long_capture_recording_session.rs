@@ -26,10 +26,10 @@ impl Recorder {
     pub(in crate::desktop) fn pause(&self) -> Option<long_capture_source::Pause> {
         self.0.borrow().as_ref().map(|active| {
             let pause = active.gate.pause();
-            active.input.recording.nav.clear();
             unsafe {
                 overlay::navigation::release(active.panel.window.0, &active.input);
             }
+            active.input.recording.nav.clear();
             pause
         })
     }

@@ -31,7 +31,9 @@ unsafe extern "system" fn observe_positions(
 
 #[test]
 fn modeless_preview_has_only_arrow_hits_and_finishes_without_disabling_owner() {
-    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+    // Join the UI thread before closing its desktop. Even after the panel
+    // and backing HWNDs are gone, thread-owned IME windows can block restore.
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let owner = crate::desktop::Window(
             CreateWindowExW(
                 // Use the real topmost band, but only the test windows can influence hit-testing.

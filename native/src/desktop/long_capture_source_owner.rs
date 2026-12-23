@@ -101,7 +101,7 @@ impl CaptureSource for Source {
         capture_headroom(self.region)?;
         self.gate.verify(stamp)?;
         self.remaining -= 1;
-        if let Err(error) = target.step(axis, forward, cancel) {
+        if let Err(error) = target.navigate(axis, forward, cancel) {
             // A timeout does not tell us whether the wheel arrived. Only a still
             // valid binding may return to passive observation, never a retry.
             if error.starts_with(scroll::DELIVERY_FAILED) {

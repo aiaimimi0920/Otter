@@ -151,6 +151,32 @@ fn move_steps_are_overlapping_bounded_and_clamped_at_negative_desktop_edges() {
     assert_eq!(candidate(region, 111, desktop).unwrap().2, 20);
     assert_eq!(candidate(region, 109, desktop).unwrap().1, -10);
     assert_eq!(candidate(region, 108, desktop).unwrap().2, -10);
+    // A wheel-confirmed pan should not leave a short footer behind, even
+    // when there is only one drag notch left to consume.
+    for (height, remaining, expected) in [
+        (845, 124, 124),
+        (517, 172, 172),
+        (517, 173, 64),
+        (845, 193, 64),
+        (845, 1, 1),
+        (100, 28, 20),
+    ] {
+        let crop = Region {
+            top: 1000 - height - remaining,
+            height,
+            ..region
+        };
+        let (next, dx, dy) = bounded_step(crop, 111, desktop, true).unwrap();
+        assert_eq!((dx, dy), (0, expected), "{height} with {remaining} left");
+        assert_eq!(
+            candidate(crop, 111, desktop).unwrap().2,
+            (height / 5).min(64).min(remaining)
+        );
+        assert_eq!(next.top + next.height, 1000 - remaining + expected);
+        if expected == remaining {
+            assert!(bounded_step(next, 111, desktop, true).is_none());
+        }
+    }
     for (id, x, y, dx, dy) in [
         (108, -490, -501, 0, 0),
         (109, -490, -501, 0, 0),

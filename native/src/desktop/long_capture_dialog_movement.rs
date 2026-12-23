@@ -112,8 +112,8 @@ pub(super) unsafe fn pan(
             .min(screen.top.saturating_add(screen.height))
             .saturating_sub(top),
     };
-    let step =
-        candidate(input.movement.region(), command, limit).ok_or("long-capture-nav-boundary")?;
+    let step = bounded_step(input.movement.region(), command, limit, true)
+        .ok_or("long-capture-nav-boundary")?;
     move_to(hwnd, input, step)
 }
 unsafe fn dispatch_with(hwnd: HWND, input: &Input, command: usize, desktop: Region) {
@@ -181,6 +181,14 @@ unsafe fn move_to(
     Ok(())
 }
 fn candidate(region: Region, command: usize, desktop: Region) -> Option<(Region, i32, i32)> {
+    bounded_step(region, command, desktop, false)
+}
+fn bounded_step(
+    region: Region,
+    command: usize,
+    desktop: Region,
+    panoramic: bool,
+) -> Option<(Region, i32, i32)> {
     let (horizontal, sign) = match command {
         108 => (false, -1),
         109 => (true, -1),
@@ -200,7 +208,19 @@ fn candidate(region: Region, command: usize, desktop: Region) -> Option<(Region,
     if i64::from(position) < i64::from(minimum) || i64::from(position) > maximum {
         return None;
     }
-    let step = (length / 5).clamp(1, 64);
+    let normal = (length / 5).clamp(1, 64);
+    // Only after both stationary wheel samples: collect a short remaining
+    // footer in one exposure, retaining at least two thirds of the last view.
+    let remaining = maximum - i64::from(position);
+    let step = if panoramic
+        && command == 111
+        && length / 5 >= 64
+        && remaining <= i64::from((length / 3).min(192))
+    {
+        remaining as i32
+    } else {
+        normal
+    };
     let destination =
         (i64::from(position) + i64::from(sign * step)).clamp(i64::from(minimum), maximum);
     let delta = i32::try_from(destination - i64::from(position)).ok()?;

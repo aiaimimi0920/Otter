@@ -40,18 +40,32 @@ a hardware acceptance record.
   The first session uses 1D and locks passive capture to one scrolling axis. Choose 2D for free turns,
   diagonal movement and retracing; the choice is remembered. Keep at least 35% overlap on
   each axis. Drag the orange viewport or click an arrow for one wheel step. The panel stays
-  put during a drag. Turning discards queued steps in the old direction. Every step tries
-  scrolling first, even across the current 1D axis. A successful turn
+  in place after a drag or toolbar click, even as the preview changes shape. Thin orange
+  frames can be grabbed just outside their outline. Drag vertically on a horizontal branch
+  to extend it at the current horizontal position. Small sideways movements do not turn
+  an established vertical drag. Turning discards queued steps in the old direction. Every step tries
+  scrolling first at the original selection point, even after panning past that point or
+  turning across the current 1D axis. A successful turn
   changes the lock. If the page stays still after a delayed check, the selection pans up to
-  the original window or desktop edge. A timeout triggers a read, not another wheel. Failed
-  alignment never triggers a pan: return toward the last accepted view. The sticky filter
-  removes floating controls and progress tracks on plain margins and keeps one copy of a
-  docked side list when its motion can be separated from the article. Large fixed panels are
+  the original window or desktop edge. A continuous drag keeps the two most recent pending
+  steps. Near the bottom, a large selection can take the last short section in one pan
+  while retaining at least two thirds of the prior view. A timeout triggers a read, not another wheel. Failed
+  alignment gets a same-axis check without another wheel or a pan. If it still fails,
+  return toward the last accepted view. The sticky filter
+  removes floating controls, stacked corner buttons and progress tracks on plain margins
+  and keeps one copy of a docked side list when its motion can be separated from the
+  article. It checks partially repainted rows separately. If only the indices remain,
+  at least two must match the retained list at the same offset before removal.
+  Panning farther at the bottom
+  can reveal the end of a clipped list, even across several overlapping views. Matching
+  rows and their badges rejoin the list rather than appearing again beside the footer.
+  Large fixed panels are
   backfilled from unobscured frames; content never seen cannot be reconstructed.
   The dashed blue outline shows the output bounds. In 2D the crop control cycles between the
   largest complete rectangle, transparent gaps (checkerboard) and background-filled gaps.
   `Ctrl+1` temporarily suspends sampling for an ordinary screenshot. Finish with `Ctrl+3`,
   `Enter` or the check mark once. An unmatched tail is excluded after bounded resampling.
+  When capture reaches capacity, finish to keep the accepted content or cancel to discard it.
   `Esc` goes to a focused pin first; otherwise it cancels capture.
 * **Recording limits:** Region and window recordings allow up to three minutes of active capture,
   with or without explicitly enabled system audio. Private staging and the final output are each

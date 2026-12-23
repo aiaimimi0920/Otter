@@ -242,7 +242,7 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
     let rect = input
         .recording
         .nav
-        .pinned_panel()
+        .pinned_panel(hwnd)
         .unwrap_or_else(|| placement(region, monitor.rcWork, dpi, dimensions));
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
     let panoramic = input.recording.has_panoramic();
@@ -255,18 +255,8 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         right: width - edge,
         bottom,
     };
-    let viewport = sidecar_ui::geometry(preview_rect, input).map(|(_, active, _)| {
-        let minimum = px(14, dpi);
-        let expand = |a: i32, b: i32| (minimum - (b - a)).max(0) / 2;
-        let dx = expand(active.left, active.right);
-        let dy = expand(active.top, active.bottom);
-        RECT {
-            left: (active.left - dx).max(preview_rect.left),
-            right: (active.right + dx).min(preview_rect.right),
-            top: (active.top - dy).max(preview_rect.top),
-            bottom: (active.bottom + dy).min(preview_rect.bottom),
-        }
-    });
+    let viewport = sidecar_ui::geometry(preview_rect, input)
+        .map(|(_, active, _)| sidecar_ui::hit_rect(preview_rect, active, dpi));
     let key = (width, height, dpi, viewport);
     let previous = input.recording.overlay_layout.get();
     let resized = previous.is_none_or(|(w, h, d, _)| (w, h, d) != (width, height, dpi));

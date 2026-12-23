@@ -56,6 +56,30 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) fn geometry(
     ))
 }
 
+// Thin viewfinders draw three pixels outside the projection. Include their
+// whole outline and shift the minimum grab area inward at preview edges.
+pub(in crate::desktop::capture_input::long_capture_dialog::overlay) fn hit_rect(
+    rc: RECT,
+    active: RECT,
+    dpi: u32,
+) -> RECT {
+    let axis = |lo: i32, hi: i32, a: i32, b: i32| {
+        let size = (b - a + 2 * px(4, dpi))
+            .max(px(22, dpi))
+            .min((hi - lo).max(0));
+        let start = (a + (b - a - size) / 2).clamp(lo, (hi - size).max(lo));
+        (start, start + size)
+    };
+    let (left, right) = axis(rc.left, rc.right, active.left, active.right);
+    let (top, bottom) = axis(rc.top, rc.bottom, active.top, active.bottom);
+    RECT {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
 unsafe fn dashed(dc: HDC, rc: RECT) {
     // A two-pixel dash stays legible over both photos and white documents.
     for x in (rc.left..rc.right).step_by(9) {
@@ -191,7 +215,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
             Some(&img),
         );
     }
-    viewfinder(dc, active, input.recording.nav.pinned_panel().is_some());
+    viewfinder(dc, active, input.recording.nav.dragging());
 
     if mm.sticky_detected {
         let badge = RECT {

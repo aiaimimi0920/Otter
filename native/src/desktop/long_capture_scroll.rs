@@ -319,15 +319,51 @@ impl Target {
     /// Call only from independent workers. Send one notch at a time, without privilege escalation, retries, or forwarding to parents.
     /// Success proves only message delivery; subsequent screenshot analysis must still determine actual movement.
     pub fn step(&self, axis: Axis, forward: bool, cancel: &AtomicBool) -> Result<(), String> {
+        self.step_at(self.point, axis, forward, cancel)
+    }
+    // Moving the recording crop must not retarget input to a footer or a
+    // non-scrolling rail. Keep the original confirmed hit even outside the
+    // new crop, and check both locations before the one permitted delivery.
+    pub(super) fn navigate(
+        &self,
+        axis: Axis,
+        forward: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        self.step_at(center(self.selection)?, axis, forward, cancel)
+    }
+    fn step_at(
+        &self,
+        point: (i32, i32),
+        axis: Axis,
+        forward: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
         if cancel.load(Ordering::Acquire) {
             return Err("Scroll cancelled".into());
         }
         unsafe {
             let window = HWND(self.identity.window as *mut _);
             let current = identity(window)?;
-            let (msg, wp, lp) = message(axis, forward, self.point);
+            let (msg, wp, lp) = message(axis, forward, point);
             send_checked(self, current, GetCurrentThreadId(), cancel, || {
                 self.check_visible_region()?;
+                if point != self.point {
+                    let hit = POINT {
+                        x: point.0,
+                        y: point.1,
+                    };
+                    let child = WindowFromPoint(hit);
+                    // A sibling can cover the old hit without changing the
+                    // root or any of the probes inside the new crop.
+                    if !visible_root(hit, current.root)
+                        || (GetAncestor(child, GA_ROOT).0 as isize == current.root
+                            && child != window
+                            && !IsChild(window, child).as_bool())
+                    {
+                        return Err(TARGET_COVERED.into());
+                    }
+                }
                 SetLastError(ERROR_SUCCESS);
                 let result = SendMessageTimeoutW(
                     window,

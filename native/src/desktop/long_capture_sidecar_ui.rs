@@ -18,7 +18,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) const SIDECAR_BTNS: [
 
 #[path = "long_capture_sidecar_minimap.rs"]
 mod sidecar_minimap;
-pub(super) use sidecar_minimap::{geometry, paint_content};
+pub(super) use sidecar_minimap::{geometry, hit_rect, paint_content};
 
 const BG_SURFACE: u32 = 0x090C11;
 const BG_CARD: u32 = 0x0E1218;
@@ -225,6 +225,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn handle_comm
         }
         _ => return false,
     };
+    input.recording.nav.pin(hwnd);
     if prefs != input.recording.panoramic_prefs() {
         input.recording.set_panoramic_prefs(prefs);
         refresh_crop_tooltip(hwnd, prefs.crop_mode);

@@ -202,12 +202,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             value if value == WM_APP + 3 => return LRESULT(scene.ignored_steps.get()),
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
-                // The right rail of this single HWND does not scroll. A horizontal
-                // pan moves the crop center onto it but not the original wheel hit.
+                // Neither the right rail nor the footer of this HWND scrolls.
+                // The document itself is one notch from the bottom at startup.
                 if message == WM_MOUSEWHEEL && scene.ignored_wheel == Some(WM_MOUSEHWHEEL) {
                     let mut rect = RECT::default();
                     let _ = GetWindowRect(hwnd, &mut rect);
-                    if lp.0 as i16 as i32 - rect.left >= 88 {
+                    if lp.0 as i16 as i32 - rect.left >= 88
+                        || (lp.0 >> 16) as i16 as i32 - rect.top >= 80
+                        || (scene.y.get() >= 136 && ((wp.0 >> 16) as i16) < 0)
+                    {
                         return LRESULT(0);
                     }
                 }
