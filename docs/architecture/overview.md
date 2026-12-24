@@ -427,6 +427,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   full-layout detection before focus clipping, and SDF placeholders) back
   non-destructive `EditHistory` strokes, while `local_ocr_inline` upgrades the existing
   `translation_*` inline text-editing pipeline for standalone offline OCR without Loom.
+  For single-line OCR patches, `translation_inline_surfaces` checks the solid fill,
+  surrounding paper and interior ink before restoring an inline label beneath the text.
+  A clean side gutter on flat paper keeps adjacent words out of the background fit.
   Tutorial Capture (`sop_*`) runs a mouse-only `WH_MOUSE_LL` session (zero keyboard hooks)
   with an isolated `SOP_FLAG` geometry/password probe, hard-denies password boxes and
   protected windows, stages lossless PNGs in a delete-on-close session temp directory, and

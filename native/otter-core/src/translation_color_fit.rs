@@ -171,6 +171,30 @@ impl Field {
         }
     }
 
+    /// An adjacent word can land in the outer two samples of an OCR side band.
+    /// Trust the nearest empty column only on a flat, continuous paper field.
+    pub(crate) fn exclude_neighbor_ink(&mut self, pixels: &[u8], w: usize, r: PixelRect) {
+        let paper = self.corners[0];
+        if self.photographic
+            || r.height > 52
+            || self.corners != [paper; 4]
+            || self.edges[..2].iter().flatten().any(|&rgb| rgb != paper)
+        {
+            return;
+        }
+        // Missing exterior columns always select the photographic path.
+        for (side, col) in self.edges[2..].iter_mut().zip([r.x - 1, r.right()]) {
+            if side.iter().any(|&rgb| rgb != paper)
+                && (r.y..r.bottom()).all(|row| {
+                    let i = (row * w + col) * 4;
+                    pixels[i + 3] == 255 && straight(&pixels[i..i + 4]) == paper
+                })
+            {
+                side.fill(paper);
+            }
+        }
+    }
+
     #[inline]
     pub(crate) fn row(&self, r: PixelRect, y: usize) -> impl Iterator<Item = Rgb> + '_ {
         // Keep subpixel precision in the axis step; bound the inner Coons products to i32.

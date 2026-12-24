@@ -6,6 +6,8 @@ use crate::{
 };
 #[path = "translation_frosted_scrim.rs"]
 mod frost;
+#[path = "translation_inline_surfaces.rs"]
+mod surfaces;
 
 const PADDING: usize = 2;
 const PATCH_AREA_LIMIT: usize = 1024 * 1024;
@@ -59,16 +61,9 @@ pub fn inpaint_block(
         pixels::reserve(area + (rect.width + rect.height) * 6 + 128 + frost::scratch_bytes(rect))
             .ok_or(Error::Budget)?;
     let lease = pixels::reserve(area * 4).ok_or(Error::Budget)?;
-    let field = Field::sample(source, size, rect);
+    let mut field = Field::sample(source, size, rect);
     let center = (block.x + block.width / 2, block.y + block.height / 2);
-    let background = if force_frosted || field.photographic {
-        field.tint()
-    } else {
-        field
-            .row(rect, center.1 - rect.y)
-            .nth(center.0 - rect.x)
-            .unwrap()
-    };
+    let background = field.tint();
     let mut ink = [(0u32, [0; 3]); 256];
     let mut patched = vec![0; area * 4];
     let pairs = |y| {
@@ -125,6 +120,8 @@ pub fn inpaint_block(
             }
         }
     } else {
+        field.exclude_neighbor_ink(source, width, rect);
+        surfaces::seed(source, width, rect, background, &mut patched);
         let mut mask = vec![MASK_REACH; area];
         for (y, (out, mask)) in patched
             .chunks_exact_mut(rect.width * 4)
@@ -137,12 +134,22 @@ pub fn inpaint_block(
                 .zip(out.chunks_exact_mut(4))
                 .zip(mask)
             {
-                dst[..3].copy_from_slice(&bg);
-                if record(color::straight(original), bg) {
+                let bg = if dst[3] != 0 {
+                    [dst[0], dst[1], dst[2]]
+                } else {
+                    dst[..3].copy_from_slice(&bg);
+                    bg
+                };
+                let rgb = color::straight(original);
+                // Also erase isolated low-contrast fringes inside confirmed faces,
+                // without adding them to the replacement text colour histogram.
+                if record(rgb, bg) || (dst[3] != 0 && rgb != bg) {
                     *distance = 0;
                 }
             }
         }
+        let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
+        let center_rgb = [patched[i], patched[i + 1], patched[i + 2]];
         dilate(&mut mask, rect.width);
         for (y, (out, mask)) in patched
             .chunks_exact_mut(rect.width * 4)
@@ -164,7 +171,7 @@ pub fn inpaint_block(
                 dst.copy_from_slice(&[b, g, r, base[3]]);
             }
         }
-        background
+        center_rgb
     };
     Ok(Patch {
         rect,

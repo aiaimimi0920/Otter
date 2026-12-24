@@ -94,6 +94,104 @@ fn translation_inpaint_preserves_linear_and_bilinear_fields() {
 }
 
 #[test]
+fn translation_inpaint_removes_ink_but_keeps_inline_faces_and_their_edges() {
+    let block = PixelRect {
+        height: 12,
+        ..BLOCK
+    };
+    for (name, paper, face, ink) in [
+        ("light", [255; 3], [227; 3], [61; 3]),
+        ("dark", [30, 34, 40], [50, 56, 68], [248; 3]),
+    ] {
+        let baseline = fixture(
+            |x, y| {
+                if !(19..34).contains(&y) {
+                    return paper;
+                }
+                for (left, right) in [(70, 92), (99, 127)] {
+                    if (left..right).contains(&x) {
+                        let dx = (x - left).min(right - 1 - x);
+                        let dy = (y - 19).min(33 - y);
+                        return match (dx, dy) {
+                            (0, 0) => paper,
+                            (0, _) | (_, 0) => color::mix(face, paper, 72),
+                            _ => face,
+                        };
+                    }
+                }
+                paper
+            },
+            255,
+        );
+        let mut drawn = baseline.clone();
+        let weak = (24 * SIZE.0 as usize + 125) * 4;
+        drawn[weak..weak + 3].iter_mut().for_each(|c| *c ^= 3);
+        for x in [65, 74, 79, 87, 104, 111, 119, 131] {
+            for y in 22..32 {
+                let i = (y * SIZE.0 as usize + x) * 4;
+                drawn[i..i + 3].copy_from_slice(&[ink[2], ink[1], ink[0]]);
+                // A weak fringe on the face must not be copied as part of the contour.
+                drawn[i + 4..i + 7].iter_mut().for_each(|c| *c ^= 3);
+            }
+        }
+        let patch = inpaint_block(&Pixels::from(drawn), SIZE, block, false).unwrap();
+        assert_eq!(patch.kind, BackdropKind::Inpaint, "{name}");
+        assert_eq!(patch.ink, ink, "{name}");
+        assert_eq!(patch.background, face, "{name}");
+        for (row, bytes) in patch.pixels.chunks_exact(patch.rect.width * 4).enumerate() {
+            let i = ((patch.rect.y + row) * SIZE.0 as usize + patch.rect.x) * 4;
+            assert_eq!(bytes, &baseline[i..i + bytes.len()], "{name}, row {row}");
+        }
+    }
+}
+
+#[test]
+fn translation_inpaint_ignores_neighbor_ink_beyond_a_clean_side_gutter() {
+    for side in [BLOCK.x - PADDING - 2, BLOCK.right() + PADDING + 1] {
+        let mut drawn = fixture(
+            |x, y| {
+                if x == side && (23..34).contains(&y) && y % 4 != 0 {
+                    [48; 3]
+                } else {
+                    [255; 3]
+                }
+            },
+            255,
+        );
+        stroke(&mut drawn, [40; 3]);
+        let p = inpaint_block(&Pixels::from(drawn), SIZE, BLOCK, false).unwrap();
+        assert_eq!(p.background, [255; 3]);
+        assert!(p.pixels.iter().all(|&v| v == 255), "side {side}");
+    }
+}
+
+#[test]
+fn translation_inpaint_rejects_weak_rules_and_unfilled_text_outlines() {
+    for (name, filled, sides, alpha) in [
+        ("parallel rules", false, false, 255),
+        ("outlined glyph", false, true, 255),
+        ("translucent", true, true, 185),
+    ] {
+        let drawn = fixture(
+            |x, y| {
+                if (78..122).contains(&x) && (21..41).contains(&y) {
+                    if (26..37).contains(&y) && x % 6 == 0 {
+                        return [32; 3];
+                    }
+                    if filled || y == 21 || y == 40 || (sides && (x == 78 || x == 121)) {
+                        return [225; 3];
+                    }
+                }
+                [255; 3]
+            },
+            alpha,
+        );
+        let p = inpaint_block(&Pixels::from(drawn), SIZE, BLOCK, false).unwrap();
+        assert!(p.pixels.chunks_exact(4).all(|v| v == [alpha; 4]), "{name}");
+    }
+}
+
+#[test]
 fn translation_inpaint_photo_does_not_retain_old_glyphs_or_modify_padding() {
     let baseline = fixture(
         |x, y| {
