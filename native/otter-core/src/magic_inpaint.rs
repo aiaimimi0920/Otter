@@ -3,11 +3,15 @@
 use crate::{
     pixels::{self, Pixels},
     translation_block_layout::PixelRect,
-    translation_color_fit::{self as color, Field},
+    translation_color_fit::Field,
 };
 
+#[path = "magic_inpaint_edges.rs"]
+mod edges;
 #[path = "magic_inpaint_fmm.rs"]
 pub mod fmm;
+#[path = "magic_inpaint_texture.rs"]
+mod texture;
 
 const PADDING: usize = 3;
 const MAX_PATCH_AREA: usize = 1024 * 1024;
@@ -72,6 +76,7 @@ pub enum InpaintError {
 fn rasterize_mask(
     shape: &MaskShape,
     size: (usize, usize),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(PixelRect, Vec<u8>), InpaintError> {
     match shape {
         MaskShape::Rect(raw) => {
@@ -127,12 +132,36 @@ fn rasterize_mask(
                 .ok_or(InpaintError::Budget)?;
             let mut mask = vec![0u8; area];
             let r2 = radius * radius;
-            for y in 0..rect.height {
-                let py = (rect.y + y) as f32 + 0.5;
-                for x in 0..rect.width {
-                    let px = (rect.x + x) as f32 + 0.5;
-                    if dist_to_polyline_sq(px, py, points) <= r2 {
-                        mask[y * rect.width + x] = 1;
+            // Restrict distance tests to each capsule, not the entire stroke for each pixel.
+            for (i, &[ax, ay]) in points.iter().enumerate() {
+                if cancelled() {
+                    return Err(InpaintError::Cancelled);
+                }
+                let [bx, by] = points[i.saturating_sub(1)];
+                let vx = bx - ax;
+                let vy = by - ay;
+                let len2 = vx * vx + vy * vy;
+                let x0 = ((ax.min(bx) - radius).floor() as usize).max(rect.x);
+                let x1 = ((ax.max(bx) + radius).ceil() as usize).min(rect.right());
+                let y0 = ((ay.min(by) - radius).floor() as usize).max(rect.y);
+                let y1 = ((ay.max(by) + radius).ceil() as usize).min(rect.bottom());
+                for y in y0..y1 {
+                    let py = y as f32 + 0.5 - ay;
+                    for x in x0..x1 {
+                        let idx = (y - rect.y) * rect.width + x - rect.x;
+                        if mask[idx] != 0 {
+                            continue;
+                        }
+                        let px = x as f32 + 0.5 - ax;
+                        let t = if len2 <= 1.0e-6 {
+                            0.
+                        } else {
+                            ((px * vx + py * vy) / len2).clamp(0., 1.)
+                        };
+                        let (dx, dy) = (px - vx * t, py - vy * t);
+                        if dx * dx + dy * dy <= r2 {
+                            mask[idx] = 1;
+                        }
                     }
                 }
             }
@@ -142,33 +171,6 @@ fn rasterize_mask(
             Ok((rect, mask))
         }
     }
-}
-
-#[inline]
-fn dist_to_polyline_sq(px: f32, py: f32, points: &[[f32; 2]]) -> f32 {
-    if points.len() == 1 {
-        let [ax, ay] = points[0];
-        let dx = px - ax;
-        let dy = py - ay;
-        return dx * dx + dy * dy;
-    }
-    let mut best = f32::INFINITY;
-    for pair in points.windows(2) {
-        let [ax, ay] = pair[0];
-        let [bx, by] = pair[1];
-        let vx = bx - ax;
-        let vy = by - ay;
-        let len2 = vx * vx + vy * vy;
-        let t = if len2 <= 1.0e-6 {
-            0.0
-        } else {
-            (((px - ax) * vx + (py - ay) * vy) / len2).clamp(0.0, 1.0)
-        };
-        let dx = px - (ax + vx * t);
-        let dy = py - (ay + vy * t);
-        best = best.min(dx * dx + dy * dy);
-    }
-    best
 }
 
 /// Dual-path inpaint over a rectangular or freehand capsule mask in a PBGRA image buffer.
@@ -187,25 +189,82 @@ pub fn inpaint_region(
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
-    let (rect, mask) = rasterize_mask(shape, usize_size)?;
+    let (rect, mask) = rasterize_mask(shape, usize_size, &cancelled)?;
     let mut patch = inpaint_with_mask(source, usize_size, rect, &mask, engine, &cancelled)?;
     // The surrounding field is sampled for repair, not part of the annotation. A new
     // brush stroke must never paint the original image over a previous repair.
     let out = patch.pixels.as_mut_unique().expect("new inpaint patch");
-    for (i, p) in out.chunks_exact_mut(4).enumerate() {
-        if mask[i] != 0 {
-            continue;
+    if let (InpaintEngine::Auto, MaskShape::Rect(target)) = (engine, shape) {
+        let textured = texture::eligible(out, rect, *target);
+        edges::continue_edges(out, rect, *target, textured, &cancelled)?;
+        if textured {
+            texture::restore(source, usize_size, out, rect, *target, &cancelled)?;
         }
-        let x = i % rect.width;
-        let edge = (x > 0 && mask[i - 1] != 0)
-            || (x + 1 < rect.width && mask[i + 1] != 0)
-            || (i >= rect.width && mask[i - rect.width] != 0)
-            || mask.get(i + rect.width) == Some(&1);
-        if !edge {
+    }
+    continue_bands(source, img_w, rect, &mask, out);
+    for (p, &m) in out.chunks_exact_mut(4).zip(&mask) {
+        if m == 0 {
             p.fill(0);
         }
     }
     Ok(patch)
+}
+
+// Flat panels and ruled backgrounds can be recovered exactly. Require agreement on
+// both sides of every run along an axis; one accidental match must not stripe photos.
+fn continue_bands(source: &[u8], stride: usize, rect: PixelRect, mask: &[u8], out: &mut [u8]) {
+    let pixel = |i: usize| {
+        let j = ((rect.y + i / rect.width) * stride + rect.x + i % rect.width) * 4;
+        &source[j..j + 4]
+    };
+    for (lines, len, step, pitch) in [
+        (rect.height, rect.width, 1, rect.width),
+        (rect.width, rect.height, rect.width, 1),
+    ] {
+        let mut pass = |write: bool| {
+            for line in 0..lines {
+                let idx = |k| line * pitch + k * step;
+                let mut k = 0;
+                while k < len {
+                    if mask[idx(k)] == 0 {
+                        k += 1;
+                        continue;
+                    }
+                    let start = k;
+                    while k < len && mask[idx(k)] != 0 {
+                        k += 1;
+                    }
+                    if start < 2 || k + 1 >= len {
+                        return false;
+                    }
+                    let sample = pixel(idx(start - 1));
+                    if sample[3] != 255
+                        || [start - 2, k, k + 1].into_iter().any(|j| {
+                            let p = pixel(idx(j));
+                            mask[idx(j)] != 0
+                                || p[3] != 255
+                                || (0..3).any(|c| p[c].abs_diff(sample[c]) > 1)
+                        })
+                    {
+                        return false;
+                    }
+                    if write {
+                        for j in start..k {
+                            let i = idx(j) * 4;
+                            if out[i + 3] == 255 {
+                                out[i..i + 4].copy_from_slice(sample);
+                            }
+                        }
+                    }
+                }
+            }
+            true
+        };
+        if pass(false) {
+            pass(true);
+            break;
+        }
+    }
 }
 
 /// Lower-level entry point reusing an existing `mask` (`1 = unknown, 0 = known`) aligned to `rect`.
@@ -231,14 +290,15 @@ pub fn inpaint_with_mask(
         .checked_mul(rect.height)
         .filter(|&n| n <= MAX_PATCH_AREA)
         .ok_or(InpaintError::Budget)?;
-    if mask.len() != area {
+    if mask.len() != area || !mask.contains(&0) {
         return Err(InpaintError::Geometry);
     }
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
     let out_lease = pixels::reserve(area * 4).ok_or(InpaintError::Budget)?;
-    let _scratch = pixels::reserve(area * 4).ok_or(InpaintError::Budget)?;
+    let _scratch =
+        pixels::reserve(area + (rect.width + rect.height) * 6).ok_or(InpaintError::Budget)?;
     let mut patch = vec![0u8; area * 4];
     for y in 0..rect.height {
         let src_off = ((rect.y + y) * img_w + rect.x) * 4;
@@ -253,13 +313,11 @@ pub fn inpaint_with_mask(
         InpaintEngine::TeleaFmm => true,
     };
     if use_fmm {
-        let mut work = patch.clone();
-        match run_fmm_tiled(&mut work, rect.width, rect.height, mask, cancelled) {
+        match run_fmm_tiled(&mut patch, rect.width, rect.height, mask, cancelled) {
             Ok(()) => {
-                feather_edges(&patch, &mut work, rect.width, rect.height, mask);
                 return Ok(InpaintPatch {
                     rect,
-                    pixels: Pixels::from_reserved(work, out_lease),
+                    pixels: Pixels::from_reserved(patch, out_lease),
                     used_fmm: true,
                 });
             }
@@ -269,8 +327,10 @@ pub fn inpaint_with_mask(
             }
         }
     }
-    let mut work = patch.clone();
-    for (y, row) in work.chunks_exact_mut(rect.width * 4).enumerate() {
+    for (y, row) in patch.chunks_exact_mut(rect.width * 4).enumerate() {
+        if y % 64 == 0 && cancelled() {
+            return Err(InpaintError::Cancelled);
+        }
         let mask_row = &mask[y * rect.width..(y + 1) * rect.width];
         for ((dst, &m), bg) in row
             .chunks_exact_mut(4)
@@ -288,10 +348,9 @@ pub fn inpaint_with_mask(
             }
         }
     }
-    feather_edges(&patch, &mut work, rect.width, rect.height, mask);
     Ok(InpaintPatch {
         rect,
-        pixels: Pixels::from_reserved(work, out_lease),
+        pixels: Pixels::from_reserved(patch, out_lease),
         used_fmm: false,
     })
 }
@@ -313,6 +372,7 @@ fn run_fmm_tiled(
         let mut x0 = 0;
         while x0 < w {
             let tw = (w - x0).min(fmm::FMM_TILE_LIMIT);
+            let _tile_lease = pixels::reserve(tw * th * 5).ok_or(false)?;
             let mut tile = vec![0u8; tw * th * 4];
             let mut tmask = vec![0u8; tw * th];
             let mut any = false;
@@ -326,6 +386,10 @@ fn run_fmm_tiled(
                 any |= tmask[mdst..mdst + tw].iter().any(|&v| v != 0);
             }
             if any {
+                // A fully masked tile has no seed: returning its input would revive erased ink.
+                if !tmask.contains(&0) {
+                    return Err(false);
+                }
                 fmm::run_tile(&mut tile, tw, th, &tmask, cancelled)?;
                 for ty in 0..th {
                     let dst = ((y0 + ty) * w + x0) * 4;
@@ -352,39 +416,7 @@ fn run_fmm_tiled(
     Ok(())
 }
 
-/// Apply 1 px anti-aliased transition feathering just *outside* `mask` toward the nearest
-/// inpainted interior pixel, so erased foreground blotches never bleed back inside the mask.
-fn feather_edges(_orig: &[u8], out: &mut [u8], w: usize, h: usize, mask: &[u8]) {
-    for y in 0..h {
-        for x in 0..w {
-            let idx = y * w + x;
-            if mask[idx] != 0 {
-                continue;
-            }
-            let neighbor = [
-                (x > 0).then(|| idx - 1),
-                (x + 1 < w).then(|| idx + 1),
-                (y > 0).then(|| idx - w),
-                (y + 1 < h).then(|| idx + w),
-            ]
-            .into_iter()
-            .flatten()
-            .find(|&n| mask[n] != 0);
-            if let Some(nidx) = neighbor {
-                // Only unmasked pixels are written; masked neighbors stay immutable.
-                let o = &out[idx * 4..idx * 4 + 4];
-                let n = &out[nidx * 4..nidx * 4 + 4];
-                let blended = color::mix([o[2], o[1], o[0]], [n[2], n[1], n[0]], 64);
-                let p = &mut out[idx * 4..idx * 4 + 4];
-                p[0] = blended[2];
-                p[1] = blended[1];
-                p[2] = blended[0];
-            }
-        }
-    }
-}
-
-/// Convenience helper returning `(pixels, used_fmm)` for a single pixel rect if callers already have a lease.
+/// Replace only nontransparent patch pixels, preserving adjacent edits.
 pub fn composite_patch(base: &mut [u8], width: usize, patch: &InpaintPatch) {
     let stride = patch.rect.width * 4;
     for (row, src) in patch.pixels.chunks_exact(stride).enumerate() {

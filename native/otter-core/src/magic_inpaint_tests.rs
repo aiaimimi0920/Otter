@@ -53,6 +53,7 @@ fn magic_inpaint_ui_fast_path_reconstructs_solid_and_linear_gradient() {
             dirty[i..i + 4].copy_from_slice(&[0, 0, 255, 255]);
         }
     }
+    let mut merged = dirty.clone();
     let patch = inpaint_region(
         &Pixels::from(dirty),
         size,
@@ -62,12 +63,131 @@ fn magic_inpaint_ui_fast_path_reconstructs_solid_and_linear_gradient() {
     )
     .unwrap();
     assert!(!patch.used_fmm);
-    let mut merged = clean.to_vec();
     composite_patch(&mut merged, size.0 as usize, &patch);
     let score = psnr_region(&clean, &merged, size.0 as usize, target);
     assert!(
         score > 36.0,
         "expected high PSNR on linear gradient, got {score:.2}"
+    );
+}
+
+#[test]
+fn magic_inpaint_auto_continues_an_oblique_edge_in_both_directions() {
+    let size = (80, 80);
+    let target = PixelRect {
+        x: 16,
+        y: 16,
+        width: 48,
+        height: 48,
+    };
+    for transpose in [false, true] {
+        let clean = make_bgra(size, |x, y| {
+            let (u, v) = if transpose { (y, x) } else { (x, y) };
+            if v < 30 + u / 4 {
+                [168, 170, 80, 255]
+            } else {
+                [40, 52, 32, 255]
+            }
+        });
+        let dirty = make_bgra(size, |x, y| {
+            if (16..64).contains(&x) && (16..64).contains(&y) {
+                [0, 0, 255, 255]
+            } else {
+                let i = (y * 80 + x) * 4;
+                clean[i..i + 4].try_into().unwrap()
+            }
+        });
+        let score = |engine| {
+            let patch =
+                inpaint_region(&dirty, size, &MaskShape::Rect(target), engine, || false).unwrap();
+            let mut merged = dirty.to_vec();
+            composite_patch(&mut merged, 80, &patch);
+            for (i, p) in merged.chunks_exact(4).enumerate() {
+                assert_eq!(p[3], 255);
+                if !(16..64).contains(&(i % 80)) || !(16..64).contains(&(i / 80)) {
+                    assert_eq!(p, &clean[4 * i..4 * i + 4]);
+                }
+            }
+            psnr_region(&clean, &merged, 80, target)
+        };
+        let (auto, field) = (score(InpaintEngine::Auto), score(InpaintEngine::UiGradient));
+        assert!(
+            auto > 22. && auto > field + 4.,
+            "transpose={transpose}: {auto} vs {field}"
+        );
+    }
+}
+
+#[test]
+fn auto_recovers_two_axis_detail_without_sampling_the_erased_colours() {
+    let size = (96, 96);
+    let rect = PixelRect {
+        x: 28,
+        y: 28,
+        width: 40,
+        height: 40,
+    };
+    let patch = |mark, engine| {
+        let input = make_bgra(size, |x, y| {
+            if (28..68).contains(&x) && (28..68).contains(&y) {
+                return mark;
+            }
+            let v = 100 + ((x * 17 + y * 13 + x * y * 3) % 37) as u8;
+            [v, v, v, 255]
+        });
+        inpaint_region(&input, size, &MaskShape::Rect(rect), engine, || false).unwrap()
+    };
+    let red = [0, 0, 255, 255];
+    let auto = patch(red, InpaintEngine::Auto);
+    let other = patch([0, 255, 0, 255], InpaintEngine::Auto);
+    assert!(auto.pixels[..] == other.pixels[..]);
+    let field = patch(red, InpaintEngine::UiGradient);
+    for (i, p) in auto.pixels.chunks_exact(4).enumerate() {
+        let (x, y) = (i % auto.rect.width, i / auto.rect.width);
+        if !(3..43).contains(&x) || !(3..43).contains(&y) {
+            assert_eq!(p, [0; 4]);
+        } else {
+            assert_eq!(p[3], 255);
+            assert_eq!(p[0], p[2]);
+        }
+    }
+    for step in [4, auto.rect.width * 4] {
+        let variation = |p: &InpaintPatch| {
+            let mut sum = 0;
+            for y in 9..37 {
+                for x in 9..37 {
+                    let i = (y * p.rect.width + x) * 4;
+                    sum += usize::from(p.pixels[i].abs_diff(p.pixels[i - step]));
+                }
+            }
+            sum
+        };
+        assert!(
+            variation(&auto) > variation(&field),
+            "step {step}: {} vs {}",
+            variation(&auto),
+            variation(&field)
+        );
+    }
+    // Crossed horizontal/vertical streaks can have contrast on both axes.
+    // Actual grain also changes the horizontal derivative from row to row.
+    let detail = |p: &InpaintPatch| {
+        let pitch = p.rect.width * 4;
+        let slope = |i: usize| i32::from(p.pixels[i]) - i32::from(p.pixels[i - 4]);
+        let mut total = 0;
+        for y in 9..37 {
+            for x in 9..37 {
+                let i = y * pitch + x * 4;
+                total += slope(i).abs_diff(slope(i - pitch));
+            }
+        }
+        total
+    };
+    assert!(
+        detail(&auto) > detail(&field) + 3 * 28 * 28,
+        "{} vs {}",
+        detail(&auto),
+        detail(&field)
     );
 }
 
@@ -89,6 +209,7 @@ fn magic_inpaint_fmm_reconstructs_diagonal_stripes_and_freehand_brush() {
             dirty[i..i + 4].copy_from_slice(&[20, 20, 235, 255]);
         }
     }
+    let mut merged = dirty.clone();
     let patch = inpaint_region(
         &Pixels::from(dirty),
         size,
@@ -101,7 +222,6 @@ fn magic_inpaint_fmm_reconstructs_diagonal_stripes_and_freehand_brush() {
     )
     .unwrap();
     assert!(patch.used_fmm);
-    let mut merged = clean.to_vec();
     // An earlier edit in this stroke's bounding box but outside its brush must survive.
     let corner = (patch.rect.y * size.0 as usize + patch.rect.x) * 4;
     merged[corner..corner + 4].copy_from_slice(&[250, 1, 2, 255]);
@@ -112,6 +232,108 @@ fn magic_inpaint_fmm_reconstructs_diagonal_stripes_and_freehand_brush() {
     assert!(merged[center + 2] < 225 || merged[center] > 60);
     // Outside patch remains untouched.
     assert_eq!(&merged[0..4], &clean[0..4]);
+}
+
+#[test]
+fn magic_inpaint_keeps_adjacent_ink_and_repaired_pixels_out_of_the_patch() {
+    let size = (90, 48);
+    let bg = [39, 24, 17, 255];
+    let rect = PixelRect {
+        x: 32,
+        y: 12,
+        width: 24,
+        height: 24,
+    };
+    let source = make_bgra(size, |x, y| {
+        if (32..56).contains(&x) && (12..36).contains(&y) {
+            [50, 50, 239, 255]
+        } else if (26..29).contains(&x) && (18..30).contains(&y) {
+            [170, 156, 144, 255]
+        } else {
+            bg
+        }
+    });
+    let patch = inpaint_region(
+        &source,
+        size,
+        &MaskShape::Rect(rect),
+        InpaintEngine::Auto,
+        || false,
+    )
+    .unwrap();
+    let mut flat = source.to_vec();
+    let prior = (22 * 90 + 31) * 4;
+    flat[prior..prior + 4].copy_from_slice(&[99, 131, 181, 255]);
+    let mut expected = flat.clone();
+    for y in 12..36 {
+        for x in 32..56 {
+            let i = (y * 90 + x) * 4;
+            expected[i..i + 4].copy_from_slice(&bg);
+        }
+    }
+    composite_patch(&mut flat, 90, &patch);
+    assert_eq!(
+        flat.chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn magic_inpaint_brush_continues_horizontal_bands_exactly() {
+    let size = (80, 60);
+    let clean = make_bgra(size, |_, y| [205, (y * 2 + (y % 7) * 8) as u8, 101, 255]);
+    let mut dirty = clean.to_vec();
+    for y in 24..36 {
+        for x in 34..46 {
+            let i = (y * 80 + x) * 4;
+            dirty[i..i + 4].copy_from_slice(&[0, 0, 255, 255]);
+        }
+    }
+    let patch = inpaint_region(
+        &Pixels::from(dirty.clone()),
+        size,
+        &MaskShape::Brush {
+            points: vec![[40., 30.]],
+            radius: 12.,
+        },
+        InpaintEngine::TeleaFmm,
+        || false,
+    )
+    .unwrap();
+    composite_patch(&mut dirty, 80, &patch);
+    assert_eq!(
+        dirty
+            .iter()
+            .zip(clean.iter())
+            .filter(|(a, b)| a != b)
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn magic_inpaint_rejects_a_selection_without_any_background() {
+    let source = make_bgra((32, 32), |_, _| [0, 0, 255, 255]);
+    let rect = PixelRect {
+        x: 0,
+        y: 0,
+        width: 32,
+        height: 32,
+    };
+    assert_eq!(
+        inpaint_region(
+            &source,
+            (32, 32),
+            &MaskShape::Rect(rect),
+            InpaintEngine::Auto,
+            || false
+        )
+        .unwrap_err(),
+        InpaintError::Geometry
+    );
 }
 
 #[test]

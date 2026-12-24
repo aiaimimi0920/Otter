@@ -12,6 +12,31 @@ const DIVIDER_EDGE_DIFF: u16 = 28;
 const DIVIDER_UNIFORM_DIFF: u16 = 22;
 const DIVIDER_MIN_RUN: usize = 24;
 
+// The antialiased last row of a glyph like 置 can span a full 24 px. Look for
+// a blend below solid ink with both stems and gaps immediately above it.
+fn glyph_foot(sample: &impl Fn(usize, usize) -> Rgb, y: usize, start: usize, end: usize) -> bool {
+    if y < 2 || end - start > 32 {
+        return false;
+    }
+    let (mut stem, mut gap) = (false, false);
+    for x in start..end {
+        let solid = sample(x, y - 1);
+        let ink = color::lightness(solid);
+        let fringe = color::lightness(sample(x, y));
+        let paper = color::lightness(sample(x, y + 1));
+        if ink.abs_diff(paper) <= 80
+            || ink.abs_diff(fringe) > 32
+            || !(ink.min(paper)..=ink.max(paper)).contains(&fringe)
+        {
+            return false;
+        }
+        let delta = color::ink_distance(sample(x, y - 2), solid);
+        stem |= delta < DIVIDER_EDGE_DIFF;
+        gap |= delta > 280;
+    }
+    stem && gap
+}
+
 /// Build a boolean mask aligned to `region` marking 1–2 px continuous horizontal/vertical hairlines.
 pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: PixelRect) -> Vec<bool> {
     let w = region.width;
@@ -60,7 +85,7 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
                         }
                         end += 1;
                     }
-                    if end - start >= min_h_run {
+                    if end - start >= min_h_run && !(is_1px && glyph_foot(&sample, y, start, end)) {
                         for dy in 0..thick {
                             let row = (y + dy) * w;
                             for dx in start..end {

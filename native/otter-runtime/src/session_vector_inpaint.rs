@@ -4,7 +4,7 @@ use crate::{editor::inpaint::InpaintSpec, tool_profiles::inpaint::MagicEraserMod
 use otter_core::{
     magic_inpaint::InpaintEngine,
     translation_block_layout::PixelRect,
-    ui_simplify::{Placeholder, PlaceholderKind, SimplifyPalette, SimplifyScope},
+    ui_simplify::{Placeholder, PlaceholderKind, SimplifyPalette, SimplifyScope, MAX_PLACEHOLDERS},
 };
 
 fn pixel_rect(v: &Value) -> Result<PixelRect, Error> {
@@ -112,7 +112,7 @@ pub(super) fn append(editor: &mut Editor, element: &Value, kind: &str) -> Result
             .clamp(1, 3) as u8;
         let rect = pixel_rect(&element["maskRect"])?;
         let placeholders = match element.get("placeholders") {
-            Some(Value::Array(arr)) if arr.len() <= 2048 => arr
+            Some(Value::Array(arr)) if arr.len() <= MAX_PLACEHOLDERS => arr
                 .iter()
                 .map(|item| {
                     Ok(Placeholder {

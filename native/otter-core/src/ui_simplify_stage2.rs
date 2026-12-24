@@ -1,7 +1,7 @@
 //! Stage 2 of container-aware UI simplification:
 //! Dual-signal hybrid foreground extraction combining OCR word/line boxes with
 //! connected-component non-text UI control detection (avatars, buttons/pills, icons).
-use super::{OcrWordBox, PlaceholderKind};
+use super::{ink, InpaintError, OcrWordBox, PlaceholderKind, MAX_PLACEHOLDERS};
 use crate::translation_block_layout::PixelRect;
 use crate::translation_color_fit::{self as color, Rgb};
 use std::collections::VecDeque;
@@ -16,7 +16,6 @@ pub(crate) struct RawElement {
     pub rect: PixelRect,
     pub kind: PlaceholderKind,
     pub dominant_rgb: Option<Rgb>,
-    pub from_ocr: bool,
 }
 
 /// Extract hybrid OCR text bars and non-text UI controls inside `region` (global coordinates).
@@ -27,43 +26,66 @@ pub(crate) fn extract_elements(
     divider_mask: &[bool],
     ocr_words: &[OcrWordBox],
     granularity: u8,
-) -> Vec<RawElement> {
-    let mut elements = cluster_ocr_words(region, ocr_words, granularity);
-    let mut ocr_mask = vec![false; region.width * region.height];
-    for elem in &elements {
-        mark_rect(&mut ocr_mask, region, elem.rect, 2);
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<RawElement>, InpaintError> {
+    let mut words = ink::word_boxes(source, size.0, region, divider_mask, cancelled)?;
+    let limit = words.len() + MAX_PLACEHOLDERS * 4;
+    words.extend(
+        ocr_words
+            .iter()
+            .filter(|word| intersect(word.rect, region).is_some())
+            .take(MAX_PLACEHOLDERS * 4 + 1),
+    );
+    if words.len() > limit {
+        return Err(InpaintError::Budget);
+    }
+    // Resolve labels inside controls before the coarse pass can join initials to
+    // adjacent account names or merge button labels into surrounding copy.
+    let mut elements = cluster_ocr_words(region, &words, granularity.min(2));
+    if elements.len() > MAX_PLACEHOLDERS {
+        return Err(InpaintError::Budget);
     }
 
-    let container_bg = build_container_background(source, size, region, divider_mask);
-    let mut controls = extract_components(
+    let container_bg = build_container_background(source, size, region, divider_mask, cancelled)?;
+    if cancelled() {
+        return Err(InpaintError::Cancelled);
+    }
+    let controls = extract_components(
         source,
         size,
         region,
         divider_mask,
-        &ocr_mask,
         &container_bg,
         &elements,
-    );
+        cancelled,
+    )?;
 
-    // Promote solid-filled buttons/tags that enclose OCR text into a single RoundedPill.
-    let mut consumed_ocr = vec![false; elements.len()];
-    for ctrl in &mut controls {
-        if ctrl.kind == PlaceholderKind::RoundedPill {
-            for (i, text_el) in elements.iter().enumerate() {
-                if !consumed_ocr[i] && encloses_or_overlaps(ctrl.rect, text_el.rect) {
-                    consumed_ocr[i] = true;
-                }
-            }
-        }
+    let absorbed = |rect| {
+        controls.iter().any(|c| {
+            matches!(
+                c.kind,
+                PlaceholderKind::RoundedPill | PlaceholderKind::Circle
+            ) && encloses(c.rect, rect)
+        })
+    };
+    if granularity == 3 {
+        words.retain(|word| !absorbed(word.rect));
+        elements = cluster_ocr_words(region, &words, granularity);
     }
-    let mut merged = Vec::with_capacity(elements.len() + controls.len());
-    for (i, el) in elements.drain(..).enumerate() {
-        if !consumed_ocr[i] {
-            merged.push(el);
-        }
+    elements.retain(|el| !absorbed(el.rect));
+    elements.extend(controls);
+    super::keycaps::group(
+        &mut elements,
+        source,
+        size.0,
+        region,
+        divider_mask,
+        cancelled,
+    )?;
+    if elements.len() > MAX_PLACEHOLDERS {
+        return Err(InpaintError::Budget);
     }
-    merged.extend(controls);
-    merged
+    Ok(elements)
 }
 
 /// Cluster horizontally adjacent OCR words sharing a baseline, controlled by granularity (1..=3).
@@ -76,27 +98,35 @@ fn cluster_ocr_words(
         .iter()
         .filter_map(|w| {
             let r = intersect(w.rect, region)?;
-            (r.width >= 3 && r.height >= 4).then_some((r, w.text_height.max(r.height as u32)))
+            Some((r, w.text_height.max(r.height as u32)))
         })
         .collect();
     if clipped.is_empty() {
         return Vec::new();
     }
-    let mut heights: Vec<u32> = clipped.iter().map(|&(_, h)| h).collect();
+    let mut heights: Vec<u32> = clipped
+        .iter()
+        .filter(|(r, _)| r.height >= 4)
+        .map(|&(_, h)| h)
+        .collect();
+    if heights.is_empty() {
+        return Vec::new();
+    }
     heights.sort_unstable();
     let median_h = heights[heights.len() / 2].max(8) as f32;
 
     clipped.sort_by_key(|(r, _)| (r.y, r.x));
-    let gap_mul = match granularity {
-        1 => 0.9,
-        3 => 3.5,
-        _ => 1.8,
+    let gap_limit = match granularity {
+        1 => 4,
+        3 => 24,
+        _ => 8,
     };
 
     let mut groups: Vec<(PixelRect, u32)> = Vec::new();
-    for (rect, th) in clipped {
-        let mut merged = false;
-        for (gr, gth) in groups.iter_mut().rev().take(16) {
+    for (mut rect, mut th) in clipped {
+        // A recovered word can bridge two separate OCR fragments.
+        for j in (0..groups.len()).rev().take(32) {
+            let (gr, gth) = groups[j];
             let v_overlap = gr
                 .bottom()
                 .min(rect.bottom())
@@ -110,21 +140,26 @@ fn cluster_ocr_words(
             } else {
                 0
             };
-            let max_gap = ((*gth).max(th) as f32 * gap_mul).round() as usize;
+            // Include isolated punctuation only when it belongs to a text line.
+            let max_gap = if min_h < 4 || rect.width < 3 || gr.width < 3 {
+                12
+            } else {
+                gap_limit.min(gth.min(th) as usize * 2)
+            };
             if same_baseline && h_gap <= max_gap {
-                *gr = gr.union(rect);
-                *gth = (*gth).max(th);
-                merged = true;
-                break;
+                rect = gr.union(rect);
+                th = gth.max(th);
+                groups.remove(j);
             }
         }
-        if !merged {
-            groups.push((rect, th));
-        }
+        groups.push((rect, th));
     }
 
+    ink::recover_table_dashes(&mut groups, region);
+    groups.retain(|(r, _)| r.width >= 3 && r.height >= 4);
     // In coarse granularity (3), merge vertically tight stacked body lines into block bars.
     if granularity >= 3 {
+        groups.sort_by_key(|(r, _)| r.y);
         let mut i = 0;
         while i < groups.len() {
             let mut j = i + 1;
@@ -132,6 +167,9 @@ fn cluster_ocr_words(
                 let (a, ah) = groups[i];
                 let (b, bh) = groups[j];
                 let v_gap = b.y.saturating_sub(a.bottom());
+                if v_gap > 10 {
+                    break;
+                }
                 let x_close = a.x.abs_diff(b.x) <= 10;
                 if x_close && v_gap <= (ah.min(bh) as usize / 2).max(4) && ah < 22 && bh < 22 {
                     groups[i] = (a.union(b), ah.max(bh));
@@ -147,7 +185,7 @@ fn cluster_ocr_words(
     groups
         .into_iter()
         .map(|(rect, th)| {
-            let is_title = (th as f32) >= median_h * 1.28 || th >= 22;
+            let is_title = (th as f32) >= (median_h * 1.28).max(16.) || th >= 22;
             RawElement {
                 rect,
                 kind: if is_title {
@@ -156,21 +194,20 @@ fn cluster_ocr_words(
                     PlaceholderKind::BodyBar
                 },
                 dominant_rgb: None,
-                from_ocr: true,
             }
         })
         .collect()
 }
 
 /// Compute authentic per-pixel container background RGB using divider-bounded regions
-/// (4-connected flood-fill blocked by `divider_mask`), falling back to `32x32` tile medians
-/// inside any single large container that spans multiple gradients.
+/// (4-connected flood-fill blocked by `divider_mask`, using sampled channel medians).
 fn build_container_background(
     source: &[u8],
     size: (usize, usize),
     region: PixelRect,
     divider_mask: &[bool],
-) -> Vec<Rgb> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<Rgb>, InpaintError> {
     let (w, h) = (region.width, region.height);
     let area = w * h;
     let mut labels = vec![u32::MAX; area];
@@ -195,6 +232,12 @@ fn build_container_background(
             bs.clear();
             let mut visited = 0usize;
             while let Some((x, y)) = queue.pop_front() {
+                if visited % 8192 == 0 && cancelled() {
+                    return Err(InpaintError::Cancelled);
+                }
+                if queue.len() + 4 > MAX_CC_QUEUE {
+                    return Err(InpaintError::Budget);
+                }
                 if visited & 7 == 0 {
                     let rgb = color::read(source, size.0, region.x + x, region.y + y);
                     rs.push(rgb[0]);
@@ -243,7 +286,7 @@ fn build_container_background(
             colors.push(bg);
         }
     }
-    labels
+    Ok(labels
         .into_iter()
         .map(|id| {
             if id == u32::MAX {
@@ -252,7 +295,7 @@ fn build_container_background(
                 colors[id as usize]
             }
         })
-        .collect()
+        .collect())
 }
 
 fn extract_components(
@@ -260,16 +303,16 @@ fn extract_components(
     size: (usize, usize),
     region: PixelRect,
     divider_mask: &[bool],
-    ocr_mask: &[bool],
     container_bg: &[Rgb],
     elements: &[RawElement],
-) -> Vec<RawElement> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<RawElement>, InpaintError> {
     let (w, h) = (region.width, region.height);
     let mut fg = vec![false; w * h];
     for y in 0..h {
         for x in 0..w {
             let idx = y * w + x;
-            if divider_mask[idx] || ocr_mask[idx] {
+            if divider_mask[idx] {
                 continue;
             }
             let bg = container_bg[idx];
@@ -297,10 +340,12 @@ fn extract_components(
             let mut sum_r = 0u64;
             let mut sum_g = 0u64;
             let mut sum_b = 0u64;
-            let mut overflowed = false;
 
             while let Some((x, y)) = queue.pop_front() {
                 count += 1;
+                if count % 8192 == 0 && cancelled() {
+                    return Err(InpaintError::Cancelled);
+                }
                 min_x = min_x.min(x);
                 max_x = max_x.max(x);
                 min_y = min_y.min(y);
@@ -317,18 +362,20 @@ fn extract_components(
                     for nx in x0..=x1 {
                         let nidx = ny * w + nx;
                         if fg[nidx] && !visited[nidx] {
+                            // A badge over a coloured panel is foreground on foreground.
+                            // Stop at the local colour edge instead of swallowing both.
+                            let next = color::read(source, size.0, region.x + nx, region.y + ny);
+                            if color::ink_distance(rgb, next) > 180 {
+                                continue;
+                            }
                             if queue.len() >= MAX_CC_QUEUE {
-                                overflowed = true;
-                                break;
+                                return Err(InpaintError::Budget);
                             }
                             visited[nidx] = true;
                             queue.push_back((nx, ny));
                         }
                     }
                 }
-            }
-            if overflowed {
-                continue;
             }
             let bw = max_x - min_x + 1;
             let bh = max_y - min_y + 1;
@@ -337,7 +384,7 @@ fn extract_components(
             }
             // Reject extreme-aspect hairline remnants or full-region background slabs.
             let aspect = bw as f32 / bh as f32;
-            if aspect > 18.0 || aspect < 1.0 / 18.0 || (bw * bh) > (w * h * 65) / 100 {
+            if bh > 64 || aspect > 18.0 || aspect < 1.0 / 18.0 || (bw * bh) > (w * h * 65) / 100 {
                 continue;
             }
             let fill_ratio = count as f32 / (bw * bh) as f32;
@@ -353,9 +400,16 @@ fn extract_components(
                 width: bw,
                 height: bh,
             };
-            let wraps_ocr = elements
-                .iter()
-                .any(|el| encloses_or_overlaps(elem_rect, el.rect));
+            let wraps_ocr = elements.iter().any(|el| encloses(elem_rect, el.rect));
+            // Do not punch OCR-shaped holes through buttons. Only a whole control
+            // may replace its label; individual connected glyphs are not icons.
+            if !wraps_ocr
+                && elements
+                    .iter()
+                    .any(|el| intersect(elem_rect, el.rect).is_some())
+            {
+                continue;
+            }
             let pill_fill = if wraps_ocr { 0.40 } else { 0.65 };
             let kind = if !wraps_ocr
                 && (12..=64).contains(&bw)
@@ -377,39 +431,27 @@ fn extract_components(
                 && fill_ratio >= 0.50
             {
                 PlaceholderKind::Circle
-            } else if bw >= 10 && bh >= 10 {
+            } else if bw >= 10 && bw <= 64 && bh >= 10 {
+                // Unlike pills and avatars this fallback cannot absorb its label.
+                // Never draw a second placeholder over the same glyph cluster.
+                if wraps_ocr && elements.iter().any(|el| el.rect == elem_rect) {
+                    continue;
+                }
                 PlaceholderKind::RoundedRect
             } else {
                 continue;
             };
+            if out.len() >= MAX_PLACEHOLDERS {
+                return Err(InpaintError::Budget);
+            }
             out.push(RawElement {
                 rect: elem_rect,
                 kind,
                 dominant_rgb: Some(mean),
-                from_ocr: false,
             });
         }
     }
-    out
-}
-
-fn mark_rect(mask: &mut [bool], region: PixelRect, rect: PixelRect, pad: usize) {
-    let x0 = rect.x.saturating_sub(region.x.saturating_add(pad));
-    let y0 = rect.y.saturating_sub(region.y.saturating_add(pad));
-    let x1 = rect
-        .right()
-        .saturating_sub(region.x)
-        .saturating_add(pad)
-        .min(region.width);
-    let y1 = rect
-        .bottom()
-        .saturating_sub(region.y)
-        .saturating_add(pad)
-        .min(region.height);
-    for y in y0..y1 {
-        let row = y * region.width;
-        mask[row + x0..row + x1].fill(true);
-    }
+    Ok(out)
 }
 
 fn intersect(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
@@ -425,10 +467,43 @@ fn intersect(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
     })
 }
 
-fn encloses_or_overlaps(outer: PixelRect, inner: PixelRect) -> bool {
-    let Some(inter) = intersect(outer, inner) else {
-        return false;
+fn encloses(outer: PixelRect, inner: PixelRect) -> bool {
+    intersect(outer, inner) == Some(inner)
+}
+
+#[cfg(test)]
+#[test]
+fn only_promotes_a_dash_at_a_row_and_column_intersection() {
+    let region = PixelRect {
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 96,
     };
-    let inter_area = inter.width * inter.height;
-    inter_area * 2 >= inner.width * inner.height
+    let word = |x, y, width, height| OcrWordBox {
+        rect: PixelRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        text_height: height as u32,
+    };
+    let words = [
+        word(32, 40, 25, 10),
+        word(101, 45, 5, 1),
+        word(156, 40, 28, 10),
+        word(100, 16, 17, 10),
+        word(101, 64, 30, 10),
+    ];
+    for count in [4, 5] {
+        let items = cluster_ocr_words(region, &words[..count], 2);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|p| p.rect.x == 101 && (p.rect.y..p.rect.bottom()).contains(&45))
+                .count(),
+            usize::from(count == 5)
+        );
+    }
 }

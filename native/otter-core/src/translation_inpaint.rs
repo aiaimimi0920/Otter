@@ -92,25 +92,16 @@ pub fn inpaint_block(
         let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
         color::straight(&patched[i..i + 4])
     } else if field.photographic {
+        // On textured backgrounds a colour threshold can mark the entire patch as
+        // ink, leaving FMM no seeds. Keep the padding as context, never as a target.
         let mut mask = vec![0u8; area];
         for (y, mrow) in mask.chunks_exact_mut(rect.width).enumerate() {
-            for (original, m) in pairs(y).zip(mrow) {
-                if record(color::straight(original), background) {
-                    *m = 1;
+            if (block.y..block.bottom()).contains(&(rect.y + y)) {
+                let start = block.x - rect.x;
+                mrow[start..start + block.width].fill(1);
+                for original in pairs(y).skip(start).take(block.width) {
+                    record(color::straight(original), background);
                 }
-            }
-        }
-        // Dilate ink mask slightly so anti-aliased glyph fringes are cleaned by FMM.
-        let mut dmask = vec![MASK_REACH; area];
-        for (d, &m) in dmask.iter_mut().zip(&mask) {
-            if m != 0 {
-                *d = 0;
-            }
-        }
-        dilate(&mut dmask, rect.width);
-        for (m, &d) in mask.iter_mut().zip(&dmask) {
-            if d <= 2 {
-                *m = 1;
             }
         }
         match crate::magic_inpaint::inpaint_with_mask(

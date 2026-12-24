@@ -3,11 +3,15 @@
 //! avatars, buttons/pills, and compact icons into aligned anti-aliased SDF placeholders.
 use crate::{
     magic_inpaint::{InpaintError, InpaintPatch},
-    pixels::Pixels,
+    pixels::{self, Pixels},
     translation_block_layout::PixelRect,
     translation_color_fit::Rgb,
 };
 
+#[path = "ui_simplify_ink.rs"]
+mod ink;
+#[path = "ui_simplify_keycaps.rs"]
+mod keycaps;
 #[path = "ui_simplify_stage1.rs"]
 mod stage1;
 #[path = "ui_simplify_stage2.rs"]
@@ -177,6 +181,30 @@ pub fn simplify_invert_bands(image_size: (u32, u32), focus_rect: PixelRect) -> V
     bands
 }
 
+// Keep new results within the session vector reader's limit.
+pub const MAX_PLACEHOLDERS: usize = 2048;
+
+fn layout_region(
+    size: (usize, usize),
+    target: PixelRect,
+    scope: SimplifyScope,
+) -> (PixelRect, Option<PixelRect>) {
+    // Focus edges are paint clips, not structural dividers. Splitting before detection
+    // turns sections of a large image into pills and cuts words on unrelated rows.
+    match scope {
+        SimplifyScope::Region => (target, None),
+        SimplifyScope::InvertFocus => (
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: size.0,
+                height: size.1,
+            },
+            Some(target),
+        ),
+    }
+}
+
 /// Execute the full 4-stage container-aware simplify pipeline.
 pub fn simplify(
     source: &Pixels,
@@ -204,37 +232,42 @@ pub fn simplify(
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
-    let clamped_granularity = granularity.clamp(1, 3);
-    let (regions, focus_guard) = match scope {
-        SimplifyScope::Region => (vec![target], None),
-        SimplifyScope::InvertFocus => (simplify_invert_bands(size, target), Some(target)),
-    };
-    let mut patches = Vec::with_capacity(regions.len());
-    let mut all_placeholders = Vec::new();
-    for region in regions {
+    let (region, focus_guard) = layout_region(usize_size, target, scope);
+    let area = region.width * region.height;
+    // Peak scratch includes divider/ink masks, component labels and colour samples.
+    let _mask_lease = pixels::reserve(area).ok_or(InpaintError::Budget)?;
+    let scratch = pixels::reserve(area.checked_mul(12).ok_or(InpaintError::Budget)?)
+        .ok_or(InpaintError::Budget)?;
+    let divider_mask = stage1::detect_dividers(source, usize_size, region);
+    if cancelled() {
+        return Err(InpaintError::Cancelled);
+    }
+    let raw = stage2::extract_elements(
+        source,
+        usize_size,
+        region,
+        &divider_mask,
+        ocr_words,
+        granularity.clamp(1, 3),
+        &cancelled,
+    )?;
+    if cancelled() {
+        return Err(InpaintError::Cancelled);
+    }
+    let placeholders = stage3_4::layout_and_style(
+        source,
+        usize_size,
+        region,
+        &divider_mask,
+        raw,
+        palette,
+        focus_guard,
+    );
+    drop(scratch);
+    let mut patches = Vec::new();
+    if !placeholders.is_empty() {
         if cancelled() {
             return Err(InpaintError::Cancelled);
-        }
-        let divider_mask = stage1::detect_dividers(source, usize_size, region);
-        let raw = stage2::extract_elements(
-            source,
-            usize_size,
-            region,
-            &divider_mask,
-            ocr_words,
-            clamped_granularity,
-        );
-        let placeholders = stage3_4::layout_and_style(
-            source,
-            usize_size,
-            region,
-            &divider_mask,
-            raw,
-            palette,
-            focus_guard,
-        );
-        if placeholders.is_empty() {
-            continue;
         }
         let patch = stage3_4::render_patch(
             source,
@@ -245,11 +278,10 @@ pub fn simplify(
             focus_guard,
         )?;
         patches.push(patch);
-        all_placeholders.extend(placeholders);
     }
     Ok(SimplifyResult {
         patches,
-        placeholders: all_placeholders,
+        placeholders,
     })
 }
 
@@ -267,35 +299,34 @@ pub fn render_placeholders(
         .checked_mul(usize_size.1)
         .and_then(|n| n.checked_mul(4))
         != Some(source.len())
+        || target.width == 0
+        || target.height == 0
+        || target.right() > usize_size.0
+        || target.bottom() > usize_size.1
+        || placeholders.iter().any(|p| {
+            p.rect.width == 0
+                || p.rect.height == 0
+                || p.rect.right() > usize_size.0
+                || p.rect.bottom() > usize_size.1
+                || !p.radius.is_finite()
+        })
     {
         return Err(InpaintError::Geometry);
     }
-    let (regions, focus_guard) = match scope {
-        SimplifyScope::Region => (vec![target], None),
-        SimplifyScope::InvertFocus => (simplify_invert_bands(size, target), Some(target)),
-    };
+    if placeholders.len() > MAX_PLACEHOLDERS {
+        return Err(InpaintError::Budget);
+    }
+    let (region, focus_guard) = layout_region(usize_size, target, scope);
     let mut patches = Vec::new();
-    for region in regions {
-        let local: Vec<Placeholder> = placeholders
-            .iter()
-            .copied()
-            .filter(|ph| {
-                ph.rect.x < region.right()
-                    && ph.rect.right() > region.x
-                    && ph.rect.y < region.bottom()
-                    && ph.rect.bottom() > region.y
-            })
-            .collect();
-        if local.is_empty() {
-            continue;
-        }
+    if !placeholders.is_empty() {
+        let _lease = pixels::reserve(region.width * region.height).ok_or(InpaintError::Budget)?;
         let divider_mask = stage1::detect_dividers(source, usize_size, region);
         patches.push(stage3_4::render_patch(
             source,
             usize_size,
             region,
             &divider_mask,
-            &local,
+            placeholders,
             focus_guard,
         )?);
     }

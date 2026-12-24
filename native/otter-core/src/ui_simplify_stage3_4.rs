@@ -26,13 +26,13 @@ pub(crate) fn layout_and_style(
     focus_guard: Option<PixelRect>,
 ) -> Vec<Placeholder> {
     if let Some(focus) = focus_guard {
-        raw.retain(|el| !rects_intersect(el.rect, focus));
+        raw.retain(|el| !fully_inside(el.rect, focus));
     }
     if raw.is_empty() {
         return Vec::new();
     }
 
-    // Resolve overlaps deterministically: RoundedPill absorbs overlapping text bars.
+    // Stage 2 already absorbed enclosed labels. Partial overlaps still need erasure.
     raw.sort_by_key(|el| match el.kind {
         PlaceholderKind::RoundedPill => 0,
         PlaceholderKind::Circle => 1,
@@ -40,36 +40,16 @@ pub(crate) fn layout_and_style(
         PlaceholderKind::BodyBar => 3,
         PlaceholderKind::RoundedRect => 4,
     });
-    let mut kept: Vec<RawElement> = Vec::with_capacity(raw.len());
-    for el in raw {
-        if kept.iter().any(|k| {
-            k.kind == PlaceholderKind::RoundedPill
-                && el.from_ocr
-                && rects_intersect(k.rect, el.rect)
-        }) {
-            continue;
-        }
-        kept.push(el);
-    }
 
     // Snap vertically adjacent sibling items with left edges within ±4 px to shared column baseline.
-    snap_columns(&mut kept, region);
+    snap_columns(&mut raw, region);
 
     // Normalize heights per tier toward tier median (staying vertically centered).
-    for tier in [
-        PlaceholderKind::TitleBar,
-        PlaceholderKind::BodyBar,
-        PlaceholderKind::RoundedPill,
-    ] {
-        normalize_tier_height(&mut kept, tier, region);
+    for tier in [PlaceholderKind::TitleBar, PlaceholderKind::BodyBar] {
+        normalize_tier_height(&mut raw, tier, region);
     }
 
-    // Final safety filter for InvertFocus mode after snapping/normalization.
-    if let Some(focus) = focus_guard {
-        kept.retain(|el| !rects_intersect(el.rect, focus));
-    }
-
-    kept.into_iter()
+    raw.into_iter()
         .map(|el| {
             let container_bg =
                 sample_local_container_bg(source, size, region, divider_mask, el.rect);
@@ -97,14 +77,22 @@ pub(crate) fn layout_and_style(
 fn snap_columns(items: &mut [RawElement], region: PixelRect) {
     let mut visited = vec![false; items.len()];
     for i in 0..items.len() {
-        if visited[i] {
+        if visited[i]
+            || !matches!(
+                items[i].kind,
+                PlaceholderKind::TitleBar | PlaceholderKind::BodyBar
+            )
+        {
             continue;
         }
         let anchor_x = items[i].rect.x;
         let mut group = vec![i];
         visited[i] = true;
         for j in (i + 1)..items.len() {
-            if !visited[j] && items[j].rect.x.abs_diff(anchor_x) <= COLUMN_SNAP_PX {
+            if !visited[j]
+                && items[j].kind == items[i].kind
+                && items[j].rect.x.abs_diff(anchor_x) <= COLUMN_SNAP_PX
+            {
                 visited[j] = true;
                 group.push(j);
             }
@@ -112,9 +100,13 @@ fn snap_columns(items: &mut [RawElement], region: PixelRect) {
         if group.len() < 2 {
             continue;
         }
-        let mut xs: Vec<usize> = group.iter().map(|&idx| items[idx].rect.x).collect();
-        xs.sort_unstable();
-        let snapped = xs[xs.len() / 2].max(region.x);
+        // Never shrink the original ink footprint when aligning a column.
+        let snapped = group
+            .iter()
+            .map(|&idx| items[idx].rect.x)
+            .min()
+            .unwrap()
+            .max(region.x);
         for idx in group {
             let r = &mut items[idx].rect;
             let right = r.right().min(region.right());
@@ -138,7 +130,7 @@ fn normalize_tier_height(items: &mut [RawElement], tier: PlaceholderKind, region
     heights.sort_unstable();
     let target = heights[heights.len() / 2];
     for el in items.iter_mut().filter(|el| el.kind == tier) {
-        if el.rect.height.abs_diff(target) <= (target / 3).max(2) {
+        if el.rect.height < target && el.rect.height.abs_diff(target) <= target.div_ceil(3).max(2) {
             let center_y = el.rect.y + el.rect.height / 2;
             let new_y = center_y.saturating_sub(target / 2).max(region.y);
             let new_bottom = (new_y + target).min(region.bottom());
@@ -214,55 +206,49 @@ pub(crate) fn render_patch(
         .checked_mul(region.height)
         .ok_or(InpaintError::Budget)?;
     let bytes = area.checked_mul(4).ok_or(InpaintError::Budget)?;
+    // A sidecar may contain many overlapping rectangles. Bound total paint work
+    // independently of patch storage before walking any of those footprints.
+    let mut remaining = area.saturating_mul(8);
+    for ph in placeholders {
+        remaining = remaining
+            .checked_sub(ph.rect.width * ph.rect.height)
+            .ok_or(InpaintError::Budget)?;
+    }
     let lease = pixels::reserve(bytes).ok_or(InpaintError::Budget)?;
     let mut out = vec![0u8; bytes];
     // Outside the footprint keep the layer transparent, including protected dividers.
 
     for ph in placeholders {
-        // Step 1: erase original element footprint with its sampled local container bg,
-        // preserving structural hairline dividers and any focus_guard pixels.
+        // Erase with the sampled local background and composite the antialiased
+        // placeholder in the same pass. Never blend with original glyph pixels.
         let erase = ph.rect.padded(1, size);
         let x0 = erase.x.max(region.x);
         let y0 = erase.y.max(region.y);
         let x1 = erase.right().min(region.right());
         let y1 = erase.bottom().min(region.bottom());
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let cx = ph.rect.x as f32 + ph.rect.width as f32 * 0.5;
+        let cy = ph.rect.y as f32 + ph.rect.height as f32 * 0.5;
+        let hw = ph.rect.width as f32 * 0.5;
+        let hh = ph.rect.height as f32 * 0.5;
         for gy in y0..y1 {
             let ly = gy - region.y;
+            let py = gy as f32 + 0.5;
+            // A short border inset from both ends of a pill is its outline, not a
+            // table rule. Longer lines extending past either end remain protected.
+            let outline = ph.kind == PlaceholderKind::RoundedPill
+                && (gy <= ph.rect.y || gy + 2 >= ph.rect.bottom())
+                && !divider_mask[ly * region.width + x0 - region.x]
+                && !divider_mask[ly * region.width + x1 - region.x - 1];
             for gx in x0..x1 {
                 if focus_guard.is_some_and(|f| point_in(gx, gy, f)) {
                     continue;
                 }
                 let lx = gx - region.x;
                 let idx = ly * region.width + lx;
-                if divider_mask[idx] {
-                    continue;
-                }
-                let px = &mut out[idx * 4..idx * 4 + 4];
-                let a = source[(gy * size.0 + gx) * 4 + 3];
-                let rgb = premul(ph.container_bg, a);
-                px.copy_from_slice(&[rgb[2], rgb[1], rgb[0], a]);
-            }
-        }
-
-        // Step 2: render sub-pixel AA SDF rounded rectangle or circle placeholder.
-        let cx = ph.rect.x as f32 + ph.rect.width as f32 * 0.5;
-        let cy = ph.rect.y as f32 + ph.rect.height as f32 * 0.5;
-        let hw = ph.rect.width as f32 * 0.5;
-        let hh = ph.rect.height as f32 * 0.5;
-        let sx0 = ph.rect.x.saturating_sub(1).max(region.x);
-        let sy0 = ph.rect.y.saturating_sub(1).max(region.y);
-        let sx1 = ph.rect.right().saturating_add(1).min(region.right());
-        let sy1 = ph.rect.bottom().saturating_add(1).min(region.bottom());
-        for gy in sy0..sy1 {
-            let ly = gy - region.y;
-            let py = gy as f32 + 0.5;
-            for gx in sx0..sx1 {
-                if focus_guard.is_some_and(|f| point_in(gx, gy, f)) {
-                    continue;
-                }
-                let lx = gx - region.x;
-                let idx = ly * region.width + lx;
-                if divider_mask[idx] {
+                if divider_mask[idx] && !outline {
                     continue;
                 }
                 let px_f = gx as f32 + 0.5;
@@ -274,14 +260,10 @@ pub(crate) fn render_patch(
                     _ => sd_rounded_box(px_f - cx, py - cy, hw, hh, ph.radius),
                 };
                 let cov = smoothstep(0.65, -0.65, d);
-                if cov <= 0.001 {
-                    continue;
-                }
                 let dst = &mut out[idx * 4..idx * 4 + 4];
-                let a = dst[3];
+                let a = source[(gy * size.0 + gx) * 4 + 3];
                 let w = (cov * 256.0).round().clamp(0.0, 256.0) as u16;
-                let base_rgb = color::straight(dst);
-                let mixed = color::mix(base_rgb, ph.fill, w);
+                let mixed = color::mix(ph.container_bg, ph.fill, w);
                 let rgb = premul(mixed, a);
                 dst.copy_from_slice(&[rgb[2], rgb[1], rgb[0], a]);
             }
@@ -323,6 +305,6 @@ fn point_in(x: usize, y: usize, r: PixelRect) -> bool {
 }
 
 #[inline]
-fn rects_intersect(a: PixelRect, b: PixelRect) -> bool {
-    a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
+fn fully_inside(a: PixelRect, b: PixelRect) -> bool {
+    a.x >= b.x && a.right() <= b.right() && a.y >= b.y && a.bottom() <= b.bottom()
 }

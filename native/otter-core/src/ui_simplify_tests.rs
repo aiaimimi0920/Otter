@@ -11,6 +11,310 @@ fn fill_rect(buf: &mut [u8], w: usize, x: usize, y: usize, rw: usize, rh: usize,
 }
 
 #[test]
+fn ui_simplify_covers_missed_glyphs_and_keeps_focus_band_seams_out_of_layout() {
+    let size = (320, 160);
+    let mut buf = vec![255; 320 * 160 * 4];
+    let ink = [29, 25, 18, 255];
+    // The first line straddles the extension of the focus edge, not the focus itself.
+    for (x, y) in [(15, 45), (19, 68), (19, 91)] {
+        for i in 0..12 {
+            fill_rect(&mut buf, 320, x + i * 6, y, 2, 9, ink);
+            fill_rect(&mut buf, 320, x + i * 6, y, 4, 2, ink);
+        }
+    }
+    fill_rect(&mut buf, 320, 206, 22, 92, 106, [170, 90, 44, 255]);
+    fill_rect(&mut buf, 320, 110, 58, 77, 32, [15, 222, 22, 255]);
+    let focus = PixelRect {
+        x: 106,
+        y: 50,
+        width: 85,
+        height: 50,
+    };
+    let words = [(15, 45), (19, 68), (19, 91)].map(|(x, y)| OcrWordBox {
+        rect: PixelRect {
+            x,
+            y,
+            width: 70,
+            height: 9,
+        },
+        text_height: 9,
+    });
+    let source = Pixels::from(buf.clone());
+    for (name, boxes) in [
+        ("no OCR", &words[..0]),
+        ("partial", &words[..2]),
+        ("complete", &words[..]),
+    ] {
+        let result = simplify(
+            &source,
+            size,
+            focus,
+            SimplifyScope::InvertFocus,
+            SimplifyPalette::Auto,
+            2,
+            boxes,
+            || false,
+        )
+        .unwrap();
+        let mut out = buf.clone();
+        for p in &result.patches {
+            composite_patch(&mut out, 320, p);
+        }
+        assert_eq!(
+            out.chunks_exact(4).filter(|p| *p == ink).count(),
+            0,
+            "{name}: residual glyphs"
+        );
+        assert_eq!(
+            result.placeholders.len(),
+            3,
+            "{name}: {:?}",
+            result.placeholders
+        );
+        assert!(
+            result
+                .placeholders
+                .iter()
+                .all(|p| p.kind == PlaceholderKind::BodyBar && p.rect.x == 15),
+            "{name}: {:?}",
+            result.placeholders
+        );
+        for y in 0..160 {
+            assert_eq!(
+                &out[(y * 320 + 100) * 4..(y + 1) * 320 * 4],
+                &buf[(y * 320 + 100) * 4..(y + 1) * 320 * 4],
+                "{name}: unrelated panel changed"
+            );
+        }
+        let mut replay = buf.clone();
+        for p in render_placeholders(
+            &source,
+            size,
+            focus,
+            SimplifyScope::InvertFocus,
+            &result.placeholders,
+        )
+        .unwrap()
+        {
+            composite_patch(&mut replay, 320, &p);
+        }
+        assert!(replay == out, "{name}: history differs");
+    }
+}
+
+#[test]
+fn ui_simplify_keeps_avatar_separate_and_removes_detached_underscore_at_every_grain() {
+    let mut buf = vec![255; 180 * 80 * 4];
+    let ink = [21, 35, 50, 255];
+    fill_rect(&mut buf, 180, 14, 20, 22, 22, [230, 137, 30, 255]);
+    for start in [46, 77] {
+        for x in (start..start + 23).step_by(6) {
+            fill_rect(&mut buf, 180, x, 28, 2, 9, ink);
+        }
+    }
+    fill_rect(&mut buf, 180, 68, 38, 6, 1, ink);
+    let src = Pixels::from(buf.clone());
+    let label = OcrWordBox {
+        rect: PixelRect {
+            x: 19,
+            y: 28,
+            width: 13,
+            height: 9,
+        },
+        text_height: 9,
+    };
+    for grain in 1..=3 {
+        let res = simplify(
+            &src,
+            (180, 80),
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 180,
+                height: 80,
+            },
+            SimplifyScope::Region,
+            SimplifyPalette::Auto,
+            grain,
+            &[label],
+            || false,
+        )
+        .unwrap();
+        let mut out = buf.clone();
+        for p in &res.patches {
+            composite_patch(&mut out, 180, p);
+        }
+        assert_eq!(
+            out.chunks_exact(4).filter(|px| *px == ink).count(),
+            0,
+            "grain={grain}"
+        );
+        assert!(
+            res.placeholders
+                .iter()
+                .any(|p| p.kind == PlaceholderKind::Circle && p.rect.x == 14),
+            "grain={grain}: {:?}",
+            res.placeholders
+        );
+    }
+}
+
+#[test]
+fn ui_simplify_clips_crossing_words_and_replays_all_palettes_and_granularities() {
+    let mut buf = vec![255; 192 * 64 * 4];
+    let text = PixelRect {
+        x: 28,
+        y: 19,
+        width: 124,
+        height: 13,
+    };
+    let target = PixelRect {
+        x: 60,
+        y: 10,
+        width: 60,
+        height: 32,
+    };
+    fill_rect(
+        &mut buf,
+        192,
+        text.x,
+        text.y,
+        text.width,
+        text.height,
+        [21, 31, 51, 255],
+    );
+    let source = Pixels::from(buf.clone());
+    for scope in [SimplifyScope::Region, SimplifyScope::InvertFocus] {
+        for palette in SimplifyPalette::ALL {
+            for grain in 1..=3 {
+                let case = format!("{scope:?} {palette:?} {grain}");
+                let res = simplify(
+                    &source,
+                    (192, 64),
+                    target,
+                    scope,
+                    palette,
+                    grain,
+                    &[OcrWordBox {
+                        rect: text,
+                        text_height: 13,
+                    }],
+                    || false,
+                )
+                .unwrap();
+                let mut out = buf.clone();
+                for p in &res.patches {
+                    composite_patch(&mut out, 192, p);
+                }
+                for x in text.x..text.right() {
+                    let i = (24 * 192 + x) * 4;
+                    assert_eq!(
+                        out[i..i + 4] != buf[i..i + 4],
+                        (60..120).contains(&x) == (scope == SimplifyScope::Region),
+                        "{case} x={x}"
+                    );
+                }
+                let mut replay = buf.clone();
+                for p in render_placeholders(&source, (192, 64), target, scope, &res.placeholders)
+                    .unwrap()
+                {
+                    composite_patch(&mut replay, 192, &p);
+                }
+                assert!(replay == out, "{case} replay");
+            }
+        }
+    }
+}
+
+#[test]
+fn ui_simplify_keeps_nested_badges_and_adjacent_text_distinct() {
+    let size = (264, 120);
+    let mut buf = vec![255; 264 * 120 * 4];
+    fill_rect(&mut buf, 264, 12, 10, 238, 96, [91, 46, 30, 255]);
+    fill_rect(&mut buf, 264, 34, 34, 72, 24, [76, 43, 207, 255]);
+    let edge = [0, 206, 255, 255];
+    fill_rect(&mut buf, 264, 39, 33, 62, 1, edge);
+    fill_rect(&mut buf, 264, 12, 81, 238, 1, edge);
+    let words = [(48, 46), (120, 67)].map(|(x, width)| OcrWordBox {
+        rect: PixelRect {
+            x,
+            y: 40,
+            width,
+            height: 11,
+        },
+        text_height: 11,
+    });
+    let source = Pixels::from(buf.clone());
+    let target = PixelRect {
+        x: 0,
+        y: 0,
+        width: 264,
+        height: 120,
+    };
+    let result = simplify(
+        &source,
+        size,
+        target,
+        SimplifyScope::Region,
+        SimplifyPalette::Auto,
+        2,
+        &words,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(result.placeholders.len(), 2, "{:?}", result.placeholders);
+    assert!(result
+        .placeholders
+        .iter()
+        .any(|p| p.kind == PlaceholderKind::RoundedPill && p.rect.width == 72));
+    for p in &result.patches {
+        composite_patch(&mut buf, 264, p);
+    }
+    assert_eq!(
+        buf.chunks_exact(4).filter(|px| *px == edge).count(),
+        238,
+        "button outline must disappear, structural rule must survive"
+    );
+}
+
+#[test]
+fn ui_simplify_does_not_merge_a_heading_into_a_nearby_button() {
+    let mut buf = vec![255; 240 * 80 * 4];
+    fill_rect(&mut buf, 240, 142, 19, 84, 32, [214, 94, 32, 255]);
+    let words = [(16, 104), (152, 60)].map(|(x, width)| OcrWordBox {
+        rect: PixelRect {
+            x,
+            y: 24,
+            width,
+            height: 20,
+        },
+        text_height: 20,
+    });
+    let result = simplify(
+        &Pixels::from(buf),
+        (240, 80),
+        PixelRect {
+            x: 0,
+            y: 0,
+            width: 240,
+            height: 80,
+        },
+        SimplifyScope::Region,
+        SimplifyPalette::Auto,
+        2,
+        &words,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(result.placeholders.len(), 2, "{:?}", result.placeholders);
+    assert!(result
+        .placeholders
+        .iter()
+        .any(|p| p.kind == PlaceholderKind::RoundedPill && p.rect.x == 142));
+    assert!(result.placeholders.iter().any(|p| p.rect.right() == 120));
+}
+
+#[test]
 fn ui_simplify_preserves_containers_hairlines_and_classifies_elements() {
     let size = (240u32, 140u32);
     let w = size.0 as usize;

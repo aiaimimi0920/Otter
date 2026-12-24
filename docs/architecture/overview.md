@@ -419,8 +419,12 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   changing presentation must not replace document state, editor drafts or business stamps.
   See [display language](../features/DISPLAY_LANGUAGE.md) for defaults and remote request semantics.
 - **Wave 3 Offline Inpainting, Simplify & Tutorial Capture:** `otter-core::magic_inpaint`
-  (UI gradient fast path + bounded `512×512` Telea FMM) and `otter-core::ui_simplify`
-  (4-stage divider-bounded container-aware simplification with SDF placeholders) back
+  (UI gradient fast path + bounded `512×512` Telea FMM, with `magic_inpaint_edges`
+  matching opposing borders and `magic_inpaint_texture` blending known exterior tiles
+  only for small opaque Auto rectangles with two-axis detail) and `otter-core::ui_simplify`
+  (4-stage container-aware simplification with `ui_simplify_ink` stroke recovery,
+  `ui_simplify_keycaps` grouping complete shortcut faces within a column,
+  full-layout detection before focus clipping, and SDF placeholders) back
   non-destructive `EditHistory` strokes, while `local_ocr_inline` upgrades the existing
   `translation_*` inline text-editing pipeline for standalone offline OCR without Loom.
   Tutorial Capture (`sop_*`) runs a mouse-only `WH_MOUSE_LL` session (zero keyboard hooks)

@@ -84,7 +84,10 @@ impl Editor {
         points: Vec<Point>,
         layer: InpaintLayer,
     ) -> Result<bool, EditError> {
-        if !matches!(tool, Tool::MagicEraser | Tool::Simplify) || self.draft.is_some() {
+        if !matches!(tool, Tool::MagicEraser | Tool::Simplify)
+            || self.draft.is_some()
+            || layer.patches.is_empty()
+        {
             return Ok(false);
         }
         if self.elements.len() >= MAX_ELEMENTS

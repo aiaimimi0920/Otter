@@ -61,6 +61,23 @@ fn editor_inpaint_undo_redo_and_hydrate_preserve_base_storage() {
 
     assert!(editor.undo());
     assert!(editor.elements().is_empty());
+    // An empty Simplify selection must not record an invisible edit or discard redo.
+    let empty = InpaintLayer::from_simplify(
+        SimplifyScope::Region,
+        SimplifyPalette::Auto,
+        2,
+        rect,
+        vec![],
+        vec![],
+    );
+    assert!(!editor
+        .commit_inpaint(
+            Tool::Simplify,
+            vec![Point { x: 16., y: 12. }, Point { x: 36., y: 24. }],
+            empty
+        )
+        .unwrap());
+    assert!(editor.elements().is_empty());
     assert!(editor.redo());
     assert_eq!(editor.elements().len(), 1);
 

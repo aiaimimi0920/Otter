@@ -94,6 +94,47 @@ fn translation_inpaint_preserves_linear_and_bilinear_fields() {
 }
 
 #[test]
+fn translation_inpaint_photo_does_not_retain_old_glyphs_or_modify_padding() {
+    let baseline = fixture(
+        |x, y| {
+            if (x + y) % 2 == 0 {
+                [20, 24, 35]
+            } else {
+                [240, 230, 220]
+            }
+        },
+        255,
+    );
+    let mut drawn = baseline.clone();
+    let points = stroke(&mut drawn, [255, 0, 63]);
+    let p = inpaint_block(&Pixels::from(drawn), SIZE, BLOCK, false).unwrap();
+    assert_eq!(p.kind, BackdropKind::Inpaint);
+    let offset = |x: usize, y: usize| ((y - p.rect.y) * p.rect.width + x - p.rect.x) * 4;
+    for (x, y) in points {
+        let i = offset(x, y);
+        assert_ne!(
+            &p.pixels[i..i + 4],
+            &[63, 0, 255, 255],
+            "original ink at ({x},{y})"
+        );
+    }
+    for y in p.rect.y..p.rect.bottom() {
+        for x in p.rect.x..p.rect.right() {
+            if (BLOCK.x..BLOCK.right()).contains(&x) && (BLOCK.y..BLOCK.bottom()).contains(&y) {
+                continue;
+            }
+            let i = offset(x, y);
+            let j = (y * SIZE.0 as usize + x) * 4;
+            assert_eq!(
+                &p.pixels[i..i + 4],
+                &baseline[j..j + 4],
+                "padding at ({x},{y})"
+            );
+        }
+    }
+}
+
+#[test]
 fn translation_inpaint_uses_fmm_for_photos_and_frosts_when_forced() {
     let checker = Pixels::from(fixture(
         |x, y| {

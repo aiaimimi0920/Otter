@@ -43,9 +43,8 @@ impl Ord for HeapItem {
 /// Scratch memory upper bound in bytes for a `w * h` tile.
 pub(crate) fn scratch_bytes(w: usize, h: usize) -> Option<usize> {
     let area = w.checked_mul(h)?;
-    // `rgb` (3 B) + `flags` (1 B) + `dist` (4 B) + heap upper bound (~8 B/px worst-case narrow band)
-    area.checked_mul(3 + 1 + 4)
-        .and_then(|n| n.checked_add(area.min(65_536).saturating_mul(8)))
+    // Float RGB, flags, distance, alpha and a bounded narrow-band heap.
+    area.checked_mul(12 + 1 + 4 + 1 + std::mem::size_of::<HeapItem>())
 }
 
 /// Inpaint pixels where `mask[i] != 0` inside a `w x h` PBGRA buffer (`rgba` in-place).
@@ -83,7 +82,7 @@ pub(crate) fn run_tile(
         }
     }
 
-    let mut heap = BinaryHeap::new();
+    let mut heap = BinaryHeap::with_capacity(area);
     // Seed narrow band with unknown pixels 4-adjacent to known pixels.
     for y in 0..h {
         for x in 0..w {
@@ -134,6 +133,9 @@ pub(crate) fn run_tile(
             }
             let t = solve_eikonal(nx, ny, w, h, &flags, &dist);
             if flags[nidx] == INSIDE || t < dist[nidx] {
+                if heap.len() == area {
+                    return Err(false);
+                }
                 dist[nidx] = t;
                 flags[nidx] = BAND;
                 heap.push(HeapItem { dist: t, idx: nidx });
