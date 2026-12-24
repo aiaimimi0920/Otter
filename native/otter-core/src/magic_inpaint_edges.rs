@@ -152,13 +152,14 @@ impl Profile {
     }
 }
 
+/// True only when the guide now contains a supported directional projection.
 pub(super) fn continue_edges(
     out: &mut [u8],
     rect: PixelRect,
     target: PixelRect,
     textured: bool,
     cancelled: &dyn Fn() -> bool,
-) -> Result<(), InpaintError> {
+) -> Result<bool, InpaintError> {
     let (w, h) = (target.width, target.height);
     if !(12..=LIMIT).contains(&w)
         || !(12..=LIMIT).contains(&h)
@@ -168,7 +169,7 @@ pub(super) fn continue_edges(
         || rect.bottom() - target.bottom() < 2
         || out.chunks_exact(4).any(|p| p[3] != 255)
     {
-        return Ok(());
+        return Ok(false);
     }
     if cancelled() {
         return Err(InpaintError::Cancelled);
@@ -184,6 +185,8 @@ pub(super) fn continue_edges(
         horizontal.render(out, origin, textured);
     } else if vertical.reliable(&horizontal, out, origin, textured) {
         vertical.render(out, origin, textured);
+    } else {
+        return Ok(false);
     }
-    Ok(())
+    Ok(true)
 }

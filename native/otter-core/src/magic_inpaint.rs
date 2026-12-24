@@ -207,9 +207,11 @@ pub fn inpaint_region(
     let out = patch.pixels.as_mut_unique().expect("new inpaint patch");
     if let (InpaintEngine::Auto, MaskShape::Rect(target)) = (engine, shape) {
         let textured = texture::eligible(out, rect, *target);
-        edges::continue_edges(out, rect, *target, textured, &cancelled)?;
+        let projected = edges::continue_edges(out, rect, *target, textured, &cancelled)?;
         if textured {
-            texture::restore(source, usize_size, out, rect, *target, &cancelled)?;
+            texture::restore(
+                source, usize_size, out, rect, *target, projected, &cancelled,
+            )?;
         }
     }
     if let Some(plan) = bands {
