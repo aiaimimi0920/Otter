@@ -1,15 +1,13 @@
 //! Stage 2 of container-aware UI simplification:
 //! Dual-signal hybrid foreground extraction combining OCR word/line boxes with
 //! connected-component non-text UI control detection (avatars, buttons/pills, icons).
-use super::{ink, InpaintError, OcrWordBox, PlaceholderKind, MAX_PLACEHOLDERS};
+use super::{ink, InpaintError, OcrWordBox, PlaceholderKind, MAX_CC_QUEUE, MAX_PLACEHOLDERS};
 use crate::translation_block_layout::PixelRect;
 use crate::translation_color_fit::{self as color, Rgb};
 use std::collections::VecDeque;
 
-const BG_DIFF_THRESHOLD: u16 = 78;
 const MIN_COMPONENT_SIDE: usize = 6;
 const MIN_COMPONENT_AREA: usize = 24;
-const MAX_CC_QUEUE: usize = 131_072;
 
 #[derive(Clone, Debug)]
 pub(crate) struct RawElement {
@@ -46,19 +44,11 @@ pub(crate) fn extract_elements(
         return Err(InpaintError::Budget);
     }
 
-    let container_bg = build_container_background(source, size, region, divider_mask, cancelled)?;
+    let fg = super::containers::foreground(source, size.0, region, divider_mask, cancelled)?;
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
-    let controls = extract_components(
-        source,
-        size,
-        region,
-        divider_mask,
-        &container_bg,
-        &elements,
-        cancelled,
-    )?;
+    let controls = extract_components(source, size, region, fg, &elements, cancelled)?;
 
     let absorbed = |rect| {
         controls.iter().any(|c| {
@@ -199,140 +189,24 @@ fn cluster_ocr_words(
         .collect()
 }
 
-/// Compute authentic per-pixel container background RGB using divider-bounded regions
-/// (4-connected flood-fill blocked by `divider_mask`, using sampled channel medians).
-fn build_container_background(
-    source: &[u8],
-    size: (usize, usize),
-    region: PixelRect,
-    divider_mask: &[bool],
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<Rgb>, InpaintError> {
-    let (w, h) = (region.width, region.height);
-    let area = w * h;
-    let mut labels = vec![u32::MAX; area];
-    let mut colors: Vec<Rgb> = Vec::new();
-    let mut queue = VecDeque::new();
-    let mut rs = Vec::with_capacity(256);
-    let mut gs = Vec::with_capacity(256);
-    let mut bs = Vec::with_capacity(256);
-
-    for sy in 0..h {
-        for sx in 0..w {
-            let start = sy * w + sx;
-            if divider_mask[start] || labels[start] != u32::MAX {
-                continue;
-            }
-            let id = colors.len() as u32;
-            labels[start] = id;
-            queue.clear();
-            queue.push_back((sx, sy));
-            rs.clear();
-            gs.clear();
-            bs.clear();
-            let mut visited = 0usize;
-            while let Some((x, y)) = queue.pop_front() {
-                if visited % 8192 == 0 && cancelled() {
-                    return Err(InpaintError::Cancelled);
-                }
-                if queue.len() + 4 > MAX_CC_QUEUE {
-                    return Err(InpaintError::Budget);
-                }
-                if visited & 7 == 0 {
-                    let rgb = color::read(source, size.0, region.x + x, region.y + y);
-                    rs.push(rgb[0]);
-                    gs.push(rgb[1]);
-                    bs.push(rgb[2]);
-                }
-                visited += 1;
-                if x > 0 {
-                    let n = y * w + (x - 1);
-                    if !divider_mask[n] && labels[n] == u32::MAX {
-                        labels[n] = id;
-                        queue.push_back((x - 1, y));
-                    }
-                }
-                if x + 1 < w {
-                    let n = y * w + (x + 1);
-                    if !divider_mask[n] && labels[n] == u32::MAX {
-                        labels[n] = id;
-                        queue.push_back((x + 1, y));
-                    }
-                }
-                if y > 0 {
-                    let n = (y - 1) * w + x;
-                    if !divider_mask[n] && labels[n] == u32::MAX {
-                        labels[n] = id;
-                        queue.push_back((x, y - 1));
-                    }
-                }
-                if y + 1 < h {
-                    let n = (y + 1) * w + x;
-                    if !divider_mask[n] && labels[n] == u32::MAX {
-                        labels[n] = id;
-                        queue.push_back((x, y + 1));
-                    }
-                }
-            }
-            let bg = if rs.is_empty() {
-                [240, 240, 240]
-            } else {
-                rs.sort_unstable();
-                gs.sort_unstable();
-                bs.sort_unstable();
-                let m = rs.len() / 2;
-                [rs[m], gs[m], bs[m]]
-            };
-            colors.push(bg);
-        }
-    }
-    Ok(labels
-        .into_iter()
-        .map(|id| {
-            if id == u32::MAX {
-                [240, 240, 240]
-            } else {
-                colors[id as usize]
-            }
-        })
-        .collect())
-}
-
 fn extract_components(
     source: &[u8],
     size: (usize, usize),
     region: PixelRect,
-    divider_mask: &[bool],
-    container_bg: &[Rgb],
+    mut fg: Vec<bool>,
     elements: &[RawElement],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<RawElement>, InpaintError> {
     let (w, h) = (region.width, region.height);
-    let mut fg = vec![false; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let idx = y * w + x;
-            if divider_mask[idx] {
-                continue;
-            }
-            let bg = container_bg[idx];
-            let rgb = color::read(source, size.0, region.x + x, region.y + y);
-            if color::ink_distance(rgb, bg) >= BG_DIFF_THRESHOLD {
-                fg[idx] = true;
-            }
-        }
-    }
-
-    let mut visited = vec![false; w * h];
     let mut queue = VecDeque::new();
     let mut out = Vec::new();
     for sy in 0..h {
         for sx in 0..w {
             let start = sy * w + sx;
-            if !fg[start] || visited[start] {
+            if !fg[start] {
                 continue;
             }
-            visited[start] = true;
+            fg[start] = false;
             queue.clear();
             queue.push_back((sx, sy));
             let (mut min_x, mut max_x, mut min_y, mut max_y) = (sx, sx, sy, sy);
@@ -361,7 +235,7 @@ fn extract_components(
                 for ny in y0..=y1 {
                     for nx in x0..=x1 {
                         let nidx = ny * w + nx;
-                        if fg[nidx] && !visited[nidx] {
+                        if fg[nidx] {
                             // A badge over a coloured panel is foreground on foreground.
                             // Stop at the local colour edge instead of swallowing both.
                             let next = color::read(source, size.0, region.x + nx, region.y + ny);
@@ -371,7 +245,7 @@ fn extract_components(
                             if queue.len() >= MAX_CC_QUEUE {
                                 return Err(InpaintError::Budget);
                             }
-                            visited[nidx] = true;
+                            fg[nidx] = false;
                             queue.push_back((nx, ny));
                         }
                     }
@@ -469,6 +343,31 @@ fn intersect(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
 
 fn encloses(outer: PixelRect, inner: PixelRect) -> bool {
     intersect(outer, inner) == Some(inner)
+}
+
+#[test]
+fn container_medians_resist_periodic_ink_and_do_not_leak_diagonally() {
+    let region = PixelRect {
+        x: 3,
+        y: 2,
+        width: 33,
+        height: 3,
+    };
+    let mut image = [13, 20, 25, 255].repeat(40 * 6);
+    let mut mask = vec![true; 99];
+    for x in 0..32 {
+        mask[x] = false;
+        let i = (83 + x) * 4;
+        if x % 8 != 0 {
+            image[i..i + 4].copy_from_slice(&[25, 50, 100, 128]);
+        }
+    }
+    mask[65] = false;
+    mask[66..].fill(false);
+    let fg = super::containers::foreground(&image, 40, region, &mask, &|| false).unwrap();
+    for (i, hit) in fg.into_iter().enumerate() {
+        assert_eq!(hit, i < 32 && i % 8 == 0, "index {i}");
+    }
 }
 
 #[cfg(test)]

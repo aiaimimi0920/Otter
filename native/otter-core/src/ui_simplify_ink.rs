@@ -6,9 +6,11 @@ use std::collections::VecDeque;
 
 const CONTRAST: u8 = 24;
 const MAX_GAP: usize = 4;
+const STRONG: u8 = 2;
+const FAINT: u8 = 1;
 
-fn stroke(c: u8, a: u8, b: u8) -> bool {
-    c.saturating_sub(a.max(b)) >= CONTRAST || a.min(b).saturating_sub(c) >= CONTRAST
+fn stroke(c: u8, a: u8, b: u8) -> u8 {
+    c.saturating_sub(a.max(b)).max(a.min(b).saturating_sub(c))
 }
 
 pub(super) fn word_boxes(
@@ -28,43 +30,67 @@ pub(super) fn word_boxes(
             luma.push(color::lightness(color::read(source, stride, x, y)) as u8);
         }
     }
-    let mut ink = vec![false; w * h];
+    let mut ink = vec![0u8; w * h];
     for y in 0..h {
         if y % 64 == 0 && cancelled() {
             return Err(InpaintError::Cancelled);
         }
         let mut last = None;
+        let (mut start, mut end, mut hits) = (0, 0, 0);
         for x in 0..w {
             let i = y * w + x;
             if dividers[i] {
                 last = None;
+                hits = 0;
                 continue;
             }
             let c = luma[i];
+            let mut horizontal = 0;
             let hit = (1..=3).any(|r| {
-                (x >= r && x + r < w && stroke(c, luma[i - r], luma[i + r]))
-                    || (y >= r && y + r < h && stroke(c, luma[i - r * w], luma[i + r * w]))
+                if x >= r && x + r < w {
+                    horizontal = horizontal.max(stroke(c, luma[i - r], luma[i + r]));
+                }
+                horizontal >= CONTRAST
+                    || (y >= r
+                        && y + r < h
+                        && stroke(c, luma[i - r * w], luma[i + r * w]) >= CONTRAST)
             });
             if !hit {
+                // Keep weak strokes separate from ordinary glyphs. Only promote a
+                // repeated pattern with contrast on both sides of each stem.
+                if horizontal >= 5 {
+                    if hits == 0 || i - end > 28 {
+                        start = i;
+                        hits = 0;
+                    }
+                    hits += 1;
+                    if hits >= 8 && i - start >= 36 {
+                        let from = if ink[start] == FAINT { end } else { start };
+                        ink[from..=i].fill(FAINT);
+                    }
+                    end = i;
+                }
                 continue;
             }
+            hits = 0;
             // Join letters on the same scanline without extending the two ends.
             if let Some(prev) = last {
                 if i - prev <= MAX_GAP + 1 {
-                    ink[prev..i].fill(true);
+                    ink[prev..i].fill(STRONG);
                 }
             }
-            ink[i] = true;
+            ink[i] = STRONG;
             last = Some(i);
         }
     }
     let mut words = Vec::new();
     let mut queue = VecDeque::new();
     for i in 0..ink.len() {
-        if !ink[i] {
+        let kind = ink[i];
+        if kind == 0 {
             continue;
         }
-        ink[i] = false;
+        ink[i] = 0;
         queue.push_back(i);
         let (mut x0, mut x1, mut y0, mut y1) = (i % w, i % w, i / w, i / w);
         let mut count = 0;
@@ -81,15 +107,21 @@ pub(super) fn word_boxes(
             for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
                 for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
                     let n = ny * w + nx;
-                    if ink[n] {
-                        ink[n] = false;
-                        if queue.len() >= 131_072 {
+                    if ink[n] == kind {
+                        ink[n] = 0;
+                        if queue.len() >= super::MAX_CC_QUEUE {
                             return Err(InpaintError::Budget);
                         }
                         queue.push_back(n);
                     }
                 }
             }
+        }
+        if kind == FAINT {
+            let Some(bounds) = faded_bounds(&luma, dividers, w, h, (x0, y0, x1, y1)) else {
+                continue;
+            };
+            (x0, y0, x1, y1) = bounds;
         }
         let (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
         // Reject isolated specks, long rules, and dense photographic regions.
@@ -121,7 +153,7 @@ pub(super) fn word_boxes(
             width,
             height,
         };
-        if !punctuation && y1 + 4 < h {
+        if kind == STRONG && !punctuation && y1 + 4 < h {
             // Descenders and detached underscores may be only one pixel high. Look
             // just below the baseline for short runs, never extend across a rule.
             for y in y1 + 1..=(y1 + 3).min(h - 3) {
@@ -150,6 +182,44 @@ pub(super) fn word_boxes(
         });
     }
     Ok(words)
+}
+
+// Verify the paper above and below before following the last few fading rows.
+// Reject textured slabs, nearby controls and any crossing structural rule.
+fn faded_bounds(
+    luma: &[u8],
+    dividers: &[bool],
+    w: usize,
+    h: usize,
+    (x0, y0, x1, y1): (usize, usize, usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    if !(3..=29).contains(&(y1 - y0)) || x1 - x0 > 1024 || y0 < 8 || y1 + 8 >= h {
+        return None;
+    }
+    let bg = luma[(y0 - 8) * w + x0];
+    let (mut left, mut top, mut right, mut bottom) = (x0, y0, x1, y1);
+    let mut count = 0;
+    for y in y0 - 8..=y1 + 8 {
+        for x in x0.saturating_sub(12)..=(x1 + 12).min(w - 1) {
+            let i = y * w + x;
+            let d = bg.abs_diff(luma[i]);
+            if dividers[i] || d >= CONTRAST {
+                return None;
+            }
+            if d < 2 {
+                continue;
+            }
+            if y == y0 - 8 || y == y1 + 8 {
+                return None;
+            }
+            count += 1;
+            left = left.min(x);
+            right = right.max(x);
+            top = top.min(y);
+            bottom = bottom.max(y);
+        }
+    }
+    (count * 5 < 3 * (right - left + 1) * (bottom - top + 1)).then_some((left, top, right, bottom))
 }
 
 // A dash alone can be a table cell. Require text on both sides of the same
@@ -222,6 +292,71 @@ fn quiet_frame(
 mod tests {
     use super::super::*;
     use crate::magic_inpaint::composite_patch;
+
+    #[test]
+    fn faded_text_on_flat_paper_is_covered_but_rules_dots_and_gradients_are_not() {
+        let region = PixelRect {
+            x: 4,
+            y: 2,
+            width: 192,
+            height: 80,
+        };
+        for paper in [10u8, 249] {
+            let mut buf = [paper, paper, paper, 255].repeat(200 * 84);
+            let mut mark = |x: usize, y: usize, delta: u8| {
+                let i = (y * 200 + x) * 4;
+                buf[i..i + 3].fill(if paper < 128 {
+                    paper + delta
+                } else {
+                    paper - delta
+                });
+            };
+            for x in (26..130).step_by(9) {
+                for y in 20..31 {
+                    mark(x, y, 32 - y as u8);
+                    mark(x + 1, y, 32 - y as u8);
+                    if y == 20 || y == 24 {
+                        for dx in 2..6 {
+                            mark(x + dx, y, 32 - y as u8);
+                        }
+                    }
+                }
+            }
+            for x in 4..196 {
+                mark(x, 46, 12);
+                for y in 54..78 {
+                    mark(x, y, (x / 16) as u8);
+                }
+            }
+            for y in 20..32 {
+                mark(170, y, 10);
+            }
+            let result = simplify(
+                &Pixels::from(buf),
+                (200, 84),
+                region,
+                SimplifyScope::Region,
+                SimplifyPalette::Auto,
+                2,
+                &[],
+                || false,
+            )
+            .unwrap();
+            assert_eq!(result.placeholders.len(), 1, "paper={paper}");
+            let patch = &result.patches[0];
+            for y in 2..82 {
+                for x in 4..196 {
+                    let alpha = patch.pixels[((y - 2) * 192 + x - 4) * 4 + 3];
+                    if (26..=126).contains(&x) && (20..31).contains(&y) {
+                        assert_eq!(alpha, 255, "missed {x},{y}");
+                    }
+                    if x >= 150 || y >= 44 {
+                        assert_eq!(alpha, 0, "outside {x},{y}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn ui_simplify_recovers_short_keys_and_glyph_feet_without_swallowing_rules() {

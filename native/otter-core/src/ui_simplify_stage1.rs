@@ -1,6 +1,7 @@
 //! Stage 1 of container-aware UI simplification:
 //! Detect continuous 1–2 px structural hairlines (borders, splitters, table row rules)
 //! and sample authentic local outer-ring container backgrounds for each foreground element.
+use super::containers::Median;
 use crate::{
     translation_block_layout::PixelRect,
     translation_color_fit::{self as color, Rgb},
@@ -46,6 +47,13 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
 
     let sample =
         |lx: usize, ly: usize| -> Rgb { color::read(source, img_w, region.x + lx, region.y + ly) };
+    // Equal premultiplied pixels cannot start a rule. Compare all four bytes
+    // before unpremultiplying; different encodings still use the RGB test.
+    let same = |x: usize, y: usize, delta: usize| {
+        let i = ((region.y + y) * img_w + region.x + x) * 4;
+        let j = i - delta * 4;
+        source[i..i + 4] == source[j..j + 4]
+    };
 
     // Horizontal hairlines (1–2 px tall with high perpendicular contrast and low parallel variance).
     let min_h_run = DIVIDER_MIN_RUN.min((w * 35) / 100).max(8);
@@ -54,16 +62,22 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
         while y + 1 < h {
             let mut x = 0;
             while x < w {
+                if same(x, y, img_w) {
+                    x += 1;
+                    continue;
+                }
                 let c = sample(x, y);
                 let above = sample(x, y - 1);
+                if color::ink_distance(c, above) < DIVIDER_EDGE_DIFF {
+                    x += 1;
+                    continue;
+                }
                 let below = sample(x, y + 1);
-                let is_1px = color::ink_distance(c, above) >= DIVIDER_EDGE_DIFF
-                    && color::ink_distance(c, below) >= DIVIDER_EDGE_DIFF;
-                let is_2px = !is_1px
+                let delta = color::ink_distance(c, below);
+                let is_1px = delta >= DIVIDER_EDGE_DIFF;
+                let is_2px = delta <= DIVIDER_UNIFORM_DIFF
                     && y + 2 < h
-                    && color::ink_distance(c, sample(x, y + 1)) <= DIVIDER_UNIFORM_DIFF
-                    && color::ink_distance(c, above) >= DIVIDER_EDGE_DIFF
-                    && color::ink_distance(sample(x, y + 1), sample(x, y + 2)) >= DIVIDER_EDGE_DIFF;
+                    && color::ink_distance(below, sample(x, y + 2)) >= DIVIDER_EDGE_DIFF;
                 if is_1px || is_2px {
                     let thick = if is_2px { DIVIDER_MAX_THICKNESS } else { 1 };
                     let start = x;
@@ -109,16 +123,22 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
         while x + 1 < w {
             let mut y = 0;
             while y < h {
+                if same(x, y, 1) {
+                    y += 1;
+                    continue;
+                }
                 let c = sample(x, y);
                 let left = sample(x - 1, y);
+                if color::ink_distance(c, left) < DIVIDER_EDGE_DIFF {
+                    y += 1;
+                    continue;
+                }
                 let right = sample(x + 1, y);
-                let is_1px = color::ink_distance(c, left) >= DIVIDER_EDGE_DIFF
-                    && color::ink_distance(c, right) >= DIVIDER_EDGE_DIFF;
-                let is_2px = !is_1px
+                let delta = color::ink_distance(c, right);
+                let is_1px = delta >= DIVIDER_EDGE_DIFF;
+                let is_2px = delta <= DIVIDER_UNIFORM_DIFF
                     && x + 2 < w
-                    && color::ink_distance(c, sample(x + 1, y)) <= DIVIDER_UNIFORM_DIFF
-                    && color::ink_distance(c, left) >= DIVIDER_EDGE_DIFF
-                    && color::ink_distance(sample(x + 1, y), sample(x + 2, y)) >= DIVIDER_EDGE_DIFF;
+                    && color::ink_distance(right, sample(x + 2, y)) >= DIVIDER_EDGE_DIFF;
                 if is_1px || is_2px {
                     let thick = if is_2px { DIVIDER_MAX_THICKNESS } else { 1 };
                     let start = y;
@@ -146,6 +166,11 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
                                 mask[row + x + dx] = true;
                             }
                         }
+                        for (vy, sy) in [(start, -1), (end - 1, 1)] {
+                            for (vx, sx) in [(x, 1), (x + thick - 1, -1)] {
+                                protect_arc(&mut mask, &sample, (w, h), (vx, vy), (sx, sy));
+                            }
+                        }
                     }
                     y = end;
                 } else {
@@ -159,6 +184,61 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
     mask
 }
 
+// A curved border left between two straight runs otherwise becomes a small
+// icon. Follow the ridge one diagonal at a time, committing only after it
+// reaches the perpendicular rule. Never protect the whole corner rectangle.
+fn protect_arc(
+    mask: &mut [bool],
+    sample: &impl Fn(usize, usize) -> Rgb,
+    (w, h): (usize, usize),
+    (x, y): (usize, usize),
+    (sx, sy): (isize, isize),
+) {
+    let max_x = if sx > 0 { w - x - 1 } else { x };
+    let max_y = if sy > 0 { h - y - 1 } else { y };
+    let col = |u: usize| x.wrapping_add_signed(sx * u as isize);
+    let row = |v: usize| y.wrapping_add_signed(sy * v as isize);
+    let idx = |u, v| row(v) * w + col(u);
+    for dy in (6..=32.min(max_y)).rev() {
+        let Some(dx) = (dy - 3..=(dy + 3).min(max_x.saturating_sub(5))).find(|&u| {
+            mask[idx(u, dy)] && !mask[idx(u - 1, dy)] && (1..=5).all(|i| mask[idx(u + i, dy)])
+        }) else {
+            continue;
+        };
+        let outside = sample(x, row(dy));
+        let inside = sample(col(dx), y);
+        let threshold = DIVIDER_EDGE_DIFF.max(color::ink_distance(inside, outside) + 8);
+        let mut path = [0usize; 68];
+        let mut prev = 0usize;
+        for t in 1..dx + dy {
+            let lo = t.saturating_sub(dy).max(prev.saturating_sub(1));
+            let hi = dx.min(t).min(prev + 2);
+            let mut peak = 0;
+            for u in lo..=hi {
+                let d = color::ink_distance(outside, sample(col(u), row(t - u)));
+                if d > peak {
+                    peak = d;
+                    path[t] = u;
+                }
+            }
+            if peak < threshold {
+                return;
+            }
+            prev = path[t];
+        }
+        let mid = path[(dx + dy) / 2];
+        if prev + 2 < dx || mid * 10 < dx || mid * 2 >= dx {
+            return;
+        }
+        for (t, &u) in path.iter().enumerate().take(dx + dy).skip(1) {
+            for a in u.saturating_sub(1).max(t.saturating_sub(dy))..=(u + 1).min(t).min(dx) {
+                mask[idx(a, t - a)] = true;
+            }
+        }
+        return;
+    }
+}
+
 /// Sample authentic outer-ring container background RGB around `item` (in global image coordinates),
 /// ignoring structural hairline pixels inside `divider_mask`.
 pub(crate) fn sample_local_container_bg(
@@ -169,9 +249,7 @@ pub(crate) fn sample_local_container_bg(
     item: PixelRect,
 ) -> Rgb {
     let outer = item.padded(RING_PAD, size);
-    let mut rs = Vec::with_capacity(64);
-    let mut gs = Vec::with_capacity(64);
-    let mut bs = Vec::with_capacity(64);
+    let mut median = Median::new();
 
     let mut push = |gx: usize, gy: usize| {
         if gx >= region.x && gx < region.right() && gy >= region.y && gy < region.bottom() {
@@ -180,10 +258,7 @@ pub(crate) fn sample_local_container_bg(
                 return;
             }
         }
-        let rgb = color::read(source, size.0, gx, gy);
-        rs.push(rgb[0]);
-        gs.push(rgb[1]);
-        bs.push(rgb[2]);
+        median.add(color::read(source, size.0, gx, gy));
     };
 
     // Sample top/bottom ring rows and left/right ring columns with stride capping for huge items.
@@ -218,13 +293,70 @@ pub(crate) fn sample_local_container_bg(
         }
     }
 
-    if rs.is_empty() {
-        // Fallback: corner pixels of `item`.
-        return color::read(source, size.0, item.x, item.y);
+    median
+        .rgb()
+        .unwrap_or_else(|| color::read(source, size.0, item.x, item.y))
+}
+
+#[test]
+fn rounded_frame_stays_intact_but_an_icon_or_disconnected_rules_do_not_become_dividers() {
+    use super::{simplify, Pixels, SimplifyPalette, SimplifyScope};
+    let region = PixelRect {
+        x: 4,
+        y: 3,
+        width: 160,
+        height: 100,
+    };
+    for (radius, thickness, dark) in [(12usize, 1, false), (20, 2, true), (20, 1, false)] {
+        let paper = if dark { 24 } else { 255 };
+        let mut image = [paper, paper, paper, 255].repeat(168 * 106);
+        let mut rules = image.clone();
+        for y in 0..100usize {
+            for x in 0..160usize {
+                let u = x.min(159 - x);
+                let v = y.min(99 - y);
+                let dx = (8 + radius).saturating_sub(u) as f32;
+                let dy = (8 + radius).saturating_sub(v) as f32;
+                let i = ((y + 3) * 168 + x + 4) * 4;
+                let edge = dx.hypot(dy).round() as usize;
+                if edge <= radius && edge + thickness > radius {
+                    image[i..i + 3].fill(255 - paper);
+                    if dx == 0. || dy == 0. {
+                        rules[i..i + 3].fill(255 - paper);
+                    }
+                }
+                if (36..50).contains(&x) && (33..47).contains(&y) {
+                    image[i..i + 3].fill(255 - paper);
+                }
+            }
+        }
+        let mask = detect_dividers(&rules, (168, 106), region);
+        assert_eq!(
+            mask.iter().filter(|&&v| v).count(),
+            2 * thickness * (144 + 84 - 4 * radius)
+        );
+        let result = simplify(
+            &Pixels::from(image),
+            (168, 106),
+            region,
+            SimplifyScope::Region,
+            SimplifyPalette::Auto,
+            2,
+            &[],
+            || false,
+        )
+        .unwrap();
+        assert_eq!(
+            result.placeholders.len(),
+            1,
+            "r={radius} thickness={thickness}: {:?}",
+            result.placeholders
+        );
+        assert_eq!(result.placeholders[0].rect.x, 40);
+        for (i, pixel) in result.patches[0].pixels.chunks_exact(4).enumerate() {
+            if i % 160 < 32 || i % 160 > 52 || i / 160 < 30 || i / 160 > 50 {
+                assert_eq!(pixel, [0; 4], "frame changed at {i}");
+            }
+        }
     }
-    rs.sort_unstable();
-    gs.sort_unstable();
-    bs.sort_unstable();
-    let mid = rs.len() / 2;
-    [rs[mid], gs[mid], bs[mid]]
 }

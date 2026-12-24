@@ -422,7 +422,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   (UI gradient fast path + bounded `512×512` Telea FMM, with `magic_inpaint_edges`
   matching opposing borders and `magic_inpaint_texture` blending known exterior tiles
   only for small opaque Auto rectangles with two-axis detail) and `otter-core::ui_simplify`
-  (4-stage container-aware simplification with `ui_simplify_ink` stroke recovery,
+  (4-stage simplification with `ui_simplify_containers` scanline spans and exact
+  channel medians, rounded divider protection, `ui_simplify_ink` stroke recovery
+  including faded text rows on flat paper,
   `ui_simplify_keycaps` grouping complete shortcut faces within a column,
   full-layout detection before focus clipping, and SDF placeholders) back
   non-destructive `EditHistory` strokes, while `local_ocr_inline` upgrades the existing

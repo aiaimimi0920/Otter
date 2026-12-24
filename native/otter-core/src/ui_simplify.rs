@@ -8,6 +8,8 @@ use crate::{
     translation_color_fit::Rgb,
 };
 
+#[path = "ui_simplify_containers.rs"]
+mod containers;
 #[path = "ui_simplify_ink.rs"]
 mod ink;
 #[path = "ui_simplify_keycaps.rs"]
@@ -183,6 +185,7 @@ pub fn simplify_invert_bands(image_size: (u32, u32), focus_rect: PixelRect) -> V
 
 // Keep new results within the session vector reader's limit.
 pub const MAX_PLACEHOLDERS: usize = 2048;
+const MAX_CC_QUEUE: usize = 131_072;
 
 fn layout_region(
     size: (usize, usize),
@@ -234,7 +237,7 @@ pub fn simplify(
     }
     let (region, focus_guard) = layout_region(usize_size, target, scope);
     let area = region.width * region.height;
-    // Peak scratch includes divider/ink masks, component labels and colour samples.
+    // Peak scratch includes ink masks and the span list for one container.
     let _mask_lease = pixels::reserve(area).ok_or(InpaintError::Budget)?;
     let scratch = pixels::reserve(area.checked_mul(12).ok_or(InpaintError::Budget)?)
         .ok_or(InpaintError::Budget)?;

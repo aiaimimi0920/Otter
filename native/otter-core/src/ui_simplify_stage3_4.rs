@@ -282,7 +282,13 @@ fn sd_rounded_box(px: f32, py: f32, hw: f32, hh: f32, radius: f32) -> f32 {
     let r = radius.min(hw).min(hh).max(0.0);
     let qx = px.abs() - hw + r;
     let qy = py.abs() - hh + r;
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+    // Only a corner has two positive components. Straight sections and
+    // interior pixels have the same signed distance without a square root.
+    if qx > 0.0 && qy > 0.0 {
+        qx.hypot(qy) - r
+    } else {
+        qx.max(qy) - r
+    }
 }
 
 #[inline]
