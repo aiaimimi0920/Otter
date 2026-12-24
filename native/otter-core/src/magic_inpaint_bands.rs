@@ -190,6 +190,7 @@ enum Pattern {
     Columns,
     Grid(Pixel),
     Table(Pixel),
+    Glyph(Pixel),
     Form(Pixel),
     Printed(Pixel),
     Cell(Pixel),
@@ -287,7 +288,6 @@ impl<'a> Plan<'a> {
         let form = if engine == InpaintEngine::Auto
             && dx >= 3
             && dy >= 3
-            && target.width.min(target.height) >= 12
             && target.width.max(target.height) <= 4096
         {
             paper::pattern(&rows, &columns, fallback, row_match && col_match)
@@ -340,6 +340,10 @@ impl<'a> Plan<'a> {
             let row = self.row(&mut out, y);
             match self.pattern {
                 Pattern::Cell(paper) => row.as_chunks_mut::<4>().0.fill(paper),
+                Pattern::Glyph(paper) => row
+                    .as_chunks_mut::<4>()
+                    .0
+                    .fill(self.rows.print_sample(y, paper)),
                 Pattern::Form(paper) | Pattern::Printed(paper) => {
                     row.as_chunks_mut::<4>()
                         .0

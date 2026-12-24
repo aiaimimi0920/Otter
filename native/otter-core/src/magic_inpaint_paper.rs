@@ -1,12 +1,23 @@
 //! Office screenshots with banded rows or scaled and compressed paper.
 use super::{contrast, Border, Pattern, Pixel};
 
+#[path = "magic_inpaint_glyph.rs"]
+mod glyph;
+
 pub(super) fn pattern(
     rows: &Border<'_>,
     columns: &Border<'_>,
     fallback: Option<Pattern>,
     both_match: bool,
 ) -> Option<Pattern> {
+    if fallback.is_none() || matches!(fallback, Some(Pattern::Columns)) {
+        if let Some(paper) = glyph::detect(rows, columns, fallback.is_some()) {
+            return Some(Pattern::Glyph(paper));
+        }
+    }
+    if rows.len.min(columns.len) < 12 {
+        return None;
+    }
     // Matching top and bottom may hide a differently coloured middle row.
     if matches!(fallback, Some(Pattern::Rows)) {
         if let Some(table) = banded_table(rows, columns) {

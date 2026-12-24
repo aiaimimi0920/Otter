@@ -423,6 +423,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   border profiles, preserving supported grid crossings. For scaled or compressed
   forms, `magic_inpaint_paper` validates a common background on all four sides
   and continues thin rules only when both ends agree within a bounded tolerance.
+  For tight single-character edits, `magic_inpaint_glyph` estimates the paper
+  above the character and checks below it for clear space and underlines;
+  neighboring strokes do not supply the fill color.
   Other selections use
   UI gradient fitting or bounded `512×512` Telea FMM, with `magic_inpaint_edges`
   screening opposing borders before path matching and `magic_inpaint_texture` blending
