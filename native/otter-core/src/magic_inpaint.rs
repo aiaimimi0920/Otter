@@ -206,13 +206,7 @@ pub fn inpaint_region(
     // brush stroke must never paint the original image over a previous repair.
     let out = patch.pixels.as_mut_unique().expect("new inpaint patch");
     if let (InpaintEngine::Auto, MaskShape::Rect(target)) = (engine, shape) {
-        let textured = texture::eligible(out, rect, *target);
-        let projected = edges::continue_edges(out, rect, *target, textured, &cancelled)?;
-        if textured {
-            texture::restore(
-                source, usize_size, out, rect, *target, projected, &cancelled,
-            )?;
-        }
+        texture::restore(source, usize_size, out, rect, *target, &cancelled)?;
     }
     if let Some(plan) = bands {
         plan.paint_opaque(out);

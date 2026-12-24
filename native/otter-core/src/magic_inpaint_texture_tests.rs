@@ -3,6 +3,65 @@ use super::super::{inpaint_region, InpaintEngine, MaskShape, PixelRect, Pixels};
 use super::{best_tile, total, Tile};
 
 #[test]
+fn moving_a_gap_over_a_dark_band_keeps_the_band_between_bright_faces() {
+    for flip in [false, true] {
+        for start in [22, 26] {
+            let target = PixelRect {
+                x: if flip { start } else { 24 },
+                y: if flip { 24 } else { start },
+                width: 108,
+                height: 108,
+            };
+            let mut data = Vec::new();
+            for y in 0..156 {
+                for x in 0..156 {
+                    let (u, v) = if flip { (y, x) } else { (x, y) };
+                    let grain = ((u * 17 + v * 13 + u * v * 3) % 31) as u8;
+                    let value = if (target.x..target.right()).contains(&x)
+                        && (target.y..target.bottom()).contains(&y)
+                    {
+                        255
+                    } else if (44 + u / 4..78 + u / 4).contains(&v) {
+                        20 + grain + (u / 4) as u8
+                    } else if v < 42 {
+                        225
+                    } else {
+                        205 + grain
+                    };
+                    data.extend([value, value, value, 255]);
+                }
+            }
+            let patch = inpaint_region(
+                &Pixels::from(data),
+                (156, 156),
+                &MaskShape::Rect(target),
+                InpaintEngine::Auto,
+                || false,
+            )
+            .unwrap();
+            for v in [38, 69, 92, 116] {
+                let mean = (56..100)
+                    .map(|u| {
+                        let (x, y) = if flip { (v, u) } else { (u, v) };
+                        let i = ((y - patch.rect.y) * patch.rect.width + x - patch.rect.x) * 4;
+                        usize::from(patch.pixels[i])
+                    })
+                    .sum::<usize>()
+                    / 44;
+                assert!(
+                    if (69..=92).contains(&v) {
+                        mean < 110
+                    } else {
+                        mean > 170
+                    },
+                    "flip={flip}, start={start}, v={v}: {mean}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn shared_fine_lines_cross_a_large_textured_gap_without_stamps() {
     for flip in [false, true] {
         let target = PixelRect {
@@ -150,9 +209,16 @@ fn large_texture_requires_support_around_the_gap() {
             }
         }
         let case = format!("{w}x{h}: top={flat_top} right={flat_right} spike={spike}");
-        assert_eq!(super::eligible(&data, rect, target), expected, "{case}");
+        assert_eq!(
+            super::detect(&data, rect, target).is_some(),
+            expected,
+            "{case}"
+        );
         data[3] = 254;
-        assert!(!super::eligible(&data, rect, target), "alpha: {case}");
+        assert!(
+            super::detect(&data, rect, target).is_none(),
+            "alpha: {case}"
+        );
     }
 }
 

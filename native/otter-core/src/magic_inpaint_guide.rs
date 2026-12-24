@@ -1,6 +1,12 @@
 //! Relax the colour guide without mixing channels or changing alpha.
 use super::{InpaintError, PixelRect, DENSE_SIDE};
 
+pub(super) enum Seed {
+    Projected,
+    Crossing,
+    Field,
+}
+
 // Spread B, R and G into 16-bit lanes. Even four whites plus rounding
 // fit in ten bits. Mask after each division, before the next rounded mix.
 #[inline]
@@ -28,14 +34,18 @@ pub(super) fn relax_guide(
     pitch: usize,
     origin: usize,
     target: PixelRect,
-    projected: bool,
+    seed: Seed,
     scratch: &mut [[u32; 4]],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), InpaintError> {
     let (w, h) = (target.width, target.height);
+    let projected = matches!(seed, Seed::Projected);
     let keep_fit = !projected && w.max(h) <= DENSE_SIDE;
     let steps: &[usize] = if projected {
         &[2, 1]
+    } else if matches!(seed, Seed::Crossing) {
+        // The slant will supply the broad structure; relax only the seams.
+        &[4, 2, 1]
     } else if keep_fit {
         &[16, 8, 4, 2, 1]
     } else {

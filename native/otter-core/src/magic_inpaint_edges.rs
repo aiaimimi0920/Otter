@@ -312,13 +312,14 @@ impl Slant {
     }
 }
 
-/// Refine a textured guide only if no opposing profile was reliable. `out`
+/// Refine a textured guide when no opposing profile was painted. `out`
 /// begins at the known top-left corner. Both dimensions are bounded by LIMIT.
 pub(super) fn refine_texture(
     out: &mut [u8],
     pitch: usize,
     w: usize,
     h: usize,
+    crossing: Option<(Projection, i32)>,
 ) -> Option<(Projection, i32)> {
     let mean = std::array::from_fn(|c| {
         let mut sum = 0;
@@ -330,6 +331,25 @@ pub(super) fn refine_texture(
         }
         sum / (2 * (w + h))
     });
+    if let Some((axis, drift)) = crossing {
+        let (span, len, across, along) = match axis {
+            Projection::Horizontal => (w, h, 4, pitch),
+            Projection::Vertical => (h, w, pitch, 4),
+        };
+        // The paired edges bound drift to half a span (at least 80 px).
+        let line = (drift - 10..=drift + 10)
+            .map(|drift| Slant {
+                span: span as i32 + 1,
+                len: len as i32 + 1,
+                across,
+                along,
+                drift,
+            })
+            .min_by_key(|line| line.score(out, mean))
+            .expect("nonempty slope search");
+        line.render(out, 120);
+        return Some((axis, line.drift));
+    }
     let mut winner = None;
     let mut best = (usize::MAX, usize::MAX);
     let (mut worst, mut total, mut count) = (0, 0, 0);
@@ -441,7 +461,7 @@ mod tests {
             pixels[y * 200..][..3].fill(if band { 55 } else { 148 });
             pixels[y * 200 + 196..][..3].fill(if band { 85 } else { 163 });
         }
-        let _ = super::refine_texture(&mut pixels, 200, 48, 48);
+        let _ = super::refine_texture(&mut pixels, 200, 48, 48, None);
         assert!(pixels[(21 * 50 + 25) * 4] < 100, "crossing band lost");
         assert!(
             pixels[(38 * 50 + 25) * 4] >= 145,

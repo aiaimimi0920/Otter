@@ -5,6 +5,8 @@ use super::{
     pixels, InpaintError, PixelRect,
 };
 
+#[path = "magic_inpaint_crossing.rs"]
+mod crossing;
 #[path = "magic_inpaint_guide.rs"]
 mod guide;
 #[path = "magic_inpaint_relief.rs"]
@@ -31,7 +33,11 @@ fn capacity(area: PixelRect, spacing: usize) -> usize {
     (area.width - 2 * R).div_ceil(spacing) * (area.height - 2 * R).div_ceil(spacing)
 }
 
-pub(super) fn eligible(src: &[u8], rect: PixelRect, target: PixelRect) -> bool {
+struct Plan {
+    crossing: Option<(Projection, i32)>,
+}
+
+fn detect(src: &[u8], rect: PixelRect, target: PixelRect) -> Option<Plan> {
     if !(16..=MAX_SIDE).contains(&target.width)
         || !(16..=MAX_SIDE).contains(&target.height)
         || target.x - rect.x < R
@@ -40,7 +46,7 @@ pub(super) fn eligible(src: &[u8], rect: PixelRect, target: PixelRect) -> bool {
         || rect.bottom() - target.bottom() < R
         || src.chunks_exact(4).any(|p| p[3] != 255)
     {
-        return false;
+        return None;
     }
     let stride = rect.width;
     let r = PixelRect {
@@ -89,16 +95,25 @@ pub(super) fn eligible(src: &[u8], rect: PixelRect, target: PixelRect) -> bool {
         }
         smooth_faces += usize::from(smooth);
     }
-    // Do not stretch a sharp silhouette over a quiet background, or carry
-    // texture across a large selection with two mostly featureless sides.
-    if target.width.max(target.height) > DENSE_SIDE
-        && (smooth_faces >= 2 || (smooth_faces == 1 && sharp > 0))
+    let large = target.width.max(target.height) > DENSE_SIDE;
+    if changes[0].min(changes[1]) * 6 <= total
+        || (changes[0] + changes[1]) * 3 <= total * 2
+        || sharp * 8 >= total
+        || (large && smooth_faces >= 2)
     {
-        return false;
+        return None;
     }
-    changes[0].min(changes[1]) * 6 > total
-        && (changes[0] + changes[1]) * 3 > total * 2
-        && sharp * 8 < total
+    let crossing = if large && target.width.min(target.height) >= 80 {
+        crossing::detect(src, rect, target)
+    } else {
+        None
+    };
+    // One quiet face can be sky above a supported silhouette. Without
+    // evidence on both ends, keep the original quiet-background guard.
+    if large && smooth_faces == 1 && sharp > 0 && crossing.is_none() {
+        return None;
+    }
+    Some(Plan { crossing })
 }
 
 // Sparse, overlapping tiles keep the search bounded even on a large canvas.
@@ -273,15 +288,30 @@ pub(super) fn restore(
     out: &mut [u8],
     rect: PixelRect,
     target: PixelRect,
-    projection: Option<Projection>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), InpaintError> {
-    let projected = projection.is_some();
+    let plan = detect(out, rect, target);
+    // Do not paint the competing profile over the field before fitting a
+    // supported crossing. Non-textured gaps still get normal edge repair.
+    let projection = if plan.as_ref().is_some_and(|p| p.crossing.is_some()) {
+        None
+    } else {
+        super::edges::continue_edges(out, rect, target, plan.is_some(), cancelled)?
+    };
+    let Some(Plan { crossing }) = plan else {
+        return Ok(());
+    };
     let large = target.width.max(target.height) > DENSE_SIDE;
     let area = target.padded(MARGIN, size);
     // Thin the exterior grid, not the overlapping output tiles. Use the same
     // stride for the lease and for sampling even when the margin is clipped.
-    let spacing = if large { 6 } else { 3 };
+    let spacing = if crossing.is_some() {
+        9
+    } else if large {
+        6
+    } else {
+        3
+    };
     let _lease = pixels::reserve(
         capacity(area, spacing) * size_of::<Tile>()
             + target.width * target.height * size_of::<[u32; 4]>(),
@@ -292,13 +322,22 @@ pub(super) fn restore(
     }
     let mut tiles = donors(src, size, target, area, spacing);
     if tiles.is_empty() {
+        if crossing.is_some() {
+            super::edges::continue_edges(out, rect, target, true, cancelled)?;
+        }
         return Ok(());
     }
     let mut sums = vec![[0u32; 4]; target.width * target.height];
     let origin = (target.y - rect.y) * rect.width + target.x - rect.x;
-    guide::relax_guide(
-        out, rect.width, origin, target, projected, &mut sums, cancelled,
-    )?;
+    let projected = projection.is_some();
+    let seed = if projected {
+        guide::Seed::Projected
+    } else if crossing.is_some() {
+        guide::Seed::Crossing
+    } else {
+        guide::Seed::Field
+    };
+    guide::relax_guide(out, rect.width, origin, target, seed, &mut sums, cancelled)?;
     if !projected {
         if cancelled() {
             return Err(InpaintError::Cancelled);
@@ -309,6 +348,7 @@ pub(super) fn restore(
             rect.width * 4,
             target.width,
             target.height,
+            crossing,
         );
         if let Some(axis) = slant.filter(|_| large) {
             relief::refine(src, size, out, rect, target, axis);
