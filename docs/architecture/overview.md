@@ -425,7 +425,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   screening opposing borders before path matching and `magic_inpaint_texture` blending
   exterior tiles only on opaque Auto rectangles with two-axis detail (16–128 px per
   side). Above 96 px, sparse sampling and extra checks for smooth borders limit cost
-  and prevent copying texture across quiet backgrounds) and `otter-core::ui_simplify`
+  and prevent copying texture across quiet backgrounds. `magic_inpaint_guide` relaxes
+  the colour field using a packed equal-distance stencil. For large slanted bands
+  with two supported, uneven profiles, `magic_inpaint_relief` transfers only the
+  contour offsets from the wider margin before tile blending) and `otter-core::ui_simplify`
   (4-stage simplification with `ui_simplify_containers` scanline spans and exact
   channel medians, rounded divider protection, `ui_simplify_ink` stroke recovery
   including faded text rows on flat paper,

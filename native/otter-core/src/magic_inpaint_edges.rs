@@ -314,7 +314,12 @@ impl Slant {
 
 /// Refine a textured guide only if no opposing profile was reliable. `out`
 /// begins at the known top-left corner. Both dimensions are bounded by LIMIT.
-pub(super) fn refine_texture(out: &mut [u8], pitch: usize, w: usize, h: usize) {
+pub(super) fn refine_texture(
+    out: &mut [u8],
+    pitch: usize,
+    w: usize,
+    h: usize,
+) -> Option<(Projection, i32)> {
     let mean = std::array::from_fn(|c| {
         let mut sum = 0;
         for x in 1..=w {
@@ -354,7 +359,7 @@ pub(super) fn refine_texture(out: &mut [u8], pitch: usize, w: usize, h: usize) {
     }
     // Reject flat or directionless texture before refining the winning slope.
     if worst < 48 || best.1 * 5 * count > total * 4 {
-        return;
+        return None;
     }
     let mut line = winner.expect("both axes searched");
     let d = line.drift;
@@ -387,7 +392,14 @@ pub(super) fn refine_texture(out: &mut [u8], pitch: usize, w: usize, h: usize) {
             100 - cost as i32
         };
         line.render(out, cap);
+        let axis = if line.across == 4 {
+            Projection::Horizontal
+        } else {
+            Projection::Vertical
+        };
+        return Some((axis, line.drift));
     }
+    None
 }
 
 #[cfg(test)]
@@ -429,7 +441,7 @@ mod tests {
             pixels[y * 200..][..3].fill(if band { 55 } else { 148 });
             pixels[y * 200 + 196..][..3].fill(if band { 85 } else { 163 });
         }
-        super::refine_texture(&mut pixels, 200, 48, 48);
+        let _ = super::refine_texture(&mut pixels, 200, 48, 48);
         assert!(pixels[(21 * 50 + 25) * 4] < 100, "crossing band lost");
         assert!(
             pixels[(38 * 50 + 25) * 4] >= 145,

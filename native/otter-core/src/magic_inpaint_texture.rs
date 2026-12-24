@@ -5,6 +5,11 @@ use super::{
     pixels, InpaintError, PixelRect,
 };
 
+#[path = "magic_inpaint_guide.rs"]
+mod guide;
+#[path = "magic_inpaint_relief.rs"]
+mod relief;
+
 const R: usize = 3;
 const STEP: usize = 4;
 const MARGIN: usize = 22;
@@ -252,83 +257,6 @@ fn best_tile(
     Some(best.1)
 }
 
-// Coarse-to-fine relaxation anchors the colour guide to the immediate known
-// perimeter instead of dragging a distant shadow across the entire patch.
-// The future accumulation buffer holds one simultaneous update and the initial
-// fit. No extra image-sized allocation or directional scan bias.
-fn relax_guide(
-    out: &mut [u8],
-    pitch: usize,
-    origin: usize,
-    target: PixelRect,
-    projected: bool,
-    scratch: &mut [[u32; 4]],
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(), InpaintError> {
-    let (w, h) = (target.width, target.height);
-    let keep_fit = !projected && w.max(h) <= DENSE_SIDE;
-    let steps: &[usize] = if projected {
-        &[2, 1]
-    } else if keep_fit {
-        &[16, 8, 4, 2, 1]
-    } else {
-        // On wider gaps the initial field can carry long streaks. Reach
-        // farther from the perimeter instead of mixing that fit back in.
-        &[32, 16, 8, 4, 2, 1]
-    };
-    for &step in steps {
-        if cancelled() {
-            return Err(InpaintError::Cancelled);
-        }
-        for y in 0..h {
-            let (up, down) = ((y + 1).min(step), (h - y).min(step));
-            for x in 0..w {
-                let (left, right) = ((x + 1).min(step), (w - x).min(step));
-                let i = (origin + y * pitch + x) * 4;
-                let state = &mut scratch[y * w + x];
-                if keep_fit && step == steps[0] {
-                    state[3] = u32::from_le_bytes(out[i..i + 4].try_into().unwrap());
-                }
-                // Non-uniform four-neighbour Laplace stencil: clamp each
-                // arm at the first known pixel and give shorter arms more weight.
-                let a = up * down * (up + down);
-                let b = left * right * (left + right);
-                let scale = a * (left + right) + b * (up + down);
-                for c in 0..3 {
-                    let k = i + c;
-                    let l = out[k - left * 4] as usize;
-                    let r = out[k + right * 4] as usize;
-                    let u = out[k - up * pitch * 4] as usize;
-                    let d = out[k + down * pitch * 4] as usize;
-                    let mean = if left == step && right == step && up == step && down == step {
-                        (l + r + u + d + 2) / 4
-                    } else {
-                        (a * (right * l + left * r) + b * (down * u + up * d) + scale / 2) / scale
-                    };
-                    let value = if projected {
-                        (mean + out[k] as usize).div_ceil(2)
-                    } else if keep_fit && step == 1 {
-                        // Keep some broad shading, but cap inherited streaks at 8 levels.
-                        let initial = state[3].to_le_bytes()[c] as usize;
-                        (3 * mean + initial.clamp(mean.saturating_sub(32), mean + 32) + 2) / 4
-                    } else {
-                        mean
-                    };
-                    state[c] = value as u32;
-                }
-            }
-        }
-        for (y, row) in scratch.chunks_exact(w).enumerate() {
-            let start = (origin + y * pitch) * 4;
-            for (p, s) in out[start..].chunks_exact_mut(4).zip(row) {
-                p[..3].copy_from_slice(&[s[0] as u8, s[1] as u8, s[2] as u8]);
-            }
-        }
-    }
-    scratch.fill([0; 4]);
-    Ok(())
-}
-
 // One pixel of deterministic jitter breaks up the regular four-pixel seams.
 // Even at opposite extrema adjacent centres are at most 6 apart for 7px tiles.
 // Clamp the last centre so its footprint always reaches the trailing edge.
@@ -368,7 +296,7 @@ pub(super) fn restore(
     }
     let mut sums = vec![[0u32; 4]; target.width * target.height];
     let origin = (target.y - rect.y) * rect.width + target.x - rect.x;
-    relax_guide(
+    guide::relax_guide(
         out, rect.width, origin, target, projected, &mut sums, cancelled,
     )?;
     if !projected {
@@ -376,12 +304,15 @@ pub(super) fn restore(
             return Err(InpaintError::Cancelled);
         }
         let corner = (origin - rect.width - 1) * 4;
-        super::edges::refine_texture(
+        let slant = super::edges::refine_texture(
             &mut out[corner..],
             rect.width * 4,
             target.width,
             target.height,
         );
+        if let Some(axis) = slant.filter(|_| large) {
+            relief::refine(src, size, out, rect, target, axis);
+        }
     }
     let mut above = [0; MAX_SIDE];
     for y in (0..target.height).step_by(STEP) {
