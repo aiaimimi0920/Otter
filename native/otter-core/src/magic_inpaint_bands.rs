@@ -77,12 +77,143 @@ impl Border<'_> {
                     })
         })
     }
+
+    // The first face must be mostly paper. Vote for a candidate; the full
+    // check below verifies it independently on all four sides.
+    fn paper(&self) -> Pixel {
+        let mut candidate = self.sample(0);
+        let mut votes = 0;
+        for k in 0..self.len {
+            let p = self.sample(k);
+            if votes == 0 {
+                candidate = p;
+            }
+            if candidate == p {
+                votes += 1;
+            } else {
+                votes -= 1;
+            }
+        }
+        candidate
+    }
+
+    fn far(&self, k: usize) -> Pixel {
+        self.at(self.origin + self.step * k + self.span * self.across)
+    }
+
+    // An entire 1px cell frame may lie immediately outside the selection.
+    // Do not drag it in: both rows behind each uniform edge must be paper.
+    fn framed(&self, paper: Pixel) -> bool {
+        let a = self.sample(0);
+        let b = self.far(0);
+        a[3] == 255
+            && b[3] == 255
+            && (0..self.len).all(|k| {
+                let i = self.origin + k * self.step;
+                let j = i + self.span * self.across;
+                self.sample(k) == a
+                    && self.far(k) == b
+                    && (1..=2).all(|d| {
+                        self.at(i - (1 + d) * self.across) == paper
+                            && self.at(j + d * self.across) == paper
+                    })
+            })
+    }
+
+    // Require exact paper on >= 2/3 of each 3px strip. At most 1/8 of an
+    // inner edge may be stray ink, and every rule needs six matching pixels.
+    fn form_rules(&self, paper: Pixel) -> Option<(usize, bool)> {
+        let (mut rules, mut run) = (0, 0);
+        let mut noise = [0, 0];
+        let mut ink = [0, 0];
+        for k in 0..self.len {
+            let i = self.origin + self.step * k;
+            let j = i + self.span * self.across;
+            let a = self.sample(k);
+            let b = self.far(k);
+            for d in 0..3 {
+                let pair = [
+                    self.at(i - (d + 1) * self.across),
+                    self.at(j + d * self.across),
+                ];
+                for side in 0..2 {
+                    if pair[side][3] != 255 {
+                        return None;
+                    }
+                    ink[side] += usize::from(pair[side] != paper);
+                }
+                if a != paper && b != paper && pair != [a, a] {
+                    return None;
+                }
+            }
+            if a != paper && b != paper {
+                rules += 1;
+                run += 1;
+                if run > 4 {
+                    return None;
+                }
+            } else {
+                run = 0;
+                noise[0] += usize::from(a != paper);
+                noise[1] += usize::from(b != paper);
+            }
+            if ink[0].max(ink[1]) > self.len
+                || rules * 4 > self.len
+                || noise[0] + noise[1] > self.len / 8
+                || (noise[0] != 0 && noise[1] != 0)
+            {
+                return None;
+            }
+        }
+        Some((rules, noise != [0, 0]))
+    }
+
+    fn form_sample(&self, k: usize, paper: Pixel) -> Pixel {
+        let p = self.sample(k);
+        if p != paper && p == self.far(k) {
+            p
+        } else {
+            paper
+        }
+    }
 }
 
+#[derive(Clone, Copy)]
 enum Pattern {
     Rows,
     Columns,
     Grid(Pixel),
+    Form(Pixel),
+    Cell(Pixel),
+}
+
+// Only the opaque Auto shortcut can override a complete profile, and
+// only to restore a missing rule from the other direction.
+fn form_pattern(
+    rows: &Border<'_>,
+    columns: &Border<'_>,
+    fallback: Option<Pattern>,
+) -> Option<Pattern> {
+    if fallback.is_none() {
+        let paper = rows.at(rows.origin - 2 * rows.across);
+        if paper[3] == 255 && rows.framed(paper) && columns.framed(paper) {
+            return Some(Pattern::Cell(paper));
+        }
+    }
+    let paper = if rows.len <= columns.len {
+        rows.paper()
+    } else {
+        columns.paper()
+    };
+    let (h, left_or_right) = rows.form_rules(paper)?;
+    let (v, top_or_bottom) = columns.form_rules(paper)?;
+    if (left_or_right && top_or_bottom)
+        || (matches!(fallback, Some(Pattern::Rows)) && v == 0)
+        || (matches!(fallback, Some(Pattern::Columns)) && h == 0)
+    {
+        return None;
+    }
+    Some(Pattern::Form(paper))
 }
 
 pub(super) struct Plan<'a> {
@@ -91,6 +222,7 @@ pub(super) struct Plan<'a> {
     rect: PixelRect,
     target: PixelRect,
     pattern: Pattern,
+    fallback: Option<Pattern>,
 }
 
 impl<'a> Plan<'a> {
@@ -121,10 +253,14 @@ impl<'a> Plan<'a> {
         };
         let dx = (target.x - rect.x).min(rect.right() - target.right());
         let dy = (target.y - rect.y).min(rect.bottom() - target.bottom());
-        let pattern = if dx >= 2 && rows.agrees() {
+        let row_match = dx >= 2 && rows.agrees();
+        let col_match = dy >= 2
+            && (!row_match || (engine == InpaintEngine::Auto && dy >= 3))
+            && columns.agrees();
+        let fallback = if row_match {
             // Preserve row priority for ambiguous fills and explicit engines.
             let grid = || {
-                if engine != InpaintEngine::Auto || dy < 3 || !columns.agrees() {
+                if !col_match {
                     return None;
                 }
                 let paper = rows.at(origin - pitch - 4);
@@ -134,18 +270,30 @@ impl<'a> Plan<'a> {
                 rows.sparse(paper)?;
                 Some(Pattern::Grid(paper))
             };
-            grid().unwrap_or(Pattern::Rows)
-        } else if dy >= 2 && columns.agrees() {
-            Pattern::Columns
+            Some(grid().unwrap_or(Pattern::Rows))
+        } else if col_match {
+            Some(Pattern::Columns)
         } else {
-            return None;
+            None
+        };
+        let form = if engine == InpaintEngine::Auto
+            && dx >= 3
+            && dy >= 3
+            && !(row_match && col_match)
+            && target.width.min(target.height) >= 12
+            && target.width.max(target.height) <= 4096
+        {
+            form_pattern(&rows, &columns, fallback)
+        } else {
+            None
         };
         Some(Self {
             rows,
             columns,
             rect,
             target,
-            pattern,
+            pattern: form.or(fallback)?,
+            fallback,
         })
     }
 
@@ -180,6 +328,12 @@ impl<'a> Plan<'a> {
             }
             let row = self.row(&mut out, y);
             match self.pattern {
+                Pattern::Cell(paper) => row.as_chunks_mut::<4>().0.fill(paper),
+                Pattern::Form(paper) => {
+                    row.as_chunks_mut::<4>()
+                        .0
+                        .fill(self.rows.form_sample(y, paper));
+                }
                 Pattern::Rows => row.as_chunks_mut::<4>().0.fill(self.rows.sample(y)),
                 Pattern::Columns => {
                     let i = self.columns.origin - self.columns.across;
@@ -199,6 +353,23 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if let Pattern::Form(paper) = self.pattern {
+            for x in 0..self.target.width {
+                let v = self.columns.form_sample(x, paper);
+                if v == paper {
+                    continue;
+                }
+                if cancelled() {
+                    return Err(InpaintError::Cancelled);
+                }
+                for y in 0..self.target.height {
+                    let p = &mut self.row(&mut out, y).as_chunks_mut::<4>().0[x];
+                    if contrast(v, paper) > contrast(*p, paper) {
+                        *p = v;
+                    }
+                }
+            }
+        }
         Ok(Some(InpaintPatch {
             rect: self.rect,
             pixels: Pixels::from_reserved(out, lease),
@@ -208,15 +379,139 @@ impl<'a> Plan<'a> {
 
     pub(super) fn paint_opaque(&self, out: &mut [u8]) {
         // Explicit engines and translucent selections keep legacy axis priority.
+        let Some(pattern) = &self.fallback else {
+            return;
+        };
         for y in 0..self.target.height {
             for (x, p) in self.row(out, y).chunks_exact_mut(4).enumerate() {
                 if p[3] == 255 {
-                    let sample = match self.pattern {
+                    let sample = match pattern {
                         Pattern::Columns => self.columns.sample(x),
                         _ => self.rows.sample(y),
                     };
                     p.copy_from_slice(&sample);
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{composite_patch, inpaint_region, MaskShape};
+    use super::*;
+
+    #[test]
+    fn neighboring_labels_do_not_erase_form_rules_or_tint_paper() {
+        let target = PixelRect {
+            x: 18,
+            y: 10,
+            width: 140,
+            height: 36,
+        };
+        for (case, rows, columns, left_ink, top_ink) in [
+            ("underline", true, false, true, false),
+            ("column", false, true, false, true),
+            ("table", true, true, true, true),
+            ("blank field", false, false, true, true),
+            ("cell corner", false, false, false, false),
+            ("inner frame", false, false, false, false),
+        ] {
+            for (paper, ink) in [
+                ([255, 255, 255, 255], [25, 25, 25, 255]),
+                ([45, 34, 23, 255], [240, 230, 220, 255]),
+            ] {
+                let mut template = Vec::new();
+                let mut source = Vec::new();
+                for y in 0..60 {
+                    for x in 0..180 {
+                        let label = (left_ink && x == 17 && y == 18)
+                            || (left_ink && (15..17).contains(&x) && (17..25).contains(&y))
+                            || (top_ink && (7..9).contains(&y) && (30..60).contains(&x));
+                        let frame = match case {
+                            "cell corner" => x == 158 || y == 46,
+                            "inner frame" => matches!(x, 17 | 158) || matches!(y, 9 | 46),
+                            _ => false,
+                        };
+                        let color = if frame || label || (columns && x == 100) {
+                            ink
+                        } else if rows && (39..41).contains(&y) {
+                            [144, 132, 121, 255]
+                        } else {
+                            paper
+                        };
+                        template.extend(color);
+                        source.extend(if (18..158).contains(&x) && (10..46).contains(&y) {
+                            [50, 70, 230, 255]
+                        } else {
+                            color
+                        });
+                    }
+                }
+                let patch = inpaint_region(
+                    &Pixels::from(source.clone()),
+                    (180, 60),
+                    &MaskShape::Rect(target),
+                    InpaintEngine::Auto,
+                    || false,
+                )
+                .unwrap();
+                composite_patch(&mut source, 180, &patch);
+                let wrong = source
+                    .chunks_exact(4)
+                    .zip(template.chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert_eq!(wrong, 0, "{case} on {paper:?}");
+                assert!(!patch.used_fmm, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn form_shortcut_rejects_conflicts_and_keeps_the_legacy_fallback() {
+        let target = PixelRect {
+            x: 3,
+            y: 3,
+            width: 32,
+            height: 26,
+        };
+        let rect = target.padded(3, (38, 32));
+        for case in ["offset", "stub", "alpha edge", "alpha field", "manual"] {
+            let mut src = vec![255; 38 * 32 * 4];
+            let mut set = |x: usize, y: usize, p: Pixel| {
+                let i = (y * 38 + x) * 4;
+                src[i..i + 4].copy_from_slice(&p);
+            };
+            let ink = [50, 60, 80, 255];
+            set(1, 10, ink);
+            set(12, 1, ink);
+            for x in 0..3 {
+                set(x, 18, ink);
+                if case != "stub" || x < 2 {
+                    set(35 + x, if case == "offset" { 19 } else { 18 }, ink);
+                }
+            }
+            if case == "alpha edge" {
+                set(12, 0, [0; 4]);
+            }
+            if case == "alpha field" {
+                set(12, 12, [0; 4]);
+            }
+            let engine = if case == "manual" {
+                InpaintEngine::UiGradient
+            } else {
+                InpaintEngine::Auto
+            };
+            let plan = Plan::detect(&src, 38, rect, target, engine);
+            if case == "alpha field" {
+                let plan = plan.unwrap();
+                assert!(plan.direct(&|| false).unwrap().is_none());
+                let mut dst = vec![255; src.len()];
+                plan.paint_opaque(&mut dst);
+                assert!(dst.iter().all(|&v| v == 255));
+            } else {
+                assert!(plan.is_none(), "{case}");
             }
         }
     }
