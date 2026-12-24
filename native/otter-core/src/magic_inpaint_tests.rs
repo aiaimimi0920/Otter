@@ -315,6 +315,131 @@ fn magic_inpaint_brush_continues_horizontal_bands_exactly() {
 }
 
 #[test]
+fn auto_preserves_vertical_dividers_and_grid_crossings_without_extending_stubs() {
+    let size = (96, 64);
+    let target = PixelRect {
+        x: 12,
+        y: 10,
+        width: 72,
+        height: 44,
+    };
+    for (name, vertical, horizontal, stub) in [
+        ("divider", true, false, false),
+        ("grid", true, true, false),
+        ("one sided", false, true, true),
+        ("short aligned ink", false, false, true),
+    ] {
+        let paper = [235, 238, 245, 255];
+        let clean = make_bgra(size, |x, y| {
+            if vertical && y == 7 && (53..60).contains(&x) {
+                // A nearby tree connector crosses one end of a divider.
+                [87, 94, 110, 255]
+            } else if (vertical
+                || (stub && ((8..10).contains(&y) || (!horizontal && (54..56).contains(&y)))))
+                && matches!(x, 25 | 53 | 54)
+            {
+                [65, 72, 88, 255]
+            } else if horizontal && matches!(y, 16 | 17 | 32 | 48) {
+                [155, 162, 176, 255]
+            } else {
+                paper
+            }
+        });
+        let mut dirty = clean.to_vec();
+        for y in target.y..target.bottom() {
+            dirty[(y * 96 + target.x) * 4..(y * 96 + target.right()) * 4]
+                .chunks_exact_mut(4)
+                .for_each(|p| p.copy_from_slice(&[0, 0, 255, 255]));
+        }
+        let source = Pixels::from(dirty.clone());
+        let patch = inpaint_region(
+            &source,
+            size,
+            &MaskShape::Rect(target),
+            InpaintEngine::Auto,
+            || false,
+        )
+        .unwrap();
+        composite_patch(&mut dirty, 96, &patch);
+        let changed = dirty
+            .chunks_exact(4)
+            .zip(clean.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(changed, 0, "{name}");
+        assert!(!patch.used_fmm, "{name}");
+    }
+}
+
+#[test]
+fn auto_band_shortcut_respects_alpha_explicit_engine_and_cancellation() {
+    let size = (80, 80);
+    let shape = MaskShape::Rect(PixelRect {
+        x: 5,
+        y: 5,
+        width: 70,
+        height: 70,
+    });
+    let stripes = |alpha| {
+        make_bgra(size, |x, y| {
+            if x == 40 && y == 40 {
+                [0, 0, 0, alpha]
+            } else if y % 2 == 0 {
+                [25, 25, 25, 255]
+            } else {
+                [220, 220, 220, 255]
+            }
+        })
+    };
+    let opaque = stripes(255);
+    let auto = inpaint_region(&opaque, size, &shape, InpaintEngine::Auto, || false).unwrap();
+    assert!(!auto.used_fmm);
+    let manual = inpaint_region(&opaque, size, &shape, InpaintEngine::TeleaFmm, || false).unwrap();
+    assert!(manual.used_fmm);
+    assert!(auto.pixels[..] == manual.pixels[..]);
+    let transparent =
+        inpaint_region(&stripes(96), size, &shape, InpaintEngine::Auto, || false).unwrap();
+    assert_eq!(transparent.pixels[(38 * 76 + 38) * 4 + 3], 96);
+    let calls = std::cell::Cell::new(0);
+    let result = inpaint_region(&opaque, size, &shape, InpaintEngine::Auto, || {
+        calls.set(calls.get() + 1);
+        calls.get() >= 3
+    });
+    assert_eq!(result.unwrap_err(), InpaintError::Cancelled);
+}
+
+#[test]
+fn auto_continues_bands_flush_with_each_canvas_edge() {
+    let size = (40, 40);
+    for (x, y) in [(0, 8), (24, 8), (8, 0), (8, 24)] {
+        let target = PixelRect {
+            x,
+            y,
+            width: 16,
+            height: 16,
+        };
+        let clean = make_bgra(size, |i, j| {
+            let v = if x == 8 { j } else { i } as u8;
+            [100, v * 4, 25, 255]
+        });
+        let mut merged = clean.to_vec();
+        for j in y..y + 16 {
+            merged[(j * 40 + x) * 4..(j * 40 + x + 16) * 4].fill(255);
+        }
+        let patch = inpaint_region(
+            &Pixels::from(merged.clone()),
+            size,
+            &MaskShape::Rect(target),
+            InpaintEngine::Auto,
+            || false,
+        )
+        .unwrap();
+        composite_patch(&mut merged, 40, &patch);
+        assert!(merged[..] == clean[..], "{target:?}");
+    }
+}
+
+#[test]
 fn magic_inpaint_rejects_a_selection_without_any_background() {
     let source = make_bgra((32, 32), |_, _| [0, 0, 255, 255]);
     let rect = PixelRect {

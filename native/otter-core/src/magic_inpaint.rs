@@ -6,6 +6,8 @@ use crate::{
     translation_color_fit::Field,
 };
 
+#[path = "magic_inpaint_bands.rs"]
+mod bands;
 #[path = "magic_inpaint_edges.rs"]
 mod edges;
 #[path = "magic_inpaint_fmm.rs"]
@@ -190,6 +192,15 @@ pub fn inpaint_region(
         return Err(InpaintError::Cancelled);
     }
     let (rect, mask) = rasterize_mask(shape, usize_size, &cancelled)?;
+    let bands = match shape {
+        MaskShape::Rect(target) => bands::Plan::detect(source, img_w, rect, *target, engine),
+        MaskShape::Brush { .. } => None,
+    };
+    if let (InpaintEngine::Auto, Some(plan)) = (engine, &bands) {
+        if let Some(patch) = plan.direct(&cancelled)? {
+            return Ok(patch);
+        }
+    }
     let mut patch = inpaint_with_mask(source, usize_size, rect, &mask, engine, &cancelled)?;
     // The surrounding field is sampled for repair, not part of the annotation. A new
     // brush stroke must never paint the original image over a previous repair.
@@ -201,7 +212,11 @@ pub fn inpaint_region(
             texture::restore(source, usize_size, out, rect, *target, &cancelled)?;
         }
     }
-    continue_bands(source, img_w, rect, &mask, out);
+    if let Some(plan) = bands {
+        plan.paint_opaque(out);
+    } else if matches!(shape, MaskShape::Brush { .. }) {
+        continue_brush_bands(source, img_w, rect, &mask, out);
+    }
     for (p, &m) in out.chunks_exact_mut(4).zip(&mask) {
         if m == 0 {
             p.fill(0);
@@ -212,7 +227,13 @@ pub fn inpaint_region(
 
 // Flat panels and ruled backgrounds can be recovered exactly. Require agreement on
 // both sides of every run along an axis; one accidental match must not stripe photos.
-fn continue_bands(source: &[u8], stride: usize, rect: PixelRect, mask: &[u8], out: &mut [u8]) {
+fn continue_brush_bands(
+    source: &[u8],
+    stride: usize,
+    rect: PixelRect,
+    mask: &[u8],
+    out: &mut [u8],
+) {
     let pixel = |i: usize| {
         let j = ((rect.y + i / rect.width) * stride + rect.x + i % rect.width) * 4;
         &source[j..j + 4]

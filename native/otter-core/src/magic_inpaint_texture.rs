@@ -6,6 +6,19 @@ const R: usize = 3;
 const STEP: usize = 4;
 const MARGIN: usize = 22;
 const MAX_SIDE: usize = 96;
+const MAX_COST: usize = 27 * 30 + 100;
+
+// Reuse the same nine samples for every guide position. Coordinates come
+// from the u32 canvas; retain raster order for deterministic tie breaking.
+struct Tile {
+    x: u32,
+    y: u32,
+    samples: [[u8; 3]; 9],
+}
+
+fn capacity(area: PixelRect) -> usize {
+    ((area.width - 2 * R).div_ceil(3)) * ((area.height - 2 * R).div_ceil(3))
+}
 
 pub(super) fn eligible(src: &[u8], rect: PixelRect, target: PixelRect) -> bool {
     if !(16..=MAX_SIDE).contains(&target.width)
@@ -64,8 +77,8 @@ pub(super) fn eligible(src: &[u8], rect: PixelRect, target: PixelRect) -> bool {
 }
 
 // Sparse, overlapping tiles keep the search bounded even on a large canvas.
-fn donors(src: &[u8], size: (usize, usize), target: PixelRect, area: PixelRect) -> Vec<usize> {
-    let mut tiles = Vec::with_capacity(area.width.div_ceil(3) * area.height.div_ceil(3));
+fn donors(src: &[u8], size: (usize, usize), target: PixelRect, area: PixelRect) -> Vec<Tile> {
+    let mut tiles = Vec::with_capacity(capacity(area));
     for y in (area.y + R..area.bottom() - R).step_by(3) {
         for x in (area.x + R..area.right() - R).step_by(3) {
             if x + R >= target.x
@@ -87,7 +100,11 @@ fn donors(src: &[u8], size: (usize, usize), target: PixelRect, area: PixelRect) 
                 })
             });
             if valid {
-                tiles.push((y * size.0 + x) * 4);
+                tiles.push(Tile {
+                    x: x as u32,
+                    y: y as u32,
+                    samples: samples(src, (y * size.0 + x) * 4, size.0),
+                });
             }
         }
     }
@@ -98,44 +115,51 @@ fn signature(index: usize, width: usize) -> [usize; 9] {
     std::array::from_fn(|k| index + ((k / 3) * width + k % 3) * 8 - (width + 1) * 8)
 }
 
+fn samples(src: &[u8], mid: usize, width: usize) -> [[u8; 3]; 9] {
+    signature(mid, width).map(|p| [src[p], src[p + 1], src[p + 2]])
+}
+
 fn best_tile(
-    src: &[u8],
     width: usize,
-    tiles: &[usize],
+    tiles: &[Tile],
     guide: &[u8],
     pitch: usize,
     mid: usize,
     neighbors: [usize; 2],
-) -> (usize, usize) {
-    let sample = signature(mid, pitch);
-    let mut best = (usize::MAX, 0);
-    for &i in tiles {
+) -> Option<usize> {
+    let sample = samples(guide, mid, pitch);
+    // Compute the expected source positions once per search, including
+    // the original row wrap when the left neighbour was near the right edge.
+    let expected = std::array::from_fn::<_, 2, _>(|k| {
+        let pos = neighbors[k] / 4 + STEP * [1, width][k];
+        (pos % width, pos / width)
+    });
+    let mut best = (MAX_COST + 1, None);
+    for tile in tiles {
+        let (x, y) = (tile.x as usize, tile.y as usize);
+        let i = (y * width + x) * 4;
         let mut cost = 0;
-        for (previous, shift) in neighbors.into_iter().zip([4, width * 4]) {
+        for (previous, (ex, ey)) in neighbors.into_iter().zip(expected) {
             if previous == 0 {
                 continue;
             }
-            let expected = previous + STEP * shift;
-            let delta = (i % (width * 4)).abs_diff(expected % (width * 4)) / 4
-                + (i / (width * 4)).abs_diff(expected / (width * 4));
+            let delta = x.abs_diff(ex) + y.abs_diff(ey);
             cost += delta.min(10) * 5;
             if previous == i {
                 cost += 160;
             }
         }
-        for (p, q) in signature(i, width).into_iter().zip(sample) {
-            cost += (0..3)
-                .map(|c| src[p + c].abs_diff(guide[q + c]) as usize)
-                .sum::<usize>();
+        for (p, q) in tile.samples.iter().zip(&sample) {
+            cost += (0..3).map(|c| p[c].abs_diff(q[c]) as usize).sum::<usize>();
             if cost >= best.0 {
                 break;
             }
         }
         if cost < best.0 {
-            best = (cost, i);
+            best = (cost, Some(i));
         }
     }
-    best
+    best.1
 }
 
 pub(super) fn restore(
@@ -148,8 +172,7 @@ pub(super) fn restore(
 ) -> Result<(), InpaintError> {
     let area = target.padded(MARGIN, size);
     let _lease = pixels::reserve(
-        area.width.div_ceil(3) * area.height.div_ceil(3) * size_of::<usize>()
-            + target.width * target.height * size_of::<[u32; 4]>(),
+        capacity(area) * size_of::<Tile>() + target.width * target.height * size_of::<[u32; 4]>(),
     )
     .ok_or(InpaintError::Budget)?;
     if cancelled() {
@@ -169,13 +192,12 @@ pub(super) fn restore(
         }
         for x in (0..target.width).step_by(STEP) {
             let mid = (origin + y * rect.width + x) * 4;
-            let (cost, from) =
-                best_tile(src, size.0, &tiles, out, rect.width, mid, [left, above[x]]);
-            if cost > 27 * 30 + 100 {
+            let Some(from) = best_tile(size.0, &tiles, out, rect.width, mid, [left, above[x]])
+            else {
                 left = 0;
                 above[x] = 0;
                 continue;
-            }
+            };
             left = from;
             above[x] = from;
             // Transfer fine variation, not the donor's overall tint. Correct
