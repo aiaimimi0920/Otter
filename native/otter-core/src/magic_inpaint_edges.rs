@@ -2,7 +2,7 @@
 //! only known border samples, never masked source colours.
 use super::{pixels, InpaintError, PixelRect};
 
-const LIMIT: usize = 128;
+pub(super) const LIMIT: usize = 128;
 type Sample = [u8; 3];
 
 fn distance(a: Sample, b: Sample) -> usize {
@@ -76,38 +76,6 @@ impl Profile {
         }
     }
 
-    fn reliable(&self, other: &Self, buf: &[u8], origin: usize, textured: bool) -> bool {
-        // Avoid smearing unrelated UI text across a panel. Both profiles need
-        // substantial variation and one axis must be a distinctly better match.
-        self.cost * 4 < other.cost * 3
-            && [
-                (&self.near, origin - 2 * self.across),
-                (&self.far, origin + (self.span + 1) * self.across),
-            ]
-            .into_iter()
-            .all(|(edge, start)| {
-                let mean = std::array::from_fn(|c| {
-                    (edge.iter().map(|p| p[c] as usize).sum::<usize>() / edge.len()) as u8
-                });
-                let contrast: usize = edge.iter().map(|&p| distance(p, mean)).sum();
-                // An isolated stroke touching only the inner border is not evidence
-                // of a continuing edge. Also leave smooth gradients to the field fit.
-                let noise: usize = edge
-                    .iter()
-                    .enumerate()
-                    .map(|(j, &p)| {
-                        let i = start + j * self.along;
-                        distance(p, [buf[i], buf[i + 1], buf[i + 2]])
-                    })
-                    .sum();
-                let variation: usize = edge.windows(2).map(|p| distance(p[0], p[1])).sum();
-                contrast > edge.len() * self.cost.max(30)
-                    && contrast > noise * 2
-                    && (variation * edge.len() < contrast * 14 || textured)
-                    && edge.windows(2).any(|p| distance(p[0], p[1]) > 20)
-            })
-    }
-
     fn render(&self, out: &mut [u8], origin: usize, textured: bool) {
         let den = self.span + 1;
         for u in 1..den {
@@ -152,6 +120,48 @@ impl Profile {
     }
 }
 
+// Exclusive matching cost limit: contrast > len * cost. Rejecting both axes
+// here avoids two quadratic path searches on smooth or unrelated borders.
+fn support(
+    buf: &[u8],
+    inner: usize,
+    outer: usize,
+    along: usize,
+    len: usize,
+    textured: bool,
+) -> usize {
+    let sample = |i| [buf[i], buf[i + 1], buf[i + 2]];
+    let mut sum = [0usize; 3];
+    let (mut variation, mut peak, mut noise) = (0, 0, 0);
+    let mut prev = sample(inner);
+    for j in 0..len {
+        let p = sample(inner + j * along);
+        let delta = distance(prev, p);
+        variation += delta;
+        peak = peak.max(delta);
+        noise += distance(p, sample(outer + j * along));
+        for c in 0..3 {
+            sum[c] += p[c] as usize;
+        }
+        prev = p;
+    }
+    if peak <= 20 {
+        return 0;
+    }
+    let mean = sum.map(|v| (v / len) as u8);
+    let contrast: usize = (0..len)
+        .map(|j| distance(sample(inner + j * along), mean))
+        .sum();
+    // An isolated stroke on the inner border alone does not support a crossing.
+    if contrast <= len * 30
+        || contrast <= noise * 2
+        || (!textured && variation * len >= contrast * 14)
+    {
+        return 0;
+    }
+    contrast.div_ceil(len)
+}
+
 /// True only when the guide now contains a supported directional projection.
 pub(super) fn continue_edges(
     out: &mut [u8],
@@ -161,29 +171,52 @@ pub(super) fn continue_edges(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<bool, InpaintError> {
     let (w, h) = (target.width, target.height);
+    // Texture eligibility already checked every alpha in this patch.
     if !(12..=LIMIT).contains(&w)
         || !(12..=LIMIT).contains(&h)
         || target.x - rect.x < 2
         || target.y - rect.y < 2
         || rect.right() - target.right() < 2
         || rect.bottom() - target.bottom() < 2
-        || out.chunks_exact(4).any(|p| p[3] != 255)
+        || (!textured && out.chunks_exact(4).any(|p| p[3] != 255))
     {
         return Ok(false);
     }
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
+    let pitch = rect.width * 4;
+    let origin = (target.y - rect.y) * pitch + (target.x - rect.x) * 4;
+    let limit = |span, len, across, along| {
+        let near = support(
+            out,
+            origin - across,
+            origin - 2 * across,
+            along,
+            len,
+            textured,
+        );
+        if near == 0 {
+            return 0;
+        }
+        let far = origin + span * across;
+        near.min(support(out, far, far + across, along, len, textured))
+    };
+    let x_limit = limit(w, h, 4, pitch);
+    let y_limit = limit(h, w, pitch, 4);
+    if x_limit == 0 && y_limit == 0 {
+        return Ok(false);
+    }
+    // Even when one candidate is ruled out its cost is still the reference
+    // for deciding whether the other direction is distinct enough.
     let max = w.max(h);
     let _lease = pixels::reserve(max * max + (w + h) * (6 + 4 * size_of::<usize>()))
         .ok_or(InpaintError::Budget)?;
-    let pitch = rect.width * 4;
-    let origin = (target.y - rect.y) * pitch + (target.x - rect.x) * 4;
     let horizontal = Profile::fit(out, origin, w, h, 4, pitch);
     let vertical = Profile::fit(out, origin, h, w, pitch, 4);
-    if horizontal.reliable(&vertical, out, origin, textured) {
+    if horizontal.cost < x_limit && horizontal.cost * 4 < vertical.cost * 3 {
         horizontal.render(out, origin, textured);
-    } else if vertical.reliable(&horizontal, out, origin, textured) {
+    } else if vertical.cost < y_limit && vertical.cost * 4 < horizontal.cost * 3 {
         vertical.render(out, origin, textured);
     } else {
         return Ok(false);
@@ -274,7 +307,7 @@ impl Slant {
 }
 
 /// Refine a textured guide only if no opposing profile was reliable. `out`
-/// begins at the known top-left corner. Both dimensions are bounded by 96.
+/// begins at the known top-left corner. Both dimensions are bounded by LIMIT.
 pub(super) fn refine_texture(out: &mut [u8], pitch: usize, w: usize, h: usize) {
     let mean = std::array::from_fn(|c| {
         let mut sum = 0;
@@ -329,12 +362,20 @@ pub(super) fn refine_texture(out: &mut [u8], pitch: usize, w: usize, h: usize) {
             }
         }
     }
-    // Require a third less disagreement than a typical direction. Limit
-    // colour shifts more tightly as the absolute mismatch grows.
+    // Longer chords accumulate more disagreement. Still require a quarter
+    // less than a typical direction and cap the correction on weaker matches.
     let cost = best.1;
-    if cost <= 78 && cost * 3 * count <= total * 2 {
+    let large = w.max(h) > super::texture::DENSE_SIDE;
+    let supported = if large {
+        cost <= 112 && cost * 4 * count <= total * 3
+    } else {
+        cost <= 78 && cost * 3 * count <= total * 2
+    };
+    if supported {
         // An axis-aligned band has two full supporting faces and no clipped rays.
-        let cap = if line.drift == 0 {
+        let cap = if large {
+            (144 - cost as i32).min(80)
+        } else if line.drift == 0 {
             80
         } else {
             100 - cost as i32
@@ -348,6 +389,28 @@ mod tests {
     use super::super::{
         composite_patch, inpaint_region, InpaintEngine, MaskShape, PixelRect, Pixels,
     };
+
+    #[test]
+    fn support_keeps_the_strict_contrast_threshold_and_rejects_isolated_ink() {
+        // Mean 120. Contrast is 3 * (12 * 20 + 1), so cost 60 still
+        // qualifies, but 61 does not. A flat outer row invalidates the edge.
+        let mut data = vec![120; 2 * 12 * 4];
+        for x in 0..12 {
+            let v = if x < 6 {
+                100
+            } else if x == 11 {
+                141
+            } else {
+                140
+            };
+            data[x * 4..][..3].fill(v);
+        }
+        assert_eq!(super::support(&data, 0, 48, 4, 12, false), 0);
+        data.copy_within(..48, 48);
+        assert_eq!(super::support(&data, 0, 48, 4, 12, false), 61);
+        data[44..47].fill(140);
+        assert_eq!(super::support(&data, 0, 48, 4, 12, false), 60);
+    }
 
     #[test]
     fn similar_flat_borders_do_not_overwrite_a_crossing_band() {
@@ -370,7 +433,7 @@ mod tests {
 
     #[test]
     fn clipped_rays_only_sample_the_perimeter_on_thin_selections() {
-        for (span, len) in [(97, 17), (17, 97)] {
+        for (span, len) in [(97, 17), (17, 97), (129, 17), (17, 129)] {
             let pitch = (span as usize + 1) * 4;
             let mut known = vec![45; pitch * (len as usize + 1)];
             for y in 1..len as usize {
@@ -401,44 +464,54 @@ mod tests {
 
     #[test]
     fn diagonal_texture_crossing_adjacent_sides_survives_erasure() {
+        for side in [40, 97, 128] {
+            for flip in [false, true] {
+                check_diagonal(side, flip);
+            }
+        }
+    }
+
+    fn check_diagonal(side: usize, flip: bool) {
+        let width = side + 56;
         let target = PixelRect {
             x: 28,
             y: 28,
-            width: 40,
-            height: 40,
+            width: side,
+            height: side,
         };
-        for flip in [false, true] {
-            let mut data = Vec::new();
-            for y in 0..96 {
-                for x in 0..96 {
-                    let u = if flip { 95 - x } else { x };
-                    let grain = ((u * 17 + y * 13 + u * y * 3) % 23) as u8;
-                    let value = if u + y < 90 { 60 } else { 168 } + grain;
-                    data.extend([value, value, value, 255]);
-                }
+        let mut data = Vec::new();
+        for y in 0..width {
+            for x in 0..width {
+                let u = if flip { width - 1 - x } else { x };
+                let grain = ((u * 17 + y * 13 + u * y * 3) % 23) as u8;
+                let value = if u + y < width - 6 { 60 } else { 168 } + grain;
+                data.extend([value, value, value, 255]);
             }
-            let clean = data.clone();
-            for y in 28..68 {
-                for x in 28..68 {
-                    let i = (y * 96 + x) * 4;
-                    data[i..i + 3].copy_from_slice(&[0, 0, 255]);
-                }
-            }
-            let patch = inpaint_region(
-                &Pixels::from(data.clone()),
-                (96, 96),
-                &MaskShape::Rect(target),
-                InpaintEngine::Auto,
-                || false,
-            )
-            .unwrap();
-            composite_patch(&mut data, 96, &patch);
-            let misses = data
-                .chunks_exact(4)
-                .zip(clean.chunks_exact(4))
-                .filter(|(a, b)| (a[0] < 125) != (b[0] < 125))
-                .count();
-            assert!(misses < 80, "flip={flip}: {misses} pixels on wrong side");
         }
+        let clean = data.clone();
+        for y in target.y..target.bottom() {
+            for x in target.x..target.right() {
+                let i = (y * width + x) * 4;
+                data[i..i + 3].copy_from_slice(&[0, 0, 255]);
+            }
+        }
+        let patch = inpaint_region(
+            &Pixels::from(data.clone()),
+            (width as u32, width as u32),
+            &MaskShape::Rect(target),
+            InpaintEngine::Auto,
+            || false,
+        )
+        .unwrap();
+        composite_patch(&mut data, width, &patch);
+        let misses = data
+            .chunks_exact(4)
+            .zip(clean.chunks_exact(4))
+            .filter(|(a, b)| (a[0] < 125) != (b[0] < 125))
+            .count();
+        assert!(
+            misses < 2 * side,
+            "side={side} flip={flip}: {misses} pixels on wrong side"
+        );
     }
 }

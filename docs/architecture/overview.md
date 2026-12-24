@@ -422,8 +422,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   (`magic_inpaint_bands` directly fills opaque Auto rectangles with matching
   border profiles, preserving supported grid crossings. Other selections use
   UI gradient fitting or bounded `512×512` Telea FMM, with `magic_inpaint_edges`
-  matching opposing borders and `magic_inpaint_texture` blending known exterior tiles
-  only for small opaque Auto rectangles with two-axis detail) and `otter-core::ui_simplify`
+  screening opposing borders before path matching and `magic_inpaint_texture` blending
+  exterior tiles only on opaque Auto rectangles with two-axis detail (16–128 px per
+  side). Above 96 px, sparse sampling and extra checks for smooth borders limit cost
+  and prevent copying texture across quiet backgrounds) and `otter-core::ui_simplify`
   (4-stage simplification with `ui_simplify_containers` scanline spans and exact
   channel medians, rounded divider protection, `ui_simplify_ink` stroke recovery
   including faded text rows on flat paper,
