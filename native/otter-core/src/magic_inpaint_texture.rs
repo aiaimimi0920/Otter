@@ -1,6 +1,9 @@
 //! Restore local detail on textured backgrounds. A guide from the field/edge
 //! fit controls colour and structure; donor tiles are strictly outside the mask.
-use super::{edges::LIMIT as MAX_SIDE, pixels, InpaintError, PixelRect};
+use super::{
+    edges::{Projection, LIMIT as MAX_SIDE},
+    pixels, InpaintError, PixelRect,
+};
 
 const R: usize = 3;
 const STEP: usize = 4;
@@ -223,14 +226,13 @@ fn best_tile(
         };
         for index in range {
             let tile = &tiles[index];
-            let diff = difference(&tile.samples, &sample);
-            if diff > best.0 {
+            // Reject overused stamps before computing their spatial penalties.
+            let mut cost = difference(&tile.samples, &sample) + usize::from(tile.uses.min(8)) * 16;
+            if cost > best.0 {
                 continue;
             }
             let (x, y) = (tile.x as usize, tile.y as usize);
             let i = (y * width + x) * 4;
-            // Discourage repeated stamps without excluding unique close matches.
-            let mut cost = usize::from(tile.uses.min(8)) * 16;
             for (previous, (ex, ey)) in neighbors.into_iter().zip(expected) {
                 if previous == 0 {
                     continue;
@@ -241,7 +243,6 @@ fn best_tile(
                     cost += 160;
                 }
             }
-            cost += diff;
             if (cost, i) < (best.0, best.1) {
                 best = (cost, i, Some(index));
             }
@@ -328,23 +329,31 @@ fn relax_guide(
     Ok(())
 }
 
+// One pixel of deterministic jitter breaks up the regular four-pixel seams.
+// Even at opposite extrema adjacent centres are at most 6 apart for 7px tiles.
+// Clamp the last centre so its footprint always reaches the trailing edge.
+fn shifted(pos: usize, len: usize, bits: u32) -> usize {
+    let min = if len - pos <= STEP { len - STEP } else { 0 };
+    (pos + (bits % 3) as usize)
+        .saturating_sub(1)
+        .clamp(min, len - 1)
+}
+
 pub(super) fn restore(
     src: &[u8],
     size: (usize, usize),
     out: &mut [u8],
     rect: PixelRect,
     target: PixelRect,
-    projected: bool,
+    projection: Option<Projection>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), InpaintError> {
+    let projected = projection.is_some();
+    let large = target.width.max(target.height) > DENSE_SIDE;
     let area = target.padded(MARGIN, size);
     // Thin the exterior grid, not the overlapping output tiles. Use the same
     // stride for the lease and for sampling even when the margin is clipped.
-    let spacing = if target.width.max(target.height) > DENSE_SIDE {
-        5
-    } else {
-        3
-    };
+    let spacing = if large { 6 } else { 3 };
     let _lease = pixels::reserve(
         capacity(area, spacing) * size_of::<Tile>()
             + target.width * target.height * size_of::<[u32; 4]>(),
@@ -380,18 +389,27 @@ pub(super) fn restore(
         if cancelled() {
             return Err(InpaintError::Cancelled);
         }
-        for x in (0..target.width).step_by(STEP) {
+        for gx in (0..target.width).step_by(STEP) {
+            // Neighbours belong to grid cells, not their shifted sample coordinates.
+            let (x, y) = if large {
+                let seed = ((gx + y * (MAX_SIDE + 1)) as u32).wrapping_mul(0x9e37_79b9);
+                (
+                    shifted(gx, target.width, seed >> 16),
+                    shifted(y, target.height, seed >> 24),
+                )
+            } else {
+                (gx, y)
+            };
             let mid = (origin + y * rect.width + x) * 4;
-            let Some(from) = best_tile(size.0, &mut tiles, out, rect.width, mid, [left, above[x]])
+            let Some(from) = best_tile(size.0, &mut tiles, out, rect.width, mid, [left, above[gx]])
             else {
                 left = 0;
-                above[x] = 0;
+                above[gx] = 0;
                 continue;
             };
             left = from;
-            above[x] = from;
-            // Transfer fine variation, not the donor's overall tint. Correct
-            // three fifths of its mean offset to keep some coarse detail too.
+            above[gx] = from;
+            // Correct 9/10 of the mean tint on the sparser donor grid, 3/5 otherwise.
             let mut bias = [0i32; 3];
             let mut mean = [0i32; 3];
             for (p, q) in signature(from, size.0)
@@ -403,6 +421,8 @@ pub(super) fn restore(
                     bias[c] += i32::from(out[q + c]) - i32::from(src[p + c]);
                 }
             }
+            let mean = mean.map(|v| v / 9);
+            let bias = bias.map(|v| v / if large { 10 } else { 15 });
             for ty in y.saturating_sub(R)..=(y + R).min(target.height - 1) {
                 for tx in x.saturating_sub(R)..=(x + R).min(target.width - 1) {
                     let index =
@@ -414,9 +434,9 @@ pub(super) fn restore(
                         let v = i32::from(src[index + c]);
                         // Restore contrast lost to overlapping tiles, without
                         // amplifying a strong edge or transferring a colour cast.
-                        let detail =
-                            ((v - mean[c] / 9) / if projected { 3 } else { 2 }).clamp(-9, 9);
-                        sum[c] += weight * (v + detail + bias[c] / 15).clamp(0, 255) as u32;
+                        let delta = v - mean[c];
+                        let detail = if projected { delta / 3 } else { delta / 2 }.clamp(-9, 9);
+                        sum[c] += weight * (v + detail + bias[c]).clamp(0, 255) as u32;
                     }
                     sum[3] += weight;
                 }
@@ -434,12 +454,85 @@ pub(super) fn restore(
             let tile = (sum[c] + sum[3] / 2) / sum[3];
             let guide = u32::from(out[i + c]);
             // Limit colour drift when a matching tile only covers part of an edge.
-            let weight = 85u32.saturating_sub(guide.abs_diff(tile)).clamp(10, 65);
-            let weight = if rim { weight / 2 } else { weight };
+            let limit = if large { 80u32 } else { 85 };
+            let mut weight = limit.saturating_sub(guide.abs_diff(tile)).clamp(10, 65);
+            if rim {
+                weight /= if large { 4 } else { 2 };
+            }
             out[i + c] = ((tile * weight + guide * (80 - weight) + 40) / 80) as u8;
         }
     }
+    if let Some(axis) = projection.filter(|_| large) {
+        if cancelled() {
+            return Err(InpaintError::Cancelled);
+        }
+        align_lines(out, origin * 4, rect.width * 4, target, axis);
+    }
     Ok(())
+}
+
+// Restore narrow stripes (e.g. ripples) lost to path warping and tile blending.
+// Read only the known three-pixel halo on the two faces chosen by the edge fit.
+fn align_lines(out: &mut [u8], origin: usize, pitch: usize, target: PixelRect, axis: Projection) {
+    let (span, len, across, along) = match axis {
+        Projection::Horizontal => (target.width, target.height, 4, pitch),
+        Projection::Vertical => (target.height, target.width, pitch, 4),
+    };
+    let den = span + 1;
+    let ends = |v: usize| {
+        let a = origin + v * along - across;
+        (a, a + den * across)
+    };
+    let (mut start, mut peak) = (0, (0, 0usize));
+    for v in 0..=len {
+        if v < len {
+            let (a, b) = ends(v);
+            let diff = |p: usize, q: usize| {
+                (0..3)
+                    .map(|c| usize::from(out[p + c].abs_diff(out[q + c])))
+                    .sum::<usize>()
+            };
+            if diff(a, b) <= 288
+                && diff(a, a - across) + diff(a - across, a - 2 * across) <= 18
+                && diff(b, b + across) + diff(b + across, b + 2 * across) <= 18
+            {
+                if v > start {
+                    // The weaker end must still show a strong change of the same sign.
+                    let delta = |p: usize| {
+                        (0..3)
+                            .map(|c| i32::from(out[p + c]) - i32::from(out[p + c - along]))
+                            .sum::<i32>()
+                    };
+                    let (l, r) = (delta(a), delta(b));
+                    let strength = l.min(r).max(-l.max(r));
+                    if strength > peak.0 {
+                        peak = (strength, v);
+                    }
+                }
+                continue;
+            }
+        }
+        if peak.0 >= 45 && v - start >= 6 {
+            // Do not flatten distant parts of the projection. Feather both ends.
+            let lo = start.max(peak.1.saturating_sub(12));
+            let hi = v.min(peak.1 + 13);
+            for j in lo..hi {
+                let (a, b) = ends(j);
+                let weight = (j - lo + 1).min(hi - j).min(4);
+                for u in 1..den {
+                    for c in 0..3 {
+                        let i = a + u * across + c;
+                        let value =
+                            (out[a + c] as usize * (den - u) + out[b + c] as usize * u + den / 2)
+                                / den;
+                        out[i] = ((out[i] as usize * (4 - weight) + value * weight + 2) / 4) as u8;
+                    }
+                }
+            }
+        }
+        start = v + 1;
+        peak = (0, 0);
+    }
 }
 
 #[cfg(test)]

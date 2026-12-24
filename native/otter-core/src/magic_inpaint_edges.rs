@@ -162,14 +162,19 @@ fn support(
     contrast.div_ceil(len)
 }
 
-/// True only when the guide now contains a supported directional projection.
+/// Only the selected pair of faces can support later fine-line restoration.
+pub(super) enum Projection {
+    Horizontal,
+    Vertical,
+}
+
 pub(super) fn continue_edges(
     out: &mut [u8],
     rect: PixelRect,
     target: PixelRect,
     textured: bool,
     cancelled: &dyn Fn() -> bool,
-) -> Result<bool, InpaintError> {
+) -> Result<Option<Projection>, InpaintError> {
     let (w, h) = (target.width, target.height);
     // Texture eligibility already checked every alpha in this patch.
     if !(12..=LIMIT).contains(&w)
@@ -180,7 +185,7 @@ pub(super) fn continue_edges(
         || rect.bottom() - target.bottom() < 2
         || (!textured && out.chunks_exact(4).any(|p| p[3] != 255))
     {
-        return Ok(false);
+        return Ok(None);
     }
     if cancelled() {
         return Err(InpaintError::Cancelled);
@@ -205,7 +210,7 @@ pub(super) fn continue_edges(
     let x_limit = limit(w, h, 4, pitch);
     let y_limit = limit(h, w, pitch, 4);
     if x_limit == 0 && y_limit == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     // Even when one candidate is ruled out its cost is still the reference
     // for deciding whether the other direction is distinct enough.
@@ -216,12 +221,13 @@ pub(super) fn continue_edges(
     let vertical = Profile::fit(out, origin, h, w, pitch, 4);
     if horizontal.cost < x_limit && horizontal.cost * 4 < vertical.cost * 3 {
         horizontal.render(out, origin, textured);
+        Ok(Some(Projection::Horizontal))
     } else if vertical.cost < y_limit && vertical.cost * 4 < horizontal.cost * 3 {
         vertical.render(out, origin, textured);
+        Ok(Some(Projection::Vertical))
     } else {
-        return Ok(false);
+        Ok(None)
     }
-    Ok(true)
 }
 
 // A line may enter and leave through adjacent sides, where the opposing
