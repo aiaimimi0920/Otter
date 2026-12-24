@@ -1,5 +1,5 @@
-//! Continue sloping edges through small opaque rectangular erasures. Match the
-//! two opposing *known* borders in order, without reading masked source colours.
+//! Continue sloping edges through small opaque rectangular erasures using
+//! only known border samples, never masked source colours.
 use super::{pixels, InpaintError, PixelRect};
 
 const LIMIT: usize = 128;
@@ -189,4 +189,256 @@ pub(super) fn continue_edges(
         return Ok(false);
     }
     Ok(true)
+}
+
+// A line may enter and leave through adjacent sides, where the opposing
+// profiles above have no match. Work in a transposable coordinate system:
+// u goes from 0 to span, v from 0 to len, including the known perimeter.
+#[derive(Clone, Copy)]
+struct Slant {
+    span: i32,
+    len: i32,
+    across: usize,
+    along: usize,
+    drift: i32,
+}
+
+impl Slant {
+    // Project a virtual intercept onto the first real border it hits.
+    fn endpoint(self, v: i32, far: bool) -> (i32, usize) {
+        let side = v.clamp(0, self.len);
+        let inset = if v == side {
+            0
+        } else {
+            // A parallel line cannot leave its face, so drift is nonzero here.
+            let slope = self.drift.abs();
+            ((side - v).abs() * self.span + slope / 2) / slope
+        };
+        let u = if far { self.span - inset } else { inset };
+        (u, u as usize * self.across + side as usize * self.along)
+    }
+
+    fn score(self, src: &[u8], mean: [usize; 3]) -> (usize, usize) {
+        let (mut sum, mut contrast, mut count) = (0, 0, 0);
+        for v in -self.drift.max(0)..=self.len - self.drift.min(0) {
+            let (l, a) = self.endpoint(v, false);
+            let (r, b) = self.endpoint(v + self.drift, true);
+            // A short chord across a corner represents fewer unknown pixels.
+            let weight = (r - l).max(0) as usize;
+            count += weight;
+            for c in 0..3 {
+                let (x, y) = (src[a + c] as usize, src[b + c] as usize);
+                sum += weight * x.abs_diff(y);
+                contrast += weight * (x + y).abs_diff(2 * mean[c]);
+            }
+        }
+        // Similar flat endpoints can otherwise beat a band crossing the other
+        // faces. Reward contrast shared by both ends, not a single bright end.
+        // The floor limits the influence of noise in low-contrast regions.
+        let rank = sum * 256 / (128 * count + contrast);
+        (rank, (sum + count / 2) / count)
+    }
+
+    fn sample(self, src: &[u8], u: i32, v: i32) -> [i32; 3] {
+        let (l, a) = self.endpoint(v, false);
+        let (r, b) = self.endpoint(v + self.drift, true);
+        let n = (r - l).max(1);
+        let weight = (u - l).clamp(0, n) * 256 / n;
+        std::array::from_fn(|c| {
+            ((256 - weight) * i32::from(src[a + c]) + weight * i32::from(src[b + c]) + 128) / 256
+        })
+    }
+
+    fn render(self, out: &mut [u8], cap: i32) {
+        for u in 1..self.span {
+            // Adjacent pixels share one ray. The fractional shift is constant
+            // for this whole scanline, including when the slope is negative.
+            let shift = -u * self.drift;
+            let start = shift.div_euclid(self.span) + 1;
+            let frac = shift.rem_euclid(self.span) * 256 / self.span;
+            let mut prev = self.sample(out, u, start);
+            for v in 1..self.len {
+                let next = self.sample(out, u, start + v);
+                let dst = u as usize * self.across + v as usize * self.along;
+                // Keep the relaxed guide at weakly supported lateral seams.
+                let depth = v.min(self.len - v).min(7);
+                for c in 0..3 {
+                    let estimate = (prev[c] * (256 - frac) + next[c] * frac + 128) / 256;
+                    let base = i32::from(out[dst + c]);
+                    out[dst + c] = (base + (estimate - base).clamp(-cap, cap) * depth / 8) as u8;
+                }
+                prev = next;
+            }
+        }
+    }
+}
+
+/// Refine a textured guide only if no opposing profile was reliable. `out`
+/// begins at the known top-left corner. Both dimensions are bounded by 96.
+pub(super) fn refine_texture(out: &mut [u8], pitch: usize, w: usize, h: usize) {
+    let mean = std::array::from_fn(|c| {
+        let mut sum = 0;
+        for x in 1..=w {
+            sum += out[x * 4 + c] as usize + out[(h + 1) * pitch + x * 4 + c] as usize;
+        }
+        for y in 1..=h {
+            sum += out[y * pitch + c] as usize + out[y * pitch + (w + 1) * 4 + c] as usize;
+        }
+        sum / (2 * (w + h))
+    });
+    let mut winner = None;
+    let mut best = (usize::MAX, usize::MAX);
+    let (mut worst, mut total, mut count) = (0, 0, 0);
+    for (span, len, across, along) in [(w + 1, h + 1, 4, pitch), (h + 1, w + 1, pitch, 4)] {
+        let span = span as i32;
+        // Include both exact axes even when the coarse grid straddles zero.
+        for drift in (-span..=span)
+            .step_by(3)
+            .chain((span % 3 != 0).then_some(0))
+        {
+            let line = Slant {
+                span,
+                len: len as i32,
+                across,
+                along,
+                drift,
+            };
+            let score = line.score(out, mean);
+            worst = worst.max(score.1);
+            total += score.1;
+            count += 1;
+            if score < best {
+                best = score;
+                winner = Some(line);
+            }
+        }
+    }
+    // Reject flat or directionless texture before refining the winning slope.
+    if worst < 48 || best.1 * 5 * count > total * 4 {
+        return;
+    }
+    let mut line = winner.expect("both axes searched");
+    let d = line.drift;
+    for drift in [d - 2, d - 1, d + 1, d + 2] {
+        if drift.abs() <= line.span {
+            let alt = Slant { drift, ..line };
+            let score = alt.score(out, mean);
+            if score < best {
+                line = alt;
+                best = score;
+            }
+        }
+    }
+    // Require a third less disagreement than a typical direction. Limit
+    // colour shifts more tightly as the absolute mismatch grows.
+    let cost = best.1;
+    if cost <= 78 && cost * 3 * count <= total * 2 {
+        // An axis-aligned band has two full supporting faces and no clipped rays.
+        let cap = if line.drift == 0 {
+            80
+        } else {
+            100 - cost as i32
+        };
+        line.render(out, cap);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        composite_patch, inpaint_region, InpaintEngine, MaskShape, PixelRect, Pixels,
+    };
+
+    #[test]
+    fn similar_flat_borders_do_not_overwrite_a_crossing_band() {
+        let mut pixels = vec![150; 50 * 50 * 4];
+        for x in 0..50 {
+            pixels[(49 * 50 + x) * 4..][..3].fill(165);
+        }
+        for y in 1..49 {
+            let band = (12..32).contains(&y);
+            pixels[y * 200..][..3].fill(if band { 55 } else { 148 });
+            pixels[y * 200 + 196..][..3].fill(if band { 85 } else { 163 });
+        }
+        super::refine_texture(&mut pixels, 200, 48, 48);
+        assert!(pixels[(21 * 50 + 25) * 4] < 100, "crossing band lost");
+        assert!(
+            pixels[(38 * 50 + 25) * 4] >= 145,
+            "band leaked into background"
+        );
+    }
+
+    #[test]
+    fn clipped_rays_only_sample_the_perimeter_on_thin_selections() {
+        for (span, len) in [(97, 17), (17, 97)] {
+            let pitch = (span as usize + 1) * 4;
+            let mut known = vec![45; pitch * (len as usize + 1)];
+            for y in 1..len as usize {
+                known[y * pitch + 4..(y + 1) * pitch - 4].fill(200);
+            }
+            for drift in -span..=span {
+                let line = super::Slant {
+                    span,
+                    len,
+                    across: 4,
+                    along: pitch,
+                    drift,
+                };
+                assert_eq!(line.score(&known, [45; 3]), (0, 0));
+                for u in 1..span {
+                    let start = (-u * drift).div_euclid(span) + 1;
+                    for v in start..start + len {
+                        assert_eq!(
+                            line.sample(&known, u, v),
+                            [45; 3],
+                            "{span}/{len}/{drift}/{u}/{v}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn diagonal_texture_crossing_adjacent_sides_survives_erasure() {
+        let target = PixelRect {
+            x: 28,
+            y: 28,
+            width: 40,
+            height: 40,
+        };
+        for flip in [false, true] {
+            let mut data = Vec::new();
+            for y in 0..96 {
+                for x in 0..96 {
+                    let u = if flip { 95 - x } else { x };
+                    let grain = ((u * 17 + y * 13 + u * y * 3) % 23) as u8;
+                    let value = if u + y < 90 { 60 } else { 168 } + grain;
+                    data.extend([value, value, value, 255]);
+                }
+            }
+            let clean = data.clone();
+            for y in 28..68 {
+                for x in 28..68 {
+                    let i = (y * 96 + x) * 4;
+                    data[i..i + 3].copy_from_slice(&[0, 0, 255]);
+                }
+            }
+            let patch = inpaint_region(
+                &Pixels::from(data.clone()),
+                (96, 96),
+                &MaskShape::Rect(target),
+                InpaintEngine::Auto,
+                || false,
+            )
+            .unwrap();
+            composite_patch(&mut data, 96, &patch);
+            let misses = data
+                .chunks_exact(4)
+                .zip(clean.chunks_exact(4))
+                .filter(|(a, b)| (a[0] < 125) != (b[0] < 125))
+                .count();
+            assert!(misses < 80, "flip={flip}: {misses} pixels on wrong side");
+        }
+    }
 }

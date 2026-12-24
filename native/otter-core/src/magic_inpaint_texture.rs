@@ -7,14 +7,15 @@ const STEP: usize = 4;
 const MARGIN: usize = 22;
 const MAX_SIDE: usize = 96;
 const MAX_COST: usize = 27 * 30 + 100;
+const SEARCH_BATCH: usize = 24;
 
-// Reuse the same nine samples for every guide position. Coordinates come
-// from the u32 canvas; retain raster order for deterministic tie breaking.
+// The last five signature bytes are zero, so two full 16-byte comparisons
+// have exactly the same cost as the original nine RGB samples.
 struct Tile {
     x: u32,
     y: u32,
-    samples: [[u8; 3]; 9],
-    totals: [u16; 3],
+    samples: [u8; 32],
+    total: u16,
     uses: u16,
 }
 
@@ -106,13 +107,14 @@ fn donors(src: &[u8], size: (usize, usize), target: PixelRect, area: PixelRect) 
                 tiles.push(Tile {
                     x: x as u32,
                     y: y as u32,
-                    totals: row_totals(&samples),
+                    total: total(&samples),
                     samples,
                     uses: 0,
                 });
             }
         }
     }
+    tiles.sort_unstable_by_key(|t| t.total);
     tiles
 }
 
@@ -120,18 +122,39 @@ fn signature(index: usize, width: usize) -> [usize; 9] {
     std::array::from_fn(|k| index + ((k / 3) * width + k % 3) * 8 - (width + 1) * 8)
 }
 
-fn samples(src: &[u8], mid: usize, width: usize) -> [[u8; 3]; 9] {
-    signature(mid, width).map(|p| [src[p], src[p + 1], src[p + 2]])
+fn samples(src: &[u8], mid: usize, width: usize) -> [u8; 32] {
+    let mut result = [0; 32];
+    for (dst, p) in result.chunks_exact_mut(3).zip(signature(mid, width)) {
+        dst.copy_from_slice(&src[p..p + 3]);
+    }
+    result
 }
 
-fn row_totals(samples: &[[u8; 3]; 9]) -> [u16; 3] {
-    std::array::from_fn(|k| {
-        samples[k * 3..k * 3 + 3]
-            .iter()
-            .flatten()
-            .map(|&v| u16::from(v))
-            .sum()
-    })
+fn total(samples: &[u8; 32]) -> u16 {
+    samples.iter().map(|&v| u16::from(v)).sum()
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[inline]
+fn difference(a: &[u8; 32], b: &[u8; 32]) -> usize {
+    use std::arch::x86_64::*;
+    // SAFETY: SSE2 is enabled at compile time; both unaligned reads are
+    // fully within each 32-byte array. The four partial sums fit in u16.
+    unsafe {
+        let score = |i| {
+            _mm_sad_epu8(
+                _mm_loadu_si128(a.as_ptr().add(i).cast()),
+                _mm_loadu_si128(b.as_ptr().add(i).cast()),
+            )
+        };
+        let pair = _mm_add_epi64(score(0), score(16));
+        _mm_cvtsi128_si32(_mm_add_epi64(pair, _mm_srli_si128::<8>(pair))) as usize
+    }
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+fn difference(a: &[u8; 32], b: &[u8; 32]) -> usize {
+    (0..32).map(|i| usize::from(a[i].abs_diff(b[i]))).sum()
 }
 
 fn best_tile(
@@ -143,53 +166,69 @@ fn best_tile(
     neighbors: [usize; 2],
 ) -> Option<usize> {
     let sample = samples(guide, mid, pitch);
-    let totals = row_totals(&sample);
+    let target = total(&sample);
     // Compute the expected source positions once per search, including
     // the original row wrap when the left neighbour was near the right edge.
     let expected = std::array::from_fn::<_, 2, _>(|k| {
         let pos = neighbors[k] / 4 + STEP * [1, width][k];
         (pos % width, pos / width)
     });
-    let mut best = (MAX_COST + 1, None);
-    for (index, tile) in tiles.iter().enumerate() {
-        // A row's absolute sum difference cannot exceed the sum of its
-        // absolute differences. Reject losers before scoring all 27 channels.
-        let bound = (0..3)
-            .map(|k| usize::from(tile.totals[k].abs_diff(totals[k])))
-            .sum::<usize>();
-        if bound >= best.0 {
-            continue;
+    // Visit contiguous batches outwards from the nearest sum. The difference
+    // of sums bounds the RGB cost from below; equality still needs a raster tie-break.
+    let split = tiles.partition_point(|t| t.total < target);
+    let (mut lo, mut hi) = (split, split);
+    let mut best = (MAX_COST, usize::MAX, None);
+    while lo > 0 || hi < tiles.len() {
+        let left = if lo > 0 {
+            target - tiles[lo - 1].total
+        } else {
+            u16::MAX
+        };
+        let right = if hi < tiles.len() {
+            tiles[hi].total - target
+        } else {
+            u16::MAX
+        };
+        if usize::from(left.min(right)) > best.0 {
+            break;
         }
-        let (x, y) = (tile.x as usize, tile.y as usize);
-        let i = (y * width + x) * 4;
-        // Discourage repeated stamps without excluding unique close matches.
-        let mut cost = usize::from(tile.uses.min(8)) * 16;
-        for (previous, (ex, ey)) in neighbors.into_iter().zip(expected) {
-            if previous == 0 {
+        let range = if left <= right {
+            let end = lo;
+            lo = lo.saturating_sub(SEARCH_BATCH);
+            lo..end
+        } else {
+            let start = hi;
+            hi = (hi + SEARCH_BATCH).min(tiles.len());
+            start..hi
+        };
+        for index in range {
+            let tile = &tiles[index];
+            let diff = difference(&tile.samples, &sample);
+            if diff > best.0 {
                 continue;
             }
-            let delta = x.abs_diff(ex) + y.abs_diff(ey);
-            cost += delta.min(10) * 5;
-            if previous == i {
-                cost += 160;
+            let (x, y) = (tile.x as usize, tile.y as usize);
+            let i = (y * width + x) * 4;
+            // Discourage repeated stamps without excluding unique close matches.
+            let mut cost = usize::from(tile.uses.min(8)) * 16;
+            for (previous, (ex, ey)) in neighbors.into_iter().zip(expected) {
+                if previous == 0 {
+                    continue;
+                }
+                let delta = x.abs_diff(ex) + y.abs_diff(ey);
+                cost += delta.min(10) * 5;
+                if previous == i {
+                    cost += 160;
+                }
+            }
+            cost += diff;
+            if (cost, i) < (best.0, best.1) {
+                best = (cost, i, Some(index));
             }
         }
-        if bound + cost >= best.0 {
-            continue;
-        }
-        // A single contiguous reduction can vectorize; 27 * 255 fits in u16.
-        let left = tile.samples.as_flattened();
-        let right = sample.as_flattened();
-        cost += (0..27)
-            .map(|c| u16::from(left[c].abs_diff(right[c])))
-            .sum::<u16>() as usize;
-        if cost < best.0 {
-            best = (cost, Some((index, i)));
-        }
     }
-    let (index, offset) = best.1?;
-    tiles[index].uses += 1;
-    Some(offset)
+    tiles[best.2?].uses += 1;
+    Some(best.1)
 }
 
 // Coarse-to-fine relaxation anchors the colour guide to the immediate known
@@ -286,6 +325,18 @@ pub(super) fn restore(
     relax_guide(
         out, rect.width, origin, target, projected, &mut sums, cancelled,
     )?;
+    if !projected {
+        if cancelled() {
+            return Err(InpaintError::Cancelled);
+        }
+        let corner = (origin - rect.width - 1) * 4;
+        super::edges::refine_texture(
+            &mut out[corner..],
+            rect.width * 4,
+            target.width,
+            target.height,
+        );
+    }
     let mut above = [0; MAX_SIDE];
     for y in (0..target.height).step_by(STEP) {
         let mut left = 0;
@@ -357,21 +408,60 @@ pub(super) fn restore(
 #[cfg(test)]
 mod tests {
     use super::super::{inpaint_region, InpaintEngine, MaskShape, PixelRect, Pixels};
-    use super::{best_tile, row_totals, Tile};
+    use super::{best_tile, total, Tile};
+
+    #[test]
+    fn search_matches_scalar_cost_and_keeps_ties_across_batches() {
+        let guide = [128; 5 * 5 * 4];
+        let target = super::samples(&guide, 12 * 4, 5);
+        let mut tiles = Vec::new();
+        for x in 0..96 {
+            let mut samples = target;
+            for (i, pair) in samples[..26].chunks_exact_mut(2).enumerate() {
+                let delta = (16 + (x * 53 + i * 71) % 112) as u8;
+                pair.copy_from_slice(&[128 - delta, 128 + delta]);
+            }
+            samples[26] = if x % 2 == 0 { 127 } else { 129 };
+            if x == 4 || x == 80 {
+                samples[..27].fill(if x == 4 { 129 } else { 127 });
+            }
+            let scalar: usize = samples[..27]
+                .iter()
+                .map(|v| usize::from(v.abs_diff(128)))
+                .sum();
+            assert_eq!(super::difference(&samples, &target), scalar, "x={x}");
+            tiles.push(Tile {
+                x: x as u32,
+                y: 4,
+                total: total(&samples),
+                samples,
+                uses: 0,
+            });
+        }
+        tiles.sort_unstable_by_key(|t| t.total);
+        // The darker match is visited first. The equally distant brighter match
+        // has the lower source offset and must still be considered.
+        assert_eq!(
+            best_tile(96, &mut tiles, &guide, 5, 48, [0, 0]),
+            Some((4 * 96 + 4) * 4)
+        );
+    }
 
     #[test]
     fn equally_good_donors_rotate_but_a_mismatched_tile_is_never_forced() {
         let tile = |x, value| {
-            let samples = [[value; 3]; 9];
+            let mut samples = [0; 32];
+            samples[..27].fill(value);
             Tile {
                 x,
                 y: 4,
                 samples,
-                totals: row_totals(&samples),
+                total: total(&samples),
                 uses: 0,
             }
         };
-        let mut tiles = [tile(4, 100), tile(12, 100), tile(20, 180)];
+        // An unstable sort can put equal sums in reverse raster order.
+        let mut tiles = [tile(12, 100), tile(4, 100), tile(20, 180)];
         let guide = [100; 5 * 5 * 4];
         for x in [4, 12, 4, 12] {
             assert_eq!(
