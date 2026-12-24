@@ -2,6 +2,104 @@
 use super::*;
 
 #[test]
+fn f2_refills_erased_number_at_original_baseline_without_changing_profiles() {
+    use crate::{
+        editor::{inpaint::InpaintLayer, Tool},
+        stroke_style::Color,
+        tool_profiles::inpaint::MagicEraserMode,
+    };
+    use otter_core::{
+        magic_inpaint::{inpaint_region, InpaintEngine, MaskShape},
+        translation_block_layout::PixelRect,
+    };
+    desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let mut raw = vec![255; 400 * 240 * 4];
+        for y in 65..80 {
+            for x in 60..69 {
+                if matches!(x, 60 | 68) || matches!(y, 65 | 72 | 79) {
+                    raw[(400 * y + x) * 4..][..4].copy_from_slice(&[90, 60, 25, 255]);
+                }
+            }
+        }
+        let pixels = crate::pixels::Pixels::from(raw);
+        let rect = PixelRect {
+            x: 55,
+            y: 60,
+            width: 20,
+            height: 24,
+        };
+        let patch = inpaint_region(
+            &pixels,
+            (400, 240),
+            &MaskShape::Rect(rect),
+            InpaintEngine::Auto,
+            || false,
+        )
+        .unwrap();
+        let f = Fixture::with_pixels(pixels.clone());
+        let f2 = || {
+            SendMessageW(f.hwnd, WM_KEYDOWN, Some(WPARAM(VK_F2.0 as usize)), None);
+        };
+        f.state.canvas.borrow_mut().select_tool(Tool::MagicEraser);
+        f2();
+        assert!(f.state.inline_text.borrow().is_none());
+        let (font, style) = {
+            let mut c = f.state.canvas.borrow_mut();
+            let layer = InpaintLayer::from_magic(
+                MagicEraserMode::Rect,
+                InpaintEngine::Auto,
+                24.,
+                Some(rect),
+                vec![],
+                patch,
+            );
+            assert!(c
+                .editor
+                .commit_inpaint(
+                    Tool::MagicEraser,
+                    vec![Point { x: 55., y: 60. }, Point { x: 75., y: 84. }],
+                    layer
+                )
+                .unwrap());
+            (c.tool_profiles.text_font.clone(), c.editor.style())
+        };
+        f2();
+        let (_, edit) = f.handles();
+        assert_eq!(GetWindowTextLengthW(edit), 0);
+        assert_eq!(GetFocus(), edit);
+        SetWindowTextW(edit, w!("9")).unwrap();
+        SendMessageW(edit, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
+        assert!(f.state.inline_text.borrow().is_none());
+        assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
+        f2();
+        let (_, edit) = f.handles();
+        SetWindowTextW(edit, w!("6")).unwrap();
+        enter(edit);
+        let mut c = f.state.canvas.borrow_mut();
+        assert!(f.state.inline_text.borrow().is_none());
+        assert_eq!(c.tool_profiles.text_font, font);
+        assert_eq!(c.editor.style(), style);
+        assert_eq!(c.editor.elements().len(), 2);
+        let s = &c.editor.elements()[1];
+        assert_eq!(s.tool, Tool::Text);
+        assert_eq!(s.color, Color(25, 60, 90));
+        assert!(s.fill.is_none());
+        let t = s.text.as_ref().unwrap();
+        assert_eq!(t.content(), "6");
+        assert_eq!(t.font_size(), 19.);
+        let m = desktop::annotation_text::measure_flip_metrics(t).unwrap();
+        assert!((s.points[0].y + m.baseline_from_top - 80.).abs() < 0.01);
+        assert_eq!(s.points[0].x + m.left_inset, 59.);
+        assert!(c.image.as_ref().unwrap().pixels.same_storage(&pixels));
+        assert!(c.editor.undo());
+        assert_eq!(c.editor.elements().len(), 1);
+        assert_eq!(c.editor.elements()[0].tool, Tool::MagicEraser);
+        assert!(c.editor.redo());
+        assert_eq!(c.editor.elements()[1].text.as_ref().unwrap().content(), "6");
+    });
+}
+
+#[test]
 fn fixed_width_draft_keeps_model_width_and_rounds_both_fill_layers() {
     use crate::stroke_style::{Color, PaintAlpha};
     unsafe {

@@ -18,6 +18,11 @@ pub(in crate::desktop) unsafe fn sync_active(hwnd: HWND, state: &State) {
     let scale = {
         let c = state.canvas.borrow();
         let mut p = session.pending.borrow_mut();
+        // The eraser's controls are not text controls. Never copy their paint
+        // or the saved annotation font over an inferred, draft-only style.
+        if p.tool == Tool::MagicEraser && p.index.is_none() {
+            return;
+        }
         if let Some(i) = p.index {
             if let Some(stroke) = c.editor.elements().get(i).filter(|s| s.tool == Tool::Text) {
                 p.style = stroke.style();

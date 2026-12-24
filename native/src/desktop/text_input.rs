@@ -33,6 +33,55 @@ pub(super) struct Pending {
     style: crate::stroke_style::StrokeStyle,
 }
 impl Pending {
+    fn refill(canvas: &Canvas) -> windows::core::Result<Option<Self>> {
+        use crate::tool_profiles::inpaint::MagicEraserMode;
+        if canvas.tool != Tool::MagicEraser
+            || canvas.tool_profiles.magic_eraser.mode != MagicEraserMode::Rect
+            || canvas.crop_mode
+            || canvas.blocks_wheel()
+            || super::inpaint_job::busy()
+        {
+            return Ok(None);
+        }
+        let Some(image) = &canvas.image else {
+            return Ok(None);
+        };
+        let Some(hint) = canvas
+            .editor
+            .refill_hint(&image.pixels, (image.width, image.height))
+        else {
+            return Ok(None);
+        };
+        let profile = &canvas.tool_profiles.text_font;
+        let Some(probe) =
+            TextAnnotation::new("0", profile.family(), hint.font_size, profile.bold())
+        else {
+            return Ok(None);
+        };
+        // Free text includes padding. Use the same font baseline and inset as export,
+        // rather than centering the replacement in the user's loose rectangle.
+        let metrics = super::annotation_text::measure_flip_metrics(&probe)?;
+        Ok(Some(Self {
+            point: Point {
+                x: hint.baseline.x - metrics.left_inset,
+                y: hint.baseline.y - metrics.baseline_from_top,
+            },
+            pixels: image.pixels.clone(),
+            stamp: canvas.editor.document_stamp(),
+            tool: Tool::MagicEraser,
+            font: probe.font().clone(),
+            style: crate::stroke_style::StrokeStyle::default().with_color(hint.color),
+            align_h: Default::default(),
+            align_v: Default::default(),
+            tip: None,
+            curve: Vec::new(),
+            leader_color: None,
+            index: None,
+            text: None,
+            geometry: None,
+        }))
+    }
+
     fn at_point(canvas: &mut Canvas, screen: Point) -> windows::core::Result<Option<Self>> {
         let Some(point) = canvas.image_point(screen, false) else {
             return Ok(None);
@@ -125,6 +174,20 @@ impl Pending {
 }
 fn edit_error(error: crate::editor::EditError) -> windows::core::Error {
     windows::core::Error::new(E_FAIL, format!("Text edit rejected: {error:?}"))
+}
+pub(super) unsafe fn edit_shortcut(hwnd: HWND, state: &State) {
+    if state.canvas.borrow().tool != Tool::MagicEraser {
+        return edit_selected(hwnd, state);
+    }
+    if !super::display_edit::prepare(state) {
+        return;
+    }
+    let pending = Pending::refill(&state.canvas.borrow());
+    match pending {
+        Ok(Some(pending)) => run(hwnd, state, pending),
+        Ok(None) => {}
+        Err(error) => eprintln!("native-text-refill: {error}"),
+    }
 }
 pub(super) unsafe fn edit_selected(hwnd: HWND, state: &State) {
     if !super::display_edit::prepare(state) {

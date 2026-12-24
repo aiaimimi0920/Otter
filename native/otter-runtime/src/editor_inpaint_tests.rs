@@ -8,6 +8,107 @@ use otter_core::{
 };
 
 #[test]
+fn refill_estimates_only_one_opaque_line_in_the_last_rectangular_repair() {
+    for (case, ink, paper, expected) in [
+        (
+            "blue number",
+            [100, 55, 22, 255],
+            246,
+            Some(Color(22, 55, 100)),
+        ),
+        (
+            "light number",
+            [252, 230, 210, 255],
+            34,
+            Some(Color(210, 230, 252)),
+        ),
+        ("transparent", [20, 30, 40, 170], 246, None),
+        ("blank", [246, 246, 246, 255], 246, None),
+        ("solid", [20, 30, 40, 255], 246, None),
+        ("two lines", [20, 30, 40, 255], 246, None),
+    ] {
+        let rect = PixelRect {
+            x: 8,
+            y: 6,
+            width: 28,
+            height: 32,
+        };
+        let mut raw = [paper, paper, paper, 255].repeat(48 * 48);
+        for x in 0..48 {
+            raw[(25 * 48 + x) * 4..][..4].copy_from_slice(&[138, 146, 150, 255]);
+        }
+        for y in 10..22 {
+            for x in 12..29 {
+                if case == "solid"
+                    || (x < 19 || x >= 22)
+                        && (matches!(x, 12 | 18 | 22 | 28) || matches!(y, 10 | 16 | 21))
+                {
+                    raw[(y * 48 + x) * 4..][..4].copy_from_slice(&ink);
+                    if case == "two lines" {
+                        raw[((y + 16) * 48 + x) * 4..][..4].copy_from_slice(&ink);
+                    }
+                }
+            }
+        }
+        let pixels = Pixels::from(raw);
+        let patch = inpaint_region(
+            &pixels,
+            (48, 48),
+            &MaskShape::Rect(rect),
+            InpaintEngine::Auto,
+            || false,
+        )
+        .unwrap();
+        let layer = InpaintLayer::from_magic(
+            MagicEraserMode::Rect,
+            InpaintEngine::Auto,
+            20.,
+            Some(rect),
+            vec![],
+            patch,
+        );
+        let mut editor = Editor::default();
+        let pts = vec![Point { x: 8., y: 6. }, Point { x: 36., y: 38. }];
+        assert!(editor
+            .commit_inpaint(Tool::MagicEraser, pts.clone(), layer.clone())
+            .unwrap());
+        assert_eq!(
+            editor.refill_hint(&pixels, (48, 48)),
+            expected.map(|color| RefillHint {
+                color,
+                font_size: 16.,
+                baseline: Point { x: 11., y: 22. }
+            }),
+            "{case}"
+        );
+        assert!(editor.refill_hint(&pixels, (47, 48)).is_none());
+        assert!(editor.undo());
+        assert!(editor.refill_hint(&pixels, (48, 48)).is_none());
+        assert!(editor.redo());
+        assert_eq!(
+            editor.refill_hint(&pixels, (48, 48)).is_some(),
+            expected.is_some()
+        );
+        let id =
+            scene_tree::SceneNodeId::Annotation(editor.elements()[0].annotation_id().to_owned());
+        assert!(editor.toggle_scene_node_visible(&id).unwrap());
+        assert!(editor.refill_hint(&pixels, (48, 48)).is_none());
+        assert!(editor.toggle_scene_node_visible(&id).unwrap());
+        assert!(editor.toggle_scene_node_locked(&id).unwrap());
+        assert!(editor.refill_hint(&pixels, (48, 48)).is_none());
+        assert!(editor.toggle_scene_node_locked(&id).unwrap());
+        let mut brush = layer;
+        if let InpaintSpec::MagicEraser { mode, .. } = &mut brush.spec {
+            *mode = MagicEraserMode::Brush;
+        }
+        assert!(editor
+            .commit_inpaint(Tool::MagicEraser, pts, brush)
+            .unwrap());
+        assert!(editor.refill_hint(&pixels, (48, 48)).is_none());
+    }
+}
+
+#[test]
 fn editor_inpaint_undo_redo_and_hydrate_preserve_base_storage() {
     let size = (64u32, 48u32);
     let mut base_vec = vec![240u8; 64 * 48 * 4];

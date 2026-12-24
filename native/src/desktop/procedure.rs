@@ -292,7 +292,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         WM_SYSKEYDOWN if super::pin_pixel_view_input::shortcut(hwnd, state, wp, lp) => LRESULT(0),
         WM_SYSKEYDOWN if super::pixel_ruler_hud::shortcut(hwnd, state, wp, lp) => LRESULT(0),
         WM_KEYDOWN if wp.0 == VK_F2.0 as usize => {
-            super::text_input::edit_selected(hwnd, state);
+            super::text_input::edit_shortcut(hwnd, state);
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {

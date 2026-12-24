@@ -10,6 +10,10 @@ use otter_core::{
 };
 use std::sync::Arc;
 
+#[path = "editor_inpaint_refill.rs"]
+mod refill;
+pub use refill::RefillHint;
+
 #[derive(Clone, Debug)]
 pub enum InpaintSpec {
     MagicEraser {

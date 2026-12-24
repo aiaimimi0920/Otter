@@ -52,6 +52,11 @@ thread_local! {
     static QUEUE: RefCell<Option<(HWND,VecDeque<Pending>)>> = const {RefCell::new(None)};
 }
 
+pub(super) fn busy() -> bool {
+    JOBS.with_borrow(|jobs| jobs.is_active())
+        || QUEUE.with_borrow(|slot| slot.as_ref().is_some_and(|(_, q)| !q.is_empty()))
+}
+
 pub(super) fn begin(canvas: &mut Canvas, screen_pt: Point) -> bool {
     let Some(pt) = canvas.image_point(screen_pt, false) else {
         return false;

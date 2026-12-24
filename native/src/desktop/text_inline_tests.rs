@@ -7,6 +7,9 @@ struct Fixture {
 }
 impl Fixture {
     unsafe fn new() -> Self {
+        Self::with_pixels([70, 80, 90, 255].repeat(400 * 240).into())
+    }
+    unsafe fn with_pixels(pixels: crate::pixels::Pixels) -> Self {
         let class = w!("Otter.Native.InlineTextFixture");
         let instance = HINSTANCE(GetModuleHandleW(None).unwrap().0);
         let registered = RegisterClassW(&WNDCLASSW {
@@ -21,7 +24,7 @@ impl Fixture {
                 Some(crate::image_decode::Image {
                     width: 400,
                     height: 240,
-                    pixels: [70, 80, 90, 255].repeat(400 * 240).into(),
+                    pixels,
                 }),
                 true,
             )

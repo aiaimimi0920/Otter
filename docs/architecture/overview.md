@@ -426,6 +426,11 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   For tight single-character edits, `magic_inpaint_glyph` estimates the paper
   above the character and checks below it for clear space and underlines;
   neighboring strokes do not supply the fill color.
+  With the rectangular eraser active, F2 requests a blank inline draft over the
+  last repair. `editor_inpaint_refill` compares only the selected pixels with
+  their repaired background to estimate ink and single-line geometry. DirectWrite
+  positions the baseline; confirming adds a separate, undoable text annotation.
+  This shortcut neither recognizes text nor changes the saved text tool profile.
   Other selections use
   UI gradient fitting or bounded `512×512` Telea FMM, with `magic_inpaint_edges`
   screening opposing borders before path matching and `magic_inpaint_texture` blending
