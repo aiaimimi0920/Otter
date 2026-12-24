@@ -120,6 +120,7 @@ pub struct SavedToolProfiles {
     pub lens_percent: u16,
     pub lens_shape: String,
     pub erase_annotations_only: bool,
+    pub magic_auto_refill: bool,
 }
 otter_core::impl_json_object! {
     for SavedToolProfiles (allow_unknown) {
@@ -151,6 +152,7 @@ otter_core::impl_json_object! {
         req "lensPercent" => lens_percent: u16,
         req "lensShape" => lens_shape: String,
         req "eraseAnnotationsOnly" => erase_annotations_only: bool,
+        def "magicAutoRefill" => magic_auto_refill: bool,
     }
 }
 
@@ -263,6 +265,7 @@ impl SavedToolProfiles {
             lens_percent: p.lens.percent,
             lens_shape: encode_lens_shape(p.lens.shape).to_owned(),
             erase_annotations_only,
+            magic_auto_refill: p.magic_eraser.auto_refill,
         }
     }
 
@@ -354,6 +357,7 @@ impl SavedToolProfiles {
             return Err("Invalid blurStrength in saved tool profile");
         }
         next.effect_rect = self.effect_rect;
+        next.magic_eraser.auto_refill = self.magic_auto_refill;
         next.solid_redact_width = self.solid_redact_width;
         next.solid_redact_color = self.solid_redact_color;
         next.spotlight_shape = decode_spotlight_shape(&self.spotlight_shape)?;

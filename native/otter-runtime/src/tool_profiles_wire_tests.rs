@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn magic_auto_refill_is_opt_in_and_survives_profile_restore() {
+    let mut tools = ToolProfiles::default();
+    assert!(!tools.magic_eraser.auto_refill);
+    tools.magic_eraser.auto_refill = true;
+    let mut wire = serde_json::to_value(SavedToolProfiles::capture(&tools, false, 50)).unwrap();
+    let mut dst = ToolProfiles::default();
+    let saved: SavedToolProfiles = serde_json::from_value(wire.clone()).unwrap();
+    saved.apply_to(&mut dst).unwrap();
+    assert!(dst.magic_eraser.auto_refill);
+    wire.as_object_mut().unwrap().remove("magicAutoRefill");
+    let legacy: SavedToolProfiles = serde_json::from_value(wire.clone()).unwrap();
+    legacy.apply_to(&mut dst).unwrap();
+    assert!(!dst.magic_eraser.auto_refill);
+    wire["magicAutoRefill"] = "yes".into();
+    assert!(serde_json::from_value::<SavedToolProfiles>(wire).is_err());
+}
+
+#[test]
 fn saved_tool_profiles_roundtrip_blue_purple_rectangle_and_all_subtool_options() {
     let mut src = ToolProfiles::default();
     let rect = StrokeStyle::default()

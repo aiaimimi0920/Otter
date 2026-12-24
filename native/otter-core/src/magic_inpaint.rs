@@ -12,6 +12,8 @@ mod bands;
 mod edges;
 #[path = "magic_inpaint_fmm.rs"]
 pub mod fmm;
+#[path = "magic_inpaint_neighbor.rs"]
+mod neighbor;
 #[path = "magic_inpaint_texture.rs"]
 mod texture;
 
@@ -191,11 +193,17 @@ pub fn inpaint_region(
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
-    let (rect, mask) = rasterize_mask(shape, usize_size, &cancelled)?;
-    let bands = match shape {
-        MaskShape::Rect(target) => bands::Plan::detect(source, img_w, rect, *target, engine),
+    let (rect, mut mask) = rasterize_mask(shape, usize_size, &cancelled)?;
+    let bounds = neighbor::protect(source, img_w, rect, &mut mask, &cancelled)?;
+    let target = match shape {
+        MaskShape::Rect(target) => Some(PixelRect {
+            x: bounds.start.max(target.x),
+            width: bounds.end.min(target.right()) - bounds.start.max(target.x),
+            ..*target
+        }),
         MaskShape::Brush { .. } => None,
     };
+    let bands = target.and_then(|t| bands::Plan::detect(source, img_w, rect, t, engine));
     if let (InpaintEngine::Auto, Some(plan)) = (engine, &bands) {
         if let Some(patch) = plan.direct(&cancelled)? {
             return Ok(patch);
@@ -205,8 +213,8 @@ pub fn inpaint_region(
     // The surrounding field is sampled for repair, not part of the annotation. A new
     // brush stroke must never paint the original image over a previous repair.
     let out = patch.pixels.as_mut_unique().expect("new inpaint patch");
-    if let (InpaintEngine::Auto, MaskShape::Rect(target)) = (engine, shape) {
-        texture::restore(source, usize_size, out, rect, *target, &cancelled)?;
+    if let (InpaintEngine::Auto, Some(target)) = (engine, target) {
+        texture::restore(source, usize_size, out, rect, target, &cancelled)?;
     }
     if let Some(plan) = bands {
         plan.paint_opaque(out);
@@ -451,6 +459,9 @@ pub fn composite_patch(base: &mut [u8], width: usize, patch: &InpaintPatch) {
     }
 }
 
+#[cfg(test)]
+#[path = "magic_inpaint_neighbor_tests.rs"]
+mod neighbor_tests;
 #[cfg(test)]
 #[path = "magic_inpaint_tests.rs"]
 mod tests;

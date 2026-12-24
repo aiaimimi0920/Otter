@@ -1,6 +1,7 @@
 //! Text-input transactions; in-place drafts do not modify documents, and commit verifies document identity/version.
 use super::canvas::Canvas;
 use super::State;
+use crate::tool_profiles::inpaint::MagicEraserMode;
 use crate::{editor::Tool, text_annotation::TextAnnotation, viewport::Point};
 use windows::{
     core::{w, HSTRING},
@@ -33,44 +34,96 @@ pub(super) struct Pending {
     style: crate::stroke_style::StrokeStyle,
 }
 impl Pending {
-    fn refill(canvas: &Canvas) -> windows::core::Result<Option<Self>> {
-        use crate::tool_profiles::inpaint::MagicEraserMode;
+    fn refill(canvas: &Canvas, mode: MagicEraserMode) -> windows::core::Result<Option<Self>> {
         if canvas.tool != Tool::MagicEraser
-            || canvas.tool_profiles.magic_eraser.mode != MagicEraserMode::Rect
+            || !canvas.tool_profiles.magic_eraser.auto_refill
+            || canvas.tool_profiles.magic_eraser.mode != mode
+            || canvas.minified.is_some()
+            || canvas.display_waiting
             || canvas.crop_mode
             || canvas.blocks_wheel()
-            || super::inpaint_job::busy()
         {
             return Ok(None);
         }
         let Some(image) = &canvas.image else {
             return Ok(None);
         };
-        let Some(hint) = canvas
+        let Some(stroke) = canvas
             .editor
-            .refill_hint(&image.pixels, (image.width, image.height))
+            .elements()
+            .last()
+            .filter(|s| s.tool == Tool::MagicEraser)
         else {
             return Ok(None);
         };
+        let hint = canvas
+            .editor
+            .refill_hint(&image.pixels, (image.width, image.height));
         let profile = &canvas.tool_profiles.text_font;
-        let Some(probe) =
-            TextAnnotation::new("0", profile.family(), hint.font_size, profile.bold())
-        else {
-            return Ok(None);
+        let (point, font, color) = if let Some(hint) = hint {
+            // Free text includes padding. Align with the actual exported baseline.
+            let Some(probe) =
+                TextAnnotation::new("0", profile.family(), hint.font_size, profile.bold())
+            else {
+                return Ok(None);
+            };
+            let metrics = super::annotation_text::measure_flip_metrics(&probe)?;
+            (
+                Point {
+                    x: hint.baseline.x - metrics.left_inset,
+                    y: hint.baseline.y - metrics.baseline_from_top,
+                },
+                probe.font().clone(),
+                hint.color,
+            )
+        } else {
+            // A blank field, multi-line selection or irregular stroke still needs
+            // a usable draft. Anchor it to the top left, independent of drag direction.
+            let mut origin = Point {
+                x: image.width as f32,
+                y: image.height as f32,
+            };
+            for p in &stroke.points {
+                origin.x = origin.x.min(p.x);
+                origin.y = origin.y.min(p.y);
+            }
+            let Some(layer) = &stroke.inpaint else {
+                return Ok(None);
+            };
+            let radius = match &layer.spec {
+                crate::editor::inpaint::InpaintSpec::MagicEraser {
+                    mode: MagicEraserMode::Brush,
+                    brush_size,
+                    ..
+                } => *brush_size * 0.5,
+                _ => 0.,
+            };
+            origin.x = (origin.x - radius).max(0.);
+            origin.y = (origin.y - radius).max(0.);
+            // Bounded sample of repaired paper, not the original ink.
+            let dark = layer
+                .patches
+                .first()
+                .and_then(|patch| {
+                    patch
+                        .pixels
+                        .chunks_exact(4)
+                        .step_by((patch.pixels.len() / 512).max(1))
+                        .find(|p| p[3] == 255)
+                })
+                .is_some_and(|p| {
+                    u32::from(p[2]) * 3 + u32::from(p[1]) * 6 + u32::from(p[0]) < 1280
+                });
+            let v = if dark { 245 } else { 24 };
+            (origin, profile.clone(), crate::stroke_style::Color(v, v, v))
         };
-        // Free text includes padding. Use the same font baseline and inset as export,
-        // rather than centering the replacement in the user's loose rectangle.
-        let metrics = super::annotation_text::measure_flip_metrics(&probe)?;
         Ok(Some(Self {
-            point: Point {
-                x: hint.baseline.x - metrics.left_inset,
-                y: hint.baseline.y - metrics.baseline_from_top,
-            },
+            point,
             pixels: image.pixels.clone(),
             stamp: canvas.editor.document_stamp(),
             tool: Tool::MagicEraser,
-            font: probe.font().clone(),
-            style: crate::stroke_style::StrokeStyle::default().with_color(hint.color),
+            font,
+            style: crate::stroke_style::StrokeStyle::default().with_color(color),
             align_h: Default::default(),
             align_v: Default::default(),
             tip: None,
@@ -175,14 +228,15 @@ impl Pending {
 fn edit_error(error: crate::editor::EditError) -> windows::core::Error {
     windows::core::Error::new(E_FAIL, format!("Text edit rejected: {error:?}"))
 }
-pub(super) unsafe fn edit_shortcut(hwnd: HWND, state: &State) {
-    if state.canvas.borrow().tool != Tool::MagicEraser {
-        return edit_selected(hwnd, state);
-    }
-    if !super::display_edit::prepare(state) {
+pub(super) unsafe fn after_erase(hwnd: HWND, state: &State, mode: MagicEraserMode) {
+    if state.inline_text.borrow().is_some()
+        || state.pin_locked.get()
+        || state.group_hidden.get()
+        || !IsWindowVisible(hwnd).as_bool()
+    {
         return;
     }
-    let pending = Pending::refill(&state.canvas.borrow());
+    let pending = Pending::refill(&state.canvas.borrow(), mode);
     match pending {
         Ok(Some(pending)) => run(hwnd, state, pending),
         Ok(None) => {}

@@ -9,24 +9,51 @@ pub struct RefillHint {
 }
 
 impl Editor {
-    /// The newest element must still be the original, untransformed rectangle. Never
+    /// The newest element must still be the original, untransformed repair. Never
     /// search backwards through later annotations, including privacy overlays.
     pub fn refill_hint(&self, source: &Pixels, size: (u32, u32)) -> Option<RefillHint> {
         let index = self.elements().len().checked_sub(1)?;
         let stroke = &self.elements()[index];
         let layer = stroke.inpaint.as_ref()?;
-        let InpaintSpec::MagicEraser {
-            mode: MagicEraserMode::Rect,
-            rect: Some(r),
-            ..
-        } = &layer.spec
-        else {
-            return None;
-        };
         let [patch] = layer.patches.as_slice() else {
             return None;
         };
         let p = patch.rect;
+        let r = match &layer.spec {
+            InpaintSpec::MagicEraser {
+                mode: MagicEraserMode::Rect,
+                rect: Some(r),
+                ..
+            } if stroke.points.as_slice()
+                == [
+                    Point {
+                        x: r.x as f32,
+                        y: r.y as f32,
+                    },
+                    Point {
+                        x: r.right() as f32,
+                        y: r.bottom() as f32,
+                    },
+                ] =>
+            {
+                *r
+            }
+            InpaintSpec::MagicEraser {
+                mode: MagicEraserMode::Brush,
+                rect: None,
+                points,
+                ..
+            } if !points.is_empty()
+                && points.len() == stroke.points.len()
+                && points
+                    .iter()
+                    .zip(&stroke.points)
+                    .all(|(a, b)| *a == [b.x, b.y]) =>
+            {
+                p
+            }
+            _ => return None,
+        };
         let width = size.0 as usize;
         let height = size.1 as usize;
         if stroke.tool != Tool::MagicEraser
@@ -36,17 +63,6 @@ impl Editor {
             || self.draft().is_some()
             || !self.element_effective_visible(index)
             || self.element_effective_locked(index)
-            || stroke.points.as_slice()
-                != [
-                    Point {
-                        x: r.x as f32,
-                        y: r.y as f32,
-                    },
-                    Point {
-                        x: r.right() as f32,
-                        y: r.bottom() as f32,
-                    },
-                ]
             || !(3..=512).contains(&r.width)
             || !(6..=96).contains(&r.height)
             || p.x > r.x
@@ -60,7 +76,7 @@ impl Editor {
         {
             return None;
         }
-        estimate(source, width, *r, patch)
+        estimate(source, width, r, patch)
     }
 }
 
@@ -81,6 +97,8 @@ fn estimate(
                 .chunks_exact(4)
                 .zip(patch.pixels[dst..dst + rect.width * 4].chunks_exact(4))
                 .enumerate()
+                // Exclude protected neighbors, brush gaps and sampling padding.
+                .filter(|(_, (_, b))| b[3] != 0)
                 .map(move |(x, (a, b))| (x, y, a, b))
         })
     };

@@ -16,6 +16,7 @@ use otter_core::{
     ui_simplify::{simplify, OcrWordBox},
 };
 use std::{cell::RefCell, collections::VecDeque, sync::atomic::Ordering};
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::Win32::{Foundation::*, Graphics::Gdi::InvalidateRect};
 
 pub(super) const TIMER: usize = 0x4F70;
@@ -34,6 +35,7 @@ enum JobKind {
 }
 
 struct Outcome {
+    refill: Option<(MagicEraserMode, usize)>,
     stamp: DocumentStamp,
     tool: Tool,
     points: Vec<Point>,
@@ -41,6 +43,7 @@ struct Outcome {
 }
 
 struct Pending {
+    refill: Option<(MagicEraserMode, usize)>,
     kind: JobKind,
     tool: Tool,
     points: Vec<Point>,
@@ -191,6 +194,9 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, screen_pt: Point) -> bool
         _ => return true,
     };
     let pending = Pending {
+        // Snapshot intent on release, not when a queued job eventually starts.
+        refill: (draft.tool == Tool::MagicEraser && magic_profile.auto_refill)
+            .then(|| (magic_profile.mode, GetForegroundWindow().0 as usize)),
         kind,
         tool: draft.tool,
         points: stroke_points,
@@ -231,6 +237,7 @@ unsafe fn dispatch(hwnd: HWND, state: &State) {
     }
     let next = QUEUE.with_borrow_mut(|slot| slot.as_mut().and_then(|(_, q)| q.pop_front()));
     let Some(Pending {
+        refill,
         kind,
         tool,
         points: stroke_points,
@@ -297,6 +304,7 @@ unsafe fn dispatch(hwnd: HWND, state: &State) {
                 }
             };
             Ok(Outcome {
+                refill,
                 stamp,
                 tool,
                 points: stroke_points,
@@ -467,6 +475,16 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
         }
     };
     if committed {
+        // Only the last successful gesture may open a draft. Do not steal
+        // focus back if the user has switched windows while the worker ran.
+        if let Some((mode, foreground)) = outcome.refill {
+            if !busy() && GetForegroundWindow().0 as usize == foreground {
+                super::text_input::after_erase(hwnd, state, mode);
+            }
+        }
+        if !state.lifetime.owns(hwnd) {
+            return;
+        }
         let _ = super::hit_region::update(hwnd, state);
         let _ = InvalidateRect(Some(hwnd), None, false);
         super::tool_panel::refresh(hwnd);

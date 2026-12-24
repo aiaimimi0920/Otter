@@ -50,6 +50,44 @@ fn ids(c: &Canvas) -> Vec<u16> {
     fields::fields(c).iter().map(|f| f.id).collect()
 }
 #[test]
+fn magic_eraser_strip_uses_distinct_valid_icons_and_an_opt_in_refill_switch() {
+    use inpaint::{MAGIC_ENGINE, MAGIC_MODE, MAGIC_REFILL};
+    let mut c = fixture();
+    c.select_tool(Tool::MagicEraser);
+    assert_eq!(ids(&c), [MAGIC_MODE, MAGIC_ENGINE, MAGIC_REFILL]);
+    let mut unique = Vec::new();
+    for (id, active) in [
+        (MAGIC_MODE, false),
+        (MAGIC_ENGINE, false),
+        (MAGIC_ENGINE, false),
+        (MAGIC_REFILL, false),
+        (MAGIC_REFILL, true),
+    ] {
+        let fields = fields::fields(&c);
+        for field in &fields {
+            assert!(
+                !field.label.is_empty()
+                    && !field.label.contains("F2")
+                    && !field.label.starts_with("magic-")
+            );
+            let icon = field.icon.as_ref().unwrap();
+            icon.validate().unwrap();
+            if !unique.contains(icon) {
+                unique.push(icon.clone());
+            }
+            if field.id == MAGIC_REFILL {
+                assert!(
+                    matches!(field.kind,neuro_mini_ui::PropertyKind::Action{active:a,..} if a==active)
+                );
+            }
+        }
+        assert!(inpaint::handles(id) && inpaint::apply(&mut c, id, None));
+    }
+    assert_eq!(unique.len(), 8);
+    assert!(!c.tool_profiles.magic_eraser.auto_refill);
+    assert!(ids(&c).contains(&WIDTH));
+}
+#[test]
 fn crop_secondary_properties_and_bilingual_labels_validate_all_modes_and_icons() {
     use crate::display_language::DisplayLanguage;
     use crop::{FillChoice, Mode};

@@ -9,6 +9,7 @@ use otter_core::{
 
 pub(in crate::desktop) const MAGIC_MODE: u16 = 70;
 pub(in crate::desktop) const MAGIC_ENGINE: u16 = 71;
+pub(in crate::desktop) const MAGIC_REFILL: u16 = 78;
 pub(in crate::desktop) const SIMPLIFY_SCOPE: u16 = 72;
 pub(in crate::desktop) const SIMPLIFY_PALETTE_AUTO: u16 = 73;
 pub(in crate::desktop) const SIMPLIFY_GRANULARITY: u16 = 74;
@@ -34,7 +35,7 @@ fn number(id: u16, label: &'static str, value: f32, min: i32, max: i32) -> Field
         id,
         label: crate::ui_text::text(label),
         icon: Some(Icon::svg(include_str!(
-            "../../assets/edit-strip/PropertyLineWidth.svg"
+            "../../assets/edit-strip/MagicDiameter.svg"
         ))),
         kind: Kind::Number {
             value: value.round() as i32,
@@ -49,47 +50,56 @@ pub(super) fn fields_for(c: &Canvas, tool: Tool) -> Vec<Field> {
     match tool {
         Tool::MagicEraser => {
             let prof = c.tool_profiles.magic_eraser;
-            let mode_icon = match prof.mode {
-                MagicEraserMode::Rect => {
-                    include_str!("../../assets/edit-strip/PropertyMaskArea.svg")
-                }
-                MagicEraserMode::Brush => include_str!("../../assets/edit-strip/BrushTool.svg"),
-            };
-            let mode_label = match prof.mode {
-                MagicEraserMode::Rect => "magic-mode-rect",
-                MagicEraserMode::Brush => "magic-mode-brush",
-            };
-            let engine_label = match prof.engine {
-                InpaintEngine::Auto => "magic-engine-auto",
-                InpaintEngine::UiGradient => "magic-engine-ui",
-                InpaintEngine::TeleaFmm => "magic-engine-fmm",
-            };
-            let engine_svg = match prof.engine {
-                InpaintEngine::Auto => {
-                    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>"#
-                }
-                InpaintEngine::UiGradient => {
-                    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg>"#
-                }
-                InpaintEngine::TeleaFmm => {
-                    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 17c3-4 5-1 8-5s5-4 8-6M4 12c3-3 5 0 8-3s5-3 8-4"/></svg>"#
-                }
-            };
-            vec![
-                action(
-                    MAGIC_MODE,
-                    mode_label,
-                    mode_icon,
-                    prof.mode == MagicEraserMode::Brush,
+            let brush = prof.mode == MagicEraserMode::Brush;
+            let (mode, icon) = match prof.mode {
+                MagicEraserMode::Rect => (
+                    "magic-mode-rect",
+                    include_str!("../../assets/edit-strip/MagicRect.svg"),
                 ),
-                number(WIDTH, "edit-brush-size", prof.brush_size, 14, 48),
+                MagicEraserMode::Brush => (
+                    "magic-mode-brush",
+                    include_str!("../../assets/edit-strip/MagicBrush.svg"),
+                ),
+            };
+            let (engine, engine_icon) = match prof.engine {
+                InpaintEngine::Auto => (
+                    "magic-engine-auto",
+                    include_str!("../../assets/edit-strip/MagicAuto.svg"),
+                ),
+                InpaintEngine::UiGradient => (
+                    "magic-engine-ui",
+                    include_str!("../../assets/edit-strip/MagicPanel.svg"),
+                ),
+                InpaintEngine::TeleaFmm => (
+                    "magic-engine-fmm",
+                    include_str!("../../assets/edit-strip/MagicTexture.svg"),
+                ),
+            };
+            let (refill, refill_icon) = if prof.auto_refill {
+                (
+                    "magic-refill-on",
+                    include_str!("../../assets/edit-strip/MagicRefillOn.svg"),
+                )
+            } else {
+                (
+                    "magic-refill-off",
+                    include_str!("../../assets/edit-strip/MagicRefillOff.svg"),
+                )
+            };
+            let mut fields = vec![
+                action(MAGIC_MODE, mode, icon, brush),
                 action(
                     MAGIC_ENGINE,
-                    engine_label,
-                    engine_svg,
+                    engine,
+                    engine_icon,
                     prof.engine != InpaintEngine::Auto,
                 ),
-            ]
+                action(MAGIC_REFILL, refill, refill_icon, prof.auto_refill),
+            ];
+            if brush {
+                fields.push(number(WIDTH, "edit-brush-size", prof.brush_size, 14, 48));
+            }
+            fields
         }
         Tool::Simplify => {
             let prof = c.tool_profiles.simplify;
@@ -164,6 +174,7 @@ pub(in crate::desktop) fn handles(id: u16) -> bool {
         id,
         MAGIC_MODE
             | MAGIC_ENGINE
+            | MAGIC_REFILL
             | SIMPLIFY_SCOPE
             | SIMPLIFY_PALETTE_AUTO
             | SIMPLIFY_PALETTE_LIGHT
@@ -179,6 +190,11 @@ pub(super) fn apply(c: &mut Canvas, id: u16, raw: Option<&str>) -> bool {
             if let Some(v) = raw.and_then(|s| s.parse::<i32>().ok()) {
                 c.tool_profiles.magic_eraser.set_brush_size(v as f32);
             }
+            true
+        }
+        MAGIC_REFILL if c.tool == Tool::MagicEraser => {
+            let profile = &mut c.tool_profiles.magic_eraser;
+            profile.auto_refill = !profile.auto_refill;
             true
         }
         MAGIC_MODE if c.tool == Tool::MagicEraser => {

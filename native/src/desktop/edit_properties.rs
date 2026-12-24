@@ -273,7 +273,7 @@ unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
     if state.lifetime.owns(owner) {
         if !translation_hud::handles(id)
             && !multi::handles(id)
-            && !inpaint::handles(id)
+            && (!inpaint::handles(id) || id == inpaint::MAGIC_REFILL)
             && !matches!(
                 id,
                 CROP_SEAM_HINT

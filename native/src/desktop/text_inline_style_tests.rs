@@ -2,17 +2,16 @@
 use super::*;
 
 #[test]
-fn f2_refills_erased_number_at_original_baseline_without_changing_profiles() {
-    use crate::{
-        editor::{inpaint::InpaintLayer, Tool},
-        stroke_style::Color,
-        tool_profiles::inpaint::MagicEraserMode,
+fn auto_refill_after_erase_preserves_baseline_profiles_and_undo() {
+    use crate::{editor::Tool, stroke_style::Color};
+    use desktop::{
+        edit_properties::{
+            apply,
+            inpaint::{MAGIC_MODE, MAGIC_REFILL},
+        },
+        inpaint_job as job,
     };
-    use otter_core::{
-        magic_inpaint::{inpaint_region, InpaintEngine, MaskShape},
-        translation_block_layout::PixelRect,
-    };
-    desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut raw = vec![255; 400 * 240 * 4];
         for y in 65..80 {
             for x in 60..69 {
@@ -22,56 +21,87 @@ fn f2_refills_erased_number_at_original_baseline_without_changing_profiles() {
             }
         }
         let pixels = crate::pixels::Pixels::from(raw);
-        let rect = PixelRect {
-            x: 55,
-            y: 60,
-            width: 20,
-            height: 24,
-        };
-        let patch = inpaint_region(
-            &pixels,
-            (400, 240),
-            &MaskShape::Rect(rect),
-            InpaintEngine::Auto,
-            || false,
-        )
-        .unwrap();
         let f = Fixture::with_pixels(pixels.clone());
+        let toggle = |id| apply::value(&mut f.state.canvas.borrow_mut(), id, None).unwrap();
+        let erase = |a: Point, b: Point| {
+            assert!(job::begin(&mut f.state.canvas.borrow_mut(), a));
+            assert!(job::finish(f.hwnd, &f.state, b));
+        };
+        let poll = || {
+            let start = std::time::Instant::now();
+            while job::busy() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(10));
+                job::poll(f.hwnd, &f.state);
+                std::thread::yield_now();
+            }
+        };
         let f2 = || {
             SendMessageW(f.hwnd, WM_KEYDOWN, Some(WPARAM(VK_F2.0 as usize)), None);
         };
         f.state.canvas.borrow_mut().select_tool(Tool::MagicEraser);
+        let a = Point { x: 55., y: 60. };
+        let b = Point { x: 75., y: 84. };
+        erase(a, b);
+        poll();
+        assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
+        assert!(f.state.inline_text.borrow().is_none());
         f2();
         assert!(f.state.inline_text.borrow().is_none());
+        assert!(f.state.canvas.borrow_mut().editor.undo());
         let (font, style) = {
-            let mut c = f.state.canvas.borrow_mut();
-            let layer = InpaintLayer::from_magic(
-                MagicEraserMode::Rect,
-                InpaintEngine::Auto,
-                24.,
-                Some(rect),
-                vec![],
-                patch,
-            );
-            assert!(c
-                .editor
-                .commit_inpaint(
-                    Tool::MagicEraser,
-                    vec![Point { x: 55., y: 60. }, Point { x: 75., y: 84. }],
-                    layer
-                )
-                .unwrap());
+            let c = f.state.canvas.borrow();
             (c.tool_profiles.text_font.clone(), c.editor.style())
         };
-        f2();
+        toggle(MAGIC_REFILL);
+        erase(a, b);
+        toggle(MAGIC_REFILL);
+        poll();
+        assert!(f.state.inline_text.borrow().is_none());
+        assert!(f.state.canvas.borrow_mut().editor.undo());
+        toggle(MAGIC_REFILL);
+        erase(a, b);
+        erase(Point { x: 122., y: 98. }, Point { x: 100., y: 80. });
+        poll();
+        let origin = f
+            .state
+            .inline_text
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .pending
+            .borrow()
+            .point;
+        assert_eq!(
+            origin,
+            Point { x: 100., y: 80. },
+            "only the last queued job opens a draft"
+        );
         let (_, edit) = f.handles();
         assert_eq!(GetWindowTextLengthW(edit), 0);
         assert_eq!(GetFocus(), edit);
         SetWindowTextW(edit, w!("9")).unwrap();
         SendMessageW(edit, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
         assert!(f.state.inline_text.borrow().is_none());
-        assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
+        assert_eq!(f.state.canvas.borrow().editor.elements().len(), 2);
+        assert!(f.state.canvas.borrow_mut().editor.undo());
         f2();
+        assert!(f.state.inline_text.borrow().is_none());
+        assert!(f.state.canvas.borrow_mut().editor.undo());
+        erase(b, a);
+        poll();
+        let (_, edit) = f.handles();
+        {
+            let session = f.state.inline_text.borrow();
+            let pending = session.as_ref().unwrap().pending.borrow();
+            assert_eq!(pending.font.font_size(), 19.);
+            assert_eq!(pending.style.color(), Color(25, 60, 90));
+        }
+        assert_eq!(GetFocus(), edit);
+        SendMessageW(edit, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
+        assert!(f.state.canvas.borrow_mut().editor.undo());
+        toggle(MAGIC_MODE);
+        erase(Point { x: 70., y: 72. }, Point { x: 59., y: 72. });
+        poll();
         let (_, edit) = f.handles();
         SetWindowTextW(edit, w!("6")).unwrap();
         enter(edit);

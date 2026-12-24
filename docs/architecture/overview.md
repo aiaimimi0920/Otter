@@ -426,11 +426,15 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   For tight single-character edits, `magic_inpaint_glyph` estimates the paper
   above the character and checks below it for clear space and underlines;
   neighboring strokes do not supply the fill color.
-  With the rectangular eraser active, F2 requests a blank inline draft over the
-  last repair. `editor_inpaint_refill` compares only the selected pixels with
-  their repaired background to estimate ink and single-line geometry. DirectWrite
-  positions the baseline; confirming adds a separate, undoable text annotation.
-  This shortcut neither recognizes text nor changes the saved text tool profile.
+  `magic_inpaint_neighbor` checks the actual mask against the strokes of a
+  short line on uniform paper. It excludes lightly grazed end characters only
+  when another character is substantially covered, before either repair path.
+  A saved, default-off switch on the eraser strip opens a blank inline draft
+  after a successful rectangle or brush repair, not on replay or undo. The last
+  queued gesture owns the draft. `editor_inpaint_refill` compares repaired pixels
+  with the source for ink and baseline estimates; otherwise the draft starts at
+  the top left using the current font. Confirming adds a separate undoable text
+  annotation, without OCR or changing the saved text tool profile.
   Other selections use
   UI gradient fitting or bounded `512×512` Telea FMM, with `magic_inpaint_edges`
   screening opposing borders before path matching and `magic_inpaint_texture` blending

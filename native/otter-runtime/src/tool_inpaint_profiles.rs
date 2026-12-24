@@ -40,6 +40,7 @@ pub struct MagicEraserProfile {
     pub mode: MagicEraserMode,
     pub brush_size: f32,
     pub engine: InpaintEngine,
+    pub auto_refill: bool,
 }
 
 impl Default for MagicEraserProfile {
@@ -48,6 +49,7 @@ impl Default for MagicEraserProfile {
             mode: MagicEraserMode::Rect,
             brush_size: 24.0,
             engine: InpaintEngine::Auto,
+            auto_refill: false,
         }
     }
 }
