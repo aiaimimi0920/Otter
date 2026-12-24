@@ -189,6 +189,7 @@ enum Pattern {
     Rows,
     Columns,
     Grid(Pixel),
+    Table(Pixel),
     Form(Pixel),
     Printed(Pixel),
     Cell(Pixel),
@@ -286,12 +287,10 @@ impl<'a> Plan<'a> {
         let form = if engine == InpaintEngine::Auto
             && dx >= 3
             && dy >= 3
-            && !(row_match && col_match)
             && target.width.min(target.height) >= 12
             && target.width.max(target.height) <= 4096
         {
-            form_pattern(&rows, &columns, fallback)
-                .or_else(|| paper::detect(&rows, &columns, fallback).map(Pattern::Printed))
+            paper::pattern(&rows, &columns, fallback, row_match && col_match)
         } else {
             None
         };
@@ -320,9 +319,13 @@ impl<'a> Plan<'a> {
                 return Err(InpaintError::Cancelled);
             }
             let i = self.rows.origin + y * self.rows.step;
-            if self.rows.src[i..i + self.target.width * 4]
-                .chunks_exact(4)
-                .any(|p| p[3] != 255)
+            // One branch per eight BGRA pixels. AND stays 255 only if every
+            // alpha is opaque; the tail must not cross into the next row.
+            let (blocks, tail) = self.rows.src[i..i + self.target.width * 4].as_chunks::<32>();
+            if blocks
+                .iter()
+                .any(|p| p[3] & p[7] & p[11] & p[15] & p[19] & p[23] & p[27] & p[31] != 255)
+                || tail.chunks_exact(4).any(|p| p[3] != 255)
             {
                 return Ok(None);
             }
@@ -342,7 +345,9 @@ impl<'a> Plan<'a> {
                         .0
                         .fill(self.rows.form_sample(y, paper, self.pattern));
                 }
-                Pattern::Rows => row.as_chunks_mut::<4>().0.fill(self.rows.sample(y)),
+                Pattern::Rows | Pattern::Table(_) => {
+                    row.as_chunks_mut::<4>().0.fill(self.rows.sample(y))
+                }
                 Pattern::Columns => {
                     let i = self.columns.origin - self.columns.across;
                     row.copy_from_slice(&self.columns.src[i..i + row.len()]);
@@ -361,7 +366,8 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        if let Pattern::Form(paper) | Pattern::Printed(paper) = self.pattern {
+        if let Pattern::Form(paper) | Pattern::Printed(paper) | Pattern::Table(paper) = self.pattern
+        {
             for x in 0..self.target.width {
                 let v = self.columns.form_sample(x, paper, self.pattern);
                 if v == paper {
@@ -372,7 +378,9 @@ impl<'a> Plan<'a> {
                 }
                 for y in 0..self.target.height {
                     let p = &mut self.row(&mut out, y).as_chunks_mut::<4>().0[x];
-                    if contrast(v, paper) > contrast(*p, paper) {
+                    if matches!(self.pattern, Pattern::Table(_))
+                        || contrast(v, paper) > contrast(*p, paper)
+                    {
                         *p = v;
                     }
                 }

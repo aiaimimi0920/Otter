@@ -1,11 +1,76 @@
-//! Scaled or compressed office screenshots where exact border agreement fails.
+//! Office screenshots with banded rows or scaled and compressed paper.
 use super::{contrast, Border, Pattern, Pixel};
 
-pub(super) fn detect(
+pub(super) fn pattern(
     rows: &Border<'_>,
     columns: &Border<'_>,
     fallback: Option<Pattern>,
-) -> Option<Pixel> {
+    both_match: bool,
+) -> Option<Pattern> {
+    // Matching top and bottom may hide a differently coloured middle row.
+    if matches!(fallback, Some(Pattern::Rows)) {
+        if let Some(table) = banded_table(rows, columns) {
+            return Some(table);
+        }
+    }
+    if both_match {
+        return None;
+    }
+    super::form_pattern(rows, columns, fallback)
+        .or_else(|| detect(rows, columns, fallback).map(Pattern::Printed))
+}
+
+// Left and right already agree on every row. Require distinct flat bands,
+// not a gradient or a few thin horizontal strokes on uniform paper.
+fn banded_table(rows: &Border<'_>, columns: &Border<'_>) -> Option<Pattern> {
+    let top = rows.sample(0);
+    let bottom = rows.sample(rows.len - 1);
+    let mut distinct = false;
+    let mut start = 0;
+    while start < rows.len {
+        let fill = rows.sample(start);
+        let mut end = start + 1;
+        while end < rows.len && rows.sample(end) == fill {
+            end += 1;
+        }
+        if end - start > 4 {
+            distinct |= contrast(fill, top) > 1;
+        } else if start == 0 || end == rows.len {
+            return None;
+        }
+        start = end;
+    }
+    if !distinct {
+        return None;
+    }
+
+    // Backgrounds can differ across the two ends, but a divider must match
+    // at all six samples. Never infer strokes from the selected text itself.
+    let (mut run, mut ink) = (0, 0);
+    for x in 0..columns.len {
+        let [a, b] = columns.ends(x);
+        if a == [top; 3] && b == [bottom; 3] {
+            run = 0;
+            continue;
+        }
+        let rule = a[0];
+        run += 1;
+        ink += 1;
+        if rule[3] != 255
+            || rule == top
+            || rule == bottom
+            || a != [rule; 3]
+            || b != a
+            || run > 4
+            || ink * 5 > columns.len
+        {
+            return None;
+        }
+    }
+    (ink != 0).then_some(Pattern::Table(top))
+}
+
+fn detect(rows: &Border<'_>, columns: &Border<'_>, fallback: Option<Pattern>) -> Option<Pixel> {
     // Never replace a verified gradient or stripe. Only a flat profile can
     // be missing a perpendicular rule from the noisy pair of faces.
     let flat = match fallback {
@@ -128,6 +193,107 @@ fn rule_color([a, b]: [[Pixel; 3]; 2], paper: Pixel) -> Option<Pixel> {
 mod tests {
     use super::super::super::{composite_patch, inpaint_region, MaskShape};
     use super::super::{InpaintEngine, Pixel, PixelRect, Pixels, Plan};
+
+    #[test]
+    fn opaque_shortcut_checks_every_alpha_in_full_blocks_and_row_tails() {
+        for width in 16..24 {
+            let target = PixelRect {
+                x: 3,
+                y: 3,
+                width,
+                height: 12,
+            };
+            let stride = width + 6;
+            let rect = target.padded(3, (stride, 18));
+            let mut src = [15, 25, 35, 255].repeat(stride * 18);
+            let plan = Plan::detect(&src, stride, rect, target, InpaintEngine::Auto).unwrap();
+            assert!(plan.direct(&|| false).unwrap().is_some(), "width={width}");
+            for x in 0..width {
+                let i = ((target.bottom() - 1) * stride + target.x + x) * 4 + 3;
+                src[i] = 254;
+                let plan = Plan::detect(&src, stride, rect, target, InpaintEngine::Auto).unwrap();
+                assert!(
+                    plan.direct(&|| false).unwrap().is_none(),
+                    "width={width} x={x}"
+                );
+                src[i] = 255;
+            }
+        }
+    }
+
+    #[test]
+    fn banded_tables_keep_row_fills_and_only_continuous_dividers() {
+        let target = PixelRect {
+            x: 3,
+            y: 3,
+            width: 64,
+            height: 42,
+        };
+        let white = [255; 4];
+        let blue = [255, 241, 230, 255];
+        let header = [118, 69, 24, 255];
+        let rule = [191, 177, 164, 255];
+        for (case, fills, bridge) in [
+            ("alternating", [white, blue, white], true),
+            ("header", [header, white, blue], true),
+            ("dark", [header, [65, 45, 28, 255], header], true),
+            ("offset", [header, white, blue], false),
+            ("stub", [white, blue, white], false),
+            ("wide", [header, white, blue], false),
+            ("alpha", [white, blue, white], false),
+            ("manual", [header, white, blue], false),
+            ("gradient", [header, white, blue], false),
+        ] {
+            let mut src = Vec::new();
+            let mut expected = Vec::new();
+            for y in 0..48 {
+                let row = match (case, y) {
+                    ("gradient", _) => [y as u8, 80, 87, 255],
+                    (_, 15 | 31) => rule,
+                    _ => fills[y / 16],
+                };
+                for x in 0..70 {
+                    let inside = (3..67).contains(&x) && (3..45).contains(&y);
+                    let divider = match case {
+                        "offset" if y >= 45 => x == 21,
+                        "stub" if y == 0 => false,
+                        "wide" => (20..25).contains(&x),
+                        _ => x == 20 || (45..47).contains(&x),
+                    };
+                    let p = if case == "alpha" && y == 47 && x == 20 {
+                        [0; 4]
+                    } else if divider {
+                        rule
+                    } else {
+                        row
+                    };
+                    src.extend(if inside { [90, 65, 88, 255] } else { p });
+                    expected.extend(if inside && !bridge { row } else { p });
+                }
+            }
+            let engine = if case == "manual" {
+                InpaintEngine::UiGradient
+            } else {
+                InpaintEngine::Auto
+            };
+            let patch = inpaint_region(
+                &Pixels::from(src.clone()),
+                (70, 48),
+                &MaskShape::Rect(target),
+                engine,
+                || false,
+            )
+            .unwrap();
+            composite_patch(&mut src, 70, &patch);
+            let wrong = src
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(wrong, 0, "{case}");
+            assert!(!patch.used_fmm, "{case}");
+        }
+    }
 
     #[test]
     fn noisy_borders_must_not_flood_frames_or_bridge_unsupported_strokes() {
