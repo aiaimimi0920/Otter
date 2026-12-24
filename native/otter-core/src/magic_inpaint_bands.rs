@@ -1,6 +1,9 @@
-//! Exact rectangular repairs from opposing, opaque border samples. The erased
+//! Rectangular repairs from opposing, opaque border samples. The erased
 //! area supplies alpha only; no interior ink participates in colour selection.
 use super::{pixels, InpaintEngine, InpaintError, InpaintPatch, PixelRect, Pixels};
+
+#[path = "magic_inpaint_paper.rs"]
+mod paper;
 
 type Pixel = [u8; 4];
 
@@ -168,7 +171,10 @@ impl Border<'_> {
         Some((rules, noise != [0, 0]))
     }
 
-    fn form_sample(&self, k: usize, paper: Pixel) -> Pixel {
+    fn form_sample(&self, k: usize, paper: Pixel, pattern: Pattern) -> Pixel {
+        if matches!(pattern, Pattern::Printed(_)) {
+            return self.print_sample(k, paper);
+        }
         let p = self.sample(k);
         if p != paper && p == self.far(k) {
             p
@@ -184,6 +190,7 @@ enum Pattern {
     Columns,
     Grid(Pixel),
     Form(Pixel),
+    Printed(Pixel),
     Cell(Pixel),
 }
 
@@ -284,6 +291,7 @@ impl<'a> Plan<'a> {
             && target.width.max(target.height) <= 4096
         {
             form_pattern(&rows, &columns, fallback)
+                .or_else(|| paper::detect(&rows, &columns, fallback).map(Pattern::Printed))
         } else {
             None
         };
@@ -329,10 +337,10 @@ impl<'a> Plan<'a> {
             let row = self.row(&mut out, y);
             match self.pattern {
                 Pattern::Cell(paper) => row.as_chunks_mut::<4>().0.fill(paper),
-                Pattern::Form(paper) => {
+                Pattern::Form(paper) | Pattern::Printed(paper) => {
                     row.as_chunks_mut::<4>()
                         .0
-                        .fill(self.rows.form_sample(y, paper));
+                        .fill(self.rows.form_sample(y, paper, self.pattern));
                 }
                 Pattern::Rows => row.as_chunks_mut::<4>().0.fill(self.rows.sample(y)),
                 Pattern::Columns => {
@@ -353,9 +361,9 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        if let Pattern::Form(paper) = self.pattern {
+        if let Pattern::Form(paper) | Pattern::Printed(paper) = self.pattern {
             for x in 0..self.target.width {
-                let v = self.columns.form_sample(x, paper);
+                let v = self.columns.form_sample(x, paper, self.pattern);
                 if v == paper {
                     continue;
                 }

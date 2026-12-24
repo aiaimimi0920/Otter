@@ -1,0 +1,289 @@
+//! Scaled or compressed office screenshots where exact border agreement fails.
+use super::{contrast, Border, Pattern, Pixel};
+
+pub(super) fn detect(
+    rows: &Border<'_>,
+    columns: &Border<'_>,
+    fallback: Option<Pattern>,
+) -> Option<Pixel> {
+    // Never replace a verified gradient or stripe. Only a flat profile can
+    // be missing a perpendicular rule from the noisy pair of faces.
+    let flat = match fallback {
+        Some(Pattern::Rows) => Some(rows),
+        Some(Pattern::Columns) => Some(columns),
+        Some(_) => return None,
+        None => None,
+    };
+    let paper = if let Some(edge) = flat {
+        let first = edge.sample(0);
+        if (1..edge.len).any(|k| edge.sample(k) != first) {
+            return None;
+        }
+        first
+    } else {
+        median_paper(rows, columns)
+    };
+    let (horizontal, left_right_ink) = rows.print_support(paper)?;
+    let (vertical, top_bottom_ink) = columns.print_support(paper)?;
+    (horizontal || vertical || (flat.is_none() && (left_right_ink || top_bottom_ink)))
+        .then_some(paper)
+}
+
+// Equal weight for each side, even for a wide text field. A median estimates
+// the paper colour only; each complete face still has to support it.
+fn median_paper(rows: &Border<'_>, columns: &Border<'_>) -> Pixel {
+    let mut channels = [[0u8; 64]; 3];
+    for (axis, edge) in [rows, columns].into_iter().enumerate() {
+        for i in 0..16 {
+            let k = (2 * i + 1) * edge.len / 32;
+            let (a, b) = (edge.sample(k), edge.far(k));
+            for c in 0..3 {
+                channels[c][32 * axis + i] = a[c];
+                channels[c][32 * axis + 16 + i] = b[c];
+            }
+        }
+    }
+    let [b, g, r] = channels.map(|mut values| *values.select_nth_unstable(32).1);
+    [b, g, r, 255]
+}
+
+impl Border<'_> {
+    fn ends(&self, k: usize) -> [[Pixel; 3]; 2] {
+        let i = self.origin + k * self.step;
+        let j = i + self.span * self.across;
+        [
+            std::array::from_fn(|d| self.at(i - (d + 1) * self.across)),
+            std::array::from_fn(|d| self.at(j + d * self.across)),
+        ]
+    }
+
+    // A real rule has the same width and position at both ends. Ringing and
+    // nearby labels typically decay toward the selection or occur on one end.
+    fn print_support(&self, paper: Pixel) -> Option<(bool, bool)> {
+        // A thin frame can cover all four inner faces. Require paper on
+        // the outer row too instead of flooding the field with frame ink.
+        let mut off_paper = [0, 0];
+        let mut ink = [0, 0];
+        let mut outer_ink = [0, 0];
+        let (mut run, mut count, mut evidence) = (0, 0, false);
+        for k in 0..self.len {
+            let ends = self.ends(k);
+            let rule = rule_color(ends, paper).is_some();
+            for (side, strip) in ends.into_iter().enumerate() {
+                if strip.iter().any(|p| p[3] != 255) {
+                    return None;
+                }
+                let d = strip.map(|p| contrast(p, paper));
+                off_paper[side] += usize::from(d[0] > 6);
+                ink[side] += usize::from(d[0] > 16);
+                outer_ink[side] += usize::from(d[2] > 12);
+                if off_paper[side] * 2 > self.len
+                    || ink[side] * 4 > self.len
+                    || outer_ink[side] * 3 > self.len * 2
+                {
+                    return None;
+                }
+                // Reject an unmatched solid stroke, but not a glyph that
+                // rapidly fades towards the field after downsampling.
+                if !rule
+                    && (d[0] > 48
+                        || (d[0] >= 24 && strip[1..].iter().all(|&p| contrast(p, strip[0]) <= 4)))
+                {
+                    return None;
+                }
+                evidence |= d[0] <= 12 && d[1].max(d[2]) >= 48;
+            }
+            if rule {
+                run += 1;
+                count += 1;
+                if run > 4 || count * 5 > self.len {
+                    return None;
+                }
+            } else {
+                run = 0;
+            }
+        }
+        Some((count != 0, evidence))
+    }
+
+    pub(super) fn print_sample(&self, k: usize, paper: Pixel) -> Pixel {
+        rule_color(self.ends(k), paper).unwrap_or(paper)
+    }
+}
+
+fn rule_color([a, b]: [[Pixel; 3]; 2], paper: Pixel) -> Option<Pixel> {
+    let strength = contrast(a[0], paper).min(contrast(b[0], paper));
+    if strength < 10 {
+        return None;
+    }
+    let tolerance = (strength / 3).clamp(3, 20);
+    let mid = std::array::from_fn(|c| u8::midpoint(a[0][c], b[0][c]));
+    a.into_iter()
+        .chain(b)
+        .all(|p| contrast(p, mid) <= tolerance)
+        .then_some(mid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::{composite_patch, inpaint_region, MaskShape};
+    use super::super::{InpaintEngine, Pixel, PixelRect, Pixels, Plan};
+
+    #[test]
+    fn noisy_borders_must_not_flood_frames_or_bridge_unsupported_strokes() {
+        let target = PixelRect {
+            x: 3,
+            y: 3,
+            width: 64,
+            height: 32,
+        };
+        let rect = target.padded(3, (70, 38));
+        for case in [
+            "frame",
+            "offset",
+            "partial",
+            "transparent",
+            "broad",
+            "plain",
+            "grid",
+        ] {
+            let mut bytes = Vec::new();
+            for y in 0..38 {
+                for x in 0..70 {
+                    let frame = matches!(x, 2 | 67) || matches!(y, 2 | 35);
+                    let shade = match case {
+                        "frame" => frame,
+                        "plain" => false,
+                        "offset" if x >= 67 => y == 16,
+                        "partial" if x == 69 => false,
+                        "broad" => (12..18).contains(&y),
+                        _ => y == 15,
+                    };
+                    let tone = if shade { 110 } else { 205 } + ((3 * x + y) % 5) as u8;
+                    bytes.extend(if case == "transparent" && x == 0 && y == 18 {
+                        [0; 4]
+                    } else {
+                        [tone, tone, tone, 255]
+                    });
+                }
+            }
+            let plan = Plan::detect(&bytes, 70, rect, target, InpaintEngine::Auto);
+            assert_eq!(plan.is_some(), case == "grid", "{case}");
+        }
+    }
+
+    #[test]
+    fn flat_direction_only_yields_to_a_supported_perpendicular_rule() {
+        let target = PixelRect {
+            x: 3,
+            y: 3,
+            width: 64,
+            height: 32,
+        };
+        let rect = target.padded(3, (70, 38));
+        for stripe in [false, true] {
+            let mut bytes = vec![255; 70 * 38 * 4];
+            for x in 0..70 {
+                let i = (15 * 70 + x) * 4;
+                bytes[i..i + 3].fill(143 + 2 * (x % 5) as u8);
+            }
+            if stripe {
+                for y in 0..38 {
+                    let i = (y * 70 + 21) * 4;
+                    bytes[i..i + 9 * 4].fill(100);
+                    for pixel in bytes[i..i + 9 * 4].chunks_exact_mut(4) {
+                        pixel[3] = 255;
+                    }
+                }
+            }
+            for y in 3..35 {
+                bytes[(y * 70 + 3) * 4..(y * 70 + 67) * 4]
+                    .chunks_exact_mut(4)
+                    .for_each(|p| p[..3].fill(0));
+            }
+            let plan = Plan::detect(&bytes, 70, rect, target, InpaintEngine::Auto).unwrap();
+            let patch = plan.direct(&|| false).unwrap().unwrap();
+            composite_patch(&mut bytes, 70, &patch);
+            let sample = |x: usize, y: usize| bytes[(y * 70 + x) * 4];
+            if stripe {
+                assert_eq!(sample(21, 15), 100);
+                assert_eq!(sample(29, 15), 100);
+                assert_eq!(sample(30, 15), 255);
+            } else {
+                assert_eq!(sample(21, 15), 147);
+                assert_eq!(sample(21, 14), 255);
+            }
+        }
+    }
+
+    #[test]
+    fn noisy_paper_keeps_antialiased_rules_but_not_neighboring_glyphs() {
+        let target = PixelRect {
+            x: 8,
+            y: 8,
+            width: 132,
+            height: 40,
+        };
+        for (paper, sign) in [(242i16, -1i16), (35, 1)] {
+            for grid in [false, true] {
+                let mut src = Vec::new();
+                let mut expected = Vec::new();
+                let gray = |v: i16| -> Pixel { [v as u8, v as u8, v as u8, 255] };
+                for y in 0..56 {
+                    for x in 0..148 {
+                        let inside = (8..140).contains(&x) && (8..48).contains(&y);
+                        let shade = if grid && x == 81 {
+                            96
+                        } else if grid && y == 36 {
+                            65
+                        } else if grid && y == 35 {
+                            15
+                        } else {
+                            0
+                        };
+                        let value = paper + sign * shade;
+                        let glyph =
+                            (x == 5 && (14..25).contains(&y)) || (y == 6 && (29..54).contains(&x));
+                        let ringing = (x * 7 + y * 3) % 5;
+                        let p = if inside {
+                            gray(128)
+                        } else if glyph {
+                            gray(paper + sign * 165)
+                        } else {
+                            gray(value + ringing as i16 - 2)
+                        };
+                        src.extend(p);
+                        expected.extend(if inside { gray(value) } else { p });
+                    }
+                }
+                let patch = inpaint_region(
+                    &Pixels::from(src.clone()),
+                    (148, 56),
+                    &MaskShape::Rect(target),
+                    InpaintEngine::Auto,
+                    || false,
+                )
+                .unwrap();
+                composite_patch(&mut src, 148, &patch);
+                for (i, (actual, wanted)) in src
+                    .chunks_exact(4)
+                    .zip(expected.chunks_exact(4))
+                    .enumerate()
+                {
+                    let inside = (8..140).contains(&(i % 148)) && (8..48).contains(&(i / 148));
+                    if inside {
+                        assert!(
+                            actual.iter().zip(wanted).all(|(a, b)| a.abs_diff(*b) <= 2),
+                            "{paper} {grid} ({},{}): {actual:?} vs {wanted:?}",
+                            i % 148,
+                            i / 148
+                        );
+                    } else {
+                        assert_eq!(actual, wanted);
+                    }
+                }
+                assert!(!patch.used_fmm);
+            }
+        }
+    }
+}

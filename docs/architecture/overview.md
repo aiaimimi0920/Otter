@@ -420,7 +420,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   See [display language](../features/DISPLAY_LANGUAGE.md) for defaults and remote request semantics.
 - **Wave 3 Offline Inpainting, Simplify & Tutorial Capture:** `otter-core::magic_inpaint`
   (`magic_inpaint_bands` directly fills opaque Auto rectangles with matching
-  border profiles, preserving supported grid crossings. Other selections use
+  border profiles, preserving supported grid crossings. For scaled or compressed
+  forms, `magic_inpaint_paper` validates a common background on all four sides
+  and continues thin rules only when both ends agree within a bounded tolerance.
+  Other selections use
   UI gradient fitting or bounded `512×512` Telea FMM, with `magic_inpaint_edges`
   screening opposing borders before path matching and `magic_inpaint_texture` blending
   exterior tiles only on opaque Auto rectangles with two-axis detail (16–128 px per
