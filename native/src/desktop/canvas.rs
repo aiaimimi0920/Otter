@@ -114,6 +114,7 @@ pub struct Canvas {
     pub(super) ruler: super::pixel_ruler_hud::Hud,
     pub(super) callout_drag: Option<super::text_input::callout::Drag>,
     pub(super) text_box_drag: Option<super::text_input::box_drag::Drag>,
+    pub(super) text_sample_armed: bool,
     pub(super) inline_callout: Option<crate::editor::Stroke>,
     pub(super) client_size: Option<Point>,
     pub(super) crop_mode: bool,
@@ -141,6 +142,7 @@ pub struct Canvas {
     pub(super) erase_display: Option<crate::erase_job::Request>,
     pub(super) erase_annotations_only: bool,
     pub(super) inpaint_draft: Option<super::inpaint_job::Draft>,
+    pub(super) inpaint_hover: Option<Point>,
     pub paints: u32,
     /// Count only newly submitted frames through the local full-image path, not zero-size, external-display, or thumbnail operations as received presentation.
     pub(super) confirmed_paints: u64,
@@ -299,6 +301,7 @@ impl Canvas {
                 .as_deref()
                 .filter(|s| s.stamp.matches(&self.editor));
             let painted = scene.map_or(&self.editor, |s| &s.editor);
+            let inpaint_hover = super::inpaint_job::hover(self);
             let resources = self.target.as_mut().unwrap();
             resources.surface.resize(size)?;
             resources.sync_local(
@@ -472,7 +475,7 @@ impl Canvas {
                             },
                         );
                         overlays::paint_interaction_overlays(
-                            overlays::from_canvas!(self),
+                            overlays::from_canvas!(self, inpaint_hover),
                             target,
                             &resources.brush,
                             &mut resources.effects.annotations,

@@ -31,6 +31,7 @@ pub(super) struct QuickAccessItem {
     pub thumb: Option<ThumbData>,
     pub origin: POINT,
     pub meta: Option<super::capture_window_meta::Meta>,
+    session_meta: Option<serde_json::Value>,
     pub qr_text: Option<String>,
     delivery: Option<(Instant, CardButton)>,
     notice: Option<(std::rc::Rc<Receipt>, Option<Instant>)>,
@@ -284,8 +285,10 @@ unsafe fn wake_app() {
     let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
 }
 
-pub(super) unsafe fn enqueue(
-    _owner: HWND,
+pub(super) use super::quick_access_actions::enqueue;
+
+pub(super) unsafe fn enqueue_with_source(
+    session_meta: Option<serde_json::Value>,
     state: &State,
     image: Image,
     origin: POINT,
@@ -345,6 +348,7 @@ pub(super) unsafe fn enqueue(
                 thumb,
                 origin,
                 meta,
+                session_meta,
                 qr_text: None,
                 delivery: None,
                 notice: None,

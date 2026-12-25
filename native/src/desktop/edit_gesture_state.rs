@@ -3,10 +3,13 @@ use super::*;
 
 impl Canvas {
     pub fn cancel_gesture(&mut self) -> bool {
+        self.inpaint_hover = None;
         self.redaction_snap = None;
         self.highlighter_snap = None;
         let marquee = self.marquee.take().is_some();
-        let callout = self.callout_drag.take().is_some() | self.text_box_drag.take().is_some();
+        let callout = self.callout_drag.take().is_some()
+            | self.text_box_drag.take().is_some()
+            | std::mem::take(&mut self.text_sample_armed);
         let cropped = self.crop_drag.take().is_some();
         let pending_scale = self.scale_pending.take().is_some();
         let scaled = self.scale_drag.take().is_some() | pending_scale;

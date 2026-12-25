@@ -21,13 +21,9 @@ use windows::Win32::{Foundation::*, Graphics::Gdi::InvalidateRect};
 
 pub(super) const TIMER: usize = 0x4F70;
 
-#[derive(Clone, Debug)]
-pub(super) struct Draft {
-    pub tool: Tool,
-    pub brush_mode: bool,
-    pub brush_size: f32,
-    pub points: Vec<Point>,
-}
+#[path = "inpaint_gesture.rs"]
+mod gesture;
+pub(super) use gesture::{begin, extend, hover, observe, Draft};
 
 enum JobKind {
     Magic(MagicEraserProfile, Option<PixelRect>, Vec<[f32; 2]>),
@@ -60,46 +56,6 @@ pub(super) fn busy() -> bool {
         || QUEUE.with_borrow(|slot| slot.as_ref().is_some_and(|(_, q)| !q.is_empty()))
 }
 
-pub(super) fn begin(canvas: &mut Canvas, screen_pt: Point) -> bool {
-    let Some(pt) = canvas.image_point(screen_pt, false) else {
-        return false;
-    };
-    let brush_mode = canvas.tool == Tool::MagicEraser
-        && canvas.tool_profiles.magic_eraser.mode == MagicEraserMode::Brush;
-    let brush_size = canvas.tool_profiles.magic_eraser.brush_size;
-    canvas.inpaint_draft = Some(Draft {
-        tool: canvas.tool,
-        brush_mode,
-        brush_size,
-        points: vec![pt],
-    });
-    true
-}
-
-pub(super) fn extend(canvas: &mut Canvas, screen_pt: Point) -> bool {
-    let Some(pt) = canvas.image_point(screen_pt, true) else {
-        return false;
-    };
-    let Some(draft) = canvas.inpaint_draft.as_mut() else {
-        return false;
-    };
-    if draft.brush_mode {
-        if let Some(last) = draft.points.last() {
-            if (pt.x - last.x).hypot(pt.y - last.y) < 1.5 {
-                return false;
-            }
-        }
-        if draft.points.len() < 4096 {
-            draft.points.push(pt);
-        }
-    } else if draft.points.len() >= 2 {
-        draft.points[1] = pt;
-    } else {
-        draft.points.push(pt);
-    }
-    true
-}
-
 pub(super) unsafe fn finish(hwnd: HWND, state: &State, screen_pt: Point) -> bool {
     let (draft, size, magic_profile, simplify_profile, ocr_payload) = {
         let mut c = state.canvas.borrow_mut();
@@ -122,6 +78,8 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, screen_pt: Point) -> bool
         )
     };
     if draft.points.is_empty() {
+        warn(hwnd);
+        let _ = InvalidateRect(Some(hwnd), None, false);
         return true;
     }
     let rect_from = |pts: &[Point]| -> Option<PixelRect> {
@@ -141,12 +99,19 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, screen_pt: Point) -> bool
     };
     let (kind, stroke_points) = match draft.tool {
         Tool::MagicEraser => {
+            // Geometry belongs to the press, even if a profile changes during capture.
+            let magic_profile = MagicEraserProfile {
+                mode: if draft.brush_mode {
+                    MagicEraserMode::Brush
+                } else {
+                    MagicEraserMode::Rect
+                },
+                brush_size: draft.brush_size,
+                ..magic_profile
+            };
             if draft.brush_mode {
                 let pts: Vec<[f32; 2]> = draft.points.iter().map(|p| [p.x, p.y]).collect();
-                (
-                    JobKind::Magic(magic_profile, None, pts),
-                    draft.points.clone(),
-                )
+                (JobKind::Magic(magic_profile, None, pts), draft.points)
             } else {
                 let Some(rect) = rect_from(&draft.points) else {
                     let _ = InvalidateRect(Some(hwnd), None, false);
@@ -195,7 +160,9 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, screen_pt: Point) -> bool
     };
     let pending = Pending {
         // Snapshot intent on release, not when a queued job eventually starts.
-        refill: (draft.tool == Tool::MagicEraser && magic_profile.auto_refill)
+        refill: (draft.tool == Tool::MagicEraser
+            && magic_profile.auto_refill
+            && draft.brush_mode == (magic_profile.mode == MagicEraserMode::Brush))
             .then(|| (magic_profile.mode, GetForegroundWindow().0 as usize)),
         kind,
         tool: draft.tool,

@@ -119,6 +119,11 @@ pub(in crate::desktop) unsafe fn paint_pixels(
         return false;
     }
     let dest = fitted_rect(item.rcItem, [image.width, image.height]);
+    paint_stretched(item.hDC, dest, image)
+}
+
+/// The panoramic sidecar already computed an exact document projection.
+pub(in crate::desktop) unsafe fn paint_stretched(dc: HDC, dest: RECT, image: &Image) -> bool {
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -131,7 +136,7 @@ pub(in crate::desktop) unsafe fn paint_pixels(
         ..Default::default()
     };
     StretchDIBits(
-        item.hDC,
+        dc,
         dest.left,
         dest.top,
         dest.right - dest.left,

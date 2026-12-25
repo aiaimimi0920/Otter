@@ -1,6 +1,74 @@
 //! Sparse browser toolbars can have only two one-pixel borders on otherwise
 //! blank paper. Their interior is one occluder, not a group of independent FABs.
-use super::{check, AtomicBool, Error, Frame, StickyBands};
+use super::{check, AtomicBool, Error, Frame, StickyBands, StickyMask};
+use crate::long_capture::SpatialFrame;
+use std::ops::Range;
+
+// A small crop movement can leave a fragment of the old toolbar in the
+// new, otherwise unmasked view. It is not a second observation of the page.
+// Keep this out of registration: the new viewport must learn its own edges.
+#[derive(Default)]
+pub(crate) struct PanChrome {
+    copies: Vec<Option<Overlap>>,
+}
+
+struct Overlap {
+    anchor: usize,
+    xs: Range<i64>,
+    ys: Range<i64>,
+}
+
+impl PanChrome {
+    pub(crate) fn new(frames: &[SpatialFrame], mask: &StickyMask) -> Self {
+        let mut result = Self::default();
+        let mut anchor = None;
+        for i in 1..frames.len() {
+            let prev = mask.geometry(i - 1);
+            if std::ptr::eq(prev, mask.geometry(i)) {
+                anchor = None;
+                continue;
+            }
+            if prev.chrome.top != 0 {
+                anchor = Some(i - 1);
+            }
+            let Some(j) = anchor else { continue };
+            let (old, new) = (&frames[j], &frames[i]);
+            let xs = old.x.max(new.x)
+                ..(old.x + i64::from(old.frame.width)).min(new.x + i64::from(new.frame.width));
+            let ys = old.y.max(new.y)
+                ..(old.y + i64::from(mask.geometry(j).chrome.top))
+                    .min(new.y + i64::from(new.frame.height));
+            if !xs.is_empty() && !ys.is_empty() {
+                result.copies.resize_with(frames.len(), || None);
+                result.copies[i] = Some(Overlap { anchor: j, xs, ys });
+            }
+        }
+        result
+    }
+
+    // Suppress only a matching world-space overlap. The earlier view is
+    // still available for last-resort backfill, even with no exposed body.
+    pub(crate) fn row(&self, frames: &[SpatialFrame], i: usize, y: i64) -> Option<Range<i64>> {
+        let Overlap { anchor, xs, ys } = self.copies.get(i)?.as_ref()?;
+        if !ys.contains(&y) {
+            return None;
+        }
+        let read = |index: usize| {
+            let f = &frames[index];
+            f.frame.span(
+                (xs.start - f.x) as u32,
+                (xs.end - f.x) as u32,
+                (y - f.y) as u32,
+            )
+        };
+        let (a, b) = (read(*anchor), read(i));
+        (a == b
+            || a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .all(|(p, q)| !differs(p, q, 5)))
+        .then(|| xs.clone())
+    }
+}
 
 fn differs(a: &[u8], b: &[u8], threshold: u8) -> bool {
     a[0].abs_diff(b[0]) > threshold

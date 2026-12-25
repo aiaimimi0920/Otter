@@ -2,7 +2,7 @@
 //! Strictly reserves output buffer memory through `otter_core::pixels::reserve`.
 use crate::{
     pixels::{self, Pixels},
-    sop_document::{draw_bitmap_digits, SopDocument},
+    sop_document::{draw_bitmap_digits, SopDocument, MAX_SOP_STEPS},
 };
 
 const OUTER_PAD: u32 = 24;
@@ -12,11 +12,33 @@ const CARD_GAP: u32 = 20;
 const BANNER_H: u32 = 52;
 const MIN_CANVAS_W: u32 = 480;
 const MAX_DIMENSION: u32 = 16_384;
+// 2128 x 16384 including padding leaves room for a live source frame and the PNG encoder.
+const MAX_FRAME_WIDTH: u32 = 2048;
 
 const BG_COLOR: [u8; 4] = [0x11, 0x0C, 0x09, 0xFF]; // #090C11 in BGRA
-const CARD_COLOR: [u8; 4] = [0x18, 0x12, 0x0E, 0xFF]; // #0E1218 in BGRA
-const BORDER_COLOR: [u8; 4] = [0x2E, 0x28, 0x24, 0xFF]; // #24282E in BGRA
 const ACCENT_COLOR: [u8; 4] = [0x38, 0xFF, 0xD9, 0xFF]; // #D9FF38 in BGRA
+
+/// Opaque BGRA colors shared with the native caption renderer. Never spend printer ink on
+/// a solid dark page just to preserve the screen theme; frame pixels remain unmodified.
+#[derive(Clone, Copy)]
+pub struct GuideColors {
+    pub background: [u8; 4],
+    pub card: [u8; 4],
+    pub text: [u8; 4],
+    border: [u8; 4],
+}
+pub const SCREEN: GuideColors = GuideColors {
+    background: BG_COLOR,
+    card: [0x18, 0x12, 0x0E, 0xFF],
+    text: [0xEF, 0xF8, 0xF7, 0xFF],
+    border: [0x2E, 0x28, 0x24, 0xFF],
+};
+pub const PAPER: GuideColors = GuideColors {
+    background: [255; 4],
+    card: [255; 4],
+    text: [0x2A, 0x17, 0x0F, 0xFF],
+    border: [0xE1, 0xD5, 0xCB, 0xFF],
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SopExportError {
@@ -46,11 +68,21 @@ pub struct LongImagePlan {
 
 /// Pure layout calculator so callers can draw rich DirectWrite captions over the exact card boxes.
 pub fn plan_long_image(step_sizes: &[(u32, u32)]) -> Result<LongImagePlan, SopExportError> {
+    plan_at_width(step_sizes, MIN_CANVAS_W)
+}
+
+fn plan_at_width(
+    step_sizes: &[(u32, u32)],
+    width_floor: u32,
+) -> Result<LongImagePlan, SopExportError> {
     if step_sizes.is_empty() {
         return Err(SopExportError::Empty);
     }
+    if step_sizes.len() > MAX_SOP_STEPS {
+        return Err(SopExportError::Budget);
+    }
     let max_step_w = step_sizes.iter().map(|&(w, _)| w).max().unwrap_or(0);
-    let inner_w = max_step_w.max(MIN_CANVAS_W - OUTER_PAD * 2 - CARD_PAD * 2);
+    let inner_w = max_step_w.max(width_floor.max(MIN_CANVAS_W) - OUTER_PAD * 2 - CARD_PAD * 2);
     let card_w = inner_w
         .checked_add(CARD_PAD * 2)
         .ok_or(SopExportError::Geometry)?;
@@ -93,11 +125,58 @@ pub fn plan_long_image(step_sizes: &[(u32, u32)]) -> Result<LongImagePlan, SopEx
             .ok_or(SopExportError::Budget)?;
     }
 
+    crate::viewport::checked_image_bytes(width, y).ok_or(SopExportError::Budget)?;
     Ok(LongImagePlan {
         width,
         height: y,
         cards,
     })
+}
+
+/// Allocate the remaining height fairly after reserving every measured caption. Small frames
+/// retain their native resolution; only frames above the common height/width caps are shrunk.
+pub fn fit_step_sizes(
+    sizes: &[(u32, u32)],
+    headers: &[u32],
+) -> Result<Vec<(u32, u32)>, SopExportError> {
+    if sizes.is_empty() {
+        return Err(SopExportError::Empty);
+    }
+    if sizes.len() > MAX_SOP_STEPS
+        || (!headers.is_empty() && headers.len() != sizes.len() + 1)
+        || sizes
+            .iter()
+            .any(|&(w, h)| w.min(h) == 0 || w.max(h) > MAX_DIMENSION)
+    {
+        return Err(SopExportError::Geometry);
+    }
+    let n = sizes.len() as u32;
+    let overhead = OUTER_PAD * 2 + (n - 1) * CARD_GAP + n * CARD_PAD;
+    let mut room = MAX_DIMENSION - overhead;
+    for index in 0..=sizes.len() {
+        let min = if index == 0 { BANNER_H } else { CARD_HEADER_H };
+        let header = headers.get(index).copied().unwrap_or(min).max(min);
+        room = room.checked_sub(header).ok_or(SopExportError::Budget)?;
+    }
+    if room < n {
+        return Err(SopExportError::Budget);
+    }
+    let bound = |(w, h): (u32, u32), cap: u32| {
+        let height = h.min(cap).min((h * MAX_FRAME_WIDTH / w).max(1));
+        let width = ((w * height + h / 2) / h).clamp(1, MAX_FRAME_WIDTH);
+        (width, height)
+    };
+    let (mut lo, mut hi) = (1, room);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let used = sizes.iter().map(|&size| bound(size, mid).1).sum::<u32>();
+        if used <= room {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Ok(sizes.iter().map(|&size| bound(size, lo)).collect())
 }
 
 /// Compose a vertical stitched PBGRA long image with obsidian cards, `#D9FF38` serial badges,
@@ -117,10 +196,22 @@ pub fn compose_long_image(
 pub fn compose_streamed<B: AsRef<[u8]>>(
     sizes: &[(u32, u32)],
     headers: &[u32],
+    load: impl FnMut(usize) -> Result<B, SopExportError>,
+    paint: impl FnOnce(&LongImagePlan, &mut [u8]) -> Result<(), SopExportError>,
+) -> Result<(u32, u32, Pixels, LongImagePlan), SopExportError> {
+    compose_streamed_at_width(sizes, headers, MIN_CANVAS_W, SCREEN, load, paint)
+}
+
+/// Keep the width used for DirectWrite even when the final height fit narrows every photo.
+pub fn compose_streamed_at_width<B: AsRef<[u8]>>(
+    sizes: &[(u32, u32)],
+    headers: &[u32],
+    width_floor: u32,
+    colors: GuideColors,
     mut load: impl FnMut(usize) -> Result<B, SopExportError>,
     paint: impl FnOnce(&LongImagePlan, &mut [u8]) -> Result<(), SopExportError>,
 ) -> Result<(u32, u32, Pixels, LongImagePlan), SopExportError> {
-    let mut plan = plan_long_image(sizes)?;
+    let mut plan = plan_at_width(sizes, width_floor)?;
     if !headers.is_empty() {
         if headers.len() != sizes.len() + 1 {
             return Err(SopExportError::Geometry);
@@ -139,14 +230,12 @@ pub fn compose_streamed<B: AsRef<[u8]>>(
             .filter(|&h| h <= MAX_DIMENSION)
             .ok_or(SopExportError::Budget)?;
     }
-    let byte_len = (plan.width as usize)
-        .checked_mul(plan.height as usize)
-        .and_then(|n| n.checked_mul(4))
+    let byte_len = crate::viewport::checked_image_bytes(plan.width, plan.height)
         .ok_or(SopExportError::Budget)?;
     let lease = pixels::reserve(byte_len).ok_or(SopExportError::Budget)?;
     let mut canvas = vec![0u8; byte_len];
     for px in canvas.chunks_exact_mut(4) {
-        px.copy_from_slice(&BG_COLOR);
+        px.copy_from_slice(&colors.background);
     }
     let w = plan.width as usize;
     let h = plan.height as usize;
@@ -181,7 +270,7 @@ pub fn compose_streamed<B: AsRef<[u8]>>(
             card.y as usize,
             card.width as usize,
             card.height as usize,
-            CARD_COLOR,
+            colors.card,
         );
         stroke_rect(
             &mut canvas,
@@ -191,12 +280,12 @@ pub fn compose_streamed<B: AsRef<[u8]>>(
             card.y as usize,
             card.width as usize,
             card.height as usize,
-            BORDER_COLOR,
+            colors.border,
         );
         // Serial badge dot inside card header.
-        let bx = (card.x + CARD_PAD + 11) as i32;
+        let bx = (card.x + CARD_PAD + 14) as i32;
         let by = (card.y + CARD_HEADER_H / 2) as i32;
-        fill_circle(&mut canvas, w, h, bx, by, 11, ACCENT_COLOR);
+        fill_circle(&mut canvas, w, h, bx, by, 14, ACCENT_COLOR);
         draw_bitmap_digits(&mut canvas, w, h, bx, by, &(idx + 1).to_string(), BG_COLOR);
 
         // Blit step image rows verbatim.

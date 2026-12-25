@@ -58,6 +58,64 @@ unsafe fn text(edit: HWND) -> String {
 }
 
 #[test]
+fn ctrl_e_blank_double_click_minifies_and_restores_without_stealing_edits() {
+    use crate::editor::Tool;
+    use otter_core::pin_interaction_policy::{
+        PinDoubleClickAction as Action, PinInteractionPolicy,
+    };
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
+        let doc = fixture::pin(false, false);
+        let hwnd = doc.window.0;
+        let state = &doc.state;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        fixture::toggle_edit_mode(&doc);
+        let strip = state.tool_panel.get();
+        assert!(IsWindowVisible(strip).as_bool());
+        assert_eq!(state.canvas.borrow().tool, Tool::Select);
+        let revision = state.canvas.borrow().editor.revision();
+        let mut p = POINT { x: 8, y: 8 };
+        assert!(ClientToScreen(hwnd, &mut p).as_bool());
+        let lp = LPARAM(p.x as u16 as isize | ((p.y as u16 as isize) << 16));
+        let click = || {
+            let hit = SendMessageW(hwnd, WM_NCHITTEST, None, Some(lp));
+            assert_eq!(hit.0, HTCAPTION as isize);
+            SendMessageW(
+                hwnd,
+                WM_NCLBUTTONDBLCLK,
+                Some(WPARAM(hit.0 as usize)),
+                Some(lp),
+            );
+        };
+        for action in [
+            Action::Close,
+            Action::CopyAndClose,
+            Action::None,
+            Action::Minify,
+        ] {
+            state.pin_interaction.set(PinInteractionPolicy {
+                double_click_action: action,
+                ..Default::default()
+            });
+            click();
+            assert!(IsWindow(Some(hwnd)).as_bool());
+            assert!(state.copy_job.borrow().is_none());
+            assert_eq!(
+                state.canvas.borrow().minified.is_some(),
+                action == Action::Minify,
+                "{action:?}"
+            );
+        }
+        assert!(!IsWindowVisible(strip).as_bool());
+        click();
+        assert!(state.canvas.borrow().minified.is_none());
+        assert!(IsWindowVisible(strip).as_bool());
+        assert_eq!(state.canvas.borrow().tool, Tool::Select);
+        assert_eq!(state.canvas.borrow().editor.revision(), revision);
+    });
+}
+
+#[test]
 fn translation_double_click_opens_visible_editor_without_erasing_committed_glyphs() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apartment = Apartment::new().unwrap();

@@ -1,65 +1,176 @@
-//! Two-pane dark-obsidian Tutorial Capture review window (`Otter.Native.SopReviewWindow`).
-//! Zero declarative prose; owns session temp directory cleanup unconditionally on close/shutdown.
-use super::{
-    sop_review_export as export,
-    sop_review_icons::ReviewAction,
-    sop_review_paint::{self as paint, ReviewLayout, BOTTOM_H, LIST_W, ROW_H, TOP_H},
+//! Lifetime and Win32 routing for the tutorial editor. Never hold REVIEW across modal or EDIT calls.
+use super::{image::Image, sop_review_export as export, sop_review_icons::ReviewAction as Action};
+use crate::ui_text::text;
+use otter_core::{
+    pin_interaction_policy::PinInteractionPolicy,
+    sop_document::{SopDocument, SopRect, SopStep},
+    wave3_prefs::StepCropMode,
 };
-use otter_core::sop_document::SopDocument;
-use std::{cell::RefCell, path::PathBuf};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+};
 use windows::{
     core::*,
     Win32::{
         Foundation::*,
-        Graphics::Gdi::InvalidateRect,
+        Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{
-                GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_MENU, VK_SHIFT,
-            },
+            Controls::WM_MOUSELEAVE,
+            HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::*,
             WindowsAndMessaging::*,
         },
     },
 };
 
+#[path = "sop_review_fields.rs"]
+mod fields;
+#[path = "sop_review_input.rs"]
+mod input;
+#[path = "sop_review_jobs.rs"]
+mod jobs;
+#[path = "sop_review_layout.rs"]
+mod layout;
+#[path = "sop_review_model.rs"]
+mod model;
+#[path = "sop_review_paint.rs"]
+mod paint;
+#[path = "sop_review_preview.rs"]
+mod preview;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[path = "sop_review_tests.rs"]
+mod tests;
+use layout::{Layout, Pos};
+
 pub(super) const CLASS_NAME: PCWSTR = w!("Otter.Native.SopReviewWindow");
-const ID_DOC_TITLE: usize = 201;
-const ID_STEP_TITLE: usize = 202;
-const ID_STEP_NOTE: usize = 203;
+const TIMER: usize = 79;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Button(Action),
+    Row(usize),
+    Arrow(usize, Action),
+    Thumb,
+    Stage,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    List,
+    Button(Action),
+    Field(usize),
+}
+#[derive(Clone, Copy)]
+struct Press {
+    hit: Hit,
+    start: Pos,
+    end: Pos,
+    offset: f32,
+    panning: bool,
+}
 
 struct ReviewState {
     hwnd: HWND,
-    doc_edit: HWND,
-    step_edit: HWND,
-    note_edit: HWND,
+    edits: [HWND; 3],
+    field_step: Option<u64>,
+    font: HFONT,
+    layout: Layout,
+    inspection: layout::Inspection,
     doc: SopDocument,
     temp_dir: PathBuf,
+    policy: Rc<Cell<PinInteractionPolicy>>,
     selected: usize,
     scroll: f32,
-    preview: Option<(u32, u32, Vec<u8>)>,
+    history: model::History,
+    focus: Focus,
+    hover: Option<Hit>,
+    press: Option<Press>,
+    mask: bool,
+    status: Option<&'static str>,
+    pending_pin: Option<Image>,
+    preview: preview::Previews,
+    painter: Option<paint::Painter>,
+    work: Option<jobs::Work>,
+    modal: bool,
+    timer: bool,
 }
 
-impl Drop for ReviewState {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.temp_dir);
+impl ReviewState {
+    fn busy(&self) -> bool {
+        self.work.is_some() || self.modal
+    }
+    fn stage_image(&self) -> Option<windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F> {
+        let img = self.preview.current()?;
+        Some(
+            self.inspection
+                .image(layout::inset(self.layout.stage, 8.), img.width, img.height),
+        )
+    }
+    fn inspect(&mut self, at: Pos, steps: f32, delta: Pos) {
+        if let Some(dst) = self.stage_image() {
+            self.inspection
+                .adjust(layout::inset(self.layout.stage, 8.), dst, at, steps, delta);
+        }
     }
 }
-
+impl Drop for ReviewState {
+    fn drop(&mut self) {
+        self.work.take();
+        drop(std::mem::take(&mut self.preview));
+        if !self.font.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(self.font.into());
+            }
+        }
+        if let Err(e) = std::fs::remove_dir_all(&self.temp_dir) {
+            eprintln!("native-sop-review-cleanup: {:?}", e.kind());
+        }
+    }
+}
 thread_local! {
-    static CLASS_REGISTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static REVIEW: RefCell<Option<ReviewState>> = const { RefCell::new(None) };
-    static DRAG: std::cell::Cell<Option<usize>> = const {std::cell::Cell::new(None)};
-    static SYNCING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static PENDING_PIN: RefCell<Option<super::image::Image>> = const { RefCell::new(None) };
+    static REVIEW:RefCell<Option<ReviewState>>=const{RefCell::new(None)};
+    static SYNCING:Cell<bool>=const{Cell::new(false)};
+    static REGISTERED:Cell<bool>=const{Cell::new(false)};
 }
-
-pub(super) fn take_pending_pin() -> Option<super::image::Image> {
-    PENDING_PIN.with(|p| p.borrow_mut().take())
+fn read<T>(f: impl FnOnce(&ReviewState) -> T) -> Option<T> {
+    REVIEW.with_borrow(|s| s.as_ref().map(f))
 }
-
+fn update<T>(f: impl FnOnce(&mut ReviewState) -> T) -> Option<T> {
+    REVIEW.with_borrow_mut(|s| s.as_mut().map(f))
+}
+pub(super) fn occupied() -> bool {
+    REVIEW.with_borrow(Option::is_some)
+}
+pub(super) fn session_end_ready() -> bool {
+    read(|s| !s.busy() && s.history.exported).unwrap_or(true)
+}
+pub(super) fn take_pending_pin() -> Option<Image> {
+    update(|s| s.pending_pin.take()).flatten()
+}
+pub(super) unsafe fn pin_result(ok: bool) {
+    if let Some(hwnd) = update(|s| {
+        s.status = Some(if ok {
+            "sop-review-pin-ready"
+        } else {
+            "sop-review-pin-failed"
+        });
+        s.hwnd
+    }) {
+        redraw(hwnd);
+    }
+}
+unsafe fn redraw(hwnd: HWND) {
+    let _ = InvalidateRect(Some(hwnd), None, false);
+}
+pub(super) unsafe fn refresh_language() {
+    if let Some(hwnd) = read(|s| s.hwnd) {
+        let _ = SetWindowTextW(hwnd, &HSTRING::from(text("sop-review-title")));
+        redraw(hwnd);
+    }
+}
 pub(super) unsafe fn activate() -> bool {
-    let Some(hwnd) = REVIEW.with_borrow(|s| s.as_ref().map(|s| s.hwnd)) else {
+    let Some(hwnd) = read(|s| s.hwnd) else {
         return false;
     };
     if IsIconic(hwnd).as_bool() {
@@ -69,31 +180,47 @@ pub(super) unsafe fn activate() -> bool {
     true
 }
 pub(super) unsafe fn translate(msg: &MSG) -> bool {
-    if msg.message != WM_KEYDOWN
-        || msg.wParam.0 != b'E' as usize
-        || GetKeyState(VK_CONTROL.0 as i32) >= 0
-        || GetKeyState(VK_MENU.0 as i32) < 0
-        || GetKeyState(VK_SHIFT.0 as i32) < 0
-    {
-        return false;
-    }
-    let Some(hwnd) = REVIEW.with_borrow(|s| s.as_ref().map(|s| s.hwnd)) else {
-        return false;
-    };
-    if msg.hwnd != hwnd && !IsChild(hwnd, msg.hwnd).as_bool() {
-        return false;
-    }
-    if msg.lParam.0 & (1 << 30) == 0 {
-        open_pin();
-    }
-    true
+    input::translate(msg)
 }
+#[cfg(test)]
 pub(super) unsafe fn open(doc: SopDocument, temp_dir: PathBuf) -> Option<HWND> {
+    open_with_policy(doc, temp_dir, Default::default())
+}
+
+unsafe fn placement() -> (i32, i32, i32, i32) {
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+        return (CW_USEDEFAULT, CW_USEDEFAULT, 1120, 760);
+    }
+    let (mut dpi, mut dy) = (96, 96);
+    let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
+    let r = info.rcWork;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let width = (1120 * dpi as i32 / 96).min(w);
+    let height = (760 * dpi as i32 / 96).min(h);
+    (
+        r.left + (w - width) / 2,
+        r.top + (h - height) / 2,
+        width,
+        height,
+    )
+}
+pub(super) unsafe fn open_with_policy(
+    doc: SopDocument,
+    temp_dir: PathBuf,
+    policy: Rc<Cell<PinInteractionPolicy>>,
+) -> Option<HWND> {
     if activate() {
         return None;
     }
     let instance = HINSTANCE(GetModuleHandleW(None).ok()?.0);
-    if !CLASS_REGISTERED.with(|c| c.get()) {
+    if !REGISTERED.get() {
         let atom = RegisterClassW(&WNDCLASSW {
             hInstance: instance,
             lpszClassName: CLASS_NAME,
@@ -101,389 +228,166 @@ pub(super) unsafe fn open(doc: SopDocument, temp_dir: PathBuf) -> Option<HWND> {
             hCursor: LoadCursorW(None, IDC_ARROW).ok()?,
             ..Default::default()
         });
-        if atom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS {
-            CLASS_REGISTERED.with(|c| c.set(true));
+        if atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            return None;
         }
+        REGISTERED.set(true);
     }
-    let dpi = 96;
-    let w_px = (920 * dpi) / 96;
-    let h_px = (620 * dpi) / 96;
+    let (x, y, w, h) = placement();
     let hwnd = CreateWindowExW(
         WS_EX_APPWINDOW,
         CLASS_NAME,
-        &HSTRING::from(crate::ui_text::text("sop-review-title")),
+        &HSTRING::from(text("sop-review-title")),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        w_px,
-        h_px,
+        x,
+        y,
+        w,
+        h,
         None,
         None,
         Some(instance),
         None,
     )
     .ok()?;
-    let doc_edit = CreateWindowExW(
-        WINDOW_EX_STYLE::default(),
-        w!("EDIT"),
-        &HSTRING::from(doc.title.as_str()),
-        WS_CHILD | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-        14,
-        10,
-        360,
-        28,
-        Some(hwnd),
-        Some(HMENU(ID_DOC_TITLE as *mut _)),
-        Some(instance),
-        None,
-    )
-    .unwrap_or_default();
-    let step_edit = CreateWindowExW(
-        WINDOW_EX_STYLE::default(),
-        w!("EDIT"),
-        w!(""),
-        WS_CHILD | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-        LIST_W as i32 + 16,
-        620 - BOTTOM_H as i32 - 72,
-        620,
-        26,
-        Some(hwnd),
-        Some(HMENU(ID_STEP_TITLE as *mut _)),
-        Some(instance),
-        None,
-    )
-    .unwrap_or_default();
-    let note_edit = CreateWindowExW(
-        WINDOW_EX_STYLE::default(),
-        w!("EDIT"),
-        w!(""),
-        WS_CHILD | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-        LIST_W as i32 + 16,
-        620 - BOTTOM_H as i32 - 38,
-        620,
-        26,
-        Some(hwnd),
-        Some(HMENU(ID_STEP_NOTE as *mut _)),
-        Some(instance),
-        None,
-    )
-    .unwrap_or_default();
-
-    if [doc_edit, step_edit, note_edit]
-        .iter()
-        .any(|e| e.is_invalid())
-    {
+    crate::desktop::modal_shell::apply_dark_frame(hwnd);
+    let Ok(edits) = fields::create(hwnd, instance) else {
         let _ = DestroyWindow(hwnd);
         return None;
-    }
-    for edit in [doc_edit, step_edit, note_edit] {
-        SendMessageW(
-            edit,
-            windows::Win32::UI::Controls::EM_SETLIMITTEXT,
-            Some(WPARAM(2048)),
-            None,
-        );
-    }
-    let preview = doc
-        .steps
-        .first()
-        .and_then(|s| export::render_step_image(&temp_dir, s, 1));
-    REVIEW.with(|r| {
-        *r.borrow_mut() = Some(ReviewState {
+    };
+    REVIEW.with_borrow_mut(|r| {
+        *r = Some(ReviewState {
             hwnd,
-            doc_edit,
-            step_edit,
-            note_edit,
+            edits,
+            field_step: None,
+            font: HFONT::default(),
             doc,
             temp_dir,
+            policy,
+            layout: Layout::new(w, h, 96),
+            inspection: Default::default(),
             selected: 0,
-            scroll: 0.0,
-            preview,
-        });
+            scroll: 0.,
+            history: Default::default(),
+            focus: Focus::List,
+            hover: None,
+            press: None,
+            mask: false,
+            status: None,
+            pending_pin: None,
+            preview: Default::default(),
+            painter: None,
+            work: None,
+            modal: false,
+            timer: false,
+        })
     });
-    sync_edits();
+    fields::resize(hwnd);
+    fields::sync(true);
     let _ = ShowWindow(hwnd, SW_SHOW);
     Some(hwnd)
 }
-
+/// Explicit exit (including installing an update) must not discard an unexported guide.
+pub(super) unsafe fn allow_exit() -> bool {
+    let Some((hwnd, busy, saved)) = read(|s| (s.hwnd, s.busy(), s.history.exported)) else {
+        return true;
+    };
+    if busy {
+        activate();
+        return false;
+    }
+    saved || confirm(hwnd, "sop-review-close-confirm")
+}
 pub(super) fn shutdown() {
-    let existing = REVIEW.with(|r| r.borrow_mut().take());
-    if let Some(st) = existing {
+    if let Some(hwnd) = read(|s| s.hwnd) {
         unsafe {
-            if !st.hwnd.is_invalid() && IsWindow(Some(st.hwnd)).as_bool() {
-                let _ = DestroyWindow(st.hwnd);
-            }
+            let _ = DestroyWindow(hwnd);
         }
-        drop(st);
     }
 }
 
-#[path = "sop_review_fields.rs"]
-mod fields;
-use fields::{get_edit_text, refresh_preview, sync_edits};
-
+unsafe fn confirm(hwnd: HWND, key: &'static str) -> bool {
+    if update(|s| std::mem::replace(&mut s.modal, true)) != Some(false) {
+        return false;
+    }
+    let answer = crate::desktop::modal_message::show(
+        Some(hwnd),
+        text(key),
+        text("sop-review-title"),
+        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+    );
+    update(|s| {
+        s.modal = false;
+        s.hwnd == hwnd
+    }) == Some(true)
+        && answer == IDYES
+}
+unsafe fn close(hwnd: HWND) {
+    if read(|s| s.modal) != Some(false) {
+        return;
+    }
+    if read(|s| s.work.is_some()) == Some(true) {
+        jobs::cancel(hwnd);
+        return;
+    }
+    if read(|s| s.history.exported) == Some(true) || confirm(hwnd, "sop-review-close-confirm") {
+        let _ = DestroyWindow(hwnd);
+    }
+}
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_SIZE => {
-            let mut rc = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rc);
-            let w = rc.right - rc.left;
-            let h = rc.bottom - rc.top;
-            let dpi = GetDpiForWindow(hwnd).clamp(96, 384) as i32;
-            let sc = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
-            let edits = REVIEW.with(|r| {
-                r.borrow()
-                    .as_ref()
-                    .map(|st| (st.doc_edit, st.step_edit, st.note_edit))
-            });
-            if let Some((doc_edit, step_edit, note_edit)) = edits {
-                let _ = MoveWindow(
-                    doc_edit,
-                    sc(14.0),
-                    sc(10.0),
-                    (w - sc(220.0)).max(120),
-                    sc(28.0),
-                    true,
-                );
-                let rx = sc(LIST_W + 16.0);
-                let rw = (w - rx - sc(16.0)).max(120);
-                let _ = MoveWindow(step_edit, rx, h - sc(BOTTOM_H + 72.0), rw, sc(26.0), true);
-                let _ = MoveWindow(note_edit, rx, h - sc(BOTTOM_H + 38.0), rw, sc(26.0), true);
-            }
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            LRESULT(0)
+        WM_GETMINMAXINFO if lp.0 != 0 => {
+            let m = &mut *(lp.0 as *mut MINMAXINFO);
+            let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.;
+            m.ptMinTrackSize = POINT {
+                x: ((layout::MIN_W + 16.) * scale) as i32,
+                y: ((layout::MIN_H + 39.) * scale) as i32,
+            };
         }
-        WM_COMMAND => {
-            let id = (wp.0 & 0xFFFF) as usize;
-            let code = ((wp.0 >> 16) & 0xFFFF) as u32;
-            if code == EN_CHANGE && !SYNCING.with(std::cell::Cell::get) {
-                let edit_hwnd = REVIEW.with(|r| {
-                    r.borrow().as_ref().and_then(|st| match id {
-                        ID_DOC_TITLE => Some(st.doc_edit),
-                        ID_STEP_TITLE => Some(st.step_edit),
-                        ID_STEP_NOTE => Some(st.note_edit),
-                        _ => None,
-                    })
-                });
-                if let Some(eh) = edit_hwnd {
-                    let text = get_edit_text(eh);
-                    REVIEW.with(|r| {
-                        if let Some(st) = r.borrow_mut().as_mut() {
-                            match id {
-                                ID_DOC_TITLE => st.doc.title = text,
-                                ID_STEP_TITLE => {
-                                    if let Some(s) = st.doc.steps.get_mut(st.selected) {
-                                        s.title = text;
-                                    }
-                                }
-                                ID_STEP_NOTE => {
-                                    if let Some(s) = st.doc.steps.get_mut(st.selected) {
-                                        s.note = text;
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    });
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            }
-            LRESULT(0)
-        }
-        WM_MOUSEWHEEL => {
-            let delta = ((wp.0 >> 16) as i16) as f32;
-            REVIEW.with(|r| {
-                if let Some(st) = r.borrow_mut().as_mut() {
-                    let max_scroll = (st.doc.steps.len() as f32 * ROW_H - 200.0).max(0.0);
-                    st.scroll = (st.scroll - delta * 0.35).clamp(0.0, max_scroll);
-                }
-            });
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            LRESULT(0)
-        }
-        WM_CAPTURECHANGED | WM_CANCELMODE => {
-            DRAG.set(None);
-            DefWindowProcW(hwnd, msg, wp, lp)
-        }
-        WM_LBUTTONDOWN | WM_LBUTTONUP => {
-            let dpi = GetDpiForWindow(hwnd).clamp(96, 384) as f32;
-            let x = (lp.0 as i16 as f32) * 96.0 / dpi;
-            let y = ((lp.0 >> 16) as i16 as f32) * 96.0 / dpi;
-            let mut rc = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rc);
-            let layout = ReviewLayout::new(
-                (rc.right - rc.left) as f32 * 96.0 / dpi,
-                (rc.bottom - rc.top) as f32 * 96.0 / dpi,
+        WM_DPICHANGED if lp.0 != 0 => {
+            let r = *(lp.0 as *const RECT);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            if msg == WM_LBUTTONDOWN {
-                handle_click(hwnd, x, y, &layout);
-            } else if let Some(from) = DRAG.take() {
-                let _ = ReleaseCapture();
-                if (0.0..LIST_W).contains(&x) && (TOP_H..layout.h - BOTTOM_H).contains(&y) {
-                    REVIEW.with_borrow_mut(|s| {
-                        if let Some(st) = s {
-                            let to = ((y - TOP_H - 8.0 + st.scroll) / ROW_H).floor() as usize;
-                            if to != from && st.doc.move_step(from, to) {
-                                st.selected = to;
-                            }
-                        }
-                    });
-                    sync_edits();
-                    refresh_preview();
-                }
-            }
-            LRESULT(0)
+            fields::resize(hwnd);
         }
+        WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => fields::resize(hwnd),
+        WM_COMMAND => fields::command(hwnd, wp, lp),
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => return fields::colors(wp),
+        WM_SETFOCUS | WM_KILLFOCUS => redraw(hwnd),
+        WM_TIMER if wp.0 == TIMER => jobs::tick(hwnd),
+        WM_MOUSEWHEEL | WM_MOUSELEAVE | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP
+        | WM_CAPTURECHANGED | WM_CANCELMODE => input::pointer(hwnd, msg, wp, lp),
         WM_PAINT => {
-            REVIEW.with(|r| {
-                if let Some(st) = r.borrow().as_ref() {
-                    paint::paint(hwnd, &st.doc, st.selected, st.scroll, st.preview.as_ref());
-                }
-            });
-            LRESULT(0)
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            paint::paint(hwnd, dc);
+            let _ = EndPaint(hwnd, &ps);
         }
-        WM_DESTROY => {
-            DRAG.set(None);
-            REVIEW.with(|r| {
-                r.borrow_mut().take();
-            });
-            LRESULT(0)
+        WM_PRINT
+            if lp.0 as i32 & (PRF_CLIENT | PRF_CHILDREN | PRF_NONCLIENT)
+                == (PRF_CLIENT | PRF_CHILDREN) =>
+        {
+            let dc = HDC(wp.0 as *mut _);
+            paint::paint(hwnd, dc);
+            fields::print_client(hwnd, dc);
         }
-        _ => DefWindowProcW(hwnd, msg, wp, lp),
-    }
-}
-
-unsafe fn open_pin() {
-    let img = REVIEW.with(|r| {
-        r.borrow().as_ref().and_then(|st| {
-            let step = st.doc.steps.get(st.selected)?;
-            let (w, h, bgra) = export::load_step_bgra(&st.temp_dir, step)?;
-            let lease = otter_core::pixels::reserve(bgra.len())?;
-            Some(super::image::Image {
-                width: w,
-                height: h,
-                pixels: otter_core::pixels::Pixels::from_reserved(bgra, lease),
-            })
-        })
-    });
-    if let Some(img) = img {
-        PENDING_PIN.with(|p| *p.borrow_mut() = Some(img));
-        let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
-    }
-}
-
-unsafe fn handle_click(hwnd: HWND, x: f32, y: f32, layout: &ReviewLayout) {
-    let hit = |r: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F| {
-        x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
-    };
-    if let Some((act, _)) = layout.top_btns.into_iter().find(|&(_, r)| hit(r)) {
-        match act {
-            ReviewAction::ToggleCrop => {
-                REVIEW.with(|r| {
-                    if let Some(st) = r.borrow_mut().as_mut() {
-                        if let Some(s) = st.doc.steps.get_mut(st.selected) {
-                            s.crop_mode = s.crop_mode.toggle();
-                        }
-                    }
-                });
-                refresh_preview();
+        WM_PRINTCLIENT => paint::paint(hwnd, HDC(wp.0 as *mut _)),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_CLOSE => close(hwnd),
+        WM_NCDESTROY => {
+            let _ = KillTimer(Some(hwnd), TIMER);
+            if read(|s| s.hwnd) == Some(hwnd) {
+                drop(REVIEW.with_borrow_mut(Option::take));
             }
-            ReviewAction::AutoRedact => {
-                let ok = REVIEW.with_borrow_mut(|r| {
-                    r.as_mut().is_some_and(|st| {
-                        st.doc
-                            .steps
-                            .get_mut(st.selected)
-                            .is_some_and(|s| export::auto_redact_step(&st.temp_dir, s))
-                    })
-                });
-                sync_edits();
-                refresh_preview();
-                if !ok {
-                    export::warn(hwnd, "sop-redact-failed");
-                }
-            }
-            ReviewAction::OpenInPin => open_pin(),
-            ReviewAction::MergePrev => {
-                REVIEW.with(|r| {
-                    if let Some(st) = r.borrow_mut().as_mut() {
-                        if st.doc.merge_into_previous(st.selected) {
-                            st.selected = st.selected.saturating_sub(1);
-                        }
-                    }
-                });
-                sync_edits();
-                refresh_preview();
-            }
-            ReviewAction::DeleteStep => {
-                REVIEW.with(|r| {
-                    if let Some(st) = r.borrow_mut().as_mut() {
-                        if st.doc.delete(st.selected).is_some() && !st.doc.steps.is_empty() {
-                            st.selected = st.selected.min(st.doc.steps.len() - 1);
-                        }
-                    }
-                });
-                sync_edits();
-                refresh_preview();
-            }
-            _ => {}
+            return DefWindowProcW(hwnd, msg, wp, lp);
         }
-        return;
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
-
-    if let Some((act, _)) = layout.export_btns.into_iter().find(|&(_, r)| hit(r)) {
-        let snapshot = REVIEW.with(|r| {
-            r.borrow()
-                .as_ref()
-                .map(|st| (st.doc.clone(), st.temp_dir.clone()))
-        });
-        if let Some((doc, dir)) = snapshot {
-            let result = match act {
-                ReviewAction::ExportLongPng => export::export_long_png(hwnd, &doc, &dir),
-                ReviewAction::ExportMarkdown => export::export_markdown_dir(hwnd, &doc, &dir),
-                ReviewAction::ExportHtml => export::export_html_file(hwnd, &doc, &dir),
-                ReviewAction::ExportPrint => export::export_print_pdf(hwnd, &doc, &dir),
-                _ => return,
-            };
-            if result.is_err() {
-                export::warn(hwnd, "sop-export-failed");
-            }
-        }
-        return;
-    }
-
-    if x < LIST_W && y > TOP_H && y < layout.h - BOTTOM_H {
-        let changed = REVIEW.with(|r| {
-            let mut g = r.borrow_mut();
-            let Some(st) = g.as_mut() else {
-                return false;
-            };
-            let idx = ((y - TOP_H - 8.0 + st.scroll) / ROW_H).floor() as isize;
-            if idx < 0 || idx as usize >= st.doc.steps.len() {
-                return false;
-            }
-            let idx = idx as usize;
-            let ry = TOP_H + 8.0 + idx as f32 * ROW_H - st.scroll;
-            if x >= LIST_W - 44.0 {
-                if y < ry + (ROW_H - 6.0) * 0.5 && idx > 0 {
-                    st.doc.move_step(idx, idx - 1);
-                    st.selected = idx - 1;
-                } else if y >= ry + (ROW_H - 6.0) * 0.5 && idx + 1 < st.doc.steps.len() {
-                    st.doc.move_step(idx, idx + 1);
-                    st.selected = idx + 1;
-                }
-            } else {
-                st.selected = idx;
-                DRAG.set(Some(idx));
-            }
-            true
-        });
-        if changed {
-            if DRAG.get().is_some() {
-                SetCapture(hwnd);
-            }
-            sync_edits();
-            refresh_preview();
-        }
-    }
+    LRESULT(0)
 }

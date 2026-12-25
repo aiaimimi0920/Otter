@@ -3,6 +3,9 @@ use windows::Win32::Graphics::Direct2D::{Common::*, *};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReviewAction {
+    Undo,
+    Redo,
+    Mask,
     ToggleCrop,
     AutoRedact,
     OpenInPin,
@@ -17,22 +20,26 @@ pub(super) enum ReviewAction {
 }
 
 impl ReviewAction {
-    pub(super) const TOP_BAR: [Self; 5] = [
+    pub(super) const TOP_BAR: [Self; 6] = [
         Self::ToggleCrop,
+        Self::Mask,
         Self::AutoRedact,
         Self::OpenInPin,
         Self::MergePrev,
         Self::DeleteStep,
     ];
     pub(super) const EXPORTS: [Self; 4] = [
-        Self::ExportLongPng,
         Self::ExportMarkdown,
         Self::ExportHtml,
         Self::ExportPrint,
+        Self::ExportLongPng,
     ];
 
     pub(super) fn label_key(self) -> &'static str {
         match self {
+            Self::Undo => "sop-review-undo",
+            Self::Redo => "sop-review-redo",
+            Self::Mask => "sop-review-mask",
             Self::ToggleCrop => "sop-review-crop-toggle",
             Self::AutoRedact => "sop-review-redact",
             Self::OpenInPin => "sop-review-open-pin",
@@ -62,6 +69,46 @@ pub(super) unsafe fn draw_icon(
         y: cy + dy,
     };
     match action {
+        ReviewAction::Undo | ReviewAction::Redo => {
+            let d = if action == ReviewAction::Undo {
+                1.0
+            } else {
+                -1.0
+            };
+            for (a, b) in [
+                ((-2., -6.), (-6., -2.)),
+                ((-6., -2.), (-2., 2.)),
+                ((-6., -2.), (3., -2.)),
+                ((3., -2.), (5., 0.)),
+                ((5., 0.), (5., 3.)),
+                ((5., 3.), (3., 5.)),
+                ((3., 5.), (-1., 5.)),
+            ] {
+                target.DrawLine(pt(a.0 * d, a.1), pt(b.0 * d, b.1), brush, 1.5, None);
+            }
+        }
+        ReviewAction::Mask => {
+            target.DrawRectangle(
+                &D2D_RECT_F {
+                    left: cx - 6.,
+                    top: cy - 5.,
+                    right: cx + 6.,
+                    bottom: cy + 5.,
+                },
+                brush,
+                1.3,
+                None,
+            );
+            target.FillRectangle(
+                &D2D_RECT_F {
+                    left: cx - 4.,
+                    top: cy - 2.,
+                    right: cx + 4.,
+                    bottom: cy + 2.,
+                },
+                brush,
+            );
+        }
         ReviewAction::ToggleCrop => {
             target.DrawRectangle(
                 &D2D_RECT_F {

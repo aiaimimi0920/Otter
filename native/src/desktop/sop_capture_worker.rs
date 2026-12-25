@@ -49,6 +49,7 @@ pub(super) fn evaluate_privacy(
 
 use super::{
     image::Image,
+    sop_capture_hud::Notice,
     sop_capture_session::{ClickEvent, WorkerEvent},
 };
 use crate::capture_uia_probe::{Request, Worker, BUDGET};
@@ -66,23 +67,28 @@ pub(super) enum Scope {
     Region(RECT),
 }
 impl Scope {
-    pub(super) unsafe fn select() -> Option<Self> {
-        let candidates = super::capture_windows::candidates().ok()?;
-        let (rect, whole) =
-            super::capture_region::select_record_target(candidates.iter().map(|c| c.0).collect())
-                .ok()??;
-        dimensions(rect)?;
+    pub(super) unsafe fn select() -> Result<Option<Self>, ()> {
+        let candidates = super::capture_windows::candidates().map_err(|_| ())?;
+        let Some((rect, whole)) =
+            super::capture_region::select_tutorial_target(candidates.iter().map(|c| c.0).collect())
+                .map_err(|_| ())?
+        else {
+            return Ok(None);
+        };
+        dimensions(rect).ok_or(())?;
         if !whole {
-            return Some(Self::Region(rect));
+            return Ok(Some(Self::Region(rect)));
         }
-        let &(_, raw, pid) = candidates.iter().find(|c| c.0 == rect)?;
+        let &(_, raw, pid) = candidates.iter().find(|c| c.0 == rect).ok_or(())?;
         let hwnd = HWND(raw as *mut _);
         if hwnd == GetShellWindow() || hwnd == GetDesktopWindow() {
-            return None;
+            return Err(());
         }
-        let target = Target::bind(hwnd).ok()?;
-        (target.process_id() == pid && target.frame_bounds().ok()? == rect)
-            .then_some(Self::Window(target))
+        let target = Target::bind(hwnd).map_err(|_| ())?;
+        if target.process_id() != pid || target.frame_bounds().map_err(|_| ())? != rect {
+            return Err(());
+        }
+        Ok(Some(Self::Window(target)))
     }
     pub(super) fn kind(&self) -> StepCaptureScope {
         match self {
@@ -121,78 +127,94 @@ fn dimensions(r: RECT) -> Option<(u32, u32)> {
         && u64::from(w) * u64::from(h) * 4 <= 48 * 1024 * 1024)
         .then_some((w, h))
 }
-unsafe fn same_target(ev: &ClickEvent, rect: RECT) -> bool {
+unsafe fn same_target(ev: &ClickEvent, rect: RECT) -> Result<(), Notice> {
     let hwnd = HWND(ev.hwnd as *mut _);
     let mut pid = 0;
     let mut affinity = 0;
-    ev.scope.bounds() == Some(rect)
-        && contains(rect, ev.pt)
-        && ev.scope.accepts(hwnd, ev.pt)
-        && GetAncestor(WindowFromPoint(ev.pt), GA_ROOT) == hwnd
-        && GetWindowThreadProcessId(hwnd, Some(&mut pid)) != 0
-        && pid == ev.pid
-        && GetWindowDisplayAffinity(hwnd, &mut affinity).is_ok()
-        && affinity == WDA_NONE.0
+    if ev.scope.bounds() != Some(rect)
+        || !contains(rect, ev.pt)
+        || !ev.scope.accepts(hwnd, ev.pt)
+        || GetAncestor(WindowFromPoint(ev.pt), GA_ROOT) != hwnd
+        || GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0
+        || pid != ev.pid
+    {
+        return Err(Notice::Target);
+    }
+    if GetWindowDisplayAffinity(hwnd, &mut affinity).is_err() || affinity != WDA_NONE.0 {
+        return Err(Notice::Privacy);
+    }
+    Ok(())
 }
 // A broken or timed-out pipe may contain a late response. Retire it before the next request.
 fn capture(
     ev: &ClickEvent,
     probe: &mut Option<Worker>,
     cancel: &AtomicBool,
-) -> Option<(Image, RECT, Option<SopRect>)> {
+) -> Result<(Image, RECT, Option<SopRect>), Notice> {
     let stopped = || cancel.load(Ordering::Acquire);
-    let rect = ev.scope.bounds()?;
-    let (w, h) = dimensions(rect)?;
-    if stopped() || !unsafe { same_target(ev, rect) } {
-        return None;
+    let rect = ev.scope.bounds().ok_or(Notice::Target)?;
+    let (w, h) = dimensions(rect).ok_or(Notice::Target)?;
+    if stopped() {
+        return Err(Notice::Target);
+    }
+    unsafe {
+        same_target(ev, rect)?;
     }
     if probe.is_none() {
-        *probe = Some(Worker::start_sop(&stopped).ok()?);
+        *probe = Some(Worker::start_sop(&stopped).map_err(|_| Notice::Privacy)?);
     }
     let request = Request {
         hwnd: ev.hwnd,
         pid: ev.pid,
         point: [ev.pt.x, ev.pt.y],
     };
-    let outcome = match probe
-        .as_mut()?
-        .sample_sop(request, Instant::now() + BUDGET, &stopped)
-    {
+    let outcome = match probe.as_mut().ok_or(Notice::Privacy)?.sample_sop(
+        request,
+        Instant::now() + BUDGET,
+        &stopped,
+    ) {
         Ok(outcome) => outcome,
         Err(_) => {
             probe.take();
-            return None;
+            return Err(Notice::Privacy);
         }
     };
     let PrivacyVerdict::Allow(control) =
         evaluate_privacy(WDA_NONE.0, &outcome, (rect.left, rect.top), (w, h))
     else {
-        return None;
+        return Err(Notice::Privacy);
     };
-    if stopped() || !unsafe { same_target(ev, rect) } {
-        return None;
+    if stopped() {
+        return Err(Notice::Target);
+    }
+    unsafe {
+        same_target(ev, rect)?;
     }
     let image = match &ev.scope {
         // Never fall back to a desktop copy for a window-bound tutorial.
         Scope::Window(target) => {
-            let f = capture_wgc::window_pbgra(target.hwnd(), cancel).ok()?;
+            let f = capture_wgc::window_pbgra(target.hwnd(), cancel).map_err(|_| Notice::Target)?;
             Image {
                 width: f.width,
                 height: f.height,
                 pixels: f.pixels,
             }
         }
-        Scope::Region(_) => super::capture::region(rect.left, rect.top, w as i32, h as i32).ok()?,
+        Scope::Region(_) => super::capture::region(rect.left, rect.top, w as i32, h as i32)
+            .map_err(|_| Notice::Target)?,
     };
-    if stopped() || (image.width, image.height) != (w, h) || !unsafe { same_target(ev, rect) } {
-        return None;
+    if stopped() || (image.width, image.height) != (w, h) {
+        return Err(Notice::Target);
     }
-    Some((image, rect, control))
+    unsafe {
+        same_target(ev, rect)?;
+    }
+    Ok((image, rect, control))
 }
 
 pub(super) fn run(
     rx: mpsc::Receiver<ClickEvent>,
-    tx: mpsc::Sender<WorkerEvent>,
+    tx: mpsc::SyncSender<WorkerEvent>,
     cancel: Arc<AtomicBool>,
     dir: PathBuf,
     zh: bool,
@@ -203,27 +225,45 @@ pub(super) fn run(
         if cancel.load(Ordering::Acquire) {
             break;
         }
-        if count >= otter_core::sop_document::MAX_SOP_STEPS {
-            continue;
-        }
         let frame = capture(&ev, &mut probe, &cancel);
         // Capture may start on button down. No OCR or disk writes until a matching up commits it.
         if ev.release.recv().is_err() || cancel.load(Ordering::Acquire) {
             continue;
         }
-        let Some((image, rect, control_box)) = frame else {
-            let _ = tx.send(WorkerEvent::PrivacyBlocked);
-            continue;
+        let (image, rect, control_box) = match frame {
+            Ok(frame) => frame,
+            Err(reason) => {
+                if tx.try_send(WorkerEvent::Skipped(reason)).is_err() {
+                    break;
+                }
+                continue;
+            }
         };
+        if count >= otter_core::sop_document::MAX_SOP_STEPS {
+            break;
+        }
         let frame_ref = format!("step-{:02}.png", count + 1);
         let Ok(encoded) = crate::capture_history::originals::encode_png(&image) else {
-            let _ = tx.send(WorkerEvent::PrivacyBlocked);
+            if tx.try_send(WorkerEvent::Skipped(Notice::Save)).is_err() {
+                break;
+            }
             continue;
         };
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
         if std::fs::write(dir.join(&frame_ref), &*encoded).is_err() {
-            let _ = tx.send(WorkerEvent::PrivacyBlocked);
+            if tx.try_send(WorkerEvent::Skipped(Notice::Save)).is_err() {
+                break;
+            }
             continue;
         }
+        let click_pt = ((ev.pt.x - rect.left) as u32, (ev.pt.y - rect.top) as u32);
+        let control_box = otter_core::sop_document::focus_control(
+            (image.width, image.height),
+            click_pt,
+            control_box,
+        );
         let title = ocr_draft_title(
             &image.pixels,
             image.width,
@@ -232,10 +272,12 @@ pub(super) fn run(
             zh,
             &cancel,
         );
-        let click_pt = ((ev.pt.x - rect.left) as u32, (ev.pt.y - rect.top) as u32);
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
         count += 1;
         if tx
-            .send(WorkerEvent::StepAdded {
+            .try_send(WorkerEvent::StepAdded {
                 title,
                 frame_ref,
                 frame_size: (image.width, image.height),
@@ -276,11 +318,7 @@ pub(super) fn ocr_draft_title(
         let label = doc.full_text.lines().next().unwrap_or("").trim();
         let trimmed: String = label.chars().take(28).collect();
         if !trimmed.is_empty() {
-            return if prefer_zh {
-                format!("点击「{trimmed}」")
-            } else {
-                format!("Click \"{trimmed}\"")
-            };
+            return crate::ui_text::format1("sop-hud-click", "label", trimmed.as_str());
         }
     }
     fallback.to_owned()

@@ -3,6 +3,7 @@ use super::*;
 impl Application {
     pub(in crate::desktop::application) unsafe fn refresh_display_language(&mut self) {
         crate::ui_text::set_language(self.display_language_status().language);
+        crate::desktop::sop_review_window::refresh_language();
         for document in &self.documents {
             if !document.is_alive() {
                 continue;

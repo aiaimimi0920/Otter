@@ -73,6 +73,7 @@ fn long_capture_creates_a_bounded_window_and_keeps_full_source_pixels() {
             let image = canvas.image.as_ref().unwrap();
             assert_eq!((image.width, image.height), (width, height));
             assert!(image.pixels.same_storage(&pixels));
+            assert!(canvas.capture_source().unwrap().is_long_capture());
             let metadata = canvas.capture_source().unwrap().metadata();
             assert_eq!(metadata["kind"], "long");
             assert_eq!(metadata["sourceRect"]["w"], 2.0);

@@ -2,6 +2,11 @@
 //! and PBGRA highlight/serial-badge overlay rendering (`#D9FF38` accent).
 use crate::wave3_prefs::StepCropMode;
 
+#[path = "sop_overlay.rs"]
+mod overlay;
+pub(crate) use overlay::draw_bitmap_digits;
+pub use overlay::render_step_overlay;
+
 pub const MAX_SOP_STEPS: usize = 64;
 const DEFAULT_FOCUS_W: u32 = 560;
 const DEFAULT_FOCUS_H: u32 = 340;
@@ -77,7 +82,7 @@ impl SopDocument {
             frame_ref: frame_ref.into(),
             frame_size,
             click_pt,
-            control_box,
+            control_box: focus_control(frame_size, click_pt, control_box),
             crop_mode,
             redacted: false,
         });
@@ -128,6 +133,30 @@ impl SopDocument {
     }
 }
 
+/// UIA can return a document pane, or a stale rectangle from before a window moved.
+/// Decide in frame coordinates, before translation into a crop can hide a bad hit.
+pub fn focus_control(
+    frame_size: (u32, u32),
+    click_pt: (u32, u32),
+    control_box: Option<SopRect>,
+) -> Option<SopRect> {
+    let r = control_box?;
+    let (w, h) = frame_size;
+    let right = r.x.checked_add(r.width)?;
+    let bottom = r.y.checked_add(r.height)?;
+    let contains_click = (r.x..right).contains(&click_pt.0) && (r.y..bottom).contains(&click_pt.1);
+    // Retain long, shallow controls but not large panes. The relative check also
+    // covers a small dialog whose entire root fits inside the default crop.
+    (contains_click
+        && right <= w
+        && bottom <= h
+        && r.width <= DEFAULT_FOCUS_W
+        && r.height <= DEFAULT_FOCUS_H
+        && r.width * r.height <= DEFAULT_FOCUS_W * DEFAULT_FOCUS_H / 4
+        && (r.width * 5 / 4 < w || r.height * 5 / 4 < h))
+        .then_some(r)
+}
+
 /// Compute a clamped focus crop viewport centered around `control_box` (or `click_pt`).
 pub fn compute_focus_crop(
     frame_size: (u32, u32),
@@ -143,8 +172,8 @@ pub fn compute_focus_crop(
             height: fh,
         };
     }
-    let (cx, cy, target_w, target_h) = match control_box {
-        Some(r) if r.width > 0 && r.height > 0 => (
+    let (cx, cy, target_w, target_h) = match focus_control(frame_size, click_pt, control_box) {
+        Some(r) => (
             r.x.saturating_add(r.width / 2),
             r.y.saturating_add(r.height / 2),
             r.width.saturating_add(FOCUS_PAD * 2).max(DEFAULT_FOCUS_W),
@@ -166,175 +195,6 @@ pub fn compute_focus_crop(
         y,
         width: crop_w,
         height: crop_h,
-    }
-}
-
-/// Render crisp `#D9FF38` highlight box (or click crosshair) and circular serial badge `1..=64`
-/// onto a PBGRA frame buffer in-place.
-pub fn render_step_overlay(
-    bgra: &mut [u8],
-    size: (u32, u32),
-    step_number: usize,
-    click_pt: (u32, u32),
-    control_box: Option<SopRect>,
-) {
-    let (w, h) = (size.0 as usize, size.1 as usize);
-    if w == 0 || h == 0 || bgra.len() != w * h * 4 {
-        return;
-    }
-    const ACCENT: [u8; 4] = [0x38, 0xFF, 0xD9, 0xFF]; // #D9FF38 in BGRA
-    const INK: [u8; 4] = [0x11, 0x0C, 0x09, 0xFF]; // #090C11 in BGRA
-
-    let (badge_cx, badge_cy) = if let Some(r) = control_box {
-        draw_rect_border(bgra, w, h, r, 3, ACCENT);
-        (
-            r.x.saturating_sub(4).max(14) as i32,
-            r.y.saturating_sub(4).max(14) as i32,
-        )
-    } else {
-        let r = SopRect {
-            x: click_pt.0.saturating_sub(18),
-            y: click_pt.1.saturating_sub(18),
-            width: 36,
-            height: 36,
-        };
-        draw_rect_border(bgra, w, h, r, 2, ACCENT);
-        (
-            click_pt.0.saturating_sub(16).max(14) as i32,
-            click_pt.1.saturating_sub(16).max(14) as i32,
-        )
-    };
-
-    // Filled circular badge with dark border and `#D9FF38` fill + crisp 5x7 bitmap digits.
-    let bx = badge_cx.clamp(14, (w as i32 - 15).max(14));
-    let by = badge_cy.clamp(14, (h as i32 - 15).max(14));
-    let radius = 13i32;
-    for dy in -(radius + 1)..=(radius + 1) {
-        let py = by + dy;
-        if py < 0 || py >= h as i32 {
-            continue;
-        }
-        for dx in -(radius + 1)..=(radius + 1) {
-            let px = bx + dx;
-            if px < 0 || px >= w as i32 {
-                continue;
-            }
-            let d2 = dx * dx + dy * dy;
-            let idx = (py as usize * w + px as usize) * 4;
-            if d2 <= (radius - 2) * (radius - 2) {
-                bgra[idx..idx + 4].copy_from_slice(&ACCENT);
-            } else if d2 <= radius * radius {
-                bgra[idx..idx + 4].copy_from_slice(&INK);
-            }
-        }
-    }
-    let text = step_number.min(99).to_string();
-    draw_bitmap_digits(bgra, w, h, bx, by, &text, INK);
-}
-
-fn draw_rect_border(bgra: &mut [u8], w: usize, h: usize, r: SopRect, thick: usize, color: [u8; 4]) {
-    let x0 = (r.x as usize).min(w.saturating_sub(1));
-    let y0 = (r.y as usize).min(h.saturating_sub(1));
-    let x1 = (r.right() as usize).min(w);
-    let y1 = (r.bottom() as usize).min(h);
-    if x1 <= x0 || y1 <= y0 {
-        return;
-    }
-    for t in 0..thick {
-        for x in x0..x1 {
-            if y0 + t < h {
-                let i = ((y0 + t) * w + x) * 4;
-                bgra[i..i + 4].copy_from_slice(&color);
-            }
-            if y1 > t && y1 - 1 - t < h {
-                let i = ((y1 - 1 - t) * w + x) * 4;
-                bgra[i..i + 4].copy_from_slice(&color);
-            }
-        }
-        for y in y0..y1 {
-            if x0 + t < w {
-                let i = (y * w + (x0 + t)) * 4;
-                bgra[i..i + 4].copy_from_slice(&color);
-            }
-            if x1 > t && x1 - 1 - t < w {
-                let i = (y * w + (x1 - 1 - t)) * 4;
-                bgra[i..i + 4].copy_from_slice(&color);
-            }
-        }
-    }
-}
-
-pub(crate) fn draw_bitmap_digits(
-    bgra: &mut [u8],
-    w: usize,
-    h: usize,
-    cx: i32,
-    cy: i32,
-    text: &str,
-    color: [u8; 4],
-) {
-    const DIGITS: [[u8; 7]; 10] = [
-        [
-            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
-        ],
-        [
-            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-        ],
-        [
-            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
-        ],
-        [
-            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
-        ],
-        [
-            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
-        ],
-        [
-            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
-        ],
-        [
-            0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110,
-        ],
-        [
-            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
-        ],
-        [
-            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
-        ],
-        [
-            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
-        ],
-    ];
-    let chars: Vec<usize> = text
-        .bytes()
-        .filter_map(|b| (b.is_ascii_digit()).then_some((b - b'0') as usize))
-        .collect();
-    if chars.is_empty() {
-        return;
-    }
-    let scale = 2i32;
-    let total_w = (chars.len() as i32) * (5 * scale) + ((chars.len() as i32 - 1) * 2);
-    let mut ox = cx - total_w / 2;
-    let oy = cy - (7 * scale) / 2;
-    for d in chars {
-        for (ry, row) in DIGITS[d].iter().enumerate() {
-            for rx in 0..5 {
-                if (row >> (4 - rx)) & 1 == 0 {
-                    continue;
-                }
-                for sy in 0..scale {
-                    for sx in 0..scale {
-                        let px = ox + rx * scale + sx;
-                        let py = oy + ry as i32 * scale + sy;
-                        if px >= 0 && px < w as i32 && py >= 0 && py < h as i32 {
-                            let i = (py as usize * w + px as usize) * 4;
-                            bgra[i..i + 4].copy_from_slice(&color);
-                        }
-                    }
-                }
-            }
-        }
-        ox += 5 * scale + 2;
     }
 }
 

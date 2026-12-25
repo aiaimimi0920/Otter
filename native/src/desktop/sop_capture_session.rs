@@ -1,34 +1,33 @@
-//! Session-scoped mouse hooks enqueue only identity and coordinates, never pixels or keys.
-//! Finish closes admission and drains accepted steps. Cancel revokes in-flight work.
+//! UI-thread tutorial owner. Finishing drains committed clicks, cancelling revokes work;
+//! neither joins a running worker on the ordinary application message path.
 use super::{
     quick_access_dock::CaptureSuspendGuard,
-    sop_capture_hud::{self as hud, HudAction, HudWindow},
+    sop_capture_hud::{self as hud, HudAction, HudWindow, Notice, Phase},
+    sop_capture_icons::HudButton,
     sop_capture_worker::{self as worker, Scope},
     sop_review_window, State,
 };
 use otter_core::{
-    sop_document::{SopDocument, SopRect},
+    pin_interaction_policy::PinInteractionPolicy,
+    sop_document::{SopDocument, SopRect, MAX_SOP_STEPS},
     wave3_prefs::{StepCapturePrefs, StepCropMode},
 };
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
     },
     thread::JoinHandle,
-    time::{Duration, Instant},
+    time::Instant,
 };
-use windows::Win32::{
-    Foundation::*,
-    System::{
-        Com::CoCreateGuid, LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64,
-    },
-    UI::WindowsAndMessaging::*,
-};
+use windows::Win32::{Foundation::*, System::Com::CoCreateGuid, UI::WindowsAndMessaging::*};
+#[path = "sop_capture_input.rs"]
+mod input;
+use input::Admission;
 
-const DEBOUNCE_MS: u64 = 250;
 pub(super) struct ClickEvent {
     pub scope: Scope,
     pub crop: StepCropMode,
@@ -47,88 +46,57 @@ pub(super) enum WorkerEvent {
         control_box: Option<SopRect>,
         crop: StepCropMode,
     },
-    PrivacyBlocked,
-}
-struct Input {
-    tx: mpsc::SyncSender<ClickEvent>,
-    scope: Scope,
-    crop: StepCropMode,
-    hud: HWND,
-    paused: bool,
-    last_ms: u64,
-    last: Option<POINT>,
-    down: Option<(POINT, mpsc::SyncSender<()>)>,
-}
-impl Input {
-    unsafe fn enqueue(&self, pt: POINT) -> Option<mpsc::SyncSender<()>> {
-        let hwnd = GetAncestor(WindowFromPoint(pt), GA_ROOT);
-        if hwnd.is_invalid() || hwnd == self.hud || !self.scope.accepts(hwnd, pt) {
-            return None;
-        }
-        let mut pid = 0;
-        if GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0 {
-            return None;
-        }
-        let (commit, release) = mpsc::sync_channel(1);
-        let event = ClickEvent {
-            pt,
-            hwnd: hwnd.0 as usize,
-            pid,
-            scope: self.scope.clone(),
-            crop: self.crop,
-            release,
-        };
-        if self.tx.try_send(event).is_err() {
-            OVERFLOW.set(true);
-            return None;
-        }
-        Some(commit)
-    }
-    unsafe fn mouse(&mut self, kind: u32, pt: POINT) {
-        if self.paused {
-            return;
-        }
-        if kind == WM_LBUTTONDOWN {
-            self.down = None;
-            if self.last_ms != 0 && GetTickCount64().saturating_sub(self.last_ms) < DEBOUNCE_MS {
-                return;
-            }
-            self.down = self.enqueue(pt).map(|c| (pt, c));
-        } else if self
-            .down
-            .as_ref()
-            .is_some_and(|(p, _)| p.x.abs_diff(pt.x) > 4 || p.y.abs_diff(pt.y) > 4)
-        {
-            self.down = None;
-        } else if kind == WM_LBUTTONUP {
-            if let Some((p, commit)) = self.down.take() {
-                self.last_ms = GetTickCount64();
-                self.last = Some(p);
-                let _ = commit.try_send(());
-            }
-        }
-    }
+    Skipped(Notice),
 }
 thread_local! {
-    static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) };
     static SESSION: RefCell<Option<ActiveSession>> = const { RefCell::new(None) };
-    static ACTIVE:Cell<bool>=const{Cell::new(false)};
-    static OVERFLOW:Cell<bool>=const{Cell::new(false)};
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static STOPPING: Cell<bool> = const { Cell::new(false) };
+    static PREFS: Cell<StepCapturePrefs> = Cell::new(StepCapturePrefs::default());
 }
-struct Admission(HHOOK);
-impl Drop for Admission {
-    fn drop(&mut self) {
-        INPUT.with_borrow_mut(|input| {
-            input.take();
-        });
-        unsafe {
-            let _ = UnhookWindowsHookEx(self.0);
-        }
+pub(super) fn occupied() -> bool {
+    ACTIVE.get()
+}
+/// An explicit app exit is not permission to discard a recording. Keep the hook paused
+/// throughout the nested dialog pump; no click on the prompt belongs in the guide.
+pub(super) unsafe fn allow_exit() -> bool {
+    let Some(session) = SESSION.take() else {
+        return !occupied();
+    };
+    let state = session.hud.state;
+    if let Some(hook) = &session.hook {
+        hook.pause(true);
     }
+    let discard = state.phase == Phase::Cancelling
+        || super::modal_message::show(
+            Some(session.hud.hwnd),
+            crate::ui_text::text("sop-hud-confirm-hint"),
+            crate::ui_text::text("tray-tutorial-capture"),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES;
+    if let Some(hook) = &session.hook {
+        hook.pause(state.paused || state.phase != Phase::Recording || session.session_end.paused());
+    }
+    SESSION.set(Some(session));
+    discard
 }
-struct SessionGuard;
+pub(super) fn apply_prefs(prefs: StepCapturePrefs) {
+    PREFS.set(prefs);
+}
+pub(super) fn prefs() -> StepCapturePrefs {
+    PREFS.get()
+}
+
+struct SessionGuard {
+    timer: usize,
+}
 impl Drop for SessionGuard {
     fn drop(&mut self) {
+        if self.timer != 0 {
+            unsafe {
+                let _ = KillTimer(None, self.timer);
+            }
+        }
         ACTIVE.set(false);
     }
 }
@@ -142,83 +110,255 @@ struct ActiveSession {
     worker: JoinHandle<()>,
     temp_dir: PathBuf,
     doc: SopDocument,
+    failed: bool,
+    capture_active: Rc<Cell<bool>>,
+    session_end: Rc<super::session_end::Control>,
+    policy: Rc<Cell<PinInteractionPolicy>>,
+    initial: StepCapturePrefs,
+    request_save: Rc<Cell<bool>>,
 }
 impl ActiveSession {
-    fn close(mut self, review: bool) {
+    fn cancel(&mut self) {
+        self.hud.state.phase = Phase::Cancelling;
+        self.cancel.store(true, Ordering::Release);
         self.hook.take();
-        if !review {
-            self.cancel.store(true, Ordering::Release);
+    }
+    unsafe fn close(mut self, shutdown: bool) {
+        if shutdown {
+            self.cancel();
         }
+        self.hook.take();
         let joined = self.worker.join().is_ok();
+        let snap = self.hud.state;
         hud::destroy_hud(&mut self.hud);
-        if review
-            && joined
-            && unsafe { sop_review_window::open(self.doc, self.temp_dir.clone()) }.is_some()
+        if joined
+            && snap.ready_for_review()
+            && !self.failed
+            && !self.doc.steps.is_empty()
+            && sop_review_window::open_with_policy(
+                self.doc,
+                self.temp_dir.clone(),
+                self.policy.clone(),
+            )
+            .is_some()
         {
+            // Scope is a preference, never permission to bypass the next explicit picker.
+            let desired = StepCapturePrefs {
+                scope: snap.scope,
+                crop_mode: snap.crop_mode,
+            };
+            if prefs() == self.initial && desired != self.initial {
+                apply_prefs(desired);
+                self.request_save.set(true);
+            }
             return;
         }
-        let _ = std::fs::remove_dir_all(&self.temp_dir);
-    }
-}
-unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32
-        && lp.0 != 0
-        && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE)
-    {
-        let data = &*(lp.0 as *const MSLLHOOKSTRUCT);
-        if data.flags & 1 == 0 {
-            INPUT.with(|slot| {
-                if let Ok(mut guard) = slot.try_borrow_mut() {
-                    if let Some(input) = guard.as_mut() {
-                        input.mouse(wp.0 as u32, data.pt);
-                    }
-                }
-            });
+        cleanup(&self.temp_dir, shutdown);
+        if !shutdown && (!joined || self.failed || snap.phase != Phase::Cancelling) {
+            warn(None, "sop-hud-failure");
         }
     }
-    CallNextHookEx(None, code, wp, lp)
+    fn reconcile(&mut self, replies: usize) {
+        if let Some(hook) = &self.hook {
+            let (pending, notice) = hook.reconcile(self.doc.steps.len(), replies);
+            self.hud.state.pending = pending;
+            if let Some(reason) = notice {
+                self.hud.state.notify(reason);
+            }
+        }
+    }
+    fn receive(&mut self) {
+        let mut replies = 0;
+        while let Ok(ev) = self.rx.try_recv() {
+            replies += 1;
+            match ev {
+                WorkerEvent::Skipped(reason) => self.hud.state.skipped(reason),
+                WorkerEvent::StepAdded {
+                    title,
+                    frame_ref,
+                    frame_size,
+                    click_pt,
+                    control_box,
+                    crop,
+                } => {
+                    if self
+                        .doc
+                        .push(
+                            title,
+                            "",
+                            frame_ref,
+                            frame_size,
+                            click_pt,
+                            control_box,
+                            crop,
+                        )
+                        .is_none()
+                    {
+                        self.failed = true;
+                    }
+                    self.hud.state.step_count = self.doc.steps.len();
+                }
+            }
+        }
+        self.reconcile(replies);
+    }
+    unsafe fn choose_scope(&mut self) {
+        let Some(hook) = self.hook.as_ref() else {
+            return;
+        };
+        let Some(_guard) = super::file_dialog::Guard::begin(&self.capture_active) else {
+            self.hud.state.notify(Notice::Target);
+            return;
+        };
+        hook.pause(true);
+        let _ = ShowWindow(self.hud.hwnd, SW_HIDE);
+        let mut anchor = None;
+        match Scope::select() {
+            Ok(Some(scope)) => {
+                self.hud.state.scope = scope.kind();
+                self.hud.state.notice = None;
+                anchor = scope.center();
+                hook.scope(scope);
+            }
+            Err(()) => self.hud.state.notify(Notice::Target),
+            Ok(None) => {}
+        }
+        if !STOPPING.get() && !self.session_end.ended() {
+            hud::show_after_selection(self.hud.hwnd, anchor);
+            self.hud.state.paused |= self.session_end.paused();
+            hook.pause(self.hud.state.paused);
+        }
+    }
+    unsafe fn action(&mut self, act: HudAction) {
+        let Some(hook) = self.hook.as_ref() else {
+            return;
+        };
+        let state = &mut self.hud.state;
+        let btn = match act {
+            HudAction::Button(btn) => btn,
+            HudAction::Close if state.phase != Phase::ConfirmDiscard => HudButton::Cancel,
+            HudAction::Close => return,
+            HudAction::DisplayChanged => {
+                hook.pause(true);
+                state.paused = true;
+                state.notify(Notice::Screen);
+                return;
+            }
+        };
+        if !state.enabled(btn) {
+            return;
+        }
+        match btn {
+            HudButton::Finish if state.phase == Phase::ConfirmDiscard => self.cancel(),
+            HudButton::Cancel if state.phase == Phase::ConfirmDiscard => {
+                state.phase = Phase::Recording;
+                hook.pause(state.paused);
+            }
+            HudButton::Cancel if state.empty() => self.cancel(),
+            HudButton::Cancel => {
+                hook.pause(true);
+                state.phase = Phase::ConfirmDiscard;
+            }
+            HudButton::Finish => {
+                hook.pause(true);
+                state.paused = true;
+                state.phase = Phase::Finishing;
+            }
+            HudButton::Scope => self.choose_scope(),
+            HudButton::CropMode => {
+                state.crop_mode = state.crop_mode.toggle();
+                hook.crop(state.crop_mode);
+            }
+            HudButton::Pause => {
+                state.paused = !state.paused;
+                hook.pause(state.paused);
+            }
+            HudButton::Snap => {
+                state.notice = None;
+                hook.snap();
+                self.reconcile(0);
+            }
+        }
+    }
 }
 
+unsafe fn warn(owner: Option<HWND>, key: &str) {
+    super::modal_message::show(
+        owner,
+        crate::ui_text::text(key),
+        crate::ui_text::text("tray-tutorial-capture"),
+        MB_OK | MB_ICONWARNING,
+    );
+}
+fn cleanup(dir: &Path, shutdown: bool) {
+    if let Err(err) = std::fs::remove_dir_all(dir) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("native-sop-cleanup: {:?}", err.kind());
+            if !shutdown {
+                unsafe {
+                    warn(None, "sop-hud-cleanup");
+                }
+            }
+        }
+    }
+}
 pub(super) unsafe fn start(owner: HWND, state: &State) {
-    if sop_review_window::activate() || ACTIVE.replace(true) {
+    if sop_review_window::activate()
+        || !super::capture_input::hotkey_available(state)
+        || state.session_end.paused()
+        || ACTIVE.replace(true)
+    {
         return;
     }
-    let active = SessionGuard;
-    let qa = CaptureSuspendGuard::enter();
-    let Some(scope) = Scope::select() else {
+    STOPPING.set(false);
+    let mut active = SessionGuard { timer: 0 };
+    let Some(_guard) = super::file_dialog::Guard::begin(&state.capture_active) else {
         return;
     };
-    if !state.lifetime.owns(owner) || state.session_end.paused() {
+    let qa = CaptureSuspendGuard::enter();
+    let chosen = Scope::select();
+    if STOPPING.get() || !state.lifetime.owns(owner) || state.session_end.paused() {
         return;
     }
+    let scope = match chosen {
+        Ok(Some(scope)) => scope,
+        Ok(None) => return,
+        Err(()) => {
+            warn(Some(owner), "sop-hud-select-error");
+            return;
+        }
+    };
+    let report = || warn(Some(owner), "sop-hud-start-error");
     let Ok(guid) = CoCreateGuid() else {
-        return;
+        return report();
     };
     let temp_dir = std::env::temp_dir().join(format!("otter-sop-{guid:?}"));
     if std::fs::create_dir(&temp_dir).is_err() {
-        return;
+        return report();
     }
-    let crop = StepCapturePrefs::default().crop_mode;
+    let initial = prefs();
+    let crop = initial.crop_mode;
     let Ok(mut hud) = hud::create_hud(scope.kind(), crop) else {
-        let _ = std::fs::remove_dir(&temp_dir);
-        return;
+        cleanup(&temp_dir, false);
+        return report();
     };
-    let (tx, rx) = mpsc::sync_channel(16);
-    let (events, replies) = mpsc::channel();
+    let (events, replies) = mpsc::sync_channel(MAX_SOP_STEPS);
     let cancel = Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
     let dir = temp_dir.clone();
     let zh = crate::ui_text::current_language()
         == crate::display_language::DisplayLanguage::SimplifiedChinese;
+    // A thread timer keeps the exit drain alive even after unexpected destruction of the HUD.
+    active.timer = SetTimer(None, 0, 80, None);
     let init = || -> Option<_> {
-        // A window timer also wakes the app for worker replies and shield expiry when the user is idle.
-        if SetTimer(Some(hud.hwnd), 1, 80, None) == 0 {
+        if active.timer == 0
+            || STOPPING.get()
+            || !state.lifetime.owns(owner)
+            || state.session_end.paused()
+        {
             return None;
         }
-        let module = GetModuleHandleW(None).ok()?;
-        let hook = Admission(
-            SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(module.into()), 0).ok()?,
-        );
+        let (hook, rx) = Admission::start(hud.hwnd, scope, crop)?;
         let worker = std::thread::Builder::new()
             .name("otter-sop-capture".into())
             .spawn(move || worker::run(rx, events, signal, dir, zh))
@@ -227,163 +367,85 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
     };
     let Some((hook, worker)) = init() else {
         hud::destroy_hud(&mut hud);
-        let _ = std::fs::remove_dir(&temp_dir);
+        cleanup(&temp_dir, false);
+        if !STOPPING.get() && state.lifetime.owns(owner) {
+            report();
+        }
         return;
     };
-    OVERFLOW.set(false);
-    INPUT.with_borrow_mut(|i| {
-        *i = Some(Input {
-            tx,
-            scope,
-            crop,
-            hud: hud.hwnd,
-            paused: false,
-            last_ms: 0,
-            last: None,
-            down: None,
-        })
-    });
-    let doc = SopDocument::new(crate::ui_text::text("sop-title-default"));
-    SESSION.with_borrow_mut(|s| {
-        *s = Some(ActiveSession {
-            _active: active,
-            _qa: qa,
-            hud,
-            hook: Some(hook),
-            rx: replies,
-            cancel,
-            worker,
-            temp_dir,
-            doc,
-        })
-    });
+    SESSION.set(Some(ActiveSession {
+        _active: active,
+        _qa: qa,
+        hud,
+        hook: Some(hook),
+        rx: replies,
+        cancel,
+        worker,
+        temp_dir,
+        doc: SopDocument::new(crate::ui_text::text("sop-title-default")),
+        failed: false,
+        capture_active: state.capture_active.clone(),
+        session_end: state.session_end.clone(),
+        policy: state.pin_interaction.clone(),
+        initial,
+        request_save: state.wave3_prefs_update_requested.clone(),
+    }));
 }
 
 pub(super) unsafe fn poll() {
-    let Some(mut sess) = SESSION.with_borrow_mut(Option::take) else {
+    let Some(mut sess) = SESSION.take() else {
         return;
     };
-    // Check termination *before* draining so a last send cannot race the review snapshot.
+    let before = sess.hud.state;
+    if before
+        .notice
+        .is_some_and(|(_, expiry)| Instant::now() >= expiry)
+    {
+        sess.hud.state.notice = None;
+    }
+    // Observe termination before draining so a last send cannot race the review snapshot.
     let finished = sess.worker.is_finished();
-    let mut dirty = false;
-    while let Ok(ev) = sess.rx.try_recv() {
-        match ev {
-            WorkerEvent::PrivacyBlocked => {
-                sess.hud.state.shield_until = Some(Instant::now() + Duration::from_millis(1400));
-                dirty = true;
-            }
-            WorkerEvent::StepAdded {
-                title,
-                frame_ref,
-                frame_size,
-                click_pt,
-                control_box,
-                crop,
-            } => {
-                if sess
-                    .doc
-                    .push(
-                        title,
-                        "",
-                        frame_ref,
-                        frame_size,
-                        click_pt,
-                        control_box,
-                        crop,
-                    )
-                    .is_some()
-                {
-                    sess.hud.state.step_count = sess.doc.steps.len();
-                    dirty = true;
-                }
-            }
+    let action = (!sess.session_end.paused())
+        .then(hud::take_action)
+        .flatten();
+    // Linearize Finish before draining this cycle's replies: a just-failed last step
+    // must leave the paused strip visible, even when earlier steps succeeded.
+    let finishing = matches!(action, Some(HudAction::Button(HudButton::Finish)));
+    if finishing {
+        sess.reconcile(0);
+        sess.action(HudAction::Button(HudButton::Finish));
+    }
+    sess.receive();
+    if !finishing {
+        if let Some(act) = action {
+            sess.action(act);
         }
     }
-    if sess
-        .hud
-        .state
-        .shield_until
-        .is_some_and(|t| Instant::now() >= t)
-    {
-        sess.hud.state.shield_until = None;
-        dirty = true;
-    }
-
-    if finished {
+    if STOPPING.get() || sess.session_end.ended() {
         sess.close(true);
         return;
     }
-    if OVERFLOW.replace(false) {
-        sess.hud.state.shield_until = Some(Instant::now() + Duration::from_millis(1400));
-        dirty = true;
+    if sess.failed || !hud::available(sess.hud.hwnd) || (finished && sess.hook.is_some()) {
+        sess.failed = true;
+        sess.cancel();
     }
-    if let Some(act) = hud::take_action() {
-        dirty = true;
-        match act {
-            HudAction::Cancel => {
-                sess.close(false);
-                return;
-            }
-            HudAction::Finish => {
-                sess.hook.take();
-                sess.hud.state.paused = true;
-            }
-            _ if sess.hook.is_none() => {}
-            HudAction::ToggleScope => {
-                set_paused(true);
-                let _ = ShowWindow(sess.hud.hwnd, SW_HIDE);
-                let chosen = Scope::select();
-                let _ = ShowWindow(sess.hud.hwnd, SW_SHOWNOACTIVATE);
-                if let Some(scope) = chosen {
-                    sess.hud.state.scope = scope.kind();
-                    INPUT.with_borrow_mut(|s| {
-                        if let Some(i) = s {
-                            i.scope = scope;
-                            i.last = None;
-                        }
-                    });
-                }
-                set_paused(sess.hud.state.paused);
-            }
-            HudAction::ToggleCrop => {
-                sess.hud.state.crop_mode = sess.hud.state.crop_mode.toggle();
-                INPUT.with_borrow_mut(|s| {
-                    if let Some(i) = s {
-                        i.crop = sess.hud.state.crop_mode;
-                    }
-                });
-            }
-            HudAction::TogglePause => {
-                sess.hud.state.paused = !sess.hud.state.paused;
-                set_paused(sess.hud.state.paused);
-            }
-            HudAction::ManualSnap => INPUT.with_borrow(|s| {
-                if let Some(i) = s {
-                    let point = i.last.or_else(|| i.scope.center());
-                    if let Some(commit) = point.and_then(|pt| i.enqueue(pt)) {
-                        let _ = commit.try_send(());
-                    } else {
-                        OVERFLOW.set(true);
-                    }
-                }
-            }),
-        }
+    if sess.hud.state.ready_for_review() {
+        sess.hook.take();
     }
-    if dirty {
-        hud::sync_hud(&mut sess.hud);
+    if finished && !sess.session_end.paused() {
+        sess.close(false);
+        return;
     }
-    SESSION.with_borrow_mut(|s| *s = Some(sess));
-}
-fn set_paused(value: bool) {
-    INPUT.with_borrow_mut(|s| {
-        if let Some(i) = s {
-            i.paused = value;
-            i.down = None;
-        }
-    });
+    if before != sess.hud.state && !sess.failed {
+        hud::sync_hud(&sess.hud);
+    }
+    SESSION.set(Some(sess));
 }
 pub(super) fn shutdown() {
-    if let Some(sess) = SESSION.with_borrow_mut(Option::take) {
-        sess.close(false);
+    STOPPING.set(true);
+    if let Some(sess) = SESSION.take() {
+        unsafe {
+            sess.close(true);
+        }
     }
 }

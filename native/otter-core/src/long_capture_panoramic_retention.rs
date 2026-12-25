@@ -4,9 +4,31 @@ use crate::long_capture::{
     output_bytes,
     panoramic_compose::{MAX_PANORAMIC_PIXELS, MINIMAP_MAX_SIDE},
     spatial::coverage,
+    MAX_FRAMES, MAX_INPUT_PIXELS,
 };
 
 impl PanoramicSession {
+    pub fn admit_next(&self) -> Result<(), Error> {
+        self.check_limits()?;
+        // The live source needs up to three simultaneous stabilization buffers.
+        let (w, h) = self.frames[0].frame.dimensions();
+        if crate::pixels::available() < w as usize * h as usize * 12 {
+            return Err(Error::InputLimit);
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_limits(&self) -> Result<(), Error> {
+        if self.accepted >= MAX_FRAMES {
+            return Err(Error::FrameLimit);
+        }
+        let (w, h) = self.frames[0].frame.dimensions();
+        if self.input_total + u64::from(w) * u64::from(h) > MAX_INPUT_PIXELS {
+            return Err(Error::InputLimit);
+        }
+        Ok(())
+    }
+
     // Check the actual shared headroom while the proposed frame is still
     // reversible. A limit stops recording with the last good image finishable.
     pub(super) fn check_finish_space(
@@ -53,13 +75,26 @@ impl PanoramicSession {
         let mask = &mut self.sticky_mask;
         let side = |j| mask.sidebars.get(j).copied().flatten();
         let rail = |j| mask.rails.get(j).copied().flatten();
-        if joined.0.unsigned_abs() * 2 > u64::from(w)
-            || joined.1.unsigned_abs() * 2 > u64::from(h)
+        // Plain 1D scrolls can keep the normal 35% registration overlap
+        // instead of 50% when both overlaps are already proven byte-exact.
+        // Do not thin loop-closure anchors or infer coverage through masks.
+        let span = |percent| {
+            joined.0.unsigned_abs() * 100 <= u64::from(w) * percent
+                && joined.1.unsigned_abs() * 100 <= u64::from(h) * percent
+        };
+        let clean_run = || {
+            span(65)
+                && self.mode == super::LongCaptureMode::Auto1D
+                && i > self.exact_start
+                && !mask.has_any()
+        };
+        if !(span(50) || clean_run())
             || side(i - 1) != side(i)
             || side(i) != side(i + 1)
             || rail(i - 1) != rail(i)
             || rail(i) != rail(i + 1)
             || mask.sidebars.iter().flatten().any(|s| s.source == i)
+            || self.snapshots.retains(i)
         {
             return;
         }
@@ -101,16 +136,18 @@ impl PanoramicSession {
                 if body(p, q) && !island(b).is_some_and(|m| m.at(p, q).is_some()) {
                     return false;
                 }
-                let rgb = |j: usize, x: u32, y: u32| {
-                    let pos = ((y * w + x) * 4) as usize;
-                    &self.frames[j].frame.bytes()[pos..pos + 3]
-                };
+                let rgb = |j: usize, x: u32, y: u32| &self.frames[j].frame.run(x, y)[..3];
                 rgb(i, u, v) != rgb(a, x, y)
             }) {
                 return;
             }
         }
         self.frames.remove(i);
+        self.snapshots.removed(i);
+        if self.exact_start >= i {
+            // Removing a non-exact link cannot prove the joined step exact.
+            self.exact_start = self.exact_start.saturating_sub(1).max(i);
+        }
         self.motions.remove(i);
         self.motions[i - 1] = joined;
         self.input_total -= u64::from(w) * u64::from(h);

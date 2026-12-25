@@ -165,6 +165,27 @@ fn send_checked(
 pub(in crate::desktop) const TARGET_COVERED: &str = "Long capture target region is covered";
 pub(in crate::desktop) const DELIVERY_FAILED: &str = "Scroll delivery failed or timed out";
 
+fn settle_navigation(
+    axis: Axis,
+    cancel: &AtomicBool,
+    bound_window: impl FnOnce() -> Result<HWND, String>,
+) -> Result<(), String> {
+    let paint = std::time::Duration::from_millis(48);
+    if axis == Axis::Vertical {
+        return super::wait(cancel, paint);
+    }
+    // Chromium drops a vertical wheel with the last horizontal GetMessageTime
+    // as diagonal noise. Synchronous sends don't advance a quiet receiver's
+    // queue clock. Split the existing paint interval around a queued no-op:
+    // a fresh timestamp first, then time to dequeue it even on a fast turn.
+    // Never post the wheel itself: it must stay bounded and single-shot.
+    super::wait(cancel, paint / 2)?;
+    let window = bound_window()?;
+    unsafe { PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0)) }
+        .map_err(|e| format!("Scroll axis separation failed: {e}"))?;
+    super::wait(cancel, paint / 2)
+}
+
 fn probe_axis(start: i32, length: i32) -> [i32; 3] {
     // Interior witnesses avoid treating window borders as content. Bind/relocate validate the end.
     let inset = (length / 16).min(8);
@@ -330,7 +351,18 @@ impl Target {
         forward: bool,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        self.step_at(center(self.selection)?, axis, forward, cancel)
+        let sent = self.step_at(center(self.selection)?, axis, forward, cancel);
+        // A timed-out horizontal wheel may still have reached the receiver.
+        if let Err(error) = &sent {
+            if axis != Axis::Horizontal || !error.starts_with(DELIVERY_FAILED) {
+                return sent;
+            }
+        }
+        settle_navigation(axis, cancel, || {
+            self.validate()?;
+            Ok(HWND(self.identity.window as *mut _))
+        })?;
+        sent
     }
     fn step_at(
         &self,

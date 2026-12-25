@@ -81,10 +81,9 @@ pub(super) unsafe fn should_refresh_tool_panel(hwnd: HWND, msg: u32, lp: LPARAM)
     let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State);
     if matches!(msg, WM_MOUSEMOVE | WM_PAINT)
         && (state.pin_image_wipe.dragging()
-            || state
-                .canvas
-                .try_borrow()
-                .is_ok_and(|c| c.crop_drag.is_some()))
+            || state.canvas.try_borrow().is_ok_and(|c| {
+                c.crop_drag.is_some() || c.inpaint_draft.is_some() || c.inpaint_hover.is_some()
+            }))
     {
         return false;
     }

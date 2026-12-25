@@ -23,6 +23,21 @@ enum Purpose {
     Ordinary,
     Delayed,
     Recording,
+    Tutorial,
+}
+impl Purpose {
+    fn window_or_region(self) -> bool {
+        matches!(self, Self::Recording | Self::Tutorial)
+    }
+
+    fn title(self) -> &'static str {
+        crate::ui_text::text(match self {
+            Self::Recording => "record-select-title",
+            Self::Tutorial => "capture-region-tutorial-title",
+            Self::Delayed => "tray-delay",
+            Self::Ordinary => "capture-region-quick-title",
+        })
+    }
 }
 #[path = "capture_delay_hud.rs"]
 mod delay;
@@ -106,6 +121,9 @@ pub(in crate::desktop) fn delayed(
 pub(in crate::desktop) fn record(windows: Vec<RECT>) -> Result<Option<(RECT, bool)>> {
     select_mode(windows, vec![], None, Purpose::Recording)
         .map(|s| s.map(|(r, _, whole)| (r, whole)))
+}
+pub(in crate::desktop) fn tutorial(windows: Vec<RECT>) -> Result<Option<(RECT, bool)>> {
+    select_mode(windows, vec![], None, Purpose::Tutorial).map(|s| s.map(|(r, _, whole)| (r, whole)))
 }
 fn virtual_screen() -> Result<RECT> {
     unsafe {
@@ -267,7 +285,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     {
         return LRESULT(0);
     }
-    let copy_mode = (message == WM_KEYDOWN && wp.0 == 0x43 && state.purpose != Purpose::Recording)
+    let copy_mode = (message == WM_KEYDOWN && wp.0 == 0x43 && !state.purpose.window_or_region())
         .then(|| state.hud.get().and_then(|h| h.copy_key(lp)))
         .flatten();
     if boolean_active && (copy_mode.is_none() || state.boolean.borrow().drag.is_some()) {
@@ -281,7 +299,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         return LRESULT(0);
     }
     match message {
-        WM_LBUTTONDBLCLK if state.purpose == Purpose::Recording => {
+        WM_LBUTTONDBLCLK if state.purpose.window_or_region() => {
             if let Some(rect) = super::super::capture_windows::pick(&state.windows, point) {
                 model.cancel_drag();
                 model.rect = Some(rect);
@@ -291,7 +309,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 state.done.set(true);
             }
         }
-        WM_KEYDOWN if state.purpose != Purpose::Recording && bar::nudge(hwnd, state, wp) => {}
+        WM_KEYDOWN if !state.purpose.window_or_region() && bar::nudge(hwnd, state, wp) => {}
         WM_KEYDOWN if cycle::handle_key(state, wp) => {}
         WM_LBUTTONDOWN => {
             state.cycle.borrow_mut().clear_badge();
@@ -371,7 +389,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 model.mouse(point, wp);
             }
             model.release();
-            if clicked && model.rect.is_none() && state.purpose != Purpose::Recording {
+            if clicked && model.rect.is_none() && !state.purpose.window_or_region() {
                 model.rect = state.hover.get();
                 let top =
                     press.and_then(|p| super::super::capture_windows::pick(&state.windows, p));

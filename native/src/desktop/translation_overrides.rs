@@ -135,11 +135,18 @@ impl Table {
         }
     }
 
-    pub(super) fn history_edits(&self) -> Option<Self> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub(super) fn has_local_edits(&self) -> bool {
         self.0
             .as_ref()
-            .filter(|r| r.local.is_some() && !r.edits.is_empty())
-            .map(|_| self.clone())
+            .is_some_and(|r| r.local.is_some() && !r.edits.is_empty())
+    }
+
+    pub(super) fn history_edits(&self) -> Option<Self> {
+        self.has_local_edits().then(|| self.clone())
     }
 
     /// The sidecar starts a new pin, with no extension attachments and revision zero.

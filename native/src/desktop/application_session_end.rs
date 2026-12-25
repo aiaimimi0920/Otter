@@ -2,7 +2,9 @@
 use super::*;
 impl Application {
     pub(super) unsafe fn session_end_ready(&self) -> bool {
-        if !self.retired_edits.outputs_settled()
+        if crate::desktop::sop_capture_session::occupied()
+            || !crate::desktop::sop_review_window::session_end_ready()
+            || !self.retired_edits.outputs_settled()
             || !restore_batch::guard::is_idle(self)
             || self.restore_job.is_some()
             || self.save_job.is_some()

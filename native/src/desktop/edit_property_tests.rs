@@ -4,6 +4,7 @@ use crate::{editor::Tool, viewport::Point};
 #[test]
 fn all_property_icons_use_renderable_original_svg() {
     let mut c = fixture();
+    inpaint::check_simplify_icons(&mut c);
     for t in [
         Tool::Rectangle,
         Tool::Ellipse,
@@ -185,10 +186,9 @@ fn creation_fields_match_real_tool_and_never_add_crop_or_generic_selection_prope
         vec![FILL, STROKE, SERIAL_RADIUS, FONT, REVIEW_MARK]
     );
     c.select_tool(Tool::Text);
-    assert_eq!(
-        ids(&c),
-        vec![FILL, STROKE, SIZE, FONT, TEXT_ALIGN_H, TEXT_ALIGN_V]
-    );
+    let text_fields = ids(&c);
+    assert_eq!(text_fields[..4], [FILL, STROKE, SIZE, FONT]);
+    assert_eq!(text_fields[4..], [TEXT_SAMPLE, TEXT_ALIGN_H, TEXT_ALIGN_V]);
     assert!(c.select_callout());
     assert!(c.tool_profiles.callout);
     assert_eq!(

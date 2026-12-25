@@ -250,7 +250,7 @@ fn full_unit_percentage_overlay_maps_to_pin_viewport_and_reflows_on_resize() {
                     "type":"text",
                     "props":{"text":"OCR","selectable":true},
                     "layout":{"width":"100%","height":"100%"},
-                    "style":{"color":"#ffffff","whiteSpace":"nowrap"}
+                    "style":{"color":"#111111","whiteSpace":"nowrap"}
                 }]
             }]
         });
@@ -270,18 +270,65 @@ fn full_unit_percentage_overlay_maps_to_pin_viewport_and_reflows_on_resize() {
         assert!((views.rects()[0].right - 48.).abs() < 1.5);
         c.paint(hwnd, 64, 64, 96).unwrap();
         let first = read(&mut c);
-        assert_eq!(
-            &first.bytes[(42 * 64 + 42) * 4..(42 * 64 + 43) * 4],
-            &[0, 0, 255, 255]
+        // Neither a legacy block fill nor replacement glyphs may cover the source.
+        assert!(
+            first.bytes.iter().all(|&v| v == 255),
+            "OCR changed source pixels"
         );
-        let border_px = &first.bytes[(32 * 64 + 16) * 4..(32 * 64 + 17) * 4];
-        assert_ne!(border_px, &[255; 4]);
-        assert_ne!(border_px, &[0, 0, 255, 255]);
         assert_eq!(&first.bytes[(4 * 64 + 4) * 4..(4 * 64 + 5) * 4], &[255; 4]);
         c.paint(hwnd, 96, 64, 96).unwrap();
         let _ = read(&mut c);
         assert!((views.rects()[0].left - 24.).abs() < 1.5);
         assert!((views.rects()[0].right - 72.).abs() < 1.5);
+
+        // The plugin also wraps selectable rows in a clickable stack. A false
+        // positive on a file icon must leave even the original edges intact.
+        clear(&mut c);
+        let mut pixels = [24, 24, 24, 255].repeat(64 * 64);
+        for y in 18..46 {
+            for x in 21..43 {
+                if x == 21 || x == 42 || y == 18 || y == 45 {
+                    let offset = (y * 64 + x) * 4;
+                    pixels[offset..offset + 3].copy_from_slice(&[175, 174, 173]);
+                }
+            }
+        }
+        let mut pin = Canvas::new(Some(Image {
+            pixels: pixels.into(),
+            ..image()
+        }))
+        .unwrap();
+        pin.pinned = true;
+        pin.software_renderer = true;
+        pin.viewport = c.viewport;
+        pin.paint(hwnd, 64, 64, 96).unwrap();
+        let original = read(&mut pin);
+        let mut raw = serde_json::to_value(&store.items()[0]).unwrap();
+        let row = &mut raw["payload"]["surfaceScene"]["children"][0];
+        row["events"] = serde_json::json!({"click":"neuro.official/ocr.copy-block"});
+        row["props"] = serde_json::json!({"eventPayload":{"blockIndex":0,"text":"G"}});
+        row["children"][0]["props"]["text"] = "G".into();
+        raw["payloadDigest"] = crate::unit_attachment_json::digest(&raw["payload"]).into();
+        let store = crate::unit_attachment_store::tests::store(vec![raw]);
+        let data = crate::extension_visual::tests::clickable_ocr_catalog();
+        let catalog =
+            crate::loom_extension_snapshot::Snapshot::parse(&serde_json::to_vec(&data).unwrap())
+                .unwrap();
+        let visuals = crate::extension_visual::project(Some(&catalog), &store, 4);
+        assert_eq!(
+            visuals[0].scene["children"][0]["events"]["click"],
+            "neuro.official/ocr.copy-block"
+        );
+        let bound = Views::prepare(visuals, [64.; 2]).unwrap().bind(&pin, None);
+        let views = bound.shared();
+        pin.extension_views = Some(bound);
+        pin.paint(hwnd, 64, 64, 96).unwrap();
+        assert_eq!(&*read(&mut pin).bytes, &*original.bytes);
+        let point = [28., 30.];
+        assert_eq!(views.ocr_row(&views.hit(point).unwrap()), Some(0));
+        assert!(views.begin(point, false).unwrap());
+        assert!(matches!(views.finish(point, Default::default()).unwrap(),
+            crate::desktop::extension_visuals::Outcome::Copy(text) if text == "G"));
     });
 }
 #[test]
@@ -329,5 +376,6 @@ fn standalone_offline_ocr_scene_renders_in_place_and_copies_block_on_click() {
         ));
         c.extension_views = Some(bound);
         c.paint(hwnd, 64, 64, 96).unwrap();
+        assert!(read(&mut c).bytes.iter().all(|&v| v == 255));
     });
 }

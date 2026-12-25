@@ -2,6 +2,7 @@
 use crate::loom_extension_snapshot::text;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+pub(super) const OCR_COPY_BLOCK: &str = "neuro.official/ocr.copy-block";
 pub(super) fn sanitize(
     value: &Value,
     command: Option<&str>,
@@ -87,7 +88,9 @@ pub(super) fn sanitize(
     }
     Some(scene)
 }
-pub(super) fn outline_ocr_blocks(scene: &mut Value) {
+/// Leave the original pixels under selectable OCR runs. Only change the sanitized
+/// projection, never signed data, code cards or arbitrary interactive children.
+pub(super) fn remove_ocr_outlines(scene: &mut Value) {
     if scene.get("id").and_then(Value::as_str) != Some("ocr-overlay-root") {
         return;
     }
@@ -95,20 +98,36 @@ pub(super) fn outline_ocr_blocks(scene: &mut Value) {
         return;
     };
     for child in children {
-        if !child
+        let Some(id) = child
             .get("id")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with("ocr-block-"))
-        {
+            .and_then(|id| id.strip_prefix("ocr-block-"))
+        else {
             continue;
+        };
+        let text = &child["children"][0];
+        // The official renderer binds copy to the row stack. It is still an
+        // input-only row, just like offline OCR. Keep its sanitized click route.
+        let run = id.parse::<usize>().is_ok()
+            && child["type"] == "stack"
+            && (child.get("events").is_none() || child["events"]["click"] == OCR_COPY_BLOCK)
+            && child["children"].as_array().is_some_and(|a| a.len() == 1)
+            && text["type"] == "text"
+            && text["id"] == format!("ocr-text-{id}")
+            && text["props"]["selectable"] == true
+            && text.get("events").is_none()
+            && text["children"].as_array().is_some_and(Vec::is_empty);
+        if let Some(style) = child.get_mut("style").and_then(Value::as_object_mut) {
+            style.remove("borderColor");
+            style.remove("borderWidth");
+            if run {
+                style.remove("background");
+            }
         }
-        if !child.get("style").is_some_and(Value::is_object) {
-            child["style"] = Value::Object(Map::new());
-        }
-        let style = child["style"].as_object_mut().unwrap();
-        if style.get("borderColor").is_none_or(Value::is_null) {
-            otter_core::btree::put_json(style, "borderColor", "rgba(66,200,222,0.58)".into());
-            otter_core::btree::put_json(style, "borderWidth", 1.into());
+        if run {
+            let style = &mut child["children"][0]["style"];
+            style["background"] = "transparent".into();
+            style["color"] = "transparent".into();
         }
     }
 }

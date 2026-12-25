@@ -9,8 +9,8 @@ mod drag;
 pub(super) use drag::{begin_drag, outer_monitors};
 use otter_core::{
     pin_edge_hide::{
-        detect_snap_edge, hover_corridor, interpolate, offscreen_rect, peek_rect, pill_rect,
-        point_in_rect, DragTracker, Edge,
+        detect_long_capture_edge, detect_snap_edge, hover_corridor, interpolate, offscreen_rect,
+        peek_rect, pill_rect, point_in_rect, DragTracker, Edge,
     },
     pin_geometry::PinRect,
     wave2_prefs::EdgeHidePrefs,
@@ -351,7 +351,17 @@ pub(super) unsafe fn observe(hwnd: HWND, state: &State, msg: u32, wp: WPARAM) ->
             }
             let monitors = outer_monitors();
             let dpi = GetDpiForWindow(hwnd).max(96);
-            if let Some((edge, work)) = detect_snap_edge(&monitors, rect, signal, prefs) {
+            let detect = if state
+                .canvas
+                .borrow()
+                .capture_source()
+                .is_some_and(|s| s.is_long_capture())
+            {
+                detect_long_capture_edge
+            } else {
+                detect_snap_edge
+            };
+            if let Some((edge, work)) = detect(&monitors, rect, signal, prefs) {
                 let expanded = peek_rect(edge, rect, work, dpi);
                 let off = offscreen_rect(edge, expanded, work);
                 state.edge_hide.inner.borrow_mut().docked = Some(Docked {

@@ -302,12 +302,16 @@ unsafe fn check_bottom_turn() {
     for y in [14, 28, 42, 48] {
         step(0, 1, 0, y, 8);
     }
-    for x in [16, 32, 48] {
+    // One left step at the bottom, then up: only the page may move.
+    step(-1, 0, -8, 48, 8);
+    step(0, -1, -8, 48, 0);
+    step(0, 1, -8, 48, 8);
+    for x in [8, 24, 40, 56] {
         step(1, 0, x, 48, 8);
     }
-    step(0, -1, 48, 48, 0);
-    step(0, 1, 48, 48, 8);
-    assert_eq!(source.ignored_steps(), 3);
+    step(0, -1, 56, 48, 0);
+    step(0, 1, 56, 48, 8);
+    assert_eq!(source.ignored_steps(), 5);
     SendMessageW(GetDlgItem(Some(hwnd), 1).unwrap(), BM_CLICK, None, None);
     pump_until("finish bottom turn", || !IsWindow(Some(hwnd)).as_bool());
     assert!(input.output.borrow().is_some());

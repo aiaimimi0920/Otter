@@ -158,6 +158,7 @@ pub(super) fn pixel(x: i32, y: i32) -> [u8; 4] {
 }
 struct Scene {
     ignored_wheel: Option<u32>,
+    horizontal_time: Cell<Option<i32>>,
     ignored_steps: Cell<isize>,
     pulse: Cell<u8>,
     x: Cell<i32>,
@@ -202,6 +203,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             value if value == WM_APP + 3 => return LRESULT(scene.ignored_steps.get()),
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                // Like a browser, discard the vertical component of a single
+                // diagonal gesture, even if horizontal scrolling was a no-op.
+                if message == WM_MOUSEHWHEEL && scene.ignored_wheel == Some(WM_MOUSEHWHEEL) {
+                    scene.horizontal_time.set(Some(GetMessageTime()));
+                } else if scene.horizontal_time.get() == Some(GetMessageTime()) {
+                    return LRESULT(0);
+                }
                 // Neither the right rail nor the footer of this HWND scrolls.
                 // The document itself is one notch from the bottom at startup.
                 if message == WM_MOUSEWHEEL && scene.ignored_wheel == Some(WM_MOUSEHWHEEL) {
@@ -345,6 +353,7 @@ fn recording_window_child() {
             .unwrap(),
         );
         let scene = Scene {
+            horizontal_time: Cell::new(None),
             ignored_steps: Cell::new(0),
             ignored_wheel: match std::env::var("OTTER_CAPTURE_PAGE").unwrap().as_str() {
                 "scrollable" => None,

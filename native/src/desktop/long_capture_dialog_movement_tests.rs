@@ -151,6 +151,18 @@ fn move_steps_are_overlapping_bounded_and_clamped_at_negative_desktop_edges() {
     assert_eq!(candidate(region, 111, desktop).unwrap().2, 20);
     assert_eq!(candidate(region, 109, desktop).unwrap().1, -10);
     assert_eq!(candidate(region, 108, desktop).unwrap().2, -10);
+    assert_eq!(
+        planned_step(region, 110, desktop, true, true).unwrap().1,
+        32
+    );
+    assert_eq!(
+        planned_step(region, 111, desktop, true, true).unwrap().2,
+        10
+    );
+    assert_eq!(
+        planned_step(region, 109, desktop, true, true).unwrap().1,
+        -10
+    );
     // A wheel-confirmed pan should not leave a short footer behind, even
     // when there is only one drag notch left to consume.
     for (height, remaining, expected) in [

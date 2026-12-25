@@ -1,5 +1,7 @@
 //! Convert only translation clicks to client input; real drags re-enter the native caption move path.
-use super::{translation_inline_edit as edit, translation_layer as layer, State};
+use super::{
+    extension_input::OcrClick, translation_inline_edit as edit, translation_layer as layer, State,
+};
 use crate::{editor::Tool, viewport::Point};
 use std::{cell::RefCell, sync::Arc};
 use windows::Win32::{
@@ -15,7 +17,7 @@ pub(super) struct Input {
     pub(super) edit: RefCell<Option<edit::Edit>>,
     press: RefCell<Option<Press>>,
     // Click history must not keep an old raster or its pixel lease alive.
-    last_click: RefCell<Option<(usize, Arc<()>)>>,
+    last_click: RefCell<Option<(OcrClick, Arc<()>)>>,
 }
 
 struct Press {
@@ -90,10 +92,66 @@ pub(super) unsafe fn screen_hit(hwnd: HWND, state: &State, lp: LPARAM) -> bool {
             .is_some_and(|(p, _)| pointer::hit(&state.canvas.borrow(), p).is_some())
 }
 
-unsafe fn modifiers() -> bool {
+pub(super) unsafe fn modifiers() -> bool {
     [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
         .into_iter()
         .any(|k| GetKeyState(k.0 as i32) < 0)
+}
+
+/// The official OCR renderer owns selection but has no translation layer. Prepare
+/// its edit geometry only for a double-click, never on hover or single-click.
+pub(super) unsafe fn edit_ocr_row(
+    hwnd: HWND,
+    state: &State,
+    lp: LPARAM,
+    row: usize,
+) -> windows::core::Result<bool> {
+    if modifiers() || !super::extension_overlay::current(state) {
+        return Ok(false);
+    }
+    let Some((p, _)) = point(hwnd, lp, false) else {
+        return Ok(false);
+    };
+    let mounted = state
+        .canvas
+        .borrow()
+        .translation
+        .as_ref()
+        .is_some_and(|l| l.blocks.ocr_only);
+    let temporary = if !mounted {
+        let Some(layer) = super::local_ocr_inline::attachment_layer(state, row, p)? else {
+            return Ok(false);
+        };
+        let generation = layer.render.clone();
+        state.canvas.borrow_mut().translation = Some(layer);
+        Some(generation)
+    } else {
+        None
+    };
+    let target = {
+        let c = state.canvas.borrow();
+        pointer::hit(&c, p).filter(|&i| {
+            c.translation
+                .as_ref()
+                .is_some_and(|l| l.blocks.items[i].index == row)
+        })
+    };
+    let result = target.map_or(Ok(()), |i| edit::begin(hwnd, state, i));
+    let mut active = state.translation_input.edit.borrow_mut();
+    if let Some(generation) = temporary {
+        let mut c = state.canvas.borrow_mut();
+        if c.translation
+            .as_ref()
+            .is_some_and(|l| l.render == generation)
+        {
+            if let Some(edit) = active.as_mut() {
+                edit.temporary_ocr = true;
+            } else {
+                c.translation = None;
+            }
+        }
+    }
+    result.map(|_| active.is_some())
 }
 
 fn update(state: &State, f: impl FnOnce(&mut layer::Layer) -> bool) -> bool {

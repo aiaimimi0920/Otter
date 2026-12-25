@@ -1,6 +1,70 @@
 //! A clipped neighbor must remain transparent in the edit layer, not just look unchanged.
 use super::*;
 
+#[test]
+fn brush_keeps_crossing_table_rules_on_flat_paper() {
+    let mut raw = [24, 24, 24, 255].repeat(112 * 80);
+    for y in 0..80 {
+        for x in 0..112 {
+            if x == 50 || y == 42 {
+                raw[(112 * y + x) * 4..][..3].fill(150);
+            }
+        }
+    }
+    let mut marked = raw.clone();
+    for y in 34..48 {
+        marked[(112 * y + 47) * 4..][..28].fill(255);
+    }
+    let patch = inpaint_region(
+        &marked.clone().into(),
+        (112, 80),
+        &MaskShape::Brush {
+            points: vec![[50., 40.]],
+            radius: 12.,
+        },
+        InpaintEngine::Auto,
+        || false,
+    )
+    .unwrap();
+    composite_patch(&mut marked, 112, &patch);
+    assert_eq!(marked, raw);
+}
+
+#[test]
+fn vertical_brush_does_not_drag_letter_crossbars_across_dark_or_light_paper() {
+    for (paper, ink) in [(24, 255), (249, 18)] {
+        let mut pixels = [paper, paper, paper, 255].repeat(112 * 72);
+        for y in 24..47 {
+            for x in 18..89 {
+                if (matches!(y, 27 | 28 | 35 | 36 | 44) && x % 24 > 8) || x % 24 < 3 || x == 68 {
+                    let i = (112 * y + x) * 4;
+                    pixels[i..i + 3].fill(if x % 24 == 2 { 135 } else { ink });
+                }
+            }
+        }
+        let src = Pixels::from(pixels);
+        for engine in [
+            InpaintEngine::Auto,
+            InpaintEngine::UiGradient,
+            InpaintEngine::TeleaFmm,
+        ] {
+            let shape = MaskShape::Brush {
+                points: vec![[80., 33.], [77., 49.]],
+                radius: 12.,
+            };
+            let patch = inpaint_region(&src, (112, 72), &shape, engine, || false).unwrap();
+            let mut out = src.to_vec();
+            composite_patch(&mut out, 112, &patch);
+            for y in 26..50 {
+                for x in 71..88 {
+                    assert_eq!(out[(112 * y + x) * 4], paper, "{engine:?} at {x},{y}");
+                }
+                assert_eq!(out[(112 * y + 62) * 4], src[(112 * y + 62) * 4]);
+            }
+        }
+    }
+}
+
 fn line(paper: u8, ink: u8) -> Pixels {
     let mut raw = [paper, paper, paper, 255].repeat(96 * 44);
     for left in [14, 28, 42, 56] {

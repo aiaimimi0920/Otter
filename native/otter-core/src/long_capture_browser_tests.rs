@@ -2,6 +2,85 @@
 use super::*;
 
 #[test]
+fn exact_scroll_retains_coverage_not_every_third_viewport_step() {
+    let cancel = AtomicBool::new(false);
+    let mut s = PanoramicSession::new(
+        crop_world(0, 0, 320, 210),
+        Default::default(),
+        OutputTarget::Document,
+    )
+    .unwrap();
+    for i in 1..63 {
+        let y = i * 63;
+        assert_eq!(
+            s.append(crop_world(0, y, 320, 210), &cancel).unwrap(),
+            SpatialAppend::Added { x: 0, y: y.into() }
+        );
+    }
+    let expected = crop_world(0, 0, 320, 4116);
+    let out = s.compose(&cancel).unwrap();
+    assert_eq!((out.width, out.height), expected.dimensions());
+    assert!(&*out.pixels == expected.bytes());
+    assert_eq!(s.preview_minimap(&cancel).unwrap().frame_count, 63);
+    eprintln!(
+        "exact-scroll retained={} raw_bytes={}",
+        s.frames.len(),
+        s.input_total * 4
+    );
+    assert!(s.frames.len() <= 34);
+}
+
+#[test]
+fn minimap_snake_preserves_every_sample_across_retrace_and_holes() {
+    let cancel = AtomicBool::new(false);
+    let mut frames = Vec::new();
+    for j in 0..7 {
+        for i in 0..9 {
+            let x = (if j % 2 == 0 { i } else { 8 - i }) * 96 - 384;
+            let y = j * 122 - 366;
+            let x = if j == 3 && i == 4 { x - 96 } else { x };
+            frames.push(SpatialFrame {
+                frame: crop_world(x + 512, y + 512, 160, 172),
+                x: x.into(),
+                y: y.into(),
+            });
+        }
+    }
+    let render = || render_minimap(&frames, &EMPTY_MASK, (0, 0, 160, 172), false, &cancel).unwrap();
+    let map = render();
+    assert!(map.has_holes);
+    let mut covered = 0;
+    for (i, p) in map.image.pixels.chunks_exact(4).enumerate() {
+        let (w, h) = (map.image.width, map.image.height);
+        let x = ((i as u32 % w * 2 + 1) * map.envelope_size.0 / (2 * w)) as i32 - 384;
+        let y = ((i as u32 / w * 2 + 1) * map.envelope_size.1 / (2 * h)) as i32 - 366;
+        if (64..96).contains(&x) && (50..122).contains(&y) {
+            assert_eq!(p, [0; 4]);
+        } else {
+            let [b, g, r] = board_pixel(x + 512, y + 512);
+            assert_eq!(p, [b, g, r, 255], "{x},{y}");
+            covered += 1u64;
+        }
+    }
+    assert_eq!(
+        u64::from(map.coverage_pct),
+        covered * 400 / map.image.pixels.len() as u64
+    );
+    if !cfg!(debug_assertions) {
+        let mut timings = [0; 9];
+        for t in &mut timings {
+            let start = std::time::Instant::now();
+            for _ in 0..20 {
+                std::hint::black_box(render());
+            }
+            *t = start.elapsed().as_micros() / 20;
+        }
+        timings.sort_unstable();
+        eprintln!("snake minimap us: {timings:?}");
+    }
+}
+
+#[test]
 fn a_frame_that_would_consume_finish_space_is_rejected_before_commit() {
     let cancel = AtomicBool::new(false);
     let mut s = PanoramicSession::new(

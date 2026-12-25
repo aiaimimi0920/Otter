@@ -24,6 +24,7 @@ pub(super) enum DockAction {
         center: bool,
         edit: bool,
         meta: Option<super::capture_window_meta::Meta>,
+        session_meta: Option<serde_json::Value>,
     },
     RunOcr {
         id: u64,
@@ -331,6 +332,17 @@ pub(super) unsafe fn finalize_delivery(
     }
 }
 
+pub(super) unsafe fn enqueue(
+    _owner: HWND,
+    state: &super::State,
+    image: Image,
+    origin: POINT,
+    remember_rect: Option<RECT>,
+    meta: Option<super::capture_window_meta::Meta>,
+) -> Result<()> {
+    quick_access_dock::enqueue_with_source(None, state, image, origin, remember_rect, meta)
+}
+
 pub(super) unsafe fn deliver_long_recording(
     hwnd: HWND,
     state: &super::State,
@@ -348,7 +360,15 @@ pub(super) unsafe fn deliver_long_recording(
             bottom: origin.y.saturating_add(image.height as i32),
         };
         let meta = super::capture_window_meta::region(state, origin, image.width, image.height);
-        super::quick_access_dock::enqueue(hwnd, state, image, origin, Some(rect), meta)
+        // Promotion must retain the same capture identity as direct pinning.
+        quick_access_dock::enqueue_with_source(
+            Some(context.metadata(false, false)),
+            state,
+            image,
+            origin,
+            Some(rect),
+            meta,
+        )
     } else {
         super::open_job::start_long_context(hwnd, state, image, origin, context)
     }

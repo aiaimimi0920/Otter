@@ -75,6 +75,9 @@ pub(super) unsafe fn dispatch(
             super::super::style_input::adjust_radius(hwnd, state, increment);
         } else {
             super::super::style_input::adjust_width(state, increment);
+            if state.canvas.borrow().inpaint_hover.is_some() {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
         }
         return LRESULT(0);
     }

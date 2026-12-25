@@ -58,6 +58,14 @@ impl Default for Schedule {
     }
 }
 impl Schedule {
+    // One passive observation per newly exposed risk, never another wheel.
+    // Navigation verification and finish have their own non-negotiable deadlines.
+    pub fn observe_gap(&mut self, now: Instant) {
+        if self.phase == Phase::Recording && !self.dirty && self.misses == 0 {
+            let due = now + Duration::from_millis(16);
+            self.poll = Some(self.poll.map_or(due, |t| t.min(due)));
+        }
+    }
     pub fn phase(&self) -> Phase {
         self.phase
     }
@@ -84,10 +92,10 @@ impl Schedule {
         self.due.get_or_insert(now + DELAY);
     }
     // A delivered wheel can still be waiting for the target's first repaint.
-    // Confirm with one ordinary current-frame poll, never another wheel.
+    // Each verification reserves one ordinary current-frame poll, never another wheel.
     pub fn verify_navigation(&mut self, now: Instant) {
-        // Probe responsive targets after 48ms, but keep a total repaint
-        // allowance of at least 154ms before falling back to a physical pan.
+        // Responsive targets finish at 48ms. Only consecutive stationary
+        // reads need the later checks at >=154ms and >=260ms.
         let due = now + Duration::from_millis(106);
         self.poll = Some(due);
         // Reserve this sample so advance() cannot insert an earlier wheel tail.

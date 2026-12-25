@@ -206,6 +206,7 @@ impl Application {
             if wave3 {
                 let mut rt = self.runtime_prefs.borrow_mut();
                 rt.auto_zoom = self.auto_zoom_prefs.get();
+                rt.step_capture = crate::desktop::sop_capture_session::prefs();
                 rt.long_capture = self.long_capture_prefs.get();
             }
             // One attempt per request: a source or filesystem failure must not spin.

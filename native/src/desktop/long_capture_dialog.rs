@@ -15,8 +15,11 @@ use windows::{
 };
 #[path = "long_capture_auto.rs"]
 mod automatic;
+#[path = "long_capture_png.rs"]
+mod direct_png;
 #[path = "long_capture_dialog_finish.rs"]
 mod finish;
+use finish::close;
 #[path = "long_capture_dialog_layout.rs"]
 mod layout;
 #[path = "long_capture_dialog_movement.rs"]
@@ -118,17 +121,11 @@ pub(super) unsafe fn show(
     let input = Input::new(job, region, axis, capture_owner, None);
     run(owner, &input)
 }
-unsafe fn close(hwnd: HWND, input: &Input) {
-    input.recording.cancel();
-    input.movement.cancel();
-    input.finish.close();
-    input.outline.borrow_mut().take();
-    input.automatic.borrow_mut().stop();
-    input.job.borrow_mut().cancel();
-    let _ = KillTimer(Some(hwnd), TIMER);
-    overlay::end(hwnd, input, 0);
-}
 unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    if message == finish::CHOOSE_PNG {
+        finish::choose(hwnd);
+        return 1;
+    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
     }
@@ -236,7 +233,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 return 1;
             }
             match wp.0 & 0xffff {
-                1 => finish::request(hwnd, input),
+                1 => finish::button(hwnd, input, lp),
                 112 => recording::command(hwnd, input),
                 cmd @ 120..=123 => {
                     overlay::sidecar_ui::handle_command(hwnd, input, cmd);
@@ -332,8 +329,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 }
                 controls(hwnd, input, false);
                 match reply.completion {
+                    Completion::Prepared(result) => {
+                        finish::publish(hwnd, input, result);
+                        return 1;
+                    }
                     Completion::PanoramicPreview(Ok(mm)) => {
-                        *input.recording.minimap.borrow_mut() = Some(mm);
+                        overlay::zoom::accept(input, mm);
                         overlay::refresh(hwnd);
                     }
                     Completion::PanoramicPreview(Err(error)) => {
@@ -405,7 +406,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                     | Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Added {
                         ..
                     })) => {
-                        // Recording previews still show the previous image; redraw only after new previews or viewfinder-position commits.
+                        // Recording owns both the immediate viewport update and the later bitmap.
                         if !input.recording.enabled() {
                             clear_preview(hwnd, input);
                             frame_status(hwnd, input, reply.snapshot.frame_count);

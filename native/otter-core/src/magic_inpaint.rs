@@ -8,6 +8,8 @@ use crate::{
 
 #[path = "magic_inpaint_bands.rs"]
 mod bands;
+#[path = "magic_inpaint_brush.rs"]
+mod brush;
 #[path = "magic_inpaint_edges.rs"]
 mod edges;
 #[path = "magic_inpaint_fmm.rs"]
@@ -209,6 +211,14 @@ pub fn inpaint_region(
             return Ok(patch);
         }
     }
+    let paper = if target.is_none() {
+        brush::Paper::detect(source, usize_size, rect, &mask)
+    } else {
+        None
+    };
+    if let (InpaintEngine::Auto, Some(paper)) = (engine, &paper) {
+        return paper.fill(rect, &mask, &cancelled);
+    }
     let mut patch = inpaint_with_mask(source, usize_size, rect, &mask, engine, &cancelled)?;
     // The surrounding field is sampled for repair, not part of the annotation. A new
     // brush stroke must never paint the original image over a previous repair.
@@ -218,6 +228,8 @@ pub fn inpaint_region(
     }
     if let Some(plan) = bands {
         plan.paint_opaque(out);
+    } else if let Some(paper) = paper {
+        paper.paint(out, rect, &mask, &cancelled)?;
     } else if matches!(shape, MaskShape::Brush { .. }) {
         continue_brush_bands(source, img_w, rect, &mask, out);
     }

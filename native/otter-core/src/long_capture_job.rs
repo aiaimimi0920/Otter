@@ -33,7 +33,12 @@ impl Snapshot {
         self.frame_count == 2 && self.spatial_position.is_none() && self.confirmed_edges.is_none()
     }
 }
+/// The host publishes only after consuming this worker's still-current reply.
+pub type Publish = Box<dyn FnOnce() -> Result<(), String> + Send>;
+type Export =
+    Box<dyn FnOnce(&PanoramicSession, &Arc<AtomicBool>) -> Result<Publish, String> + Send>;
 pub enum Completion {
+    Prepared(Result<Publish, String>),
     SpatialAppend(Result<SpatialAppend, Error>),
     SpatialCompose(Result<SpatialComposite, Error>),
     SpatialPreview(Result<SpatialComposite, Error>),
@@ -51,13 +56,14 @@ pub struct Reply {
     pub completion: Completion,
 }
 enum Command {
+    Export(Export),
     MoveCapture((i32, i32)),
     AppendAt(Frame, (i64, i64)),
     Append(Frame),
     Compose,
     ComposeFirst,
     Capture,
-    Preview,
+    Preview(Option<panoramic_compose::PreviewZoom>),
     ScrollCapture(bool),
     Navigate(Axis, Option<bool>),
     SetPanoramicMode(crate::wave3_prefs::LongCaptureMode),
@@ -249,6 +255,17 @@ impl SessionJob {
     pub fn compose(&mut self) -> Result<(), DispatchError> {
         self.dispatch(Command::Compose)
     }
+    pub fn export_panorama(
+        &mut self,
+        prepare: impl FnOnce(&PanoramicSession, &Arc<AtomicBool>) -> Result<Publish, String>
+            + Send
+            + 'static,
+    ) -> Result<(), DispatchError> {
+        if self.snapshot.panoramic.is_none() {
+            return Err(DispatchError::Unavailable);
+        }
+        self.dispatch(Command::Export(Box::new(prepare)))
+    }
     /// Only after explicit user acceptance: an unconfirmed second frame cannot
     /// be stitched, and the original frame is the sole verified image.
     pub fn compose_first(&mut self) -> Result<(), DispatchError> {
@@ -258,7 +275,13 @@ impl SessionJob {
         self.dispatch(Command::ComposeFirst)
     }
     pub fn preview(&mut self) -> Result<(), DispatchError> {
-        self.dispatch(Command::Preview)
+        self.preview_zoom(None)
+    }
+    pub fn preview_zoom(
+        &mut self,
+        zoom: Option<panoramic_compose::PreviewZoom>,
+    ) -> Result<(), DispatchError> {
+        self.dispatch(Command::Preview(zoom))
     }
     pub fn capture(&mut self) -> Result<(), DispatchError> {
         if !self.has_capture {
@@ -339,6 +362,7 @@ fn run(
     cancel: Arc<AtomicBool>,
     mut capture: Option<Capture>,
 ) {
+    let mut zoom = None;
     while let Ok(command) = commands.recv() {
         if cancel.load(Ordering::Acquire) {
             break;
@@ -370,38 +394,45 @@ fn run(
             Command::AppendAt(frame, movement) => session.append_at(frame, movement, &cancel),
             Command::Append(frame) => session.append(frame, &cancel),
             Command::Compose => session.compose(&cancel),
+            Command::Export(prepare) => match &session {
+                active::Active::Panoramic(p) => Completion::Prepared(prepare(p, &cancel)),
+                _ => Completion::Prepared(Err("Panoramic session unavailable".into())),
+            },
             Command::ComposeFirst => match &mut session {
                 active::Active::Detecting(detect) => {
                     Completion::Compose(detect.compose_first(&cancel))
                 }
                 _ => Completion::Compose(Err(Error::UnconfirmedEdges)),
             },
-            Command::Preview => session.preview(&cancel),
+            Command::Preview(request) => {
+                zoom = request;
+                session.preview_zoom(zoom, &cancel)
+            }
             Command::SetPanoramicPrefs(prefs) => {
                 if let active::Active::Panoramic(p) = &mut session {
                     p.set_mode(prefs.last_mode);
                     p.set_sticky_enabled(prefs.sticky_filter);
                     p.set_crop_mode(prefs.crop_mode);
                 }
-                session.preview(&cancel)
+                session.preview_zoom(zoom, &cancel)
             }
             Command::SetPanoramicMode(mode) => {
                 if let active::Active::Panoramic(p) = &mut session {
                     p.set_mode(mode);
                 }
-                session.preview(&cancel)
+                session.preview_zoom(zoom, &cancel)
             }
             Command::SetStickyFilter(enabled) => {
                 if let active::Active::Panoramic(p) = &mut session {
                     p.set_sticky_enabled(enabled);
                 }
-                session.preview(&cancel)
+                session.preview_zoom(zoom, &cancel)
             }
             Command::SetCropMode(mode) => {
                 if let active::Active::Panoramic(p) = &mut session {
                     p.set_crop_mode(mode);
                 }
-                session.preview(&cancel)
+                session.preview_zoom(zoom, &cancel)
             }
             Command::Navigate(axis, wheel) => {
                 if let Err(error) = session.admit_next() {

@@ -126,6 +126,15 @@ pub(super) unsafe fn choose_color(hwnd: HWND, state: &State, fill: bool) {
 
 pub(super) fn adjust_width(state: &State, increment: f32) {
     let mut canvas = state.canvas.borrow_mut();
+    if canvas.tool == crate::editor::Tool::MagicEraser {
+        if canvas.inpaint_draft.is_none() && increment.is_finite() {
+            let profile = &mut canvas.tool_profiles.magic_eraser;
+            if profile.mode == crate::tool_profiles::inpaint::MagicEraserMode::Brush {
+                profile.set_brush_size((profile.brush_size + increment).clamp(14., 48.));
+            }
+        }
+        return;
+    }
     let style = canvas.editor.style();
     if let Some(style) = width_style(canvas.tool, style, increment) {
         canvas.editor.set_style(style);

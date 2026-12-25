@@ -36,7 +36,7 @@ pub(super) struct Window {
 impl Window {
     pub(super) unsafe fn new(
         hwnd: HWND,
-        bounds: [f32; 4],
+        mut bounds: [f32; 4],
         scale: [f32; 2],
         lines: usize,
         item: Arc<Rendered>,
@@ -45,6 +45,7 @@ impl Window {
         let epoch = EPOCH
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(2))
             .map_err(|_| Error::from(E_FAIL))?;
+        bounds[2] += item.glyphs.spare_width() as f32 * scale[0];
         let (popup, dpi) = popup::Window::new(hwnd, bounds, theme)?;
         let mut client = RECT::default();
         GetClientRect(popup.hwnd(), &mut client)?;
@@ -77,10 +78,12 @@ impl Window {
         )?;
         let scale = scale.map(|s| s * dpi);
         let pin_pixel = popup.origin();
+        let inset = item.glyphs.inset();
         let origin = [
-            1. + (bounds[0] * dpi - pin_pixel.x as f32) / scale[0],
-            1. + (bounds[1] * dpi - pin_pixel.y as f32) / scale[1],
+            inset + (bounds[0] * dpi - pin_pixel.x as f32) / scale[0],
+            inset + (bounds[1] * dpi - pin_pixel.y as f32) / scale[1],
         ];
+        let cached = std::cell::OnceCell::new();
         let view = View::install_fixed(
             input,
             Fixed {
@@ -90,11 +93,11 @@ impl Window {
                 paper: popup::color(theme.paper),
                 reflow: Box::new(move |hwnd, previous| {
                     let (units, crlf) = read(hwnd)?;
-                    let layout = match previous.filter(|p| p.has_units(&units)) {
-                        Some(p) => p.clone(),
-                        None => item.glyphs.draft(lines, units)?,
-                    };
-                    Ok(Some((layout, crlf)))
+                    if previous.is_some_and(|(p, lf)| p.has_units(&units) && lf == crlf) {
+                        return Ok(None);
+                    }
+                    let (layout, preview) = item.glyphs.draft_frame(lines, units, &cached)?;
+                    Ok(Some((layout, crlf, preview)))
                 }),
             },
         )?;

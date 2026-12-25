@@ -61,6 +61,7 @@ impl Application {
         let mut message = MSG::default();
         let mut emergency = crate::emergency_exit::Tracker::default();
         let mut keep_hotkeys = self.hotkey_enabled.get();
+        let mut tutorial_host = None;
         loop {
             if self.documents.iter().any(|doc| doc.is_alive()) {
                 keep_hotkeys = self.hotkey_enabled.get();
@@ -77,10 +78,18 @@ impl Application {
                     && !self.exit_committed
                     && (self.runtime_prefs.borrow().close_to_tray
                         || self.record_studio.occupied()
-                        || self.long_recorder.occupied())
+                        || self.long_recorder.occupied()
+                        || desktop::sop_capture_session::occupied()
+                        || desktop::sop_review_window::occupied())
                     && !self.documents.iter().any(|doc| doc.is_alive())
                 {
                     self.resume_empty_workspace(keep_hotkeys)?;
+                    if !self.runtime_prefs.borrow().close_to_tray
+                        && (desktop::sop_capture_session::occupied()
+                            || desktop::sop_review_window::occupied())
+                    {
+                        tutorial_host = self.documents.first().map(|d| d.state.unit_id.clone());
+                    }
                     continue;
                 }
                 if self.session_end.ended() {
@@ -135,6 +144,24 @@ impl Application {
             }
             self.process_context_menu();
             self.process_layer_history();
+            // Only retire the untouched hidden host created for this tutorial. A pin created
+            // from review, or any newly opened workspace, has its own lifetime.
+            if let Some(unit) = &tutorial_host {
+                let untouched = matches!(self.documents.as_slice(), [d] if d.is_alive()
+                    && &d.state.unit_id == unit && !IsWindowVisible(d.window.0).as_bool()
+                    && d.state.canvas.borrow().image.is_none() && d.state.new_pin.borrow().is_none()
+                    && d.state.open_job.borrow().is_none());
+                if !untouched || self.runtime_prefs.borrow().close_to_tray {
+                    tutorial_host = None;
+                } else if !desktop::sop_capture_session::occupied()
+                    && !desktop::sop_review_window::occupied()
+                    && !self.record_studio.occupied()
+                    && !self.long_recorder.occupied()
+                {
+                    tutorial_host = None;
+                    self.exit_requested.set(true);
+                }
+            }
             if self.close_requested() {
                 continue;
             }

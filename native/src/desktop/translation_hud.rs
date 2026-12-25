@@ -172,7 +172,7 @@ pub(super) unsafe fn draw(
     target: &ID2D1RenderTarget,
     brush: &ID2D1SolidColorBrush,
 ) -> Result<()> {
-    if l.peek() {
+    if l.peek() || l.blocks.ocr_only {
         return Ok(());
     }
     use super::translation_layer_paint::rgba;

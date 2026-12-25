@@ -1,11 +1,18 @@
 //! Estimate one line of office text only on request. Never retain or recognize the erased content.
 use super::*;
+#[path = "editor_refill_grid.rs"]
+mod grid;
+#[path = "editor_text_sample.rs"]
+mod sample;
+pub use sample::sample_text_style;
 
 #[derive(Debug, PartialEq)]
 pub struct RefillHint {
     pub color: Color,
     pub font_size: f32,
     pub baseline: Point,
+    /// Only override the saved annotation weight when peers support a full-width grid.
+    pub grid_bold: Option<bool>,
 }
 
 impl Editor {
@@ -129,14 +136,15 @@ fn estimate(
     let mut columns = [false; 512];
     let (mut left, mut right, mut top, mut bottom) = (rect.width, 0, rect.bottom(), 0);
     let mut area = 0;
+    let mut separated = false;
+    let mut paper = None;
     for (x, y, a, b) in pixels() {
         let d = delta(a, b);
         if d < (cutoff / 4).max(32) {
             continue;
         }
-        if bottom != 0 && y >= bottom + 3 {
-            return None;
-        }
+        separated |= bottom != 0 && y >= bottom + 3;
+        paper.get_or_insert([b[0], b[1], b[2]]);
         if d >= cutoff {
             for c in 0..3 {
                 ink[c][a[c] as usize] += 1;
@@ -151,7 +159,7 @@ fn estimate(
     }
     let h = bottom.checked_sub(top)?;
     let w = right.checked_sub(left)?;
-    if !(6..=72).contains(&h) || w < 3 || area * 5 > w * h * 4 || area * 24 < w * h {
+    if h > 72 || w < 3 || area * 24 < w * h {
         return None;
     }
     let [b, g, r] = ink.map(|bins| {
@@ -163,6 +171,13 @@ fn estimate(
             })
             .unwrap() as u8
     });
+    let color = Color(r, g, b);
+    if let Some(hint) = grid::fit(source, width, rect.x + left, top..bottom, paper?, color) {
+        return Some(hint);
+    }
+    if separated || h < 6 || area * 5 > w * h * 4 {
+        return None;
+    }
     // Square glyphs usually extend below the alphabetic baseline, unlike
     // digits. Estimate in image pixels; the host applies actual font metrics.
     let mut runs: Vec<_> = columns[left..right]
@@ -174,7 +189,8 @@ fn estimate(
     let square = *runs.select_nth_unstable(mid).1 * 5 >= h * 4;
     let font_size = (h as f32 / if square { 0.94 } else { 0.77 }).round();
     Some(RefillHint {
-        color: Color(r, g, b),
+        color,
+        grid_bold: None,
         font_size,
         baseline: Point {
             x: (rect.x + left) as f32 - (font_size * 0.05).round(),

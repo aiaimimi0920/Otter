@@ -112,7 +112,10 @@ pub(super) unsafe fn pan(
             .min(screen.top.saturating_add(screen.height))
             .saturating_sub(top),
     };
-    let step = bounded_step(input.movement.region(), command, limit, true)
+    let risk = input.recording.minimap.borrow().as_ref().is_some_and(|m| {
+        m.exposure.active_pending > 0 && m.frame_count == input.job.borrow().snapshot().frame_count
+    });
+    let step = planned_step(input.movement.region(), command, limit, true, risk)
         .ok_or("long-capture-nav-boundary")?;
     move_to(hwnd, input, step)
 }
@@ -189,6 +192,15 @@ fn bounded_step(
     desktop: Region,
     panoramic: bool,
 ) -> Option<(Region, i32, i32)> {
+    planned_step(region, command, desktop, panoramic, false)
+}
+fn planned_step(
+    region: Region,
+    command: usize,
+    desktop: Region,
+    panoramic: bool,
+    risk: bool,
+) -> Option<(Region, i32, i32)> {
     let (horizontal, sign) = match command {
         108 => (false, -1),
         109 => (true, -1),
@@ -209,10 +221,12 @@ fn bounded_step(
         return None;
     }
     let normal = (length / 5).clamp(1, 64);
-    // Only after both stationary wheel samples: collect a short remaining
+    // Only after confirming the page is stationary: collect a short remaining
     // footer in one exposure, retaining at least two thirds of the last view.
     let remaining = maximum - i64::from(position);
-    let step = if panoramic
+    let step = if risk {
+        (normal / 2).max(1)
+    } else if panoramic
         && command == 111
         && length / 5 >= 64
         && remaining <= i64::from((length / 3).min(192))

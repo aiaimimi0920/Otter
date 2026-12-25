@@ -1,20 +1,97 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+#[test]
+fn long_capture_snap_requires_strictly_less_than_a_tenth_except_fast_impact() {
+    let main = mon(0, 0, 1920, 1080, 1040);
+    let monitors = [main];
+    let prefs = EdgeHidePrefs::default();
+    for (edge, contact, tenth, above) in [
+        (Edge::Left, (0, 400), 192, 240),
+        (Edge::Right, (1919, 400), 192, 240),
+        (Edge::Top, (600, 0), 108, 150),
+        (Edge::Bottom, (600, 1079), 108, 180),
+    ] {
+        for visible in [tenth - 1, tenth, tenth + 1, above] {
+            let pin = match edge {
+                Edge::Left => rect(visible - 400, -1700, 400, 6000),
+                Edge::Right => rect(1920 - visible, -1700, 400, 6000),
+                Edge::Top => rect(500, visible - 5000, 400, 5000),
+                Edge::Bottom => rect(500, 1080 - visible, 400, 5000),
+            };
+            let slow = sample(&monitors, contact, false);
+            let snap = Some((edge, main.work));
+            assert_eq!(detect_snap_edge(&monitors, pin, slow, prefs), snap);
+            assert_eq!(
+                detect_long_capture_edge(&monitors, pin, slow, prefs),
+                snap.filter(|_| visible < tenth),
+                "{edge:?} visible={visible}"
+            );
+            assert_eq!(
+                detect_long_capture_edge(&monitors, pin, sample(&monitors, contact, true), prefs),
+                snap
+            );
+        }
+    }
+    let mut left = mon(-1601, -200, 1601, 1000, 960);
+    left.work.x += 40;
+    left.work.width -= 40;
+    let monitors = [main, left];
+    let snap = |x, y| {
+        detect_long_capture_edge(
+            &monitors,
+            rect(x, y, 400, 5000),
+            DragSignal::default(),
+            prefs,
+        )
+    };
+    assert_eq!(snap(-1841, -300), Some((Edge::Left, left.work)));
+    assert_eq!(
+        snap(-1840, -300),
+        None,
+        "side taskbar must not reduce the monitor span"
+    );
+    assert_eq!(snap(500, 900), None);
+    assert_eq!(snap(500, -4850), None);
+}
+
+#[test]
+fn oversized_pill_centers_on_visible_span_and_fits_the_work_area() {
+    for work in [
+        mon(-1920, -300, 1920, 1080, 1040).work,
+        mon(50, 20, 64, 58, 46).work,
+    ] {
+        for dpi in [96, 144, 240] {
+            for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+                let pin = rect(-2500, -2200, 9000, 12000);
+                let expanded = peek_rect(edge, pin, work, dpi);
+                let pill = pill_rect(edge, expanded, work, dpi);
+                assert!(pill.x >= work.x && right_of(pill) <= right_of(work));
+                assert!(pill.y >= work.y && bottom_of(pill) <= bottom_of(work));
+                let center = |a: i32, size: u32| i64::from(a) + i64::from(size / 2);
+                if matches!(edge, Edge::Left | Edge::Right) {
+                    assert_eq!(center(pill.y, pill.height), center(work.y, work.height));
+                } else {
+                    assert_eq!(center(pill.x, pill.width), center(work.x, work.width));
+                }
+            }
+        }
+    }
+}
+
+fn rect(x: i32, y: i32, width: u32, height: u32) -> PinRect {
+    PinRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
 fn mon(x: i32, y: i32, w: u32, h: u32, work_h: u32) -> MonitorWork {
     MonitorWork {
-        monitor: PinRect {
-            x,
-            y,
-            width: w,
-            height: h,
-        },
-        work: PinRect {
-            x,
-            y,
-            width: w,
-            height: work_h,
-        },
+        monitor: rect(x, y, w, h),
+        work: rect(x, y, w, work_h),
     }
 }
 
@@ -34,19 +111,9 @@ fn twenty_percent_offscreen_and_fast_cursor_collision_trigger_docking() {
     let prefs = EdgeHidePrefs::default();
     let slow = sample(&monitors, (100, 300), false);
     // Flush or 19% offscreen during slow drag must NOT trigger for a small pin.
-    let flush_left = PinRect {
-        x: 0,
-        y: 200,
-        width: 300,
-        height: 200,
-    };
+    let flush_left = rect(0, 200, 300, 200);
     assert_eq!(detect_snap_edge(&monitors, flush_left, slow, prefs), None);
-    let off_19 = PinRect {
-        x: -57,
-        y: 200,
-        width: 300,
-        height: 200,
-    };
+    let off_19 = rect(-57, 200, 300, 200);
     assert_eq!(detect_snap_edge(&monitors, off_19, slow, prefs), None);
 
     // Exactly 20% offscreen (60 / 300) triggers Left dock even on slow drag.

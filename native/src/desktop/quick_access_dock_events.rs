@@ -384,6 +384,7 @@ pub(super) fn dispatch_button(
                     center: !edit && shift,
                     edit,
                     meta: item.meta,
+                    session_meta: item.session_meta,
                 });
                 return true;
             }

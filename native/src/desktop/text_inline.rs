@@ -77,6 +77,7 @@ unsafe fn resize(hwnd: HWND, state: &State, session: &Session) -> Result<()> {
         p_point,
         p_style,
         p_index,
+        refill,
     ) = {
         let p = session.pending.borrow();
         (
@@ -90,6 +91,7 @@ unsafe fn resize(hwnd: HWND, state: &State, session: &Session) -> Result<()> {
             p.point,
             p.style,
             p.index,
+            p.tool == crate::editor::Tool::MagicEraser && p.index.is_none(),
         )
     };
     let measure = TextAnnotation::restored(
@@ -151,9 +153,16 @@ unsafe fn resize(hwnd: HWND, state: &State, session: &Session) -> Result<()> {
     };
     let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
     let scale = viewport.scale * dpi;
+    // Free EDIT places text four physical pixels inside its popup. The
+    // replacement's padding, however, is measured in document pixels.
+    let inset = if refill {
+        measure.padding() * scale - 4.
+    } else {
+        0.
+    };
     let mut origin = POINT {
-        x: ((anchor.x * viewport.scale + viewport.origin.x) * dpi).round() as i32,
-        y: ((anchor.y * viewport.scale + viewport.origin.y) * dpi).round() as i32,
+        x: ((anchor.x * viewport.scale + viewport.origin.x) * dpi + inset).round() as i32,
+        y: ((anchor.y * viewport.scale + viewport.origin.y) * dpi + inset).round() as i32,
     };
     if !ClientToScreen(hwnd, &mut origin).as_bool() {
         return Err(Error::from_win32());

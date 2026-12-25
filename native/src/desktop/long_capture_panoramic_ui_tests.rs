@@ -54,6 +54,7 @@ fn panoramic_crop_dashes_and_hole_matte_follow_requested_mode_before_worker_repl
         pixels[(y * 100 + 80) * 4..(y * 100 + 100) * 4].fill(0);
     }
     input.recording.minimap.replace(Some(PanoramicMinimap {
+        detail: None,
         image: SpatialComposite {
             x: -40,
             y: -20,
@@ -65,6 +66,7 @@ fn panoramic_crop_dashes_and_hole_matte_follow_requested_mode_before_worker_repl
         max_rect: (0, 0, 160, 160),
         active_viewport: (0, 20, 80, 60),
         coverage_pct: 90,
+        exposure: Default::default(),
         has_holes: true,
         sticky_detected: false,
         loop_closed: false,
@@ -370,6 +372,7 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
                 .recording
                 .minimap
                 .replace(Some(crate::long_capture::PanoramicMinimap {
+                    detail: None,
                     image: crate::long_capture::SpatialComposite {
                         x: 0,
                         y: 0,
@@ -381,6 +384,7 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
                     max_rect: (0, 0, 800, 2200),
                     active_viewport: (0, 2190, 800, 10),
                     coverage_pct: 100,
+                    exposure: Default::default(),
                     has_holes: false,
                     sticky_detected: false,
                     loop_closed: false,
@@ -397,7 +401,7 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
             let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96);
             let rc = RECT {
                 left: px(24, dpi),
-                top: px(48, dpi) + px(24, dpi),
+                top: px(48, dpi) + px(28, dpi) + px(24, dpi),
                 right: outer.right - outer.left - px(24, dpi),
                 bottom: outer.bottom - outer.top - px(28, dpi) - px(24, dpi),
             };

@@ -62,8 +62,11 @@ impl Pending {
         let profile = &canvas.tool_profiles.text_font;
         let (point, font, color) = if let Some(hint) = hint {
             // Free text includes padding. Align with the actual exported baseline.
-            let Some(probe) =
-                TextAnnotation::new("0", profile.family(), hint.font_size, profile.bold())
+            let (sample, bold) = match hint.grid_bold {
+                Some(bold) => ("国", bold),
+                None => ("0", profile.bold()),
+            };
+            let Some(probe) = TextAnnotation::new(sample, profile.family(), hint.font_size, bold)
             else {
                 return Ok(None);
             };
@@ -379,6 +382,19 @@ unsafe fn commit_content(
         text
     };
     let size = super::annotation_text::measure(&text)?;
+    // The session format carries bold only on boxed text. Fit after typing so
+    // the draft can grow freely and its original inset survives a round trip.
+    let text = if matches!(pending.tool, Tool::MagicEraser | Tool::Text)
+        && pending.index.is_none()
+        && text.geometry().is_none()
+        && text.bold()
+    {
+        let geometry = crate::text_annotation::TextBox::new(size.x, text.padding())
+            .ok_or_else(|| edit_error(crate::editor::EditError::InvalidPoint))?;
+        text.with_geometry(Some(geometry))
+    } else {
+        text
+    };
     pending.commit(&mut state.canvas.borrow_mut(), text, size)?;
     Ok(())
 }

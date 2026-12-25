@@ -14,6 +14,14 @@ pub struct CaptureSource {
     pub diagnostic: Option<String>,
 }
 impl CaptureSource {
+    pub(in crate::desktop) fn is_long_capture(&self) -> bool {
+        self.session_meta
+            .as_ref()
+            .and_then(|meta| meta.get("kind"))
+            .and_then(serde_json::Value::as_str)
+            == Some("long")
+    }
+
     pub(in crate::desktop) fn from_session(raw: &str) -> windows::core::Result<Self> {
         let metadata = crate::session_capture::decode(raw).map_err(|_| {
             windows::core::Error::new(

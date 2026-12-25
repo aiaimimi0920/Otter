@@ -4,6 +4,17 @@ pub(in crate::desktop) unsafe fn poll_application(
     app: &mut Application,
     visible: bool,
 ) -> Result<()> {
+    // A tutorial outlives its initial pin. Its copy must not silently enter capture archives.
+    crate::desktop::sop_capture_session::poll();
+    if let Some(img) = crate::desktop::sop_review_window::take_pending_pin() {
+        let result = PreparedDocument::from_image(img, true).and_then(|mut doc| {
+            doc.edit_on_open = true;
+            doc.record_history = false;
+            doc.ordinary_capture = false;
+            app.add_prepared(vec![doc], visible)
+        });
+        crate::desktop::sop_review_window::pin_result(result.is_ok());
+    }
     let Some(host) = app.documents.iter().find(|d| d.is_alive()) else {
         return Ok(());
     };
@@ -11,16 +22,6 @@ pub(in crate::desktop) unsafe fn poll_application(
     let host_state_rc = (host_hwnd, host.state.unit_id.clone());
     let protected = host.state.force_redaction();
     quick_access_dock::poll_workers(host_hwnd, protected);
-    crate::desktop::sop_capture_session::poll();
-    if let Some(img) = crate::desktop::sop_review_window::take_pending_pin() {
-        if let Ok(mut doc) = PreparedDocument::from_image(img, true) {
-            doc.edit_on_open = true;
-            doc.ordinary_capture = true;
-            if let Err(err) = app.add_prepared(vec![doc], visible) {
-                eprintln!("native-sop-open-pin: {err}");
-            }
-        }
-    }
 
     let actions = quick_access_dock::take_actions();
     for action in actions {
@@ -41,6 +42,7 @@ pub(in crate::desktop) unsafe fn poll_application(
                 center,
                 edit,
                 meta,
+                session_meta,
             } => {
                 let target = if center {
                     centered_origin(origin, image.width, image.height)
@@ -55,7 +57,7 @@ pub(in crate::desktop) unsafe fn poll_application(
                     doc.capture_source = Some(crate::desktop::canvas::CaptureSource {
                         repeat: None,
                         naming: meta,
-                        session_meta: None,
+                        session_meta,
                         original_lease: None,
                         original: None,
                         reason: None,
@@ -181,4 +183,92 @@ pub(in crate::desktop) unsafe fn poll_application(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[test]
+fn long_capture_quick_access_promotion_retains_capture_kind() {
+    use crate::desktop::{
+        capture_input::long_capture_dialog::Output,
+        document_window::DocumentWindow,
+        long_capture_source::Region,
+        quick_access_input::{button_rect, CardButton},
+        workspace_window_fixture as fixture, State,
+    };
+    use otter_core::wave3_prefs::{AfterCaptureAction, QuickAccessPrefs};
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            unsafe { quick_access_dock::shutdown() };
+        }
+    }
+    fixture::with_private_input_desktop(|| unsafe {
+        let _reset = Reset;
+        let inst = fixture::register();
+        let doc = DocumentWindow::create(inst, State::new(None, false).unwrap(), false).unwrap();
+        let mut app = Application::new(inst, doc);
+        for long in [true, false] {
+            let host = &app.documents[0];
+            host.state.quick_access_prefs.set(QuickAccessPrefs {
+                after_capture: AfterCaptureAction::QuickAccess,
+                ..Default::default()
+            });
+            let image = Image {
+                width: 32,
+                height: 96,
+                pixels: vec![255; 32 * 96 * 4].into(),
+            };
+            if long {
+                super::deliver_long_recording(
+                    host.window.0,
+                    &host.state,
+                    Output {
+                        image,
+                        axis: None,
+                        direction: None,
+                        spatial_position: None,
+                        frame_count: 3,
+                        source_region: Region {
+                            left: 20,
+                            top: 20,
+                            width: 32,
+                            height: 48,
+                        },
+                    },
+                )
+                .unwrap();
+            } else {
+                quick_access_dock::enqueue(
+                    host.window.0,
+                    &host.state,
+                    image,
+                    POINT { x: 20, y: 20 },
+                    None,
+                    None,
+                )
+                .unwrap();
+            }
+            let card = quick_access_dock::test_snapshot().0[0];
+            let id = quick_access_dock::test_card_ids()[0];
+            let mut rc = RECT::default();
+            GetClientRect(card, &mut rc).unwrap();
+            let btn = button_rect(rc.right, rc.bottom, GetDpiForWindow(card), CardButton::Pin);
+            let pt = POINT {
+                x: (btn.left + btn.right) / 2,
+                y: (btn.top + btn.bottom) / 2,
+            };
+            quick_access_dock::on_card_down(card, id, pt);
+            quick_access_dock::on_card_up(card, id, pt, WPARAM(0));
+            let before = app.documents.len();
+            poll_application(&mut app, false).unwrap();
+            assert_eq!(app.documents.len(), before + 1);
+            let canvas = app.documents[before].state.canvas.borrow();
+            let source = canvas.capture_source().unwrap();
+            assert_eq!(source.is_long_capture(), long);
+            if long {
+                assert_eq!(source.metadata()["sourceRect"]["h"], 48.0);
+            }
+        }
+    });
 }

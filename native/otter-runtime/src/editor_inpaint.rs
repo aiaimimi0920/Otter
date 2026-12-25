@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 #[path = "editor_inpaint_refill.rs"]
 mod refill;
-pub use refill::RefillHint;
+pub use refill::{sample_text_style, RefillHint};
 
 #[derive(Clone, Debug)]
 pub enum InpaintSpec {

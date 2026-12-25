@@ -22,8 +22,22 @@ struct Step {
 enum Probe {
     Wheel(usize),
     Observe(usize),
+    Confirm(usize),
     Verify(usize),
     Pan(usize),
+    Moving(usize),
+}
+impl Probe {
+    fn id(self) -> usize {
+        match self {
+            Self::Wheel(id)
+            | Self::Observe(id)
+            | Self::Confirm(id)
+            | Self::Verify(id)
+            | Self::Pan(id)
+            | Self::Moving(id) => id,
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct Drag {
@@ -36,6 +50,7 @@ struct Drag {
 
 #[derive(Default)]
 pub struct State {
+    pub zoom: zoom::State,
     pub viewport: Cell<Option<RECT>>,
     pub surface: RefCell<Option<crate::software_dib::Bitmap>>,
     panel: Cell<Option<RECT>>,
@@ -68,6 +83,7 @@ impl State {
     }
 
     pub fn reset_panel(&self) {
+        self.zoom.reset();
         self.panel.set(None);
     }
 
@@ -86,6 +102,11 @@ impl State {
     }
 
     pub fn clear(&self) {
+        self.zoom.cancel();
+        self.clear_navigation();
+    }
+
+    fn clear_navigation(&self) {
         self.steps.borrow_mut().clear();
         self.probe.set(None);
         self.end_drag();
@@ -94,8 +115,7 @@ impl State {
     fn push(&self, id: usize, count: usize) {
         let mut q = self.steps.borrow_mut();
         // A turn cancels any unissued fallback, including the one being verified.
-        if matches!(self.probe.get(), Some(Probe::Wheel(old) | Probe::Observe(old) | Probe::Verify(old) | Probe::Pan(old)) if old != id)
-        {
+        if self.probe.get().is_some_and(|p| p.id() != id) {
             self.probe.set(None);
         }
         if q.back().is_some_and(|s| s.id != id) {
@@ -127,7 +147,9 @@ impl State {
     // locked passive axis. No second wheel is sent to collect this sample.
     pub fn observing_axis(&self) -> Option<Axis> {
         match self.probe.get() {
-            Some(Probe::Observe(id) | Probe::Verify(id)) => Some(direction(id).0),
+            Some(Probe::Observe(id) | Probe::Confirm(id) | Probe::Verify(id)) => {
+                Some(direction(id).0)
+            }
             _ => self.drag.get()?.direction.map(|id| direction(id).0),
         }
     }
@@ -153,7 +175,7 @@ impl State {
             if let Some(Probe::Wheel(id)) = probe {
                 self.steps.borrow_mut().clear();
                 if can_continue {
-                    self.probe.set(Some(Probe::Observe(id)));
+                    self.probe.set(Some(Probe::Verify(id)));
                     input.recording.verify_navigation();
                     self.stalled.set(true);
                     status(hwnd, tr("long-capture-nav-idle"));
@@ -161,9 +183,13 @@ impl State {
             }
             return true;
         }
-        // A torn paint is not evidence of a stationary page. Sample once on
-        // the requested axis, without replaying input or authorizing a pan.
-        if let Some(Probe::Wheel(id) | Probe::Observe(id)) = probe {
+        // Torn paints and rejected crop candidates both need a fresh sample
+        // at the original position before any queued wheel can run. Verify
+        // is observation-only: even an unchanged reply cannot authorize pan.
+        if let Some(
+            Probe::Wheel(id) | Probe::Observe(id) | Probe::Confirm(id) | Probe::Moving(id),
+        ) = probe
+        {
             if can_continue
                 && matches!(
                     reply,
@@ -187,6 +213,12 @@ impl State {
                         input.recording.verify_navigation();
                     }
                     Some(Probe::Observe(id)) => {
+                        // The first two reads can both predate the browser's
+                        // first paint. Keep the same axis and wheel owner.
+                        self.probe.set(Some(Probe::Confirm(id)));
+                        input.recording.verify_navigation();
+                    }
+                    Some(Probe::Confirm(id)) => {
                         // Fallback belongs only to this step. The next wheel may
                         // land over a different scrollable part of the same root.
                         self.probe.set(Some(Probe::Pan(id)));
@@ -264,11 +296,12 @@ pub unsafe fn click(hwnd: HWND, input: &Input, id: usize) {
 
 pub unsafe fn drive(hwnd: HWND, input: &Input) {
     let nav = &input.recording.nav;
-    if !input.recording.can_navigate()
-        || input.finish.pending()
-        || crate::desktop::capture_input::finish_route::suspended(hwnd)
-    {
+    if input.finish.pending() || crate::desktop::capture_input::finish_route::suspended(hwnd) {
         nav.clear();
+        return;
+    }
+    if !input.recording.can_navigate() {
+        nav.clear_navigation();
         return;
     }
     if input.job.borrow().is_pending() {
@@ -281,6 +314,8 @@ pub unsafe fn drive(hwnd: HWND, input: &Input) {
                 nav.steps.borrow_mut().clear();
                 nav.stalled.set(true);
                 status(hwnd, tr(key));
+            } else {
+                nav.probe.set(Some(Probe::Moving(id)));
             }
         }
         return;
@@ -364,7 +399,7 @@ unsafe fn extend(hwnd: HWND, input: &Input, point: POINT) {
 }
 
 pub unsafe fn release(hwnd: HWND, input: &Input) {
-    if input.recording.nav.end_drag() {
+    if input.recording.nav.zoom.cancel() || input.recording.nav.end_drag() {
         refresh(hwnd);
     }
 }
@@ -381,13 +416,16 @@ pub unsafe fn message(
         x: lp.0 as i16 as i32,
         y: (lp.0 >> 16) as i16 as i32,
     };
+    if nav.zoom.message(hwnd, msg, wp, client, input) {
+        return Some(1);
+    }
     let enabled = || {
         input.recording.can_navigate()
             && !input.finish.pending()
             && !crate::desktop::capture_input::finish_route::suspended(hwnd)
     };
     match msg {
-        WM_PAINT if nav.viewport.get().is_some() => {
+        WM_PAINT if nav.surface.borrow().is_some() => {
             // The front HWND is clipped to the current viewport and buttons.
             // Mirror the same DIB as the click-through backing; no second render.
             let mut ps = PAINTSTRUCT::default();

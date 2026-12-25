@@ -1,6 +1,6 @@
 //! 2-level pyramid (`1/4` luminance + Sobel gradient magnitude) 2D panoramic registration
 //! with velocity-neighborhood priority, uniqueness ratio gate, and local anchor loop-closure.
-use super::{sticky::StickyMask, ApproximateMatch, Axis, Error, Frame, SpatialFrame};
+use super::{carousel, sticky::StickyMask, ApproximateMatch, Axis, Error, Frame, SpatialFrame};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const PYRAMID_SCALE: u32 = 4;
@@ -96,19 +96,25 @@ fn check(cancel: &AtomicBool) -> Result<(), Error> {
     }
 }
 
+#[path = "long_capture_consensus.rs"]
+mod consensus;
 #[path = "long_capture_panoramic_search.rs"]
 mod search;
+pub(super) use consensus::recover;
+pub(super) use search::retry_strip;
 
 /// The only permitted page translations in Auto are along one axis. Physical
 /// viewport steps are separate from content motion, including after axis lock.
 #[derive(Clone, Copy)]
-pub(super) struct Search {
+pub(super) struct Search<'a> {
+    pub prior: Option<&'a Frame>,
+    pub animation: Option<carousel::Rect>,
     pub axis: Option<Axis>,
     pub auto: bool,
     pub movement: (i64, i64),
     pub velocity: (i64, i64),
 }
-impl Search {
+impl Search<'_> {
     fn accepts(self, dx: i64, dy: i64) -> bool {
         if !self.auto {
             return true;
@@ -121,7 +127,7 @@ impl Search {
 // Compare the entire three-point patch at *screen* coordinates. A large
 // floating panel can dominate both the first match and the zero-shift vote
 // before we have any registered frames for the export filter.
-fn stationary(a: &[u8], b: &[u8], p: usize, stride: usize) -> bool {
+pub(super) fn stationary(a: &[u8], b: &[u8], p: usize, stride: usize) -> bool {
     for i in [p, p + 12, p + stride * 3] {
         if a[i].abs_diff(b[i]) > 5
             || a[i + 1].abs_diff(b[i + 1]) > 5
@@ -243,6 +249,8 @@ pub fn register_2d(
         curr,
         Some((prev_pyr, curr_pyr)),
         Search {
+            prior: None,
+            animation: None,
             axis: axis_lock,
             auto: axis_lock.is_some(),
             movement: (0, 0),
@@ -304,9 +312,35 @@ pub(super) fn register(
     if prev.bytes() == curr.bytes() {
         return Ok(PanoramicMatch::Duplicate);
     }
+    let known = if (dx, dy) == (0, 0) {
+        search.animation
+    } else {
+        None
+    };
+    if carousel::region(
+        prev,
+        curr,
+        (dx, dy),
+        mask,
+        (dx, dy) != (0, 0),
+        known,
+        cancel,
+    )?
+    .is_some_and(|e| e.one_sided.is_none() || search.axis.is_none() || e.one_sided == search.axis)
+    {
+        return Ok(if (dx, dy) == (0, 0) {
+            PanoramicMatch::Duplicate
+        } else {
+            PanoramicMatch::Offset {
+                dx,
+                dy,
+                mean_error: 0.0,
+            }
+        });
+    }
     let peaks = search::peaks(prev, curr, pyramids, search, cancel)?;
     let mut scores = Vec::new();
-    for (dx, dy) in peaks {
+    for &(dx, dy) in &peaks {
         check(cancel)?;
         if let Some(err) = fine_sad(prev, curr, dx, dy, mask, 52, search.movement == (0, 0)) {
             scores.push((err, dx, dy));
@@ -333,6 +367,13 @@ pub(super) fn register(
             } else {
                 body.bands.right = w - side.lo;
             }
+            if carousel::region(prev, curr, (0, dy), Some(&body), false, None, cancel)?.is_some() {
+                return Ok(PanoramicMatch::Offset {
+                    dx: 0,
+                    dy,
+                    mean_error: 0.0,
+                });
+            }
             if let Some(err) = fine_sad(prev, curr, 0, dy, Some(&body), 52, true) {
                 if err <= MAX_MEAN_ERROR {
                     return Ok(PanoramicMatch::Offset {
@@ -342,6 +383,55 @@ pub(super) fn register(
                     });
                 }
             }
+        }
+    }
+    // Even a low mean can describe only the ticker: its dense texture may
+    // outvote sparse page text. Prefer a unique verified page surround.
+    if search.movement == (0, 0) && scores.first().is_none_or(|s| s.0 > 0.01) {
+        let mut verified = Vec::new();
+        for p in peaks.into_iter().filter(|&(x, y)| (x == 0) != (y == 0)) {
+            if let Some(e) = carousel::region(prev, curr, p, mask, false, None, cancel)? {
+                verified.push((p, e));
+            }
+        }
+        // Historical bounds include padding and may cover neighbouring lines.
+        // Use them only to break a tie between independently verified offsets.
+        if verified.len() > 1 {
+            if search.animation.is_some() {
+                let mut outside = Vec::new();
+                for (p, _) in verified.drain(..) {
+                    if let Some(e) =
+                        carousel::region(prev, curr, p, mask, false, search.animation, cancel)?
+                    {
+                        outside.push((p, e));
+                    }
+                }
+                verified = outside;
+            }
+            // When the ticker translates coherently, either offset can
+            // describe a moving rectangle. Prefer only a clearly broader
+            // surround on the same axis. Velocity alone proves nothing.
+            verified.sort_by_key(|(_, e)| std::cmp::Reverse(e.lanes));
+            if verified.is_empty()
+                || verified[1..].iter().any(|(p, e)| {
+                    let (best, support) = &verified[0];
+                    (p.0 == 0) != (best.0 == 0)
+                        || support.lanes < e.lanes + 2
+                        || support.cells <= e.cells
+                })
+            {
+                return Ok(PanoramicMatch::Rejected(ApproximateMatch::Ambiguous));
+            }
+        }
+        if let Some(&((dx, dy), _)) = verified.first() {
+            if search::local_motion(prev, curr, (dx, dy), search, cancel)? {
+                return Ok(PanoramicMatch::Rejected(ApproximateMatch::Ambiguous));
+            }
+            return Ok(PanoramicMatch::Offset {
+                dx,
+                dy,
+                mean_error: 0.0,
+            });
         }
     }
     let Some(&(err, dx, dy)) = scores.first() else {
@@ -359,6 +449,9 @@ pub(super) fn register(
     }
     if (dx, dy) == (0, 0) {
         return Ok(PanoramicMatch::Duplicate);
+    }
+    if search::local_motion(prev, curr, (dx, dy), search, cancel)? {
+        return Ok(PanoramicMatch::Rejected(ApproximateMatch::Ambiguous));
     }
     Ok(PanoramicMatch::Offset {
         dx,
@@ -393,12 +486,17 @@ pub fn local_anchor_resnap(
     let Some((_, anchor)) = anchor else {
         return Ok(None);
     };
+    let reference = match anchor.frame.contiguous(cancel) {
+        Ok(frame) => frame,
+        Err(Error::Budget) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let mut candidates = Vec::new();
     for oy in -12..=12 {
         check(cancel)?;
         for ox in -12..=12 {
             let (dx, dy) = (pred_xy.0 - anchor.x + ox, pred_xy.1 - anchor.y + oy);
-            if let Some(err) = fine_sad(&anchor.frame, curr, dx, dy, mask, 10, true) {
+            if let Some(err) = fine_sad(&reference, curr, dx, dy, mask, 10, true) {
                 candidates.push((err, dx, dy));
             }
         }
@@ -407,7 +505,7 @@ pub fn local_anchor_resnap(
     let mut best = (f32::MAX, 0, 0);
     let mut second = f32::MAX;
     for (_, x, y) in candidates.into_iter().take(5) {
-        if let Some(err) = fine_sad(&anchor.frame, curr, x, y, mask, 52, true) {
+        if let Some(err) = fine_sad(&reference, curr, x, y, mask, 52, true) {
             if err < best.0 {
                 second = best.0;
                 best = (err, x, y);

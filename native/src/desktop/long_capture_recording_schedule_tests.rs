@@ -8,6 +8,7 @@ fn navigation_confirmation_waits_for_repaint_even_with_a_pending_wheel_tail() {
     let now = start + DELAY;
     assert_eq!(schedule.action(now, false), Action::Capture);
     schedule.verify_navigation(now);
+    schedule.observe_gap(now);
     schedule.completed(now);
     assert_eq!(schedule.action(now + DELAY, false), Action::Idle);
     assert_eq!(
@@ -20,6 +21,12 @@ fn navigation_confirmation_waits_for_repaint_even_with_a_pending_wheel_tail() {
     );
     schedule.stop();
     assert_eq!(schedule.action(now + 4 * POLL, false), Action::Idle);
+    let mut fast = Schedule::default();
+    assert!(fast.start(now));
+    fast.observe_gap(now);
+    assert_eq!(fast.action(now + POLL / 2, true), Action::Idle);
+    assert_eq!(fast.action(now + POLL / 2, false), Action::Capture);
+    assert_eq!(fast.action(now + POLL, false), Action::Idle);
 }
 
 #[test]

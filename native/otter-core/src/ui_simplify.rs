@@ -8,18 +8,28 @@ use crate::{
     translation_color_fit::Rgb,
 };
 
+#[path = "ui_simplify_buttons.rs"]
+mod buttons;
 #[path = "ui_simplify_containers.rs"]
 mod containers;
+#[path = "ui_simplify_fragments.rs"]
+mod fragments;
 #[path = "ui_simplify_ink.rs"]
 mod ink;
 #[path = "ui_simplify_keycaps.rs"]
 mod keycaps;
+#[path = "ui_simplify_rhythm.rs"]
+mod rhythm;
+#[path = "ui_simplify_shapes.rs"]
+mod shapes;
 #[path = "ui_simplify_stage1.rs"]
 mod stage1;
 #[path = "ui_simplify_stage2.rs"]
 mod stage2;
 #[path = "ui_simplify_stage3_4.rs"]
 mod stage3_4;
+#[path = "ui_simplify_tones.rs"]
+mod tones;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SimplifyScope {
@@ -245,7 +255,7 @@ pub fn simplify(
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
-    let raw = stage2::extract_elements(
+    let (raw, clear) = stage2::extract_elements(
         source,
         usize_size,
         region,
@@ -257,7 +267,7 @@ pub fn simplify(
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
-    let placeholders = stage3_4::layout_and_style(
+    let mut placeholders = stage3_4::layout_and_style(
         source,
         usize_size,
         region,
@@ -266,6 +276,27 @@ pub fn simplify(
         palette,
         focus_guard,
     );
+    // Background-only footprints replay through the existing vector format.
+    let visible = placeholders.len();
+    for rect in clear {
+        if focus_guard.is_some_and(|f| {
+            rect.x >= f.x
+                && rect.y >= f.y
+                && rect.right() <= f.right()
+                && rect.bottom() <= f.bottom()
+        }) {
+            continue;
+        }
+        let bg = stage1::sample_local_container_bg(source, usize_size, region, &divider_mask, rect);
+        placeholders.push(Placeholder {
+            rect,
+            kind: PlaceholderKind::RoundedRect,
+            container_bg: bg,
+            fill: bg,
+            radius: 0.,
+        });
+    }
+    placeholders.rotate_left(visible);
     drop(scratch);
     let mut patches = Vec::new();
     if !placeholders.is_empty() {
@@ -339,3 +370,11 @@ pub fn render_placeholders(
 #[cfg(test)]
 #[path = "ui_simplify_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ui_simplify_rows_tests.rs"]
+mod rows_tests;
+
+#[cfg(test)]
+#[path = "ui_simplify_profile_tests.rs"]
+mod profile_tests;

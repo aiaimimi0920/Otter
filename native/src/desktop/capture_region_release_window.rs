@@ -105,7 +105,7 @@ pub(in crate::desktop) fn select_capture_with_preset(
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
-            style: if purpose == Purpose::Recording {
+            style: if purpose.window_or_region() {
                 CS_DBLCLKS
             } else {
                 Default::default()
@@ -124,11 +124,7 @@ pub(in crate::desktop) fn select_capture_with_preset(
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | extra,
                 class.lpszClassName,
-                &HSTRING::from(crate::ui_text::text(match purpose {
-                    Purpose::Recording => "record-select-title",
-                    Purpose::Delayed => "tray-delay",
-                    Purpose::Ordinary => "capture-region-quick-title",
-                })),
+                &HSTRING::from(purpose.title()),
                 WS_POPUP,
                 screen.left,
                 screen.top,
@@ -340,6 +336,14 @@ mod tests {
     }
     #[test]
     fn recording_double_click_preserves_top_window_intent_on_private_selector() {
+        for (purpose, key) in [
+            (Purpose::Recording, "record-select-title"),
+            (Purpose::Tutorial, "capture-region-tutorial-title"),
+        ] {
+            check_target_selection(purpose, key);
+        }
+    }
+    fn check_target_selection(purpose: Purpose, key: &str) {
         crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
             let a = RECT {
                 left: -250,
@@ -364,15 +368,25 @@ mod tests {
                 vec![],
                 None,
                 false,
-                Purpose::Recording,
+                purpose,
                 |hwnd| {
-                    SendMessageW(hwnd, WM_LBUTTONDBLCLK, None, Some(LPARAM(60 | (50 << 16))));
+                    assert_ne!(GetClassLongW(hwnd, GCL_STYLE) & CS_DBLCLKS.0, 0, "{key}");
+                    let mut buf = [0; 256];
+                    let len = GetWindowTextW(hwnd, &mut buf) as usize;
+                    assert_eq!(
+                        String::from_utf16(&buf[..len]).unwrap(),
+                        crate::ui_text::text(key)
+                    );
+                    let click = Some(LPARAM(60 | (50 << 16)));
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), click);
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, click);
+                    SendMessageW(hwnd, WM_LBUTTONDBLCLK, None, click);
                     cancel_if_unfinished(hwnd);
                 },
             )
             .unwrap()
             .unwrap();
-            assert_eq!((picked.0, picked.2), (a, true));
+            assert_eq!((picked.0, picked.2), (a, true), "{key}");
             // The identical rectangle is not window authority when dragged.
             // Messages stay on the private desktop, not the input desktop.
             let fixed = select_with_targets(
@@ -386,7 +400,7 @@ mod tests {
                 vec![],
                 None,
                 false,
-                Purpose::Recording,
+                purpose,
                 |hwnd| {
                     let start = Some(LPARAM(50 | (40 << 16)));
                     let end = Some(LPARAM(110 | (80 << 16)));
@@ -398,7 +412,7 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-            assert_eq!((fixed.0, fixed.2), (a, false));
+            assert_eq!((fixed.0, fixed.2), (a, false), "{key}");
         });
     }
 

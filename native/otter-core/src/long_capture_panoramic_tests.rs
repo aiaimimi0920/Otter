@@ -1,6 +1,11 @@
 //! Benchmark tests for true 2D snake-loop panoramic stitching, loop-closure anti-drift,
 //! repetitive-stripe rejection, sticky/FAB Keep-Ends composition, and 3-state finish crop modes.
 use super::*;
+use crate::long_capture::panoramic_compose::{compose_panoramic, render_minimap};
+#[path = "long_capture_carousel_tests.rs"]
+mod carousel;
+#[path = "long_capture_pipeline_tests.rs"]
+mod pipeline;
 
 #[path = "long_capture_chrome_tests.rs"]
 mod chrome;

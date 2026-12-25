@@ -57,27 +57,42 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
         return None;
     }
     let (p, location) = point(hwnd, lp, msg == WM_NCMOUSEMOVE)?;
-    // Standalone offline OCR keeps single-click/drag text selection on the OCR Surface;
-    // only double-click (inline edit) and right-click (context menu) are claimed here.
+    // The original Surface owns text selection until a replacement retires it.
+    // After that use the same captured press and drag path as translated text.
     if ocr_only && !held {
-        let target = hit(&state.canvas.borrow(), p);
         if motion {
-            choose(hwnd, state, target);
             return None;
         }
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+            && state.translation_input.edit.borrow().is_some()
+            && hit(&state.canvas.borrow(), p).is_some()
+        {
+            // Settle the previous row before capturing the next press. Otherwise
+            // the first commit rebuilds the Surface and cancels this very click.
+            report(edit::finish(hwnd, state, true));
+            if state.translation_input.edit.borrow().is_some() {
+                return handled;
+            }
+            report(super::super::extension_overlay::sync(hwnd, state).map(|_| ()));
+            if !can_interact(state) {
+                return None;
+            }
+        }
         if msg == WM_LBUTTONDBLCLK {
-            let block = target?;
+            state.translation_input.last_click.borrow_mut().take();
+            let block = hit(&state.canvas.borrow(), p)?;
             if super::super::procedure::focus_host(hwnd, state) {
                 report(edit::begin(hwnd, state, block));
             }
             return handled;
         }
-        if msg == WM_RBUTTONUP {
-            let generation = state.canvas.borrow().translation.as_ref()?.render.clone();
-            super::super::translation_menu::open(hwnd, state, target?, generation, location);
-            return handled;
+        if msg == WM_LBUTTONDOWN
+            && super::super::extension_input::views(state)
+                .is_some_and(|v| v.hit([p.x, p.y]).is_some())
+        {
+            state.translation_input.last_click.borrow_mut().take();
+            return None;
         }
-        return None;
     }
     if motion {
         if !held {
@@ -123,7 +138,7 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
                 report(edit::begin(hwnd, state, press.block));
             } else if same {
                 *state.translation_input.last_click.borrow_mut() =
-                    Some((press.block, press.generation));
+                    Some((OcrClick::new(press.block, location), press.generation));
             }
         }
         return handled;
@@ -154,12 +169,20 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
     if !super::super::procedure::focus_host(hwnd, state) {
         return handled;
     }
-    choose(hwnd, state, target);
+    if !ocr_only {
+        choose(hwnd, state, target);
+    }
     let c = state.canvas.borrow();
     let generation = c.translation.as_ref()?.render.0.identity.clone();
     drop(c);
-    let double = msg == WM_LBUTTONDBLCLK
-        && last.is_some_and(|(first, id)| first == block && Arc::ptr_eq(&id, &generation));
+    let double = last.is_some_and(|(first, id)| {
+        Arc::ptr_eq(&id, &generation)
+            && if ocr_only {
+                OcrClick::new(block, location).follows(first)
+            } else {
+                msg == WM_LBUTTONDBLCLK && first.row == block
+            }
+    });
     *state.translation_input.press.borrow_mut() = Some(Press {
         point: p,
         block,

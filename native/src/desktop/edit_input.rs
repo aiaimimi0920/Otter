@@ -10,6 +10,7 @@ impl Canvas {
     /// Keep viewport unchanged during active gestures so release coordinates and previews use the same transform.
     pub(super) fn blocks_wheel(&self) -> bool {
         self.editor.draft().is_some()
+            || self.text_box_drag.is_some()
             || self.erase_gesture.is_some()
             || self.inpaint_draft.is_some()
             || self.selection_drag.is_some()
@@ -434,6 +435,10 @@ impl Canvas {
             self.extend_erase(point);
             self.erase_pending = self.erase_gesture.take();
             return true;
+        }
+        if self.inpaint_draft.is_some() {
+            // inpaint_job::finish owns the final sample and the asynchronous commit.
+            return false;
         }
         if self.path_drag.is_some() {
             self.move_path_handle_preview(point);

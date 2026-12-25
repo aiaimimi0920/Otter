@@ -13,6 +13,55 @@ use serde_json::Value;
 use std::{collections::VecDeque, sync::Arc};
 use windows::core::Result;
 
+/// Regenerate only local selection geometry, never a plugin command or a new
+/// recognition proof. Saved documents contain changed rows only, so reopening
+/// one cannot silently resurrect the other text from an old attachment.
+pub(super) fn untouched_rows(
+    canvas: &Canvas,
+    layer: &Layer,
+) -> Option<crate::extension_visual::Visual> {
+    let image = canvas.image.as_ref()?;
+    let visible = canvas
+        .editor
+        .annotation_frame()
+        .unwrap_or(crate::crop_geometry::Rect {
+            x: 0.,
+            y: 0.,
+            width: image.width.into(),
+            height: image.height.into(),
+        });
+    let region = layer.render.0.map.pixel_region(visible);
+    let mut rows = Vec::new();
+    for (block, rendered) in layer.blocks.items.iter().zip(&layer.render.0.blocks) {
+        if block.machine != rendered.text || block.machine.trim().is_empty() {
+            continue;
+        }
+        let r = block.rect;
+        let sx = image.width as f64 / region.width;
+        let sy = image.height as f64 / region.height;
+        rows.push((
+            block.index,
+            otter_core::native_ocr_text::LineBox {
+                left: (r.x as f64 - region.x) * sx,
+                top: (r.y as f64 - region.y) * sy,
+                width: r.width as f64 * sx,
+                height: r.height as f64 * sy,
+                text: block.machine.clone(),
+                words: vec![],
+            },
+        ));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let scene = otter_core::native_ocr_scene::selection_scene(
+        image.width,
+        image.height,
+        rows.iter().map(|(id, line)| (*id, line)),
+    );
+    crate::extension_visual::local_ocr(&scene, layer.blocks.key.source_revision)
+}
+
 /// Compute deterministic SHA-256 hex digest of a serialized OCR payload.
 pub(super) fn payload_digest(payload: &Value) -> Option<String> {
     let bytes = serde_json::to_vec(payload).ok()?;
@@ -21,6 +70,45 @@ pub(super) fn payload_digest(payload: &Value) -> Option<String> {
         "local:{}",
         crate::capture_history::originals::digest(&bytes)
     ))
+}
+
+/// Use the same revision/base/digest proof as local review. A scene node name
+/// alone must never turn a stale attachment or code card into editable text.
+pub(super) fn attachment_layer(
+    state: &State,
+    row: usize,
+    point: crate::viewport::Point,
+) -> Result<Option<Layer>> {
+    let doc = state.extension_document.borrow();
+    let Some(payload) = super::pin_egress_ocr::Proof::local_payload(state, &doc) else {
+        return Ok(None);
+    };
+    let Some(revision) = doc.revision() else {
+        return Ok(None);
+    };
+    let c = state.canvas.borrow();
+    if c.live_pin
+        || state.anim_pin.borrow().is_some()
+        || state.resolved_display.borrow().is_some()
+        || !c.pin_move_ready()
+        || c.translation_preparing
+        || c.translation.as_ref().is_some_and(|l| l.current(&c, None))
+        || !doc.translations.is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(digest) = payload_digest(payload) else {
+        return Ok(None);
+    };
+    let super::translation_layer::Prepared::Ready(Some(layer)) =
+        Layer::prepare_local_ocr(&c, &doc, revision, None, &digest, payload)?
+    else {
+        return Ok(None);
+    };
+    Ok(layer
+        .hit(c.viewport, point)
+        .is_some_and(|i| layer.blocks.items[i].index == row)
+        .then_some(layer))
 }
 
 /// History entries reference immutable edit tables, never decoded bitmaps. Keep as many

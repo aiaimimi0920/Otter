@@ -9,10 +9,46 @@ use windows::{
     core::Result,
     Win32::{
         Foundation::*,
-        Graphics::Gdi::ScreenToClient,
+        Graphics::Gdi::{ClientToScreen, ScreenToClient},
         UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct OcrClick {
+    pub(super) row: usize,
+    screen: POINT,
+    time: u32,
+}
+
+impl OcrClick {
+    unsafe fn at(hwnd: HWND, lp: LPARAM, row: usize) -> Option<Self> {
+        let mut screen = POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        };
+        ClientToScreen(hwnd, &mut screen)
+            .as_bool()
+            .then(|| Self::new(row, screen))
+    }
+
+    pub(super) unsafe fn new(row: usize, screen: POINT) -> Self {
+        Self {
+            row,
+            screen,
+            time: GetMessageTime() as u32,
+        }
+    }
+
+    pub(super) unsafe fn follows(self, first: Self) -> bool {
+        self.row == first.row
+            && self.time.wrapping_sub(first.time) <= GetDoubleClickTime()
+            && self.screen.x.abs_diff(first.screen.x)
+                <= (GetSystemMetrics(SM_CXDOUBLECLK) / 2) as u32
+            && self.screen.y.abs_diff(first.screen.y)
+                <= (GetSystemMetrics(SM_CYDOUBLECLK) / 2) as u32
+    }
+}
 
 fn allowed(state: &State) -> bool {
     let c = state.canvas.borrow();
@@ -20,6 +56,9 @@ fn allowed(state: &State) -> bool {
         && c.minified.is_none()
         && !c.crop_mode
         && !c.blocks_wheel()
+        && c.translation
+            .as_ref()
+            .is_none_or(|layer| layer.editing.is_none())
         && !state.session_end.paused()
         && !state.group_hidden.get()
         && !state.modals.blocked()
@@ -240,10 +279,22 @@ unsafe fn message(
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             // Focus changes can synchronously retire the host or replace the overlay.
             // Acquire focus before beginning selection so reentrant cancellation cannot erase it.
-            if v.hit(point).is_some()
-                && (!super::procedure::focus_host(hwnd, state) || !same(state, v))
-            {
+            let hit = v.hit(point);
+            if hit.is_some() && (!super::procedure::focus_host(hwnd, state) || !same(state, v)) {
                 return Ok(true);
+            }
+            // A preview-to-host handoff can deliver two DOWNs instead of DBLCLK.
+            // Only a completed click on the same selectable OCR row qualifies.
+            let previous = v.ocr_click.take();
+            if let Some(row) = hit.as_ref().and_then(|h| v.ocr_row(h)) {
+                let double = msg == WM_LBUTTONDBLCLK
+                    || previous.is_some_and(|first| {
+                        OcrClick::at(hwnd, lp, row).is_some_and(|now| now.follows(first))
+                    });
+                if double && super::translation_gesture::edit_ocr_row(hwnd, state, lp, row)? {
+                    v.cancel(true);
+                    return Ok(true);
+                }
             }
             if v.begin(point, msg == WM_LBUTTONDBLCLK)? {
                 SetCapture(hwnd);
@@ -268,7 +319,15 @@ unsafe fn message(
                 let _ = ReleaseCapture();
                 if same(state, v) {
                     match outcome {
-                        Outcome::Copy(text) => copy(hwnd, state, v, &text, false)?,
+                        Outcome::Copy(text) => {
+                            if !super::translation_gesture::modifiers() {
+                                if let Some(row) = v.hit(point).as_ref().and_then(|h| v.ocr_row(h))
+                                {
+                                    v.ocr_click.set(OcrClick::at(hwnd, lp, row));
+                                }
+                            }
+                            copy(hwnd, state, v, &text, false)?;
+                        }
                         Outcome::Command { command, input } => {
                             super::extension_commands::request_input(hwnd, state, &command, input)?
                         }

@@ -107,13 +107,17 @@ impl Active {
             Self::Panoramic(session) => Completion::SpatialCompose(session.compose(cancel)),
         }
     }
-    pub fn preview(&mut self, cancel: &AtomicBool) -> Completion {
+    pub(super) fn preview_zoom(
+        &mut self,
+        zoom: Option<crate::long_capture::panoramic_compose::PreviewZoom>,
+        cancel: &AtomicBool,
+    ) -> Completion {
         match self {
             Self::Linear(session) => Completion::Preview(session.preview(cancel)),
             Self::Detecting(session) => Completion::Preview(session.preview(cancel)),
             Self::Spatial(session, _) => Completion::SpatialPreview(session.preview(cancel)),
             Self::Panoramic(session) => {
-                Completion::PanoramicPreview(session.preview_minimap(cancel))
+                Completion::PanoramicPreview(session.preview_detail(zoom, cancel))
             }
         }
     }

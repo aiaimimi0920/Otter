@@ -352,6 +352,20 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                 999,
             ));
             f.push(action(FONT, "edit-font", font, false));
+            if tool == Tool::Text
+                && !is_callout
+                && v.selected.is_none()
+                && c.pinned
+                && !c.live_pin
+                && c.image.is_some()
+            {
+                f.push(action(
+                    TEXT_SAMPLE,
+                    "edit-text-sample",
+                    "",
+                    c.text_sample_armed,
+                ));
+            }
             if tool == Tool::Serial && v.selected.is_none() {
                 f.push(badge::field(
                     profiles.review_mark,

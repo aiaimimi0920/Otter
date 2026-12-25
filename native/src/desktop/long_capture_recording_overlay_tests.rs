@@ -4,6 +4,242 @@ use super::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::{core::w, Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled};
 
+#[test]
+fn slider_resizes_preview_to_original_pixels_without_moving_capture() {
+    use windows::Win32::{Graphics::Gdi::GetPixel, UI::Input::KeyboardAndMouse::GetCapture};
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let mut input = manual_input();
+        let crop = Region {
+            left: 40,
+            top: 60,
+            width: 520,
+            height: 280,
+        };
+        let mut bytes = [41u8, 70, 90, 255].repeat(520 * 280);
+        bytes[(140 * 520 + 260) * 4..(140 * 520 + 261) * 4].copy_from_slice(&[2, 3, 251, 255]);
+        let frame = Frame::new(520, 280, bytes.into()).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let source = Source {
+            frames: VecDeque::new(),
+            last: frame.clone(),
+            calls: calls.clone(),
+            gate: None,
+        };
+        input.movement = movement::State::new(crop);
+        input.recording = State::new(None).with_panoramic(Default::default());
+        input.recording.enabled = true;
+        *input.job.borrow_mut() = SessionJob::start_panoramic_for(
+            frame,
+            source,
+            Default::default(),
+            OutputTarget::Document,
+        )
+        .unwrap();
+        let panel = overlay::open(HWND::default(), &input).unwrap();
+        let hwnd = panel.window.0;
+        drive(hwnd, &input);
+        dialog::tests::settle(hwnd, &input);
+        let nav = &input.recording.nav;
+        let bounds = || {
+            let mut rc = RECT::default();
+            GetWindowRect(hwnd, &mut rc).unwrap();
+            rc
+        };
+        let initial = bounds();
+        let snapshot = input.job.borrow().snapshot();
+        let prefs = input.recording.panoramic_prefs();
+        let hit = nav.viewport.get().unwrap();
+        let slider = |msg, percent: i32| {
+            let r = nav.zoom.strip();
+            let x = r.left + (r.right - r.left) * percent / 100;
+            let y = (r.top + r.bottom) / 2;
+            let rect = bounds();
+            assert_eq!(
+                WindowFromPoint(POINT {
+                    x: rect.left + x,
+                    y: rect.top + y
+                }),
+                hwnd
+            );
+            SendMessageW(
+                hwnd,
+                msg,
+                Some(WPARAM(usize::from(msg != WM_LBUTTONUP))),
+                Some(LPARAM(((y << 16) | x) as isize)),
+            );
+        };
+        slider(WM_LBUTTONDOWN, 5);
+        assert_eq!(GetCapture(), hwnd);
+        slider(WM_MOUSEMOVE, 40);
+        assert!((1..100).contains(&nav.zoom.projection().unwrap().percent));
+        assert!(!input.job.borrow().is_pending());
+        slider(WM_MOUSEMOVE, 76);
+        slider(WM_LBUTTONUP, 76);
+        assert!(GetCapture().is_invalid());
+        let expanded = bounds();
+        assert!(expanded.right - expanded.left > initial.right - initial.left);
+        assert_eq!(nav.zoom.projection().unwrap().percent, 100);
+        dialog::tests::settle(hwnd, &input);
+        assert_eq!(bounds(), expanded);
+        let enlarged = nav.viewport.get().unwrap();
+        assert!(enlarged.right - enlarged.left > hit.right - hit.left);
+        let x = (enlarged.left + enlarged.right) / 2;
+        let y = (enlarged.top + enlarged.bottom) / 2;
+        let pixel = |x| GetPixel(nav.surface.borrow().as_ref().unwrap().dc(), x, y);
+        assert_eq!(pixel(x), crate::desktop::modal_shell::bgr(0xFB0302));
+        assert_eq!(pixel(x + 1), crate::desktop::modal_shell::bgr(0x5A4629));
+        assert_eq!(
+            WindowFromPoint(POINT {
+                x: expanded.left + x,
+                y: expanded.top + y
+            }),
+            hwnd
+        );
+        slider(WM_LBUTTONDOWN, 76);
+        slider(WM_MOUSEMOVE, 5);
+        SendMessageW(hwnd, WM_CANCELMODE, None, None);
+        assert!(GetCapture().is_invalid());
+        dialog::tests::settle(hwnd, &input);
+        assert_eq!(bounds(), initial);
+        assert!(nav.zoom.projection().is_none());
+        assert_eq!(nav.viewport.get(), Some(hit));
+        assert_eq!(calls.load(Ordering::Acquire), 0);
+        assert_eq!(input.job.borrow().snapshot(), snapshot);
+        assert_eq!(input.movement.region(), crop);
+        assert_eq!(input.recording.panoramic_prefs(), prefs);
+    });
+}
+
+#[test]
+fn upward_drag_on_left_branch_repaints_and_retargets_before_thumbnail_reply() {
+    struct Page(u32);
+    impl CaptureSource for Page {
+        fn navigate(
+            &mut self,
+            axis: Axis,
+            forward: bool,
+            _: &AtomicBool,
+        ) -> std::result::Result<Frame, String> {
+            assert_eq!((axis, forward), (Axis::Vertical, false));
+            self.0 -= 12;
+            Ok(frame(46, self.0))
+        }
+        fn capture(
+            &mut self,
+            _: CaptureMode,
+            _: &AtomicBool,
+        ) -> std::result::Result<Frame, String> {
+            Ok(frame(46, self.0))
+        }
+    }
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let mut input = manual_input();
+        let crop = Region {
+            left: 46,
+            top: 73,
+            width: 32,
+            height: 48,
+        };
+        input.movement = movement::State::new(crop);
+        input.recording = State::new(None).with_panoramic(Default::default());
+        input.recording.enabled = true;
+        *input.job.borrow_mut() = SessionJob::start_panoramic_for(
+            frame(64, 73),
+            Page(97),
+            Default::default(),
+            OutputTarget::Document,
+        )
+        .unwrap();
+        let panel = overlay::open(HWND::default(), &input).unwrap();
+        let hwnd = panel.window.0;
+        for (x, dx) in [(64, 0), (58, -6), (52, -6), (46, -6)] {
+            input
+                .job
+                .borrow_mut()
+                .append_at(frame(x, 97), (dx, 0))
+                .unwrap();
+            dialog::tests::settle(hwnd, &input);
+        }
+        let nav = &input.recording.nav;
+        let bounds = || {
+            let mut r = RECT::default();
+            GetWindowRect(hwnd, &mut r).unwrap();
+            r
+        };
+        let panel_rect = bounds();
+        let hit = nav.viewport.get().unwrap();
+        let x = (hit.left + hit.right) / 2;
+        let y = (hit.top + hit.bottom) / 2;
+        let point = |y: i32| LPARAM(((y << 16) | x) as isize);
+        let orange_top = || {
+            let surface = nav.surface.borrow();
+            let dc = surface.as_ref().unwrap().dc();
+            (0..panel_rect.bottom - panel_rect.top)
+                .find(|&y| {
+                    windows::Win32::Graphics::Gdi::GetPixel(dc, x, y)
+                        == crate::desktop::modal_shell::bgr(0xFF9945)
+                })
+                .unwrap()
+        };
+        input.recording.schedule.borrow_mut().start(Instant::now());
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point(y)));
+        let before = orange_top();
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as i32;
+        let end = point(y - 8 * dpi / 96);
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(end));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while input.job.borrow().snapshot().frame_count < 6 {
+            dialog::handle(hwnd, WM_TIMER, WPARAM(TIMER), LPARAM(0));
+            assert!(Instant::now() < deadline);
+        }
+        assert_eq!(
+            input.job.borrow().snapshot().spatial_position,
+            Some((-18, 12))
+        );
+        assert_eq!(
+            input
+                .recording
+                .minimap
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .frame_count,
+            5
+        );
+        let moved = nav.viewport.get().unwrap();
+        assert!(
+            moved.top < hit.top && moved.bottom < hit.bottom,
+            "{hit:?} -> {moved:?}"
+        );
+        assert_eq!(moved.left, hit.left);
+        assert_eq!(before - orange_top(), hit.top - moved.top);
+        let at = |y| {
+            WindowFromPoint(POINT {
+                x: panel_rect.left + x,
+                y: panel_rect.top + y,
+            })
+        };
+        assert_eq!(at(moved.top + 1), hwnd);
+        assert_ne!(at(hit.bottom - 1), hwnd);
+        assert_eq!(input.movement.region(), crop);
+        assert_eq!(bounds(), panel_rect);
+        SendMessageW(hwnd, WM_LBUTTONUP, None, Some(end));
+        pump(hwnd, &input);
+        assert_eq!(nav.viewport.get(), Some(moved));
+        assert_eq!(
+            input
+                .recording
+                .minimap
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .frame_count,
+            6
+        );
+        assert_eq!(bounds(), panel_rect);
+    });
+}
+
 #[derive(Default)]
 struct Positions {
     arrows: Cell<usize>,

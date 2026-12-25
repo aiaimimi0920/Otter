@@ -89,6 +89,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
     super::extension_shortcuts::observe(state, msg, wp);
     super::pixel_ruler_hud::observe(hwnd, state, msg, lp);
     super::pin_pixel_hover::observe(hwnd, state, msg, lp);
+    if msg != WM_LBUTTONUP {
+        super::inpaint_job::observe(hwnd, state, msg, lp);
+    }
     super::application::chrome::select_node(&state.chrome, hwnd, msg);
     if msg != WM_WINDOWPOSCHANGED {
         super::application::chrome::geometry(&state.chrome, hwnd, msg);
@@ -323,7 +326,13 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
             }
             LRESULT(0)
         }
-        WM_LBUTTONUP => super::pin_ai_spatial::target::dispatch_pointer_up(hwnd, state, lp),
+        WM_LBUTTONUP => {
+            let result = super::pin_ai_spatial::target::dispatch_pointer_up(hwnd, state, lp);
+            if state.lifetime.owns(hwnd) {
+                super::inpaint_job::observe(hwnd, state, msg, lp);
+            }
+            result
+        }
         WM_CANCELMODE | WM_KILLFOCUS => {
             let changed = state.canvas.borrow_mut().cancel_gesture();
             if GetCapture() == hwnd {

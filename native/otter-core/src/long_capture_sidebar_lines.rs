@@ -39,20 +39,26 @@ pub(super) fn ink(column: Column, frame: &Frame, y: u32) -> Option<u32> {
 // The marker can be the only part painted in this exposure. Every visible
 // stroke must still have a witness; additional ink (e.g. a new footer link)
 // invalidates the whole line. Don't select a different shift per pixel.
-fn supported(column: Column, src: &Frame, sample: &Frame, rows: Range<u32>, delta: i64) -> bool {
+pub(super) fn supported<'a>(
+    column: Column,
+    sample: &Frame,
+    rows: Range<u32>,
+    delta: i64,
+    reference: impl Fn(i64) -> Option<std::borrow::Cow<'a, [u8]>>,
+) -> bool {
     let (mut count, mut pale) = (0, 0);
     let height = rows.len();
     for y in rows {
         let other = i64::from(y) + delta;
-        if !(0..i64::from(src.height)).contains(&other) {
+        let Some(reference) = reference(other) else {
             // A one-pixel phase change at the physical edge leaves one
             // unpaired scanline. Only allow it on an otherwise intact glyph.
-            if height >= 8 && (other == -1 || other == i64::from(src.height)) {
+            if height >= 8 && (other == -1 || other == i64::from(sample.height)) {
                 continue;
             }
             return false;
-        }
-        let old = column.row(src, other as u32).chunks_exact(4);
+        };
+        let old = reference.chunks_exact(4);
         for (a, b) in old.zip(column.row(sample, y).chunks_exact(4)) {
             let p = [b[0], b[1], b[2]];
             let contrast = diff(p, column.bg);
@@ -77,6 +83,28 @@ pub(super) fn matching(
     shift: i64,
     cancel: &AtomicBool,
 ) -> Result<Option<Repeat>, Error> {
+    matching_runs(sample, column, world, cancel, |rows| {
+        // Never assemble a match out of parts of two different repaint phases.
+        rows.len() >= 2
+            && std::iter::once(src).chain(witness).any(|f| {
+                [shift, shift - 1, shift + 1].into_iter().any(|delta| {
+                    supported(column, &sample.frame, rows.clone(), delta, |y| {
+                        (0..i64::from(f.height))
+                            .contains(&y)
+                            .then(|| column.row(f, y as u32))
+                    })
+                })
+            })
+    })
+}
+
+pub(super) fn matching_runs(
+    sample: &SpatialFrame,
+    column: Column,
+    world: Range<i64>,
+    cancel: &AtomicBool,
+    matches: impl Fn(Range<u32>) -> bool,
+) -> Result<Option<Repeat>, Error> {
     let mut rows = Vec::new();
     let mut y = (world.start - sample.y) as u32;
     let end = (world.end - sample.y) as u32;
@@ -92,15 +120,7 @@ pub(super) fn matching(
             check(cancel)?;
             y += 1;
         }
-        // A repaint boundary can run through a glyph. Try the other verified
-        // exposure, but never assemble a match out of parts of two frames.
-        if y - start >= 2
-            && std::iter::once(src).chain(witness).any(|reference| {
-                [shift, shift - 1, shift + 1]
-                    .into_iter()
-                    .any(|delta| supported(column, reference, &sample.frame, start..y, delta))
-            })
-        {
+        if matches(start..y) {
             // Limit fragmentation on pathological alternating scanlines.
             if rows.len() == 256 {
                 return Ok(None);

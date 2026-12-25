@@ -1,5 +1,68 @@
 //! Undo/Redo and patch-hydration tests for non-destructive Magic Eraser & Simplify layers.
 use super::*;
+
+#[test]
+fn refill_uses_neighbor_pitch_for_a_short_or_fragmented_square_glyph() {
+    // The middle glyph is only two horizontal bars; neither the height of the
+    // erased ink nor the left edge of the loose selection gives its cell.
+    for (pitch, first, index) in [(24, 16, 3), (18, 9, 0), (20, 11, 6)] {
+        let mut raw = [24, 24, 24, 255].repeat(208 * 68);
+        for n in 0..7 {
+            for y in 1..pitch {
+                for x in 1..pitch {
+                    let bar = (4..6).contains(&y) || (pitch - 5..pitch - 3).contains(&y);
+                    if bar || n != index && (x == 3 || x == pitch / 2 || y == pitch / 2) {
+                        raw[((20 + y) * 208 + first + n * pitch + x) * 4..][..3].fill(255);
+                    }
+                }
+            }
+        }
+        let source = Pixels::from(raw);
+        let x = first + index * pitch;
+        let r = PixelRect {
+            x,
+            y: 16,
+            width: pitch,
+            height: pitch + 8,
+        };
+        let patch = inpaint_region(
+            &source,
+            (208, 68),
+            &MaskShape::Rect(r),
+            InpaintEngine::Auto,
+            || false,
+        )
+        .unwrap();
+        let layer = InpaintLayer::from_magic(
+            MagicEraserMode::Rect,
+            InpaintEngine::Auto,
+            24.,
+            Some(r),
+            vec![],
+            patch,
+        );
+        let mut editor = Editor::default();
+        let points = vec![
+            Point {
+                x: x as f32,
+                y: 16.,
+            },
+            Point {
+                x: r.right() as f32,
+                y: r.bottom() as f32,
+            },
+        ];
+        assert!(editor
+            .commit_inpaint(Tool::MagicEraser, points, layer)
+            .unwrap());
+        let hint = editor
+            .refill_hint(&source, (208, 68))
+            .expect("use the full line, not just two bars");
+        assert_eq!(hint.font_size, pitch as f32);
+        assert!((hint.baseline.x - x as f32).abs() <= 0.5, "{hint:?}");
+        assert_eq!(hint.color, Color(255, 255, 255));
+    }
+}
 use crate::tool_profiles::inpaint::MagicEraserMode;
 use otter_core::{
     magic_inpaint::{inpaint_region, InpaintEngine, MaskShape},
@@ -76,6 +139,7 @@ fn refill_estimates_only_one_opaque_line_in_the_last_rectangular_repair() {
             editor.refill_hint(&pixels, (48, 48)),
             expected.map(|color| RefillHint {
                 color,
+                grid_bold: None,
                 font_size: 16.,
                 baseline: Point { x: 11., y: 22. }
             }),

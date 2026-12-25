@@ -121,6 +121,7 @@ impl SpatialSession {
                 width: aggregate.width,
                 height: aggregate.height,
                 pixels: aggregate.pixels,
+                archive: None,
                 signatures: std::sync::Arc::new([
                     std::sync::OnceLock::new(),
                     std::sync::OnceLock::new(),

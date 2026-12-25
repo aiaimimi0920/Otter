@@ -37,6 +37,9 @@ a hardware acceptance record.
   Corner lock badges are display chrome and are not exported.
 
 * **Scrolling capture (`Ctrl+3`):** Select the viewport, then scroll or drag the source itself.
+  Drag the slider below the toolbar from fit (left) to original pixels (100%, right).
+  The preview follows the active area if the entire image no longer fits on the monitor.
+  Zoom only changes the preview, not the captured area or the exported image.
   The first session uses 1D and locks passive capture to one scrolling axis. Choose 2D for free turns,
   diagonal movement and retracing; the choice is remembered. Keep at least 35% overlap on
   each axis. Drag the orange viewport or click an arrow for one wheel step. The panel stays
@@ -61,12 +64,23 @@ a hardware acceptance record.
   rows and their badges rejoin the list rather than appearing again beside the footer.
   Large fixed panels are
   backfilled from unobscured frames; content never seen cannot be reconstructed.
+  The percentage estimates how much of the full preview has real source samples, not how
+  much looks opaque. `!` marks provisional areas. Scroll slowly back over the affected
+  area to expose it. A suppressed duplicate panel can lower the percentage without `!`.
   The dashed blue outline shows the output bounds. In 2D the crop control cycles between the
   largest complete rectangle, transparent gaps (checkerboard) and background-filled gaps.
   `Ctrl+1` temporarily suspends sampling for an ordinary screenshot. Finish with `Ctrl+3`,
   `Enter` or the check mark once. An unmatched tail is excluded after bounded resampling.
+  **Shift-click the check mark** to stream the chosen crop directly to a **new** `.png`
+  instead of pinning it or sending it to Quick Access. Existing files are not replaced.
+  Cancel the file picker or retry after a save error to choose a different name or finish
+  normally. Direct save uses less output memory but does not raise recording limits.
   When capture reaches capacity, finish to keep the accepted content or cancel to discard it.
   `Esc` goes to a focused pin first; otherwise it cancels capture.
+  When slowly dragging the resulting pin off an edge, auto-hide also requires the visible
+  width (left/right) or height (top/bottom) to be less than 10% of the monitor's matching dimension.
+  A fast pointer impact still works as before. The reveal handle stays within the work
+  area even when the pin is taller than the screen.
 * **Recording limits:** Region and window recordings allow up to three minutes of active capture,
   with or without explicitly enabled system audio. Private staging and the final output are each
   capped at 5 GiB and can reach that limit earlier. The selected 15, 30 or 60 fps is an admission
@@ -147,6 +161,32 @@ a hardware acceptance record.
   a document name or page title; a file name you share can therefore disclose it.
   Missing data falls back to `Screen` / `Untitled`. Captured source names are not
   embedded as image metadata or sent as projection metadata.
+
+## Tutorial Capture
+
+Choose **More Capture → Tutorial Capture** from the tray, or assign `capture.tutorial`
+in Shortcuts. Double-click a window or drag a region. Each session asks for a fresh
+target. Click inside the selection to add steps (up to 64); automatic recording
+does not log keystrokes. Pause to work without adding steps, or use the manual
+capture button even while paused. Changing focus/full view affects future steps.
+Wait for the saved count and check the strip for skipped steps before finishing.
+
+In review, drag steps or use `Ctrl+↑` / `Ctrl+↓` with the list focused. Edit titles
+and multiline notes, click the preview to move the marker, or switch the selected
+step between full and focused views. Scroll over the preview to zoom toward the pointer,
+drag to pan outside masking mode, or use `+` / `-` / `0` outside text fields to zoom
+or fit. Inspection zoom never changes the pin, export or crop. Merging appends text to the previous step
+and keeps only its picture. `Ctrl+Z` / `Ctrl+Y` undo and redo guide changes outside
+the text fields. `Ctrl+E` opens a separate pin of the rendered preview: edits to that
+copy do not update the guide. Closing review discards the temporary session.
+
+Check every screenshot and all text before sharing. Password-target checks are not
+a scan of the entire screen; cropping is not redaction. Drag a mask over private
+pixels or run offline detection on the current step, then check for omissions.
+Applied masks permanently change that session image and clear undo history. They
+do not change copies already saved or pinned. Export a long PNG, Markdown together
+with its image assets, a self-contained HTML file, or print with a local printer or
+installed PDF driver. If a long image cannot fit, use HTML or Markdown instead.
 
 ## Administrator capture
 

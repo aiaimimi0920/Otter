@@ -38,6 +38,9 @@ fn icon(id: u16) -> Option<neuro_mini_ui::Icon> {
         ONLY_MARKS => svg!("PropertyAnnotationsOnlyFocused"),
         SIZE => svg!("PropertyTextSize"),
         FONT => svg!("TextTool"),
+        TEXT_SAMPLE => Some(Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8V3h5M3 16v5h5M16 21h5v-5M7 10V8h8v2M11 8v9M9 17h4"/><path d="M19 2l1.1 3L23 6l-2.9 1L19 10l-1-3-3-1 3-1Z"/></svg>"#,
+        )),
         CELL => svg!("PropertyCellSize"),
         STRENGTH | SPOT_BLUR => svg!("PropertyBlurStrength"),
         SMOOTH => svg!("PropertySmoothing"),
@@ -68,7 +71,7 @@ mod tests {
     use super::*;
     #[test]
     fn callout_and_arrow_have_distinct_supported_icons() {
-        let icons = [CALLOUT, ARROW].map(|id| icon(id).unwrap());
+        let icons = [CALLOUT, ARROW, FONT, TEXT_SAMPLE].map(|id| icon(id).unwrap());
         for (i, glyph) in icons.iter().enumerate() {
             glyph.validate().unwrap();
             assert!(!icons[..i].contains(glyph));

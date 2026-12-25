@@ -1,11 +1,45 @@
 //! Double-click minimization changes only the host and presentation, preserving document/history; source pixels are shared and annotations are not baked.
 use super::*;
+use crate::editor::Tool;
 use crate::{
     crop_geometry::Size,
     session_minified::{View, Views},
 };
 use windows::core::{Error, Result};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
+
+unsafe fn strip_minify(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -> bool {
+    // Only blank caption hits gain the Minify action. Client double clicks still
+    // belong to annotations, OCR, drawing tools and selection handles.
+    let panel = state.tool_panel.get();
+    msg == WM_NCLBUTTONDBLCLK
+        && state.pin_interaction.get().double_click_action
+            == otter_core::pin_interaction_policy::PinDoubleClickAction::Minify
+        && state.canvas.borrow().tool == Tool::Select
+        && state.canvas.borrow().pin_move_ready()
+        && state.inline_text.borrow().is_none()
+        && !state.pin_locked.get()
+        && IsWindowVisible(panel).as_bool()
+        && neuro_mini_ui::owner(panel) == Some(hwnd)
+        && crate::desktop::edit_mode::hit_test(hwnd, state, lp) == HTCAPTION as i32
+}
+
+pub(super) unsafe fn strip_visibility(hwnd: HWND, state: &State, show: bool) {
+    let panel = state.tool_panel.get();
+    if !state.lifetime.owns(hwnd) || neuro_mini_ui::owner(panel) != Some(hwnd) {
+        return;
+    }
+    if show {
+        if !crate::desktop::group_lock::pin::locks(state).allows_edit()
+            || !IsWindowVisible(hwnd).as_bool()
+        {
+            return;
+        }
+        crate::desktop::tool_panel::refresh(hwnd);
+    }
+    let _ = ShowWindow(panel, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    crate::desktop::pin_ai_spatial::follow(hwnd, state);
+}
 
 pub(in crate::desktop) unsafe fn dispatch(
     hwnd: HWND,
@@ -19,7 +53,9 @@ pub(in crate::desktop) unsafe fn dispatch(
     let result = if state.canvas.borrow().minified.is_some() {
         super::restore_minified(hwnd, state)
     } else {
-        if !super::dblclick::eligible(state) {
+        if state.translation_input.edit.borrow().is_some()
+            || (!super::dblclick::eligible(state) && !strip_minify(hwnd, state, msg, lp))
+        {
             return None;
         }
         let mut point = POINT {
@@ -57,9 +93,9 @@ pub(in crate::desktop) unsafe fn collapse(
     };
     let dpi = GetDpiForWindow(hwnd).max(1) as f64 / 96.0;
     let (after, size, offset) = geometry(before, screen, dpi)?;
-    let (opacity, viewport) = {
+    let (opacity, viewport, restore_strip) = {
         let mut canvas = state.canvas.borrow_mut();
-        if canvas.minified.is_some() || canvas.tool != crate::editor::Tool::Pan {
+        if canvas.minified.is_some() || !matches!(canvas.tool, Tool::Pan | Tool::Select) {
             return Ok(false);
         }
         canvas.sync_raster_source();
@@ -102,7 +138,7 @@ pub(in crate::desktop) unsafe fn collapse(
         } else {
             annotation
         };
-        let presentation = super::super::canvas::minified::Presentation::restored(
+        let mut presentation = super::super::canvas::minified::Presentation::restored(
             image,
             Views {
                 image: image_view,
@@ -115,6 +151,8 @@ pub(in crate::desktop) unsafe fn collapse(
             &canvas.editor,
         )?;
         let opacity = canvas.window_opacity;
+        let restore_strip = canvas.tool == Tool::Select;
+        presentation.restore_strip = restore_strip;
         canvas.minified = Some(presentation);
         canvas.minified_restore = Some(crate::minified_transition::Transition {
             initial: after,
@@ -123,7 +161,7 @@ pub(in crate::desktop) unsafe fn collapse(
             persist_expanded: true,
         });
         canvas.window_opacity = canvas.minified_opacity;
-        (opacity, canvas.viewport)
+        (opacity, canvas.viewport, restore_strip)
     };
     super::super::pin_anim_player::reconcile(hwnd, state);
     if let Err(error) = present(hwnd, state, after) {
@@ -135,6 +173,9 @@ pub(in crate::desktop) unsafe fn collapse(
         drop(canvas);
         super::preview::finish(hwnd, state, true);
         return Err(error);
+    }
+    if restore_strip {
+        strip_visibility(hwnd, state, false);
     }
     super::super::hit_region::update(hwnd, state)?;
     let _ = InvalidateRect(Some(hwnd), None, false);

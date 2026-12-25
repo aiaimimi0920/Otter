@@ -136,11 +136,21 @@ pub(super) fn overlay_token(state: &State) -> Option<u64> {
     if !entry.stamp.matches_recognition_source(&canvas.editor) {
         return None;
     }
-    entry
-        .text
-        .as_ref()
-        .filter(|t| t.visible && t.evidence.current(state))
-        .map(|t| t.generation)
+    let text = entry.text.as_ref().filter(|t| t.visible)?;
+    // Keep this exact generation mounted through message settlement and Enter/blur.
+    // Reusing OCR for copy, masking or a new overlay still requires full readiness.
+    let editing = canvas.translation.as_ref().is_some_and(|l| {
+        l.editing.is_some()
+            && l.blocks.ocr_only
+            && l.blocks.key.ocr_digest == text.digest
+            && l.current(&canvas, None)
+    });
+    let current = if editing {
+        text.evidence.matches_overlay_source(state)
+    } else {
+        text.evidence.current(state)
+    };
+    current.then_some(text.generation)
 }
 
 /// Return `(sha256_digest, payload)` when the standalone offline OCR overlay is visible & valid.

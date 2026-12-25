@@ -64,8 +64,15 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
     t.SetTransform(&matrix);
     desktop::render_frame::draw(&t, || {
         t.Clear(Some(&rgba(bg)));
+        if let Some(preview) = &m.preview {
+            preview.draw(&t, &brush, &m.layout)?;
+        }
         if a != b {
-            brush.SetColor(&rgba(COLORREF(GetSysColor(COLOR_HIGHLIGHT))));
+            let mut highlight = rgba(COLORREF(GetSysColor(COLOR_HIGHLIGHT)));
+            if m.preview.is_some() {
+                highlight.a = 0.35;
+            }
+            brush.SetColor(&highlight);
             for r in m.layout.selection_rects(a..b)? {
                 t.FillRectangle(
                     &D2D_RECT_F {
@@ -79,9 +86,9 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
             }
         }
         brush.SetColor(&rgba(ink));
-        if v.fixed.is_some() {
+        if m.preview.is_none() && v.fixed.is_some() {
             m.layout.draw_color_fonts(&t, &brush)?;
-        } else {
+        } else if v.fixed.is_none() {
             m.layout.draw(&t, &brush, [0., 0.])?;
         }
         if a == b && GetFocus() == v.edit {

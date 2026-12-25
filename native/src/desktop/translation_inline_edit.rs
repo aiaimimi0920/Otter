@@ -17,6 +17,7 @@ pub(super) struct Edit {
     window: Window,
     generation: Frozen,
     index: usize,
+    pub(super) temporary_ocr: bool,
 }
 
 pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result<()> {
@@ -26,7 +27,7 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result
     {
         return Ok(());
     }
-    let (generation, bounds, scale, index, lines, item) = {
+    let (generation, bounds, scale, index, lines, item, theme) = {
         let canvas = state.canvas.borrow();
         let Some(layer) = canvas
             .translation
@@ -46,16 +47,10 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result
             block.index,
             block.lines,
             item.clone(),
+            layer.render.0.theme(position),
         )
     };
-    let window = Window::new(
-        hwnd,
-        bounds,
-        scale,
-        lines,
-        item,
-        generation.0.theme(position),
-    )?;
+    let window = Window::new(hwnd, bounds, scale, lines, item, theme)?;
     let control = window.hwnd();
     let (popup, _) = window.placement();
     {
@@ -73,6 +68,7 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result
         window,
         generation,
         index,
+        temporary_ocr: false,
     });
     if let Err(error) = ui::show(popup, control) {
         let _ = finish(hwnd, state, false);
@@ -167,8 +163,17 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, commit: bool) -> Result<(
         let _ = SetFocus(Some(control));
         return result;
     }
-    if let Some(layer) = state.canvas.borrow_mut().translation.as_mut() {
-        layer.editing = None;
+    {
+        let mut c = state.canvas.borrow_mut();
+        if let Some(layer) = c.translation.as_mut() {
+            // A changed commit replaces the render. Cancel/no-op must instead
+            // give input back to the attachment without retaining a draft layer.
+            if edit.temporary_ocr && layer.render == edit.generation {
+                c.translation = None;
+            } else {
+                layer.editing = None;
+            }
+        }
     }
     drop(edit);
     result.and(translation_layer::redraw(hwnd, state))

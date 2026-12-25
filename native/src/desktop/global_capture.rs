@@ -271,6 +271,7 @@ unsafe fn dispatch_with(
                 super::capture_input::QUICK_ACCESS => {
                     super::shortcut_registry::registered(state)[13]
                 }
+                super::capture_input::TUTORIAL => super::shortcut_registry::registered(state)[14],
                 _ => state.global_capture.get(),
             }
             && IsWindowEnabled(hwnd).as_bool()

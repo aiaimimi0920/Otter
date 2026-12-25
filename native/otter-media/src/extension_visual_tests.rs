@@ -39,6 +39,16 @@ pub fn catalog_value() -> Value {
 pub fn catalog() -> Snapshot {
     Snapshot::parse(&serde_json::to_vec(&catalog_value()).unwrap()).unwrap()
 }
+/// The official renderer declares copy on the parent stack, not the selectable leaf.
+pub fn clickable_ocr_catalog() -> Value {
+    let mut c = catalog_value();
+    let copy = "neuro.official/ocr.copy-block";
+    c["contributions"]["commands"][0]["commandId"] = copy.into();
+    let renderer = &mut c["contributions"]["renderers"][0];
+    renderer["commandId"] = copy.into();
+    renderer["payload"]["payload"]["bounds"] = json!({"x":0,"y":0,"width":8192,"height":8192});
+    c
+}
 pub fn attachments() -> Store {
     let mut a = f::attachment();
     a["payload"]["surfaceScene"] = json!({"id":"ocr-root","type":"stack","layout":{"width":32,"height":20},"style":{"background":"#ff0000"},"props":{"visible":false}});
@@ -277,7 +287,7 @@ fn local_text_copy_requires_the_exact_official_plugin_type_and_schema_combinatio
     }
 }
 #[test]
-fn full_unit_renderer_bounds_clamp_to_unit_size_and_outline_unselected_ocr_blocks() {
+fn full_unit_renderer_clamps_bounds_and_projects_borderless_ocr_blocks() {
     let mut v = catalog_value();
     v["contributions"]["renderers"][0]["payload"]["payload"]["bounds"] =
         json!({"x":0,"y":0,"width":8192,"height":8192});
@@ -307,12 +317,74 @@ fn full_unit_renderer_bounds_clamp_to_unit_size_and_outline_unselected_ocr_block
         [4., 6., 32., 20.]
     );
     let children = visuals[0].scene["children"].as_array().unwrap();
-    assert_eq!(children[0]["style"]["borderColor"], "rgba(66,200,222,0.58)");
-    assert_eq!(children[0]["style"]["borderWidth"], 1);
-    assert_eq!(children[1]["style"]["borderColor"], "#b7f34a");
-    assert_eq!(children[1]["style"]["borderWidth"], 2);
+    assert_eq!(children.len(), 2);
+    for block in children {
+        assert!(block["style"].get("borderColor").is_none());
+        assert!(block["style"].get("borderWidth").is_none());
+    }
+    assert_eq!(children[0]["style"]["background"], "#fefefe");
+    assert_eq!(children[1]["style"]["background"], "#202a14");
     assert_eq!(
         unit_attachment_json::digest(store.items()[0].attachment.payload().unwrap()),
         digest
     );
+}
+#[test]
+fn official_ocr_copy_rows_keep_their_actions_without_repainting_the_source() {
+    // OCR can mistake a file icon for G. Never replace its pixels with that guess.
+    for route in ["declared", "fallback", "other-command"] {
+        let mut catalog = clickable_ocr_catalog();
+        let click = if route == "other-command" {
+            "neuro.official/ocr.toggle-overlay"
+        } else {
+            "neuro.official/ocr.copy-block"
+        };
+        catalog["contributions"]["commands"][0]["commandId"] = click.into();
+        catalog["contributions"]["renderers"][0]["commandId"] = click.into();
+        if route == "fallback" {
+            catalog["contributions"]["renderers"] = json!([]);
+        }
+        let catalog = Snapshot::parse(&serde_json::to_vec(&catalog).unwrap()).unwrap();
+        let mut a = f::attachment();
+        a["overlayVisible"] = true.into();
+        a["payload"]["surfaceScene"] = json!({"id":"ocr-overlay-root","type":"stack","children":[{
+            "id":"ocr-block-0","type":"stack","events":{"click":click},
+            "props":{"eventPayload":{"text":"G","blockIndex":0}},
+            "style":{"background":"#181818","borderWidth":"1px","borderColor":"#b7f34a"},
+            "children":[{"id":"ocr-text-0","type":"text","props":{"text":"G","selectable":true},
+                         "style":{"color":"#fff"}}]
+        }]});
+        let digest = unit_attachment_json::digest(&a["payload"]);
+        a["payloadDigest"] = digest.clone().into();
+        let store = f::store(vec![a]);
+        let visuals = project(Some(&catalog), &store, 4);
+        assert_eq!(visuals.len(), 1, "{route}");
+        let v = &visuals[0];
+        assert_eq!(
+            v.descriptor == "ocr-renderer",
+            route != "fallback",
+            "{route}"
+        );
+        let row = &v.scene["children"][0];
+        assert_eq!(row["events"]["click"], click, "{route}");
+        assert_eq!(row["props"]["eventPayload"]["text"], "G");
+        let text = &row["children"][0];
+        assert_eq!(text["props"]["selectable"], true);
+        assert_eq!(text["props"]["text"], "G");
+        if route == "other-command" {
+            assert_eq!(row["style"]["background"], "#181818");
+            assert_eq!(text["style"]["color"], "#fff");
+        } else {
+            assert!(
+                row["style"].get("background").is_none(),
+                "{route} repainted paper"
+            );
+            assert!(row["style"].get("borderWidth").is_none());
+            assert_eq!(text["style"]["color"], "transparent", "{route}");
+        }
+        assert_eq!(
+            unit_attachment_json::digest(store.items()[0].attachment.payload().unwrap()),
+            digest
+        );
+    }
 }

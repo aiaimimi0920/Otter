@@ -125,7 +125,24 @@ pub(super) fn word_boxes(
         }
         let (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
         // Reject isolated specks, long rules, and dense photographic regions.
-        let punctuation = (2..=12).contains(&width) && (1..=4).contains(&height);
+        // A three-dot menu or inline ellipsis may form a single thin run
+        // after horizontal joining. Require three separated islands, not a rule.
+        let dots = (12..=22).contains(&width)
+            && (2..=4).contains(&height)
+            && x0 > 0
+            && x1 + 1 < w
+            && (y0..=y1).any(|y| {
+                let row = &luma[y * w..(y + 1) * w];
+                let bg = row[x0 - 1];
+                bg.abs_diff(row[x1 + 1]) < 5
+                    && (x0..=x1)
+                        .filter(|&x| {
+                            row[x].abs_diff(bg) >= CONTRAST && row[x - 1].abs_diff(bg) < CONTRAST
+                        })
+                        .count()
+                        == 3
+            });
+        let punctuation = dots || ((2..=12).contains(&width) && (1..=4).contains(&height));
         // A single CJK cell, line number or shortcut key need not be wider than
         // it is tall. Require a compact stroke cluster on a quiet background so
         // isolated texture in illustrations does not become a field of bars.
@@ -153,6 +170,10 @@ pub(super) fn word_boxes(
             width,
             height,
         };
+        if dots && y0 >= 2 && y1 + 2 < h {
+            rect.y -= 2;
+            rect.height += 4;
+        }
         if kind == STRONG && !punctuation && y1 + 4 < h {
             // Descenders and detached underscores may be only one pixel high. Look
             // just below the baseline for short runs, never extend across a rule.
@@ -176,12 +197,66 @@ pub(super) fn word_boxes(
                 }
             }
         }
+        if kind == STRONG && width >= height * 2 && (14..=40).contains(&height) {
+            // Descenders may already have expanded the box in either direction.
+            let end = x1 + 1 + terminal_mark(&luma, dividers, w, x1 + 1, y0, height);
+            rect.width = rect.width.max(region.x + end - rect.x);
+        }
         words.push(OcrWordBox {
             rect,
             text_height: rect.height as u32,
         });
     }
     Ok(words)
+}
+
+// A thick exclamation mark can lose both its stem and dot to the small-ink
+// filter. Require a narrow detached ending with clear paper on either side.
+fn terminal_mark(
+    luma: &[u8],
+    rules: &[bool],
+    stride: usize,
+    x: usize,
+    y: usize,
+    h: usize,
+) -> usize {
+    let limit = (stride - x).min(h / 2 + 5);
+    if limit < 5 {
+        return 0;
+    }
+    let paper = luma[y * stride + x];
+    let mut start = None;
+    let mut rows = 0u64;
+    for offset in 0..limit {
+        let mut column = 0u64;
+        for dy in 0..h {
+            let i = (y + dy) * stride + x + offset;
+            if rules[i] {
+                return 0;
+            }
+            if luma[i].abs_diff(paper) >= CONTRAST {
+                column |= 1 << dy;
+            }
+        }
+        if column != 0 {
+            start.get_or_insert(offset);
+            rows |= column;
+        } else if let Some(left) = start {
+            let stem = rows >> rows.trailing_zeros();
+            let length = stem.trailing_ones();
+            let tail = stem >> length;
+            if left >= 1
+                && (2..=5).contains(&(offset - left))
+                && length as usize >= h / 2
+                && (1..=4).contains(&tail.trailing_zeros())
+                && (2..=5).contains(&tail.count_ones())
+            {
+                return offset;
+            }
+            break;
+        }
+    }
+    0
 }
 
 // Verify the paper above and below before following the last few fading rows.

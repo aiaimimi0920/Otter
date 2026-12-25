@@ -11,12 +11,17 @@ mod input;
 const ID: usize = 0x4f544257;
 pub(super) struct Model {
     layout: crate::surface_text::Layout,
+    preview: Option<Preview>,
     // Only original CRLF pairs add one native selection offset. Lone LF/CR
     // and soft wraps never insert extra units into the native text store.
     lf: Vec<(u32, u32)>,
 }
 type Layout = crate::surface_text::Layout;
-type Reflow = dyn Fn(HWND, Option<&Layout>) -> Result<Option<(Layout, Vec<(u32, u32)>)>>;
+type Preview = desktop::translation_layer_paint::raster::Preview;
+type Reflow = dyn Fn(
+    HWND,
+    Option<(&Layout, &[(u32, u32)])>,
+) -> Result<Option<(Layout, Vec<(u32, u32)>, Option<Preview>)>>;
 
 /// A fixed source block may be clipped by the pin but must never scroll or
 /// reposition its glyphs as the caret moves. Other boxed editors still scroll.
@@ -136,12 +141,16 @@ impl View {
     fn sync_fixed(&self) -> Result<()> {
         let fixed = self.fixed.as_ref().expect("fixed layout");
         let frame = self.frame.borrow().clone();
-        if let Some((layout, lf)) = (fixed.reflow)(self.edit, frame.as_deref().map(|m| &m.layout))?
-        {
-            if frame.is_none_or(|m| !m.layout.same_text(&layout) || m.lf != lf) {
-                *self.frame.borrow_mut() = Some(Rc::new(Model { layout, lf }));
-                self.preferred.set(None);
-            }
+        if let Some((layout, lf, preview)) = (fixed.reflow)(
+            self.edit,
+            frame.as_deref().map(|m| (&m.layout, m.lf.as_slice())),
+        )? {
+            *self.frame.borrow_mut() = Some(Rc::new(Model {
+                layout,
+                lf,
+                preview,
+            }));
+            self.preferred.set(None);
         }
         Ok(())
     }
@@ -171,7 +180,11 @@ impl View {
             probe
         };
         let layout = crate::surface_text::Layout::from_annotation(native, units)?;
-        *self.frame.borrow_mut() = Some(Rc::new(Model { layout, lf }));
+        *self.frame.borrow_mut() = Some(Rc::new(Model {
+            layout,
+            lf,
+            preview: None,
+        }));
         self.preferred.set(None);
         Ok(size)
     }

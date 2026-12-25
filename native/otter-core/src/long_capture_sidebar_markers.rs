@@ -41,7 +41,7 @@ fn isolated(
         let mut probe = (0, 0);
         while y < rows.end {
             check(cancel)?;
-            let row = column.row(&sample.frame, y);
+            let row = &column.row(&sample.frame, y);
             let ink = |&x: &usize| color(row, x) != column.bg;
             let Some(lo) = (0..width).find(ink) else {
                 break;
@@ -89,15 +89,15 @@ fn matches<'a>(
     sample: &SpatialFrame,
     column: Column,
     delta: i64,
-    reference: &impl Fn(i64) -> Option<&'a [u8]>,
+    reference: &impl Fn(i64) -> Option<std::borrow::Cow<'a, [u8]>>,
 ) -> bool {
     let mut label = 0;
     let mut gap = [true; 3];
     for y in mark.rows.clone() {
-        let Some(old) = reference(i64::from(y) + delta) else {
+        let Some(ref old) = reference(i64::from(y) + delta) else {
             return false;
         };
-        let row = column.row(&sample.frame, y);
+        let row = &column.row(&sample.frame, y);
         for x in mark.left..mark.right {
             let c = color(row, x);
             if diff(c, column.bg) > 8 && diff(c, color(old, x)) > 8 {
@@ -150,17 +150,18 @@ fn find(
         } else if y < i64::from(src.height) {
             Some(c.row(src, y as u32))
         } else {
-            Some(&tail?.row(layout.frames, y)?[c.lo as usize * 4..c.hi as usize * 4])
+            let (f, ly) = tail?.row(layout.frames, y)?;
+            Some(c.row(f, ly))
         }
     };
     let mut hits = Vec::new();
     for mark in &marks {
         let rows = f.y + i64::from(mark.rows.start)..f.y + i64::from(mark.rows.end);
         let (y, x) = mark.probe;
-        let probe = color(c.row(&f.frame, y), x);
+        let probe = color(&c.row(&f.frame, y), x);
         let mut row = i64::from(layout.mask.geometry(side.source).bands.top);
         let mut attempts = 0;
-        while let Some(old) = reference(row) {
+        while let Some(ref old) = reference(row) {
             check(cancel)?;
             let delta = row - i64::from(y);
             // Only suppress a later copy, never the original list itself.

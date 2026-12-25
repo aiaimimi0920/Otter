@@ -38,13 +38,45 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) fn geometry(
 ) -> Option<(RECT, RECT, RECT)> {
     let guard = input.recording.minimap.borrow();
     let mm = guard.as_ref()?;
-    let image = preview::fitted_rect(aa::inset(rc, 5), [mm.image.width, mm.image.height]);
+    let stage = aa::inset(rc, 5);
+    let (ew, eh) = mm.envelope_size;
+    let center = |w: i32, h: i32| {
+        let left = stage.left + (stage.right - stage.left - w) / 2;
+        let top = stage.top + (stage.bottom - stage.top - h) / 2;
+        RECT {
+            left,
+            top,
+            right: left + w,
+            bottom: top + h,
+        }
+    };
+    let image = if let Some(zoom) = input.recording.nav.zoom.projection() {
+        let view = zoom.window(mm);
+        let visible = center(view.size[0] as i32, view.size[1] as i32);
+        let left = visible.left - view.offset[0] as i32;
+        let top = visible.top - view.offset[1] as i32;
+        RECT {
+            left,
+            top,
+            right: left + view.scaled[0] as i32,
+            bottom: top + view.scaled[1] as i32,
+        }
+    } else if ew as i32 <= stage.right - stage.left && eh as i32 <= stage.bottom - stage.top {
+        center(ew as i32, eh as i32)
+    } else {
+        preview::fitted_rect(stage, [ew, eh])
+    };
     let (x, y, w, h) = mm.active_viewport;
-    let active = project(
+    let mut active = project(
         image,
         mm,
         ((x - mm.image.x) as u32, (y - mm.image.y) as u32, w, h),
     );
+    // Even a source larger than the available monitor must retain grab edges.
+    active.left = active.left.max(stage.left);
+    active.top = active.top.max(stage.top);
+    active.right = active.right.min(stage.right);
+    active.bottom = active.bottom.min(stage.bottom);
     Some((
         image,
         active,
@@ -80,9 +112,10 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) fn hit_rect(
     }
 }
 
-unsafe fn dashed(dc: HDC, rc: RECT) {
+unsafe fn dashed(dc: HDC, rc: RECT, clip: RECT) {
     // A two-pixel dash stays legible over both photos and white documents.
-    for x in (rc.left..rc.right).step_by(9) {
+    let start = |edge: i32, lo: i32| edge + (lo - edge).max(0) / 9 * 9;
+    for x in (start(rc.left, clip.left)..rc.right.min(clip.right)).step_by(9) {
         for y in [rc.top, rc.bottom - 2] {
             aa::fill(
                 dc,
@@ -96,7 +129,7 @@ unsafe fn dashed(dc: HDC, rc: RECT) {
             );
         }
     }
-    for y in (rc.top..rc.bottom).step_by(9) {
+    for y in (start(rc.top, clip.top)..rc.bottom.min(clip.bottom)).step_by(9) {
         for x in [rc.left, rc.right - 2] {
             aa::fill(
                 dc,
@@ -161,22 +194,6 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
     input: &Input,
 ) {
     aa::fill(dc, rc, 0x0B0F15);
-    let cell = 8;
-    for (row, y) in (rc.top..rc.bottom).step_by(cell).enumerate() {
-        for x in (rc.left + if row % 2 == 0 { cell as i32 } else { 0 }..rc.right).step_by(cell * 2)
-        {
-            aa::fill(
-                dc,
-                RECT {
-                    left: x,
-                    top: y,
-                    right: (x + cell as i32).min(rc.right),
-                    bottom: (y + cell as i32).min(rc.bottom),
-                },
-                0x131922,
-            );
-        }
-    }
     let Some((dst_rc, active, crop)) = geometry(rc, input) else {
         return;
     };
@@ -184,15 +201,39 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
     let Some(mm) = guard.as_ref() else {
         return;
     };
-    let prepared = preview::export_preview(
+    let saved = SaveDC(dc);
+    if saved == 0 {
+        return;
+    }
+    IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
+    let window = input.recording.nav.zoom.projection().map(|q| q.window(mm));
+    // While resizing or awaiting a newer frame, only the overview is valid.
+    if let Some(detail) = mm.detail.as_ref().filter(|d| Some(d.window) == window) {
+        let [width, height] = detail.window.size;
+        let left = dst_rc.left + detail.window.offset[0] as i32;
+        let top = dst_rc.top + detail.window.offset[1] as i32;
+        preview::paint_stretched(
+            dc,
+            RECT {
+                left,
+                top,
+                right: left + width as i32,
+                bottom: top + height as i32,
+            },
+            &Image {
+                width,
+                height,
+                pixels: detail.pixels.clone(),
+            },
+        );
+    } else if let Ok(mut img) = preview::export_preview(
         Image {
             width: mm.image.width,
             height: mm.image.height,
             pixels: mm.image.pixels.clone(),
         },
         false,
-    );
-    if let Ok(mut img) = prepared {
+    ) {
         if mm.has_holes
             && input.recording.panoramic_prefs().crop_mode
                 == PanoramicCropMode::FullEnvelopeBackgroundFill
@@ -206,14 +247,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
                 }
             }
         }
-        preview::paint_pixels(
-            &DRAWITEMSTRUCT {
-                hDC: dc,
-                rcItem: dst_rc,
-                ..Default::default()
-            },
-            Some(&img),
-        );
+        preview::paint_stretched(dc, dst_rc, &img);
     }
     viewfinder(dc, active, input.recording.nav.dragging());
 
@@ -233,7 +267,8 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
             0x252E18,
         );
     }
-    dashed(dc, crop);
+    dashed(dc, crop, rc);
+    let _ = RestoreDC(dc, saved);
 }
 
 /// Paint bottom `28 DIP` pure numeric telemetry strip: `{W}×{H}   {cov}%   [stack] {frames}`.
@@ -276,7 +311,14 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telem
     let old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, crate::desktop::modal_shell::bgr(TEXT_MAIN));
-    let mut left_txt: Vec<u16> = format!("{w}×{h}  {cov}%").encode_utf16().collect();
+    let pending = input
+        .recording
+        .minimap
+        .borrow()
+        .as_ref()
+        .is_some_and(|m| m.exposure.pending > 0);
+    let flag = if pending { " !" } else { "" };
+    let mut left_txt: Vec<u16> = format!("{w}×{h}  {cov}%{flag}").encode_utf16().collect();
     let mut lrc = RECT {
         left: rc.left + 8,
         top: rc.top + 2,
@@ -328,6 +370,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
 ) {
     let font_obj = HGDIOBJ(SendMessageW(hwnd, WM_GETFONT, None, None).0 as *mut _);
     if input.recording.has_panoramic() {
+        input.recording.nav.zoom.paint(dc, font_obj);
         paint_minimap(dc, preview_rect, input);
         let strip = RECT {
             left: 0,

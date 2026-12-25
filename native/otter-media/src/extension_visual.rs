@@ -168,7 +168,7 @@ pub fn source_current(store: &Store, item: &Stored, revision: u64) -> bool {
             })
 }
 fn prepare(d: Descriptor<'_>, attachment: &Stored) -> Option<Visual> {
-    let outline_ocr =
+    let is_ocr =
         attachment.attachment.plugin() == OCR && attachment.attachment.type_id() == OCR_RESULT;
     if d.fallback {
         return scene::sanitize(
@@ -178,8 +178,8 @@ fn prepare(d: Descriptor<'_>, attachment: &Stored) -> Option<Visual> {
             attachment.visible,
         )
         .map(|mut scene| {
-            if outline_ocr {
-                scene::outline_ocr_blocks(&mut scene);
+            if is_ocr {
+                scene::remove_ocr_outlines(&mut scene);
             }
             visual(d, attachment, scene)
         });
@@ -213,8 +213,8 @@ fn prepare(d: Descriptor<'_>, attachment: &Stored) -> Option<Visual> {
             attachment.visible,
         )
     })?;
-    if outline_ocr {
-        scene::outline_ocr_blocks(&mut scene);
+    if is_ocr {
+        scene::remove_ocr_outlines(&mut scene);
     }
     Some(visual(d, attachment, scene))
 }
@@ -264,10 +264,10 @@ pub fn project(catalog: Option<&Snapshot>, store: &Store, revision: u64) -> Vec<
     visuals
 }
 /// Project a standalone offline `Windows.Media.Ocr` Surface scene through the exact same
-/// declarative allowlist and cyan block outline pass as Loom OCR overlays (`local_copy: true`).
+/// declarative allowlist and borderless presentation as Loom OCR overlays (`local_copy: true`).
 pub fn local_ocr(scene: &Value, generation: u64) -> Option<Visual> {
     let mut sanitized = scene::sanitize(scene, None, true, Some(true))?;
-    scene::outline_ocr_blocks(&mut sanitized);
+    scene::remove_ocr_outlines(&mut sanitized);
     Some(Visual {
         plugin: OCR.into(),
         attachment: "otter.local/ocr.result".into(),

@@ -57,8 +57,8 @@ impl Column {
         let stride = (self.hi - self.lo).div_ceil(96) as usize;
         let mut phases = [0u16; 2];
         for y in (1..h - 1).step_by(h.div_ceil(192) as usize) {
-            let row = self.row(&b.frame, y);
-            if !self.textured(row, stride) && !self.textured(self.row(&c.frame, y), stride) {
+            let row = &self.row(&b.frame, y);
+            if !self.textured(row, stride) && !self.textured(&self.row(&c.frame, y), stride) {
                 continue;
             }
             if self.matches_row(&c.frame, y, row, stride) {
@@ -83,7 +83,7 @@ impl Column {
     // Require one offset for a whole sampled scanline. Choosing the closest
     // neighbour per pixel would also match moving vertical stems and borders.
     fn matches_row(self, a: &Frame, y: u32, row: &[u8], step: usize) -> bool {
-        self.ink_score(self.row(a, y), row, step, true) != 0
+        self.ink_score(&self.row(a, y), row, step, true) != 0
     }
 
     fn textured(self, row: &[u8], step: usize) -> bool {
@@ -104,9 +104,9 @@ impl Column {
         let (mut same, mut near, mut changed, mut follows_page) = (0, 0, 0, 0);
         let mut bands = 0u16;
         for y in (1..h - 1).step_by(h.div_ceil(192) as usize) {
-            let row = self.row(b, y);
+            let row = &self.row(b, y);
             let ink = self.textured(row, step);
-            if !ink && !self.textured(self.row(a, y), step) {
+            if !ink && !self.textured(&self.row(a, y), step) {
                 continue;
             }
             if self.matches_row(a, y, row, step) {
@@ -156,7 +156,7 @@ impl Column {
         let conflicts = (top..h.saturating_sub(dy as u32))
             .step_by(stride)
             .filter(|&y| {
-                let row = self.row(b, y);
+                let row = &self.row(b, y);
                 self.textured(row, step) && !follows(y, row)
             });
         if conflicts.take(4).count() < 4 {
@@ -172,9 +172,9 @@ impl Column {
         let (mut good, mut bad, mut conflict) = (0, 0, 0);
         let mut bands = 0u16;
         for y in (top..bottom).step_by(stride) {
-            let row = self.row(b, y);
+            let row = &self.row(b, y);
             let old = y + delta as u32;
-            if !self.textured(row, step) && !self.textured(self.row(a, old), step) {
+            if !self.textured(row, step) && !self.textured(&self.row(a, old), step) {
                 continue;
             }
             if !self.matches_row(a, old, row, step) {

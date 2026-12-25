@@ -48,6 +48,7 @@ impl Application {
         if self.wave3_prefs_update_requested.replace(false) {
             let mut rt = self.runtime_prefs.borrow_mut();
             rt.auto_zoom = self.auto_zoom_prefs.get();
+            rt.step_capture = crate::desktop::sop_capture_session::prefs();
             rt.long_capture = self.long_capture_prefs.get();
             drop(rt);
             self.ruler_update_requested.set(true);

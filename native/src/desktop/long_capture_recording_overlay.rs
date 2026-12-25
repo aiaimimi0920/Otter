@@ -10,6 +10,8 @@ pub(super) mod navigation;
 pub(super) use keyboard::{dispatch as dispatch_key, MESSAGE as KEY_MESSAGE};
 #[path = "long_capture_sidecar_ui.rs"]
 pub(super) mod sidecar_ui;
+#[path = "long_capture_sidecar_zoom.rs"]
+pub(super) mod zoom;
 const BACKING: windows::core::PCWSTR = w!("Otter.LongCapture.Preview");
 struct OwnedRegion(HRGN);
 impl Drop for OwnedRegion {
@@ -170,39 +172,6 @@ pub(super) unsafe fn refresh(hwnd: HWND) {
 fn px(value: i32, dpi: u32) -> i32 {
     (i64::from(value) * i64::from(dpi) / 96) as i32
 }
-fn placement(region: Region, screen: RECT, dpi: u32, image: (u32, u32)) -> RECT {
-    let gap = px(12, dpi);
-    let right = screen.right - (region.left + region.width) - gap * 2;
-    let left = region.left - screen.left - gap * 2;
-    let available = screen.right - screen.left - gap * 2;
-    let width = px(240, dpi).min(available).max(1);
-    let max_height = px(640, dpi)
-        .min(screen.bottom - screen.top - gap * 2)
-        .max(1);
-    let image_height = (u64::from(image.1) * width.saturating_sub(px(40, dpi)).max(1) as u64
-        / u64::from(image.0.max(1))) as i64;
-    let height = (image_height + i64::from(px(116, dpi)))
-        .max(i64::from(px(192, dpi)))
-        .min(i64::from(max_height))
-        .max(1) as i32;
-    let x = if right >= width {
-        region.left + region.width + gap
-    } else if left >= width {
-        region.left - gap - width
-    } else {
-        screen.right - gap - width
-    };
-    let y = region.top.clamp(
-        screen.top + gap,
-        (screen.bottom - gap - height).max(screen.top + gap),
-    );
-    RECT {
-        left: x,
-        top: y,
-        right: x + width,
-        bottom: y + height,
-    }
-}
 unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
     let backing = HWND(GetPropW(hwnd, BACKING).0);
     if backing.is_invalid() {
@@ -239,15 +208,20 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
                     (i.width, i.height)
                 })
         });
-    let rect = input
+    let panoramic = input.recording.has_panoramic();
+    let base = input
         .recording
         .nav
         .pinned_panel(hwnd)
-        .unwrap_or_else(|| placement(region, monitor.rcWork, dpi, dimensions));
+        .unwrap_or_else(|| zoom::placement(region, monitor.rcWork, dpi, dimensions, panoramic));
+    let rect = input
+        .recording
+        .nav
+        .zoom
+        .layout(base, monitor.rcWork, dpi, dimensions, panoramic);
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-    let panoramic = input.recording.has_panoramic();
     let edge = px(if panoramic { 24 } else { 20 }, dpi);
-    let header = px(48, dpi);
+    let header = px(48, dpi) + if panoramic { px(28, dpi) } else { 0 };
     let bottom = (height - px(28, dpi) - edge).max(header + edge);
     let preview_rect = RECT {
         left: edge,
@@ -293,7 +267,15 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         }
         if panoramic {
             let move_toolbar = previous.is_none_or(|(w, _, d, _)| (w, d) != (width, dpi));
-            sidecar_ui::add_toolbar_region(hwnd, combined.0, width, header, dpi, move_toolbar)?;
+            sidecar_ui::add_toolbar_region(
+                hwnd,
+                combined.0,
+                width,
+                px(48, dpi),
+                dpi,
+                move_toolbar,
+            )?;
+            input.recording.nav.zoom.add_region(combined.0)?;
         }
         for (id, r) in buttons {
             let part = OwnedRegion(CreateRectRgn(r.left, r.top, r.right, r.bottom));
@@ -410,8 +392,9 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         height,
         SWP_NOACTIVATE | SWP_SHOWWINDOW | stable_z,
     )?;
-    if viewport.is_some() {
+    if panoramic {
         *input.recording.nav.surface.borrow_mut() = Some(bitmap);
+        let _ = InvalidateRect(Some(hwnd), Some(&input.recording.nav.zoom.strip()), false);
     }
     if resized {
         // The old window region clips the new arrow positions during a resize.
@@ -422,8 +405,10 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
             None,
             RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
         );
-    } else if let Some(active) = viewport {
-        let _ = InvalidateRect(Some(hwnd), Some(&active), false);
+    } else if panoramic {
+        if let Some(active) = viewport {
+            let _ = InvalidateRect(Some(hwnd), Some(&active), false);
+        }
         let _ = UpdateWindow(hwnd);
     }
     Ok(())

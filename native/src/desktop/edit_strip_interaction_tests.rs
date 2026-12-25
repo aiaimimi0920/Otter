@@ -6,6 +6,94 @@ use windows::Win32::{Graphics::Gdi::ClientToScreen, UI::Input::KeyboardAndMouse:
 struct Keys([u8; 256]);
 
 #[test]
+fn magic_brush_tracks_zoomed_motion_cancels_and_commits_the_release_tip() {
+    use crate::{desktop as d, tool_profiles::inpaint::MagicEraserMode};
+    d::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = d::Apartment::new().unwrap();
+        let _keys = Keys::held(&[]);
+        let f = Fixture::with_visibility(true);
+        let hwnd = f.owner.0;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let c = &f.state.canvas;
+        {
+            let mut c = c.borrow_mut();
+            c.select_tool(Tool::MagicEraser);
+            c.tool_profiles.magic_eraser.mode = MagicEraserMode::Brush;
+            c.viewport.origin = Point::default();
+            c.viewport.scale = 4.0 * 96.0 / GetDpiForWindow(hwnd) as f32;
+        }
+        let send = |msg, x: isize| {
+            SendMessageW(hwnd, msg, None, Some(LPARAM(x | (96 << 16))));
+        };
+        let hover = || d::inpaint_job::hover(&c.borrow());
+        send(WM_MOUSEMOVE, 96);
+        let (p, width) = hover().expect("hover before the first stroke");
+        assert!((p.x - 24.).abs() < 0.001 && width == 24.);
+        assert!(!c.borrow().blocks_wheel() && d::display_snapshot::ready(&f.state));
+        send(windows::Win32::UI::Controls::WM_MOUSELEAVE, 96);
+        assert!(hover().is_none());
+        send(WM_LBUTTONDOWN, 96);
+        assert_eq!(GetCapture(), hwnd);
+        assert!(hover().is_none() && c.borrow().blocks_wheel());
+        send(WM_MOUSEMOVE, 98);
+        let tip = || {
+            c.borrow()
+                .inpaint_draft
+                .as_ref()
+                .unwrap()
+                .points
+                .last()
+                .unwrap()
+                .x
+        };
+        assert!(
+            (tip() - 24.5).abs() < 0.001,
+            "small movements must not lag after zoom"
+        );
+        send(WM_CANCELMODE, 98);
+        send(WM_LBUTTONUP, 98);
+        assert!(!d::inpaint_job::busy() && c.borrow().editor.elements().is_empty());
+        send(WM_LBUTTONDOWN, 96);
+        send(WM_MOUSEMOVE, 128);
+        send(WM_LBUTTONUP, 129);
+        assert_ne!(GetCapture(), hwnd);
+        assert!((hover().unwrap().0.x - 32.25).abs() < 0.001);
+        let start = std::time::Instant::now();
+        while d::inpaint_job::busy() {
+            assert!(start.elapsed().as_secs() < 10);
+            d::inpaint_job::poll(hwnd, &f.state);
+            std::thread::yield_now();
+        }
+        let mut c = c.borrow_mut();
+        assert_eq!(c.editor.elements().len(), 1);
+        let stroke = &c.editor.elements()[0];
+        assert!((stroke.points.last().unwrap().x - 32.25).abs() < 0.001);
+        assert_eq!(stroke.tool, Tool::MagicEraser);
+        c.select_tool(Tool::Pan);
+        assert!(c.inpaint_hover.is_none());
+    });
+}
+
+#[test]
+fn magic_brush_brackets_change_diameter_not_annotation_style() {
+    use crate::{desktop as d, tool_profiles::inpaint::MagicEraserMode};
+    d::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = d::Apartment::new().unwrap();
+        let _keys = Keys::held(&[]);
+        let f = Fixture::new();
+        let c = &f.state.canvas;
+        c.borrow_mut().select_tool(Tool::MagicEraser);
+        c.borrow_mut().tool_profiles.magic_eraser.mode = MagicEraserMode::Brush;
+        let before = c.borrow().editor.style();
+        for (key, expected) in [(0xdd, 25.), (0xdb, 24.)] {
+            SendMessageW(f.owner.0, WM_KEYDOWN, Some(WPARAM(key)), None);
+            assert_eq!(c.borrow().tool_profiles.magic_eraser.brush_size, expected);
+            assert_eq!(c.borrow().editor.style(), before);
+        }
+    });
+}
+
+#[test]
 fn ruler_and_selection_clicks_and_keys_paint_one_active_button() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         use windows::Win32::{Graphics::Direct2D::Common::D2D_SIZE_U, UI::Controls::*};

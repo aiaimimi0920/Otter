@@ -44,6 +44,9 @@ pub(in crate::desktop) unsafe fn restore(hwnd: HWND, state: &State) -> Result<bo
     }
     state.canvas.borrow_mut().minified_restore = None;
     fit(hwnd, state);
+    if presentation.is_some_and(|p| p.restore_strip) {
+        super::minify::strip_visibility(hwnd, state, true);
+    }
     let no_image = state.canvas.borrow().image.is_none();
     if no_image && !super::preview::active(state) && SetWindowRgn(hwnd, None, false) == 0 {
         return Err(Error::from_win32());

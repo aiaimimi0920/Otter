@@ -7,6 +7,9 @@ use super::{
 };
 use std::ops::Range;
 
+#[path = "long_capture_sidebar_revisit.rs"]
+mod revisit;
+
 #[derive(Clone, Copy)]
 pub(super) struct Tail {
     base: usize,
@@ -15,15 +18,12 @@ pub(super) struct Tail {
 }
 
 impl Tail {
-    pub fn row<'a>(&self, frames: &'a [SpatialFrame], y: i64) -> Option<&'a [u8]> {
+    pub fn row<'a>(&self, frames: &'a [SpatialFrame], y: i64) -> Option<(&'a Frame, u32)> {
         let f = &frames[self.base].frame;
         if !(i64::from(f.height)..self.end).contains(&y) {
             return None;
         }
-        let (sample, local) = self.locate(frames, y);
-        let stride = sample.width as usize * 4;
-        let i = local as usize * stride;
-        Some(&sample.bytes()[i..i + stride])
+        Some(self.locate(frames, y))
     }
 
     // The pan chain is strictly increasing. Read each scanline from the first
@@ -217,8 +217,8 @@ pub(super) fn collect(
             for y in (old.y + h).max(pan.y)..prev.y + h {
                 check(cancel)?;
                 if side.column.ink_score(
-                    side.column.row(&prev.frame, (y - prev.y) as u32),
-                    side.column.row(&pan.frame, (y - pan.y) as u32),
+                    &side.column.row(&prev.frame, (y - prev.y) as u32),
+                    &side.column.row(&pan.frame, (y - pan.y) as u32),
                     1,
                     true,
                 ) == 0
@@ -253,6 +253,73 @@ pub(super) fn collect(
                 repeats[i] = Some(Repeat::full(side.column, pan.y..end));
             }
         }
+        tail.mask_revisits(frames, mask, side.column, repeats, cancel)?;
     }
+    revisit::after_turn(frames, mask, &tails, repeats, cancel)?;
     Ok(tails)
+}
+
+impl Tail {
+    // The extension was copied to the original dock. A turn ends discovery,
+    // not ownership: later physical crops can still see the same extension.
+    fn mask_revisits(
+        self,
+        frames: &[SpatialFrame],
+        mask: &StickyMask,
+        column: Column,
+        repeats: &mut [Option<Repeat>],
+        cancel: &AtomicBool,
+    ) -> Result<(), Error> {
+        let old = &frames[self.base];
+        for i in self.through + 1..frames.len() {
+            if std::ptr::eq(mask.geometry(i - 1), mask.geometry(i))
+                || mask.sidebars.get(i).is_some_and(Option::is_some)
+            {
+                break;
+            }
+            let new = &frames[i];
+            let Some((a, b)) = column.overlap(old, new) else {
+                continue;
+            };
+            let top = (old.y + i64::from(old.frame.height)).max(new.y);
+            let end = (old.y + self.end).min(new.y + i64::from(new.frame.height));
+            if top >= end
+                || repeats[i].as_ref().is_some_and(|r| {
+                    r.column != b || r.rows.last().is_some_and(|row| row.end > top)
+                })
+            {
+                continue;
+            }
+            // Compare whole visible text runs, not individual matching pixels.
+            // An unrelated link in this strip must remain readable in full.
+            let mut start = top;
+            let mut same = true;
+            for y in top..=end {
+                check(cancel)?;
+                if y < end {
+                    let (f, local) = self.locate(frames, y - old.y);
+                    let source = a.row(f, local);
+                    let sample = b.row(&new.frame, (y - new.y) as u32);
+                    if source
+                        .chunks_exact(4)
+                        .chain(sample.chunks_exact(4))
+                        .any(|p| diff([p[0], p[1], p[2]], column.bg) > 8)
+                    {
+                        same &= a.ink_score(&source, &sample, 1, true) != 0;
+                        continue;
+                    }
+                }
+                if same && start < y {
+                    match &mut repeats[i] {
+                        Some(r) if r.rows.len() >= 256 => break,
+                        Some(r) => r.rows.push(start..y),
+                        slot => *slot = Some(Repeat::full(b, start..y)),
+                    }
+                }
+                start = y + 1;
+                same = true;
+            }
+        }
+        Ok(())
+    }
 }

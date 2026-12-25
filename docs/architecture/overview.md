@@ -16,6 +16,8 @@ Recording export maps cursor samples, camera frames and zoom edits through the t
 
 Local OCR corrections are editable overlays in the workspace and Capture History vector sidecar, not evidence for a privacy decision. Only corrected rows and their geometry are retained, bound to the source revision and size. History opens a new document at revision zero. SOP capture checks the target before and after sampling and drains accepted steps before review. The review exports the current order, headings and notes. AI resolution and trim controls in the confirmation dialog apply to that handoff only.
 
+Opening an OCR row preserves its source raster. The inline draft, committed pin and export use one replacement interval: unchanged full-width characters can stay in the image, and added text can use adjacent empty paper. If the line must reflow or the character boundaries are uncertain, the replacement covers the row rather than splitting a glyph. Selection and caret are editor-only.
+
 ### Local command-line interface
 
 All commands require a running Otter in the same Windows session. The client preserves redirected output, otherwise attaching to the parent console without allocating a window. Append `--json` for a structured response on stdout.
@@ -49,6 +51,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
 - Static and Live pins each own a temporary `otter-core` edge-hide tracker for one drag.
   A fast cursor impact is remembered through pauses, but only bypasses the ordinary size
   thresholds if the pin still crosses that monitor edge on release. Cancellation discards it.
+  For ordinary drags, a scrolling capture can dock only when the visible span is strictly
+  below 10% of the physical monitor's width (left/right) or height (top/bottom). Quick
+  Access promotion preserves the capture kind; aspect ratio is not a proxy. The pill
+  centers on the visible span and fits inside the work area at the current DPI.
 - Quick Access (Scheme A multi-card stack) presents captured screenshots in non-activating,
   topmost, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) layered HWNDs anchored to the monitor
   work area alongside a same-spot bidirectional ear handle. In ordinary selection, `Q` toggles
@@ -175,11 +181,17 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   Pin / Quick Access preference. `long_capture_recording_session` holds the sidecar outside the
   region picker's modal lifetime. A generation check invalidates reads spanning another selection;
   the host delivers once after the panel closes, even if the initiating pin has since closed.
+  `long_capture_sidecar_zoom` expands the preview from fit to 1:1 without changing the selection.
+  `long_capture_preview_zoom` maps the visible slice of a large document; `long_capture_detail`
+  samples that slice from accepted frames, separate from the full coverage grid and export.
   `long_capture_navigation` shares the minimap projection for hit testing and painting. Only
   explicit viewport drags and arrow clicks queue navigation steps. Each step tries one wheel,
   including turns in Auto. A delayed read verifies an unchanged view or uncertain delivery
   before a physical pan inside the bound window. Only accepted page movement changes the lock. The worker
   revalidates the target and overlap before advancing the outline and the displayed viewport.
+  Fixed rails alone cannot veto a requested scroll along a nearly full-height article
+  (or its horizontal equivalent). A confirmed step within the displayed map updates the
+  viewport and hit region together, without waiting for the next thumbnail or moving the crop.
   Dragging or using navigation and toolbar buttons pins both sidecar windows in screen
   coordinates until a display change or session end, including asynchronous preview updates.
   A turn requires more travel than the initial grab and discards pending momentum and fallback,
@@ -203,9 +215,49 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   physical view, retaining turns, dock sources, the newest three samples, and strips
   visible only between obstructions. Floating masks store fixed-pixel evidence rather
   than indices into discarded samples. The user-visible count still tracks accepted frames.
+  When merging two byte-exact steps in an unmasked 1D run, retaining 35% overlap suffices;
+  other merges still need 50%. `long_capture_minimap` projects frame spans onto preview
+  rows once per render. Both preview and export let later exposed document pixels replace
+  provisional backgrounds at masked list markers.
+  Preview estimates observed coverage on a document grid (long edge at most 220 samples).
+  An opaque fallback, intentionally suppressed rail/list and unseen corner are not observations.
+  Only a provisional sample in the current viewport accelerates passive polling; a matching
+  frame count is required to shorten a physical step. Neither action sends another wheel.
+  `long_capture_carousel` checks for a local repaint in world coordinates. Textured
+  witnesses outside the repaint must support the page translation; a stationary sidebar
+  alone cannot prove a still page. An existing animation footprint can disqualify a
+  competing ticker-only offset. Within one physical view, `long_capture_carousel_margins`
+  can resolve a rejected axial step using matching boundaries on both sides of the repaint.
+  `long_capture_carousel_tail` checks distinct scrolling text beyond the measured repaint,
+  not the padded registration guard, to distinguish a pause from another scroll.
+  `long_capture_exposure` retains source indices and bounds,
+  not extra bitmaps. With filtering enabled, preview and export reuse the same selected
+  exposure after applying the current toolbar and dock layout, without claiming coverage.
+  `long_capture_consensus` runs only for an axis-constrained `NoOverlap` within one physical
+  view. Moving textures must agree in at least ten of sixteen blocks across all quadrants,
+  with no competing eight-block peak. Independent A-to-C registration must match AB + BC.
+  Consensus alone cannot rescue ambiguous pairs. `long_capture_seam` can move an unmasked monotone
+  axial cut by up to 24 pixels to avoid blending repainted strokes. Two quiet lines and
+  a full-width residual check are required; the usual four-pixel feather is the fallback.
+  `long_capture_archive` keeps the newest four retained frames contiguous. Older views
+  use world-aligned 16-row strips for vertical Auto or 96×32 tiles otherwise. Only identical
+  bytes at the same coordinates share storage, looking back at most sixteen grids. A failed
+  conversion leaves the frame intact. Revisit alignment may unpack one anchor at a time.
+  The limits on accepted frames, logical input pixels, output dimensions and shared leases
+  still apply. There is no disk cache of source frames.
+  `long_capture_raster` shares layout, crop, masks and seams between ordinary composition
+  and PNG scanlines. Bitmap composition counts missing source pixels before fallback.
+  Streaming uses up to 128 body rows (4 MiB target) plus four lookahead rows per side;
+  background fill samples the global perimeter. For Shift-click Finish, the existing worker
+  stages a new PNG. Only the live recorder can commit its reply, with cancellation checked
+  again at rename. This path skips the ordinary Pin / Quick Access route.
   `long_capture_sticky_chrome` checks fixed edges against document motion, including sparse
   toolbar outlines. Preview and export keep the outer bars intact and prefer exposed body
-  rows over internal bars and shadows when filling gaps. `long_capture_sticky_sidebar`
+  rows over internal bars and shadows when filling gaps. Across physical crop steps,
+  `PanChrome` checks the shared part of each scanline against the last confirmed
+  toolbar. Matching fragments cannot fill body gaps; the original frame is still
+  available as a fallback. This does not seed registration in the next viewport.
+  `long_capture_sticky_sidebar`
   looks for the column gap below the detected toolbar, then measures a list's shift at
   docking or release independently of the article. A verified
   anchor selects one intact list within the same physical view, even if some text baselines
@@ -228,7 +280,13 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   It tests line spacing, indentation and marker or label ink relative to a whole line's
   left edge, so a tall trailing badge cannot stand in for its index. It reads each
   rejoined scanline from its first exposure without building another tall bitmap,
-  leaving unrelated footer pixels in place. When the
+  leaving unrelated footer pixels in place. A lateral pan ends tail discovery but
+  rechecks the already rejoined rows within the shared columns. A changed label
+  keeps the entire line, and a new scroll ends the physical overlap chain.
+  On a reverse scroll after a lateral turn, `long_capture_sidebar_revisit` freezes
+  the physical offset at the turn. It compares the shared columns with the last
+  stationary pair and its verified extension, never with the newly detected
+  dock itself. Only matching text runs are suppressed, not the whole strip. When the
   remaining overlap is byte-identical, no further floating-panel scan is needed for that pair.
   The recording worker gates pixel acquisition by active time before calling
   the producer. Its lossless preview uses an exclusive, quota-limited disk
@@ -429,13 +487,26 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   `magic_inpaint_neighbor` checks the actual mask against the strokes of a
   short line on uniform paper. It excludes lightly grazed end characters only
   when another character is substantially covered, before either repair path.
+  `magic_inpaint_brush` samples unmasked paper on all four sides and requires
+  long matching runs on opposite edges to continue a divider, so isolated
+  letter strokes cannot seed bright streaks on a solid background.
+  Desktop `inpaint_gesture` keeps hover in client coordinates and samples the
+  captured brush in image coordinates, including excursions outside the image.
+  `annotation_inpaint` clips the round sweep and paints it once in the upper
+  pass; hover and selection feedback never enter undo or exported pixels.
   A saved, default-off switch on the eraser strip opens a blank inline draft
   after a successful rectangle or brush repair, not on replay or undo. The last
   queued gesture owns the draft. `editor_inpaint_refill` compares repaired pixels
-  with the source for ink and baseline estimates; otherwise the draft starts at
-  the top left using the current font. Confirming adds a separate undoable text
+  with the source for ink and baseline estimates. When multiple full-width
+  cells agree, `editor_refill_grid` uses their spacing and stroke weight to
+  position even a short glyph on the original line. Without a usable hint the
+  draft starts at the top left. Confirming adds a separate undoable text
   annotation, without OCR or changing the saved text tool profile.
-  Other selections use
+  The separate Text → Match text style action samples an existing label or
+  a bounded region of the committed image. `text_style_sample` applies the
+  resulting font and ink only to creation defaults. `editor_text_sample`
+  reuses the grid estimator without OCR, repair, or document history changes.
+  Other eraser selections use
   UI gradient fitting or bounded `512×512` Telea FMM, with `magic_inpaint_edges`
   screening opposing borders before path matching and `magic_inpaint_texture` blending
   exterior tiles only on opaque Auto rectangles with two-axis detail (16–128 px per
@@ -449,19 +520,30 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   contour offsets from the wider margin before tile blending) and `otter-core::ui_simplify`
   (4-stage simplification with `ui_simplify_containers` scanline spans and exact
   channel medians, rounded divider protection, `ui_simplify_ink` stroke recovery
-  including faded text rows on flat paper,
+  including faded text rows and terminal punctuation, `ui_simplify_shapes`
+  resolving isolated portraits and icon rows before colour segmentation,
+  `ui_simplify_buttons` matching capsule rims and bounded cropped decorations,
+  `ui_simplify_fragments` reconciling paragraph tiers and fading copy behind headings,
   `ui_simplify_keycaps` grouping complete shortcut faces within a column,
-  full-layout detection before focus clipping, and SDF placeholders) back
+  `ui_simplify_tones` separating accent runs and resolving palette colours,
+  `ui_simplify_rhythm` aligning marked headings and
+  repeated data cells over clear paper before focus clipping, and inset SDF placeholders with
+  independent full-ink erasure) back
   non-destructive `EditHistory` strokes, while `local_ocr_inline` upgrades the existing
   `translation_*` inline text-editing pipeline for standalone offline OCR without Loom.
   For single-line OCR patches, `translation_inline_surfaces` checks the solid fill,
   surrounding paper and interior ink before restoring an inline label beneath the text.
   A clean side gutter on flat paper keeps adjacent words out of the background fit.
-  Tutorial Capture (`sop_*`) runs a mouse-only `WH_MOUSE_LL` session (zero keyboard hooks)
-  with an isolated `SOP_FLAG` geometry/password probe, hard-denies password boxes and
-  protected windows, stages lossless PNGs in a delete-on-close session temp directory, and
-  exports strictly offline to Long PNG, Markdown+`assets/`, single-file HTML, or native
-  Print/PDF via `pin_print_dialog`.
+  Tutorial Capture (`sop_*`) requires a fresh window or region selection for each
+  session. A mouse-only `WH_MOUSE_LL` hook queues clicks; a worker checks the target
+  and `SOP_FLAG` geometry/password outcome before staging PNGs. The recording strip
+  counts saved steps, not queued clicks. Review owns the session directory after
+  handoff and remains alive independently of pins. Its native edits and Direct2D
+  controls share one DPI layout. Selected and visible previews reuse the export
+  crop and marker renderer. Undo stores metadata only; committing a permanent
+  mask clears history and invalidates cached previews. Output is local: long PNG,
+  Markdown with assets, self-contained HTML, or native Print/PDF via `pin_print_dialog`.
+  Closing review releases workers before removing the temporary frames.
 
 ## 2. Repository layout
 

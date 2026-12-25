@@ -24,9 +24,6 @@ impl Rgb {
     const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
-    fn hex(self) -> String {
-        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
-    }
 }
 
 fn luminance(c: Rgb) -> f64 {
@@ -82,22 +79,40 @@ pub fn sample_block_colors(
     bgra: &[u8],
     line: &LineBox,
 ) -> (String, String) {
+    let (bg, fg) = sample_rect_colors(
+        width,
+        height,
+        bgra,
+        [line.left, line.top, line.width, line.height],
+    );
+    let hex = |[r, g, b]: [u8; 3]| format!("#{r:02x}{g:02x}{b:02x}");
+    (hex(bg), hex(fg))
+}
+
+/// Share the Surface palette with the inline editor without parsing CSS or inpainting a draft.
+pub fn sample_rect_colors(
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+    [left, top, w, h]: [f64; 4],
+) -> ([u8; 3], [u8; 3]) {
     if width == 0 || height == 0 || checked_image_bytes(width, height) != Some(bgra.len()) {
-        return ("#111827".into(), "#f8fafc".into());
+        return ([17, 24, 39], [248, 250, 252]);
     }
-    let x0 = (line.left.floor().max(0.0) as u32).min(width - 1);
-    let y0 = (line.top.floor().max(0.0) as u32).min(height - 1);
-    let x1 = ((line.left + line.width).ceil().max(1.0) as u32).min(width) - 1;
-    let y1 = ((line.top + line.height).ceil().max(1.0) as u32).min(height) - 1;
+    let x0 = (left.floor().max(0.0) as u32).min(width - 1);
+    let y0 = (top.floor().max(0.0) as u32).min(height - 1);
+    let x1 = ((left + w).ceil().max(1.0) as u32).min(width) - 1;
+    let y1 = ((top + h).ceil().max(1.0) as u32).min(height) - 1;
     let step_x = ((x1.saturating_sub(x0)) / 24).max(1);
     let step_y = ((y1.saturating_sub(y0)) / 8).max(1);
-    let (mut sum, mut count) = ([0u64; 3], 0u64);
+    // Tight line boxes often cut through antialiased strokes at the edge.
+    // The median keeps a flat screenshot background from acquiring their tint.
+    let mut samples = [Vec::new(), Vec::new(), Vec::new()];
     let mut add = |x: u32, y: u32| {
         if let Some(c) = pixel_rgb(bgra, width, x, y) {
-            sum[0] += u64::from(c.r);
-            sum[1] += u64::from(c.g);
-            sum[2] += u64::from(c.b);
-            count += 1;
+            for (channel, value) in samples.iter_mut().zip([c.r, c.g, c.b]) {
+                channel.push(value);
+            }
         }
     };
     let top_y = y0.saturating_sub(1);
@@ -116,14 +131,14 @@ pub fn sample_block_colors(
         add(right_x, y);
         y = y.saturating_add(step_y);
     }
-    let bg = if count == 0 {
+    let bg = if samples[0].is_empty() {
         Rgb::new(17, 24, 39)
     } else {
-        Rgb::new(
-            (sum[0] / count) as u8,
-            (sum[1] / count) as u8,
-            (sum[2] / count) as u8,
-        )
+        let [r, g, b] = samples.map(|mut channel| {
+            let mid = channel.len() / 2;
+            *channel.select_nth_unstable(mid).1
+        });
+        Rgb::new(r, g, b)
     };
     let bg_lum = luminance(bg);
     let mut best = bg;
@@ -144,7 +159,7 @@ pub fn sample_block_colors(
         iy = iy.saturating_add(step_y);
     }
     let fg = readable_text_color(best, bg);
-    (bg.hex(), fg.hex())
+    ([bg.r, bg.g, bg.b], [fg.r, fg.g, fg.b])
 }
 
 fn percent(value: f64, maximum: u32) -> String {
@@ -210,19 +225,41 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
 
 /// Build an `ocr-overlay-root` Surface scene placing selectable text nodes at exact OCR line coordinates.
 pub fn build_surface_scene(doc: &OcrDocument, bgra: &[u8]) -> Value {
-    let src_w = doc.source_width.max(1);
-    let src_h = doc.source_height.max(1);
-    let mut children = Vec::new();
-    let mut used_bytes = 512usize;
-    for (index, line) in doc
+    let lines = doc
         .lines
         .iter()
-        .filter(|l| !l.text.trim().is_empty() && l.width > 0.0 && l.height > 0.0)
-        .take(MAX_BLOCKS)
-        .enumerate()
-    {
+        .filter(|l| !l.text.trim().is_empty() && l.width > 0.0 && l.height > 0.0);
+    indexed_scene(
+        doc.source_width.max(1),
+        doc.source_height.max(1),
+        lines.enumerate(),
+        Some(bgra),
+    )
+}
+
+/// Keep the original row IDs when committed replacements leave holes in the selection layer.
+pub fn selection_scene<'a>(
+    width: u32,
+    height: u32,
+    lines: impl Iterator<Item = (usize, &'a LineBox)>,
+) -> Value {
+    indexed_scene(width.max(1), height.max(1), lines, None)
+}
+
+fn indexed_scene<'a>(
+    src_w: u32,
+    src_h: u32,
+    lines: impl Iterator<Item = (usize, &'a LineBox)>,
+    bgra: Option<&[u8]>,
+) -> Value {
+    let mut children = Vec::new();
+    let mut used_bytes = 512usize;
+    for (index, line) in lines.take(MAX_BLOCKS) {
         let text = truncate_utf8(line.text.trim(), MAX_BLOCK_TEXT_BYTES);
-        let (bg, fg) = sample_block_colors(src_w, src_h, bgra, line);
+        let (bg, fg) = bgra.map_or_else(
+            || ("transparent".into(), "transparent".into()),
+            |pixels| sample_block_colors(src_w, src_h, pixels, line),
+        );
         let (font_size, line_height) =
             scene_typography(text, line.width, line.height, src_w, src_h);
         let node = crate::json_obj_lit! {
@@ -237,8 +274,6 @@ pub fn build_surface_scene(doc: &OcrDocument, bgra: &[u8]) -> Value {
             },
             "style" => crate::json_obj_lit! {
                 "background" => bg,
-                "borderColor" => "rgba(66,200,222,0.58)",
-                "borderWidth" => 1,
             },
             "children" => vec![crate::json_obj_lit! {
                 "id" => format!("ocr-text-{index}"),
@@ -321,7 +356,8 @@ mod tests {
         assert_eq!(block["layout"]["width"], "60.00000%");
         assert_eq!(block["layout"]["height"], "40.00000%");
         assert_eq!(block["style"]["background"], "#141824");
-        assert_eq!(block["style"]["borderColor"], "rgba(66,200,222,0.58)");
+        assert!(block["style"].get("borderColor").is_none());
+        assert!(block["style"].get("borderWidth").is_none());
         let text = &block["children"][0];
         assert_eq!(text["props"]["text"], "Hello 世界");
         assert_eq!(text["props"]["selectable"], true);

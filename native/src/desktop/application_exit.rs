@@ -223,7 +223,10 @@ impl Application {
         }
     }
     unsafe fn close_confirmed(&mut self) -> bool {
-        if !self.record_studio.close_for_exit() {
+        if !self.record_studio.close_for_exit()
+            || !crate::desktop::sop_capture_session::allow_exit()
+            || !crate::desktop::sop_review_window::allow_exit()
+        {
             return false;
         }
         if let Some(stage) = self.staged_update.take() {

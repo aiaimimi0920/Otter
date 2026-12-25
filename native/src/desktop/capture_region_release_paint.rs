@@ -54,10 +54,11 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
     if state.purpose == Purpose::Ordinary && state.boolean.borrow().active {
         super::boolean_paint::render(hwnd, state, frame.dc, bounds, preset)?;
     } else {
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).clamp(96, 768);
         super::super::drawing::decorations_with_suffix(
             frame.dc,
             state.preview(),
-            windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).clamp(96, 768),
+            dpi,
             state.adjusting.get(),
             true,
             (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some((
@@ -70,7 +71,86 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
             )),
             suffix.as_deref().or(preset).or(cycle_tag.as_deref()),
         )?;
+        // The borderless selector has no visible caption, even over an empty desktop.
+        if state.purpose == Purpose::Tutorial && !state.model.get().is_dragging() {
+            let draw = |area| {
+                super::super::drawing::instruction(
+                    frame.dc,
+                    area,
+                    dirty,
+                    dpi,
+                    state.purpose.title(),
+                )
+            };
+            if let Some(hud) = state.hud.get() {
+                for &[l, t, r, b] in hud.displays() {
+                    let display = RECT {
+                        left: l - state.origin.x,
+                        top: t - state.origin.y,
+                        right: r - state.origin.x,
+                        bottom: b - state.origin.y,
+                    };
+                    if IntersectRect(&mut RECT::default(), &display, dirty).as_bool() {
+                        draw(display)?;
+                    }
+                }
+            } else {
+                draw(bounds)?;
+            }
+        }
     }
     delay::paint(state, frame.dc);
     frame.commit()
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[test]
+fn tutorial_alone_shows_instructions_before_hover_and_hides_them_on_drag() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let area = RECT {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 320,
+        };
+        for purpose in [
+            Purpose::Tutorial,
+            Purpose::Recording,
+            Purpose::Ordinary,
+            Purpose::Delayed,
+        ] {
+            let result = select_with_targets(area, vec![], vec![], None, false, purpose, |hwnd| {
+                let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
+                let bitmap = crate::software_dib::Bitmap::new(
+                    windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+                        width: 960,
+                        height: 320,
+                    },
+                )
+                .unwrap();
+                let visible = || {
+                    render(state.outline.get(), state, bitmap.dc(), &area).unwrap();
+                    GdiFlush().ok().unwrap();
+                    // Only glyphs, not the magenta clear color or the dark panel, have bright green.
+                    bitmap.pixels().iter().any(|p| p[1] > 128)
+                };
+                assert_eq!(
+                    visible(),
+                    purpose == Purpose::Tutorial,
+                    "{}",
+                    purpose.title()
+                );
+                SendMessageW(
+                    hwnd,
+                    WM_LBUTTONDOWN,
+                    Some(WPARAM(1)),
+                    Some(LPARAM(60 | (110 << 16))),
+                );
+                assert!(!visible(), "{}", purpose.title());
+                SendMessageW(hwnd, WM_CLOSE, None, None);
+            })
+            .unwrap();
+            assert!(result.is_none());
+        }
+    });
 }

@@ -24,7 +24,7 @@ pub(in crate::desktop) fn icon(command: usize) -> Icon {
             r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 19"/><path d="M18 3l.8 2.2L21 6l-2.2.8L18 9l-.8-2.2L15 6l2.2-.8zM5 13l5 5M7 21h14"/></svg>"#,
         ),
         crate::desktop::tool_commands::SIMPLIFY => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="6.5" y="8" width="5" height="5" rx="2.5" fill="currentColor" stroke="none"/><rect x="13" y="8.5" width="4.5" height="2" rx="1" fill="currentColor" stroke="none"/><rect x="13" y="12" width="3.5" height="2" rx="1" fill="currentColor" stroke="none"/><rect x="6.5" y="15.2" width="11" height="2" rx="1" fill="currentColor" stroke="none"/></svg>"#,
+            r#"<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="8" r="4"/><rect x="12" y="4.5" width="10" height="2.5" rx="1.25"/><rect x="12" y="9" width="7" height="2.5" rx="1.25"/><rect x="2" y="15" width="12" height="5" rx="1.5"/><rect x="16" y="15" width="6" height="5" rx="1.5"/></svg>"#,
         ),
         crate::desktop::tool_commands::CALLOUT => svg!("PropertyCallout"),
         0x56 => svg!("MoveMode"),

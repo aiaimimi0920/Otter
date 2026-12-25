@@ -23,6 +23,7 @@ pub(super) struct OverlayRefs<'a> {
     pub crop_strip_mode: desktop::edit_properties::crop::Mode,
     pub erase_gesture: Option<&'a crate::erase_job::Request>,
     pub inpaint_draft: Option<&'a desktop::inpaint_job::Draft>,
+    pub inpaint_hover: Option<(Point, f32)>,
     pub live_pin: bool,
     pub inline_callout: Option<&'a crate::editor::Stroke>,
     pub callout_drag: Option<&'a desktop::text_input::callout::Drag>,
@@ -32,7 +33,7 @@ pub(super) struct OverlayRefs<'a> {
 }
 
 macro_rules! from_canvas {
-    ($c:expr) => {
+    ($c:expr, $hover:expr) => {
         overlays::OverlayRefs {
             editor: &$c.editor,
             image: $c.image.as_ref(),
@@ -45,6 +46,7 @@ macro_rules! from_canvas {
             crop_strip_mode: $c.crop_strip.mode,
             erase_gesture: $c.erase_gesture.as_ref(),
             inpaint_draft: $c.inpaint_draft.as_ref(),
+            inpaint_hover: $hover,
             live_pin: $c.live_pin,
             inline_callout: $c.inline_callout.as_ref(),
             callout_drag: $c.callout_drag.as_ref(),
@@ -102,7 +104,16 @@ pub(super) unsafe fn paint_interaction_overlays(
     desktop::scale_handle::draw(target, brush, handles.scale);
     desktop::opacity_handle::draw(target, brush, handles.opacity, handles.opacity_level)?;
     desktop::erase_gesture::draw_cursor(target, brush, refs.erase_gesture, refs.viewport);
-    desktop::annotation_inpaint::draw_draft(target, brush, refs.inpaint_draft, refs.viewport);
+    if !lower_pass && (refs.inpaint_draft.is_some() || refs.inpaint_hover.is_some()) {
+        desktop::annotation_inpaint::draw_draft(
+            target,
+            brush,
+            refs.inpaint_draft,
+            refs.inpaint_hover,
+            refs.viewport,
+            visible,
+        )?;
+    }
     if refs.live_pin {
         desktop::live_pin_document::draw(target, brush, size, dpi);
     }

@@ -52,6 +52,19 @@ impl Layer {
         cached: Option<Self>,
         active: bool,
     ) -> Result<Prepared> {
+        // A local commit retires the selectable Surface, not the other rows.
+        // Keep their hit geometry in memory only: saved overrides deliberately
+        // contain only changed rows. Never carry it across source revisions.
+        if !active
+            && cached.as_ref().is_some_and(|l| {
+                l.blocks.ocr_only
+                    && l.blocks.key.source_revision == revision
+                    && document.translations.local_key() == Some(&l.blocks.key)
+                    && l.source.matches(&canvas.editor, None)
+            })
+        {
+            return Ok(Prepared::Ready(cached));
+        }
         let cached = cached.filter(|l| {
             l.source.matches(&canvas.editor, None)
                 && super::translation_blocks::source_key(&document.store, Some(revision)).as_ref()
@@ -202,12 +215,16 @@ impl Layer {
             (doc.x - map.origin[0]) / map.scale[0],
             (doc.y - map.origin[1]) / map.scale[1],
         ];
-        self.blocks.items.iter().rposition(|b| b.rect.contains(xy))
+        self.render
+            .0
+            .blocks
+            .iter()
+            .rposition(|b| b.glyphs.occupied_rect().contains(xy))
     }
 
     pub(super) fn rect(&self, viewport: crate::viewport::Viewport, position: usize) -> [f32; 4] {
         let map = self.render.0.map;
-        let rect = self.blocks.items[position].rect;
+        let rect = self.render.0.blocks[position].glyphs.occupied_rect();
         let origin = viewport.origin;
         let scale = viewport.scale;
         [

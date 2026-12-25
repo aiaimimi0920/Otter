@@ -190,6 +190,27 @@ pub fn detect_snap_edge(
     signal: DragSignal,
     prefs: EdgeHidePrefs,
 ) -> Option<(Edge, PinRect)> {
+    snap_edge(monitors, pin, signal, prefs, false)
+}
+
+/// Veto only the winning edge so a blocked slow drag at a corner cannot
+/// fall through to a different edge.
+pub fn detect_long_capture_edge(
+    monitors: &[MonitorWork],
+    pin: PinRect,
+    signal: DragSignal,
+    prefs: EdgeHidePrefs,
+) -> Option<(Edge, PinRect)> {
+    snap_edge(monitors, pin, signal, prefs, true)
+}
+
+fn snap_edge(
+    monitors: &[MonitorWork],
+    pin: PinRect,
+    signal: DragSignal,
+    prefs: EdgeHidePrefs,
+    long_capture: bool,
+) -> Option<(Edge, PinRect)> {
     if !prefs.enabled || pin.width == 0 || pin.height == 0 {
         return None;
     }
@@ -240,7 +261,22 @@ pub fn detect_snap_edge(
             best = Some((edge, score));
         }
     }
-    best.map(|(edge, _)| (edge, work))
+    let (edge, _) = best?;
+    if long_capture && !signal.contacted(mon, edge) {
+        // Measure the visible span perpendicular to the chosen edge on the
+        // physical monitor, including any taskbar inset on that axis.
+        let screen = mon.monitor;
+        let (start, end, origin, extent) = match edge {
+            Edge::Left | Edge::Right => (pl, pr, screen.x, screen.width),
+            Edge::Top | Edge::Bottom => (pt, pb, screen.y, screen.height),
+        };
+        let (origin, extent) = (i64::from(origin), i64::from(extent));
+        let visible = (end.min(origin + extent) - start.max(origin)).max(0);
+        if visible * 10 >= extent {
+            return None;
+        }
+    }
+    Some((edge, work))
 }
 
 /// Completely offscreen slide endpoint immediately behind `work`'s docked edge.
@@ -311,20 +347,27 @@ pub fn pill_rect(edge: Edge, expanded: PinRect, work: PinRect, dpi: u32) -> PinR
         bottom_of(work),
     );
     let (w, h) = (i64::from(expanded.width), i64::from(expanded.height));
+    // Center on the visible span, not an offscreen midpoint. Clamp the
+    // entire DPI-scaled pill even when the work area is shorter than min_len.
+    let position = |start: i32, size: i64, low: i64, high: i64| {
+        let len = ((size * 48) / 100)
+            .clamp(min_len, max_len)
+            .min((high - low).max(1));
+        let a = i64::from(start).max(low);
+        let b = (i64::from(start) + size).min(high);
+        let center = a + (b - a) / 2;
+        ((center - len / 2).clamp(low, (high - len).max(low)), len)
+    };
     let (x, y, pw, ph) = match edge {
         Edge::Left | Edge::Right => {
-            let work_h = (wb - wt).max(min_len);
-            let len = ((h * 48) / 100).clamp(min_len, max_len).min(work_h);
-            let cy = i64::from(expanded.y) + h / 2;
-            let py = (cy - len / 2).clamp(wt, (wb - len).max(wt));
+            let (py, len) = position(expanded.y, h, wt, wb);
+            let thick = thick.min(wr - wl);
             let px = if edge == Edge::Left { wl } else { wr - thick };
             (px, py, thick, len)
         }
         Edge::Top | Edge::Bottom => {
-            let work_w = (wr - wl).max(min_len);
-            let len = ((w * 48) / 100).clamp(min_len, max_len).min(work_w);
-            let cx = i64::from(expanded.x) + w / 2;
-            let px = (cx - len / 2).clamp(wl, (wr - len).max(wl));
+            let (px, len) = position(expanded.x, w, wl, wr);
+            let thick = thick.min(wb - wt);
             let py = if edge == Edge::Top { wt } else { wb - thick };
             (px, py, len, thick)
         }

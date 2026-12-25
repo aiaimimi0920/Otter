@@ -265,14 +265,7 @@ fn label_text_with(rect: RECT, suffix: Option<&str>) -> String {
         suffix.unwrap_or_else(|| crate::ui_text::text("capture-size-more"))
     )
 }
-unsafe fn label(
-    dc: HDC,
-    rect: RECT,
-    dpi: u32,
-    opaque: bool,
-    release_hint: Option<(RECT, &'static str)>,
-    badge_suffix: Option<&str>,
-) -> Result<()> {
+unsafe fn select_label_font(dc: HDC, dpi: u32) -> Result<DcState> {
     let scale = |value: i32| (value * dpi as i32 + 48) / 96;
     // Reuse the DPI-matched UI HFONT and 1x1 tint DIB across WM_PAINT frames during a capture session
     // instead of creating and destroying GDI fonts/DIBs/DCs on every 240Hz mouse move; `clear_cached_resources()`
@@ -311,10 +304,69 @@ unsafe fn label(
     if saved == 0 {
         return Err(Error::from_win32());
     }
-    let _saved = DcState(dc, saved); // Restore the DC before releasing fonts.
+    let guard = DcState(dc, saved); // Restore the DC before releasing fonts.
     if SelectObject(dc, font_handle.into()).is_invalid() {
         return Err(Error::from_win32());
     }
+    Ok(guard)
+}
+
+pub(super) unsafe fn instruction(
+    dc: HDC,
+    display: RECT,
+    dirty: &RECT,
+    dpi: u32,
+    value: &str,
+) -> Result<()> {
+    let _saved = select_label_font(dc, dpi)?;
+    let scale = |value: i32| (value * dpi as i32 + 48) / 96;
+    let pad = scale(12).min((display.right - display.left) / 3);
+    let mut text: Vec<u16> = value.encode_utf16().collect();
+    let mut size = RECT {
+        right: display.right - display.left - 2 * pad,
+        ..Default::default()
+    };
+    let flags = DT_WORDBREAK | DT_NOPREFIX;
+    if DrawTextW(dc, &mut text, &mut size, DT_CALCRECT | flags) == 0 {
+        return Err(Error::from_win32());
+    }
+    let width = (size.right + 2 * pad).min(display.right - display.left);
+    let left = display.left + (display.right - display.left - width) / 2;
+    let height = size.bottom + scale(12);
+    let top = (display.top + scale(16))
+        .min(display.bottom - height)
+        .max(display.top);
+    let mut panel = RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: (top + height).min(display.bottom),
+    };
+    if !IntersectRect(&mut RECT::default(), &panel, dirty).as_bool() {
+        return Ok(());
+    }
+    fill(dc, &panel, PANEL)?;
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, SIGNAL);
+    panel.left += pad;
+    panel.right -= pad;
+    panel.top += scale(6);
+    if DrawTextW(dc, &mut text, &mut panel, DT_CENTER | flags) == 0 {
+        return Err(Error::from_win32());
+    }
+    Ok(())
+}
+
+unsafe fn label(
+    dc: HDC,
+    rect: RECT,
+    dpi: u32,
+    opaque: bool,
+    release_hint: Option<(RECT, &'static str)>,
+    badge_suffix: Option<&str>,
+) -> Result<()> {
+    let _saved = select_label_font(dc, dpi)?;
+    let scale = |value: i32| (value * dpi as i32 + 48) / 96;
     let mut text: Vec<u16> = label_text_with(rect, badge_suffix).encode_utf16().collect();
     let mut measured = RECT::default();
     if DrawTextW(

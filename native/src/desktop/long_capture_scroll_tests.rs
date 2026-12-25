@@ -1,4 +1,27 @@
 use super::*;
+
+impl Target {
+    // Geometry only, for the hidden dialog's synthetic CaptureSource. These
+    // invalid handles cannot authorize screen reads or wheel delivery.
+    pub(in crate::desktop) fn synthetic_bounds(selection: Region) -> Self {
+        let bounds = (0, 0, 256, 256);
+        Self {
+            identity: Identity {
+                window: 0,
+                root: 0,
+                process: 0,
+                thread: 0,
+                bounds,
+                child_bounds: bounds,
+                dpi: 96,
+            },
+            selection,
+            point: center(selection).unwrap(),
+            region: selection,
+        }
+    }
+}
+
 const TEST_REGION: Region = Region {
     left: 0,
     top: 0,
@@ -245,4 +268,103 @@ fn sample_witnesses_use_bounded_interior_and_signed_physical_coordinates() {
     assert_eq!(probe_axis(-100, 64), [-96, -68, -41]);
     assert_eq!(probe_axis(-100, 1024), [-92, 412, 915]);
     assert_eq!(probe_axis(i32::MAX - 20, 20)[2], i32::MAX - 2);
+}
+
+#[test]
+fn vertical_wheel_after_left_pan_has_a_distinct_receiver_message_time() {
+    // A quiet receiver can get multiple synchronous wheels without ever
+    // dequeuing a message. Model the timestamp check used by Chromium on Windows.
+    unsafe extern "system" fn receiver(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match msg {
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => LRESULT(GetMessageTime() as isize),
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+    unsafe {
+        let class = windows::core::w!("Otter.Test.WheelClock");
+        let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap();
+        assert_ne!(
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(receiver),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                ..Default::default()
+            }),
+            0
+        );
+        let window = crate::desktop::Window(
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                class,
+                class,
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .unwrap(),
+        );
+        let hwnd = window.0;
+        let wheel = |axis, forward| {
+            let raw = hwnd.0 as usize;
+            let worker = std::thread::spawn(move || {
+                let (msg, wp, lp) = message(axis, forward, (41, 53));
+                let mut stamp = 0;
+                assert_ne!(
+                    SendMessageTimeoutW(
+                        HWND(raw as *mut _),
+                        msg,
+                        wp,
+                        lp,
+                        SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
+                        1000,
+                        Some(&mut stamp)
+                    )
+                    .0,
+                    0
+                );
+                stamp as u32
+            });
+            let mut msg = MSG::default();
+            while !worker.is_finished() {
+                // Service synchronous messages only; no timer, paint or real mouse input.
+                let _ = PeekMessageW(&mut msg, Some(hwnd), WM_APP, WM_APP, PM_NOREMOVE);
+                std::thread::yield_now();
+            }
+            worker.join().unwrap()
+        };
+        let drain = || {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
+                assert_eq!(msg.message, WM_NULL, "never enqueue another wheel");
+                DispatchMessageW(&msg);
+            }
+        };
+        PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)).unwrap();
+        drain();
+        let cancel = AtomicBool::new(false);
+        wheel(Axis::Vertical, true);
+        settle_navigation(Axis::Vertical, &cancel, || panic!("vertical fast path")).unwrap();
+        let left = wheel(Axis::Horizontal, false);
+        settle_navigation(Axis::Horizontal, &cancel, || Ok(hwnd)).unwrap();
+        drain();
+        let up = wheel(Axis::Vertical, false);
+        assert_eq!(
+            settle_navigation(Axis::Horizontal, &cancel, || Err("target changed".into())),
+            Err("target changed".into())
+        );
+        cancel.store(true, Ordering::Release);
+        assert!(settle_navigation(Axis::Horizontal, &cancel, || panic!("cancelled")).is_err());
+        drop(window);
+        UnregisterClassW(class, Some(instance.into())).unwrap();
+        assert_ne!(
+            left, up,
+            "the receiver would discard the upward wheel as diagonal input"
+        );
+    }
 }

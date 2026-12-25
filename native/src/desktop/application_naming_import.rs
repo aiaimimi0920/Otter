@@ -78,6 +78,7 @@ impl Application {
         self.interaction_extras.set(prefs.interactions);
         crate::desktop::pin_edge_hide::set_live_prefs(prefs.interactions.edge_hide);
         self.quick_access_prefs.set(prefs.quick_access);
+        crate::desktop::sop_capture_session::apply_prefs(prefs.step_capture);
         self.auto_zoom_prefs.set(prefs.auto_zoom);
         self.long_capture_prefs.set(prefs.long_capture);
         *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();
@@ -323,6 +324,7 @@ impl Application {
             self.interaction_extras.set(prefs.interactions);
             crate::desktop::pin_edge_hide::set_live_prefs(prefs.interactions.edge_hide);
             self.quick_access_prefs.set(prefs.quick_access);
+            crate::desktop::sop_capture_session::apply_prefs(prefs.step_capture);
             self.auto_zoom_prefs.set(prefs.auto_zoom);
             self.long_capture_prefs.set(prefs.long_capture);
             *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();

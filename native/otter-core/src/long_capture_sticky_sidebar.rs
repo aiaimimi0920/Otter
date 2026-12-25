@@ -33,8 +33,7 @@ pub(crate) struct Sidebar {
 }
 
 fn pixel(f: &Frame, x: u32, y: u32) -> Color {
-    let i = ((y * f.width + x) * 4) as usize;
-    f.bytes()[i..i + 3].try_into().unwrap()
+    f.run(x, y)[..3].try_into().unwrap()
 }
 
 fn diff(a: Color, b: Color) -> u8 {
@@ -117,9 +116,8 @@ impl Column {
         (self.lo..self.hi).contains(&x)
     }
 
-    fn row(self, f: &Frame, y: u32) -> &[u8] {
-        let begin = ((y * f.width + self.lo) * 4) as usize;
-        &f.bytes()[begin..begin + ((self.hi - self.lo) * 4) as usize]
+    fn row(self, f: &Frame, y: u32) -> std::borrow::Cow<'_, [u8]> {
+        f.span(self.lo, self.hi, y)
     }
 
     // Compare whole RGB(A) runs, not sparse samples: we may skip the expensive
@@ -260,7 +258,7 @@ impl Column {
         let mut rows = Vec::new();
         for i in 0..96 {
             let y = (2 * i + 1) * h / 192;
-            let row = core.row(b, y);
+            let row = &core.row(b, y);
             if row
                 .chunks_exact(4)
                 .step_by(step)
@@ -268,7 +266,7 @@ impl Column {
                 .take(4)
                 .count()
                 >= 4
-                && self.ink_score(core.row(a, y), row, step, false) == 0
+                && self.ink_score(&core.row(a, y), row, step, false) == 0
             {
                 rows.push(y);
             }
@@ -284,7 +282,7 @@ impl Column {
                 if y + d >= h {
                     break;
                 }
-                let weight = self.ink_score(core.row(a, y + d), core.row(b, y), step, strict);
+                let weight = self.ink_score(&core.row(a, y + d), &core.row(b, y), step, strict);
                 if weight != 0 {
                     score += weight;
                     hits += 1;
@@ -318,8 +316,9 @@ impl Sidebar {
         let body = view.body_rows(src.height, false, false);
         let fixed_ink = |y| {
             let mut ink = false;
-            let a = self.column.row(src, y).chunks_exact(4);
-            let b = self.column.row(witness, y).chunks_exact(4);
+            let (left, right) = (self.column.row(src, y), self.column.row(witness, y));
+            let a = left.chunks_exact(4);
+            let b = right.chunks_exact(4);
             for (p, q) in a.zip(b) {
                 let color = [p[0], p[1], p[2]];
                 if diff(color, [q[0], q[1], q[2]]) > 8 {
@@ -452,7 +451,11 @@ impl<'a> Layout<'a> {
 
     // None means ordinary page pixels. A column without a sample is a
     // repeated dock: defer its background until real samples have won.
-    pub fn row(&self, index: usize, gy: i64) -> Option<(Column, Option<&'a [u8]>)> {
+    pub fn row(
+        &self,
+        index: usize,
+        gy: i64,
+    ) -> Option<(Column, Option<std::borrow::Cow<'a, [u8]>>)> {
         if let Some(repeat) = self.repeat(index, gy) {
             return repeat.at(gy).map(|col| (col, None));
         }
@@ -471,19 +474,15 @@ impl<'a> Layout<'a> {
         let src = &self.frames.get(side.source)?.frame;
         let y = gy - side.origin;
         if let Some(Some(tail)) = self.tails.get(side.source) {
-            if let Some(row) = tail.row(self.frames, y) {
-                return Some((side.column, Some(row)));
+            if let Some((f, ly)) = tail.row(self.frames, y) {
+                return Some((side.column, Some(f.span(0, f.width, ly))));
             }
         }
         if (expanded.is_some() || index == side.source || fixed.is_none())
             && y >= i64::from(bands.top)
             && y < i64::from(src.height.saturating_sub(bands.bottom))
         {
-            let start = y as usize * src.width as usize * 4;
-            return Some((
-                side.column,
-                Some(&src.bytes()[start..start + src.width as usize * 4]),
-            ));
+            return Some((side.column, Some(src.span(0, src.width, y as u32))));
         }
         expanded.map(|(s, _)| s).or(fixed).map(|s| (s.column, None))
     }

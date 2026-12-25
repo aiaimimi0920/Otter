@@ -61,6 +61,11 @@ impl Loaded {
                 .map_err(|error| Error::new(E_INVALIDARG, error))?;
             state.quick_access_prefs.set(qa);
             super::quick_access_dock::apply_prefs(qa);
+            let tutorial = source
+                .document()
+                .step_capture_prefs()
+                .map_err(|error| Error::new(E_INVALIDARG, error))?;
+            super::sop_capture_session::apply_prefs(tutorial);
             let az = source
                 .document()
                 .auto_zoom_prefs()

@@ -9,6 +9,131 @@ use crate::{
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 
 #[test]
+fn text_sample_button_matches_pixels_then_places_one_editable_label() {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let f = Fixture::with_visibility(true);
+        let hwnd = f.owner.0;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let mut pixels = [24, 24, 24, 255].repeat(320 * 220);
+        for start in (30..130).step_by(10) {
+            for y in 20..36 {
+                for x in 0..7 {
+                    if x == 0 || x == 6 || y == 20 || y == 35 {
+                        let i = (y * 320 + start + x) * 4;
+                        pixels[i..i + 4].copy_from_slice(&[40, 180, 245, 255]);
+                    }
+                }
+            }
+        }
+        f.state
+            .canvas
+            .borrow_mut()
+            .replace_image(crate::image_decode::Image {
+                width: 320,
+                height: 220,
+                pixels: pixels.into(),
+            })
+            .unwrap();
+        desktop::context_menu::execute(hwnd, &f.state, 0x58).unwrap();
+        refresh(&f.state);
+        let mut c = f.state.canvas.borrow_mut();
+        c.viewport = crate::viewport::Viewport {
+            origin: Point::default(),
+            scale: 96. / GetDpiForWindow(hwnd) as f32,
+        };
+        let original = c.editor.document_stamp();
+        let before = c.editor.style();
+        drop(c);
+        let p = |x: i32, y: i32| Some(LPARAM(((y << 16) | x) as isize));
+        let toggle = || {
+            SendMessageW(
+                property(&f, edit_properties::TEXT_SAMPLE),
+                BM_CLICK,
+                None,
+                None,
+            );
+            dispatch_property(&f);
+        };
+        toggle();
+        assert!(f.state.canvas.borrow().text_sample_armed);
+        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(27)), None);
+        assert!(!f.state.canvas.borrow().text_sample_armed);
+        assert_eq!(f.state.canvas.borrow().editor.style(), before);
+        toggle();
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(18, 12));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(144, 44));
+        SendMessageW(hwnd, WM_CANCELMODE, None, None);
+        assert!(!f.state.canvas.borrow().text_sample_armed);
+        assert!(f.state.canvas.borrow().text_box_drag.is_none());
+        assert_eq!(f.state.canvas.borrow().editor.style(), before);
+        toggle();
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(144, 44));
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), p(80, 35));
+        assert!(f.state.canvas.borrow().blocks_wheel());
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(18, 12));
+        assert!(f.state.inline_text.borrow().is_none());
+        let c = f.state.canvas.borrow();
+        assert!(original.matches(&c.editor));
+        assert!(!c.text_sample_armed && c.text_box_drag.is_none());
+        assert!(c.editor.elements().is_empty());
+        assert_eq!(c.tool, Tool::Text);
+        assert_eq!(c.editor.style().color(), Color(245, 180, 40));
+        assert_eq!(c.tool_profiles.text_font.font_size(), 21.);
+        drop(c);
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(20, 80));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(20, 80));
+        SetWindowTextW(GetFocus(), windows::core::w!("Sample")).unwrap();
+        text_input::inline::finish(hwnd, &f.state, true).unwrap();
+        let mut c = f.state.canvas.borrow_mut();
+        assert_eq!(c.editor.elements().len(), 1);
+        let stroke = &c.editor.elements()[0];
+        let label = stroke.text.as_ref().unwrap();
+        assert_eq!(label.content(), "Sample");
+        assert_eq!(
+            (label.family(), label.font_size(), label.bold()),
+            ("Segoe UI", 21., false)
+        );
+        assert_eq!(stroke.color, Color(245, 180, 40));
+        c.editor.set_style(before);
+        c.tool_profiles.text_font =
+            crate::text_annotation::TextFont::new("Consolas", 32., true).unwrap();
+        let stamp = c.editor.document_stamp();
+        drop(c);
+        refresh(&f.state);
+        toggle();
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(28, 86));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(72, 106));
+        assert!(f.state.inline_text.borrow().is_none());
+        let c = f.state.canvas.borrow();
+        assert!(stamp.matches(&c.editor));
+        assert_eq!(c.editor.style().color(), Color(245, 180, 40));
+        assert_eq!(c.tool_profiles.text_font.family(), "Segoe UI");
+        assert_eq!(c.tool_profiles.text_font.font_size(), 21.);
+        assert!(!c.tool_profiles.text_font.bold());
+        drop(c);
+        // With a label present sample only the composed crop, not the whole image.
+        f.state.canvas.borrow_mut().editor.set_style(before);
+        refresh(&f.state);
+        toggle();
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(18, 12));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(144, 44));
+        let c = f.state.canvas.borrow();
+        assert_eq!(c.editor.style().color(), Color(245, 180, 40));
+        assert!(stamp.matches(&c.editor));
+        drop(c);
+        toggle();
+        SendMessageW(hwnd, WM_LBUTTONDOWN, None, p(174, 12));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, p(277, 44));
+        let c = f.state.canvas.borrow();
+        assert_eq!(c.editor.style().color(), Color(245, 180, 40));
+        assert_eq!(c.tool_profiles.text_font.font_size(), 21.);
+        assert!(!c.text_sample_armed && f.state.inline_text.borrow().is_none());
+        assert!(stamp.matches(&c.editor));
+    });
+}
+
+#[test]
 fn callout_peer_tool_three_stage_workflow_colors_curve_and_alignment_roundtrip() {
     desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = desktop::Apartment::new().unwrap();

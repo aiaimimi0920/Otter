@@ -1,4 +1,4 @@
-//! Pure Direct2D `16x16` DIP vector icons for the 38 DIP Tutorial Capture floating capsule.
+//! Direct2D `16x16` DIP icons for Tutorial Capture.
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ impl HudButton {
         Self::Cancel,
     ];
 
-    pub(super) fn tooltip_key(self, is_window: bool, is_focus: bool, paused: bool) -> &'static str {
+    pub(super) fn label_key(self, is_window: bool, is_focus: bool, paused: bool) -> &'static str {
         match self {
             Self::Scope => {
                 if is_window {

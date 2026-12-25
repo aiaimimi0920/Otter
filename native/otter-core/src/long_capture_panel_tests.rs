@@ -2,6 +2,80 @@
 use super::*;
 
 #[test]
+fn scrolling_back_between_two_fixed_rails_advances_the_left_branch_viewport() {
+    let cancel = AtomicBool::new(false);
+    let sample = |left: i32, scroll: i32| {
+        let mut pixels = Vec::new();
+        for y in 0..240 {
+            for x in left..left + 320 {
+                let row = if (96..252).contains(&x) {
+                    y + scroll
+                } else {
+                    y
+                };
+                pixels.extend_from_slice(&board_pixel(500 + x, 500 + row));
+                pixels.push(255);
+            }
+        }
+        Frame::new(320, 240, pixels.into()).unwrap()
+    };
+    for mode in [LongCaptureMode::Auto1D, LongCaptureMode::Panoramic2D] {
+        let prefs = LongCapturePrefs {
+            last_mode: mode,
+            ..Default::default()
+        };
+        let mut s = PanoramicSession::new(sample(96, 0), prefs, OutputTarget::Document).unwrap();
+        for scroll in [60, 120, 180, 240, 300] {
+            assert_eq!(
+                s.append_on_axis(sample(96, scroll), (0, 0), Some(Axis::Vertical), &cancel)
+                    .unwrap(),
+                SpatialAppend::Added {
+                    x: 0,
+                    y: scroll.into()
+                }
+            );
+        }
+        for left in [64, 32, 0] {
+            assert_eq!(
+                s.append_on_axis(sample(left, 300), (-32, 0), Some(Axis::Horizontal), &cancel)
+                    .unwrap(),
+                SpatialAppend::Added {
+                    x: i64::from(left - 96),
+                    y: 300
+                }
+            );
+        }
+        // A real ticker inside that same middle column must still stay put.
+        let mut animated = sample(0, 300).bytes().to_vec();
+        let shifted = sample(0, 260);
+        let card = 60 * 320 * 4..180 * 320 * 4;
+        animated[card.clone()].copy_from_slice(&shifted.bytes()[card]);
+        let paused = Frame::new(320, 240, animated.into()).unwrap();
+        assert_eq!(
+            s.append_on_axis(paused, (0, 0), Some(Axis::Vertical), &cancel)
+                .unwrap(),
+            SpatialAppend::Duplicate
+        );
+        assert_eq!((s.position(), s.frame_count()), ((-96, 300), 9));
+        for scroll in [260, 201, 135, 75, 0] {
+            assert_eq!(
+                s.append_on_axis(sample(0, scroll), (0, 0), Some(Axis::Vertical), &cancel)
+                    .unwrap(),
+                SpatialAppend::Added {
+                    x: -96,
+                    y: scroll.into()
+                },
+                "{mode:?} at {scroll}"
+            );
+            assert_eq!(
+                s.preview_minimap(&cancel).unwrap().active_viewport,
+                (-96, scroll.into(), 320, 240)
+            );
+        }
+    }
+}
+
+#[test]
 fn vertical_navigation_on_a_horizontal_branch_rejects_lateral_paint_and_keeps_holes() {
     let cancel = AtomicBool::new(false);
     let sample = |x, y| crop_world(500 + x, 500 + y, 160, 120);
@@ -52,6 +126,15 @@ fn vertical_navigation_on_a_horizontal_branch_rejects_lateral_paint_and_keeps_ho
                 assert!(
                     matches!(late_pan, SpatialAppend::Rejected(_)),
                     "{mode:?}: {late_pan:?}"
+                );
+                // The wheel finally paints 36px while preparing a 24px crop
+                // step. The combined 60px is a perfect but invalid match.
+                let mixed = s
+                    .append_on_axis(sample(170, 60), (0, -24), Some(axis), &cancel)
+                    .unwrap();
+                assert!(
+                    matches!(mixed, SpatialAppend::Rejected(_)),
+                    "{mode:?}: {mixed:?}"
                 );
                 assert_eq!((s.position(), s.frame_count()), ((170, 120), n + 1));
             }
@@ -192,9 +275,37 @@ fn only_visible_document_pixels_can_replace_a_large_panel() {
     let original = s.compose(&cancel).unwrap();
     assert_eq!(sample(&original, 55), [1, 250, 30]);
     s.set_sticky_enabled(true);
-    let filtered = s.compose(&cancel).unwrap();
+    let (filtered, missing) = s
+        .raster(&cancel)
+        .unwrap()
+        .compose_with_missing(&cancel)
+        .unwrap();
+    assert!(missing > 0);
     assert_eq!(sample(&filtered, 55), board_pixel(160, 55), "exposed");
     assert_eq!(sample(&filtered, 120), [1, 250, 30], "never exposed");
+    let map = s.preview_minimap(&cancel).unwrap();
+    assert!(map.exposure.active_pending > 0 && map.coverage_pct < 100 && !map.has_holes);
+    assert!(map.image.pixels.chunks_exact(4).all(|p| p[3] == 255));
+    for y in [48, 72, 96, 120, 144, 168] {
+        assert_eq!(
+            s.append(panel_frame(0, y, rect, true), &cancel).unwrap(),
+            SpatialAppend::Added { x: 0, y: y.into() }
+        );
+    }
+    let map = s.preview_minimap(&cancel).unwrap();
+    assert_eq!((map.coverage_pct, map.exposure.pending), (100, 0));
+    assert_eq!(
+        s.raster(&cancel)
+            .unwrap()
+            .compose_with_missing(&cancel)
+            .unwrap()
+            .1,
+        0
+    );
+    assert_eq!(
+        sample(&s.compose(&cancel).unwrap(), 120),
+        board_pixel(160, 120)
+    );
 }
 
 #[test]

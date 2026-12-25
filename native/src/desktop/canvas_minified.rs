@@ -11,6 +11,8 @@ pub(in crate::desktop) struct Presentation {
     views: Views,
     size: Size,
     stamp: crate::editor::DocumentStamp,
+    // Window-local intent only: opening a saved miniature never opens an editor.
+    pub(in crate::desktop) restore_strip: bool,
 }
 
 impl Presentation {
@@ -103,6 +105,7 @@ impl Presentation {
             views,
             size,
             stamp: editor.document_stamp(),
+            restore_strip: false,
         })
     }
 

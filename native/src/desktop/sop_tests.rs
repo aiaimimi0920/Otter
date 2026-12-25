@@ -83,7 +83,7 @@ fn sop_shortcut_policy_registers_unbound_capture_tutorial() {
 
 #[test]
 fn sop_capture_hud_is_non_activating_and_capture_excluded() {
-    unsafe {
+    super::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut hud =
             sop_capture_hud::create_hud(StepCaptureScope::Window, StepCropMode::Focus).unwrap();
         let ex = GetWindowLongPtrW(hud.hwnd, GWL_EXSTYLE) as u32;
@@ -94,7 +94,7 @@ fn sop_capture_hud_is_non_activating_and_capture_excluded() {
         GetWindowDisplayAffinity(hud.hwnd, &mut affinity).unwrap();
         assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
         sop_capture_hud::destroy_hud(&mut hud);
-    }
+    });
 }
 
 #[test]
@@ -140,27 +140,30 @@ fn sop_long_image_bakes_headings_notes_and_rejects_missing_steps() {
 
 #[test]
 fn sop_review_window_cleans_up_temp_directory_on_close() {
-    let dir = std::env::temp_dir().join(format!("otter-sop-cleanup-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let sentinel = dir.join("step-01.png");
-    std::fs::write(&sentinel, b"temp").unwrap();
-    assert!(dir.exists());
+    super::workspace_window_fixture::with_private_input_desktop(|| {
+        let dir = std::env::temp_dir().join(format!("otter-sop-cleanup-test-{:?}", unsafe {
+            windows::Win32::System::Com::CoCreateGuid().unwrap()
+        }));
+        std::fs::create_dir(&dir).unwrap();
+        let sentinel = dir.join("step-01.png");
+        std::fs::write(&sentinel, b"temp").unwrap();
+        assert!(dir.exists());
 
-    let mut doc = SopDocument::new("Cleanup Check");
-    doc.push(
-        "Click OK",
-        "",
-        "step-01.png",
-        (64, 64),
-        (10, 10),
-        None,
-        StepCropMode::Focus,
-    );
-    unsafe {
-        let hwnd = sop_review_window::open(doc, dir.clone());
-        assert!(hwnd.is_some());
-        sop_review_window::shutdown();
-    }
-    assert!(!dir.exists(), "SOP temp directory must be removed on close");
+        let mut doc = SopDocument::new("Cleanup Check");
+        doc.push(
+            "Click OK",
+            "",
+            "step-01.png",
+            (64, 64),
+            (10, 10),
+            None,
+            StepCropMode::Focus,
+        );
+        unsafe {
+            let hwnd = sop_review_window::open(doc, dir.clone());
+            assert!(hwnd.is_some());
+            sop_review_window::shutdown();
+        }
+        assert!(!dir.exists(), "SOP temp directory must be removed on close");
+    });
 }

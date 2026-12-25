@@ -48,6 +48,9 @@ impl State {
     }
     pub fn set_panoramic_prefs(&self, prefs: otter_core::wave3_prefs::LongCapturePrefs) {
         self.nav.clear();
+        if let Some(map) = self.minimap.borrow_mut().as_mut() {
+            map.detail = None;
+        }
         self.panoramic_prefs.set(Some(prefs));
     }
     pub fn can_navigate(&self) -> bool {
@@ -61,6 +64,25 @@ impl State {
     }
     pub fn verify_navigation(&self) {
         self.schedule.borrow_mut().verify_navigation(Instant::now());
+    }
+    // A return step can be projected immediately on the current map. Keep
+    // its pixels, coverage, crop and frame_count together until Preview;
+    // never project a newly expanded envelope using the old scale/origin.
+    fn advance_viewport(&self, x: i64, y: i64) -> bool {
+        let mut map = self.minimap.borrow_mut();
+        let Some(mm) = map.as_mut() else { return false };
+        let (old_x, old_y, w, h) = mm.active_viewport;
+        let (width, height) = mm.envelope_size;
+        if (x, y) == (old_x, old_y)
+            || x < mm.image.x
+            || y < mm.image.y
+            || x - mm.image.x + i64::from(w) > i64::from(width)
+            || y - mm.image.y + i64::from(h) > i64::from(height)
+        {
+            return false;
+        }
+        mm.active_viewport = (x, y, w, h);
+        true
     }
     pub fn enabled(&self) -> bool {
         self.enabled
@@ -183,6 +205,10 @@ unsafe fn receive(hwnd: HWND, input: &Input, wheel: hook::Wheel) {
 }
 pub(super) unsafe fn finish(hwnd: HWND, input: &Input) {
     input.recording.nav.clear();
+    // Return the optional high-resolution lease before the composer reserves output.
+    if let Some(map) = input.recording.minimap.borrow_mut().as_mut() {
+        map.detail = None;
+    }
     let pending = input
         .recording
         .hook
@@ -278,6 +304,16 @@ pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completio
         | Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Added { .. })) => {
             state.preview_due.set(true);
             state.schedule.borrow_mut().completed(Instant::now());
+            if let Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Added {
+                x,
+                y,
+            })) = completion
+            {
+                if state.running() && !input.finish.pending() && state.advance_viewport(*x, *y) {
+                    // Release the map borrow before entering synchronous Win32 paint.
+                    overlay::refresh(hwnd);
+                }
+            }
         }
         Completion::Append(Ok(Append::Duplicate))
         | Completion::SpatialAppend(Ok(crate::long_capture::SpatialAppend::Duplicate)) => {
@@ -285,7 +321,13 @@ pub(super) unsafe fn completed(hwnd: HWND, input: &Input, completion: &Completio
         }
         Completion::Preview(Err(crate::long_capture::Error::UnconfirmedEdges)) => {}
         Completion::Compose(Ok(_)) | Completion::SpatialCompose(Ok(_)) => state.cancel(),
-        Completion::Preview(Ok(_))
+        Completion::PanoramicPreview(Ok(mm))
+            if mm.exposure.active_pending > 0 && state.nav.observing_axis().is_none() =>
+        {
+            state.schedule.borrow_mut().observe_gap(Instant::now())
+        }
+        Completion::Prepared(_)
+        | Completion::Preview(Ok(_))
         | Completion::SpatialPreview(Ok(_))
         | Completion::PanoramicPreview(_) => {}
         _ => state.stop(),
@@ -296,6 +338,12 @@ pub(super) unsafe fn drive(hwnd: HWND, input: &Input) {
     drive_with_timer(hwnd, input, |delay| {
         SetTimer(Some(hwnd), TIMER, delay, None) != 0
     });
+}
+pub(super) unsafe fn request_detail(hwnd: HWND, input: &Input) {
+    input.recording.preview_due.set(true);
+    if !input.job.borrow().is_pending() {
+        drive(hwnd, input);
+    }
 }
 unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> bool) {
     // The UI owns one desired snapshot. Merge clicks while a sample is in
@@ -317,7 +365,11 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
                 );
                 return;
             }
-            input.recording.preview_due.set(false);
+            // A slider release coalesced behind this preference change still
+            // needs a preview at the new dimensions.
+            if !input.recording.nav.zoom.changed() {
+                input.recording.preview_due.set(false);
+            }
             waiting(hwnd, input);
         }
     }
@@ -330,7 +382,8 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
         && !input.job.borrow().is_pending()
         && input.recording.preview_due.replace(false)
     {
-        let queued = input.job.borrow_mut().preview();
+        let zoom = &input.recording.nav.zoom;
+        let queued = input.job.borrow_mut().preview_zoom(zoom.request());
         if queued.is_ok() {
             waiting(hwnd, input);
         } else {

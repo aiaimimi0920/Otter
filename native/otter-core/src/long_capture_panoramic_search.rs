@@ -138,6 +138,169 @@ fn vote_lines(old: &[u64], new: &[u64], vertical: bool, votes: &mut HashMap<Offs
     }
 }
 
+type Runs = HashMap<i64, (i64, i64, u32)>;
+
+// Only one-to-one scanlines establish reading order, never a repeated glyph.
+fn distinctive_runs(
+    a: &Frame,
+    b: &Frame,
+    vertical: bool,
+    delta: i64,
+    prior: Option<&Frame>,
+    known: bool,
+    cancel: &AtomicBool,
+) -> Result<(Runs, u32), Error> {
+    // The wrapped part can travel farther than the 65% search radius, so
+    // an absent opposite peak does not rule out crossed runs.
+    let (n, stride, tracks) = moving_tracks(a, b, vertical);
+    if tracks.len() < 4 || (tracks.len() > 36 && !known) {
+        return Ok((Runs::new(), 0));
+    }
+    let old = scanlines(a, n, stride, &tracks, cancel)?;
+    let new = scanlines(b, n, stride, &tracks, cancel)?;
+    let unique = |lines: &[u64]| {
+        let mut map = HashMap::new();
+        for (i, &key) in lines.iter().enumerate() {
+            if key != 0 {
+                map.entry(key).and_modify(|p| *p = -1).or_insert(i as i64);
+            }
+        }
+        map
+    };
+    let previous = unique(&old);
+    let mut runs = HashMap::new();
+    let mut stationary = 0;
+    for (key, y) in unique(&new) {
+        let Some(&x) = previous.get(&key) else {
+            continue;
+        };
+        if x < 0 || y < 0 {
+            continue;
+        }
+        if x == y {
+            // The leading strip should be new. Distinctive ink there that
+            // moved last time but now stays put is not a fixed toolbar,
+            // even if the ticker happens to match the last scroll speed.
+            if !(0..i64::from(n)).contains(&(y + delta)) {
+                if let Some(prior) = prior {
+                    let start = y as usize * stride as usize;
+                    if tracks.iter().any(|&t| {
+                        let i = start + t;
+                        prior.bytes()[i..i + 3] != a.bytes()[i..i + 3]
+                    }) {
+                        stationary += 1;
+                    }
+                }
+            }
+            continue;
+        }
+        let (lo, hi, count) = runs.entry(x - y).or_insert((x, x, 0));
+        *lo = (*lo).min(x);
+        *hi = (*hi).max(x);
+        *count += 1;
+    }
+    // Both the candidate and its counterexample need independent rows.
+    runs.retain(|_, r| r.2 >= 8);
+    Ok((runs, stationary))
+}
+
+fn crossed(runs: &Runs, delta: i64, lo: i64, hi: i64) -> bool {
+    runs.iter().any(|(&other, &(first, last, _))| {
+        other.signum() != delta.signum()
+            && ((last < lo && first - other > hi - delta)
+                || (first > hi && last - other < lo - delta))
+    })
+}
+
+// A rolling feed may occupy the entire overlap of a short crop. Even a
+// perfect SAD match then follows the feed. A veto requests another
+// observation, never a dead-reckoned offset.
+pub(super) fn local_motion(
+    a: &Frame,
+    b: &Frame,
+    p: Offset,
+    search: Search,
+    cancel: &AtomicBool,
+) -> Result<bool, Error> {
+    if search.movement != (0, 0) || (p.0 == 0) == (p.1 == 0) {
+        return Ok(false);
+    }
+    let vertical = p.0 == 0;
+    let delta = p.0 + p.1;
+    let n = if vertical { a.height } else { a.width };
+    let (runs, stationary) = distinctive_runs(
+        a,
+        b,
+        vertical,
+        delta,
+        search.prior,
+        search.animation.is_some(),
+        cancel,
+    )?;
+    let Some(&(lo, hi, _)) = runs.get(&delta) else {
+        return Ok(false);
+    };
+    if stationary >= 8 {
+        return Ok(true);
+    }
+    if let Some(rect) = search.animation.filter(|_| search.velocity != p) {
+        let (start, end) = if vertical {
+            (rect.y, rect.end_y)
+        } else {
+            (rect.x, rect.end_x)
+        };
+        let advance = if vertical {
+            search.velocity.1
+        } else {
+            search.velocity.0
+        };
+        // A short run straddling the last newly exposed strip might be
+        // the continuation of a clipped ticker. Don't extend that guess
+        // over a run spanning most of the overlap with independent ink.
+        let short = (hi - lo + 1) * 3 < (i64::from(n) - delta.abs()) * 2;
+        let extends_left = short && advance < 0 && start <= -advance;
+        let extends_right = short && advance > 0 && end >= i64::from(n) - advance;
+        if lo < end && hi >= start && (lo >= start || extends_left) && (hi < end || extends_right) {
+            return Ok(true);
+        }
+    }
+    Ok(crossed(&runs, delta, lo, hi))
+}
+
+// During a retry a second rotation can push the wrapped part out of view.
+// Remember only the contradicted interval in the last accepted frame.
+pub(in crate::long_capture) fn retry_strip(
+    a: &Frame,
+    b: &Frame,
+    axis: Axis,
+    cancel: &AtomicBool,
+) -> Result<Option<carousel::Rect>, Error> {
+    let vertical = axis == Axis::Vertical;
+    let (runs, _) = distinctive_runs(a, b, vertical, 0, None, true, cancel)?;
+    // Bound the pairwise check even for unrelated, shuffled input.
+    if runs.len() > 16 {
+        return Ok(None);
+    }
+    let (w, h) = (i64::from(a.width), i64::from(a.height));
+    let (mut start, mut end) = (w.max(h), 0);
+    for (&d, &(lo, hi, _)) in &runs {
+        if crossed(&runs, d, lo, hi) {
+            start = start.min(lo);
+            end = end.max(hi + 1);
+        }
+    }
+    if start >= end {
+        return Ok(None);
+    }
+    let pad = (if vertical { h } else { w }) / 16;
+    let (x, y, end_x, end_y) = if vertical {
+        (0, start - pad, w, end + pad)
+    } else {
+        (start - pad, 0, end + pad, h)
+    };
+    Ok(Some(carousel::Rect { x, y, end_x, end_y }))
+}
+
 // When a list docks mid-scroll the two columns have different translations.
 // Require a distinct body peak; a repeated text line alone is not a match.
 pub(super) fn body_shift(

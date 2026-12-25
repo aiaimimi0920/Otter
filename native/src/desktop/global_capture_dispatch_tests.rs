@@ -39,6 +39,44 @@ unsafe fn trigger(hwnd: HWND, state: &State, start: impl FnOnce(usize)) {
     );
 }
 #[test]
+fn tutorial_hotkey_dispatches_without_a_primary_binding_but_not_when_suppressed_or_stale() {
+    use crate::desktop::{capture_input::TUTORIAL, shortcut_registry};
+    unsafe {
+        let window = window();
+        let state = State::new(None, false).unwrap();
+        let mut slots = [None; crate::shortcut_policy::GLOBAL.len()];
+        let chord = crate::shortcut_policy::Chord {
+            key: b'9',
+            modifiers: crate::shortcut_policy::CTRL,
+        };
+        assert_eq!(crate::shortcut_policy::GLOBAL[14].0, "capture.tutorial");
+        slots[14] = Some((998, chord));
+        shortcut_registry::fixture_attached(&state, slots);
+        assert!(!state.global_capture.get());
+        let trigger = || {
+            let mut fired = None;
+            dispatch_with(
+                window.0,
+                &state,
+                WM_HOTKEY,
+                WPARAM(998),
+                LPARAM(((u32::from(chord.key) << 16) | MOD_CONTROL.0) as isize),
+                |command| fired = Some(command),
+            );
+            fired
+        };
+        assert_eq!(trigger(), Some(TUTORIAL));
+        state.shortcut_host.suppressed.set(true);
+        assert_eq!(trigger(), None);
+        state.shortcut_host.suppressed.set(false);
+        state.capture_active.set(true);
+        assert_eq!(trigger(), None);
+        state.capture_active.set(false);
+        shortcut_registry::close(window.0, &state);
+        assert_eq!(trigger(), None);
+    }
+}
+#[test]
 fn live_hotkey_dispatches_live_only_and_pending_request_prevents_a_second_selection() {
     unsafe {
         let window = window();

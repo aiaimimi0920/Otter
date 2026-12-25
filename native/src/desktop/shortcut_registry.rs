@@ -123,6 +123,12 @@ pub(super) fn fixture_bindings(state: &State) {
     state.shortcut_host.actual.set(fixture_defaults());
 }
 #[cfg(test)]
+pub(super) fn fixture_attached(state: &State, slots: Slots) {
+    state.shortcut_host.fixture.set(true);
+    state.shortcut_host.attached.set(true);
+    state.shortcut_host.actual.set(slots);
+}
+#[cfg(test)]
 pub(super) fn fixture_defaults() -> Slots {
     std::array::from_fn(|i| {
         if i >= 3 {

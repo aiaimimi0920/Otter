@@ -95,6 +95,7 @@ pub(in crate::desktop) const TEXT_ALIGN_V: u16 = 40;
 pub(in crate::desktop) const CROP_SEAM_HINT: u16 = 44;
 pub(in crate::desktop) const CROP_FILL_MODE: u16 = 45;
 pub(in crate::desktop) const SPOT_BLUR: u16 = 46;
+pub(in crate::desktop) const TEXT_SAMPLE: u16 = 53;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,
@@ -205,6 +206,22 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         }
         MenuTarget::capture(&c)
     };
+    if id == TEXT_SAMPLE {
+        if !super::pin_palette_source::Source::display_available(state) {
+            return Ok(());
+        }
+        if state.inline_text.borrow().is_some() {
+            super::text_input::inline::finish(owner, state, true)?;
+        }
+        if state.lifetime.owns(owner) && super::display_snapshot::ready(state) {
+            let mut c = state.canvas.borrow_mut();
+            if c.tool == crate::editor::Tool::Text && !c.tool_profiles.callout && !c.crop_mode {
+                c.text_sample_armed = !c.text_sample_armed;
+            }
+        }
+        refresh(state);
+        return Ok(());
+    }
     if translation_hud::handles(id) {
         return translation_hud::execute(owner, state, id);
     }
@@ -269,7 +286,7 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
     finish(owner, state, id)
 }
 
-unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
+pub(super) unsafe fn finish(owner: HWND, state: &State, id: u16) -> Result<()> {
     if state.lifetime.owns(owner) {
         if !translation_hud::handles(id)
             && !multi::handles(id)

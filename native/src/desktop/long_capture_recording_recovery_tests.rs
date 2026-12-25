@@ -53,6 +53,171 @@ fn panoramic_capacity_stops_sampling_and_keeps_the_last_trusted_pixels() {
 }
 
 #[test]
+fn bottom_then_three_left_pans_and_late_up_wheel_never_move_the_crop_up() {
+    #[derive(Clone, Copy, Debug)]
+    enum Paint {
+        ThirdSample,
+        DuringPan,
+        Timeout,
+    }
+    struct Page {
+        paint: Paint,
+        wheels: Arc<AtomicUsize>,
+        pans: Arc<AtomicUsize>,
+        x: i32,
+        y: i32,
+        scroll: i32,
+        pending: (i32, i32),
+        returning: bool,
+        observed: usize,
+    }
+    impl Page {
+        fn pixels(&self, dx: i32, dy: i32) -> Frame {
+            frame((self.x + dx) as u32, (self.y + self.scroll + dy) as u32)
+        }
+    }
+    impl CaptureSource for Page {
+        fn can_move(&self) -> bool {
+            true
+        }
+        fn navigate(
+            &mut self,
+            axis: Axis,
+            forward: bool,
+            _: &AtomicBool,
+        ) -> std::result::Result<Frame, String> {
+            self.wheels.fetch_add(1, Ordering::AcqRel);
+            match (axis, forward) {
+                (Axis::Vertical, true) => self.scroll = 8,
+                (Axis::Horizontal, false) => {}
+                (Axis::Vertical, false) => {
+                    self.returning = true;
+                    if matches!(self.paint, Paint::Timeout) {
+                        return Err(long_capture_source::scroll::DELIVERY_FAILED.into());
+                    }
+                }
+                _ => panic!("unexpected direction"),
+            }
+            Ok(self.pixels(0, 0))
+        }
+        fn capture(
+            &mut self,
+            mode: CaptureMode,
+            _: &AtomicBool,
+        ) -> std::result::Result<Frame, String> {
+            assert_eq!(mode, CaptureMode::Current);
+            if self.returning {
+                self.observed += 1;
+                if self.observed >= 2 && !matches!(self.paint, Paint::DuringPan) {
+                    self.scroll = 0;
+                }
+            }
+            Ok(self.pixels(0, 0))
+        }
+        fn prepare_move(
+            &mut self,
+            step: (i32, i32),
+            _: &AtomicBool,
+        ) -> std::result::Result<Frame, String> {
+            if self.returning {
+                assert!(
+                    matches!(self.paint, Paint::DuringPan),
+                    "premature crop: {:?}",
+                    self.paint
+                );
+                self.scroll = 0;
+            }
+            self.pending = step;
+            Ok(self.pixels(step.0, step.1))
+        }
+        fn finish_move(&mut self, accepted: bool) {
+            if accepted {
+                self.x += self.pending.0;
+                self.y += self.pending.1;
+                self.pans.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+    for paint in [Paint::ThirdSample, Paint::DuringPan, Paint::Timeout] {
+        let mut input = manual_input();
+        let r = Region {
+            left: 64,
+            top: 64,
+            width: 32,
+            height: 48,
+        };
+        let wheels = Arc::new(AtomicUsize::new(0));
+        let pans = Arc::new(AtomicUsize::new(0));
+        let page = Page {
+            paint,
+            wheels: wheels.clone(),
+            pans: pans.clone(),
+            x: r.left,
+            y: r.top,
+            scroll: 0,
+            pending: (0, 0),
+            returning: false,
+            observed: 0,
+        };
+        input.movement = movement::State::new(r);
+        input.recording = State::new(Some(long_capture_source::scroll::Target::synthetic_bounds(
+            r,
+        )))
+        .with_panoramic(Default::default());
+        input.recording.preview_due.set(false);
+        *input.job.borrow_mut() = SessionJob::start_panoramic_for(
+            page.pixels(0, 0),
+            page,
+            Default::default(),
+            OutputTarget::Document,
+        )
+        .unwrap();
+        unsafe {
+            let window = hidden(&input);
+            for id in [111, 111, 109, 109, 109] {
+                command(window.0, id);
+                pump(window.0, &input);
+            }
+            let bottom = Region {
+                left: 46,
+                top: 73,
+                ..r
+            };
+            assert_eq!(input.movement.region(), bottom);
+            assert_eq!(
+                input.job.borrow().snapshot().spatial_position,
+                Some((-18, 17))
+            );
+            command(window.0, 108);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while input.job.borrow().snapshot().spatial_position != Some((-18, 9)) {
+                super::super::super::handle(window.0, WM_TIMER, WPARAM(TIMER), LPARAM(0));
+                assert_eq!(input.movement.region(), bottom, "{paint:?}");
+                assert!(
+                    input.recording.running() && Instant::now() < deadline,
+                    "{paint:?}"
+                );
+            }
+            pump(window.0, &input);
+            assert_eq!(input.movement.region(), bottom, "{paint:?}");
+            assert_eq!(wheels.load(Ordering::Acquire), 6, "{paint:?}");
+            assert_eq!(pans.load(Ordering::Acquire), 4, "{paint:?}");
+            assert_eq!(input.job.borrow().snapshot().frame_count, 7);
+            assert_eq!(
+                input
+                    .recording
+                    .minimap
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .active_viewport,
+                (-18, 9, 32, 48)
+            );
+        }
+    }
+}
+
+#[test]
 fn panoramic_wheel_timeout_discards_queued_steps_and_resumes_passive_capture() {
     check_wheel_recovery(true, None, false);
     check_wheel_recovery(true, Some(Axis::Horizontal), false);

@@ -1,7 +1,7 @@
 //! Freeze only thread-safe backdrop/glyph data. Export never consumes the HUD or an EDIT control.
 use super::{
     image::Image,
-    translation_blocks::Blocks,
+    translation_blocks::{Block, Blocks},
     translation_layer_paint as paint,
     translation_overrides::{Mode, TranslationOverrides},
 };
@@ -93,6 +93,29 @@ pub(super) struct Theme {
     pub(super) ink: Rgb,
 }
 
+impl Rendered {
+    fn new(
+        item: &Block,
+        ink: Rgb,
+        edit: Option<&str>,
+        source: Option<Arc<paint::raster::Source>>,
+    ) -> Result<Arc<Self>> {
+        let text = edit.unwrap_or(&item.machine);
+        // Unedited OCR has no glyph pass; the image is the authoritative render.
+        let painted = if source.is_some() && edit.is_none() {
+            ""
+        } else {
+            text
+        };
+        Ok(Arc::new(Self {
+            text: text.into(),
+            glyphs: Arc::new(paint::Glyphs::fit(
+                item.rect, item.lines, ink, painted, source,
+            )?),
+        }))
+    }
+}
+
 impl Data {
     pub(super) fn prepare(
         image: &Image,
@@ -129,14 +152,28 @@ impl Data {
         let lease = pixels::reserve(image.pixels.len()).ok_or(E_OUTOFMEMORY)?;
         let mut base = image.pixels.to_vec();
         let mut theme = Vec::with_capacity(blocks.items.len());
+        let mut rendered = Vec::with_capacity(blocks.items.len());
         let frost = overrides.is_some_and(|o| o.mode() == Mode::FrostedOverlay);
         for item in &blocks.items {
             check()?;
-            if blocks.ocr_only && overrides.and_then(|o| o.edit(item.index)).is_none() {
-                theme.push(Theme {
-                    paper: [15, 23, 42],
-                    ink: [247, 248, 239],
-                });
+            let edit = overrides.and_then(|o| o.edit(item.index));
+            if blocks.ocr_only {
+                // Always measure the untouched source. Inpainting estimates a
+                // translation palette, not the color of this OCR line.
+                let r = item.rect;
+                let (paper, ink) = otter_core::native_ocr_scene::sample_rect_colors(
+                    image.width,
+                    image.height,
+                    &image.pixels,
+                    [r.x, r.y, r.width, r.height].map(|v| v as f64),
+                );
+                let source = paint::raster::Source::new(image, blocks, item, paper, ink, frost);
+                let row = Rendered::new(item, ink, edit, Some(Arc::new(source)))?;
+                if edit.is_some() {
+                    row.glyphs.bake_ocr(&mut base)?;
+                }
+                theme.push(Theme { paper, ink });
+                rendered.push(row);
                 continue;
             }
             let patch = inpaint_block(&image.pixels, (image.width, image.height), item.rect, frost)
@@ -146,20 +183,20 @@ impl Data {
                 paper: patch.background,
                 ink: patch.ink,
             });
+            rendered.push(Rendered::new(item, patch.ink, edit, None)?);
         }
-        let mut result = Self {
+        check()?;
+        Ok(Self {
             base: Image {
                 width: image.width,
                 height: image.height,
                 pixels: pixels::Pixels::from_reserved(base, lease),
             },
             theme: Arc::new(theme),
-            blocks: Vec::new(),
+            blocks: rendered,
             map,
             identity: Arc::new(()),
-        };
-        result.blocks = result.layout(blocks, overrides, &check)?;
-        Ok(result)
+        })
     }
 
     pub(super) fn restyle(
@@ -167,44 +204,24 @@ impl Data {
         blocks: &Blocks,
         overrides: Option<&TranslationOverrides>,
     ) -> Result<Self> {
-        Ok(Self {
-            base: self.base.clone(),
-            theme: self.theme.clone(),
-            map: self.map,
-            blocks: self.layout(blocks, overrides, &|| Ok(()))?,
-            identity: Arc::new(()),
-        })
-    }
-
-    #[inline(never)]
-    fn layout(
-        &self,
-        blocks: &Blocks,
-        overrides: Option<&TranslationOverrides>,
-        check: &dyn Fn() -> Result<()>,
-    ) -> Result<Vec<Arc<Rendered>>> {
+        debug_assert!(!blocks.ocr_only);
         let mut out = Vec::with_capacity(blocks.items.len().min(self.theme.len()));
         for (position, (item, theme)) in blocks.items.iter().zip(self.theme.iter()).enumerate() {
-            check()?;
             let edit = overrides.and_then(|o| o.edit(item.index));
-            if blocks.ocr_only && edit.is_none() {
-                out.push(Arc::new(Rendered {
-                    text: item.machine.clone(),
-                    glyphs: Arc::new(paint::Glyphs::fit(item.rect, item.lines, theme.ink, "")?),
-                }));
-                continue;
-            }
             let text = edit.unwrap_or(&item.machine);
             if let Some(old) = self.blocks.get(position).filter(|r| r.text == text) {
                 out.push(old.clone());
                 continue;
             }
-            out.push(Arc::new(Rendered {
-                text: text.into(),
-                glyphs: Arc::new(paint::Glyphs::fit(item.rect, item.lines, theme.ink, text)?),
-            }));
+            out.push(Rendered::new(item, theme.ink, edit, None)?);
         }
-        Ok(out)
+        Ok(Self {
+            base: self.base.clone(),
+            theme: self.theme.clone(),
+            map: self.map,
+            blocks: out,
+            identity: Arc::new(()),
+        })
     }
 
     pub(super) fn theme(&self, position: usize) -> Theme {

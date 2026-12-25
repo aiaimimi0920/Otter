@@ -18,10 +18,14 @@ use windows::{
 };
 pub(super) struct Views {
     items: Vec<(Visual, RefCell<Presentation>)>,
+    // Only the host can append an input-only OCR projection after these surfaces.
+    projected: usize,
     target: Cell<usize>,
     valid: Cell<bool>,
     in_image_translation: Cell<bool>,
     press: RefCell<Option<input::Press>>,
+    // Scoped to this exact projection; a refreshed recognition never inherits a click.
+    pub(super) ocr_click: Cell<Option<super::extension_input::OcrClick>>,
     regions: RefCell<Vec<crate::surface_clip::Rect>>,
     size: Cell<[f32; 2]>,
     language: Cell<crate::ui_text::DisplayLanguage>,
@@ -44,17 +48,32 @@ impl Views {
             items.push((visual, RefCell::new(presentation)));
         }
         let mut views = Self {
+            projected: items.len(),
             items,
             target: Cell::new(0),
             valid: Cell::new(true),
             in_image_translation: Cell::new(false),
             press: RefCell::new(None),
+            ocr_click: Cell::new(None),
             regions: RefCell::new(Vec::new()),
             size: Cell::new(unit_size),
             language: Cell::new(language),
         };
         *views.regions.get_mut() = views.build_regions();
         Ok(views)
+    }
+    pub(super) fn retain_ocr_rows(
+        &mut self,
+        canvas: &Canvas,
+        layer: &super::translation_layer::Layer,
+    ) -> Result<()> {
+        let Some(v) = super::local_ocr_inline::untouched_rows(canvas, layer) else {
+            return Ok(());
+        };
+        let p = locale::prepare(&v, self.size.get(), self.language.get())?;
+        self.items.push((v, RefCell::new(p)));
+        *self.regions.get_mut() = self.build_regions();
+        Ok(())
     }
     fn resize(&self, unit_size: [f32; 2]) -> Result<()> {
         let previous = self.size.get();
@@ -102,8 +121,7 @@ impl Bound {
         self.views.items.is_empty()
     }
     pub(super) fn all_surfaces_suppressed(&self) -> bool {
-        self.views
-            .items
+        self.views.items[..self.views.projected]
             .iter()
             .all(|(v, _)| self.views.suppressed(v))
     }

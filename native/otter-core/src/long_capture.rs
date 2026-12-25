@@ -1,8 +1,14 @@
 //! Positioned-frame stitching primitives for scrolling capture; matchers supply positions, with no guessed scrolling or screen capture.
 use crate::pixels::Pixels;
 use std::sync::atomic::AtomicBool;
+#[path = "long_capture_archive.rs"]
+mod archive;
+#[path = "long_capture_carousel.rs"]
+mod carousel;
 #[path = "long_capture_compose.rs"]
 pub mod compose;
+#[path = "long_capture_exposure.rs"]
+mod exposure;
 #[path = "long_capture_match.rs"]
 pub mod matching;
 #[path = "long_capture_view.rs"]
@@ -107,6 +113,9 @@ pub struct Frame {
     width: u32,
     height: u32,
     pixels: Pixels,
+    // Only private, cold panoramic history is tiled. Capture and registration
+    // inputs always retain the original contiguous representation.
+    archive: Option<std::sync::Arc<archive::Grid>>,
     // Lazily memoize [Vertical, Horizontal] row/column signatures across Frame clones (~48 KiB total at 4K).
     // Prevents `match_exact` and `Detect::append` from re-hashing unchanged 33 MB reference frames on every scroll step.
     signatures: std::sync::Arc<[std::sync::OnceLock<Box<[u64]>>; 2]>,
@@ -122,6 +131,7 @@ impl Frame {
             width,
             height,
             pixels,
+            archive: None,
             signatures: std::sync::Arc::new([
                 std::sync::OnceLock::new(),
                 std::sync::OnceLock::new(),
@@ -132,6 +142,7 @@ impl Frame {
         (self.width, self.height)
     }
     pub fn bytes(&self) -> &[u8] {
+        assert!(self.archive.is_none(), "cold history requires row access");
         &self.pixels
     }
     pub(crate) fn signature_slot(&self, axis: Axis) -> &std::sync::OnceLock<Box<[u64]>> {

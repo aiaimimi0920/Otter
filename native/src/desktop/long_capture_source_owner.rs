@@ -112,9 +112,7 @@ impl CaptureSource for Source {
             }
             return Err(error);
         }
-        // Give the target a paint cycle. Ordinary passive polling captures the
-        // tail of smooth scrolling; never re-send a wheel on a failed match.
-        wait(cancel, std::time::Duration::from_millis(48))?;
+        // Navigation includes the first paint interval; later samples never replay input.
         self.gate.verify(stamp)?;
         let frame = self.capture(CaptureMode::Current, cancel)?;
         self.gate.verify(stamp)?;

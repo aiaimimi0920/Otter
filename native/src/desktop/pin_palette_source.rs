@@ -65,7 +65,13 @@ pub(super) fn can_start(state: &State) -> bool {
 
 impl Evidence {
     pub(super) fn current(&self, state: &State) -> bool {
-        if !available(state) || !display_snapshot::ready(state) {
+        self.matches_overlay_source(state) && display_snapshot::ready(state)
+    }
+
+    // An inline draft blocks publication, not the identity of the committed pixels
+    // behind its editor. Stamp::matches still rejects unsettled raster operations.
+    pub(super) fn matches_overlay_source(&self, state: &State) -> bool {
+        if !available(state) || state.inline_text.borrow().is_some() {
             return false;
         }
         let c = state.canvas.borrow();
@@ -151,6 +157,64 @@ impl Source {
                 .elements()
                 .iter()
                 .any(|s| !crate::editor::is_privacy_redaction(s))
+    }
+
+    /// Image-space selection on a detached document. Plain screenshots need only
+    /// the selected scanlines. Never read through a mask, translation or layer.
+    pub(super) fn text_region(mut self, rect: crate::crop_geometry::Rect) -> Option<Image> {
+        let (w, h) = (rect.width as usize, rect.height as usize);
+        if !(3..=4096).contains(&w) || !(6..=1024).contains(&h) || w * h > 1_048_576 {
+            return None;
+        }
+        let (x, y) = (rect.x as usize, rect.y as usize);
+        let layers = self.editor.layers();
+        let (size, base) = layers.map_or(
+            ((self.image.width, self.image.height), &self.image.pixels),
+            |l| (l.size, &l.base),
+        );
+        let stride = size.0 as usize;
+        if self.style.translation.is_none()
+            && self.editor.elements().is_empty()
+            && layers.is_none_or(|l| l.annotations.is_none())
+            && self
+                .editor
+                .crop_view()
+                .is_none_or(|v| v.legacy_pixels.is_none())
+            && self
+                .editor
+                .full_logical_frame()
+                .is_none_or(|r| r.width == size.0 as f64 && r.height == size.1 as f64)
+            && x + w <= stride
+            && y + h <= size.1 as usize
+        {
+            let (mut bytes, lease) = buffer(w * h * 4).ok()?;
+            for (i, row) in bytes.chunks_exact_mut(w * 4).enumerate() {
+                let start = ((y + i) * stride + x) * 4;
+                row.copy_from_slice(base.get(start..start + w * 4)?);
+            }
+            return Some(Image {
+                width: w as u32,
+                height: h as u32,
+                pixels: Pixels::from_reserved(bytes, lease),
+            });
+        }
+        // A bounded export of the selected area keeps repaired/covered pixels
+        // authoritative. Do not fall back to the base on composition failure.
+        let frame = self
+            .editor
+            .annotation_frame()
+            .unwrap_or(self.editor.visible_frame()?);
+        self.editor
+            .crop_to(crate::crop_geometry::Rect {
+                x: rect.x - frame.x,
+                y: rect.y - frame.y,
+                ..rect
+            })
+            .ok()?;
+        self.style.zoom = None;
+        self.style.beautify = None;
+        self.style.style = Default::default();
+        self.compose(&AtomicBool::new(false)).ok()
     }
 
     pub(super) fn compose_clean_base(&self, stop: &AtomicBool) -> Result<Image> {

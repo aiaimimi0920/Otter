@@ -76,6 +76,22 @@ impl Views {
         });
         Ok(true)
     }
+    pub(in crate::desktop) fn ocr_row(&self, hit: &Hit) -> Option<usize> {
+        let visual = &self.items[hit.index].0;
+        if !hit.text
+            || !visual.local_copy
+            || visual.plugin != crate::extension_visual::OCR
+            || visual.placeholder
+            || visual.unavailable.is_some()
+            || !matches!(
+                visual.attachment.as_str(),
+                "otter.local/ocr.result" | "neuro.official/ocr.result"
+            )
+        {
+            return None;
+        }
+        hit.node.strip_prefix("ocr-text-")?.parse().ok()
+    }
     pub(in crate::desktop) fn dragging(&self) -> bool {
         self.press.borrow().is_some()
     }
@@ -172,6 +188,7 @@ impl Views {
         Ok(None)
     }
     pub(in crate::desktop) fn cancel(&self, completed: bool) -> bool {
+        self.ocr_click.set(None);
         let captured = self.press.borrow_mut().take().is_some();
         for (_, p) in &self.items {
             if completed {

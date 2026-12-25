@@ -49,16 +49,40 @@ pub(crate) fn layout_and_style(
         normalize_tier_height(&mut raw, tier, region);
     }
 
-    raw.into_iter()
+    let mut result: Vec<_> = raw
+        .iter()
         .map(|el| {
             let container_bg =
                 sample_local_container_bg(source, size, region, divider_mask, el.rect);
-            let fill = choose_fill(container_bg, el.kind, el.dominant_rgb, palette);
+            let fill = super::tones::resolve(
+                el,
+                container_bg,
+                palette,
+                focus_guard.is_some(),
+                source,
+                size.0,
+            );
             let radius = match el.kind {
-                PlaceholderKind::Circle => el.rect.width.min(el.rect.height) as f32 * 0.5,
-                PlaceholderKind::RoundedPill => el.rect.height as f32 * 0.45,
-                PlaceholderKind::TitleBar => (el.rect.height as f32 * 0.35).clamp(2.0, 8.0),
-                PlaceholderKind::BodyBar => (el.rect.height as f32 * 0.40).clamp(2.0, 6.0),
+                PlaceholderKind::Circle => {
+                    // A halo enlarges the erase box, not the disk in an avatar row.
+                    let diameter = raw
+                        .iter()
+                        .filter(|p| {
+                            p.kind == PlaceholderKind::Circle
+                                && super::shapes::siblings(el.rect, p.rect)
+                        })
+                        .map(|p| p.rect.width)
+                        .fold(el.rect.width.min(el.rect.height), usize::min);
+                    diameter as f32 * 0.5
+                }
+                PlaceholderKind::RoundedPill
+                    if el.rect.height >= 36 && el.rect.width >= el.rect.height * 2 =>
+                {
+                    el.rect.height as f32 * 0.39
+                }
+                PlaceholderKind::RoundedPill => (el.rect.height as f32 * 0.24).clamp(3.0, 12.0),
+                PlaceholderKind::TitleBar => (el.rect.height as f32 * 0.22).clamp(2.0, 6.0),
+                PlaceholderKind::BodyBar => (el.rect.height as f32 * 0.22).clamp(2.0, 5.0),
                 PlaceholderKind::RoundedRect => {
                     (el.rect.width.min(el.rect.height) as f32 * 0.22).clamp(2.0, 8.0)
                 }
@@ -71,7 +95,9 @@ pub(crate) fn layout_and_style(
                 radius,
             }
         })
-        .collect()
+        .collect();
+    super::rhythm::align(&mut result, source, size, region, divider_mask, focus_guard);
+    result
 }
 
 fn snap_columns(items: &mut [RawElement], region: PixelRect) {
@@ -142,54 +168,21 @@ fn normalize_tier_height(items: &mut [RawElement], tier: PlaceholderKind, region
     }
 }
 
-fn choose_fill(
-    bg: Rgb,
-    kind: PlaceholderKind,
-    dominant: Option<Rgb>,
-    palette: SimplifyPalette,
-) -> Rgb {
-    let lum = color::lightness(bg);
-    let dark_bg = lum < 128;
-
-    // Preserve muted desaturated hue of accent buttons/pills in Auto & Accent modes.
-    if kind == PlaceholderKind::RoundedPill
-        && matches!(palette, SimplifyPalette::Auto | SimplifyPalette::Accent)
-    {
-        if let Some(dom) = dominant {
-            let sat = dom.into_iter().max().unwrap() - dom.into_iter().min().unwrap();
-            if sat >= 28 {
-                let muted = color::mix(dom, bg, 82);
-                return muted;
-            }
-        }
-    }
-
-    match palette {
-        SimplifyPalette::Auto => match (dark_bg, kind) {
-            (true, PlaceholderKind::TitleBar) => color::mix(bg, [226, 232, 240], 96),
-            (true, PlaceholderKind::RoundedPill) => color::mix(bg, [148, 163, 184], 88),
-            (true, _) => color::mix(bg, [186, 198, 214], 68),
-            (false, PlaceholderKind::TitleBar) => color::mix(bg, [71, 85, 105], 88),
-            (false, PlaceholderKind::RoundedPill) => color::mix(bg, [100, 116, 139], 84),
-            (false, _) => color::mix(bg, [120, 132, 148], 68),
-        },
-        SimplifyPalette::Light => match kind {
-            PlaceholderKind::TitleBar => [186, 193, 204],
-            PlaceholderKind::RoundedPill => [170, 179, 192],
-            _ => [206, 212, 222],
-        },
-        SimplifyPalette::Dark => match kind {
-            PlaceholderKind::TitleBar => [92, 102, 118],
-            PlaceholderKind::RoundedPill => [78, 88, 104],
-            _ => [66, 75, 89],
-        },
-        SimplifyPalette::Accent => match (dark_bg, kind) {
-            (true, PlaceholderKind::TitleBar) => [178, 204, 88],
-            (false, PlaceholderKind::TitleBar) => [118, 142, 52],
-            (true, _) => color::mix(bg, [196, 218, 110], 72),
-            (false, _) => color::mix(bg, [132, 152, 74], 56),
-        },
-    }
+// The persisted rectangle describes all original ink, not the visible bar.
+// Keep the erase footprint intact while giving the line its leading back.
+fn half_extents(ph: &Placeholder) -> (f32, f32) {
+    let w = ph.rect.width as f32;
+    let h = ph.rect.height as f32;
+    let (inset, scale) = match ph.kind {
+        PlaceholderKind::TitleBar => (0., 0.62),
+        PlaceholderKind::BodyBar => (0., 0.56),
+        PlaceholderKind::RoundedPill => ((h * 0.09).round(), 0.78),
+        _ => return (w * 0.5, h * 0.5),
+    };
+    (
+        (w * 0.5 - inset).max(1.),
+        (h * scale * 0.5).round().max(2.).min(h * 0.5),
+    )
 }
 
 /// Render simplified patch strictly within `region` using `pixels::reserve`.
@@ -231,34 +224,59 @@ pub(crate) fn render_patch(
         }
         let cx = ph.rect.x as f32 + ph.rect.width as f32 * 0.5;
         let cy = ph.rect.y as f32 + ph.rect.height as f32 * 0.5;
-        let hw = ph.rect.width as f32 * 0.5;
-        let hh = ph.rect.height as f32 * 0.5;
+        let (hw, hh) = half_extents(ph);
+        // Sidecars cap the style radius at 64. Only compact sibling disks
+        // need that override for a shared halo; derive portraits from geometry.
+        let portrait = ph.kind == PlaceholderKind::Circle && ph.rect.width > 64;
+        let disk_radius = if portrait {
+            hw.min(hh)
+        } else {
+            hw.min(hh).min(ph.radius.max(1.))
+        };
         for gy in y0..y1 {
             let ly = gy - region.y;
             let py = gy as f32 + 0.5;
-            // A short border inset from both ends of a pill is its outline, not a
-            // table rule. Longer lines extending past either end remain protected.
-            let outline = ph.kind == PlaceholderKind::RoundedPill
-                && (gy <= ph.rect.y || gy + 2 >= ph.rect.bottom())
-                && !divider_mask[ly * region.width + x0 - region.x]
-                && !divider_mask[ly * region.width + x1 - region.x - 1];
             for gx in x0..x1 {
                 if focus_guard.is_some_and(|f| point_in(gx, gy, f)) {
                     continue;
                 }
                 let lx = gx - region.x;
                 let idx = ly * region.width + lx;
-                if divider_mask[idx] && !outline {
-                    continue;
+                if divider_mask[idx] {
+                    // A short border inset from both ends belongs to the face.
+                    // Protect rules continuing in either direction, even at corners.
+                    let rim = match ph.kind {
+                        PlaceholderKind::Circle => {
+                            gx <= ph.rect.x
+                                || gx + 2 >= ph.rect.right()
+                                || gy <= ph.rect.y
+                                || gy + 2 >= ph.rect.bottom()
+                        }
+                        PlaceholderKind::RoundedPill => {
+                            gy <= ph.rect.y || gy + 2 >= ph.rect.bottom()
+                        }
+                        _ => false,
+                    };
+                    if !rim
+                        || divider_mask[ly * region.width + x0 - region.x]
+                        || divider_mask[ly * region.width + x1 - region.x - 1]
+                        || (ph.kind == PlaceholderKind::Circle
+                            && (divider_mask[(y0 - region.y) * region.width + lx]
+                                || divider_mask[(y1 - 1 - region.y) * region.width + lx]))
+                    {
+                        continue;
+                    }
                 }
                 let px_f = gx as f32 + 0.5;
                 let d = match ph.kind {
-                    PlaceholderKind::Circle => {
-                        let r = hw.min(hh);
-                        (px_f - cx).hypot(py - cy) - r
-                    }
+                    PlaceholderKind::Circle => (px_f - cx).hypot(py - cy) - disk_radius,
                     _ => sd_rounded_box(px_f - cx, py - cy, hw, hh, ph.radius),
                 };
+                // Large portraits often straddle a banner and a paper surface.
+                // Preserve both backgrounds and the existing rim outside the disk.
+                if portrait && d > 1.5 {
+                    continue;
+                }
                 let cov = smoothstep(0.65, -0.65, d);
                 let dst = &mut out[idx * 4..idx * 4 + 4];
                 let a = source[(gy * size.0 + gx) * 4 + 3];

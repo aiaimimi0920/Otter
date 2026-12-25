@@ -170,7 +170,6 @@ mod sop_capture_session;
 mod sop_capture_worker;
 mod sop_review_export;
 mod sop_review_icons;
-mod sop_review_paint;
 mod sop_review_window;
 #[cfg(test)]
 mod sop_tests;

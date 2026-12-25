@@ -105,6 +105,77 @@ fn verify_render(s: &mut PanoramicSession, expected: &Frame, order: &[u32]) {
 }
 
 #[test]
+fn short_pan_at_scroll_end_does_not_backfill_a_partial_toolbar() {
+    let cancel = AtomicBool::new(false);
+    let bottom = 806;
+    let screen = |y, height| {
+        let mut data = page(y, height, true, false).bytes().to_vec();
+        for row in BAR..height {
+            for x in 0..W {
+                let i = ((row * W + x) * 4) as usize;
+                data[i..i + 3].copy_from_slice(&board_pixel(x as i32, (row + y) as i32));
+            }
+        }
+        // A floating panel obscures earlier samples exactly where a short
+        // pan would otherwise paste the bottom of the toolbar button.
+        for row in 130..330 {
+            let start = ((row * W + 153) * 4) as usize;
+            for p in data[start..start + 39 * 4].chunks_exact_mut(4) {
+                p[..3].fill(104 + (row % 47) as u8);
+            }
+        }
+        for row in 7..25 {
+            let start = ((row * W + 146) * 4) as usize;
+            for p in data[start..start + 89 * 4].chunks_exact_mut(4) {
+                p[..3].copy_from_slice(&[221, 108, 42]);
+            }
+        }
+        Frame::new(W, height, data.into()).unwrap()
+    };
+    for step in [135, 145, 153] {
+        let mut s = PanoramicSession::new(screen(0, H), Default::default(), OutputTarget::Document)
+            .unwrap();
+        for y in (0..=bottom / step).rev().map(|n| bottom - n * step) {
+            assert_eq!(
+                s.append(screen(y, H), &cancel).unwrap(),
+                SpatialAppend::Added { x: 0, y: y.into() }
+            );
+        }
+        let before = s.compose(&cancel).unwrap();
+        let mut dy = 0;
+        for pan in [8, 16, 64] {
+            let lower = screen(bottom, H + pan);
+            let bytes = lower.bytes()[(pan * W * 4) as usize..].to_vec();
+            let frame = Frame::new(W, H, bytes.into()).unwrap();
+            assert_eq!(
+                s.append_at(frame, (0, i64::from(pan - dy)), &cancel)
+                    .unwrap(),
+                SpatialAppend::Added {
+                    x: 0,
+                    y: (bottom + pan).into()
+                }
+            );
+            dy = pan;
+        }
+        let out = s.compose(&cancel).unwrap();
+        let start = (bottom * W * 4) as usize;
+        let end = start + (BAR * W * 4) as usize;
+        let changed = out.pixels[start..end]
+            .chunks_exact(4)
+            .zip(before.pixels[start..end].chunks_exact(4))
+            .position(|(a, b)| a != b);
+        assert_eq!(changed, None, "step {step}");
+        let map = s.preview_minimap(&cancel).unwrap().image;
+        for (i, p) in map.pixels.chunks_exact(4).enumerate() {
+            let y = (2 * (i as u32 / map.width) + 1) * out.height / (2 * map.height);
+            if (bottom..bottom + BAR).contains(&y) {
+                assert_ne!(&p[..3], &[221, 108, 42], "toolbar in preview at {i}");
+            }
+        }
+    }
+}
+
+#[test]
 fn sparse_header_above_moving_columns_keeps_the_original_top_even_on_the_first_pair() {
     for order in [
         &[62, 0][..],

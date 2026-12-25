@@ -7,6 +7,7 @@ mod drawing;
 pub(super) mod release;
 pub(super) use release::delayed as select_delayed;
 pub(super) use release::record as select_record_target;
+pub(super) use release::tutorial as select_tutorial_target;
 pub(super) fn select_with_intent(
     regions: crate::capture_last_region::RecentRegions,
     prefill: Option<crate::capture_last_region::Last>,

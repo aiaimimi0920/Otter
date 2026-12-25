@@ -8,6 +8,21 @@ use super::{
 
 type Anchor = (Sidebar, StickyBands);
 
+impl Column {
+    // Map one world interval to both local crops; a lateral pan can clip
+    // either side and must not claim any newly visible columns.
+    pub(super) fn overlap(self, old: &SpatialFrame, new: &SpatialFrame) -> Option<(Self, Self)> {
+        let left = (old.x + i64::from(self.lo)).max(new.x);
+        let right = (old.x + i64::from(self.hi)).min(new.x + i64::from(new.frame.width));
+        let local = |x| Self {
+            lo: (left - x) as u32,
+            hi: (right - x) as u32,
+            ..self
+        };
+        (left < right).then(|| (local(old.x), local(new.x)))
+    }
+}
+
 // A crop pan has a known translation, even if only one line of the dock is
 // left. Compare the intersection against the last confirmed exposure, not
 // against a newly estimated text offset. Never mask newly revealed pixels.
@@ -19,31 +34,26 @@ fn panned_copy(
     bands: StickyBands,
     cancel: &AtomicBool,
 ) -> Result<Option<Repeat>, Error> {
-    let left = (old.x + i64::from(column.lo)).max(new.x);
-    let right = (old.x + i64::from(column.hi)).min(new.x + i64::from(new.frame.width));
+    let Some((a, b)) = column.overlap(old, new) else {
+        return Ok(None);
+    };
     // A short first pan also exposes the lower part of the old sticky header.
     let top = old.y.max(new.y);
     let bottom = (old.y + i64::from(old.frame.height.saturating_sub(bands.bottom)))
         .min(new.y + i64::from(new.frame.height));
-    if left >= right || top >= bottom {
+    if top >= bottom {
         return Ok(None);
     }
-    let local = |x| Column {
-        lo: (left - x) as u32,
-        hi: (right - x) as u32,
-        ..column
-    };
-    let (a, b) = (local(old.x), local(new.x));
     let mut primary = true;
     let mut alternate = witness.filter(|_| old.x == new.x);
     for y in top..bottom {
         check(cancel)?;
         let sy = (y - old.y) as u32;
-        let after = b.row(&new.frame, (y - new.y) as u32);
+        let after = &b.row(&new.frame, (y - new.y) as u32);
         // A full overlap (including a possible cut through a glyph) needs
         // one intact matching exposure, not a row-wise mix of two phases.
-        primary = primary && a.ink_score(a.row(&old.frame, sy), after, 1, true) != 0;
-        alternate = alternate.filter(|f| a.ink_score(a.row(f, sy), after, 1, true) != 0);
+        primary = primary && a.ink_score(&a.row(&old.frame, sy), after, 1, true) != 0;
+        alternate = alternate.filter(|f| a.ink_score(&a.row(f, sy), after, 1, true) != 0);
         if !primary && alternate.is_none() {
             if old.x == new.x {
                 return lines::matching(

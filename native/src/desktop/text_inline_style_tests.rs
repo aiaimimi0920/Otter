@@ -2,6 +2,101 @@
 use super::*;
 
 #[test]
+fn auto_refill_full_width_title_keeps_first_gap_weight_and_exported_line() {
+    use crate::{
+        capture_history::vectors,
+        editor::{Editor, Tool},
+        image_decode::Image,
+        stroke_style::{Color, StrokeStyle},
+    };
+    use desktop::{annotation_text, export, inpaint_job as job};
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
+        let paper = Image {
+            width: 400,
+            height: 240,
+            pixels: [24, 24, 24, 255].repeat(400 * 240).into(),
+        };
+        let render = |image: &Image, editor: &Editor| {
+            export::decode_png(
+                export::style::Snapshot::default()
+                    .encoded_png(image, editor, 1.)
+                    .unwrap()
+                    .to_vec(),
+            )
+        };
+        let mut editor = Editor::default();
+        let label = TextAnnotation::new("暂不支持预览二进制文件", "微软雅黑", 24., true).unwrap();
+        editor
+            .insert_text_with_style(
+                Point { x: 34., y: 64. },
+                annotation_text::measure(&label).unwrap(),
+                label,
+                StrokeStyle::default().with_color(Color(255, 255, 255)),
+            )
+            .unwrap();
+        let base = render(&paper, &editor);
+        let f = Fixture::with_pixels(base.pixels.clone());
+        {
+            let mut c = f.state.canvas.borrow_mut();
+            c.select_tool(Tool::MagicEraser);
+            c.tool_profiles.magic_eraser.auto_refill = true;
+            assert!(job::begin(&mut c, Point { x: 182., y: 66. }));
+        }
+        assert!(job::finish(f.hwnd, &f.state, Point { x: 230., y: 105. }));
+        let start = std::time::Instant::now();
+        while job::busy() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
+            job::poll(f.hwnd, &f.state);
+            std::thread::yield_now();
+        }
+        let (_, edit) = f.handles();
+        SetWindowTextW(edit, w!("二进")).unwrap();
+        enter(edit);
+        let c = f.state.canvas.borrow();
+        assert_eq!(c.editor.elements().len(), 2);
+        let stroke = &c.editor.elements()[1];
+        let t = stroke.text.as_ref().unwrap();
+        let metrics = annotation_text::measure_flip_metrics(t).unwrap();
+        assert_eq!(
+            (
+                t.font_size(),
+                t.bold(),
+                metrics.advance_width,
+                stroke.points[0].x + metrics.left_inset
+            ),
+            (24., true, 48., 182.)
+        );
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let encoded = vectors::encode_editor(&c.editor, None, &cancel)
+            .unwrap()
+            .unwrap();
+        let restored = vectors::restore_editor(&encoded, &base, &cancel).unwrap();
+        let result = render(&base, &restored);
+        for left in [182, 206] {
+            let bounds = |img: &Image| {
+                let mut b = (400, 240, 0, 0);
+                for y in 60..110 {
+                    for x in left..left + 24 {
+                        if img.pixels[(y * 400 + x) * 4 + 1] > 110 {
+                            b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                        }
+                    }
+                }
+                assert!(b.0 < b.2 && b.1 < b.3);
+                b
+            };
+            assert_eq!(
+                bounds(&result),
+                bounds(&base),
+                "column {left}, origin {:?}",
+                stroke.points[0]
+            );
+        }
+    });
+}
+
+#[test]
 fn auto_refill_after_erase_preserves_baseline_profiles_and_undo() {
     use crate::{editor::Tool, stroke_style::Color};
     use desktop::{

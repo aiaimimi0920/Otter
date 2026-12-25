@@ -1,5 +1,7 @@
 //! Gesture-driven text creation (Scheme C): clicking places free unwrapped text, while dragging horizontally creates a wrapped text box at the dragged width.
 use super::*;
+#[path = "text_style_sample.rs"]
+mod sample;
 use crate::{desktop, editor::DocumentStamp, text_annotation::TextBox, viewport::Viewport};
 use windows::Win32::{
     Graphics::Direct2D::{Common::*, *},
@@ -16,6 +18,7 @@ pub(in crate::desktop) struct Drag {
     anchor_img: Point,
     cur_img: Point,
     extended: bool,
+    sampling: bool,
     font_size: f32,
     stamp: DocumentStamp,
 }
@@ -23,11 +26,19 @@ pub(in crate::desktop) struct Drag {
 impl Drag {
     fn box_bounds(&self) -> (f32, f32, f32, f32) {
         let left = self.anchor_img.x.min(self.cur_img.x);
+        let top = self.anchor_img.y.min(self.cur_img.y);
+        if self.sampling {
+            return (
+                left,
+                top,
+                (self.cur_img.x - self.anchor_img.x).abs(),
+                (self.cur_img.y - self.anchor_img.y).abs(),
+            );
+        }
         let width = (self.cur_img.x - self.anchor_img.x)
             .abs()
             .round()
             .clamp(MIN_BOX_WIDTH, 16384.0);
-        let top = self.anchor_img.y.min(self.cur_img.y);
         let height = (self.cur_img.y - self.anchor_img.y)
             .abs()
             .max(self.font_size * 1.35 + DEFAULT_BOX_PAD * 2.0);
@@ -44,6 +55,7 @@ impl Drag {
             return;
         }
         let (ix, iy, iw, ih) = self.box_bounds();
+        let radius = if self.sampling { 0. } else { 6. * v.scale };
         let rect = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
                 left: v.origin.x + ix * v.scale,
@@ -51,8 +63,8 @@ impl Drag {
                 right: v.origin.x + (ix + iw) * v.scale,
                 bottom: v.origin.y + (iy + ih) * v.scale,
             },
-            radiusX: 6.0 * v.scale,
-            radiusY: 6.0 * v.scale,
+            radiusX: radius,
+            radiusY: radius,
         };
         let prev = b.GetColor();
         b.SetColor(&D2D1_COLOR_F {
@@ -81,6 +93,15 @@ pub(in crate::desktop) unsafe fn dispatch(
     lp: LPARAM,
 ) -> bool {
     let esc = msg == WM_KEYDOWN && wp.0 == 27;
+    if msg == WM_SETCURSOR
+        && lp.0 as u16 == HTCLIENT as u16
+        && s.canvas.try_borrow().is_ok_and(|c| c.text_sample_armed)
+    {
+        if let Ok(cursor) = LoadCursorW(None, IDC_CROSS) {
+            SetCursor(Some(cursor));
+            return true;
+        }
+    }
     if !matches!(
         msg,
         WM_LBUTTONDOWN
@@ -95,17 +116,21 @@ pub(in crate::desktop) unsafe fn dispatch(
     }
 
     if msg == WM_LBUTTONDOWN {
-        {
+        let sampling = {
             let c = s.canvas.borrow();
             if c.tool != Tool::Text || c.tool_profiles.callout || c.crop_mode {
                 return false;
             }
-        }
+            c.text_sample_armed
+        };
         let screen = desktop::procedure::logical_point(hwnd, lp);
-        if !desktop::display_edit::prepare_text_at(s, screen) {
+        if !sampling && !desktop::display_edit::prepare_text_at(s, screen) {
             return true;
         }
-        let existing = {
+        // Sampling an annotation must not select or begin editing it.
+        let existing = if sampling {
+            Ok(None)
+        } else {
             let mut c = s.canvas.borrow_mut();
             c.cancel_gesture();
             Pending::at_point(&mut c, screen)
@@ -131,13 +156,18 @@ pub(in crate::desktop) unsafe fn dispatch(
                 anchor_img,
                 cur_img: anchor_img,
                 extended: false,
+                sampling,
                 font_size: c.tool_profiles.text_font.font_size(),
                 stamp: c.editor.document_stamp(),
             });
         }
         SetCapture(hwnd);
         if GetCapture() != hwnd {
-            s.canvas.borrow_mut().text_box_drag = None;
+            let mut c = s.canvas.borrow_mut();
+            c.text_box_drag = None;
+            c.text_sample_armed = false;
+            drop(c);
+            desktop::edit_properties::refresh(s);
         }
         return true;
     }
@@ -146,6 +176,12 @@ pub(in crate::desktop) unsafe fn dispatch(
         return false;
     };
     if c.text_box_drag.is_none() {
+        if c.text_sample_armed && (esc || msg == WM_CANCELMODE) {
+            c.text_sample_armed = false;
+            drop(c);
+            desktop::edit_properties::refresh(s);
+            return esc;
+        }
         return false;
     }
 
@@ -154,7 +190,7 @@ pub(in crate::desktop) unsafe fn dispatch(
         let img = c.image_point(screen, true);
         if let Some(d) = c.text_box_drag.as_mut() {
             let dist = (screen.x - d.anchor_screen.x).hypot(screen.y - d.anchor_screen.y);
-            if dist >= DRAG_THRESHOLD_DIP {
+            if d.sampling || dist >= DRAG_THRESHOLD_DIP {
                 d.extended = true;
             }
             if let Some(pt) = img {
@@ -168,6 +204,7 @@ pub(in crate::desktop) unsafe fn dispatch(
     }
 
     let drag = c.text_box_drag.take();
+    c.text_sample_armed = false;
     drop(c);
     let Some(mut drag) = drag else {
         return false;
@@ -175,6 +212,14 @@ pub(in crate::desktop) unsafe fn dispatch(
     let _ = InvalidateRect(Some(hwnd), None, false);
     if GetCapture() == hwnd {
         let _ = ReleaseCapture();
+    }
+    if drag.sampling {
+        if msg == WM_LBUTTONUP {
+            let screen = desktop::procedure::logical_point(hwnd, lp);
+            sample::finish(hwnd, s, drag, screen);
+        }
+        desktop::edit_properties::refresh(s);
+        return msg == WM_LBUTTONUP || esc;
     }
     if msg != WM_LBUTTONUP {
         return esc;

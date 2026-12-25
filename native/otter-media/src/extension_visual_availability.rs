@@ -21,7 +21,7 @@ pub(super) fn ocr<'a>(catalog: &Snapshot, item: &'a Stored) -> Option<Descriptor
     Some(Descriptor {
         id: "neuro.official/ocr.result-overlay",
         bounds: Bounds::UnitInset(0.),
-        command: Some("neuro.official/ocr.copy-block"),
+        command: Some(scene::OCR_COPY_BLOCK),
         payload,
         source: false,
         replaces: false,

@@ -54,6 +54,14 @@ It closes them immediately without confirmation and leaves source files and capt
 
 UAC secure-desktop capture and overlays are unsupported. Live capture does not guarantee background input in every application or a fixed frame rate. See [security boundaries](../security/SECURITY_BOUNDARIES.md).
 
+**Make a guide:** Choose **More Capture → Tutorial Capture** from the tray.
+Double-click a window or drag a region, then click to add steps. Manual capture
+also works while paused. Finish to reorder steps, edit notes and reposition click
+markers. Scroll over the preview to zoom, drag to pan and press `0` to fit without
+changing the export. Check images and text before sharing: automatic redaction can miss data,
+and applied masks clear undo history. Export before closing review; drafts are
+temporary. See [Tutorial Capture](../features/DESKTOP_CAPTURE_EDIT_EXPORT.md#tutorial-capture).
+
 ## 2. Edit and annotate
 
 1. Select a pinned image and press **`Ctrl+E`** to show or hide the editing toolbar.

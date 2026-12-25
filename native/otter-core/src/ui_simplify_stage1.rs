@@ -13,6 +13,30 @@ const DIVIDER_EDGE_DIFF: u16 = 28;
 const DIVIDER_UNIFORM_DIFF: u16 = 22;
 const DIVIDER_MIN_RUN: usize = 24;
 
+// An antialiased fringe of a thick stroke is uniform along its length, but
+// separates solid ink from paper instead of having paper on both sides.
+fn stroke_edge(len: usize, sides: impl Fn(usize) -> (Rgb, Rgb, Rgb, Rgb)) -> bool {
+    if len > 32 {
+        return false;
+    }
+    let mut contrast = 0;
+    let mut returns = 0;
+    for i in 0..len {
+        let (left, a, b, right) = sides(i);
+        if color::ink_distance(a, b) > 280 {
+            contrast += 1;
+            // A real divider between different panels never returns to paper.
+            if color::ink_distance(left, right) < 56
+                || color::ink_distance(left, b) < 56
+                || color::ink_distance(right, a) < 56
+            {
+                returns += 1;
+            }
+        }
+    }
+    contrast * 5 >= len * 4 && returns * 5 >= len
+}
+
 // The antialiased last row of a glyph like 置 can span a full 24 px. Look for
 // a blend below solid ink with both stems and gaps immediately above it.
 fn glyph_foot(sample: &impl Fn(usize, usize) -> Rgb, y: usize, start: usize, end: usize) -> bool {
@@ -99,7 +123,17 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
                         }
                         end += 1;
                     }
-                    if end - start >= min_h_run && !(is_1px && glyph_foot(&sample, y, start, end)) {
+                    if end - start >= min_h_run
+                        && !(is_1px && glyph_foot(&sample, y, start, end))
+                        && !stroke_edge(end - start, |i| {
+                            (
+                                sample(start + i, y.saturating_sub(5)),
+                                sample(start + i, y - 1),
+                                sample(start + i, y + thick),
+                                sample(start + i, (y + thick + 4).min(h - 1)),
+                            )
+                        })
+                    {
                         for dy in 0..thick {
                             let row = (y + dy) * w;
                             for dx in start..end {
@@ -159,7 +193,16 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
                         }
                         end += 1;
                     }
-                    if end - start >= min_v_run {
+                    if end - start >= min_v_run
+                        && !stroke_edge(end - start, |i| {
+                            (
+                                sample(x.saturating_sub(5), start + i),
+                                sample(x - 1, start + i),
+                                sample(x + thick, start + i),
+                                sample((x + thick + 4).min(w - 1), start + i),
+                            )
+                        })
+                    {
                         for dy in start..end {
                             let row = dy * w;
                             for dx in 0..thick {

@@ -12,6 +12,7 @@ pub(super) struct Cache {
     stamp: Option<Stamp>,
     missing: bool,
     local_ocr: Option<u64>,
+    edited_ocr: bool,
     language_redraw: bool,
     pub(super) bake: super::translation_bake_job::Owner,
 }
@@ -27,10 +28,14 @@ impl Cache {
             None => self.missing,
         };
         same && self.local_ocr == local_ocr
-            && self
-                .stamp
-                .as_ref()
-                .is_some_and(|stamp| stamp.same_attachments(document))
+            && self.edited_ocr == document.translations.has_local_edits()
+            && self.stamp.as_ref().is_some_and(|stamp| {
+                if self.edited_ocr {
+                    stamp.matches(document)
+                } else {
+                    stamp.same_attachments(document)
+                }
+            })
     }
 }
 pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
@@ -45,7 +50,8 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
         return refresh_language(hwnd, state);
     }
     let local_visual = local_token.and_then(|_| super::local_ocr_job::visible_visual(state));
-    let local_inline = local_token.and_then(|_| super::local_ocr_job::active_inline_payload(state));
+    let mut local_inline =
+        local_token.and_then(|_| super::local_ocr_job::active_inline_payload(state));
     let mut canvas = state.canvas.borrow_mut();
     cache.bake.revoke();
     canvas.translation_preparing = false;
@@ -56,12 +62,18 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
     cache.stamp = Some(document.stamp());
     cache.missing = snapshot.is_none();
     cache.local_ocr = local_token;
+    cache.edited_ocr = document.translations.has_local_edits();
     cache.language_redraw = false;
     let result = if let Some(revision) = document.revision() {
         crate::surface_viewport::Viewport::from_window(hwnd)
             .and_then(|viewport| {
                 let mut visuals =
                     extension_visual::project(snapshot.as_deref(), &document.store, revision);
+                // A committed replacement must not be painted over (or copied)
+                // by the original OCR Surface. Leave the attachment itself intact.
+                if cache.edited_ocr {
+                    visuals.retain(|v| v.attachment != "neuro.official/ocr.result");
+                }
                 if !visuals
                     .iter()
                     .any(|v| v.plugin == extension_visual::OCR && !v.placeholder)
@@ -69,8 +81,29 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
                     if let Some(local) = local_visual {
                         visuals.push(local);
                     }
+                } else {
+                    local_inline = None;
                 }
-                extension_visuals::Views::prepare(visuals, viewport.logical())
+                let retain_rows = cache.edited_ocr
+                    && !visuals.iter().any(|v| {
+                        !v.placeholder
+                            && matches!(
+                                v.plugin.as_str(),
+                                extension_visual::OCR | extension_visual::TRANSLATE
+                            )
+                    });
+                let mut views = extension_visuals::Views::prepare(visuals, viewport.logical())?;
+                if let Some(layer) = cached.as_ref().filter(|l| {
+                    retain_rows
+                        && l.blocks.ocr_only
+                        && l.current(&canvas, None)
+                        && l.blocks.key.source_revision == revision
+                        && document.translations.local_key() == Some(&l.blocks.key)
+                        && state.resolved_display.borrow().is_none()
+                }) {
+                    views.retain_ocr_rows(&canvas, layer)?;
+                }
+                Ok(views)
             })
             .map(|views| {
                 let frame = state.resolved_display.borrow();
@@ -212,10 +245,14 @@ pub(super) fn current(state: &State) -> bool {
                 .is_some());
     (remote || local)
         && cache.local_ocr == local_token
-        && cache
-            .stamp
-            .as_ref()
-            .is_some_and(|s| s.same_attachments(&state.extension_document.borrow()))
+        && cache.stamp.as_ref().is_some_and(|s| {
+            let document = state.extension_document.borrow();
+            if cache.edited_ocr || document.translations.has_local_edits() {
+                s.matches(&document)
+            } else {
+                s.same_attachments(&document)
+            }
+        })
 }
 pub(super) fn available(state: &State, translation: bool) -> bool {
     super::extension_commands::available(state, translation)

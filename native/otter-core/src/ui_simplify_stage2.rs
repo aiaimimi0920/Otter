@@ -1,13 +1,9 @@
 //! Stage 2 of container-aware UI simplification:
 //! Dual-signal hybrid foreground extraction combining OCR word/line boxes with
 //! connected-component non-text UI control detection (avatars, buttons/pills, icons).
-use super::{ink, InpaintError, OcrWordBox, PlaceholderKind, MAX_CC_QUEUE, MAX_PLACEHOLDERS};
+use super::{ink, InpaintError, OcrWordBox, PlaceholderKind, MAX_PLACEHOLDERS};
 use crate::translation_block_layout::PixelRect;
-use crate::translation_color_fit::{self as color, Rgb};
-use std::collections::VecDeque;
-
-const MIN_COMPONENT_SIDE: usize = 6;
-const MIN_COMPONENT_AREA: usize = 24;
+use crate::translation_color_fit::Rgb;
 
 #[derive(Clone, Debug)]
 pub(crate) struct RawElement {
@@ -25,7 +21,7 @@ pub(crate) fn extract_elements(
     ocr_words: &[OcrWordBox],
     granularity: u8,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<RawElement>, InpaintError> {
+) -> Result<(Vec<RawElement>, Vec<PixelRect>), InpaintError> {
     let mut words = ink::word_boxes(source, size.0, region, divider_mask, cancelled)?;
     let limit = words.len() + MAX_PLACEHOLDERS * 4;
     words.extend(
@@ -37,6 +33,16 @@ pub(crate) fn extract_elements(
     if words.len() > limit {
         return Err(InpaintError::Budget);
     }
+    let mut fg = super::containers::foreground(source, size.0, region, divider_mask, cancelled)?;
+    let (mut controls, mut clear) = super::shapes::take_icons(
+        source,
+        size.0,
+        region,
+        divider_mask,
+        &mut fg,
+        &mut words,
+        cancelled,
+    )?;
     // Resolve labels inside controls before the coarse pass can join initials to
     // adjacent account names or merge button labels into surrounding copy.
     let mut elements = cluster_ocr_words(region, &words, granularity.min(2));
@@ -44,11 +50,15 @@ pub(crate) fn extract_elements(
         return Err(InpaintError::Budget);
     }
 
-    let fg = super::containers::foreground(source, size.0, region, divider_mask, cancelled)?;
     if cancelled() {
         return Err(InpaintError::Cancelled);
     }
-    let controls = extract_components(source, size, region, fg, &elements, cancelled)?;
+    controls.extend(extract_components(
+        source, size, region, fg, &elements, cancelled,
+    )?);
+    if controls.len() > MAX_PLACEHOLDERS {
+        return Err(InpaintError::Budget);
+    }
 
     let absorbed = |rect| {
         controls.iter().any(|c| {
@@ -63,7 +73,21 @@ pub(crate) fn extract_elements(
         elements = cluster_ocr_words(region, &words, granularity);
     }
     elements.retain(|el| !absorbed(el.rect));
-    elements.extend(controls);
+    // Interior accents (e.g. a coloured icon on a badge) belong to the face.
+    elements.extend(
+        controls
+            .iter()
+            .filter(|c| {
+                !controls.iter().any(|outer| {
+                    matches!(
+                        outer.kind,
+                        PlaceholderKind::RoundedPill | PlaceholderKind::Circle
+                    ) && outer.rect != c.rect
+                        && encloses(outer.rect, c.rect)
+                })
+            })
+            .cloned(),
+    );
     super::keycaps::group(
         &mut elements,
         source,
@@ -72,10 +96,118 @@ pub(crate) fn extract_elements(
         divider_mask,
         cancelled,
     )?;
-    if elements.len() > MAX_PLACEHOLDERS {
+    // Record coherent ink before headings can swallow adjacent links. This
+    // boundary is geometric even if the user later chooses a fixed palette.
+    for i in 0..elements.len() {
+        let el = &mut elements[i];
+        if matches!(
+            el.kind,
+            PlaceholderKind::TitleBar | PlaceholderKind::BodyBar
+        ) {
+            let bg = super::stage1::sample_local_container_bg(
+                source,
+                size,
+                region,
+                divider_mask,
+                el.rect,
+            );
+            if let Some(link) = super::tones::trailing_link(source, size.0, el, bg) {
+                if elements.len() >= MAX_PLACEHOLDERS {
+                    return Err(InpaintError::Budget);
+                }
+                elements.push(link);
+            } else {
+                el.dominant_rgb = super::tones::accent(source, size.0, el.rect, bg);
+            }
+        }
+    }
+    if granularity >= 2 {
+        join_text_runs(&mut elements, source, size.0, region, divider_mask);
+    }
+    super::fragments::resolve(
+        &mut elements,
+        &mut clear,
+        source,
+        size.0,
+        region,
+        divider_mask,
+        cancelled,
+    )?;
+    if elements.len() + clear.len() > MAX_PLACEHOLDERS {
         return Err(InpaintError::Budget);
     }
-    Ok(elements)
+    Ok((elements, clear))
+}
+
+// Punctuation and mixed scripts can leave word spaces wider than the label
+// threshold. Only bridge long copy, never a row of independent short labels.
+fn join_text_runs(
+    items: &mut Vec<RawElement>,
+    source: &[u8],
+    stride: usize,
+    region: PixelRect,
+    rules: &[bool],
+) {
+    use PlaceholderKind::{BodyBar, RoundedRect, TitleBar};
+    items.sort_by_key(|el| el.rect.x);
+    let mut i = 0;
+    while i < items.len() {
+        if !matches!(items[i].kind, TitleBar | BodyBar) {
+            i += 1;
+            continue;
+        }
+        let anchor = items[i].rect;
+        let mut j = i + 1;
+        while j < items.len() {
+            let a = items[i].rect;
+            let b = items[j].rect;
+            let gap = b.x.saturating_sub(a.right());
+            if gap > 48 {
+                break;
+            }
+            if b.y >= a.bottom() || a.y >= b.bottom() {
+                j += 1;
+                continue;
+            }
+            let h = anchor.height.min(b.height);
+            // A one-glyph label and its counter have a tighter space than
+            // separate tabs. Do not chain short independent toolbar items.
+            let compact = a.width < anchor.height * 2;
+            let body = items[i].kind == BodyBar;
+            if !matches!(items[j].kind, TitleBar | BodyBar | RoundedRect)
+                || (body && (items[j].kind == RoundedRect || anchor.height.abs_diff(b.height) > 4))
+                || (compact && (gap > h / 2 || b.width < h * 2 || items[j].kind != TitleBar))
+                || (gap > 2
+                    && items[j].kind != RoundedRect
+                    && !super::tones::same_ink(items[i].dominant_rgb, items[j].dominant_rgb))
+                || h < 14
+                || h * 3 < anchor.height.max(b.height) * 2
+                || (anchor.y + anchor.height / 2).abs_diff(b.y + b.height / 2) > h / 4
+                || (items[j].kind == RoundedRect && b.width > h)
+            {
+                break;
+            }
+            if gap > (anchor.height * 4 / 5).min(24)
+                && !super::fragments::missing_glyph(source, stride, a, b)
+            {
+                break;
+            }
+            if body && !super::fragments::continuous_copy(items, a, b) {
+                break;
+            }
+            if gap > 0
+                && (a.y.max(b.y)..a.bottom().min(b.bottom())).any(|y| {
+                    let start = (y - region.y) * region.width + a.right() - region.x;
+                    rules[start..start + gap].contains(&true)
+                })
+            {
+                break;
+            }
+            items[i].rect = a.union(b);
+            items.remove(j);
+        }
+        i += 1;
+    }
 }
 
 /// Cluster horizontally adjacent OCR words sharing a baseline, controlled by granularity (1..=3).
@@ -193,138 +325,76 @@ fn extract_components(
     source: &[u8],
     size: (usize, usize),
     region: PixelRect,
-    mut fg: Vec<bool>,
+    fg: Vec<bool>,
     elements: &[RawElement],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<RawElement>, InpaintError> {
     let (w, h) = (region.width, region.height);
-    let mut queue = VecDeque::new();
     let mut out = Vec::new();
-    for sy in 0..h {
-        for sx in 0..w {
-            let start = sy * w + sx;
-            if !fg[start] {
-                continue;
-            }
-            fg[start] = false;
-            queue.clear();
-            queue.push_back((sx, sy));
-            let (mut min_x, mut max_x, mut min_y, mut max_y) = (sx, sx, sy, sy);
-            let mut count = 0usize;
-            let mut sum_r = 0u64;
-            let mut sum_g = 0u64;
-            let mut sum_b = 0u64;
-
-            while let Some((x, y)) = queue.pop_front() {
-                count += 1;
-                if count % 8192 == 0 && cancelled() {
-                    return Err(InpaintError::Cancelled);
-                }
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
-                min_y = min_y.min(y);
-                max_y = max_y.max(y);
-                let rgb = color::read(source, size.0, region.x + x, region.y + y);
-                sum_r += u64::from(rgb[0]);
-                sum_g += u64::from(rgb[1]);
-                sum_b += u64::from(rgb[2]);
-                let x0 = x.saturating_sub(1);
-                let x1 = (x + 1).min(w - 1);
-                let y0 = y.saturating_sub(1);
-                let y1 = (y + 1).min(h - 1);
-                for ny in y0..=y1 {
-                    for nx in x0..=x1 {
-                        let nidx = ny * w + nx;
-                        if fg[nidx] {
-                            // A badge over a coloured panel is foreground on foreground.
-                            // Stop at the local colour edge instead of swallowing both.
-                            let next = color::read(source, size.0, region.x + nx, region.y + ny);
-                            if color::ink_distance(rgb, next) > 180 {
-                                continue;
-                            }
-                            if queue.len() >= MAX_CC_QUEUE {
-                                return Err(InpaintError::Budget);
-                            }
-                            fg[nidx] = false;
-                            queue.push_back((nx, ny));
-                        }
-                    }
-                }
-            }
-            let bw = max_x - min_x + 1;
-            let bh = max_y - min_y + 1;
-            if bw < MIN_COMPONENT_SIDE || bh < MIN_COMPONENT_SIDE || count < MIN_COMPONENT_AREA {
-                continue;
-            }
-            // Reject extreme-aspect hairline remnants or full-region background slabs.
-            let aspect = bw as f32 / bh as f32;
-            if bh > 64 || aspect > 18.0 || aspect < 1.0 / 18.0 || (bw * bh) > (w * h * 65) / 100 {
-                continue;
-            }
-            let fill_ratio = count as f32 / (bw * bh) as f32;
-            let mean = [
-                (sum_r / count as u64) as u8,
-                (sum_g / count as u64) as u8,
-                (sum_b / count as u64) as u8,
-            ];
-            let sat = mean.into_iter().max().unwrap() - mean.into_iter().min().unwrap();
-            let elem_rect = PixelRect {
-                x: region.x + min_x,
-                y: region.y + min_y,
-                width: bw,
-                height: bh,
-            };
-            let wraps_ocr = elements.iter().any(|el| encloses(elem_rect, el.rect));
-            // Do not punch OCR-shaped holes through buttons. Only a whole control
-            // may replace its label; individual connected glyphs are not icons.
-            if !wraps_ocr
-                && elements
-                    .iter()
-                    .any(|el| intersect(elem_rect, el.rect).is_some())
-            {
-                continue;
-            }
-            let pill_fill = if wraps_ocr { 0.40 } else { 0.65 };
-            let kind = if !wraps_ocr
-                && (12..=64).contains(&bw)
-                && (12..=64).contains(&bh)
-                && (0.75..=1.35).contains(&aspect)
-                && (0.50..=0.88).contains(&fill_ratio)
-            {
-                PlaceholderKind::Circle
-            } else if bw >= 28
-                && bh >= 16
-                && bh <= 64
-                && fill_ratio >= pill_fill
-                && (sat >= 24 || aspect >= 1.5 || wraps_ocr)
-            {
-                PlaceholderKind::RoundedPill
-            } else if (12..=64).contains(&bw)
-                && (12..=64).contains(&bh)
-                && (0.75..=1.35).contains(&aspect)
-                && fill_ratio >= 0.50
-            {
-                PlaceholderKind::Circle
-            } else if bw >= 10 && bw <= 64 && bh >= 10 {
-                // Unlike pills and avatars this fallback cannot absorb its label.
-                // Never draw a second placeholder over the same glyph cluster.
-                if wraps_ocr && elements.iter().any(|el| el.rect == elem_rect) {
-                    continue;
-                }
-                PlaceholderKind::RoundedRect
-            } else {
-                continue;
-            };
-            if out.len() >= MAX_PLACEHOLDERS {
-                return Err(InpaintError::Budget);
-            }
-            out.push(RawElement {
-                rect: elem_rect,
-                kind,
-                dominant_rgb: Some(mean),
-            });
+    super::shapes::components(source, size.0, region, fg, true, cancelled, |component| {
+        let super::shapes::Component {
+            rect: elem_rect,
+            count,
+            mean,
+        } = component;
+        let (bw, bh) = (elem_rect.width, elem_rect.height);
+        let aspect = bw as f32 / bh as f32;
+        if bh > 64 || aspect > 18.0 || aspect < 1.0 / 18.0 || (bw * bh) > (w * h * 65) / 100 {
+            return Ok(());
         }
-    }
+        let fill_ratio = count as f32 / (bw * bh) as f32;
+        let sat = mean.into_iter().max().unwrap() - mean.into_iter().min().unwrap();
+        let wraps_ocr = elements.iter().any(|el| encloses(elem_rect, el.rect));
+        // Do not punch OCR-shaped holes through buttons. Only a whole control
+        // may replace its label; individual connected glyphs are not icons.
+        if !wraps_ocr
+            && elements
+                .iter()
+                .any(|el| intersect(elem_rect, el.rect).is_some())
+        {
+            return Ok(());
+        }
+        let pill_fill = if wraps_ocr { 0.40 } else { 0.65 };
+        let kind = if !wraps_ocr
+            && (12..=64).contains(&bw)
+            && (12..=64).contains(&bh)
+            && (0.75..=1.35).contains(&aspect)
+            && (0.50..=0.88).contains(&fill_ratio)
+        {
+            PlaceholderKind::Circle
+        } else if bw >= 28
+            && bh >= 16
+            && bh <= 64
+            && fill_ratio >= pill_fill
+            && (sat >= 24 || aspect >= 1.5 || wraps_ocr)
+        {
+            PlaceholderKind::RoundedPill
+        } else if (12..=64).contains(&bw)
+            && (12..=64).contains(&bh)
+            && (0.75..=1.35).contains(&aspect)
+            && fill_ratio >= 0.50
+        {
+            PlaceholderKind::Circle
+        } else if bw >= 10 && bw <= 64 && bh >= 10 {
+            // Unlike pills and avatars this fallback cannot absorb its label.
+            // Never draw a second placeholder over the same glyph cluster.
+            if wraps_ocr && elements.iter().any(|el| el.rect == elem_rect) {
+                return Ok(());
+            }
+            PlaceholderKind::RoundedRect
+        } else {
+            return Ok(());
+        };
+        if out.len() >= MAX_PLACEHOLDERS {
+            return Err(InpaintError::Budget);
+        }
+        out.push(RawElement {
+            rect: elem_rect,
+            kind,
+            dominant_rgb: Some(mean),
+        });
+        Ok(())
+    })?;
     Ok(out)
 }
 
