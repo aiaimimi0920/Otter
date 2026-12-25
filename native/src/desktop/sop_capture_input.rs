@@ -1,6 +1,11 @@
 //! Bounded, non-blocking mouse admission. The hook never probes UIA, captures or writes pixels.
+use super::worker::preclick::{Feed, Shot};
 use super::{hud, ClickEvent, Notice, Scope, StepCropMode, MAX_SOP_STEPS};
-use std::{cell::RefCell, sync::mpsc};
+use std::{
+    cell::RefCell,
+    sync::{mpsc, Arc},
+    thread::JoinHandle,
+};
 use windows::Win32::{
     Foundation::*,
     System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64},
@@ -27,9 +32,11 @@ impl Hit {
 }
 type Press = (Hit, mpsc::SyncSender<()>);
 struct Input {
+    feed: Arc<Feed>,
     tx: mpsc::SyncSender<ClickEvent>,
     scope: Scope,
     crop: StepCropMode,
+    auto_mask: bool,
     hud: HWND,
     paused: bool,
     last: Option<Hit>,
@@ -41,9 +48,11 @@ struct Input {
 impl Input {
     fn new(tx: mpsc::SyncSender<ClickEvent>, scope: Scope, crop: StepCropMode, hud: HWND) -> Self {
         Self {
+            feed: Feed::new(scope.clone()),
             tx,
             scope,
             crop,
+            auto_mask: false,
             hud,
             paused: false,
             last: None,
@@ -83,11 +92,17 @@ impl Input {
         }
         let (commit, release) = mpsc::sync_channel(1);
         let event = ClickEvent {
+            shot: if manual {
+                Shot::Snap
+            } else {
+                Shot::Before(self.feed.freeze(&self.scope, hit.pt, hit.hwnd, hit.pid))
+            },
             pt: hit.pt,
             hwnd: hit.hwnd.0 as usize,
             pid: hit.pid,
             scope: self.scope.clone(),
             crop: self.crop,
+            auto_mask: self.auto_mask,
             release,
         };
         if self.tx.try_send(event).is_err() {
@@ -151,22 +166,36 @@ impl Input {
 }
 thread_local! {static INPUT: RefCell<Option<Input>> = const {RefCell::new(None)};}
 
-pub(super) struct Admission(HHOOK);
+pub(super) struct Admission(HHOOK, Arc<Feed>);
 impl Admission {
     pub unsafe fn start(
         hud: HWND,
         scope: Scope,
         crop: StepCropMode,
-    ) -> Option<(Self, mpsc::Receiver<ClickEvent>)> {
+    ) -> Option<(Self, mpsc::Receiver<ClickEvent>, JoinHandle<()>)> {
         let (tx, rx) = mpsc::sync_channel(16);
         let module = GetModuleHandleW(None).ok()?;
         let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(module.into()), 0).ok()?;
-        INPUT.set(Some(Input::new(tx, scope, crop, hud)));
-        Some((Self(hook), rx))
+        let input = Input::new(tx, scope, crop, hud);
+        let feed = input.feed.clone();
+        let admission = Self(hook, feed.clone());
+        INPUT.set(Some(input));
+        let sampler = std::thread::Builder::new()
+            .name("otter-sop-preclick".into())
+            .spawn(move || feed.run())
+            .ok()?;
+        Some((admission, rx, sampler))
+    }
+    pub fn unavailable(&self) -> Option<Notice> {
+        self.1.unavailable()
     }
     pub fn pause(&self, paused: bool) {
         INPUT.with_borrow_mut(|s| {
             if let Some(i) = s {
+                if paused != i.paused {
+                    i.feed
+                        .select((!paused && i.count < MAX_SOP_STEPS).then(|| i.scope.clone()));
+                }
                 i.paused = paused;
                 i.down = None;
             }
@@ -176,8 +205,18 @@ impl Admission {
         INPUT.with_borrow_mut(|s| {
             if let Some(i) = s {
                 i.scope = scope;
+                if !i.paused {
+                    i.feed.select(Some(i.scope.clone()));
+                }
                 i.last = None;
                 i.down = None;
+            }
+        });
+    }
+    pub fn auto_mask(&self, enabled: bool) {
+        INPUT.with_borrow_mut(|s| {
+            if let Some(i) = s {
+                i.auto_mask = enabled;
             }
         });
     }
@@ -200,6 +239,9 @@ impl Admission {
             let Some(i) = s else {
                 return (0, None);
             };
+            if count >= MAX_SOP_STEPS && i.count < MAX_SOP_STEPS {
+                i.feed.select(None);
+            }
             i.count = count;
             i.pending = i.pending.saturating_sub(replies);
             (i.pending, i.notice.take())
@@ -209,6 +251,7 @@ impl Admission {
 impl Drop for Admission {
     fn drop(&mut self) {
         INPUT.take();
+        self.1.stop();
         unsafe {
             let _ = UnhookWindowsHookEx(self.0);
         }

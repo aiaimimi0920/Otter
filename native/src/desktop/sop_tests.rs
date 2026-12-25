@@ -1,46 +1,68 @@
 //! Phase 2 (W3-5) host verification tests for Tutorial Capture (`教程截图`).
 use super::{
-    capture_input, sop_capture_hud,
-    sop_capture_worker::{evaluate_privacy, PrivacyVerdict},
-    sop_review_window,
+    capture_input, sop_capture_hud, sop_capture_worker::relative_control, sop_review_window,
 };
-use crate::{capture_uia_probe::SopProbeOutcome, shortcut_policy::Policy};
+use crate::shortcut_policy::Policy;
 use otter_core::{
     sop_document::{SopDocument, SopRect},
     wave3_prefs::{StepCaptureScope, StepCropMode},
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowDisplayAffinity, GetWindowLongPtrW, GWL_EXSTYLE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    GetWindowDisplayAffinity, GetWindowLongPtrW, GWL_EXSTYLE, WDA_EXCLUDEFROMCAPTURE,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 #[test]
-fn sop_privacy_gate_hard_denies_password_and_protected_windows() {
-    // Password control (`SopProbeOutcome::Denied`) must skip step completely.
+fn sop_geometry_is_optional_and_clipped_to_the_frame() {
+    let frame = windows::Win32::Foundation::RECT {
+        left: 100,
+        top: 50,
+        right: 900,
+        bottom: 650,
+    };
+    assert_eq!(relative_control(&[], frame), None);
     assert_eq!(
-        evaluate_privacy(WDA_NONE.0, &SopProbeOutcome::Denied, (0, 0), (800, 600)),
-        PrivacyVerdict::Deny
-    );
-    // Protected window (`WDA != WDA_NONE`) must skip step completely even if probe allowed.
-    assert_eq!(
-        evaluate_privacy(
-            WDA_EXCLUDEFROMCAPTURE.0,
-            &SopProbeOutcome::Allowed(vec![[10, 10, 120, 40]]),
-            (0, 0),
-            (800, 600),
+        relative_control(
+            &[[114, 68, 130, 84], [110, 60, 205, 92], [100, 50, 900, 96]],
+            frame
         ),
-        PrivacyVerdict::Deny
+        Some(SopRect {
+            x: 10,
+            y: 10,
+            width: 95,
+            height: 32
+        })
     );
-    // Normal control on unprotected window yields relative control box.
+    for (name, rect) in [
+        ("outside", [-100, -100, -80, -60]),
+        ("reversed", [180, 60, 120, 100]),
+        ("too small", [98, 60, 104, 100]),
+        ("invalid", [i32::MAX, 60, i32::MIN, 100]),
+    ] {
+        assert_eq!(relative_control(&[rect], frame), None, "{name}");
+    }
     assert_eq!(
-        evaluate_privacy(
-            0,
-            &SopProbeOutcome::Allowed(vec![[-100, -100, -80, -60]]),
-            (0, 0),
-            (800, 600)
-        ),
-        PrivacyVerdict::Allow(None)
+        relative_control(&[[110, 60, 210, 100]], frame),
+        Some(SopRect {
+            x: 10,
+            y: 10,
+            width: 100,
+            height: 40
+        })
     );
+    assert_eq!(
+        relative_control(&[[90, 36, 160, 80]], frame),
+        Some(SopRect {
+            x: 0,
+            y: 0,
+            width: 60,
+            height: 30
+        })
+    );
+}
+
+#[test]
+fn sop_region_keeps_negative_monitor_coordinates_and_excludes_right_edge() {
     let region = super::sop_capture_worker::Scope::Region(windows::Win32::Foundation::RECT {
         left: -500,
         top: 30,
@@ -54,23 +76,13 @@ fn sop_privacy_gate_hard_denies_password_and_protected_windows() {
         Default::default(),
         windows::Win32::Foundation::POINT { x: -300, y: 50 }
     ));
+}
+
+#[test]
+fn sop_requested_redaction_still_masks_all_addresses() {
     let mut text = "联系 test@example.com / second@example.org".to_string();
     super::sop_review_export::redact_text(&mut text);
     assert_eq!(text, "联系 ••• / •••");
-    assert_eq!(
-        evaluate_privacy(
-            WDA_NONE.0,
-            &SopProbeOutcome::Allowed(vec![[110, 60, 210, 100]]),
-            (100, 50),
-            (800, 600),
-        ),
-        PrivacyVerdict::Allow(Some(SopRect {
-            x: 10,
-            y: 10,
-            width: 100,
-            height: 40,
-        }))
-    );
 }
 
 #[test]

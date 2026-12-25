@@ -12,6 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::System::Com::CoCreateGuid;
+#[path = "sop_review_reader_tests.rs"]
+mod reader_tests;
+#[path = "sop_review_transfer_tests.rs"]
+mod transfer_tests;
 
 #[test]
 fn shared_layout_clamps_scroll_hits_and_maps_masks_back_to_full_frame() {
@@ -123,7 +127,11 @@ unsafe fn fixture(n: usize) -> (Window, HWND, PathBuf) {
             name,
             (w, h),
             (w * x / 672, h * y / 820),
-            None,
+            otter_core::sop_document::visual_control(
+                &frame.pixels,
+                (w, h),
+                (w * x / 672, h * y / 820),
+            ),
             if i == 0 {
                 StepCropMode::Full
             } else {
@@ -183,6 +191,7 @@ fn export_sample() {
     let stop = std::sync::atomic::AtomicBool::new(false);
     for dest in [
         export::Destination::Png(out.join("sop-guide.png")),
+        export::Destination::Inline(out.join("sop-inline.png")),
         export::Destination::Html(out.join("sop-guide.html")),
     ] {
         let export::Prepared::File(file) = export::generate(dest, &doc, &dir, &stop).unwrap()
@@ -223,7 +232,7 @@ unsafe fn inspect_detail(hwnd: HWND) {
     print_with_surface(hwnd, "sop-review-detail", 0x090c11);
     export_sample();
     button(hwnd, Action::OpenInPin);
-    let image = take_pending_pin().unwrap();
+    let image = take_pending_pin().unwrap().image;
     assert_eq!((image.width, image.height), doc.steps[0].frame_size);
     let key = MSG {
         hwnd,
@@ -241,7 +250,14 @@ fn review_native_fields_drag_and_undo_keep_current_step_and_exported_preview() {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let (_window, hwnd, _) = fixture(10);
         check_fields(hwnd);
-        let [doc, title, note] = read(|s| s.edits).unwrap();
+        let [doc, title, note, serial] = read(|s| s.edits).unwrap();
+        assert_eq!(fields::get(serial), "1");
+        SetWindowTextW(serial, w!("85")).unwrap();
+        assert_eq!(read(|s| s.doc.steps[0].number(0)), Some(85));
+        button(hwnd, Action::Undo);
+        assert_eq!(fields::get(serial), "1");
+        button(hwnd, Action::Redo);
+        assert_eq!(fields::get(serial), "85");
         // WM_SETTEXT does not notify the owner of a multiline EDIT. Perform a user edit.
         use windows::Win32::UI::Controls::{EM_CANUNDO, EM_REPLACESEL, EM_SETSEL};
         SendMessageW(
@@ -272,6 +288,10 @@ fn review_native_fields_drag_and_undo_keep_current_step_and_exported_preview() {
         press(hwnd, WM_LBUTTONDOWN, (40., l.row(0, 0.).top + 20.));
         press(hwnd, WM_LBUTTONUP, (40., l.row(2, 0.).top + 20.));
         assert_eq!(read(|s| (s.selected, s.doc.steps[2].id)), Some((2, 1)));
+        assert_eq!(fields::get(serial), "85");
+        SetWindowTextW(serial, w!("")).unwrap();
+        assert_eq!(read(|s| s.doc.steps[2].number(2)), Some(3));
+        button(hwnd, Action::Undo);
         assert!(fields::get(note).contains('\n'));
         button(hwnd, Action::Undo);
         assert_eq!(read(|s| (s.selected, s.doc.steps[0].id)), Some((0, 1)));
@@ -280,7 +300,7 @@ fn review_native_fields_drag_and_undo_keep_current_step_and_exported_preview() {
         button(hwnd, Action::ToggleCrop);
         settle(hwnd);
         button(hwnd, Action::OpenInPin);
-        let image = take_pending_pin().unwrap();
+        let image = take_pending_pin().unwrap().image;
         assert!(read(|s| s
             .preview
             .current()
@@ -326,7 +346,55 @@ fn review_native_fields_drag_and_undo_keep_current_step_and_exported_preview() {
 }
 
 #[test]
-fn mask_commits_to_disk_invalidates_undo_and_policy_blocks_unreviewed_publish() {
+fn sop_auto_masks_undo_as_a_batch_and_clear_without_overwriting_edited_titles() {
+    with_private_input_desktop(|| unsafe {
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let (_window, hwnd, _) = fixture(2);
+        let area = SopRect {
+            x: 10,
+            y: 20,
+            width: 80,
+            height: 20,
+        };
+        update(|s| {
+            for step in &mut s.doc.steps {
+                step.title = "test@example.com".into();
+                export::attach_masks(step, vec![area]);
+            }
+            s.history = model::History::initial(&s.doc);
+        });
+        jobs::refresh(hwnd);
+        settle(hwnd);
+        button(hwnd, Action::Undo);
+        assert!(read(|s| s
+            .doc
+            .steps
+            .iter()
+            .all(|t| !t.has_masks() && t.title == "test@example.com"))
+        .unwrap());
+        button(hwnd, Action::Redo);
+        assert!(read(|s| s
+            .doc
+            .steps
+            .iter()
+            .all(|t| t.masks == [area] && t.title == "•••"))
+        .unwrap());
+        SetWindowTextW(read(|s| s.edits[1]).unwrap(), w!("New title")).unwrap();
+        button(hwnd, Action::ClearMasks);
+        assert!(read(|s| !s.doc.steps[0].has_masks()
+            && s.doc.steps[0].title == "New title"
+            && s.doc.steps[1].masks == [area])
+        .unwrap());
+        button(hwnd, Action::Undo);
+        assert!(
+            read(|s| s.doc.steps[0].masks == [area] && s.doc.steps[0].title == "New title")
+                .unwrap()
+        );
+    });
+}
+
+#[test]
+fn sop_masks_survive_pin_transfer_and_remain_undoable_after_export() {
     with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let (_window, hwnd, path) = fixture(1);
@@ -334,61 +402,84 @@ fn mask_commits_to_disk_invalidates_undo_and_policy_blocks_unreviewed_publish() 
         button(hwnd, Action::ToggleCrop);
         settle(hwnd);
         assert!(read(|s| s.enabled(Hit::Button(Action::Undo))).unwrap());
-        let area = SopRect {
-            x: 0,
-            y: 0,
-            width: 30,
-            height: 22,
-        };
-        jobs::apply_mask(hwnd, Some(area));
-        assert!(read(|s| s.busy() && s.preview.current().is_none()).unwrap());
+        let original = fs::read(path.join("step-0.png")).unwrap();
+        let dst = read(|s| s.stage_image().unwrap()).unwrap();
+        let a = (dst.left + 9., dst.top + 8.);
+        let b = (a.0 + 60., a.1 + 22.);
+        press(hwnd, WM_LBUTTONDOWN, a);
+        press(hwnd, WM_LBUTTONUP, b);
+        assert!(read(|s| s.step().unwrap().control_box.is_some()).unwrap());
+        button(hwnd, Action::Undo);
         settle(hwnd);
-        assert!(
-            read(|s| s.doc.steps[0].redacted && !s.enabled(Hit::Button(Action::Undo))).unwrap()
+        button(hwnd, Action::Mask);
+        press(hwnd, WM_LBUTTONDOWN, a);
+        press(hwnd, WM_LBUTTONUP, b);
+        settle(hwnd);
+        let count = || read(|s| s.step().unwrap().masks.len()).unwrap();
+        assert_eq!(count(), 1);
+        for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
+            press(hwnd, msg, (a.0 + 6., a.1 + 6.));
+        }
+        assert_eq!(count(), 0);
+        button(hwnd, Action::Undo);
+        settle(hwnd);
+        assert_eq!(count(), 1);
+        button(hwnd, Action::OpenInPin);
+        let pin = take_pending_pin().unwrap();
+        assert_eq!(pin.masks.len(), 1);
+        let mask = pin.masks[0];
+        let offset = ((mask.y + 1) * pin.image.width + mask.x + 1) as usize * 4;
+        assert_eq!(
+            read(|s| s.preview.current().unwrap().pixels[offset..offset + 4].to_vec()).unwrap(),
+            [17, 12, 9, 255]
         );
-        let img = crate::capture_history::originals::decode_png(
-            &fs::read(path.join("step-0.png")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(&img.pixels[..4], &[0x11, 0x0c, 0x09, 0xff]);
+        assert_ne!(&pin.image.pixels[offset..offset + 4], &[17, 12, 9, 255]);
+        let pin_state = crate::desktop::State::from_prepared(pin.prepare().unwrap()).unwrap();
+        let editor = &mut pin_state.canvas.borrow_mut().editor;
+        assert_eq!(editor.elements().len(), 1);
+        assert!(editor.undo() && editor.elements().is_empty());
+        assert!(editor.redo() && editor.elements().len() == 1);
+        button(hwnd, Action::ClearMasks);
+        assert_eq!(count(), 0);
+        button(hwnd, Action::Undo);
+        settle(hwnd);
+        assert_eq!(count(), 1);
+        print_with_surface(hwnd, "sop-review-layers", 0x090c11);
         let out = path.join("guide.html");
-        // Finish preparing a real file without pumping the UI. A policy change before
-        // publication must revoke it, even if the worker has already finished.
+        // Cancelling between staging and publication must still discard the staged file.
         assert!(!session_end_ready());
-        jobs::publish(hwnd, export::Destination::Html(out.clone()), false);
+        jobs::publish(hwnd, export::Destination::Html(out.clone()));
         let end = Instant::now() + Duration::from_secs(12);
         while !jobs::worker_finished() {
             assert!(Instant::now() < end, "export worker did not finish");
             std::thread::yield_now();
         }
         assert!(!out.exists());
-        update(|s| {
-            s.policy.set(PinInteractionPolicy {
-                force_redaction: true,
-                ..Default::default()
-            })
-        });
+        jobs::cancel(hwnd);
         settle(hwnd);
         assert!(!out.exists() && !read(|s| s.history.exported).unwrap());
         assert_eq!(read(|s| s.status), Some(Some("sop-review-cancelled")));
-        jobs::publish(hwnd, export::Destination::Html(out.clone()), false);
-        assert!(!out.exists() && !read(ReviewState::busy).unwrap());
-        jobs::publish(hwnd, export::Destination::Html(out.clone()), true);
+        jobs::publish(hwnd, export::Destination::Html(out.clone()));
         settle(hwnd);
         assert!(fs::read_to_string(out)
             .unwrap()
             .contains("data:image/png;base64,"));
         assert!(read(|s| s.history.exported).unwrap());
         assert!(session_end_ready() && allow_exit());
+        assert_eq!(fs::read(path.join("step-0.png")).unwrap(), original);
+        button(hwnd, Action::Undo);
+        assert_eq!(count(), 0);
+        button(hwnd, Action::Redo);
+        assert_eq!(count(), 1);
         SetWindowTextW(read(|s| s.edits[0]).unwrap(), w!("Revised")).unwrap();
         assert!(!read(|s| s.history.exported).unwrap());
-        update(|s| s.edit(Action::DeleteStep));
-        fields::sync(false);
-        jobs::refresh(hwnd);
+        button(hwnd, Action::DeleteStep);
         assert!(!read(|s| s.enabled(Hit::Button(Action::ExportHtml))).unwrap());
         print_with_surface(hwnd, "sop-review-empty", 0x090c11);
         button(hwnd, Action::Undo);
         settle(hwnd);
-        assert!(read(|s| s.doc.steps[0].redacted && s.preview.current().is_some()).unwrap());
+        assert!(
+            read(|s| !s.doc.steps[0].masks.is_empty() && s.preview.current().is_some()).unwrap()
+        );
     });
 }

@@ -29,9 +29,10 @@ fn caption(a: Action, focus: bool) -> &'static str {
             }
         }
         Action::Mask => "sop-review-mask-short",
-        Action::AutoRedact => "sop-review-auto-short",
+        Action::ClearMasks => "sop-review-clear-short",
         Action::OpenInPin => "sop-review-pin-short",
-        Action::MergePrev => "sop-review-merge-short",
+        Action::DeepEdit => "sop-review-deep-short",
+        Action::ExportInlinePng => "sop-export-inline-short",
         Action::DeleteStep => "sop-review-delete-short",
         Action::ExportLongPng => "sop-export-png-short",
         Action::ExportMarkdown => "sop-export-md-short",
@@ -73,6 +74,9 @@ impl Painter {
     unsafe fn draw(&self, s: &ReviewState, focus: HWND) -> Result<()> {
         let l = s.layout;
         self.rt.Clear(Some(&color(BASE, 1.)));
+        if let Some(view) = &s.reader {
+            return view.paint(self, s);
+        }
         self.fill(rect(0., 0., l.w, HEAD), PANEL);
         self.fill(rect(0., HEAD, l.rail, l.foot), 0x070a0f);
         self.fill(rect(0., l.foot, l.w, l.h), PANEL);
@@ -101,6 +105,7 @@ impl Painter {
             "sop-review-guide",
             "sop-review-step-title",
             "sop-review-step-note",
+            "sop-review-serial",
         ]
         .into_iter()
         .enumerate()
@@ -110,7 +115,12 @@ impl Painter {
             let fg = if active { SIGNAL } else { MUTED };
             self.label(
                 text(key),
-                rect(l.rail + 16., r.top, r.left - 4., r.top + 34.),
+                rect(
+                    if i == 3 { r.left - 46. } else { l.rail + 16. },
+                    r.top,
+                    r.left - 4.,
+                    r.top + 34.,
+                ),
                 fg,
                 13.,
                 false,
@@ -158,7 +168,7 @@ impl Painter {
         let active = (s.mask && a == Action::Mask)
             || (a == Action::ToggleCrop
                 && s.step().is_some_and(|t| t.crop_mode == StepCropMode::Focus));
-        let primary = a == Action::ExportLongPng;
+        let primary = matches!(a, Action::ExportLongPng | Action::PreviewGuide);
         let (bg, fg, edge) = if !enabled {
             (0x10151b, 0x65707d, 0x1e2630)
         } else if primary {
@@ -195,7 +205,7 @@ impl Painter {
         }
         self.tile(r, bg, edge, 1.);
         let name = caption(a, active);
-        let icon = (r.right - r.left) >= 100. || name.is_empty();
+        let icon = (r.right - r.left) >= 118. || name.is_empty();
         if icon {
             let x = if name.is_empty() {
                 (r.left + r.right) / 2.
@@ -248,7 +258,7 @@ impl Painter {
             self.tile(r, bg, ring, 2.);
             let x = r.left;
             self.label(
-                &format!("{:02}", i + 1),
+                &format!("{:02}", step.number(i)),
                 rect(x + 2., r.top, x + 32., r.bottom),
                 fg,
                 12.,
@@ -278,7 +288,7 @@ impl Painter {
                 true,
                 false,
             )?;
-            let details = if step.redacted {
+            let details = if step.has_masks() {
                 text("sop-review-masked")
             } else {
                 caption(Action::ToggleCrop, step.crop_mode == StepCropMode::Focus)
@@ -330,7 +340,7 @@ impl Painter {
             } else if s.preview.failed() {
                 "sop-review-load-failed"
             } else if s.work.is_some() {
-                "sop-review-redacting"
+                "sop-review-exporting"
             } else {
                 "sop-review-loading"
             };
@@ -338,10 +348,11 @@ impl Painter {
         };
         let clip = render_frame::Clip::push(&self.rt, &inset(stage, 8.));
         self.image(image, dst, true)?;
-        if let Some(p) = s
-            .press
-            .filter(|p| s.mask && p.hit == Hit::Stage && layout::contains(dst, p.start))
-        {
+        if let Some(p) = s.press.filter(|p| {
+            (s.mask || s.inspection.scale() <= 1.)
+                && p.hit == Hit::Stage
+                && layout::contains(dst, p.start)
+        }) {
             let _clip = render_frame::Clip::push(&self.rt, &dst);
             let r = rect(
                 p.start.0.min(p.end.0),
@@ -349,7 +360,9 @@ impl Painter {
                 p.start.0.max(p.end.0),
                 p.start.1.max(p.end.1),
             );
-            self.fill(r, BASE);
+            if s.mask {
+                self.fill(r, BASE);
+            }
             self.brush.SetColor(&color(SIGNAL, 1.));
             self.rt.DrawRectangle(&r, &self.brush, 1.5, None);
         }
@@ -411,13 +424,17 @@ fn status(s: &ReviewState, focus: HWND) -> (&'static str, u32) {
         let c = match k {
             "sop-review-failed"
             | "sop-review-field-limit"
-            | "sop-review-merge-limit"
+            | "sop-review-import-failed"
+            | "sop-review-sync-failed"
             | "sop-review-pin-failed"
             | "sop-review-load-failed" => DANGER,
-            "sop-review-saved" | "sop-review-pin-ready" | "sop-review-redacted" => GREEN,
+            "sop-review-saved" | "sop-review-pin-ready" => GREEN,
             _ => TEXT,
         };
         return (k, c);
+    }
+    if focus == s.edits[3] {
+        return ("sop-review-serial-hint", MUTED);
     }
     if s.mask {
         return ("sop-review-mask-hint", SIGNAL);

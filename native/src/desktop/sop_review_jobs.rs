@@ -1,18 +1,11 @@
-//! Freeze a review only for a destructive edit or output. Do not carry HWNDs, UI borrows or
+//! Freeze a review only for output. Do not carry HWNDs, UI borrows or
 //! mutable document state onto workers. Native file pickers and print preview stay on the UI thread.
 use super::*;
 use crate::desktop::popup_frozen_worker::{Job, Slot};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-enum Completion {
-    Redacted(SopStep),
-    NoMatch,
-    Output(export::Prepared),
-}
 pub(super) struct Work {
-    job: Job<Result<Completion>>,
-    redacting: bool,
-    reviewed: bool,
+    job: Job<Result<export::Prepared>>,
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 pub(super) fn worker_finished() -> bool {
@@ -47,8 +40,11 @@ pub(super) unsafe fn refresh(hwnd: HWND) {
         if s.work.is_some() {
             return true;
         }
+        if s.reader.is_some() {
+            return false;
+        }
         let rows = s.layout.visible(s.doc.steps.len(), s.scroll);
-        s.preview.update(&s.temp_dir, &s.doc, s.selected, rows)
+        s.preview.update(&s.temp_dir, &s.doc, s.selected, rows) || s.transfer.pending()
     });
     if let Some(on) = pending {
         if !timer(hwnd, on) {
@@ -61,82 +57,49 @@ pub(super) unsafe fn refresh(hwnd: HWND) {
     }
 }
 
-unsafe fn error(hwnd: HWND, redacting: bool) {
-    let key = if redacting {
-        "sop-redact-failed"
-    } else {
-        "sop-export-failed"
-    };
+unsafe fn error(hwnd: HWND) {
     update(|s| {
         s.status = Some("sop-review-failed");
         s.modal = true;
     });
-    export::warn(hwnd, key);
+    export::warn(hwnd, "sop-export-failed");
     update(|s| s.modal = false);
     redraw(hwnd);
 }
 unsafe fn launch(
     hwnd: HWND,
-    redacting: bool,
-    reviewed: bool,
-    run: impl FnOnce(&AtomicBool) -> Result<Completion> + Send + 'static,
+    run: impl FnOnce(&AtomicBool) -> Result<export::Prepared> + Send + 'static,
 ) {
     if !timer(hwnd, true) {
-        error(hwnd, redacting);
+        error(hwnd);
         return;
     }
     let job = Slot::default().start_output("otter-tutorial-output", run);
     let Ok(job) = job else {
-        error(hwnd, redacting);
+        error(hwnd);
         return;
     };
     update(|s| {
-        s.work = Some(Work {
-            job,
-            redacting,
-            reviewed,
-        });
-        s.status = Some(if redacting {
-            "sop-review-redacting"
-        } else {
-            "sop-review-exporting"
-        });
+        s.work = Some(Work { job });
+        s.status = Some("sop-review-exporting");
         s.hover = None;
         s.mask = false;
-        if redacting {
-            s.preview.invalidate();
-            s.painter = None;
-            s.pending_pin = None;
-        }
     });
     fields::sync(false);
     redraw(hwnd);
 }
 
-pub(super) unsafe fn redact(hwnd: HWND, area: Option<SopRect>) {
-    let key = if area.is_some() {
-        "sop-review-mask-confirm"
-    } else {
-        "sop-review-redact-confirm"
-    };
-    if !confirm(hwnd, key) {
-        return;
-    }
-    apply_mask(hwnd, area);
-}
-pub(super) unsafe fn apply_mask(hwnd: HWND, area: Option<SopRect>) {
-    let Some((mut step, dir)) = read(|s| Some((s.step()?.clone(), s.temp_dir.clone()))).flatten()
-    else {
+pub(super) unsafe fn preview(hwnd: HWND, a: Action) {
+    let Some((doc, dir)) = read(|s| (s.doc.clone(), s.temp_dir.clone())) else {
         return;
     };
-    launch(hwnd, true, false, move |cancel| {
-        let _apt = crate::desktop::Apartment::new()?;
-        if let Some(rect) = area {
-            export::redact_area(&dir, &mut step, rect, cancel)?;
-        } else if !export::auto_redact_step(&dir, &mut step, cancel)? {
-            return Ok(Completion::NoMatch);
+    launch(hwnd, move |cancel| {
+        export::compose_png(a, &doc, &dir, cancel).map(|img| export::Prepared::Preview(a, img))
+    });
+    update(|s| {
+        if s.work.is_some() {
+            s.status = Some("sop-preview-wait")
         }
-        Ok(Completion::Redacted(step))
     });
 }
 
@@ -158,61 +121,63 @@ pub(super) unsafe fn export(hwnd: HWND, a: Action) {
             return;
         }
         Err(_) => {
-            error(hwnd, false);
+            error(hwnd);
             return;
         }
     };
-    let reviewed = read(|s| s.policy.get().force_redaction) == Some(true);
-    if reviewed && !confirm(hwnd, "sop-review-policy-confirm") {
+    publish(hwnd, destination);
+}
+pub(super) unsafe fn publish(hwnd: HWND, destination: export::Destination) {
+    if read(|s| s.reader.is_some()) == Some(true) {
+        let Some(img) = read(|s| {
+            let view = s.reader.as_ref()?;
+            (!s.transfer.pending()
+                && !s.modal
+                && s.work.is_none()
+                && matches!(
+                    (&destination, view.action),
+                    (export::Destination::Png(_), Action::ExportLongPng)
+                        | (export::Destination::Inline(_), Action::ExportInlinePng)
+                ))
+            .then(|| view.image.clone())
+        })
+        .flatten() else {
+            redraw(hwnd);
+            return;
+        };
+        if let export::Destination::Png(path) | export::Destination::Inline(path) = destination {
+            launch(hwnd, move |cancel| export::save_png(&path, &img, cancel));
+        }
         return;
     }
-    publish(hwnd, destination, reviewed);
-}
-pub(super) unsafe fn publish(hwnd: HWND, destination: export::Destination, reviewed: bool) {
-    let Some((doc, dir)) = read(|s| {
-        (!s.busy() && (reviewed || !s.policy.get().force_redaction))
-            .then(|| (s.doc.clone(), s.temp_dir.clone()))
-    })
-    .flatten() else {
+    let Some((doc, dir)) =
+        read(|s| (!s.busy()).then(|| (s.doc.clone(), s.temp_dir.clone()))).flatten()
+    else {
         return;
     };
-    launch(hwnd, false, reviewed, move |cancel| {
-        export::generate(destination, &doc, &dir, cancel).map(Completion::Output)
+    launch(hwnd, move |cancel| {
+        export::generate(destination, &doc, &dir, cancel)
     });
 }
 
 pub(super) unsafe fn tick(hwnd: HWND) {
+    transfer::poll(hwnd);
     let done = update(|s| {
         let work = s.work.as_mut()?;
-        if !work.reviewed && !work.redacting && s.policy.get().force_redaction {
-            work.job.cancel.store(true, Ordering::Release);
-        }
         let result = work.job.poll()?;
-        let redacting = work.redacting;
         let cancel = work.job.cancel.clone();
-        let reviewed = work.reviewed;
         s.work = None;
-        Some((redacting, reviewed, cancel, result))
+        Some((cancel, result))
     })
     .flatten();
-    if let Some((redacting, reviewed, cancel, result)) = done {
-        // A last-moment cancellation must not undo a completed file commit or restore cleartext.
-        let mut reset = false;
+    if let Some((cancel, result)) = done {
         let key = match result {
-            Ok(Ok(Completion::Redacted(step))) => {
-                update(|s| {
-                    s.doc.steps[s.selected] = step;
-                    s.history = Default::default();
-                });
-                reset = true;
-                "sop-review-redacted"
+            _ if cancel.load(Ordering::Acquire) => "sop-review-cancelled",
+            Ok(Ok(export::Prepared::Preview(action, image))) => {
+                reader::show(hwnd, action, image);
+                "sop-preview-hint"
             }
-            Ok(Ok(Completion::NoMatch)) => "sop-review-not-found",
-            Ok(Ok(Completion::Output(_))) if cancel.load(Ordering::Acquire) => {
-                "sop-review-cancelled"
-            }
-            Ok(Ok(Completion::Output(export::Prepared::File(file)))) => {
-                // No message pump runs between the policy check in this tick and the final rename.
+            Ok(Ok(export::Prepared::File(file))) => {
                 if file.commit(&cancel).is_ok() {
                     update(|s| {
                         s.history.exported = true;
@@ -220,16 +185,13 @@ pub(super) unsafe fn tick(hwnd: HWND) {
                     });
                     "sop-review-saved"
                 } else {
-                    error(hwnd, false);
+                    error(hwnd);
                     "sop-review-failed"
                 }
             }
-            Ok(Ok(Completion::Output(export::Prepared::Print(img)))) => {
+            Ok(Ok(export::Prepared::Print(img))) => {
                 update(|s| s.modal = true);
-                let result = export::print(hwnd, img, || {
-                    read(|s| s.hwnd == hwnd && (reviewed || !s.policy.get().force_redaction))
-                        == Some(true)
-                });
+                let result = export::print(hwnd, img, || read(|s| s.hwnd == hwnd) == Some(true));
                 if update(|s| {
                     s.modal = false;
                     s.hwnd
@@ -238,7 +200,7 @@ pub(super) unsafe fn tick(hwnd: HWND) {
                     return;
                 }
                 if result.is_err() {
-                    error(hwnd, false);
+                    error(hwnd);
                     "sop-review-failed"
                 } else {
                     "sop-review-print-closed"
@@ -248,12 +210,15 @@ pub(super) unsafe fn tick(hwnd: HWND) {
                 "sop-review-cancelled"
             }
             _ => {
-                error(hwnd, redacting);
+                error(hwnd);
                 "sop-review-failed"
             }
         };
+        if key == "sop-review-saved" && read(|s| s.reader.is_some()) == Some(true) {
+            reader::back(hwnd);
+        }
         update(|s| s.status = Some(key));
-        fields::sync(reset);
+        fields::sync(false);
     }
     if read(|s| s.work.is_none() && !s.modal) == Some(true) {
         refresh(hwnd);

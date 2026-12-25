@@ -10,6 +10,8 @@ pub mod follow_region;
 mod raster;
 #[path = "record_capture_stream.rs"]
 mod stream;
+#[path = "record_tutorial_window.rs"]
+pub mod tutorial;
 use raster::fit;
 pub use raster::{FitMap, FittedFrame};
 
@@ -117,6 +119,13 @@ impl Region {
         follow.frame_at(&self.target, &mut self.stream, origin, cancel)
     }
 }
+fn window_stream(hwnd: HWND, hide_cursor: bool) -> io::Result<stream::PersistentWgc> {
+    stream::PersistentWgc::open_with_cursor(None, hide_cursor, || {
+        let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        unsafe { interop.CreateForWindow(hwnd) }
+    })
+}
+
 pub struct Window {
     target: Target,
     stream: stream::PersistentWgc,
@@ -128,12 +137,7 @@ impl Window {
     }
     pub fn open_with_cursor(target: Target, hide_cursor: bool) -> io::Result<Self> {
         bounds(&target)?;
-        let hwnd = target.hwnd();
-        let stream = stream::PersistentWgc::open_with_cursor(None, hide_cursor, || {
-            let interop =
-                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-            unsafe { interop.CreateForWindow(hwnd) }
-        })?;
+        let stream = window_stream(target.hwnd(), hide_cursor)?;
         bounds(&target)?;
         Ok(Self {
             target,

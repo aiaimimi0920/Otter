@@ -351,6 +351,7 @@ pub(super) struct Application {
 impl Application {
     #[inline(never)]
     unsafe fn collect_closed(&mut self) {
+        super::sop_review_window::transfer::observe(self);
         self.reap_retired_edits();
         self.pump_outputs();
         for doc in &self.documents {

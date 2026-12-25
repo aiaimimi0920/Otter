@@ -199,13 +199,14 @@ pub fn compose_streamed<B: AsRef<[u8]>>(
     load: impl FnMut(usize) -> Result<B, SopExportError>,
     paint: impl FnOnce(&LongImagePlan, &mut [u8]) -> Result<(), SopExportError>,
 ) -> Result<(u32, u32, Pixels, LongImagePlan), SopExportError> {
-    compose_streamed_at_width(sizes, headers, MIN_CANVAS_W, SCREEN, load, paint)
+    compose_streamed_at_width(sizes, headers, &[], MIN_CANVAS_W, SCREEN, load, paint)
 }
 
 /// Keep the width used for DirectWrite even when the final height fit narrows every photo.
 pub fn compose_streamed_at_width<B: AsRef<[u8]>>(
     sizes: &[(u32, u32)],
     headers: &[u32],
+    numbers: &[usize],
     width_floor: u32,
     colors: GuideColors,
     mut load: impl FnMut(usize) -> Result<B, SopExportError>,
@@ -286,7 +287,8 @@ pub fn compose_streamed_at_width<B: AsRef<[u8]>>(
         let bx = (card.x + CARD_PAD + 14) as i32;
         let by = (card.y + CARD_HEADER_H / 2) as i32;
         fill_circle(&mut canvas, w, h, bx, by, 14, ACCENT_COLOR);
-        draw_bitmap_digits(&mut canvas, w, h, bx, by, &(idx + 1).to_string(), BG_COLOR);
+        let n = numbers.get(idx).copied().unwrap_or(idx + 1);
+        draw_bitmap_digits(&mut canvas, w, h, bx, by, &n.to_string(), BG_COLOR);
 
         // Blit step image rows verbatim.
         let row_bytes = sw as usize * 4;

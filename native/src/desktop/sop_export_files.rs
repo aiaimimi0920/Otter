@@ -42,7 +42,7 @@ impl Drop for Temporary {
     }
 }
 
-/// Hold all staged files until the UI thread has rechecked the live sharing policy.
+/// Hold staged files until the UI thread accepts the completed export.
 /// Dropping a cancelled or outdated result rolls back the staged files without publishing.
 pub(in crate::desktop) struct Pending(Box<dyn FnOnce(&AtomicBool) -> Result<()> + Send>);
 impl Pending {
@@ -51,7 +51,7 @@ impl Pending {
     }
 }
 
-/// Only confirmed file destinations and the private capture being redacted may be replaced.
+/// Only replace the destination selected in the file picker.
 pub(super) fn write(
     dest: &Path,
     cancel: &AtomicBool,

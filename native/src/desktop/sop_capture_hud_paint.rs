@@ -1,10 +1,7 @@
 //! Reusable DIB/DWrite surface; painted and clickable geometry share the same DIP layout.
-use super::{HudButton, HudSnapshot, Layout, Notice, Phase};
+use super::{HudButton, HudSnapshot, Layout, Phase};
 use crate::{
-    desktop::{
-        render_frame,
-        sop_capture_icons::{draw_icon, draw_shield},
-    },
+    desktop::{render_frame, sop_capture_icons::draw_icon},
     software_dib::Bitmap,
     ui_text::text,
 };
@@ -176,20 +173,18 @@ impl Surface {
             }
         }
         let tone = match state.phase {
-            Phase::ConfirmDiscard | Phase::Cancelling => DANGER,
+            Phase::Cancelling => DANGER,
             Phase::Finishing => 0x06B6D4,
-            Phase::Recording if state.paused || state.full() => p.signal,
+            Phase::Recording if state.paused || state.full() || state.unavailable.is_some() => {
+                p.signal
+            }
             Phase::Recording => 0x22C55E,
         };
         let notice = state.notice.filter(|_| state.phase == Phase::Recording);
-        if matches!(notice, Some((Notice::Privacy, _))) {
-            draw_shield(rt, b, 30.0, 15.0, color(p.signal, 1.0));
-        } else {
-            b.SetColor(&color(tone, 0.17));
-            dot(30.0, 15.0, 7.0);
-            b.SetColor(&color(tone, 1.0));
-            dot(30.0, 15.0, 3.5);
-        }
+        b.SetColor(&color(tone, 0.17));
+        dot(30.0, 15.0, 7.0);
+        b.SetColor(&color(tone, 1.0));
+        dot(30.0, 15.0, 3.5);
         let label = |value: &str, fmt: &IDWriteTextFormat, left, top, right, rgb| {
             b.SetColor(&color(rgb, 1.0));
             rt.DrawText(
@@ -234,11 +229,7 @@ impl Surface {
             );
             (210.0, 3.0)
         };
-        let hint_tone = if notice.is_some() || state.phase == Phase::ConfirmDiscard {
-            p.signal
-        } else {
-            p.muted
-        };
+        let hint_tone = if notice.is_some() { p.signal } else { p.muted };
         label(
             text(state.hint()),
             &self.hint,
@@ -255,13 +246,12 @@ impl Surface {
         let enabled = state.enabled(btn);
         let hot = enabled && state.hover == Some(btn);
         let pressed = hot && state.pressed == Some(btn);
-        let confirm = state.phase == Phase::ConfirmDiscard;
         let primary = enabled && btn == HudButton::Finish;
-        let danger = (primary && confirm) || (!confirm && btn == HudButton::Cancel && hot);
-        let active =
-            enabled && btn == HudButton::CropMode && state.crop_mode == StepCropMode::Focus;
+        let danger = btn == HudButton::Cancel && hot;
+        let active = enabled
+            && ((btn == HudButton::CropMode && state.crop_mode == StepCropMode::Focus)
+                || (btn == HudButton::AutoMask && state.auto_mask));
         let bg = match () {
-            _ if primary && confirm => color(DANGER, if hot { 0.36 } else { 0.22 }),
             _ if primary => color(
                 p.signal,
                 if pressed {
@@ -280,7 +270,7 @@ impl Surface {
         let outline = rounded(rc, 6.0);
         b.SetColor(&bg);
         rt.FillRoundedRectangle(&outline, b);
-        if !primary || confirm {
+        if !primary {
             b.SetColor(&color(
                 if danger {
                     DANGER
@@ -301,7 +291,7 @@ impl Surface {
         }
         let ink = if !enabled {
             color(p.muted, 0.68)
-        } else if primary && !confirm {
+        } else if primary {
             color(0x090C11, 1.0)
         } else if active {
             color(p.signal, 1.0)
@@ -317,9 +307,7 @@ impl Surface {
             rc.bottom - rc.top,
         )?;
         layout.GetMetrics(&mut metrics)?;
-        let icon = !self.layout.compact()
-            && rc.right - rc.left >= metrics.width + 27.0
-            && !(confirm && enabled);
+        let icon = !self.layout.compact() && rc.right - rc.left >= metrics.width + 27.0;
         let mut x = (rc.left + rc.right - metrics.width) * 0.5;
         if icon {
             draw_icon(
@@ -332,6 +320,7 @@ impl Surface {
                 state.scope == StepCaptureScope::Window,
                 state.crop_mode == StepCropMode::Focus,
                 state.paused,
+                state.auto_mask,
             );
             x += 10.0;
         }

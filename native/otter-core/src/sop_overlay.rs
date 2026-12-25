@@ -1,5 +1,5 @@
 //! In-place PBGRA target outlines and serials shared by the review and offline exports.
-use super::{focus_control, SopRect, MAX_SOP_STEPS};
+use super::{focus_control, SopRect};
 
 const ACCENT: [u8; 4] = [0x38, 0xff, 0xd9, 0xff]; // #D9FF38
 const INK: [u8; 4] = [0x11, 0x0c, 0x09, 0xff]; // #090C11
@@ -14,7 +14,7 @@ fn shade(dst: &mut [u8], coverage: f32, accent: f32) {
     }
 }
 
-// Inclusive signed bounds let a ring cross the image edge without shifting its center.
+// Signed bounds keep the target centered at the edge of the image.
 struct Outline {
     left: i32,
     top: i32,
@@ -36,13 +36,13 @@ impl Outline {
         }
     }
 
-    fn ring(x: i32, y: i32, radius: i32) -> Self {
+    fn fallback(x: i32, y: i32, radius: i32) -> Self {
         Self {
-            left: x - radius,
+            left: x - radius * 2,
             top: y - radius,
-            right: x + radius,
+            right: x + radius * 2,
             bottom: y + radius,
-            radius,
+            radius: 3,
         }
     }
 
@@ -68,16 +68,24 @@ impl Outline {
 
     fn stroke(&self, buf: &mut [u8], w: i32, h: i32, click: (i32, i32)) {
         let r = self.radius;
-        for y in (self.top - 2).max(0)..=(self.bottom + 2).min(h - 1) {
+        // Extend the outer stroke on full buttons. A thin line directly over
+        // an already highlighted selection can otherwise look like native UI.
+        let extra = if self.right - self.left >= 30 && self.bottom - self.top >= 18 && r == 4 {
+            2
+        } else {
+            0
+        };
+        for y in (self.top - 2 - extra).max(0)..=(self.bottom + 2 + extra).min(h - 1) {
             let dy = (self.top + r - y).max(y - self.bottom + r).max(0);
-            for x in (self.left - 2).max(0)..=(self.right + 2).min(w - 1) {
+            for x in (self.left - 2 - extra).max(0)..=(self.right + 2 + extra).min(w - 1) {
                 let dx = (self.left + r - x).max(x - self.right + r).max(0);
                 let d2 = dx * dx + dy * dy;
-                if d2 <= (r - 2).pow(2) || d2 >= (r + 3).pow(2) || (x, y) == click {
+                if d2 <= (r - 2).pow(2) || d2 >= (r + 3 + extra).pow(2) || (x, y) == click {
                     continue;
                 }
                 // A dark keyline on *both* sides keeps the highlight visible on white UI.
-                let edge = ((d2 as f32).sqrt() - r as f32 - 0.5).abs();
+                let distance = (d2 as f32).sqrt() - r as f32 - 0.5;
+                let edge = (-distance).max(distance - extra as f32);
                 let i = (y as usize * w as usize + x as usize) * 4;
                 shade(&mut buf[i..i + 4], 2.5 - edge, 1.5 - edge);
             }
@@ -85,7 +93,37 @@ impl Outline {
     }
 }
 
-/// Outline the actionable control or draw a hollow ring at the exact click position.
+/// The review hit target and the painted badge share the exact same placement.
+pub fn badge_bounds(size: (u32, u32), pt: (u32, u32), control: Option<SopRect>) -> Option<SopRect> {
+    if pt.0 >= size.0 || pt.1 >= size.1 || size.0.max(size.1) > i32::MAX as u32 - 64 {
+        return None;
+    }
+    let (w, h) = (size.0 as i32, size.1 as i32);
+    let (x, y) = (pt.0 as i32, pt.1 as i32);
+    let target = outline(size, pt, control);
+    [16, 11].into_iter().find_map(|r| {
+        let (u, v) = target.badge(w, h, x, y, r)?;
+        Some(SopRect {
+            x: (u - r) as u32,
+            y: (v - r) as u32,
+            width: (2 * r + 1) as u32,
+            height: (2 * r + 1) as u32,
+        })
+    })
+}
+
+fn outline(size: (u32, u32), pt: (u32, u32), control: Option<SopRect>) -> Outline {
+    match focus_control(size, pt, control) {
+        Some(r) => Outline::control(r),
+        None => Outline::fallback(
+            pt.0 as i32,
+            pt.1 as i32,
+            (size.0.min(size.1) as i32 / 3).clamp(3, 16),
+        ),
+    }
+}
+
+/// A zero number requests the outline alone (the caption already includes the serial).
 pub fn render_step_overlay(
     bgra: &mut [u8],
     size: (u32, u32),
@@ -105,15 +143,29 @@ pub fn render_step_overlay(
     }
     let (w, h) = (size.0 as i32, size.1 as i32);
     let (x, y) = (click_pt.0 as i32, click_pt.1 as i32);
-    let target = match focus_control(size, click_pt, control_box) {
-        Some(r) => Outline::control(r),
-        None => Outline::ring(x, y, (w.min(h) / 3).clamp(3, 16)),
-    };
+    // Captioned exports already rejected panes in source coordinates. Scaling a
+    // valid button to a wider strip must not turn it into a fallback point box.
+    let scaled = control_box.filter(|r| {
+        step_number == 0
+            && r.x <= click_pt.0
+            && r.y <= click_pt.1
+            && r.x
+                .checked_add(r.width)
+                .is_some_and(|end| end > click_pt.0 && end <= size.0)
+            && r.y
+                .checked_add(r.height)
+                .is_some_and(|end| end > click_pt.1 && end <= size.1)
+    });
+    let target = scaled
+        .map(Outline::control)
+        .unwrap_or_else(|| outline(size, click_pt, control_box));
     target.stroke(bgra, w, h, (x, y));
-    for radius in [16, 11] {
-        let Some((cx, cy)) = target.badge(w, h, x, y, radius) else {
-            continue;
-        };
+    if step_number == 0 {
+        return;
+    }
+    if let Some(b) = badge_bounds(size, click_pt, control_box) {
+        let radius = b.width as i32 / 2;
+        let (cx, cy) = (b.x as i32 + radius, b.y as i32 + radius);
         for v in cy - radius..=cy + radius {
             for u in cx - radius..=cx + radius {
                 let d2 = (u - cx).pow(2) + (v - cy).pow(2);
@@ -124,9 +176,8 @@ pub fn render_step_overlay(
                 }
             }
         }
-        let text = step_number.clamp(1, MAX_SOP_STEPS).to_string();
+        let text = step_number.clamp(1, 99).to_string();
         draw_digits(bgra, (w, h), (cx, cy), &text, INK, radius == 11);
-        break;
     }
 }
 

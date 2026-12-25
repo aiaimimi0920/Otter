@@ -81,7 +81,8 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 pub fn export_markdown(doc: &SopDocument) -> String {
     let mut out = format!("# {}\n\n", escape_markdown(doc.title.trim()));
     for (idx, step) in doc.steps.iter().enumerate() {
-        let n = idx + 1;
+        let n = step.number(idx);
+        let asset = idx + 1;
         out.push_str(&format!(
             "## {n}. {}\n\n",
             escape_markdown(step.title.trim())
@@ -90,7 +91,7 @@ pub fn export_markdown(doc: &SopDocument) -> String {
             out.push_str(&escape_markdown(step.note.trim()));
             out.push_str("\n\n");
         }
-        out.push_str(&format!("![Step {n}](./assets/step-{n:02}.png)\n\n"));
+        out.push_str(&format!("![Step {n}](./assets/step-{asset:02}.png)\n\n"));
     }
     out
 }
@@ -149,7 +150,7 @@ pub fn write_single_html<P: Deref<Target = [u8]>>(
     out.push_str(&format!("<h1>{safe_title}</h1>\n"));
     writer.write_all(out.as_bytes())?;
     for (idx, step) in doc.steps.iter().enumerate() {
-        let n = idx + 1;
+        let n = step.number(idx);
         out.clear();
         out.push_str("<section class=\"step\">\n<div class=\"head\">");
         out.push_str(&format!(

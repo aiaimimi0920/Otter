@@ -127,19 +127,6 @@ fn try_dispatch_special_cli(args: &[std::ffi::OsString]) -> Option<windows::core
             otter_native::capture_uia_probe::run_inherited,
         ));
     }
-    if args
-        .iter()
-        .any(|a| a == otter_native::capture_uia_probe::SOP_FLAG)
-    {
-        if args.len() != 1 {
-            return Some(Err(windows::core::Error::from(
-                windows::Win32::Foundation::E_INVALIDARG,
-            )));
-        }
-        return Some(run_inherited_worker(
-            otter_native::capture_uia_probe::run_sop_inherited,
-        ));
-    }
     worker_entry!(
         otter_native::live_source_uia::process::parse,
         otter_native::live_source_uia::process::run_inherited

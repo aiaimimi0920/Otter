@@ -64,6 +64,7 @@ fn sop_fit_reserves_multiline_headers_and_all_64_steps_before_rasterization() {
     let (w, h, buf, plan) = compose_streamed_at_width(
         &fit,
         &headers,
+        &[],
         640,
         SCREEN,
         |i| {

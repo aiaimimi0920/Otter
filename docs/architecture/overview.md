@@ -535,13 +535,27 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   surrounding paper and interior ink before restoring an inline label beneath the text.
   A clean side gutter on flat paper keeps adjacent words out of the background fit.
   Tutorial Capture (`sop_*`) requires a fresh window or region selection for each
-  session. A mouse-only `WH_MOUSE_LL` hook queues clicks; a worker checks the target
-  and `SOP_FLAG` geometry/password outcome before staging PNGs. The recording strip
+  session. `sop_capture_preclick` samples only that selection (persistent WGC via
+  `record_tutorial_window` for a window, screen readback for an explicit region).
+  The mouse-only `WH_MOUSE_LL` hook takes a bounded reference to the latest valid
+  frame before forwarding button-down. Only a matching release commits it for PNG
+  staging. Pause and reselection invalidate the sample and cancel its producer.
+  Only manual Snap reads fresh pixels after admission.
+  `sop_hit_box` reconciles `capture_hover_session` ancestry with four-sided button
+  edges or label runs on frozen pixels. The recording strip snapshots Auto-mask per admission;
+  the worker runs optional offline OCR and returns source-space mask rectangles. It
   counts saved steps, not queued clicks. Review owns the session directory after
   handoff and remains alive independently of pins. Its native edits and Direct2D
   controls share one DPI layout. Selected and visible previews reuse the export
-  crop and marker renderer. Undo stores metadata only; committing a permanent
-  mask clears history and invalidates cached previews. Output is local: long PNG,
+  crop, serial and marker renderer. The list and preview reuse the native serial edit.
+  `sop_review_transfer` imports Shell drops and observes linked pins by unit and
+  step/version before closed windows are retired. Undo references versioned frames;
+  detached editor snapshots allow reopening after Esc. `sop_review_layers` clips
+  masks for independent pin copies. Output flattens masks before resampling.
+  PNG places captions above outlined screenshots or beside targets in separated frames.
+  `sop_review_reader` displays a single worker-composed PNG raster in the editor.
+  Saving reuses those pixels; pending linked edits require returning to the draft.
+  Other local formats include
   Markdown with assets, self-contained HTML, or native Print/PDF via `pin_print_dialog`.
   Closing review releases workers before removing the temporary frames.
 

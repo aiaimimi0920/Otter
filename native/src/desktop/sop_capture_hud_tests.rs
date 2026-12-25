@@ -79,10 +79,17 @@ fn sop_hud_offscreen_frames_expose_state_and_review_availability() {
             step_count: 2,
             ..Default::default()
         };
-        let mut blocked = live;
-        blocked.notify(Notice::Privacy);
+        let mut unavailable = live;
+        unavailable.notify(Notice::Target);
         let mut previous = None;
         for (name, state) in [
+            (
+                "warming",
+                HudSnapshot {
+                    unavailable: Some(Notice::Warmup),
+                    ..Default::default()
+                },
+            ),
             ("empty", HudSnapshot::default()),
             ("live", live),
             (
@@ -94,7 +101,7 @@ fn sop_hud_offscreen_frames_expose_state_and_review_availability() {
                     ..live
                 },
             ),
-            ("protected", blocked),
+            ("target", unavailable),
             (
                 "limit",
                 HudSnapshot {
@@ -103,9 +110,10 @@ fn sop_hud_offscreen_frames_expose_state_and_review_availability() {
                 },
             ),
             (
-                "discard",
+                "auto-mask",
                 HudSnapshot {
-                    phase: Phase::ConfirmDiscard,
+                    auto_mask: true,
+                    hover: Some(HudButton::AutoMask),
                     ..live
                 },
             ),
@@ -123,7 +131,7 @@ fn sop_hud_offscreen_frames_expose_state_and_review_availability() {
             }
             let pixels = surface.bitmap.pixels();
             assert!(previous.as_ref() != Some(&pixels), "{name} {layout:?}");
-            let rc = layout.button(4);
+            let rc = layout.button(5);
             let index = ((rc.top + 4.0) * layout.dpi as f32 / 96.0) as usize
                 * surface.bitmap.size.width as usize
                 + ((rc.left + 8.0) * layout.dpi as f32 / 96.0) as usize;

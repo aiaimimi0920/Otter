@@ -30,11 +30,17 @@ impl Painter {
             cached: RefCell::default(),
         })
     }
-    pub(super) unsafe fn fill(&self, r: Rect, c: u32) {
+    pub(in crate::desktop::sop_review_window) unsafe fn fill(&self, r: Rect, c: u32) {
         self.brush.SetColor(&color(c, 1.));
         self.rt.FillRectangle(&r, &self.brush);
     }
-    pub(super) unsafe fn tile(&self, r: Rect, bg: u32, edge: u32, stroke: f32) {
+    pub(in crate::desktop::sop_review_window) unsafe fn tile(
+        &self,
+        r: Rect,
+        bg: u32,
+        edge: u32,
+        stroke: f32,
+    ) {
         let shape = D2D1_ROUNDED_RECT {
             rect: inset(r, stroke * 0.5),
             radiusX: 6.,
@@ -48,7 +54,7 @@ impl Painter {
                 .DrawRoundedRectangle(&shape, &self.brush, stroke, None);
         }
     }
-    pub(super) unsafe fn label(
+    pub(in crate::desktop::sop_review_window) unsafe fn label(
         &self,
         value: &str,
         r: Rect,
@@ -100,7 +106,12 @@ impl Painter {
         );
         Ok(())
     }
-    pub(super) unsafe fn image(&self, img: &Image, dst: Rect, cache: bool) -> Result<()> {
+    pub(in crate::desktop::sop_review_window) unsafe fn image(
+        &self,
+        img: &Image,
+        dst: Rect,
+        cache: bool,
+    ) -> Result<()> {
         let mut slot = self.cached.borrow_mut();
         let old = slot
             .as_ref()

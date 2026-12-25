@@ -35,10 +35,10 @@ fn sop_document_enforces_64_step_cap_and_renumbers_cleanly() {
     assert!(!doc.move_step(0, 0));
     assert!(!doc.move_step(0, 99));
 
-    assert!(doc.merge_into_previous(1));
+    assert_eq!(doc.delete(1).unwrap().title, "Step 1");
     assert_eq!(doc.steps.len(), MAX_SOP_STEPS - 1);
-    assert!(doc.steps[0].note.contains("Step 1"));
-    assert!(!doc.merge_into_previous(0));
+    assert!(doc.steps[0].note.is_empty());
+    assert!(doc.delete(99).is_none());
 
     let removed = doc.delete(0).unwrap();
     assert_eq!(removed.title, "Step 3");
@@ -203,7 +203,7 @@ fn sop_overlay_preserves_clicked_icons_and_adds_contrast_on_both_backgrounds() {
 }
 
 #[test]
-fn sop_overlay_corner_clicks_keep_the_ring_centered_even_without_a_control() {
+fn sop_overlay_corner_clicks_keep_a_rectangular_target_even_without_a_control() {
     let backdrop = [80, 90, 100, 255];
     for (x, y) in [(0, 0), (95, 0), (0, 95), (95, 95)] {
         let mut pixels = backdrop.repeat(96 * 96);
@@ -213,7 +213,12 @@ fn sop_overlay_corner_clicks_keep_the_ring_centered_even_without_a_control() {
             &pixels[i..i + 4]
         };
         assert_eq!(pixel(x, y), backdrop);
-        assert_eq!(pixel(x.abs_diff(16), y), [0x38, 0xff, 0xd9, 0xff]);
+        assert_eq!(pixel(x.abs_diff(16), y), backdrop);
+        assert_eq!(pixel(x.abs_diff(32), y), [0x38, 0xff, 0xd9, 0xff]);
+        assert_eq!(
+            pixel(x.abs_diff(22), y.abs_diff(16)),
+            [0x38, 0xff, 0xd9, 0xff]
+        );
         assert_eq!(pixel(x, y.abs_diff(16)), [0x38, 0xff, 0xd9, 0xff]);
     }
     let mut tiny = backdrop.repeat(3 * 3);
@@ -226,7 +231,7 @@ fn sop_overlay_corner_clicks_keep_the_ring_centered_even_without_a_control() {
 
 #[test]
 fn sop_serials_fit_inside_the_compact_long_image_badge() {
-    for n in 1..=MAX_SOP_STEPS {
+    for n in 1..=99 {
         let mut bytes = vec![0; 32 * 32 * 4];
         draw_bitmap_digits(&mut bytes, 32, 32, 16, 16, &n.to_string(), [255; 4]);
         assert!(bytes.contains(&255), "empty serial {n}");

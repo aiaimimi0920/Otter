@@ -2,7 +2,7 @@
 use crate::desktop::{
     image::Image,
     popup_frozen_worker::{Job, Slot},
-    sop_review_export::render,
+    sop_review_export::{render_frame, Pin},
     Apartment,
 };
 use otter_core::{
@@ -31,8 +31,10 @@ impl Key {
         // The raster has a serial badge but no captions. Keep text edits off this path.
         let step = SopStep {
             title: String::new(),
+            original_title: None,
             note: String::new(),
             frame_ref: step.frame_ref.clone(),
+            masks: step.masks.clone(),
             ..*step
         };
         Self { index, step }
@@ -47,13 +49,16 @@ impl Key {
                 && s.crop_mode == old.crop_mode
                 && s.click_pt == old.click_pt
                 && s.control_box == old.control_box
-                && s.redacted == old.redacted
+                && s.marked == old.marked
+                && s.masks == old.masks
+                && s.serial == old.serial
         })
     }
 }
 
 #[derive(Default)]
 struct Decoded {
+    pin: Option<Pin>,
     preview: Option<Image>,
     thumbnail: Option<Image>,
 }
@@ -77,6 +82,7 @@ pub(super) struct Previews {
     slot: Slot<Result<Decoded>>,
     dir: PathBuf,
     selected: Option<Cached>,
+    pub(super) pin: Option<Pin>,
     rows: HashMap<u64, Cached>,
 }
 
@@ -84,6 +90,7 @@ impl Previews {
     pub(super) fn invalidate(&mut self) {
         self.pending = None;
         self.selected = None;
+        self.pin = None;
         self.rows.clear();
     }
 
@@ -101,6 +108,7 @@ impl Previews {
 
     fn store(&mut self, key: Key, full: bool, decoded: Decoded) {
         if full {
+            self.pin = decoded.pin;
             self.selected = Some(Cached {
                 key: key.clone(),
                 image: decoded.preview,
@@ -133,6 +141,7 @@ impl Previews {
             .is_some_and(|s| s.key.index != selected || !s.key.matches(doc))
         {
             self.selected = None;
+            self.pin = None;
         }
         self.rows.retain(|_, row| row.key.matches(doc));
 
@@ -192,7 +201,16 @@ fn decode(dir: &Path, key: &Key, full: bool, stop: &AtomicBool) -> Result<Decode
         return Err(E_ABORT.into());
     }
     let _apt = Apartment::new()?;
-    let image = render(dir, &key.step, key.index + 1, None, stop).ok_or(E_FAIL)?;
+    let mut pin = None;
+    let image = render_frame(
+        dir,
+        &key.step,
+        key.index + 1,
+        None,
+        stop,
+        full.then_some(&mut pin),
+    )
+    .ok_or(E_FAIL)?;
     let (width, height) = (image.width, image.height);
     if stop.load(Ordering::Acquire) {
         return Err(E_ABORT.into());
@@ -212,6 +230,7 @@ fn decode(dir: &Path, key: &Key, full: bool, stop: &AtomicBool) -> Result<Decode
             pixels,
         });
     Ok(Decoded {
+        pin,
         preview: full.then_some(image),
         thumbnail,
     })
@@ -326,6 +345,7 @@ mod tests {
             key.clone(),
             true,
             Decoded {
+                pin: None,
                 preview: Some(image.clone()),
                 thumbnail: Some(image),
             },

@@ -10,25 +10,26 @@ use std::time::{Duration, Instant};
 pub(in crate::desktop) enum Phase {
     #[default]
     Recording,
-    ConfirmDiscard,
     Finishing,
     Cancelling,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::desktop) enum Notice {
-    Privacy,
+    Warmup,
     Target,
     Save,
+    Detection,
     Busy,
     Screen,
 }
 impl Notice {
     fn key(self) -> &'static str {
         match self {
-            Self::Privacy => "sop-hud-blocked",
+            Self::Warmup => "sop-hud-missed",
             Self::Target => "sop-hud-target",
             Self::Save => "sop-hud-save",
+            Self::Detection => "sop-hud-detection-failed",
             Self::Busy => "sop-hud-busy",
             Self::Screen => "sop-hud-screen",
         }
@@ -41,9 +42,11 @@ pub(in crate::desktop) struct HudSnapshot {
     pub pending: usize,
     pub scope: StepCaptureScope,
     pub crop_mode: StepCropMode,
+    pub auto_mask: bool,
     pub paused: bool,
     pub phase: Phase,
     pub notice: Option<(Notice, Instant)>,
+    pub unavailable: Option<Notice>,
     pub hover: Option<HudButton>,
     pub pressed: Option<HudButton>,
 }
@@ -71,7 +74,6 @@ impl HudSnapshot {
     pub fn enabled(self, btn: HudButton) -> bool {
         use HudButton::*;
         match self.phase {
-            Phase::ConfirmDiscard => matches!(btn, Finish | Cancel),
             Phase::Finishing => self.pending > 0 && btn == Cancel,
             Phase::Cancelling => false,
             Phase::Recording => match btn {
@@ -79,19 +81,11 @@ impl HudSnapshot {
                 Cancel => true,
                 Scope => !self.full() && self.pending == 0,
                 Snap => self.step_count + self.pending < MAX_SOP_STEPS,
-                Pause | CropMode => !self.full(),
+                Pause | CropMode | AutoMask => !self.full(),
             },
         }
     }
     pub fn label(self, btn: HudButton) -> &'static str {
-        if self.phase == Phase::ConfirmDiscard {
-            // Confirmation deliberately moves away from the original Cancel hit target.
-            match btn {
-                HudButton::Finish => return "sop-hud-discard",
-                HudButton::Cancel => return "sop-hud-back",
-                _ => {}
-            }
-        }
         btn.label_key(
             self.scope == StepCaptureScope::Window,
             self.crop_mode == StepCropMode::Focus,
@@ -100,17 +94,16 @@ impl HudSnapshot {
     }
     pub fn status(self) -> &'static str {
         match self.phase {
-            Phase::ConfirmDiscard => "sop-hud-confirm",
             Phase::Finishing => "sop-hud-finishing",
             Phase::Cancelling => "sop-hud-cancelling",
             Phase::Recording if self.full() => "sop-hud-limit",
             Phase::Recording if self.paused => "sop-hud-paused",
+            Phase::Recording if self.unavailable.is_some() => "sop-hud-warming",
             Phase::Recording => "sop-hud-live",
         }
     }
     pub fn hint(self) -> &'static str {
         match self.phase {
-            Phase::ConfirmDiscard => return "sop-hud-confirm-hint",
             Phase::Finishing => return "sop-hud-finishing-hint",
             Phase::Cancelling => return "sop-hud-cancelling-hint",
             Phase::Recording => {}
@@ -128,6 +121,8 @@ impl HudSnapshot {
                 "sop-hud-focus-hint"
             }
             Some(HudButton::CropMode) => "sop-hud-full-hint",
+            Some(HudButton::AutoMask) if self.auto_mask => "sop-hud-auto-on",
+            Some(HudButton::AutoMask) => "sop-hud-auto-off",
             Some(HudButton::Pause) if self.paused => "sop-hud-resume-hint",
             Some(HudButton::Pause) => "sop-hud-pause-hint",
             Some(HudButton::Snap) => "sop-hud-snap-hint",
@@ -136,6 +131,8 @@ impl HudSnapshot {
             Some(HudButton::Cancel) => "sop-hud-cancel-hint",
             None if self.pending > 0 => "sop-hud-pending",
             None if self.paused => "sop-hud-paused-hint",
+            None if self.unavailable == Some(Notice::Warmup) => "sop-hud-warming-hint",
+            None if self.unavailable.is_some() => "sop-hud-target",
             None => "sop-hud-live-hint",
         }
     }
@@ -144,6 +141,22 @@ impl HudSnapshot {
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 mod tests {
     use super::{HudButton::*, *};
+
+    #[test]
+    fn sop_warming_never_claims_live_or_hides_a_missed_press() {
+        let mut state = HudSnapshot {
+            unavailable: Some(Notice::Warmup),
+            ..Default::default()
+        };
+        assert_eq!(state.status(), "sop-hud-warming");
+        assert_eq!(state.hint(), "sop-hud-warming-hint");
+        state.unavailable = None;
+        assert_eq!(state.status(), "sop-hud-live");
+        assert_eq!(state.hint(), "sop-hud-live-hint");
+        state.skipped(Notice::Warmup);
+        assert_eq!(state.hint(), "sop-hud-missed");
+        assert!(state.empty() && state.enabled(Snap));
+    }
 
     #[test]
     fn sop_finish_waits_for_success_and_can_retry_a_failed_last_step() {
@@ -167,7 +180,7 @@ mod tests {
         assert!(!state.ready_for_review() && state.paused && state.enabled(Finish));
         assert_eq!(state.hint(), "sop-hud-target");
         state.phase = Phase::Cancelling;
-        state.skipped(Notice::Privacy);
+        state.skipped(Notice::Save);
         assert_eq!(state.phase, Phase::Cancelling);
         assert!(!state.ready_for_review());
     }
@@ -186,12 +199,13 @@ mod tests {
         state.pending = 1;
         assert!(state.enabled(Finish));
         assert!(!state.enabled(Scope));
-        state.notify(Notice::Privacy);
-        assert_eq!(state.hint(), "sop-hud-blocked");
-        state.phase = Phase::ConfirmDiscard;
-        assert_eq!(state.label(Cancel), "sop-hud-back");
-        assert_eq!(state.label(Finish), "sop-hud-discard");
-        assert!(!state.enabled(Snap));
+        state.notify(Notice::Busy);
+        assert_eq!(state.hint(), "sop-hud-busy");
+        state.notice = None;
+        state.hover = Some(AutoMask);
+        assert_eq!(state.hint(), "sop-hud-auto-off");
+        state.auto_mask = true;
+        assert_eq!(state.hint(), "sop-hud-auto-on");
         state.phase = Phase::Finishing;
         assert!(state.enabled(Cancel));
         assert!(!state.enabled(Snap));
@@ -209,7 +223,7 @@ mod tests {
         assert_eq!(state.status(), "sop-hud-limit");
         assert_eq!(
             HudButton::ALL.map(|b| state.enabled(b)),
-            [false, false, false, false, true, true]
+            [false, false, false, false, false, true, true]
         );
     }
 }

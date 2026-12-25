@@ -5,6 +5,7 @@ use windows::Win32::Graphics::Direct2D::{Common::*, *};
 pub(super) enum HudButton {
     Scope,
     CropMode,
+    AutoMask,
     Pause,
     Snap,
     Finish,
@@ -12,9 +13,10 @@ pub(super) enum HudButton {
 }
 
 impl HudButton {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Scope,
         Self::CropMode,
+        Self::AutoMask,
         Self::Pause,
         Self::Snap,
         Self::Finish,
@@ -44,6 +46,7 @@ impl HudButton {
                     "sop-hud-pause"
                 }
             }
+            Self::AutoMask => "sop-hud-auto",
             Self::Snap => "sop-hud-snap",
             Self::Finish => "sop-hud-finish",
             Self::Cancel => "sop-hud-cancel",
@@ -62,6 +65,7 @@ pub(super) unsafe fn draw_icon(
     is_window: bool,
     is_focus: bool,
     paused: bool,
+    auto_mask: bool,
 ) {
     brush.SetColor(&color);
     let pt = |dx: f32, dy: f32| D2D_POINT_2F {
@@ -94,6 +98,27 @@ pub(super) unsafe fn draw_icon(
                     target.DrawLine(pt(dx, dy), pt(dx, dy + 3.0 * sy), brush, 1.4, None);
                 }
             }
+        }
+        HudButton::AutoMask => {
+            let track = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: cx - 8.,
+                    top: cy - 4.5,
+                    right: cx + 8.,
+                    bottom: cy + 4.5,
+                },
+                radiusX: 4.5,
+                radiusY: 4.5,
+            };
+            target.DrawRoundedRectangle(&track, brush, 1.3, None);
+            target.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: pt(if auto_mask { 3.5 } else { -3.5 }, 0.),
+                    radiusX: 2.6,
+                    radiusY: 2.6,
+                },
+                brush,
+            );
         }
         HudButton::CropMode => {
             let outer = D2D_RECT_F {
@@ -175,34 +200,4 @@ pub(super) unsafe fn draw_icon(
             target.DrawLine(pt(4.2, -4.2), pt(-4.2, 4.2), brush, 1.6, None);
         }
     }
-}
-
-/// Draw compact amber shield icon when a click is blocked by the password / protected-window guard.
-pub(super) unsafe fn draw_shield(
-    target: &ID2D1RenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    cx: f32,
-    cy: f32,
-    color: D2D1_COLOR_F,
-) {
-    brush.SetColor(&color);
-    let pt = |dx: f32, dy: f32| D2D_POINT_2F {
-        x: cx + dx,
-        y: cy + dy,
-    };
-    target.DrawLine(pt(0.0, -6.0), pt(5.0, -4.0), brush, 1.5, None);
-    target.DrawLine(pt(5.0, -4.0), pt(4.2, 2.0), brush, 1.5, None);
-    target.DrawLine(pt(4.2, 2.0), pt(0.0, 6.0), brush, 1.5, None);
-    target.DrawLine(pt(0.0, 6.0), pt(-4.2, 2.0), brush, 1.5, None);
-    target.DrawLine(pt(-4.2, 2.0), pt(-5.0, -4.0), brush, 1.5, None);
-    target.DrawLine(pt(-5.0, -4.0), pt(0.0, -6.0), brush, 1.5, None);
-    target.DrawLine(pt(0.0, -2.5), pt(0.0, 1.2), brush, 1.5, None);
-    target.FillEllipse(
-        &D2D1_ELLIPSE {
-            point: pt(0.0, 3.2),
-            radiusX: 0.9,
-            radiusY: 0.9,
-        },
-        brush,
-    );
 }

@@ -140,6 +140,9 @@ impl Drop for DropFiles {
     }
 }
 
+pub(super) unsafe fn take_paths(wp: WPARAM) -> Result<Vec<PathBuf>> {
+    paths(DropFiles(HDROP(wp.0 as _)))
+}
 unsafe fn paths(drop: DropFiles) -> Result<Vec<PathBuf>> {
     read_paths(drop.0)
 }
@@ -254,6 +257,13 @@ unsafe fn open(hwnd: HWND, state: &State, paths: Vec<PathBuf>) -> Result<()> {
     super::open_job::start_destination(hwnd, state, super::open_job::Input::Files(paths), true)
 }
 
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-canvas",
+        feature = "test-capture"
+    )
+))]
 #[path = "file_drop_tests.rs"]
-mod tests;
+pub(super) mod tests;

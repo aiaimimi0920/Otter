@@ -5,7 +5,7 @@ use crate::wave3_prefs::StepCropMode;
 #[path = "sop_overlay.rs"]
 mod overlay;
 pub(crate) use overlay::draw_bitmap_digits;
-pub use overlay::render_step_overlay;
+pub use overlay::{badge_bounds, render_step_overlay};
 
 pub const MAX_SOP_STEPS: usize = 64;
 const DEFAULT_FOCUS_W: u32 = 560;
@@ -39,8 +39,52 @@ pub struct SopStep {
     pub frame_size: (u32, u32),
     pub click_pt: (u32, u32),
     pub control_box: Option<SopRect>,
+    /// Dropped images have no recorded click until the user places one.
+    pub marked: bool,
     pub crop_mode: StepCropMode,
-    pub redacted: bool,
+    /// Full source coordinates; cropping never discards hidden masks.
+    pub masks: Vec<SopRect>,
+    /// Retained only until the generated caption is edited or its mask is removed.
+    pub original_title: Option<String>,
+    pub serial: Option<u8>,
+}
+
+#[path = "sop_hit_box.rs"]
+mod hit_box;
+pub use hit_box::{resolve_control, visual_control};
+
+pub const MAX_MASKS: usize = 256;
+impl SopStep {
+    pub fn has_masks(&self) -> bool {
+        !self.masks.is_empty() || self.original_title.is_some()
+    }
+
+    pub fn clear_masks(&mut self) {
+        self.masks.clear();
+        if let Some(title) = self.original_title.take() {
+            self.title = title;
+        }
+    }
+    pub fn number(&self, index: usize) -> usize {
+        self.serial
+            .filter(|n| (1..=99).contains(n))
+            .map(usize::from)
+            .unwrap_or(index + 1)
+    }
+
+    pub fn add_mask(&mut self, r: SopRect) -> bool {
+        if r.width == 0
+            || r.height == 0
+            || r.right() > self.frame_size.0
+            || r.bottom() > self.frame_size.1
+            || self.masks.len() >= MAX_MASKS
+            || self.masks.contains(&r)
+        {
+            return false;
+        }
+        self.masks.push(r);
+        true
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -83,8 +127,11 @@ impl SopDocument {
             frame_size,
             click_pt,
             control_box: focus_control(frame_size, click_pt, control_box),
+            marked: true,
             crop_mode,
-            redacted: false,
+            masks: Vec::new(),
+            original_title: None,
+            serial: None,
         });
         Some(id)
     }
@@ -96,28 +143,6 @@ impl SopDocument {
         }
         let step = self.steps.remove(from);
         self.steps.insert(to, step);
-        true
-    }
-
-    /// Merge step `index` into `index - 1`, appending title/note and removing the merged row.
-    pub fn merge_into_previous(&mut self, index: usize) -> bool {
-        if index == 0 || index >= self.steps.len() {
-            return false;
-        }
-        let removed = self.steps.remove(index);
-        let prev = &mut self.steps[index - 1];
-        if !removed.title.trim().is_empty() {
-            if !prev.note.is_empty() {
-                prev.note.push('\n');
-            }
-            prev.note.push_str(removed.title.trim());
-        }
-        if !removed.note.trim().is_empty() {
-            if !prev.note.is_empty() {
-                prev.note.push('\n');
-            }
-            prev.note.push_str(removed.note.trim());
-        }
         true
     }
 

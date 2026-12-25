@@ -28,7 +28,7 @@ unsafe fn tab(hwnd: HWND, back: bool) {
         order.push(Focus::List);
         order.extend(Action::TOP_BAR.into_iter().filter_map(buttons));
         if s.step().is_some() {
-            order.extend([Focus::Field(1), Focus::Field(2)]);
+            order.extend([Focus::Field(1), Focus::Field(3), Focus::Field(2)]);
         }
         order.extend(Action::EXPORTS.into_iter().filter_map(buttons));
         let pos = order.iter().position(|f| *f == s.focus).unwrap_or(0);
@@ -58,6 +58,9 @@ pub(super) unsafe fn translate(msg: &MSG) -> bool {
     let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
     let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
     let repeat = msg.lParam.0 & (1 << 30) != 0;
+    if !busy && read(|s| s.reader.is_some()) == Some(true) {
+        return reader::key(hwnd, key, repeat);
+    }
     if key == VK_ESCAPE {
         if repeat {
             return true;
@@ -92,6 +95,10 @@ pub(super) unsafe fn translate(msg: &MSG) -> bool {
         if !repeat {
             perform(hwnd, Action::OpenInPin);
         }
+        return true;
+    }
+    if active == Focus::Field(3) && key == VK_RETURN {
+        focus(hwnd, Focus::List);
         return true;
     }
     if msg.hwnd != hwnd {
@@ -170,9 +177,10 @@ unsafe fn perform(hwnd: HWND, a: Action) {
         return;
     }
     match a {
+        Action::DeepEdit => transfer::start_link(hwnd),
         Action::OpenInPin => {
             if update(|s| {
-                s.pending_pin = s.preview.current().cloned();
+                s.pending_pin = s.preview.pin.clone();
                 s.pending_pin.is_some()
             }) == Some(true)
                 && PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0)).is_err()
@@ -181,7 +189,6 @@ unsafe fn perform(hwnd: HWND, a: Action) {
                 pin_result(false);
             }
         }
-        Action::AutoRedact => jobs::redact(hwnd, None),
         Action::Mask => {
             update(|s| {
                 s.mask = !s.mask;
@@ -189,17 +196,14 @@ unsafe fn perform(hwnd: HWND, a: Action) {
             });
             redraw(hwnd);
         }
+        Action::PreviewGuide => jobs::preview(hwnd, Action::ExportLongPng),
+        Action::PreviewInline => jobs::preview(hwnd, Action::ExportInlinePng),
         Action::ExportLongPng
+        | Action::ExportInlinePng
         | Action::ExportHtml
         | Action::ExportMarkdown
         | Action::ExportPrint => jobs::export(hwnd, a),
         _ => {
-            if a == Action::DeleteStep && !confirm(hwnd, "sop-review-delete-confirm") {
-                return;
-            }
-            if a == Action::MergePrev && !confirm(hwnd, "sop-review-merge-confirm") {
-                return;
-            }
             update(|s| s.edit(a));
             changed(hwnd);
         }
@@ -230,10 +234,44 @@ unsafe fn stage(hwnd: HWND, press: Press, p: Pos) {
         return;
     };
     let (dx, dy) = ((p.0 - press.start.0).abs(), (p.1 - press.start.1).abs());
-    if mask && dx >= 3. && dy >= 3. {
-        jobs::redact(hwnd, Some(area));
-    } else if !mask && dx < 4. && dy < 4. && contains(dst, p) {
-        update(|s| s.relocate(area.x, area.y));
+    let tap = dx < 3. && dy < 3. && contains(dst, p);
+    // The first half of a double click must not move the very badge being edited.
+    if !mask && tap && fields::badge_hit(press.start) {
+        return;
+    }
+    if mask && (tap || (dx >= 3. && dy >= 3.)) {
+        update(|s| s.edit_mask(area, tap));
+        changed(hwnd);
+    } else if !mask && tap {
+        update(|s| {
+            // The visible copy of an imported picture has no previous highlight.
+            let control = s.step().filter(|st| !st.marked).and_then(|_| {
+                let image = &s.preview.pin.as_ref()?.image;
+                let r = otter_core::sop_document::visual_control(
+                    &image.pixels,
+                    (image.width, image.height),
+                    (area.x - src.x, area.y - src.y),
+                )?;
+                Some(SopRect {
+                    x: src.x + r.x,
+                    y: src.y + r.y,
+                    ..r
+                })
+            });
+            s.relocate(area.x, area.y, control);
+        });
+        changed(hwnd);
+    } else if !mask && dx >= 4. && dy >= 4. {
+        update(|s| {
+            let pt = (area.x + area.width / 2, area.y + area.height / 2);
+            if otter_core::sop_document::focus_control(s.step().unwrap().frame_size, pt, Some(area))
+                .is_some()
+            {
+                s.relocate(pt.0, pt.1, Some(area));
+            } else {
+                s.status = Some("sop-review-box-limit");
+            }
+        });
         changed(hwnd);
     }
 }
@@ -268,6 +306,10 @@ unsafe fn release(hwnd: HWND, press: Press, p: Pos, hit: Option<Hit>) {
 }
 
 pub(super) unsafe fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
+    if read(|s| s.reader.is_some()) == Some(true) {
+        reader::pointer(hwnd, msg, wp, lp);
+        return;
+    }
     if matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE | WM_MOUSELEAVE) {
         update(|s| {
             s.hover = None;
@@ -320,7 +362,8 @@ pub(super) unsafe fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
             });
             jobs::refresh(hwnd);
         }
-        WM_LBUTTONDOWN => {
+        WM_LBUTTONDBLCLK if fields::inline_number(hwnd, p, hit) => return,
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let Some(h) = hit else {
                 return;
             };
@@ -378,7 +421,7 @@ pub(super) unsafe fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
                         s.scroll = l.drag_scroll(s.doc.steps.len(), press.offset, p.1);
                         return 2;
                     }
-                    if press.hit == Hit::Stage && s.mask {
+                    if press.hit == Hit::Stage && (s.mask || s.inspection.scale() <= 1.) {
                         return 1;
                     }
                     if press.hit == Hit::Stage && s.inspection.scale() > 1. {

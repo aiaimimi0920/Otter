@@ -4,11 +4,13 @@ use crate::desktop::pin_layer_tree_paint::gdi_rgb;
 use windows::Win32::UI::Controls::{EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT, EM_SETREADONLY};
 
 const BASE: usize = 201;
-pub(super) unsafe fn create(hwnd: HWND, instance: HINSTANCE) -> Result<[HWND; 3]> {
-    let mut edits = [HWND::default(); 3];
+pub(super) unsafe fn create(hwnd: HWND, instance: HINSTANCE) -> Result<[HWND; 4]> {
+    let mut edits = [HWND::default(); 4];
     for (i, edit) in edits.iter_mut().enumerate() {
         let flags = if i == 2 {
             ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL
+        } else if i == 3 {
+            ES_NUMBER | ES_CENTER
         } else {
             ES_AUTOHSCROLL
         };
@@ -26,7 +28,11 @@ pub(super) unsafe fn create(hwnd: HWND, instance: HINSTANCE) -> Result<[HWND; 3]
             Some(instance),
             None,
         )?;
-        let limit = if i == 2 { model::NOTE_LIMIT } else { 2048 };
+        let limit = match i {
+            2 => model::NOTE_LIMIT,
+            3 => 2,
+            _ => 2048,
+        };
         SendMessageW(*edit, EM_SETLIMITTEXT, Some(WPARAM(limit)), None);
     }
     Ok(edits)
@@ -44,7 +50,7 @@ pub(super) unsafe fn colors(wp: WPARAM) -> LRESULT {
 /// WM_PRINT on a framed window can offset children by the *non-client* border even for
 /// a client-only bitmap. Use the actual EDIT origins relative to the Direct2D client area.
 pub(super) unsafe fn print_client(hwnd: HWND, dc: HDC) {
-    let Some(edits) = read(|s| s.edits) else {
+    let Some(edits) = read(|s| s.reader.is_none().then_some(s.edits)).flatten() else {
         return;
     };
     for edit in edits {
@@ -85,9 +91,10 @@ pub(super) unsafe fn resize(hwnd: HWND) {
             s.inspection = Default::default();
         }
         s.layout = layout;
+        let reader_drag = s.reader.as_mut().is_some_and(|v| v.resize(layout));
         s.reveal();
         s.hover = None;
-        (s.edits, resize, s.press.take().is_some())
+        (s.edits, resize, s.press.take().is_some() || reader_drag)
     }) else {
         return;
     };
@@ -140,6 +147,71 @@ pub(super) unsafe fn resize(hwnd: HWND) {
     jobs::refresh(hwnd);
 }
 
+pub(super) fn badge_hit(p: Pos) -> bool {
+    read(|s| {
+        let step = s.step()?;
+        if !step.marked || s.mask {
+            return None;
+        }
+        let dst = s.stage_image()?;
+        let src = export::viewport(step);
+        let pt = (
+            step.click_pt.0.checked_sub(src.x)?,
+            step.click_pt.1.checked_sub(src.y)?,
+        );
+        let control = step.control_box.and_then(|r| {
+            Some(SopRect {
+                x: r.x.checked_sub(src.x)?,
+                y: r.y.checked_sub(src.y)?,
+                ..r
+            })
+        });
+        let b = otter_core::sop_document::badge_bounds((src.width, src.height), pt, control)?;
+        let sx = (dst.right - dst.left) / src.width as f32;
+        let sy = (dst.bottom - dst.top) / src.height as f32;
+        let dx = p.0 - dst.left - (b.x as f32 + b.width as f32 / 2.) * sx;
+        let dy = p.1 - dst.top - (b.y as f32 + b.height as f32 / 2.) * sy;
+        Some(
+            dx.abs() <= (b.width as f32 * sx / 2.).max(6.)
+                && dy.abs() <= (b.height as f32 * sy / 2.).max(6.),
+        )
+    })
+    .flatten()
+        == Some(true)
+}
+
+/// Reuse the real numeric EDIT so keyboard, paste and undo have one owner.
+pub(super) unsafe fn inline_number(hwnd: HWND, p: Pos, hit: Option<Hit>) -> bool {
+    let Some((l, scroll, edit)) = read(|s| (s.layout, s.scroll, s.edits[3])) else {
+        return false;
+    };
+    let (x, y) = match hit {
+        Some(Hit::Row(i)) if p.0 < l.row(i, scroll).left + 33. => {
+            update(|s| s.select(i));
+            sync(false);
+            let row = l.row(i, scroll);
+            (
+                row.left + 17.,
+                ((row.top + row.bottom) / 2.).clamp(p.1 - 8., p.1 + 8.),
+            )
+        }
+        Some(Hit::Stage) if badge_hit(p) => p,
+        _ => return false,
+    };
+    let px = |v: f32| (v * l.dpi / 96.).round() as i32;
+    let _ = MoveWindow(
+        edit,
+        px((x - 21.).clamp(0., (l.w - 42.).max(0.))),
+        px((y - 11.).max(0.)),
+        px(42.),
+        px(22.),
+        true,
+    );
+    let _ = SetFocus(Some(edit));
+    jobs::refresh(hwnd);
+    true
+}
+
 pub(super) unsafe fn get(edit: HWND) -> String {
     let len = GetWindowTextLengthW(edit).clamp(0, model::NOTE_LIMIT as i32);
     let mut buf = vec![0u16; len as usize + 1];
@@ -163,6 +235,9 @@ pub(super) unsafe fn command(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
         EN_CHANGE => {
             let value = get(edit);
             update(|s| s.change_field(i, value));
+            if i == 3 {
+                jobs::refresh(hwnd);
+            }
         }
         EN_SETFOCUS => {
             update(|s| {
@@ -170,9 +245,32 @@ pub(super) unsafe fn command(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
                 s.mask = false;
                 s.hover = None;
             });
+            if i == 3 {
+                let _ = PostMessageW(
+                    Some(edit),
+                    windows::Win32::UI::Controls::EM_SETSEL,
+                    WPARAM(0),
+                    LPARAM(-1),
+                );
+            }
         }
         EN_KILLFOCUS => {
             update(|s| s.history.editing = None);
+            if i == 3 {
+                if let Some(l) = read(|s| s.layout) {
+                    let r = l.fields[3];
+                    let px = |v: f32| (v * l.dpi / 96.).round() as i32;
+                    let _ = MoveWindow(
+                        edit,
+                        px(r.left + 9.),
+                        px(r.top + 7.),
+                        px(r.right - 9.) - px(r.left + 9.),
+                        px(r.bottom - 6.) - px(r.top + 7.),
+                        true,
+                    );
+                }
+                sync(false);
+            }
         }
         EN_MAXTEXT => {
             update(|s| s.status = Some("sop-review-field-limit"));
@@ -182,8 +280,7 @@ pub(super) unsafe fn command(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
     redraw(hwnd);
 }
 
-/// Never overwrite the active draft on a resize, background tick, or hover. Clearing undo after
-/// a redact also prevents native Ctrl+Z from restoring a prior cleartext value in a reused EDIT.
+/// Never overwrite the active draft on a resize, background tick, or hover.
 pub(super) unsafe fn sync(reset: bool) {
     let Some((edits, values, empty, locked, switched)) = update(|s| {
         let id = s.step().map(|step| step.id);
@@ -195,6 +292,8 @@ pub(super) unsafe fn sync(reset: bool) {
                 s.doc.title.clone(),
                 step.map(|t| t.title.clone()).unwrap_or_default(),
                 step.map(|t| t.note.clone()).unwrap_or_default(),
+                step.map(|t| t.number(s.selected).to_string())
+                    .unwrap_or_default(),
             ],
             step.is_none(),
             s.work.is_some(),

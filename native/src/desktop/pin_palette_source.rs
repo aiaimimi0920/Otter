@@ -120,11 +120,42 @@ impl Source {
         source.opacity = 1.0;
         Some((source, evidence))
     }
+    /// A linked tutorial owns a detached editable snapshot, not the pin HWND.
+    /// Reopening restores vector strokes on their clean base, not the flattened preview.
+    pub(super) fn tutorial_pin(&self) -> Result<super::open_image::PreparedDocument> {
+        let mut doc = super::sop_review_export::Pin {
+            image: self.image.clone(),
+            masks: Vec::new(),
+        }
+        .prepare()?;
+        doc.editable = Some(super::clipboard_editable::Prepared {
+            fresh_text: false,
+            editor: self.editor.export_snapshot(),
+            opacity: 1.,
+            frame_style: self.style.style.clone(),
+        });
+        Ok(doc)
+    }
+    pub(super) fn tutorial_capture(state: &State) -> Option<Self> {
+        if !display_snapshot::ready(state)
+            || state.resolved_display.borrow().is_some()
+            || state.pending_adoption.borrow().is_some()
+            || state.canvas.borrow().live_pin
+        {
+            return None;
+        }
+        let (mut source, _) = Self::committed(state)?;
+        source.opacity = 1.;
+        Some(source)
+    }
     pub(super) fn capture_display(state: &State) -> Option<(Self, Evidence)> {
         // A derived display, wipe or pending redaction is never a reason to fall back to the raw image.
         if !available(state) || !display_snapshot::ready(state) {
             return None;
         }
+        Self::committed(state)
+    }
+    fn committed(state: &State) -> Option<(Self, Evidence)> {
         let c = state.canvas.borrow();
         let evidence = Evidence {
             stamp: display_snapshot::Stamp::geometry(&c),

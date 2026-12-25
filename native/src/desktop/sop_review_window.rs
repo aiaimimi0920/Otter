@@ -2,14 +2,12 @@
 use super::{image::Image, sop_review_export as export, sop_review_icons::ReviewAction as Action};
 use crate::ui_text::text;
 use otter_core::{
-    pin_interaction_policy::PinInteractionPolicy,
     sop_document::{SopDocument, SopRect, SopStep},
     wave3_prefs::StepCropMode,
 };
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
-    rc::Rc,
 };
 use windows::{
     core::*,
@@ -40,9 +38,13 @@ mod model;
 mod paint;
 #[path = "sop_review_preview.rs"]
 mod preview;
+#[path = "sop_review_reader.rs"]
+mod reader;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "sop_review_tests.rs"]
 mod tests;
+#[path = "sop_review_transfer.rs"]
+pub(super) mod transfer;
 use layout::{Layout, Pos};
 
 pub(super) const CLASS_NAME: PCWSTR = w!("Otter.Native.SopReviewWindow");
@@ -72,14 +74,13 @@ struct Press {
 
 struct ReviewState {
     hwnd: HWND,
-    edits: [HWND; 3],
+    edits: [HWND; 4],
     field_step: Option<u64>,
     font: HFONT,
     layout: Layout,
     inspection: layout::Inspection,
     doc: SopDocument,
     temp_dir: PathBuf,
-    policy: Rc<Cell<PinInteractionPolicy>>,
     selected: usize,
     scroll: f32,
     history: model::History,
@@ -88,8 +89,10 @@ struct ReviewState {
     press: Option<Press>,
     mask: bool,
     status: Option<&'static str>,
-    pending_pin: Option<Image>,
+    pending_pin: Option<export::Pin>,
+    transfer: transfer::Transfers,
     preview: preview::Previews,
+    reader: Option<reader::Reader>,
     painter: Option<paint::Painter>,
     work: Option<jobs::Work>,
     modal: bool,
@@ -98,7 +101,7 @@ struct ReviewState {
 
 impl ReviewState {
     fn busy(&self) -> bool {
-        self.work.is_some() || self.modal
+        self.work.is_some() || self.modal || self.reader.is_some()
     }
     fn stage_image(&self) -> Option<windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F> {
         let img = self.preview.current()?;
@@ -117,6 +120,7 @@ impl ReviewState {
 impl Drop for ReviewState {
     fn drop(&mut self) {
         self.work.take();
+        drop(std::mem::take(&mut self.transfer));
         drop(std::mem::take(&mut self.preview));
         if !self.font.is_invalid() {
             unsafe {
@@ -143,9 +147,9 @@ pub(super) fn occupied() -> bool {
     REVIEW.with_borrow(Option::is_some)
 }
 pub(super) fn session_end_ready() -> bool {
-    read(|s| !s.busy() && s.history.exported).unwrap_or(true)
+    read(|s| !s.busy() && !s.transfer.pending() && s.history.exported).unwrap_or(true)
 }
-pub(super) fn take_pending_pin() -> Option<Image> {
+pub(super) fn take_pending_pin() -> Option<export::Pin> {
     update(|s| s.pending_pin.take()).flatten()
 }
 pub(super) unsafe fn pin_result(ok: bool) {
@@ -176,15 +180,28 @@ pub(super) unsafe fn activate() -> bool {
     if IsIconic(hwnd).as_bool() {
         let _ = ShowWindow(hwnd, SW_RESTORE);
     }
+    // Finish comes from a non-activating HUD and may be delivered after the last
+    // capture drains. Raise once even when Windows denies keyboard foreground;
+    // leave the editor in the normal band so it never pins over subsequent work.
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
+    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
     let _ = SetForegroundWindow(hwnd);
+    let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_NOTOPMOST),
+        0,
+        0,
+        0,
+        0,
+        flags | SWP_NOACTIVATE,
+    );
+    if GetForegroundWindow() == hwnd && !IsChild(hwnd, GetFocus()).as_bool() {
+        let _ = SetFocus(Some(hwnd));
+    }
     true
 }
 pub(super) unsafe fn translate(msg: &MSG) -> bool {
     input::translate(msg)
-}
-#[cfg(test)]
-pub(super) unsafe fn open(doc: SopDocument, temp_dir: PathBuf) -> Option<HWND> {
-    open_with_policy(doc, temp_dir, Default::default())
 }
 
 unsafe fn placement() -> (i32, i32, i32, i32) {
@@ -211,17 +228,14 @@ unsafe fn placement() -> (i32, i32, i32, i32) {
         height,
     )
 }
-pub(super) unsafe fn open_with_policy(
-    doc: SopDocument,
-    temp_dir: PathBuf,
-    policy: Rc<Cell<PinInteractionPolicy>>,
-) -> Option<HWND> {
+pub(super) unsafe fn open(doc: SopDocument, temp_dir: PathBuf) -> Option<HWND> {
     if activate() {
         return None;
     }
     let instance = HINSTANCE(GetModuleHandleW(None).ok()?.0);
     if !REGISTERED.get() {
         let atom = RegisterClassW(&WNDCLASSW {
+            style: CS_DBLCLKS,
             hInstance: instance,
             lpszClassName: CLASS_NAME,
             lpfnWndProc: Some(wnd_proc),
@@ -235,7 +249,7 @@ pub(super) unsafe fn open_with_policy(
     }
     let (x, y, w, h) = placement();
     let hwnd = CreateWindowExW(
-        WS_EX_APPWINDOW,
+        WS_EX_APPWINDOW | WS_EX_ACCEPTFILES,
         CLASS_NAME,
         &HSTRING::from(text("sop-review-title")),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -260,21 +274,22 @@ pub(super) unsafe fn open_with_policy(
             edits,
             field_step: None,
             font: HFONT::default(),
+            history: model::History::initial(&doc),
             doc,
             temp_dir,
-            policy,
             layout: Layout::new(w, h, 96),
             inspection: Default::default(),
             selected: 0,
             scroll: 0.,
-            history: Default::default(),
             focus: Focus::List,
             hover: None,
             press: None,
             mask: false,
             status: None,
             pending_pin: None,
+            transfer: Default::default(),
             preview: Default::default(),
+            reader: None,
             painter: None,
             work: None,
             modal: false,
@@ -283,19 +298,16 @@ pub(super) unsafe fn open_with_policy(
     });
     fields::resize(hwnd);
     fields::sync(true);
-    let _ = ShowWindow(hwnd, SW_SHOW);
+    activate();
     Some(hwnd)
 }
-/// Explicit exit (including installing an update) must not discard an unexported guide.
+/// Don't tear down a live chooser or an export in progress.
 pub(super) unsafe fn allow_exit() -> bool {
-    let Some((hwnd, busy, saved)) = read(|s| (s.hwnd, s.busy(), s.history.exported)) else {
-        return true;
-    };
-    if busy {
+    if read(|s| s.work.is_some() || s.modal) == Some(true) {
         activate();
         return false;
     }
-    saved || confirm(hwnd, "sop-review-close-confirm")
+    true
 }
 pub(super) fn shutdown() {
     if let Some(hwnd) = read(|s| s.hwnd) {
@@ -305,22 +317,6 @@ pub(super) fn shutdown() {
     }
 }
 
-unsafe fn confirm(hwnd: HWND, key: &'static str) -> bool {
-    if update(|s| std::mem::replace(&mut s.modal, true)) != Some(false) {
-        return false;
-    }
-    let answer = crate::desktop::modal_message::show(
-        Some(hwnd),
-        text(key),
-        text("sop-review-title"),
-        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-    );
-    update(|s| {
-        s.modal = false;
-        s.hwnd == hwnd
-    }) == Some(true)
-        && answer == IDYES
-}
 unsafe fn close(hwnd: HWND) {
     if read(|s| s.modal) != Some(false) {
         return;
@@ -329,9 +325,11 @@ unsafe fn close(hwnd: HWND) {
         jobs::cancel(hwnd);
         return;
     }
-    if read(|s| s.history.exported) == Some(true) || confirm(hwnd, "sop-review-close-confirm") {
-        let _ = DestroyWindow(hwnd);
+    if read(|s| s.reader.is_some()) == Some(true) {
+        reader::back(hwnd);
+        return;
     }
+    let _ = DestroyWindow(hwnd);
 }
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -358,11 +356,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => fields::resize(hwnd),
         WM_COMMAND => fields::command(hwnd, wp, lp),
+        WM_DROPFILES => transfer::drop_files(hwnd, wp),
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => return fields::colors(wp),
         WM_SETFOCUS | WM_KILLFOCUS => redraw(hwnd),
         WM_TIMER if wp.0 == TIMER => jobs::tick(hwnd),
         WM_MOUSEWHEEL | WM_MOUSELEAVE | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP
-        | WM_CAPTURECHANGED | WM_CANCELMODE => input::pointer(hwnd, msg, wp, lp),
+        | WM_LBUTTONDBLCLK | WM_CAPTURECHANGED | WM_CANCELMODE => input::pointer(hwnd, msg, wp, lp),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);

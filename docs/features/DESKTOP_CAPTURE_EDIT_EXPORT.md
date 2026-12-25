@@ -166,25 +166,48 @@ a hardware acceptance record.
 
 Choose **More Capture → Tutorial Capture** from the tray, or assign `capture.tutorial`
 in Shortcuts. Double-click a window or drag a region. Each session asks for a fresh
-target. Click inside the selection to add steps (up to 64); automatic recording
-does not log keystrokes. Pause to work without adding steps, or use the manual
-capture button even while paused. Changing focus/full view affects future steps.
-Wait for the saved count and check the strip for skipped steps before finishing.
+target. Wait for **Live**, then click inside the selection to add steps (up to 64).
+While live, Otter keeps the latest view of that selection in memory. Pressing the
+mouse button freezes the view from before the click; releasing without dragging
+saves it with the press position. If no valid frame is ready, Otter reports the
+missed step instead of capturing the destination page. It does not log keystrokes.
+Pausing or changing the selection clears the cached view. Use **Snap** for the
+current view, even while paused. Changing focus/full view affects future steps.
+**Auto-mask** starts off. Enable it to scan each subsequent click or Snap offline.
+Changing the switch does not change queued or previous shots. A failed scan leaves
+the screenshot intact and shows a notice. Check the saved count before finishing.
 
+Finish raises the review window once, without leaving it always on top.
 In review, drag steps or use `Ctrl+↑` / `Ctrl+↓` with the list focused. Edit titles
-and multiline notes, click the preview to move the marker, or switch the selected
+and multiline notes. Double-click a list number or preview badge to override a number
+(1–99) in place, or clear it to follow the step order.
+Numbers may repeat; Markdown asset names always follow position. Drag on the fitted
+preview to outline a control, click to reposition the marker, or switch the selected
 step between full and focused views. Scroll over the preview to zoom toward the pointer,
 drag to pan outside masking mode, or use `+` / `-` / `0` outside text fields to zoom
-or fit. Inspection zoom never changes the pin, export or crop. Merging appends text to the previous step
-and keeps only its picture. `Ctrl+Z` / `Ctrl+Y` undo and redo guide changes outside
-the text fields. `Ctrl+E` opens a separate pin of the rendered preview: edits to that
-copy do not update the guide. Closing review discards the temporary session.
+or fit. Inspection zoom never changes the pin, export or crop. Drop image files or
+`Shift`-drag desktop pins into review to append a batch. Imported pictures start
+without a synthetic click; click or drag to add a target. `Ctrl+Z` / `Ctrl+Y` undo
+and redo guide changes outside the text fields. **Pin copy** (`Ctrl+E`) opens an
+independent copy with the visible masks as individually editable objects.
+**Deep edit** links a pin to the full source. Committed changes update the original
+step even after switching rows or closing the pin. Edit tutorial masks and target
+geometry separately in review. Delete and masking act immediately. Closing review
+discards the temporary session.
 
-Check every screenshot and all text before sharing. Password-target checks are not
-a scan of the entire screen; cropping is not redaction. Drag a mask over private
-pixels or run offline detection on the current step, then check for omissions.
-Applied masks permanently change that session image and clear undo history. They
-do not change copies already saved or pinned. Export a long PNG, Markdown together
+Tutorial Capture does not automatically skip sensitive controls. If control lookup
+fails, Otter estimates a box from the frozen image or frames the click. Windows capture
+restrictions still apply. Check every screenshot and all text before sharing.
+Cropping is not redaction. In **Mask area**, drag to add a mask, click a mask to
+remove it, or choose **Clear masks** to remove all masks on the current step.
+Automatic detection can miss content. Export flattens masks into output pixels
+without modifying the editable draft. **Guide PNG** puts the number, title and note
+above each screenshot, leaving only the target outline on it. The second PNG mode
+places captions beside the highlighted controls and separates adjacent screenshots
+with a contrasting rule and padding. Use the up chevron beside either PNG format to
+preview without saving. Scroll, drag, use Page Up/Down or switch between **Fit image**
+and **Fit width**. **Export PNG** saves the previewed pixels; `Esc` returns to editing.
+If a linked pin changes, return to edit and reopen the preview. You can also export Markdown together
 with its image assets, a self-contained HTML file, or print with a local printer or
 installed PDF driver. If a long image cannot fit, use HTML or Markdown instead.
 

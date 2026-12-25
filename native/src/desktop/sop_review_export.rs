@@ -46,6 +46,7 @@ mod tests;
 
 pub(super) enum Destination {
     Png(PathBuf),
+    Inline(PathBuf),
     Markdown(PathBuf),
     Html(PathBuf),
     Print,
@@ -56,6 +57,9 @@ pub(super) unsafe fn choose(owner: HWND, action: ReviewAction) -> Result<Option<
     let label = crate::ui_text::text(action.label_key());
     Ok(match action {
         ReviewAction::ExportLongPng => pick_save_file(owner, label, "png")?.map(Destination::Png),
+        ReviewAction::ExportInlinePng => {
+            pick_save_file(owner, label, "png")?.map(Destination::Inline)
+        }
         ReviewAction::ExportMarkdown => {
             session_asset_dialog::choose_path(owner, label)?.map(Destination::Markdown)
         }
@@ -75,9 +79,36 @@ fn check(cancel: &AtomicBool) -> Result<()> {
 pub(super) enum Prepared {
     File(files::Pending),
     Print(Image),
+    Preview(ReviewAction, Image),
 }
 
-/// Decode, compose and flush on the worker, but leave final publication to the policy owner.
+// Both direct output and the expanded reader use this same full-resolution raster.
+pub(super) fn compose_png(
+    action: ReviewAction,
+    doc: &SopDocument,
+    dir: &Path,
+    cancel: &AtomicBool,
+) -> Result<Image> {
+    check(cancel)?;
+    if !(1..=MAX_SOP_STEPS).contains(&doc.steps.len()) {
+        return Err(E_INVALIDARG.into());
+    }
+    let _apt = super::Apartment::new()?;
+    unsafe {
+        match action {
+            ReviewAction::ExportInlinePng => canvas::inline(doc, dir, cancel),
+            ReviewAction::ExportLongPng => canvas::compose(doc, dir, false, cancel),
+            _ => Err(E_INVALIDARG.into()),
+        }
+    }
+}
+
+pub(super) fn save_png(path: &Path, image: &Image, cancel: &AtomicBool) -> Result<Prepared> {
+    check(cancel)?;
+    files::png(path, image, cancel).map(Prepared::File)
+}
+
+/// Decode, compose and flush on the worker; the UI owns final publication.
 pub(super) fn generate(
     dest: Destination,
     doc: &SopDocument,
@@ -91,15 +122,19 @@ pub(super) fn generate(
     let file = match dest {
         Destination::Markdown(folder) => files::markdown(&folder, doc, dir, cancel)?,
         Destination::Html(path) => files::html(&path, doc, dir, cancel)?,
-        Destination::Print | Destination::Png(_) => {
+        Destination::Inline(path) => {
+            let image = compose_png(ReviewAction::ExportInlinePng, doc, dir, cancel)?;
+            return save_png(&path, &image, cancel);
+        }
+        Destination::Png(path) => {
+            let image = compose_png(ReviewAction::ExportLongPng, doc, dir, cancel)?;
+            return save_png(&path, &image, cancel);
+        }
+        Destination::Print => {
             let _apt = super::Apartment::new()?;
-            let image =
-                unsafe { canvas::compose(doc, dir, matches!(dest, Destination::Print), cancel)? };
+            let image = unsafe { canvas::compose(doc, dir, true, cancel)? };
             check(cancel)?;
-            let Destination::Png(path) = dest else {
-                return Ok(Prepared::Print(image));
-            };
-            files::png(&path, &image, cancel)?
+            return Ok(Prepared::Print(image));
         }
     };
     Ok(Prepared::File(file))
@@ -115,7 +150,7 @@ pub(super) unsafe fn print(owner: HWND, image: Image, authorized: impl Fn() -> b
 
 /// Treat capture references as leaf names, not arbitrary paths. Check the actual open handle
 /// and the IHDR dimensions before allocating or decoding an externally replaced temp file.
-fn load_step(temp_dir: &Path, step: &SopStep) -> Option<Image> {
+pub(super) fn load_step(temp_dir: &Path, step: &SopStep) -> Option<Image> {
     let name = Path::new(&step.frame_ref);
     let (w, h) = step.frame_size;
     if name.file_name()? != std::ffi::OsStr::new(&step.frame_ref)
@@ -169,6 +204,21 @@ pub(in crate::desktop) fn render(
     target: Option<(u32, u32)>,
     cancel: &AtomicBool,
 ) -> Option<Image> {
+    render_frame(temp_dir, step, number, target, cancel, None)
+}
+
+#[path = "sop_review_layers.rs"]
+mod layers;
+pub(super) use layers::{detected_masks, Pin};
+
+pub(super) fn render_frame(
+    temp_dir: &Path,
+    step: &SopStep,
+    number: usize,
+    target: Option<(u32, u32)>,
+    cancel: &AtomicBool,
+    pin: Option<&mut Option<Pin>>,
+) -> Option<Image> {
     check(cancel).ok()?;
     let mut image = load_step(temp_dir, step)?;
     let crop = viewport(step);
@@ -185,6 +235,13 @@ pub(in crate::desktop) fn render(
     }
     let (w, h) = target.unwrap_or(original);
     if (w, h) != original {
+        // Cover source samples before resampling; never blend clear edges into output.
+        image.width = crop.width;
+        image.height = crop.height;
+        for area in layers::visible(step, crop) {
+            check(cancel).ok()?;
+            mask(&mut image, area).ok()?;
+        }
         image.pixels = otter_core::raster_flip::resized_axes_atomic(
             &image.pixels,
             original,
@@ -195,6 +252,44 @@ pub(in crate::desktop) fn render(
         )
         .ok()?;
     }
+    if step.marked {
+        let (pt, control) = marker(step, crop, w, h)?;
+        render_step_overlay(
+            image.pixels.as_mut_unique()?,
+            (w, h),
+            if number == 0 {
+                0
+            } else {
+                step.number(number - 1)
+            },
+            pt,
+            control,
+        );
+    }
+    image.width = w;
+    image.height = h;
+    if (w, h) == original {
+        let masks: Vec<_> = layers::visible(step, crop).collect();
+        if let Some(out) = pin {
+            let base = image.clone();
+            if !masks.is_empty() {
+                let lease = pixels::reserve(image.pixels.len())?;
+                image.pixels = Pixels::from_reserved(image.pixels.to_vec(), lease);
+            }
+            *out = Some(Pin {
+                image: base,
+                masks: masks.clone(),
+            });
+        }
+        for area in masks {
+            check(cancel).ok()?;
+            mask(&mut image, area).ok()?;
+        }
+    }
+    Some(image)
+}
+
+fn marker(step: &SopStep, crop: SopRect, w: u32, h: u32) -> Option<((u32, u32), Option<SopRect>)> {
     let x = |v: u32| {
         v.checked_sub(crop.x)
             .filter(|&v| v < crop.width)
@@ -215,14 +310,17 @@ pub(in crate::desktop) fn render(
             height: y(r.bottom() - 1)? + 1 - top,
         })
     });
-    render_step_overlay(image.pixels.as_mut_unique()?, (w, h), number, pt, control);
-    Some(Image {
-        width: w,
-        height: h,
-        pixels: image.pixels,
-    })
+    Some((pt, control))
 }
 
+pub(super) fn attach_masks(step: &mut SopStep, masks: Vec<SopRect>) {
+    step.masks = masks;
+    let mut title = step.title.clone();
+    redact_text(&mut title);
+    if title != step.title {
+        step.original_title = Some(std::mem::replace(&mut step.title, title));
+    }
+}
 pub(super) fn redact_text(text: &mut String) {
     for span in sensitive_patterns::find_spans(text).into_iter().rev() {
         text.replace_range(span.start..span.end, "•••");
@@ -256,94 +354,6 @@ fn mask(image: &mut Image, area: SopRect) -> Result<()> {
         [9, 12, 17],
     )
     .map_err(|_| E_INVALIDARG.into())
-}
-
-/// The caller translates the pointer selection into full-frame coordinates, not crop coordinates.
-pub(in crate::desktop) fn redact_area(
-    dir: &Path,
-    step: &mut SopStep,
-    rect: SopRect,
-    cancel: &AtomicBool,
-) -> Result<()> {
-    check(cancel)?;
-    let mut image = load_step(dir, step).ok_or(E_FAIL)?;
-    mask(&mut image, rect)?;
-    files::png(&dir.join(&step.frame_ref), &image, cancel)?.commit(cancel)?;
-    step.redacted = true;
-    Ok(())
-}
-
-/// Report true only for actual changes. On cancellation or OCR/write failure the draft stays intact.
-pub(super) fn auto_redact_step(
-    temp_dir: &Path,
-    step: &mut SopStep,
-    cancel: &AtomicBool,
-) -> Result<bool> {
-    check(cancel)?;
-    let image = load_step(temp_dir, step).ok_or(E_FAIL)?;
-    let (w, h) = step.frame_size;
-    let prefer_zh = crate::ui_text::current_language()
-        == crate::display_language::DisplayLanguage::SimplifiedChinese;
-    let result = otter_media::native_ocr::recognize(w, h, &image.pixels, prefer_zh, cancel);
-    check(cancel)?;
-    let doc = result.map_err(|_| E_FAIL)?;
-    apply_ocr(temp_dir, step, image, &doc, cancel)
-}
-
-fn apply_ocr(
-    temp_dir: &Path,
-    step: &mut SopStep,
-    mut image: Image,
-    doc: &otter_core::native_ocr_text::OcrDocument,
-    cancel: &AtomicBool,
-) -> Result<bool> {
-    let (w, h) = step.frame_size;
-    // Native OCR may return recognized text without a usable source-space rectangle. Never
-    // claim a safe result for a sensitive line that cannot be covered on the source image.
-    if (doc.source_width, doc.source_height) != (w, h)
-        || (doc.full_text.lines().count() != doc.lines.len()
-            && !sensitive_patterns::find_spans(&doc.full_text).is_empty())
-    {
-        return Err(E_FAIL.into());
-    }
-    let mut masked = false;
-    for line in &doc.lines {
-        check(cancel)?;
-        if !sensitive_patterns::find_spans(&line.text).is_empty() {
-            let x0 = line.left as u32;
-            let y0 = line.top as u32;
-            let x1 = ((line.left + line.width).ceil() as u32).min(w);
-            let y1 = ((line.top + line.height).ceil() as u32).min(h);
-            if x0 >= x1 || y0 >= y1 {
-                return Err(E_FAIL.into());
-            }
-            let (x, y) = (x0.saturating_sub(2), y0.saturating_sub(2));
-            mask(
-                &mut image,
-                SopRect {
-                    x,
-                    y,
-                    width: (x1 + 2).min(w) - x,
-                    height: (y1 + 2).min(h) - y,
-                },
-            )?;
-            masked = true;
-        }
-    }
-    let mut title = step.title.clone();
-    let mut note = step.note.clone();
-    redact_text(&mut title);
-    redact_text(&mut note);
-    let changed = masked || title != step.title || note != step.note;
-    check(cancel)?;
-    if masked {
-        let dest = temp_dir.join(&step.frame_ref);
-        files::png(&dest, &image, cancel)?.commit(cancel)?;
-    }
-    step.title = title;
-    step.note = note;
-    step.redacted |= changed;
-    Ok(changed)
 }
 
 #[cfg(test)]

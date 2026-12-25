@@ -7,13 +7,16 @@ pub(super) enum ReviewAction {
     Redo,
     Mask,
     ToggleCrop,
-    AutoRedact,
+    ClearMasks,
     OpenInPin,
-    MergePrev,
+    DeepEdit,
     DeleteStep,
     MoveUp,
     MoveDown,
     ExportLongPng,
+    ExportInlinePng,
+    PreviewInline,
+    PreviewGuide,
     ExportMarkdown,
     ExportHtml,
     ExportPrint,
@@ -23,16 +26,19 @@ impl ReviewAction {
     pub(super) const TOP_BAR: [Self; 6] = [
         Self::ToggleCrop,
         Self::Mask,
-        Self::AutoRedact,
+        Self::ClearMasks,
         Self::OpenInPin,
-        Self::MergePrev,
+        Self::DeepEdit,
         Self::DeleteStep,
     ];
-    pub(super) const EXPORTS: [Self; 4] = [
+    pub(super) const EXPORTS: [Self; 7] = [
         Self::ExportMarkdown,
         Self::ExportHtml,
         Self::ExportPrint,
+        Self::ExportInlinePng,
+        Self::PreviewInline,
         Self::ExportLongPng,
+        Self::PreviewGuide,
     ];
 
     pub(super) fn label_key(self) -> &'static str {
@@ -41,13 +47,16 @@ impl ReviewAction {
             Self::Redo => "sop-review-redo",
             Self::Mask => "sop-review-mask",
             Self::ToggleCrop => "sop-review-crop-toggle",
-            Self::AutoRedact => "sop-review-redact",
+            Self::ClearMasks => "sop-review-clear",
             Self::OpenInPin => "sop-review-open-pin",
-            Self::MergePrev => "sop-review-merge",
+            Self::DeepEdit => "sop-review-deep",
             Self::DeleteStep => "sop-review-delete",
             Self::MoveUp => "sop-review-move-up",
             Self::MoveDown => "sop-review-move-down",
             Self::ExportLongPng => "sop-export-long-png",
+            Self::ExportInlinePng => "sop-export-inline-png",
+            Self::PreviewInline => "sop-preview-inline",
+            Self::PreviewGuide => "sop-preview-guide",
             Self::ExportMarkdown => "sop-export-markdown",
             Self::ExportHtml => "sop-export-html",
             Self::ExportPrint => "sop-export-print",
@@ -131,7 +140,7 @@ pub(super) unsafe fn draw_icon(
                 brush,
             );
         }
-        ReviewAction::AutoRedact => {
+        ReviewAction::ClearMasks => {
             target.DrawLine(pt(-6.0, -5.0), pt(-3.0, -5.0), brush, 1.4, None);
             target.DrawLine(pt(-6.0, -5.0), pt(-6.0, -2.0), brush, 1.4, None);
             target.DrawLine(pt(6.0, 5.0), pt(3.0, 5.0), brush, 1.4, None);
@@ -162,11 +171,32 @@ pub(super) unsafe fn draw_icon(
             target.DrawLine(pt(1.5, -4.5), pt(4.5, -4.5), brush, 1.4, None);
             target.DrawLine(pt(4.5, -4.5), pt(4.5, -1.5), brush, 1.4, None);
         }
-        ReviewAction::MergePrev => {
-            target.DrawLine(pt(0.0, 5.0), pt(0.0, -3.5), brush, 1.4, None);
-            target.DrawLine(pt(-3.5, 0.0), pt(0.0, -3.5), brush, 1.4, None);
-            target.DrawLine(pt(3.5, 0.0), pt(0.0, -3.5), brush, 1.4, None);
-            target.DrawLine(pt(-5.0, -5.5), pt(5.0, -5.5), brush, 1.4, None);
+        ReviewAction::DeepEdit => {
+            for (a, b) in [
+                ((-5., 5.), (-4., 1.)),
+                ((-4., 1.), (3., -6.)),
+                ((3., -6.), (6., -3.)),
+                ((6., -3.), (-1., 4.)),
+                ((-1., 4.), (-5., 5.)),
+                ((1., -4.), (4., -1.)),
+            ] {
+                target.DrawLine(pt(a.0, a.1), pt(b.0, b.1), brush, 1.4, None);
+            }
+        }
+        ReviewAction::ExportInlinePng => {
+            target.DrawRectangle(
+                &D2D_RECT_F {
+                    left: cx - 6.,
+                    top: cy - 5.,
+                    right: cx + 6.,
+                    bottom: cy + 5.,
+                },
+                brush,
+                1.3,
+                None,
+            );
+            target.DrawLine(pt(-4., 2.), pt(4., 2.), brush, 1.5, None);
+            target.DrawLine(pt(-4., -1.), pt(0., -1.), brush, 1.5, None);
         }
         ReviewAction::DeleteStep => {
             target.DrawLine(pt(-5.0, -4.0), pt(5.0, -4.0), brush, 1.35, None);
@@ -183,7 +213,7 @@ pub(super) unsafe fn draw_icon(
             );
             target.DrawLine(pt(-2.0, -6.0), pt(2.0, -6.0), brush, 1.3, None);
         }
-        ReviewAction::MoveUp => {
+        ReviewAction::PreviewInline | ReviewAction::PreviewGuide | ReviewAction::MoveUp => {
             target.DrawLine(pt(-4.0, 2.0), pt(0.0, -2.5), brush, 1.5, None);
             target.DrawLine(pt(0.0, -2.5), pt(4.0, 2.0), brush, 1.5, None);
         }

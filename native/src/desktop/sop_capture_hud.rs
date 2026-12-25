@@ -23,8 +23,8 @@ mod state;
 pub(super) use state::{HudSnapshot, Notice, Phase};
 
 pub(super) const CLASS_NAME: windows::core::PCWSTR = w!("Otter.Native.SopCaptureHud");
-const WIDTH_DIP: i32 = 516;
-const MIN_DIP: i32 = 356;
+const WIDTH_DIP: i32 = 640;
+const MIN_DIP: i32 = 460;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Layout {
@@ -60,13 +60,14 @@ impl Layout {
     }
     fn button(self, index: usize) -> D2D_RECT_F {
         let gap = if self.compact() { 4.0 } else { 6.0 };
-        let pitch = (self.width as f32 - 16.0 + gap) / HudButton::ALL.len() as f32;
-        let left = 8.0 + index as f32 * pitch;
+        let extra = if self.compact() { 16. } else { 18. };
+        let pitch = (self.width as f32 - 16.0 + gap - extra) / HudButton::ALL.len() as f32;
+        let left = 8.0 + index as f32 * pitch + if index > 2 { extra } else { 0. };
         let bottom = self.height() as f32 - 8.0;
         D2D_RECT_F {
             left,
             top: bottom - 30.0,
-            right: left + pitch - gap,
+            right: left + pitch - gap + if index == 2 { extra } else { 0. },
             bottom,
         }
     }
@@ -161,6 +162,7 @@ pub(super) unsafe fn create_hud(
     let initial = HudSnapshot {
         scope,
         crop_mode,
+        unavailable: Some(Notice::Warmup),
         ..Default::default()
     };
     LIVE.set(initial);

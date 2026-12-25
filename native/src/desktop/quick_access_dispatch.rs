@@ -6,13 +6,11 @@ pub(in crate::desktop) unsafe fn poll_application(
 ) -> Result<()> {
     // A tutorial outlives its initial pin. Its copy must not silently enter capture archives.
     crate::desktop::sop_capture_session::poll();
+    crate::desktop::sop_review_window::transfer::open_pending(app, visible);
     if let Some(img) = crate::desktop::sop_review_window::take_pending_pin() {
-        let result = PreparedDocument::from_image(img, true).and_then(|mut doc| {
-            doc.edit_on_open = true;
-            doc.record_history = false;
-            doc.ordinary_capture = false;
-            app.add_prepared(vec![doc], visible)
-        });
+        let result = img
+            .prepare()
+            .and_then(|doc| app.add_prepared(vec![doc], visible));
         crate::desktop::sop_review_window::pin_result(result.is_ok());
     }
     let Some(host) = app.documents.iter().find(|d| d.is_alive()) else {

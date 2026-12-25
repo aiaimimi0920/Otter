@@ -8,7 +8,6 @@ use super::{
     sop_review_window, State,
 };
 use otter_core::{
-    pin_interaction_policy::PinInteractionPolicy,
     sop_document::{SopDocument, SopRect, MAX_SOP_STEPS},
     wave3_prefs::{StepCapturePrefs, StepCropMode},
 };
@@ -29,8 +28,10 @@ mod input;
 use input::Admission;
 
 pub(super) struct ClickEvent {
+    pub shot: worker::preclick::Shot,
     pub scope: Scope,
     pub crop: StepCropMode,
+    pub auto_mask: bool,
     pub pt: POINT,
     pub hwnd: usize,
     pub pid: u32,
@@ -45,6 +46,8 @@ pub(super) enum WorkerEvent {
         click_pt: (u32, u32),
         control_box: Option<SopRect>,
         crop: StepCropMode,
+        auto_mask: bool,
+        masks: Option<Vec<SopRect>>,
     },
     Skipped(Notice),
 }
@@ -57,28 +60,8 @@ thread_local! {
 pub(super) fn occupied() -> bool {
     ACTIVE.get()
 }
-/// An explicit app exit is not permission to discard a recording. Keep the hook paused
-/// throughout the nested dialog pump; no click on the prompt belongs in the guide.
 pub(super) unsafe fn allow_exit() -> bool {
-    let Some(session) = SESSION.take() else {
-        return !occupied();
-    };
-    let state = session.hud.state;
-    if let Some(hook) = &session.hook {
-        hook.pause(true);
-    }
-    let discard = state.phase == Phase::Cancelling
-        || super::modal_message::show(
-            Some(session.hud.hwnd),
-            crate::ui_text::text("sop-hud-confirm-hint"),
-            crate::ui_text::text("tray-tutorial-capture"),
-            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-        ) == IDYES;
-    if let Some(hook) = &session.hook {
-        hook.pause(state.paused || state.phase != Phase::Recording || session.session_end.paused());
-    }
-    SESSION.set(Some(session));
-    discard
+    !occupied() || SESSION.with(|s| s.borrow().is_some())
 }
 pub(super) fn apply_prefs(prefs: StepCapturePrefs) {
     PREFS.set(prefs);
@@ -108,12 +91,12 @@ struct ActiveSession {
     rx: mpsc::Receiver<WorkerEvent>,
     cancel: Arc<AtomicBool>,
     worker: JoinHandle<()>,
+    sampler: JoinHandle<()>,
     temp_dir: PathBuf,
     doc: SopDocument,
     failed: bool,
     capture_active: Rc<Cell<bool>>,
     session_end: Rc<super::session_end::Control>,
-    policy: Rc<Cell<PinInteractionPolicy>>,
     initial: StepCapturePrefs,
     request_save: Rc<Cell<bool>>,
 }
@@ -128,19 +111,15 @@ impl ActiveSession {
             self.cancel();
         }
         self.hook.take();
-        let joined = self.worker.join().is_ok();
+        let sampled = self.sampler.join().is_ok();
+        let joined = self.worker.join().is_ok() && sampled;
         let snap = self.hud.state;
         hud::destroy_hud(&mut self.hud);
         if joined
             && snap.ready_for_review()
             && !self.failed
             && !self.doc.steps.is_empty()
-            && sop_review_window::open_with_policy(
-                self.doc,
-                self.temp_dir.clone(),
-                self.policy.clone(),
-            )
-            .is_some()
+            && sop_review_window::open(self.doc, self.temp_dir.clone()).is_some()
         {
             // Scope is a preference, never permission to bypass the next explicit picker.
             let desired = StepCapturePrefs {
@@ -162,6 +141,7 @@ impl ActiveSession {
         if let Some(hook) = &self.hook {
             let (pending, notice) = hook.reconcile(self.doc.steps.len(), replies);
             self.hud.state.pending = pending;
+            self.hud.state.unavailable = hook.unavailable();
             if let Some(reason) = notice {
                 self.hud.state.notify(reason);
             }
@@ -180,6 +160,8 @@ impl ActiveSession {
                     click_pt,
                     control_box,
                     crop,
+                    masks,
+                    auto_mask,
                 } => {
                     if self
                         .doc
@@ -195,6 +177,13 @@ impl ActiveSession {
                         .is_none()
                     {
                         self.failed = true;
+                    } else if let Some(step) = self.doc.steps.last_mut() {
+                        if auto_mask {
+                            if masks.is_none() {
+                                self.hud.state.notify(Notice::Detection);
+                            }
+                            super::sop_review_export::attach_masks(step, masks.unwrap_or_default());
+                        }
                     }
                     self.hud.state.step_count = self.doc.steps.len();
                 }
@@ -236,8 +225,7 @@ impl ActiveSession {
         let state = &mut self.hud.state;
         let btn = match act {
             HudAction::Button(btn) => btn,
-            HudAction::Close if state.phase != Phase::ConfirmDiscard => HudButton::Cancel,
-            HudAction::Close => return,
+            HudAction::Close => HudButton::Cancel,
             HudAction::DisplayChanged => {
                 hook.pause(true);
                 state.paused = true;
@@ -249,15 +237,10 @@ impl ActiveSession {
             return;
         }
         match btn {
-            HudButton::Finish if state.phase == Phase::ConfirmDiscard => self.cancel(),
-            HudButton::Cancel if state.phase == Phase::ConfirmDiscard => {
-                state.phase = Phase::Recording;
-                hook.pause(state.paused);
-            }
-            HudButton::Cancel if state.empty() => self.cancel(),
-            HudButton::Cancel => {
-                hook.pause(true);
-                state.phase = Phase::ConfirmDiscard;
+            HudButton::Cancel => self.cancel(),
+            HudButton::AutoMask => {
+                state.auto_mask = !state.auto_mask;
+                hook.auto_mask(state.auto_mask);
             }
             HudButton::Finish => {
                 hook.pause(true);
@@ -358,14 +341,14 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
         {
             return None;
         }
-        let (hook, rx) = Admission::start(hud.hwnd, scope, crop)?;
+        let (hook, rx, sampler) = Admission::start(hud.hwnd, scope, crop)?;
         let worker = std::thread::Builder::new()
             .name("otter-sop-capture".into())
             .spawn(move || worker::run(rx, events, signal, dir, zh))
             .ok()?;
-        Some((hook, worker))
+        Some((hook, worker, sampler))
     };
-    let Some((hook, worker)) = init() else {
+    let Some((hook, worker, sampler)) = init() else {
         hud::destroy_hud(&mut hud);
         cleanup(&temp_dir, false);
         if !STOPPING.get() && state.lifetime.owns(owner) {
@@ -381,12 +364,12 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
         rx: replies,
         cancel,
         worker,
+        sampler,
         temp_dir,
         doc: SopDocument::new(crate::ui_text::text("sop-title-default")),
         failed: false,
         capture_active: state.capture_active.clone(),
         session_end: state.session_end.clone(),
-        policy: state.pin_interaction.clone(),
         initial,
         request_save: state.wave3_prefs_update_requested.clone(),
     }));
@@ -404,7 +387,8 @@ pub(super) unsafe fn poll() {
         sess.hud.state.notice = None;
     }
     // Observe termination before draining so a last send cannot race the review snapshot.
-    let finished = sess.worker.is_finished();
+    let encoding_done = sess.worker.is_finished();
+    let sampling_done = sess.sampler.is_finished();
     let action = (!sess.session_end.paused())
         .then(hud::take_action)
         .flatten();
@@ -425,14 +409,17 @@ pub(super) unsafe fn poll() {
         sess.close(true);
         return;
     }
-    if sess.failed || !hud::available(sess.hud.hwnd) || (finished && sess.hook.is_some()) {
+    if sess.failed
+        || !hud::available(sess.hud.hwnd)
+        || ((encoding_done || sampling_done) && sess.hook.is_some())
+    {
         sess.failed = true;
         sess.cancel();
     }
     if sess.hud.state.ready_for_review() {
         sess.hook.take();
     }
-    if finished && !sess.session_end.paused() {
+    if encoding_done && sampling_done && !sess.session_end.paused() {
         sess.close(false);
         return;
     }

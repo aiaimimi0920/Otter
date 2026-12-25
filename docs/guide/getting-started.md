@@ -55,11 +55,18 @@ It closes them immediately without confirmation and leaves source files and capt
 UAC secure-desktop capture and overlays are unsupported. Live capture does not guarantee background input in every application or a fixed frame rate. See [security boundaries](../security/SECURITY_BOUNDARIES.md).
 
 **Make a guide:** Choose **More Capture → Tutorial Capture** from the tray.
-Double-click a window or drag a region, then click to add steps. Manual capture
-also works while paused. Finish to reorder steps, edit notes and reposition click
-markers. Scroll over the preview to zoom, drag to pan and press `0` to fit without
-changing the export. Check images and text before sharing: automatic redaction can miss data,
-and applied masks clear undo history. Export before closing review; drafts are
+Double-click a window or drag a region. Wait for **Live**, then click to save the
+view from just before the click, marked where you pressed. To show the result,
+wait for it to load and use **Snap**, even while paused. Enable **Auto-mask** on the strip
+to scan subsequent shots locally. Finish to reorder steps, edit numbers and notes,
+or drag to frame a control. Scroll to zoom, drag to pan and press `0` to fit.
+Double-click a list number or preview badge to edit it in place. Drop files or
+`Shift`-drag pins to append steps. **Pin copy** is independent; **Deep edit** syncs
+committed source edits back to the original step, even when you close the pin.
+In **Mask area**, drag to add or click to remove. Export a PNG with captions above
+each picture or next to the highlighted controls, with a divider between pictures.
+Use the chevron beside either PNG button to preview the result. Scroll or drag to
+read, choose **Export PNG** to save, or press `Esc` to edit. Export before closing review; drafts are
 temporary. See [Tutorial Capture](../features/DESKTOP_CAPTURE_EDIT_EXPORT.md#tutorial-capture).
 
 ## 2. Edit and annotate

@@ -20,6 +20,11 @@ fn ole_ticket_is_path_bound_one_shot_and_cleared_on_cancel() {
     assert_eq!(check(), None);
 }
 
+pub(in crate::desktop) unsafe fn send_packet(hwnd: HWND, names: &[&str]) {
+    let drop = std::mem::ManuallyDrop::new(packet(names));
+    SendMessageW(hwnd, WM_DROPFILES, Some(WPARAM(drop.0 .0 as usize)), None);
+}
+
 unsafe fn packet(names: &[&str]) -> DropFiles {
     let mut names: Vec<u16> = names
         .iter()

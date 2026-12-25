@@ -121,9 +121,9 @@ pub(super) struct Layout {
     pub foot: f32,
     pub list: Rect,
     pub stage: Rect,
-    pub fields: [Rect; 3],
+    pub fields: [Rect; 4],
     pub tools: [(Action, Rect); 6],
-    pub exports: [(Action, Rect); 4],
+    pub exports: [(Action, Rect); 7],
     pub history: [(Action, Rect); 2],
     pub status: Rect,
 }
@@ -149,8 +149,9 @@ impl Layout {
         let title = note - 42.;
         let fields = [
             rect(left + 92., 11., right - 84., 45.),
-            rect(left + 92., title, right, title + 34.),
+            rect(left + 92., title, right - 116., title + 34.),
             rect(left + 92., note, right, foot - 12.),
+            rect(right - 54., title, right, title + 34.),
         ];
         let history = [
             (Action::Undo, rect(right - 74., 11., right - 40., 45.)),
@@ -166,16 +167,27 @@ impl Layout {
             x += tool_w + 6.;
             (a, r)
         });
+        let extra = 36.; // 32 DIP preview button plus a short gap within each pair
         let exp_w = if stacked {
-            124.
+            ((right - 48. - 2. * extra) / 5.).min(124.).floor()
         } else {
-            ((w - 420.) / 4.).clamp(110., 132.)
+            ((w - 420. - 2. * extra) / 5.).clamp(106., 132.)
         };
-        let start = right - 4. * exp_w - 24.;
+        let start = right - 5. * exp_w - 32. - 2. * extra;
         x = start;
         let exports = Action::EXPORTS.map(|a| {
-            let r = rect(x, h - 46., x + exp_w, h - 12.);
-            x += exp_w + 8.;
+            let width = if matches!(a, Action::PreviewInline | Action::PreviewGuide) {
+                32.
+            } else {
+                exp_w
+            };
+            let r = rect(x, h - 46., x + width, h - 12.);
+            x = r.right
+                + if matches!(a, Action::ExportInlinePng | Action::ExportLongPng) {
+                    4.
+                } else {
+                    8.
+                };
             (a, r)
         });
         let status = if stacked {
