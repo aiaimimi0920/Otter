@@ -317,19 +317,21 @@ fn magic_inpaint_brush_continues_horizontal_bands_exactly() {
 #[test]
 fn auto_preserves_vertical_dividers_and_grid_crossings_without_extending_stubs() {
     let size = (96, 64);
-    let target = PixelRect {
-        x: 12,
-        y: 10,
-        width: 72,
-        height: 44,
-    };
-    for (name, vertical, horizontal, stub) in [
-        ("divider", true, false, false),
-        ("grid", true, true, false),
-        ("one sided", false, true, true),
-        ("short aligned ink", false, false, true),
+    for (name, x, vertical, horizontal, stub) in [
+        ("divider", 12, true, false, false),
+        ("divider near edge", 2, true, false, false),
+        ("grid", 12, true, true, false),
+        ("one sided", 12, false, true, true),
+        ("short aligned ink", 12, false, false, true),
     ] {
+        let target = PixelRect {
+            x,
+            y: 10,
+            width: 84 - x,
+            height: 44,
+        };
         let paper = [235, 238, 245, 255];
+        let stub_x = |x| stub && !horizontal && matches!(x, 10 | 11 | 84 | 85);
         let clean = make_bgra(size, |x, y| {
             if vertical && y == 7 && (53..60).contains(&x) {
                 // A nearby tree connector crosses one end of a divider.
@@ -338,6 +340,8 @@ fn auto_preserves_vertical_dividers_and_grid_crossings_without_extending_stubs()
                 || (stub && ((8..10).contains(&y) || (!horizontal && (54..56).contains(&y)))))
                 && matches!(x, 25 | 53 | 54)
             {
+                [65, 72, 88, 255]
+            } else if stub_x(x) && matches!(y, 25 | 26) {
                 [65, 72, 88, 255]
             } else if horizontal && matches!(y, 16 | 17 | 32 | 48) {
                 [155, 162, 176, 255]
@@ -351,9 +355,8 @@ fn auto_preserves_vertical_dividers_and_grid_crossings_without_extending_stubs()
                 .chunks_exact_mut(4)
                 .for_each(|p| p.copy_from_slice(&[0, 0, 255, 255]));
         }
-        let source = Pixels::from(dirty.clone());
         let patch = inpaint_region(
-            &source,
+            &Pixels::from(dirty.clone()),
             size,
             &MaskShape::Rect(target),
             InpaintEngine::Auto,

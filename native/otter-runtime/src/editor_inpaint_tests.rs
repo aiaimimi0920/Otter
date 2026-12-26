@@ -291,7 +291,21 @@ fn editor_inpaint_undo_redo_and_hydrate_preserve_base_storage() {
         .unwrap()
         .patches
         .is_empty());
-    editor.hydrate_inpaint(&base, size);
+    assert!(matches!(
+        editor.hydrate_inpaint(&base, size, || true),
+        Err(InpaintError::Cancelled)
+    ));
+    assert!(matches!(
+        editor.hydrate_inpaint(&base, (32, 96), || false),
+        Err(InpaintError::Geometry)
+    ));
+    assert!(editor.elements()[1]
+        .inpaint
+        .as_ref()
+        .unwrap()
+        .patches
+        .is_empty());
+    editor.hydrate_inpaint(&base, size, || false).unwrap();
     assert!(!editor.elements()[1]
         .inpaint
         .as_ref()

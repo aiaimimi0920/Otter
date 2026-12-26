@@ -8,8 +8,10 @@ use crate::{
     },
     pixels::{self, Pixels},
 };
-use otter_core::translation_inpaint::{inpaint_block, Patch};
-use std::{cell::OnceCell, ops::Range};
+use otter_core::translation_inpaint::{inpaint_block_cancellable, Patch};
+use std::ops::Range;
+#[path = "translation_ocr_repair.rs"]
+pub(in crate::desktop) mod repair;
 use windows::{
     core::Result,
     Win32::{
@@ -31,6 +33,7 @@ pub(in crate::desktop) struct Source {
     pub(super) style: Option<OcrLine>,
     pub(super) width: usize,
     frost: bool,
+    paper: Rgb,
 }
 
 impl Source {
@@ -53,7 +56,10 @@ impl Source {
                 .items
                 .iter()
                 .filter(|b| {
-                    b.rect.x >= rect.right() && b.rect.y < rect.bottom() && b.rect.bottom() > rect.y
+                    // Rounding two touching fractional boxes may overlap a column.
+                    b.rect.right() > rect.right()
+                        && b.rect.y < rect.bottom()
+                        && b.rect.bottom() > rect.y
                 })
                 .map(|b| b.rect.x)
                 .min()
@@ -84,6 +90,7 @@ impl Source {
             style,
             width,
             frost,
+            paper,
         }
     }
 
@@ -166,9 +173,9 @@ impl Source {
         edge(prefix)..end
     }
 
-    fn patch(&self) -> Result<Patch> {
-        inpaint_block(&self.pixels, self.size, self.rect, self.frost)
-            .map_err(|_| E_OUTOFMEMORY.into())
+    fn patch(&self, cancelled: &dyn Fn() -> bool) -> Result<Patch> {
+        inpaint_block_cancellable(&self.pixels, self.size, self.rect, self.frost, cancelled)
+            .map_err(repair::failure)
     }
 
     fn repair(&self, bytes: &mut [u8], stride: usize, band: &Range<usize>, patch: &Patch) {
@@ -182,17 +189,35 @@ impl Source {
         }
     }
 
-    pub(super) fn bake(&self, base: &mut [u8], band: &Range<usize>) -> Result<()> {
-        if !band.is_empty() && band.start < self.rect.width {
+    pub(super) fn needs_repair(&self, band: &Range<usize>) -> bool {
+        !band.is_empty() && band.start < self.rect.width
+    }
+
+    pub(super) fn bake(
+        &self,
+        base: &mut [u8],
+        band: &Range<usize>,
+        cached: Option<&Patch>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        if self.needs_repair(band) {
             let stride = self.size.0 as usize;
             let at = (self.rect.y * stride + self.rect.x) * 4;
-            self.repair(&mut base[at..], stride, band, &self.patch()?);
+            let computed;
+            let patch = match cached {
+                Some(patch) => patch,
+                None => {
+                    computed = self.patch(cancelled)?;
+                    &computed
+                }
+            };
+            self.repair(&mut base[at..], stride, band, patch);
         }
         Ok(())
     }
 
     // Keep one cleaned patch per live EDIT, not per key stroke or frozen export.
-    pub(super) fn preview(&self, band: Range<usize>, cached: &OnceCell<Patch>) -> Result<Preview> {
+    pub(super) fn preview(&self, band: Range<usize>, cached: &repair::Repair) -> Result<Preview> {
         let r = self.rect;
         let stride = self.width * 4;
         let n = stride * r.height;
@@ -202,11 +227,22 @@ impl Source {
             let at = (y * self.size.0 as usize + r.x) * 4;
             bytes.extend_from_slice(&self.pixels[at..at + stride]);
         }
-        if !band.is_empty() && band.start < r.width {
-            if cached.get().is_none() {
-                let _ = cached.set(self.patch()?);
+        if self.needs_repair(&band) {
+            if let Some(patch) = cached.request(self)? {
+                self.repair(&mut bytes, self.width, &band, patch);
+            } else {
+                // Temporary paper hides the original glyphs in the draft only.
+                // Preserve premultiplied alpha, prefix, suffix and append space.
+                let [r8, g8, b8] = self.paper;
+                for row in bytes.chunks_exact_mut(stride) {
+                    for p in row[band.start * 4..band.end.min(r.width) * 4].chunks_exact_mut(4) {
+                        let a = u16::from(p[3]);
+                        p[..3].copy_from_slice(
+                            &[b8, g8, r8].map(|v| ((u16::from(v) * a + 127) / 255) as u8),
+                        );
+                    }
+                }
             }
-            self.repair(&mut bytes, self.width, &band, cached.get().unwrap());
         }
         Ok(Preview {
             pixels: Pixels::from_reserved(bytes, lease),

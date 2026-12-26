@@ -33,6 +33,10 @@ impl<'a> Raster<'a> {
             return Err(Error::OutputLimit);
         }
         super::super::output_bytes(width, height)?;
+        // Without occluders every covered pixel is opaque. Prove this once
+        // before spending a second raster pass on background samples.
+        let fill = mode == PanoramicCropMode::FullEnvelopeBackgroundFill
+            && (sticky.has_any() || coverage::largest(frames, x, y, cancel)? != (0, 0, w, h));
         let layout = Layout::new(frames, sticky, cancel)?;
         let cuts = if sticky.has_any() {
             Vec::new()
@@ -51,7 +55,7 @@ impl<'a> Raster<'a> {
             top: y + i64::from(cy),
             width,
             height,
-            fill: mode == PanoramicCropMode::FullEnvelopeBackgroundFill,
+            fill,
         })
     }
     pub fn dimensions(&self) -> (u32, u32) {

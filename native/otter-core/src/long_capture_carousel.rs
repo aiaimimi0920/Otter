@@ -49,6 +49,7 @@ struct Cell {
 pub(super) struct Evidence {
     pub area: Rect,
     pub one_sided: Option<Axis>,
+    pub between_rails: bool,
     // Distinct lanes across the motion axis, not the number of textured
     // pixels. Three dense comments in one narrow column are still one lane.
     pub lanes: u32,
@@ -238,6 +239,7 @@ pub(super) fn region(
     Ok(Some(Evidence {
         area: Rect { x, y, end_x, end_y },
         one_sided,
+        between_rails: one_sided.is_some() && (flanked(0) || flanked(2)),
         lanes: if dy != 0 { cols } else { rows }.count_ones(),
         cells,
     }))

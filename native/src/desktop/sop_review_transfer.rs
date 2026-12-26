@@ -80,6 +80,7 @@ struct Link {
     closed: bool,
     // Last committed source-space crop. A second annotation must not shift masks again.
     bounds: [f32; 4],
+    base: std::sync::Weak<crate::pixels::Storage>,
 }
 
 enum Output {
@@ -181,10 +182,17 @@ pub(super) unsafe fn start_link(hwnd: HWND) {
 }
 
 fn attach(state: &State, target: Target, bounds: [f32; 4]) {
+    let c = state.canvas.borrow();
     let link = Link {
         unit: state.unit_id.clone(),
         target,
-        stamp: Stamp::geometry(&state.canvas.borrow()),
+        stamp: Stamp::geometry(&c),
+        base: c
+            .editor
+            .layers()
+            .map(|l| l.base.downgrade())
+            .or_else(|| c.image.as_ref().map(|img| img.pixels.downgrade()))
+            .unwrap_or_default(),
         latest: None,
         closed: false,
         bounds,
@@ -263,6 +271,30 @@ pub(in crate::desktop) unsafe fn open_pending(app: &mut Application, visible: bo
 }
 
 impl Link {
+    fn preserves_masks(&self, step: &SopStep, source: &Source, size: (u32, u32)) -> bool {
+        if step.masks.is_empty() {
+            return true;
+        }
+        // Crop bounds alone cannot prove a mirror, rotation or layer replacement
+        // kept private pixels in place. Only accept a lossless pixel translation.
+        if !source.tutorial_base().matches_weak(&self.base) {
+            return false;
+        }
+        let [x, y, w, h] = source.bounds;
+        let [ox, oy, ow, oh] = self.bounds;
+        let (dx, dy) = (ox - x, oy - y);
+        (ow, oh) == (step.frame_size.0 as f32, step.frame_size.1 as f32)
+            && (w, h) == (size.0 as f32, size.1 as f32)
+            && dx.fract() == 0.
+            && dy.fract() == 0.
+            && step.masks.iter().all(|r| {
+                r.x as f32 + dx >= 0.
+                    && r.y as f32 + dy >= 0.
+                    && r.right() as f32 + dx <= w
+                    && r.bottom() as f32 + dy <= h
+            })
+    }
+
     fn observe(&mut self, state: &State, closed: bool) -> bool {
         self.closed = closed;
         if self.stamp.matches(&state.canvas.borrow(), None) {
@@ -347,10 +379,16 @@ fn apply(s: &mut ReviewState, output: Output) -> bool {
             else {
                 return false;
             };
+            let source = asset.original.as_ref().unwrap();
+            if !s.transfer.links[i].preserves_masks(&s.doc.steps[idx], source, asset.size) {
+                s.status = Some("sop-review-sync-failed");
+                return false;
+            }
             s.push_undo((s.doc.clone(), s.selected));
             let step = &mut s.doc.steps[idx];
             let link = &mut s.transfer.links[i];
-            let bounds = asset.original.as_ref().unwrap().bounds;
+            let bounds = source.bounds;
+            link.base = source.tutorial_base().downgrade();
             transform(step, link.bounds, bounds, asset.size);
             link.bounds = bounds;
             step.frame_ref = asset.name.clone();

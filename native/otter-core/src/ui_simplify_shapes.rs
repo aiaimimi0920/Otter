@@ -287,11 +287,9 @@ fn chevron(r: PixelRect, fg: &[bool], region: PixelRect) -> Option<PixelRect> {
     }
     let at = |x, y| fg[(r.y + y - region.y) * region.width + x - region.x];
     let tip = r.height / 2;
-    let tail = r.right() - 3;
-    (at(r.x + 1, tip)
-        && !at(tail, tip)
-        && at(tail, 1)
-        && at(tail, r.height - 2)
+    let points =
+        |head, tail| at(head, tip) && !at(tail, tip) && at(tail, 1) && at(tail, r.height - 2);
+    ((points(r.x + 1, r.right() - 3) || points(r.right() - 2, r.x + 2))
         && (0..r.height).all(|y| (x..r.x).chain(r.right()..tile.right()).all(|u| !at(u, y))))
     .then_some(tile)
 }
@@ -441,6 +439,10 @@ pub(super) fn take_icons(
             PlaceholderKind::RoundedRect
         } else if row || disk(c, fg, region) || ring(c, fg, region) {
             PlaceholderKind::Circle
+        } else if super::fragments::leading_symbol(c, words, source, stride)
+            && isolated_tile(c.rect, fg, region)
+        {
+            PlaceholderKind::RoundedRect
         } else if (18..=64).contains(&c.rect.width)
             && c.count * 10 >= c.rect.width * c.rect.height * 9
         {
@@ -514,7 +516,7 @@ pub(super) fn take_icons(
                 covered += width;
                 // The same OCR line may include a leading icon or trailing badge.
                 let w = &mut word.rect;
-                if a.x <= w.x && a.right() > w.x && a.right() < w.right() {
+                if a.x <= w.x + 2 && a.right() > w.x && a.right() < w.right() {
                     w.width = w.right() - a.right();
                     w.x = a.right();
                 } else if a.x < w.right() && a.right() >= w.right() && a.x > w.x {
@@ -522,7 +524,8 @@ pub(super) fn take_icons(
                 }
             }
         }
-        covered * 2 < b.width
+        (word.rect != b && super::fragments::trim_label(&mut word.rect, fg, region))
+            || covered * 2 < b.width
     });
     Ok((icons, clear))
 }

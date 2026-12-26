@@ -106,7 +106,10 @@ struct Sample {
 }
 
 #[derive(Default)]
-pub(super) struct Snapshots(Vec<Sample>);
+pub(super) struct Snapshots {
+    samples: Vec<Sample>,
+    pub(super) refinements: u64,
+}
 
 // Compare local edge strength, not brightness. A faded/blurred transition
 // should lose to a sharp frame; minor changes must not make the preview flicker.
@@ -154,7 +157,7 @@ impl Snapshots {
             end_x: x + i64::from(frame.width),
             end_y: y + i64::from(frame.height),
         };
-        self.0
+        self.samples
             .iter()
             .max_by_key(|s| s.area.overlap(view))
             .filter(|s| s.area.overlap(view) > 0)
@@ -168,17 +171,17 @@ impl Snapshots {
             .map(|s| s.area.translated(-x, -y))
     }
     pub fn retains(&self, i: usize) -> bool {
-        self.0.iter().any(|s| s.source == i)
+        self.samples.iter().any(|s| s.source == i)
     }
     pub fn removed(&mut self, i: usize) {
-        for sample in &mut self.0 {
+        for sample in &mut self.samples {
             if sample.source > i {
                 sample.source -= 1;
             }
         }
     }
     pub fn still(
-        &self,
+        &mut self,
         frames: &mut [SpatialFrame],
         frame: Frame,
         bands: StickyBands,
@@ -234,6 +237,7 @@ impl Snapshots {
             }
         }
         last.frame = frame;
+        self.refinements = self.refinements.wrapping_add(1);
         Ok(())
     }
     pub fn record(&mut self, frames: &[SpatialFrame], rect: Rect, mask: &StickyMask) {
@@ -242,7 +246,7 @@ impl Snapshots {
         let area = rect.translated(a.x, a.y);
         // Padded glyph bounds of adjacent slides can touch. Don't chain
         // them into a region which no single viewport could ever cover.
-        let sample = if let Some(s) = self.0.iter_mut().find(|s| {
+        let sample = if let Some(s) = self.samples.iter_mut().find(|s| {
             let joined = s.area.union(area);
             s.area.overlap(area) * 3 >= s.area.size().min(area.size())
                 && joined.end_x - joined.x <= i64::from(a.frame.width)
@@ -251,12 +255,12 @@ impl Snapshots {
             s.area = s.area.union(area);
             s
         } else {
-            self.0.push(Sample {
+            self.samples.push(Sample {
                 area,
                 guard: area,
                 source: last - 1,
             });
-            self.0.last_mut().unwrap()
+            self.samples.last_mut().unwrap()
         };
         let b = &frames[last];
         sample.guard = sample.area;
@@ -302,7 +306,7 @@ impl Snapshots {
     ) -> Result<(), Error> {
         let center =
             |i: u32, n: u32, m: u32| (i64::from(i * 2 + 1) * i64::from(n)) / (2 * i64::from(m));
-        for sample in &self.0 {
+        for sample in &self.samples {
             let i = sample.source;
             let item = &frames[i];
             let area = visible(item, mask, i, sample.area).translated(-left, -top);

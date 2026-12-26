@@ -2,6 +2,57 @@
 use super::{stage2::RawElement, InpaintError, PixelRect, PlaceholderKind, MAX_PLACEHOLDERS};
 use crate::translation_color_fit as color;
 
+// A saturated, dense silhouette at the start of an OCR line can be a
+// standalone symbol (e.g. a loudspeaker), not a disk or a text stroke.
+pub(super) fn leading_symbol(
+    c: &super::shapes::Component,
+    words: &[super::OcrWordBox],
+    source: &[u8],
+    stride: usize,
+) -> bool {
+    let r = c.rect;
+    let [red, green, blue] = color::read(source, stride, r.x + r.width / 4, r.y + r.height / 2);
+    (18..=32).contains(&r.width)
+        && red.max(green).max(blue) - red.min(green).min(blue) >= 80
+        && (40..=75).contains(&(c.count * 100 / (r.width * r.height)))
+        && words.iter().any(|w| {
+            let b = w.rect;
+            b.x.abs_diff(r.x) <= 2
+                && b.y.abs_diff(r.y) <= 4
+                && b.height.abs_diff(r.height) <= 5
+                && b.right() >= r.right() + r.width / 2
+        })
+}
+
+// A leading disk can own more than half of a one-glyph OCR box. Require
+// remaining ink, not just the whitespace between two cleared icons.
+pub(super) fn trim_label(r: &mut PixelRect, fg: &[bool], region: PixelRect) -> bool {
+    if r.width > 96 || r.height > 96 {
+        return false;
+    }
+    let left = r.x.max(region.x);
+    let right = r.right().min(region.right());
+    if right <= left {
+        return false;
+    }
+    let (mut lo, mut hi, mut rows) = (right, left, 0);
+    for y in r.y.max(region.y)..r.bottom().min(region.bottom()) {
+        let start = (y - region.y) * region.width + left - region.x;
+        let row = &fg[start..start + right - left];
+        if let Some(x) = row.iter().position(|&v| v) {
+            rows += 1;
+            lo = lo.min(left + x);
+            hi = hi.max(left + row.iter().rposition(|&v| v).unwrap() + 1);
+        }
+    }
+    if rows < 4 || hi < lo + 3 {
+        return false;
+    }
+    r.x = lo;
+    r.width = hi - lo;
+    true
+}
+
 // Retain the ordinary label gap for short controls, figures and table cells.
 // A tightly stacked neighbouring line gives a short opening phrase context;
 // repeated column starts instead indicate two independently aligned cells.

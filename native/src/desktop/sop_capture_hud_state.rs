@@ -179,6 +179,10 @@ mod tests {
         state.skipped(Notice::Target);
         assert!(!state.ready_for_review() && state.paused && state.enabled(Finish));
         assert_eq!(state.hint(), "sop-hud-target");
+        state.phase = Phase::Finishing;
+        state.skipped(Notice::Detection);
+        assert!(!state.ready_for_review() && state.paused && state.enabled(Finish));
+        assert_eq!(state.hint(), "sop-hud-detection-failed");
         state.phase = Phase::Cancelling;
         state.skipped(Notice::Save);
         assert_eq!(state.phase, Phase::Cancelling);

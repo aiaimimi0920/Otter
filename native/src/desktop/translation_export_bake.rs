@@ -7,8 +7,9 @@ use super::{
 };
 use crate::{crop_geometry::Rect, image_projection::Projection, pixels};
 use otter_core::{
-    translation_block_layout::PixelRect, translation_color_fit::Rgb,
-    translation_inpaint::inpaint_block,
+    translation_block_layout::PixelRect,
+    translation_color_fit::Rgb,
+    translation_inpaint::{inpaint_block_cancellable, Patch},
 };
 use std::sync::Arc;
 use windows::{
@@ -85,6 +86,7 @@ impl Map {
 pub(super) struct Rendered {
     pub(super) text: String,
     pub(super) glyphs: Arc<paint::Glyphs>,
+    repaired: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -107,11 +109,13 @@ impl Rendered {
         } else {
             text
         };
+        let glyphs = Arc::new(paint::Glyphs::fit(
+            item.rect, item.lines, ink, painted, source,
+        )?);
         Ok(Arc::new(Self {
             text: text.into(),
-            glyphs: Arc::new(paint::Glyphs::fit(
-                item.rect, item.lines, ink, painted, source,
-            )?),
+            repaired: edit.is_some() && glyphs.needs_ocr_repair(),
+            glyphs,
         }))
     }
 }
@@ -149,8 +153,9 @@ impl Data {
             }
         };
         check()?;
-        let lease = pixels::reserve(image.pixels.len()).ok_or(E_OUTOFMEMORY)?;
-        let mut base = image.pixels.to_vec();
+        // Untouched OCR lines and appended suffixes only need a glyph pass.
+        // Keep the original lease until the first repair actually writes pixels.
+        let mut base = image.clone();
         let mut theme = Vec::with_capacity(blocks.items.len());
         let mut rendered = Vec::with_capacity(blocks.items.len());
         let frost = overrides.is_some_and(|o| o.mode() == Mode::FrostedOverlay);
@@ -169,16 +174,23 @@ impl Data {
                 );
                 let source = paint::raster::Source::new(image, blocks, item, paper, ink, frost);
                 let row = Rendered::new(item, ink, edit, Some(Arc::new(source)))?;
-                if edit.is_some() {
-                    row.glyphs.bake_ocr(&mut base)?;
+                if row.repaired {
+                    row.glyphs
+                        .bake_ocr(writable(&mut base.pixels)?, None, &cancelled)?;
                 }
                 theme.push(Theme { paper, ink });
                 rendered.push(row);
                 continue;
             }
-            let patch = inpaint_block(&image.pixels, (image.width, image.height), item.rect, frost)
-                .map_err(|_| windows::core::Error::from(E_OUTOFMEMORY))?;
-            replace(&mut base, image.width as usize, patch.rect, &patch.pixels);
+            let patch = inpaint_block_cancellable(
+                &image.pixels,
+                (image.width, image.height),
+                item.rect,
+                frost,
+                &cancelled,
+            )
+            .map_err(paint::raster::repair::failure)?;
+            replace(writable(&mut base.pixels)?, image, item.rect, &patch);
             theme.push(Theme {
                 paper: patch.background,
                 ink: patch.ink,
@@ -187,14 +199,73 @@ impl Data {
         }
         check()?;
         Ok(Self {
-            base: Image {
-                width: image.width,
-                height: image.height,
-                pixels: pixels::Pixels::from_reserved(base, lease),
-            },
+            base,
             theme: Arc::new(theme),
             blocks: rendered,
             map,
+            identity: Arc::new(()),
+        })
+    }
+
+    // An inline commit changes exactly one row of the same immutable generation.
+    // Reuse other rows and restore the old band before applying a narrower edit.
+    pub(super) fn edit_ocr(
+        &self,
+        image: &Image,
+        blocks: &Blocks,
+        overrides: Option<&TranslationOverrides>,
+        index: usize,
+        patch: Option<&Patch>,
+    ) -> Result<Self> {
+        let pos = blocks
+            .items
+            .iter()
+            .position(|b| b.index == index)
+            .ok_or(windows::Win32::Foundation::E_INVALIDARG)?;
+        let item = &blocks.items[pos];
+        let old = &self.blocks[pos];
+        let edit = overrides.and_then(|o| o.edit(index));
+        let row = Rendered::new(item, self.theme[pos].ink, edit, old.glyphs.source.clone())?;
+        let r = item.rect;
+        let mut base = self.base.clone();
+        if old.repaired || row.repaired {
+            // Overlapping OCR boxes must still composite in original layer order.
+            let mut other_repairs = false;
+            for (i, b) in blocks.items.iter().enumerate() {
+                if i == pos || !self.blocks[i].repaired {
+                    continue;
+                }
+                other_repairs = true;
+                if b.rect.x < r.right()
+                    && r.x < b.rect.right()
+                    && b.rect.y < r.bottom()
+                    && r.y < b.rect.bottom()
+                {
+                    return Self::prepare(image, blocks, self.map, overrides);
+                }
+            }
+            if !other_repairs {
+                base = image.clone();
+            } else if old.repaired {
+                let bytes = writable(&mut base.pixels)?;
+                for y in r.y..r.bottom() {
+                    let start = (y * image.width as usize + r.x) * 4;
+                    let span = start..start + r.width * 4;
+                    bytes[span.clone()].copy_from_slice(&image.pixels[span]);
+                }
+            }
+            if row.repaired {
+                row.glyphs
+                    .bake_ocr(writable(&mut base.pixels)?, patch, &|| false)?;
+            }
+        }
+        let mut rendered = self.blocks.clone();
+        rendered[pos] = row;
+        Ok(Self {
+            base,
+            theme: self.theme.clone(),
+            blocks: rendered,
+            map: self.map,
             identity: Arc::new(()),
         })
     }
@@ -253,10 +324,43 @@ impl Data {
     }
 }
 
-fn replace(base: &mut [u8], width: usize, rect: PixelRect, patch: &[u8]) {
+fn writable(base: &mut pixels::Pixels) -> Result<&mut [u8]> {
+    if base.as_mut_unique().is_none() {
+        let lease = pixels::reserve(base.len()).ok_or(E_OUTOFMEMORY)?;
+        *base = pixels::Pixels::from_reserved(base.to_vec(), lease);
+    }
+    base.as_mut_unique().ok_or_else(|| E_OUTOFMEMORY.into())
+}
+
+fn replace(
+    base: &mut [u8],
+    image: &Image,
+    block: PixelRect,
+    patch: &otter_core::translation_inpaint::Patch,
+) {
+    let rect = patch.rect;
     let stride = rect.width * 4;
-    for (row, pixels) in patch.chunks_exact(stride).enumerate() {
-        let offset = ((rect.y + row) * width + rect.x) * 4;
-        base[offset..offset + stride].copy_from_slice(pixels);
+    for (row, pixels) in patch.pixels.chunks_exact(stride).enumerate() {
+        let y = rect.y + row;
+        let offset = (y * image.width as usize + rect.x) * 4;
+        let dst = &mut base[offset..offset + stride];
+        // Neighboring patches are sampled from the immutable original. Their
+        // padding may feather untouched paper, but must never undo a repair.
+        let padding = |dst: &mut [u8], range: std::ops::Range<usize>| {
+            for i in range.step_by(4) {
+                if dst[i..i + 4] == image.pixels[offset + i..offset + i + 4] {
+                    dst[i..i + 4].copy_from_slice(&pixels[i..i + 4]);
+                }
+            }
+        };
+        if (block.y..block.bottom()).contains(&y) {
+            let start = (block.x - rect.x) * 4;
+            let end = start + block.width * 4;
+            dst[start..end].copy_from_slice(&pixels[start..end]);
+            padding(dst, 0..start);
+            padding(dst, end..stride);
+        } else {
+            padding(dst, 0..stride);
+        }
     }
 }

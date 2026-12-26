@@ -3,7 +3,7 @@
 use super::*;
 use crate::tool_profiles::inpaint::MagicEraserMode;
 use otter_core::{
-    magic_inpaint::{inpaint_region, InpaintEngine, InpaintPatch, MaskShape},
+    magic_inpaint::{inpaint_region, InpaintEngine, InpaintError, InpaintPatch, MaskShape},
     pixels::Pixels,
     translation_block_layout::PixelRect,
     ui_simplify::{render_placeholders, Placeholder, SimplifyPalette, SimplifyScope},
@@ -183,7 +183,14 @@ impl Editor {
     }
 
     /// Re-render cached patches for any restored `MagicEraser` / `Simplify` strokes lacking pixels.
-    pub fn hydrate_inpaint(&mut self, base: &Pixels, size: (u32, u32)) {
+    pub fn hydrate_inpaint(
+        &mut self,
+        base: &Pixels,
+        size: (u32, u32),
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), InpaintError> {
+        // Publish only a complete set: an unrendered repair exposes the original pixels.
+        let mut pending = Vec::new();
         for stroke in &mut self.elements {
             let Some(layer) = stroke.inpaint.as_mut() else {
                 continue;
@@ -191,7 +198,10 @@ impl Editor {
             if !layer.patches.is_empty() {
                 continue;
             }
-            match &layer.spec {
+            if cancelled() {
+                return Err(InpaintError::Cancelled);
+            }
+            let patches = match &layer.spec {
                 InpaintSpec::MagicEraser {
                     mode,
                     engine,
@@ -201,30 +211,30 @@ impl Editor {
                 } => {
                     let shape = match (mode, rect) {
                         (MagicEraserMode::Rect, Some(r)) => MaskShape::Rect(*r),
-                        _ if !points.is_empty() => MaskShape::Brush {
+                        (MagicEraserMode::Brush, _) if !points.is_empty() => MaskShape::Brush {
                             points: points.clone(),
                             radius: brush_size * 0.5,
                         },
-                        _ => continue,
+                        _ => return Err(InpaintError::Geometry),
                     };
-                    if let Ok(patch) = inpaint_region(base, size, &shape, *engine, || false) {
-                        layer.patches = vec![Arc::new(patch)];
-                    }
+                    vec![inpaint_region(base, size, &shape, *engine, &cancelled)?]
                 }
                 InpaintSpec::Simplify {
                     scope,
                     rect,
                     placeholders,
                     ..
-                } => {
-                    if let Ok(patches) =
-                        render_placeholders(base, size, *rect, *scope, placeholders)
-                    {
-                        layer.patches = patches.into_iter().map(Arc::new).collect();
-                    }
-                }
-            }
+                } => render_placeholders(base, size, *rect, *scope, placeholders)?,
+            };
+            pending.push((layer, patches));
         }
+        if cancelled() {
+            return Err(InpaintError::Cancelled);
+        }
+        for (layer, patches) in pending {
+            layer.patches = patches.into_iter().map(Arc::new).collect();
+        }
+        Ok(())
     }
 }
 

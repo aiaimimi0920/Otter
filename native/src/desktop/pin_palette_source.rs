@@ -136,6 +136,9 @@ impl Source {
         });
         Ok(doc)
     }
+    pub(super) fn tutorial_base(&self) -> &crate::pixels::Pixels {
+        self.editor.layers().map_or(&self.image.pixels, |l| &l.base)
+    }
     pub(super) fn tutorial_capture(state: &State) -> Option<Self> {
         if !display_snapshot::ready(state)
             || state.resolved_display.borrow().is_some()

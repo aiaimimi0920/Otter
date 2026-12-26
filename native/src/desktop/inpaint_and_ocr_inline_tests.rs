@@ -203,6 +203,67 @@ fn inpaint_and_ocr_inline_magic_eraser_simplify_round_trip_and_bake() {
 }
 
 #[test]
+fn adjacent_translation_backdrops_do_not_restore_neighboring_ink() {
+    let _apt = super::Apartment::new().unwrap();
+    let mut raw = vec![255; 120 * 70 * 4];
+    for y in 8..12 {
+        for (x, color) in [(39, [0, 0, 255, 255]), (50, [0, 0, 0, 255])] {
+            raw[(y * 120 + x) * 4..][..4].copy_from_slice(&color);
+        }
+    }
+    let img = Image {
+        width: 120,
+        height: 70,
+        pixels: Pixels::from(raw),
+    };
+    let payload = json!({"sourceWidth":120,"sourceHeight":70,"textBlocks":[
+        {"left":20,"top":0,"width":20,"height":20,"text":"a"},
+        {"left":41,"top":0,"width":20,"height":20,"text":"b"}
+    ]});
+    let region = crate::crop_geometry::Rect {
+        x: 0.,
+        y: 0.,
+        width: 120.,
+        height: 70.,
+    };
+    let mut blocks = Blocks::read_local_ocr(&payload, "test", 1, (120, 70), region).unwrap();
+    blocks.ocr_only = false;
+    for _ in 0..2 {
+        let data = Data::prepare(&img, &blocks, Map::new(None), None).unwrap();
+        for x in [39, 50] {
+            let i = (9 * 120 + x) * 4;
+            assert_ne!(&data.base.pixels[i..i + 4], &img.pixels[i..i + 4], "x={x}");
+        }
+        blocks.items.reverse();
+    }
+}
+
+#[test]
+fn ocr_append_respects_fractional_neighbor_edges() {
+    let _apt = super::Apartment::new().unwrap();
+    let img = Image {
+        width: 120,
+        height: 48,
+        pixels: Pixels::from(vec![255; 120 * 48 * 4]),
+    };
+    let region = crate::crop_geometry::Rect {
+        x: 0.,
+        y: 0.,
+        width: 120.,
+        height: 48.,
+    };
+    for (x, y, spare) in [(50.5, 8, 0), (54., 8, 3), (50.5, 20, 69)] {
+        let payload = json!({"sourceWidth":120,"sourceHeight":48,"textBlocks":[
+            {"left":10,"top":8,"width":40.5,"height":12,"text":"A"},
+            {"left":x,"top":y,"width":20,"height":12,"text":"B"}
+        ]});
+        let blocks = Blocks::read_local_ocr(&payload, "test", 1, (120, 48), region).unwrap();
+        let data = Data::prepare(&img, &blocks, Map::new(None), None).unwrap();
+        assert_eq!(data.blocks[0].glyphs.spare_width(), spare, "x={x},y={y}");
+    }
+}
+
+#[test]
 fn inpaint_and_ocr_inline_standalone_ocr_edit_modes_peek_reset_and_bake() {
     let _apt = super::Apartment::new().unwrap();
     let size = (120u32, 48u32);
@@ -242,6 +303,7 @@ fn inpaint_and_ocr_inline_standalone_ocr_edit_modes_peek_reset_and_bake() {
     let state = State::new(Some(img.clone()), true).unwrap();
     let map = Map::new(None);
     let unedited_data = Data::prepare(&img, &blocks, map, None).unwrap();
+    assert!(unedited_data.base.pixels.same_storage(&img.pixels));
     let src1 = super::extension_document::Source::capture(&state.canvas.borrow(), None);
     state.canvas.borrow_mut().translation = Some(Layer::new(
         src1,
@@ -300,6 +362,8 @@ fn inpaint_and_ocr_inline_standalone_ocr_edit_modes_peek_reset_and_bake() {
         );
     }
     let edited_data = Data::prepare(&img, &blocks, map, table.load(&blocks.key)).unwrap();
+    assert!(!edited_data.base.pixels.same_storage(&img.pixels));
+    assert_eq!(&img.pixels[..], &raw[..]);
     {
         let src2 = super::extension_document::Source::capture(&state.canvas.borrow(), None);
         let mut c = state.canvas.borrow_mut();
@@ -361,6 +425,7 @@ fn inpaint_and_ocr_inline_standalone_ocr_edit_modes_peek_reset_and_bake() {
     // Reset override returns block to unedited transparent state.
     assert!(table.change(&blocks.key, 0, None));
     let reset_data = Data::prepare(&img, &blocks, map, table.load(&blocks.key)).unwrap();
+    assert!(reset_data.base.pixels.same_storage(&img.pixels));
     let src3 = super::extension_document::Source::capture(&state.canvas.borrow(), None);
     state.canvas.borrow_mut().translation =
         Some(Layer::new(src3, blocks, reset_data, Mode::FrostedOverlay));

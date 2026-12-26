@@ -15,6 +15,7 @@ fn contrast(a: Pixel, b: Pixel) -> u8 {
 
 struct Border<'a> {
     src: &'a [u8],
+    has_third: bool,
     origin: usize,
     step: usize,
     across: usize,
@@ -66,19 +67,23 @@ impl Border<'_> {
     }
 
     // Two matching rows can be aligned glyph fragments. Require a third
-    // sample on at least one end of each rule, not on unrelated paper pixels.
-    fn supported(&self, paper: Pixel) -> bool {
-        (0..self.len).all(|k| {
-            let sample = self.sample(k);
-            let i = self.origin + k * self.step;
-            contrast(sample, paper) <= 1
-                || [i - 3 * self.across, i + (self.span + 2) * self.across]
-                    .into_iter()
-                    .any(|j| {
-                        let p = self.at(j);
-                        p[3] == 255 && contrast(sample, p) <= 1
-                    })
-        })
+    // sample where padding permits; a clipped axis must not suppress the other.
+    fn grid_sample(&self, k: usize, paper: Pixel) -> Pixel {
+        let sample = self.sample(k);
+        let i = self.origin + k * self.step;
+        if !self.has_third
+            || contrast(sample, paper) <= 1
+            || [i - 3 * self.across, i + (self.span + 2) * self.across]
+                .into_iter()
+                .any(|j| {
+                    let p = self.at(j);
+                    p[3] == 255 && contrast(sample, p) <= 1
+                })
+        {
+            sample
+        } else {
+            paper
+        }
     }
 
     // The first face must be mostly paper. Vote for a candidate; the full
@@ -172,6 +177,9 @@ impl Border<'_> {
     }
 
     fn form_sample(&self, k: usize, paper: Pixel, pattern: Pattern) -> Pixel {
+        if matches!(pattern, Pattern::Grid(_)) {
+            return self.grid_sample(k, paper);
+        }
         if matches!(pattern, Pattern::Printed(_)) {
             return self.print_sample(k, paper);
         }
@@ -244,8 +252,11 @@ impl<'a> Plan<'a> {
     ) -> Option<Self> {
         let origin = (target.y * width + target.x) * 4;
         let pitch = width * 4;
+        let dx = (target.x - rect.x).min(rect.right() - target.right());
+        let dy = (target.y - rect.y).min(rect.bottom() - target.bottom());
         let rows = Border {
             src,
+            has_third: dx >= 3,
             origin,
             step: pitch,
             across: 4,
@@ -254,14 +265,13 @@ impl<'a> Plan<'a> {
         };
         let columns = Border {
             src,
+            has_third: dy >= 3,
             origin,
             step: 4,
             across: pitch,
             span: target.height,
             len: target.width,
         };
-        let dx = (target.x - rect.x).min(rect.right() - target.right());
-        let dy = (target.y - rect.y).min(rect.bottom() - target.bottom());
         let row_match = dx >= 2 && rows.agrees();
         let col_match = dy >= 2
             && (!row_match || (engine == InpaintEngine::Auto && dy >= 3))
@@ -273,11 +283,12 @@ impl<'a> Plan<'a> {
                     return None;
                 }
                 let paper = rows.at(origin - pitch - 4);
-                if paper[3] != 255 || columns.sparse(paper)? == 0 || !columns.supported(paper) {
+                if paper[3] != 255 {
                     return None;
                 }
-                rows.sparse(paper)?;
-                Some(Pattern::Grid(paper))
+                let h = rows.sparse(paper)?;
+                let v = columns.sparse(paper)?;
+                (h + v != 0).then_some(Pattern::Grid(paper))
             };
             Some(grid().unwrap_or(Pattern::Rows))
         } else if col_match {
@@ -344,7 +355,7 @@ impl<'a> Plan<'a> {
                     .as_chunks_mut::<4>()
                     .0
                     .fill(self.rows.print_sample(y, paper)),
-                Pattern::Form(paper) | Pattern::Printed(paper) => {
+                Pattern::Form(paper) | Pattern::Printed(paper) | Pattern::Grid(paper) => {
                     row.as_chunks_mut::<4>()
                         .0
                         .fill(self.rows.form_sample(y, paper, self.pattern));
@@ -356,25 +367,18 @@ impl<'a> Plan<'a> {
                     let i = self.columns.origin - self.columns.across;
                     row.copy_from_slice(&self.columns.src[i..i + row.len()]);
                 }
-                Pattern::Grid(paper) => {
-                    let h = self.rows.sample(y);
-                    let strength = contrast(h, paper).max(1);
-                    for (x, p) in row.chunks_exact_mut(4).enumerate() {
-                        let v = self.columns.sample(x);
-                        p.copy_from_slice(if contrast(v, paper) > strength {
-                            &v
-                        } else {
-                            &h
-                        });
-                    }
-                }
             }
         }
-        if let Pattern::Form(paper) | Pattern::Printed(paper) | Pattern::Table(paper) = self.pattern
+        if let Pattern::Form(paper)
+        | Pattern::Printed(paper)
+        | Pattern::Table(paper)
+        | Pattern::Grid(paper) = self.pattern
         {
             for x in 0..self.target.width {
                 let v = self.columns.form_sample(x, paper, self.pattern);
-                if v == paper {
+                if v == paper
+                    || (matches!(self.pattern, Pattern::Grid(_)) && contrast(v, paper) <= 1)
+                {
                     continue;
                 }
                 if cancelled() {

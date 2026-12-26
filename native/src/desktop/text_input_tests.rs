@@ -28,6 +28,56 @@ fn canvas() -> Canvas {
     canvas
 }
 #[test]
+fn brush_refill_uses_opaque_paper_and_visible_crop_origin() {
+    use crate::{editor::inpaint::InpaintLayer, stroke_style::Color};
+    use otter_core::magic_inpaint::{inpaint_region, InpaintEngine, MaskShape};
+    for (points, expected) in [
+        ([[50., 50.], [50., 148.]], Point { x: 38., y: 38. }),
+        ([[120., 70.], [5., 70.]], Point { x: 32., y: 58. }),
+    ] {
+        let pixels = crate::pixels::Pixels::from([24, 24, 24, 255].repeat(200 * 200));
+        let mut c = Canvas::new(Some(Image {
+            width: 200,
+            height: 200,
+            pixels: pixels.clone(),
+        }))
+        .unwrap();
+        c.select_tool(Tool::MagicEraser);
+        let mode = MagicEraserMode::Brush;
+        c.tool_profiles.magic_eraser.mode = mode;
+        c.tool_profiles.magic_eraser.auto_refill = true;
+        assert!(c
+            .editor
+            .crop_to(crate::crop_geometry::Rect {
+                x: 32.,
+                y: 20.,
+                width: 150.,
+                height: 160.
+            })
+            .unwrap());
+        let shape = MaskShape::Brush {
+            points: points.to_vec(),
+            radius: 12.,
+        };
+        let patch =
+            inpaint_region(&pixels, (200, 200), &shape, InpaintEngine::Auto, || false).unwrap();
+        let layer =
+            InpaintLayer::from_magic(mode, InpaintEngine::Auto, 24., None, points.to_vec(), patch);
+        assert!(c
+            .editor
+            .commit_inpaint(
+                Tool::MagicEraser,
+                points.map(|[x, y]| Point { x, y }).to_vec(),
+                layer
+            )
+            .unwrap());
+        let draft = Pending::refill(&c, mode).unwrap().unwrap();
+        assert_eq!(draft.point, expected);
+        assert_eq!(draft.style.color(), Color(245, 245, 245));
+    }
+}
+
+#[test]
 fn rejected_nonempty_text_commit_preserves_existing_annotation_and_empty_creation_is_a_noop() {
     let state = State::new(None, true).unwrap();
     *state.canvas.borrow_mut() = canvas();

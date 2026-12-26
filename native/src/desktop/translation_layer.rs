@@ -158,7 +158,7 @@ impl Layer {
             old.editing = None;
             return Ok(Prepared::Ready(Some(old)));
         }
-        let data = Data::prepare(&image.clone(), &blocks, map, overrides)?;
+        let data = Data::prepare(image, &blocks, map, overrides)?;
         Ok(Prepared::Ready(Some(Self::new(
             Source::capture(canvas, None),
             Arc::new(blocks),
@@ -262,6 +262,15 @@ pub(super) unsafe fn change(
     state: &State,
     action: impl FnOnce(&mut Table, &Blocks) -> bool,
 ) -> Result<()> {
+    change_inline(hwnd, state, None, action)
+}
+
+pub(super) unsafe fn change_inline(
+    hwnd: HWND,
+    state: &State,
+    draft: Option<(usize, Option<&otter_core::translation_inpaint::Patch>)>,
+    action: impl FnOnce(&mut Table, &Blocks) -> bool,
+) -> Result<()> {
     if !super::extension_overlay::current(state) {
         return Ok(());
     }
@@ -301,6 +310,15 @@ pub(super) unsafe fn change(
     bake.bake.revoke();
     let data = if mode == old_mode && !layer.blocks.ocr_only {
         layer.render.0.restyle(&layer.blocks, overrides)?
+    } else if let Some((index, patch)) = draft.filter(|_| layer.blocks.ocr_only && mode == old_mode)
+    {
+        layer.render.0.edit_ocr(
+            canvas.image.as_ref().expect("bound static image"),
+            &layer.blocks,
+            overrides,
+            index,
+            patch,
+        )?
     } else {
         let input = Input {
             image: canvas.image.as_ref().expect("bound static image").clone(),

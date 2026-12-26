@@ -13,6 +13,7 @@ pub(super) struct State {
     schedule: RefCell<Schedule>,
     hook: RefCell<Option<hook::Hook>>,
     preview_due: Cell<bool>,
+    refinements: Cell<u64>,
     covered: Cell<bool>,
     recovering: Cell<bool>,
     pub(super) overlay_layout: Cell<Option<(i32, i32, u32, Option<RECT>)>>,
@@ -28,6 +29,7 @@ impl State {
             schedule: RefCell::new(Schedule::default()),
             hook: RefCell::new(None),
             preview_due: Cell::new(true),
+            refinements: Cell::new(0),
             covered: Cell::new(false),
             recovering: Cell::new(false),
             overlay_layout: Cell::new(None),
@@ -351,6 +353,10 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
     if !input.job.borrow().is_pending() && input.recording.has_panoramic() {
         let prefs = input.recording.panoramic_prefs();
         let changed = input.job.borrow().snapshot().panoramic.is_some_and(|s| {
+            // A settled animation can change the mosaic even on Duplicate.
+            if input.recording.refinements.replace(s.refinements) != s.refinements {
+                input.recording.preview_due.set(true);
+            }
             (s.mode, s.sticky_enabled, s.crop_mode)
                 != (prefs.last_mode, prefs.sticky_filter, prefs.crop_mode)
         });

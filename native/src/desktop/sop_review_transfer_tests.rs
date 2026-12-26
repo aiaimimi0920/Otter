@@ -112,6 +112,69 @@ unsafe fn open_link(app: &mut Application, hwnd: HWND) {
 }
 
 #[test]
+fn masked_step_keeps_its_last_safe_version_across_crop_and_flip() {
+    with_private_input_desktop(|| unsafe {
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let inst = workspace_window_fixture::register();
+        let host = DocumentWindow::create(inst, State::new(None, false).unwrap(), false).unwrap();
+        let mut app = Application::new(inst, host);
+        let (_guard, hwnd, _) = fixture(1);
+        settle(hwnd);
+        let mask = SopRect {
+            x: 8,
+            y: 8,
+            width: 20,
+            height: 20,
+        };
+        update(|s| assert!(s.doc.steps[0].add_mask(mask)));
+        open_link(&mut app, hwnd);
+        let pin = &app.documents[1].state;
+        let sync = || {
+            transfer::observe(&app);
+            settle(hwnd);
+            read(|s| {
+                assert_eq!(s.doc.steps[0].masks, [mask]);
+                s.doc.steps[0].frame_ref.clone()
+            })
+            .unwrap()
+        };
+        assert!(pin
+            .canvas
+            .borrow_mut()
+            .editor
+            .crop_to(crate::crop_geometry::Rect {
+                x: 40.,
+                y: 0.,
+                width: 100.,
+                height: 100.,
+            })
+            .unwrap());
+        assert_eq!(sync(), "step-0.png");
+        assert!(pin.canvas.borrow_mut().editor.undo());
+        let safe = sync();
+        let flip = pin
+            .canvas
+            .borrow()
+            .editor
+            .prepare_flip(crate::raster_flip::Axis::Horizontal, |_| unreachable!())
+            .unwrap()
+            .unwrap()
+            .compute(|| false)
+            .unwrap();
+        assert!(pin
+            .canvas
+            .borrow_mut()
+            .editor
+            .commit_raster_refresh(flip)
+            .unwrap());
+        assert_eq!(sync(), safe);
+        assert_eq!(read(|s| s.status), Some(Some("sop-review-sync-failed")));
+        assert!(pin.canvas.borrow_mut().editor.undo());
+        assert_ne!(sync(), safe);
+    });
+}
+
+#[test]
 fn deep_edit_syncs_to_original_step_after_close_and_reopens_editable() {
     with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();

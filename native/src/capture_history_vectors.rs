@@ -134,7 +134,11 @@ pub(crate) fn restore_editor(
             annotation_size: None,
         })
         .map_err(|e| format!("History vector base binding failed: {e:?}"))?;
-    editor.hydrate_inpaint(&base.pixels, (base.width, base.height));
+    editor
+        .hydrate_inpaint(&base.pixels, (base.width, base.height), || {
+            cancel.load(Ordering::Acquire)
+        })
+        .map_err(|e| format!("History vector repair failed: {e:?}"))?;
     Ok(editor)
 }
 

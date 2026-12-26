@@ -297,10 +297,13 @@ fn render(
 
     // Count original observations BEFORE fallback. Geometric holes, repeated
     // dock backgrounds and concealed pixels are not independent evidence.
-    for (line, row) in covered.iter().zip(pixels.chunks_exact(stride)) {
-        if *line != Row::Full {
-            check(cancel)?;
-            provisional += row.chunks_exact(4).filter(|p| p[3] == 0).count() as u64;
+    // Streaming bands discard the count (and include overlapping halos).
+    if finish {
+        for (line, row) in covered.iter().zip(pixels.chunks_exact(stride)) {
+            if *line != Row::Full {
+                check(cancel)?;
+                provisional += row.chunks_exact(4).filter(|p| p[3] == 0).count() as u64;
+            }
         }
     }
     // A corner of a 2D sweep may only be covered by a masked band or FAB.

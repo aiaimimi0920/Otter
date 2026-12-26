@@ -63,19 +63,43 @@ pub(in crate::long_capture) fn sample_rows(
     };
     let active = frames.last().ok_or(Error::Empty)?;
     let (aw, ah) = active.frame.dimensions();
+    let mut first = 0;
     for (my, dst) in pixels.chunks_exact_mut(mw as usize * 4).enumerate() {
         check(cancel)?;
         let sy = top + center(oy + my as u32, height, sh);
         let states = &mut coverage.grid[my * mw as usize..(my + 1) * mw as usize];
         let mut remaining = mw;
         let line = dst.as_chunks_mut::<4>().0;
-        for (index, item) in frames.iter().enumerate() {
+        // Sample rows never move upwards, even on a reverse scroll or revisit.
+        while first < frames.len() && frames[first].y + i64::from(frames[first].frame.height) <= sy
+        {
+            first += 1;
+        }
+        for (index, item) in frames.iter().enumerate().skip(first) {
             let (fw, fh) = item.frame.dimensions();
             if sy < item.y || sy >= item.y + i64::from(fh) || spans[index].is_empty() {
                 continue;
             }
             let fy = (sy - item.y) as u32;
             let duplicate = chrome.row(frames, index, sy);
+            if clean && remaining == mw && spans[index].len() == line.len() && duplicate.is_none() {
+                // The first unobstructed view owns the entire scanline. Reuse
+                // contiguous source runs, including across archived tile edges.
+                let mut start = 0;
+                let mut run = item.frame.run(0, fy);
+                for (&sx, out) in xs.iter().zip(line.iter_mut()) {
+                    let x = (sx - item.x) as usize;
+                    if (x - start) * 4 >= run.len() {
+                        start = x;
+                        run = item.frame.run(x as u32, fy);
+                    }
+                    let i = (x - start) * 4;
+                    *out = [run[i], run[i + 1], run[i + 2], 255];
+                }
+                states.fill(Evidence::Exposed);
+                remaining = 0;
+                break;
+            }
             let view = sticky.geometry(index);
             let bands = view.bands;
             let body = view

@@ -25,7 +25,7 @@ pub(super) struct Glyphs {
     fit: shape::Fit,
     rect: PixelRect,
     color: Rgb,
-    source: Option<Arc<raster::Source>>,
+    pub(super) source: Option<Arc<raster::Source>>,
     band: std::ops::Range<usize>,
     occupied: usize,
 }
@@ -267,7 +267,7 @@ impl Glyphs {
         &self,
         lines: usize,
         units: Vec<u16>,
-        cached: &std::cell::OnceCell<otter_core::translation_inpaint::Patch>,
+        cached: &raster::repair::Repair,
     ) -> Result<(crate::surface_text::Layout, Option<raster::Preview>)> {
         let updated;
         let plan = if self.text == units {
@@ -287,9 +287,20 @@ impl Glyphs {
         Ok((layout, preview))
     }
 
-    pub(super) fn bake_ocr(&self, base: &mut [u8]) -> Result<()> {
+    pub(super) fn needs_ocr_repair(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|row| row.needs_repair(&self.band))
+    }
+
+    pub(super) fn bake_ocr(
+        &self,
+        base: &mut [u8],
+        cached: Option<&otter_core::translation_inpaint::Patch>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
         if let Some(row) = &self.source {
-            row.bake(base, &self.band)?;
+            row.bake(base, &self.band, cached, cancelled)?;
         }
         Ok(())
     }

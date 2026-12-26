@@ -217,7 +217,9 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   than indices into discarded samples. The user-visible count still tracks accepted frames.
   When merging two byte-exact steps in an unmasked 1D run, retaining 35% overlap suffices;
   other merges still need 50%. `long_capture_minimap` projects frame spans onto preview
-  rows once per render. Both preview and export let later exposed document pixels replace
+  rows once per render and samples complete unmasked rows directly from contiguous runs.
+  `long_capture_raster` skips background sampling only when unmasked frame coverage
+  spans the entire envelope. Both preview and export let later exposed document pixels replace
   provisional backgrounds at masked list markers.
   Preview estimates observed coverage on a document grid (long edge at most 220 samples).
   An opaque fallback, intentionally suppressed rail/list and unseen corner are not observations.
@@ -523,7 +525,8 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   including faded text rows and terminal punctuation, `ui_simplify_shapes`
   resolving isolated portraits and icon rows before colour segmentation,
   `ui_simplify_buttons` matching capsule rims and bounded cropped decorations,
-  `ui_simplify_fragments` reconciling paragraph tiers and fading copy behind headings,
+  `ui_simplify_fragments` preserving short labels beside icons, reconciling paragraph
+  tiers and fading copy behind headings,
   `ui_simplify_keycaps` grouping complete shortcut faces within a column,
   `ui_simplify_tones` separating accent runs and resolving palette colours,
   `ui_simplify_rhythm` aligning marked headings and
@@ -531,6 +534,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   independent full-ink erasure) back
   non-destructive `EditHistory` strokes, while `local_ocr_inline` upgrades the existing
   `translation_*` inline text-editing pipeline for standalone offline OCR without Loom.
+  `translation_ocr_repair` computes large draft backdrops on a quota-bound worker.
+  A temporary paper fill is visible only inside the EDIT. Enter or focus loss during
+  repair waits for the exact patch; later input invalidates that pending confirmation.
+  Same-mode edits reuse unchanged rows, with ordered recomposition for overlapping repairs.
   For single-line OCR patches, `translation_inline_surfaces` checks the solid fill,
   surrounding paper and interior ink before restoring an inline label beneath the text.
   A clean side gutter on flat paper keeps adjacent words out of the background fit.

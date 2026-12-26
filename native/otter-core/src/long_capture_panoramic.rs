@@ -317,7 +317,8 @@ pub(super) fn register(
     } else {
         None
     };
-    if carousel::region(
+    let mut search = search;
+    if let Some(e) = carousel::region(
         prev,
         curr,
         (dx, dy),
@@ -325,18 +326,25 @@ pub(super) fn register(
         (dx, dy) != (0, 0),
         known,
         cancel,
-    )?
-    .is_some_and(|e| e.one_sided.is_none() || search.axis.is_none() || e.one_sided == search.axis)
-    {
-        return Ok(if (dx, dy) == (0, 0) {
-            PanoramicMatch::Duplicate
-        } else {
-            PanoramicMatch::Offset {
-                dx,
-                dy,
-                mean_error: 0.0,
-            }
-        });
+    )? {
+        // Before the first wheel step there is no axis lock. Fixed rails
+        // constrain motion across the article, not scrolling along it.
+        if e.between_rails && search.axis.is_none() {
+            search.axis = match e.one_sided {
+                Some(Axis::Horizontal) => Some(Axis::Vertical),
+                _ => Some(Axis::Horizontal),
+            };
+        } else if e.one_sided.is_none() || search.axis.is_none() || e.one_sided == search.axis {
+            return Ok(if (dx, dy) == (0, 0) {
+                PanoramicMatch::Duplicate
+            } else {
+                PanoramicMatch::Offset {
+                    dx,
+                    dy,
+                    mean_error: 0.0,
+                }
+            });
+        }
     }
     let peaks = search::peaks(prev, curr, pyramids, search, cancel)?;
     let mut scores = Vec::new();

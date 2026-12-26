@@ -101,18 +101,34 @@ impl Pending {
                 } => *brush_size * 0.5,
                 _ => 0.,
             };
-            origin.x = (origin.x - radius).max(0.);
-            origin.y = (origin.y - radius).max(0.);
-            // Bounded sample of repaired paper, not the original ink.
+            // Captured brush motion may extend past a nonzero crop origin.
+            let frame = canvas.editor.annotation_frame();
+            origin.x = (origin.x - radius).max(frame.map_or(0., |f| f.x as f32));
+            origin.y = (origin.y - radius).max(frame.map_or(0., |f| f.y as f32));
+            // Try the brush contact first. A linear stride can land only on
+            // transparent padding when it is a multiple of the patch width.
             let dark = layer
                 .patches
                 .first()
                 .and_then(|patch| {
-                    patch
-                        .pixels
-                        .chunks_exact(4)
-                        .step_by((patch.pixels.len() / 512).max(1))
-                        .find(|p| p[3] == 255)
+                    let r = patch.rect;
+                    let contact = stroke.points.first().and_then(|p| {
+                        let x = (p.x as usize).checked_sub(r.x)?;
+                        let y = (p.y as usize).checked_sub(r.y)?;
+                        if x >= r.width || y >= r.height {
+                            return None;
+                        }
+                        let i = (y * r.width + x) * 4;
+                        patch.pixels.get(i..i + 4).filter(|p| p[3] == 255)
+                    });
+                    contact.or_else(|| {
+                        patch
+                            .pixels
+                            .chunks_exact(r.width * 4)
+                            .step_by(r.height.div_ceil(16))
+                            .flat_map(|row| row.chunks_exact(4).step_by(r.width.div_ceil(16)))
+                            .find(|p| p[3] == 255)
+                    })
                 })
                 .is_some_and(|p| {
                     u32::from(p[2]) * 3 + u32::from(p[1]) * 6 + u32::from(p[0]) < 1280

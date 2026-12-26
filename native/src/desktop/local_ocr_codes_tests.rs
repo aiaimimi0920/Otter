@@ -253,7 +253,7 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                     assert_eq!(theme.paper, [24; 3]);
                     let block = &render.blocks[index];
                     assert!(
-                        render.base.pixels[..] == original_pixels[..],
+                        render.base.pixels.same_storage(&original_pixels),
                         "{source}: appending must preserve both source rows"
                     );
                     let visible = block.glyphs.occupied_rect();

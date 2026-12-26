@@ -143,15 +143,20 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, commit: bool) -> Result<(
     }
     let result = if commit && same(state, &edit.generation) && !state.session_end.paused() {
         edit.window.value().and_then(|content| {
-            translation_layer::change(hwnd, state, |table, blocks| {
-                let machine = blocks
-                    .items
-                    .iter()
-                    .find(|b| b.index == edit.index)
-                    .map(|b| b.machine.as_str());
-                let value = (machine != Some(content.as_str())).then_some(content);
-                table.change(&blocks.key, edit.index, value)
-            })
+            translation_layer::change_inline(
+                hwnd,
+                state,
+                Some((edit.index, edit.window.repair.ready())),
+                |table, blocks| {
+                    let machine = blocks
+                        .items
+                        .iter()
+                        .find(|b| b.index == edit.index)
+                        .map(|b| b.machine.as_str());
+                    let value = (machine != Some(content.as_str())).then_some(content);
+                    table.change(&blocks.key, edit.index, value)
+                },
+            )
         })
     } else {
         Ok(())

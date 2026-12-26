@@ -77,12 +77,14 @@ fn faded_first_card_can_settle_without_advancing_the_capture() {
         OutputTarget::Capture,
     )
     .unwrap();
+    assert_eq!(s.status().refinements, 0);
     for phase in [2, 0] {
         assert_eq!(
             s.append(page(0, phase, 82, Some(0)), &stop).unwrap(),
             SpatialAppend::Duplicate
         );
         assert_eq!((s.frame_count(), s.position()), (1, (0, 0)));
+        assert_eq!(s.status().refinements, 1);
         assert!(&*s.compose(&stop).unwrap().pixels == page(0, 2, 82, Some(0)).bytes());
     }
 }

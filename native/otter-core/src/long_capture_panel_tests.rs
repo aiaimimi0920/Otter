@@ -24,6 +24,13 @@ fn scrolling_back_between_two_fixed_rails_advances_the_left_branch_viewport() {
             last_mode: mode,
             ..Default::default()
         };
+        let mut passive =
+            PanoramicSession::new(sample(0, 0), prefs.clone(), OutputTarget::Document).unwrap();
+        assert_eq!(
+            passive.append(sample(0, 60), &cancel).unwrap(),
+            SpatialAppend::Added { x: 0, y: 60 },
+            "passive wheel before axis lock: {mode:?}"
+        );
         let mut s = PanoramicSession::new(sample(96, 0), prefs, OutputTarget::Document).unwrap();
         for scroll in [60, 120, 180, 240, 300] {
             assert_eq!(

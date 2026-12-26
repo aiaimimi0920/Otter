@@ -69,6 +69,90 @@ fn run(
 }
 
 #[test]
+fn real_icon_and_short_label_keep_separate_footprints() {
+    // 48x30 BGRA crops, containing only a public UI symbol and one adjacent glyph.
+    for (name, pixels, bounds, glyph) in [
+        (
+            "question",
+            include_bytes!("../../tests/fixtures/simplify-question.bgra"),
+            rect(3, 5, 42, 20),
+            37,
+        ),
+        (
+            "announcement",
+            include_bytes!("../../tests/fixtures/simplify-announcement.bgra"),
+            rect(3, 5, 42, 20),
+            37,
+        ),
+        (
+            "category",
+            include_bytes!("../../tests/fixtures/simplify-category.bgra"),
+            rect(2, 5, 43, 20),
+            11,
+        ),
+    ] {
+        let mut buf = pixels[..4].repeat(300 * 96);
+        for (y, line) in pixels.chunks_exact(48 * 4).enumerate() {
+            let at = ((y + 16) * 300 + 16) * 4;
+            buf[at..at + line.len()].copy_from_slice(line);
+        }
+        let mut fg: Vec<_> = buf
+            .chunks_exact(4)
+            .map(|p| (0..3).any(|i| p[i].abs_diff(pixels[i]) > 30))
+            .collect();
+        let input = word(rect(
+            bounds.x + 16,
+            bounds.y + 16,
+            bounds.width,
+            bounds.height,
+        ));
+        let mut words = vec![input];
+        let (icons, _) = super::shapes::take_icons(
+            &buf,
+            300,
+            rect(0, 0, 300, 96),
+            &vec![false; 300 * 96],
+            &mut fg,
+            &mut words,
+            &|| false,
+        )
+        .unwrap();
+        let regions: Vec<_> = icons.iter().map(|i| i.rect).collect();
+        assert_eq!(regions.len(), 1, "{name}: {regions:?}");
+        assert_eq!(words.len(), 1, "{name}");
+        let label = words[0].rect;
+        assert!((label.x..label.right()).contains(&(glyph + 16)), "{name}");
+        assert!(
+            label.x >= regions[0].right() || label.right() <= regions[0].x,
+            "{name}: {label:?} {regions:?}"
+        );
+        for grain in 1..=3 {
+            let (items, _) = run(&buf, SimplifyScope::Region, grain, &[input]);
+            assert_eq!(items.len(), 2, "{name} {grain}: {items:?}");
+            let bar = items
+                .iter()
+                .find(|p| matches!(p.kind, PlaceholderKind::BodyBar | PlaceholderKind::TitleBar))
+                .unwrap()
+                .rect;
+            let kind = if name == "question" {
+                PlaceholderKind::Circle
+            } else {
+                PlaceholderKind::RoundedRect
+            };
+            let icon = items.iter().find(|p| p.kind == kind).unwrap().rect;
+            assert!(
+                (bar.x..bar.right()).contains(&(glyph + 16)),
+                "{name} {grain}"
+            );
+            assert!(
+                bar.right() < icon.x || bar.x > icon.right(),
+                "{name} {grain}: {items:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn multicolour_faces_and_thin_rings_keep_one_disk_each_even_with_crossing_ocr() {
     for paper in [255u8, 18] {
         let mut buf = [paper, paper, paper, 255].repeat(300 * 96);

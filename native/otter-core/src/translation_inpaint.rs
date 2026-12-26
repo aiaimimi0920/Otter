@@ -32,6 +32,7 @@ pub struct Patch {
 pub enum Error {
     Geometry,
     Budget,
+    Cancelled,
 }
 
 pub fn inpaint_block(
@@ -40,6 +41,19 @@ pub fn inpaint_block(
     block: PixelRect,
     force_frosted: bool,
 ) -> Result<Patch, Error> {
+    inpaint_block_cancellable(source, size, block, force_frosted, &|| false)
+}
+
+pub fn inpaint_block_cancellable(
+    source: &Pixels,
+    size: (u32, u32),
+    block: PixelRect,
+    force_frosted: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Patch, Error> {
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     let size = (size.0 as usize, size.1 as usize);
     let (width, height) = size;
     if width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(source.len())
@@ -91,6 +105,9 @@ pub fn inpaint_block(
         // ink, leaving FMM no seeds. Keep the padding as context, never as a target.
         let mut mask = vec![0u8; area];
         for (y, mrow) in mask.chunks_exact_mut(rect.width).enumerate() {
+            if y % 32 == 0 && cancelled() {
+                return Err(Error::Cancelled);
+            }
             if (block.y..block.bottom()).contains(&(rect.y + y)) {
                 let start = block.x - rect.x;
                 mrow[start..start + block.width].fill(1);
@@ -105,13 +122,14 @@ pub fn inpaint_block(
             rect,
             &mask,
             crate::magic_inpaint::InpaintEngine::TeleaFmm,
-            &|| false,
+            cancelled,
         ) {
             Ok(fmm_patch) => {
                 patched.copy_from_slice(&fmm_patch.pixels);
                 let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
                 color::straight(&patched[i..i + 4])
             }
+            Err(crate::magic_inpaint::InpaintError::Cancelled) => return Err(Error::Cancelled),
             Err(_) => {
                 use_frost = true;
                 frost::render(source, size, rect, background, &mut patched, |_| {});
@@ -128,6 +146,9 @@ pub fn inpaint_block(
             .zip(mask.chunks_exact_mut(rect.width))
             .enumerate()
         {
+            if y % 32 == 0 && cancelled() {
+                return Err(Error::Cancelled);
+            }
             for (((bg, original), dst), distance) in field
                 .row(rect, y)
                 .zip(pairs(y))
@@ -173,6 +194,9 @@ pub fn inpaint_block(
         }
         center_rgb
     };
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     Ok(Patch {
         rect,
         pixels: Pixels::from_reserved(patched, lease),

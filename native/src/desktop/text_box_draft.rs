@@ -21,6 +21,7 @@ type Preview = desktop::translation_layer_paint::raster::Preview;
 type Reflow = dyn Fn(
     HWND,
     Option<(&Layout, &[(u32, u32)])>,
+    bool,
 ) -> Result<Option<(Layout, Vec<(u32, u32)>, Option<Preview>)>>;
 
 /// A fixed source block may be clipped by the pin but must never scroll or
@@ -71,7 +72,7 @@ impl View {
 
     pub(in crate::desktop) unsafe fn install_fixed(edit: HWND, fixed: Fixed) -> Result<Rc<Self>> {
         let view = Self::create(edit, 1., 0., false, Some(fixed))?;
-        view.sync_fixed()?;
+        view.sync_fixed(false)?;
         let mut rc = RECT::default();
         GetClientRect(edit, &mut rc)?;
         view.place(rc.right, rc.bottom)?;
@@ -138,12 +139,13 @@ impl View {
             .map_or_else(|| self.offset.get().map(|n| self.pad - n), |f| f.origin)
     }
 
-    fn sync_fixed(&self) -> Result<()> {
+    fn sync_fixed(&self, repair_tick: bool) -> Result<bool> {
         let fixed = self.fixed.as_ref().expect("fixed layout");
         let frame = self.frame.borrow().clone();
         if let Some((layout, lf, preview)) = (fixed.reflow)(
             self.edit,
             frame.as_deref().map(|m| (&m.layout, m.lf.as_slice())),
+            repair_tick,
         )? {
             *self.frame.borrow_mut() = Some(Rc::new(Model {
                 layout,
@@ -151,8 +153,9 @@ impl View {
                 preview,
             }));
             self.preferred.set(None);
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     #[cfg(test)]
@@ -288,26 +291,30 @@ unsafe extern "system" fn route(
         }
         let result = DefSubclassProc(hwnd, msg, wp, lp);
         if view.owns(hwnd) && view.owns(view.cover) {
+            let repair_tick =
+                msg == WM_TIMER && wp.0 == desktop::translation_layer_paint::raster::repair::TIMER;
             if view.fixed.is_some()
-                && matches!(
-                    msg,
-                    WM_SETTEXT
-                        | WM_CHAR
-                        | WM_PASTE
-                        | WM_CUT
-                        | WM_CLEAR
-                        | WM_UNDO
-                        | EM_UNDO
-                        | EM_REPLACESEL
-                        | WM_KEYDOWN
-                        | WM_IME_COMPOSITION
-                        | WM_IME_ENDCOMPOSITION
-                )
+                && (repair_tick
+                    || matches!(
+                        msg,
+                        WM_SETTEXT
+                            | WM_CHAR
+                            | WM_PASTE
+                            | WM_CUT
+                            | WM_CLEAR
+                            | WM_UNDO
+                            | EM_UNDO
+                            | EM_REPLACESEL
+                            | WM_KEYDOWN
+                            | WM_IME_COMPOSITION
+                            | WM_IME_ENDCOMPOSITION
+                    ))
             {
-                if let Err(e) = view.sync_fixed() {
-                    eprintln!("native-translation-edit-layout: {e}");
+                match view.sync_fixed(repair_tick) {
+                    Ok(false) if repair_tick => (),
+                    Err(e) => eprintln!("native-translation-edit-layout: {e}"),
+                    _ => view.invalidate(),
                 }
-                view.invalidate();
             } else if msg == WM_SETTEXT && view.fixed.is_none() {
                 // Multiline EDIT omits EN_CHANGE for WM_SETTEXT.
                 if let Ok(parent) = GetParent(hwnd) {

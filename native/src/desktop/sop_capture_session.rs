@@ -41,6 +41,7 @@ pub(super) struct ClickEvent {
 pub(super) enum WorkerEvent {
     StepAdded {
         title: String,
+        original_title: Option<String>,
         frame_ref: String,
         frame_size: (u32, u32),
         click_pt: (u32, u32),
@@ -155,6 +156,7 @@ impl ActiveSession {
                 WorkerEvent::Skipped(reason) => self.hud.state.skipped(reason),
                 WorkerEvent::StepAdded {
                     title,
+                    original_title,
                     frame_ref,
                     frame_size,
                     click_pt,
@@ -180,9 +182,12 @@ impl ActiveSession {
                     } else if let Some(step) = self.doc.steps.last_mut() {
                         if auto_mask {
                             if masks.is_none() {
-                                self.hud.state.notify(Notice::Detection);
+                                self.hud.state.skipped(Notice::Detection);
                             }
                             super::sop_review_export::attach_masks(step, masks.unwrap_or_default());
+                            if original_title.is_some() {
+                                step.original_title = original_title;
+                            }
                         }
                     }
                     self.hud.state.step_count = self.doc.steps.len();

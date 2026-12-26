@@ -233,6 +233,44 @@ fn translation_inpaint_photo_does_not_retain_old_glyphs_or_modify_padding() {
 }
 
 #[test]
+fn ocr_large_textured_patch_preserves_surrounding_pixels() {
+    let measure = std::env::var_os("OTTER_STRIP_BENCH").is_some();
+    let size = if measure { (3840, 2160) } else { (260, 72) };
+    let block = PixelRect {
+        x: 2,
+        y: 2,
+        width: if measure { 1024 } else { 256 },
+        height: 64,
+    };
+    let mut image = [255u8; 4].repeat(size.0 as usize * size.1 as usize);
+    for y in 0..block.height + 4 {
+        for x in 0..block.width + 4 {
+            let i = (y * size.0 as usize + x) * 4;
+            image[i..i + 3].fill(if (x + y) % 2 == 0 { 20 } else { 240 });
+        }
+    }
+    let source = Pixels::from(image);
+    // Cancel inside the photographic solver. A cancellation must never
+    // silently return the frosted error fallback, even for a one-shot signal.
+    let calls = std::cell::Cell::new(0);
+    let cancelled = inpaint_block_cancellable(&source, size, block, false, &|| {
+        calls.set(calls.get() + 1);
+        calls.get() == 6
+    });
+    assert_eq!(cancelled.unwrap_err(), Error::Cancelled);
+    for _ in 0..if measure { 5 } else { 1 } {
+        let start = std::time::Instant::now();
+        let patch = inpaint_block(&source, size, block, false).unwrap();
+        if measure {
+            eprintln!("ocr-patch={:?}", start.elapsed());
+        }
+        assert_eq!(patch.kind, BackdropKind::Inpaint);
+        assert_eq!(&patch.pixels[..8], &source[..8]);
+        assert_eq!(patch.rect.width, block.width + 4);
+    }
+}
+
+#[test]
 fn translation_inpaint_uses_fmm_for_photos_and_frosts_when_forced() {
     let checker = Pixels::from(fixture(
         |x, y| {

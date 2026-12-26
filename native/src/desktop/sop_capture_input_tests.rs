@@ -306,6 +306,7 @@ fn sop_click_and_manual_snap_save_without_geometry_but_reject_a_changed_target()
             }
             let WorkerEvent::StepAdded {
                 title,
+                original_title,
                 frame_ref,
                 click_pt,
                 frame_size,
@@ -320,6 +321,7 @@ fn sop_click_and_manual_snap_save_without_geometry_but_reject_a_changed_target()
             assert_eq!(frame_ref, name);
             assert_eq!(masks, Some(Vec::new()));
             assert!(!auto_mask);
+            assert_eq!(original_title, None);
             assert_eq!(click_pt, (24, 19));
             // WM_PRINTCLIENT may include the button's inner border depending on
             // the Windows theme. Only the frozen first frame can yield a label.

@@ -299,7 +299,7 @@ pub(super) fn record(
         }
         // One OCR pass per shot. If we already have full-frame lines, reuse the
         // one under the pointer instead of starting a second recognizer.
-        let (title, masks) = if ev.auto_mask {
+        let (title, original_title, masks) = if ev.auto_mask {
             match otter_media::native_ocr::recognize(size.0, size.1, &image.pixels, zh, &cancel) {
                 Ok(doc) => {
                     let (x, y) = (f64::from(click_pt.0), f64::from(click_pt.1));
@@ -310,12 +310,15 @@ pub(super) fn record(
                             && y <= l.top + l.height + 4.
                             && l.width <= 560.
                     });
+                    let (title, original) =
+                        masked_label(line.map(|l| l.text.as_str()).unwrap_or_default());
                     (
-                        draft_label(line.map(|l| l.text.as_str()).unwrap_or_default()),
+                        title,
+                        original,
                         super::sop_review_export::detected_masks(size, &doc, &cancel).ok(),
                     )
                 }
-                Err(_) => (draft_label(""), None),
+                Err(_) => (draft_label(""), None, None),
             }
         } else {
             (
@@ -327,6 +330,7 @@ pub(super) fn record(
                     zh,
                     &cancel,
                 ),
+                None,
                 Some(Vec::new()),
             )
         };
@@ -337,6 +341,7 @@ pub(super) fn record(
         if tx
             .try_send(WorkerEvent::StepAdded {
                 title,
+                original_title,
                 frame_ref,
                 frame_size: (image.width, image.height),
                 click_pt,
@@ -379,6 +384,26 @@ pub(super) fn ocr_draft_title(
         return draft_label(label);
     }
     fallback.to_owned()
+}
+
+fn masked_label(label: &str) -> (String, Option<String>) {
+    // Truncating an address before detection can leave a recognizable prefix
+    // that no longer matches any sensitive pattern. Keep undo bounded too.
+    let mut safe = label.to_owned();
+    super::sop_review_export::redact_text(&mut safe);
+    let title = draft_label(&safe);
+    let original = draft_label(label);
+    let changed = title != original;
+    (title, changed.then_some(original))
+}
+
+#[test]
+fn sop_draft_masks_full_ocr_line_before_applying_title_limit() {
+    let address = "abcdefghijklmnopqrst@example.com";
+    let (title, original) = masked_label(address);
+    assert_eq!(title, draft_label("•••"));
+    assert_eq!(original, Some(draft_label(address)));
+    assert_eq!(masked_label("打开设置"), (draft_label("打开设置"), None));
 }
 
 fn draft_label(label: &str) -> String {

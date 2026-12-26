@@ -3,6 +3,114 @@ use super::*;
 use std::time::Instant;
 
 #[test]
+fn filled_strip_export_and_minimap_match_unfilled_continuous_page() {
+    use crate::long_capture::panoramic_compose::{render_minimap, Raster};
+    let stop = AtomicBool::new(false);
+    let measure = std::env::var_os("OTTER_STRIP_BENCH").is_some();
+    let (w, h, count) = if measure {
+        (1024, 384, 31)
+    } else {
+        (128, 80, 7)
+    };
+    let tile = crop_world(0, 0, w, h);
+    let frames: Vec<_> = (0..count)
+        .map(|i| SpatialFrame {
+            x: -11,
+            y: i64::from(i * h / 2) - 37,
+            frame: tile.clone(),
+        })
+        .collect();
+    let mask = StickyMask::empty();
+    let plan = Raster::new(
+        &frames,
+        &mask,
+        PanoramicCropMode::FullEnvelopeBackgroundFill,
+        &stop,
+    )
+    .unwrap();
+    let (expected, missing) = Raster::new(
+        &frames,
+        &mask,
+        PanoramicCropMode::FullEnvelopeTransparent,
+        &stop,
+    )
+    .unwrap()
+    .compose_with_missing(&stop)
+    .unwrap();
+    assert_eq!(missing, 0);
+    for _ in 0..if measure { 5 } else { 1 } {
+        let t = Instant::now();
+        let mut rows = expected.pixels.chunks_exact(w as usize * 4);
+        plan.rows(&stop, |row| {
+            assert!(row == rows.next().unwrap());
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+        .unwrap();
+        assert!(rows.next().is_none());
+        let stream = t.elapsed();
+        let t = Instant::now();
+        let n = if measure { 100 } else { 1 };
+        for _ in 0..n {
+            let map = render_minimap(&frames, &mask, (-11, -37, w, h), false, &stop).unwrap();
+            assert_eq!(map.coverage_pct, 100);
+            assert!(map
+                .exposure
+                .grid
+                .iter()
+                .all(|s| *s == crate::long_capture::panoramic_compose::Evidence::Exposed));
+            let (mw, mh) = (map.image.width, map.image.height);
+            for (x, y) in [(0, 0), (mw / 2, mh / 2), (mw - 1, mh - 1)] {
+                let sy = (2 * y + 1) * expected.height / (2 * mh);
+                let sx = (2 * x + 1) * w / (2 * mw);
+                let j = ((sy / (h / 2)).saturating_sub(1)).min(count - 1);
+                let src = ((sy - j * h / 2) * w + sx) as usize * 4;
+                let dst = (y * mw + x) as usize * 4;
+                assert_eq!(&map.image.pixels[dst..dst + 3], &tile.bytes()[src..src + 3]);
+            }
+        }
+        if measure {
+            eprintln!("strip={stream:?} minimap={:?}", t.elapsed() / n);
+        }
+    }
+}
+
+#[test]
+fn filled_strip_keeps_unseen_rows_on_reversed_discontinuous_page() {
+    use crate::long_capture::panoramic_compose::{render_minimap, Evidence, Raster};
+    let stop = AtomicBool::new(false);
+    let frames = [60, -80].map(|y| SpatialFrame {
+        x: -11,
+        y,
+        frame: crop_world(0, 0, 128, 80),
+    });
+    let mask = StickyMask::empty();
+    let plan = Raster::new(
+        &frames,
+        &mask,
+        PanoramicCropMode::FullEnvelopeBackgroundFill,
+        &stop,
+    )
+    .unwrap();
+    let (expected, missing) = plan.compose_with_missing(&stop).unwrap();
+    assert_eq!(missing, 60 * 128);
+    let mut rows = expected.pixels.chunks_exact(128 * 4);
+    plan.rows(&stop, |row| {
+        assert!(row == rows.next().unwrap());
+        assert!(row.chunks_exact(4).all(|p| p[3] == 255));
+        Ok::<_, ()>(())
+    })
+    .unwrap()
+    .unwrap();
+    assert!(rows.next().is_none());
+    let map = render_minimap(&frames, &mask, (-11, -80, 128, 80), false, &stop).unwrap();
+    let grid = &map.exposure.grid;
+    assert_eq!(grid[0], Evidence::Exposed);
+    assert_eq!(grid[grid.len() / 2], Evidence::Unseen);
+    assert_eq!(grid.last(), Some(&Evidence::Exposed));
+}
+
+#[test]
 fn zoom_samples_visible_original_pixels_without_changing_coverage_or_output() {
     use crate::long_capture::panoramic_compose::PreviewZoom;
     let cancel = AtomicBool::new(false);

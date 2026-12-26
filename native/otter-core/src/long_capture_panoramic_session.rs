@@ -21,6 +21,8 @@ mod tail;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanoramicStatus {
+    /// Sharper replacements that changed pixels without adding a tile.
+    pub refinements: u64,
     pub mode: LongCaptureMode,
     pub sticky_enabled: bool,
     pub crop_mode: PanoramicCropMode,
@@ -135,6 +137,7 @@ impl PanoramicSession {
     }
     pub fn status(&self) -> PanoramicStatus {
         PanoramicStatus {
+            refinements: self.snapshots.refinements,
             mode: self.mode,
             sticky_enabled: self.sticky_enabled,
             crop_mode: self.crop_mode,

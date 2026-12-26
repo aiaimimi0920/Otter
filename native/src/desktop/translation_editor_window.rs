@@ -2,6 +2,7 @@
 use super::{
     text_input::inline::boxed::{Fixed, View},
     translation_export_bake::{Rendered, Theme},
+    translation_layer_paint::raster::repair::Repair,
     translation_overrides::valid_text,
 };
 #[path = "translation_editor_popup.rs"]
@@ -29,6 +30,7 @@ pub(super) struct Window {
     popup: popup::Window,
     hwnd: HWND,
     epoch: usize,
+    pub(super) repair: std::rc::Rc<Repair>,
     #[cfg(test)]
     pub(super) view: std::rc::Rc<View>,
 }
@@ -83,7 +85,8 @@ impl Window {
             inset + (bounds[0] * dpi - pin_pixel.x as f32) / scale[0],
             inset + (bounds[1] * dpi - pin_pixel.y as f32) / scale[1],
         ];
-        let cached = std::cell::OnceCell::new();
+        let repair = std::rc::Rc::new(Repair::new(input));
+        let cached = repair.clone();
         let view = View::install_fixed(
             input,
             Fixed {
@@ -91,10 +94,27 @@ impl Window {
                 origin,
                 ink: popup::color(theme.ink),
                 paper: popup::color(theme.paper),
-                reflow: Box::new(move |hwnd, previous| {
+                reflow: Box::new(move |hwnd, previous, repair_tick| {
+                    if repair_tick {
+                        // An unfinished tick must not read the text, lay out glyphs
+                        // or repaint the draft. Only the EDIT timer consumes the job.
+                        let finished = cached.poll();
+                        if matches!(finished, Ok(false)) {
+                            return Ok(None);
+                        }
+                        // On worker failure the normal commit path can retry exactly;
+                        // never bake the temporary paper or discard a pending Enter.
+                        if let Some(msg) = cached.notice.take() {
+                            post(hwnd, epoch, msg);
+                        }
+                        finished?;
+                    }
                     let (units, crlf) = read(hwnd)?;
-                    if previous.is_some_and(|(p, lf)| p.has_units(&units) && lf == crlf) {
-                        return Ok(None);
+                    if !repair_tick {
+                        if previous.is_some_and(|(p, lf)| p.has_units(&units) && lf == crlf) {
+                            return Ok(None);
+                        }
+                        cached.notice.set(None);
                     }
                     let (layout, preview) = item.glyphs.draft_frame(lines, units, &cached)?;
                     Ok(Some((layout, crlf, preview)))
@@ -119,6 +139,7 @@ impl Window {
             popup,
             hwnd: input,
             epoch,
+            repair,
             #[cfg(test)]
             view,
         })
@@ -141,11 +162,22 @@ impl Window {
     }
 
     pub(super) fn notify(&self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Notice> {
-        (matches!(msg, DONE | CANCEL | BLUR) && wp.0 == self.epoch && self.hwnd.0 as isize == lp.0)
-            .then_some(Notice {
-                commit: msg != CANCEL,
-                blur: msg == BLUR,
-            })
+        if !matches!(msg, DONE | CANCEL | BLUR)
+            || wp.0 != self.epoch
+            || self.hwnd.0 as isize != lp.0
+        {
+            return None;
+        }
+        if msg != CANCEL && self.repair.pending() {
+            if self.repair.notice.get() != Some(DONE) {
+                self.repair.notice.set(Some(msg));
+            }
+            return None;
+        }
+        Some(Notice {
+            commit: msg != CANCEL,
+            blur: msg == BLUR,
+        })
     }
 }
 
