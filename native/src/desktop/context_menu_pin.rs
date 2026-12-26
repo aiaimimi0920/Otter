@@ -32,7 +32,12 @@ pub(super) unsafe fn build_with(
         label(menu, ai::COMMAND, tr("ai-path-copy"), MF_STRING)?;
     }
     if ai::bundle_eligible(state) {
-        label(menu, ai::BUNDLE, tr("ai-bundle-copy"), MF_STRING)?;
+        let key = if state.force_redaction() {
+            "ai-bundle-private"
+        } else {
+            "ai-bundle-copy"
+        };
+        label(menu, ai::BUNDLE, tr(key), MF_STRING)?;
     }
     if out::eligible(state) {
         label(menu, out::PUSH, tr("pin-mcp-menu"), MF_STRING)?

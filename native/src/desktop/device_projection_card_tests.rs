@@ -56,3 +56,24 @@ fn snapshot_card_receipt_never_copies_or_forwards_received_plaintext() {
     });
     assert!(writes.is_empty());
 }
+
+#[test]
+fn snapshot_card_explicit_copy_writes_once_and_private_send_omits_text() {
+    use crate::desktop::{document_window::DocumentWindow, workspace_window_fixture as fixture};
+    fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let doc = DocumentWindow::create(fixture::register(), pasted(), false).unwrap();
+        let (hwnd, state) = (doc.window.0, &*doc.state);
+        let writes = clipboard::capture_extension_copy(|| {
+            remember(state, &state.canvas.borrow(), Some(Arc::from("remote")));
+            execute(hwnd, state, COPY, POINT::default()).unwrap();
+            let mut policy = state.pin_interaction.get();
+            policy.force_redaction = true;
+            state.pin_interaction.set(policy);
+            assert!(execute(hwnd, state, COPY, POINT::default()).is_err());
+            let consent = authorize(hwnd, state).unwrap();
+            assert!(consent.private && consent.text.is_none() && consent.matches(state));
+        });
+        assert_eq!(writes, vec!["remote\0".encode_utf16().collect::<Vec<_>>()]);
+    });
+}

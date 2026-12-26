@@ -1,10 +1,9 @@
 ## Application-owned actions and status messages.
 app-card-send = 发送快照到设备…
-app-card-copy = 复制投射文本…
+app-card-copy = 复制投射原文（可能与图像不同）
 app-card-changed = 钉图、隐私设置、剪贴板或目标设备已变更，请重试。
 app-card-send-confirm = 将当前图片发送一次到以下设备？后续编辑不会同步。
 app-card-plaintext = PNG 还将包含以下可复制的完整文本：
-app-card-copy-confirm = 用来自其他设备的以下完整文本替换剪贴板？内容可能与图片不同，粘贴前请核对。
 app-exit-autosave-unavailable = 场景自动保存不可用，当前内容仍保留。请另存工作区后重试退出。
 app-exit-operations-pending = 工作区有待完成操作；当前窗口保留，请完成后重试退出。
 app-exit-workspace-busy = 工作区正忙或 Live 尚无可保存画面；当前窗口保留，请完成操作后重试退出。
@@ -148,7 +147,6 @@ app-menu-save-workspace = 保存工作区
 app-menu-save-workspace-as = 工作区另存为…
 app-menu-workspace-autosave = 自动保存当前工作区
 app-menu-exit = 退出 Otter
-app-history-delete-confirmation = 确定要删除这条截图记录吗？
 app-history-preview-unavailable = 截图预览不可用；原历史记录保留
 app-batch-state-changed = 状态已变化，接续未启动
 app-batch-resuming = 正在继续批次的剩余操作…

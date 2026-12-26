@@ -246,9 +246,27 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
         let cnt_txt = ui_text::format1("pin-ai-layer-count", "count", u64::from(count));
         draw_txt(mem, &cnt_txt, mid, 0xe9ff8a, DT_CENTER);
     }
-
+    let hint = route.mask_hint.get();
+    if hint {
+        let rc = RECT {
+            left: lay
+                .stepper_box
+                .map_or(lay.flow_btn.right, |(pill, _, _)| pill.right)
+                + dip_px(2, dpi),
+            right: lay.submit_btn.left - dip_px(2, dpi),
+            ..lay.submit_btn
+        };
+        draw_txt(
+            mem,
+            ui_text::text("pin-ai-mask-send"),
+            rc,
+            0x9fb1c7,
+            DT_CENTER,
+        );
+    }
     let _ = SelectObject(mem, old_font);
-    let _ = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);
+    let painted = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY).is_ok();
+    route.mask_hint_drawn.set(painted && hint);
     let _ = SelectObject(mem, old);
     let _ = DeleteObject(bmp.into());
     let _ = DeleteDC(mem);

@@ -2,7 +2,8 @@
 use super::PanelRoute;
 use crate::desktop::{
     pin_ai_spatial::{
-        panel_layout::{compute_layout, hit_test, primary_slot, tooltip_for_hit},
+        model::TaskStatus,
+        panel_layout::{compute_layout, hit_test, primary_slot, tooltip_for_hit, PrimarySlot},
         panel_paint::{paint_panel, PaintState, PANEL_BG},
     },
     pin_layer_tree_paint::gdi_rgb,
@@ -139,7 +140,17 @@ pub(super) unsafe extern "system" fn panel_proc(
                         s.scroll_index,
                         dpi,
                     );
+                    let mask_hint = s.tasks.iter().any(|t| {
+                        let sending = if s.batch_mode {
+                            matches!(slot, PrimarySlot::SendAll { .. })
+                                && t.status == TaskStatus::Queued
+                        } else {
+                            s.editing_task_id == Some(t.id)
+                        };
+                        sending && (st.force_redaction() || t.references.iter().any(|r| r.private))
+                    });
                     let pstate = PaintState {
+                        mask_hint,
                         auto_hint: s.auto_hint,
                         editor_on_pin: s.editor_on_pin,
                         polish_enabled: s.polish_enabled,
@@ -153,7 +164,9 @@ pub(super) unsafe extern "system" fn panel_proc(
                         hover: route.hover.get(),
                         pressed: route.pressed.get(),
                     };
-                    paint_panel(hdc, rc, &layout, &pstate, dpi);
+                    route
+                        .mask_hint_drawn
+                        .set(paint_panel(hdc, rc, &layout, &pstate, dpi));
                 }
             } else {
                 let b = CreateSolidBrush(gdi_rgb(PANEL_BG));

@@ -167,9 +167,7 @@ pub(super) unsafe fn populate(hwnd: HWND, state: &State) -> Result<()> {
     let font = create_ui_font(hwnd);
     state.font.set(font);
 
-    let wide_needed = state.spec.vision.is_some()
-        || state.spec.buttons.len() >= 3
-        || state.spec.body.chars().count() > 140;
+    let wide_needed = state.spec.buttons.len() >= 3 || state.spec.body.chars().count() > 140;
     let dlg_w = px(hwnd, if wide_needed { 456 } else { 392 });
     let header_h = px(hwnd, 38);
     let footer_h = px(hwnd, 46);
@@ -189,13 +187,7 @@ pub(super) unsafe fn populate(hwnd: HWND, state: &State) -> Result<()> {
 
     let card_top = header_h + pad;
     let card_bottom = card_top + body_h + card_pad_y * 2;
-    let footer_top = card_bottom
-        + pad
-        + if state.spec.vision.is_some() {
-            px(hwnd, 40)
-        } else {
-            0
-        };
+    let footer_top = card_bottom + pad;
     let dlg_h = footer_top + footer_h;
 
     let (x, y) = center_bounds(state.spec.owner, dlg_w, dlg_h);
@@ -288,39 +280,6 @@ pub(super) unsafe fn populate(hwnd: HWND, state: &State) -> Result<()> {
     let btn_top = footer_top + (footer_h - btn_h) / 2;
     let mut right = dlg_w - pad;
     let mut button_ids = Vec::with_capacity(state.spec.buttons.len());
-    if state.spec.vision.is_some() {
-        let mut left = pad;
-        let top = card_bottom + pad;
-        for (n, (key, width)) in [
-            ("preferences-ai-edge-original", 68),
-            ("preferences-ai-edge-1568", 106),
-            ("preferences-ai-edge-1092", 106),
-            ("preferences-ai-trim-label", 132),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let id = super::VISION_BASE + n as i32;
-            let right = left + px(hwnd, width);
-            spawn(
-                hwnd,
-                font,
-                w!("BUTTON"),
-                crate::ui_text::text(key),
-                id,
-                BS_OWNERDRAW as u32,
-                true,
-                RECT {
-                    left,
-                    top,
-                    right,
-                    bottom: top + btn_h,
-                },
-            )?;
-            button_ids.push(id);
-            left = right + px(hwnd, if n == 2 { 12 } else { 2 });
-        }
-    }
     // Place buttons right-aligned while preserving left-to-right Win32 command order.
     for spec in state.spec.buttons.iter().rev() {
         let left = (right - btn_w).max(pad);

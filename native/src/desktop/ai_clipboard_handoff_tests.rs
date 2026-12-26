@@ -182,6 +182,15 @@ fn ai_bundle_binds_flat_png_to_explicit_mode_and_refuses_a_late_policy_change() 
                 GetMenuState(menu.0, BUNDLE as u32, MF_BYCOMMAND),
                 MF_STRING.0
             );
+            let mut label = [0u16; 128];
+            let n = GetMenuStringW(menu.0, BUNDLE as u32, Some(&mut label), MF_BYCOMMAND);
+            let key = if s.force_redaction() {
+                "ai-bundle-private"
+            } else {
+                "ai-bundle-copy"
+            };
+            assert_eq!(String::from_utf16(&label[..n as usize]).unwrap(), text(key));
+            assert!(!text(key).ends_with('…'));
             let offered = desktop::clipboard::capture_extension_copy(|| {
                 launch(h, s, root.0.clone(), 42, true).unwrap();
                 wait(s);

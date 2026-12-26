@@ -43,38 +43,23 @@ fn execute_export(
 }
 
 #[test]
-fn forced_review_refuses_raw_card_without_launching_export() {
-    use crate::desktop::{document_window::DocumentWindow, workspace_window_fixture as fixture};
-    fixture::with_private_input_desktop(|| unsafe {
-        let dir = TempVault::new();
-        let doc =
-            DocumentWindow::create(fixture::register(), State::new(None, false).unwrap(), false)
-                .unwrap();
-        let state = &doc.state;
-        state.vault_export_prefs.borrow_mut().directory = dir.0.to_str().unwrap().into();
-        let mut policy = state.pin_interaction.get();
-        policy.force_redaction = true;
-        state.pin_interaction.set(policy);
-        assert!(
-            state.lifetime.owns(doc.window.0)
-                && !state.modals.blocked()
-                && !state.session_end.paused()
-        );
-        assert!(state.vault_export_prefs.borrow().validate().is_ok());
-        let copies = clipboard::capture_extension_copy(|| {
-            assert!(!start_image(
-                doc.window.0,
-                state,
-                sample_image(),
-                POINT::default(),
-                &state.unit_id,
-                None
-            ));
-            shutdown();
-        });
-        assert!(copies.is_empty());
-        assert_eq!(dir.0.read_dir().unwrap().count(), 0);
-    });
+fn protected_card_uses_selected_pin_composite_without_opening_a_window() {
+    let _apt = crate::desktop::Apartment::new().unwrap();
+    let dir = TempVault::new();
+    let prefs = VaultExportPrefs {
+        directory: dir.0.to_str().unwrap().into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        card_payload(sample_image(), false),
+        Some(Payload::Flat(_))
+    ));
+    let payload = card_payload(sample_image(), true).unwrap();
+    assert!(matches!(payload, Payload::Pin { .. }));
+    let (path, _) = execute_export(&prefs, "card", payload, &AtomicBool::new(false)).unwrap();
+    let saved = export::decode_png(fs::read(path).unwrap());
+    assert_eq!((saved.width, saved.height), (32, 24));
+    assert_eq!(&saved.pixels[..], &sample_image().pixels[..]);
 }
 
 #[test]

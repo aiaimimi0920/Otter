@@ -74,6 +74,10 @@ Otter uses Win32, Direct2D and DirectComposition for the Windows product. Use th
 [build guide](docs/development/WINDOWS_NATIVE_BUILD.md) for prerequisites and setup; legacy
 browser tests do not validate the desktop app.
 
+Follow [Personal use comes first](AGENTS.md#personal-use-comes-first): remove
+redundant confirmation dialogs, including for privacy masks, and keep the
+workflow usable when recognition fails.
+
 Before changing code, locate its owner, callers, tests and failure paths using the
 [code organization standard](docs/development/CODE_ORGANIZATION.md).
 Keep the message pump non-blocking and reuse existing worker budgets, generations and cleanup.

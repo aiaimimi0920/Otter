@@ -142,6 +142,11 @@ pub(in crate::desktop) fn read_draft_meta(state: &State) -> (PresetFlow, Vec<(St
     let Ok(s) = state.pin_ai_spatial.try_borrow() else {
         return (PresetFlow::None, Vec::new());
     };
+    if let Some(composer) = &s.composer {
+        composer.set_mask_hint(
+            !s.batch_mode && (state.force_redaction() || s.draft_refs.iter().any(|r| r.private)),
+        );
+    }
     let labels = s
         .draft_refs
         .iter()
@@ -285,6 +290,9 @@ pub(super) unsafe fn on_composer_submitted(owner: HWND, state: &State) {
             s.draft_refs.clone(),
         )
     };
+    let hint_drawn = comp
+        .as_ref()
+        .is_some_and(|c| c.is_visible() && c.mask_hint_drawn());
     let raw = comp.as_ref().map(|c| c.read_text()).unwrap_or_default();
     if let Some(c) = comp {
         c.hide();
@@ -297,7 +305,7 @@ pub(super) unsafe fn on_composer_submitted(owner: HWND, state: &State) {
     let (Some(target), Some(clean)) = (target, sanitize_ui_prompt(&fallback)) else {
         return;
     };
-    upsert_and_route_task_with_flow(owner, state, target, clean, preset, refs);
+    upsert_and_route_task_with_flow(owner, state, target, clean, preset, refs, hint_drawn);
 }
 
 pub(in crate::desktop) unsafe fn on_inline_committed(owner: HWND, state: &State, accepted: bool) {
@@ -337,6 +345,7 @@ pub(in crate::desktop) unsafe fn on_inline_committed(owner: HWND, state: &State,
             .map(|t| (t.target.clone(), t.preset, t.references.clone()))
     };
     if let Some((target, preset, refs)) = existing {
-        upsert_and_route_task_with_flow(owner, state, target, clean, preset, refs);
+        let hint_drawn = panel.is_some_and(|p| p.mask_hint_drawn());
+        upsert_and_route_task_with_flow(owner, state, target, clean, preset, refs, hint_drawn);
     }
 }

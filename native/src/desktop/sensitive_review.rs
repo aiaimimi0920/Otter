@@ -1,7 +1,6 @@
-//! Local masking is an editor command, independent of one-shot egress consent.
+//! Local masking is an editor command, not a prerequisite for copying.
 use super::{
-    display_snapshot, extension_document, file_dialog, modal_message, pin_egress_ocr::Proof,
-    pin_palette_source::Source, State,
+    display_snapshot, extension_document, pin_egress_ocr::Proof, pin_palette_source::Source, State,
 };
 use crate::{ui_text::text as tr, viewport::Point};
 use windows::{
@@ -117,15 +116,11 @@ unsafe fn finish(hwnd: HWND, state: &State, lines: Vec<(Point, Point)>) -> Resul
     Ok(())
 }
 
-/// Acknowledgement is single-use. The caller must take a fresh snapshot after
-/// this call and revalidate both its own evidence and the policy at publication.
-pub(super) unsafe fn confirm(hwnd: HWND, state: &State) -> Result<bool> {
-    if !state.force_redaction() {
-        return Ok(false);
-    }
-    run(hwnd, state)
+/// Removing the review dialog must not make locked or unavailable pins exportable.
+pub(super) unsafe fn output_ready(hwnd: HWND, state: &State) -> bool {
+    !state.force_redaction()
+        || (state.lifetime.owns(hwnd) && eligible(state) && !IsIconic(hwnd).as_bool())
 }
-
 fn candidates(state: &State) -> Option<Vec<scan::Candidate>> {
     let doc = state.extension_document.borrow();
     let data = Proof::fresh_payload(state, &doc)?;
@@ -201,57 +196,6 @@ fn commit(state: &State, choice: &[(Point, Point)]) -> Result<bool> {
         return Err(E_ABORT.into());
     }
     Ok(true)
-}
-
-unsafe fn run(hwnd: HWND, state: &State) -> Result<bool> {
-    if !state.lifetime.owns(hwnd) || !eligible(state) || IsIconic(hwnd).as_bool() {
-        return Ok(false);
-    }
-    extension_document::observe(state);
-    let required = state.force_redaction();
-    let stamp = state.extension_document.borrow().stamp();
-    let (image, display) = {
-        let c = state.canvas.borrow();
-        (
-            c.image.clone().ok_or_else(|| Error::from(E_FAIL))?,
-            display_snapshot::Stamp::geometry(&c),
-        )
-    };
-    let base = image.pixels.downgrade();
-    let current = || {
-        if !state.lifetime.owns(hwnd)
-            || IsIconic(hwnd).as_bool()
-            || state.force_redaction() != required
-            || state.pin_locked.get()
-            || state.group_locked.get()
-            || state.is_art()
-            || state.session_end.paused()
-            || !Source::display_available(state)
-            || !display_snapshot::ready(state)
-            || !stamp.matches(&state.extension_document.borrow())
-        {
-            return false;
-        }
-        let canvas = state.canvas.borrow();
-        display.matches(&canvas, None)
-            && canvas
-                .image
-                .as_ref()
-                .is_some_and(|im| base.ptr_eq(&im.pixels.downgrade()))
-    };
-    let Some(_dialog) = file_dialog::Guard::begin(&state.file_dialog) else {
-        return Ok(false);
-    };
-    let reason = tr("review-check-visible");
-    // Neither an empty match list nor an unavailable OCR result is an all-clear.
-    let question = crate::ui_text::format1("review-manual-check", "reason", reason);
-    let answer = modal_message::show(
-        Some(hwnd),
-        question,
-        tr("ai-sensitive-review"),
-        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-    );
-    Ok(answer == IDYES && current())
 }
 
 #[cfg(test)]

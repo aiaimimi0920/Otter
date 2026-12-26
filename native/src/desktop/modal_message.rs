@@ -1,8 +1,7 @@
-//! Unified borderless dark right-angle modal message box (`#12161D` + `#D9FF38`) replacing raw `MessageBoxW`.
-//! Preserves exact `MESSAGEBOX_STYLE` button/default-focus/escape contracts and scales cleanly to scrollable confirmations.
+//! Routine feedback must not enter a nested message loop. Only decisions and
+//! explicitly opened details use the keyboard-accessible, scrollable modal shell.
 use crate::desktop::modal_shell::{self, controls::Style};
 use crate::ui_text;
-use otter_core::wave3_prefs::{AiMaxLongEdge, AiVisionPrefs};
 use windows::{
     core::{HSTRING, PCWSTR},
     Win32::{
@@ -88,7 +87,6 @@ pub(super) struct ButtonSpec {
 }
 
 pub(super) struct Spec {
-    vision: Option<std::cell::Cell<AiVisionPrefs>>,
     pub owner: Option<HWND>,
     pub caption: String,
     pub body: String,
@@ -175,7 +173,6 @@ pub(super) fn build_spec(
         caption
     };
     Spec {
-        vision: None,
         owner: valid_owner,
         caption,
         body: normalize_newlines(&text),
@@ -186,61 +183,101 @@ pub(super) fn build_spec(
     }
 }
 
-/// Drop-in dark right-angle modal replacement for `MessageBoxW`.
+/// MB_OK reports status only; it never supplies an affirmative answer.
 pub(in crate::desktop) unsafe fn show<T: Text, C: Text>(
     owner: Option<HWND>,
     text: T,
     caption: C,
     style: MESSAGEBOX_STYLE,
 ) -> MESSAGEBOX_RESULT {
-    show_owned(owner, text.into_text(), caption.into_text(), style)
+    let spec = build_spec(owner, text.into_text(), caption.into_text(), style);
+    if style.0 & 0xf == MB_OK.0 {
+        if let Err(error) = notify(&spec) {
+            eprintln!("native-message-notice: {}", error.code());
+        }
+        return MESSAGEBOX_RESULT(0);
+    }
+    run(&message_state(spec))
 }
 
 #[inline(never)]
-unsafe fn show_owned(
+pub(in crate::desktop) unsafe fn show_details<T: Text, C: Text>(
     owner: Option<HWND>,
-    text: String,
-    caption: String,
+    text: T,
+    caption: C,
     style: MESSAGEBOX_STYLE,
 ) -> MESSAGEBOX_RESULT {
+    let (text, caption) = (text.into_text(), caption.into_text());
     run(&message_state(build_spec(owner, text, caption, style)))
 }
 
-const VISION_BASE: i32 = 352;
-const EDGES: [AiMaxLongEdge; 3] = [
-    AiMaxLongEdge::Original,
-    AiMaxLongEdge::Optimal1568,
-    AiMaxLongEdge::Compact1092,
-];
-fn vision_state(owner: HWND, prefs: AiVisionPrefs, private: bool) -> State {
-    let mut spec = build_spec(
-        Some(owner),
-        ui_text::text(if private {
-            "ai-bundle-private-details"
-        } else {
-            "ai-bundle-details"
-        })
-        .into(),
-        ui_text::text("ai-bundle-copy").into(),
-        MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
-    );
-    spec.vision = Some(std::cell::Cell::new(prefs));
-    message_state(spec)
-}
-
-/// The dialog owns a temporary copy. Neither accepting nor cancelling changes defaults.
-pub(super) unsafe fn confirm_ai_bundle(
+// One bounded stack per UI thread. The owner destroys its child notices; never
+// hold a RefCell borrow while creating or dropping HWNDs (reentrant messages).
+struct Feedback {
     owner: HWND,
-    prefs: AiVisionPrefs,
-    private: bool,
-) -> Option<AiVisionPrefs> {
-    let state = vision_state(owner, prefs, private);
-    if run(&state) != IDOK {
-        return None;
-    }
-    state.spec.vision.map(std::cell::Cell::into_inner)
+    entries: Vec<neuro_mini_ui::Notice>,
+    stack: neuro_mini_ui::NoticeStack,
 }
-
+thread_local! {
+    static FEEDBACK: std::cell::RefCell<Option<Feedback>> = const { std::cell::RefCell::new(None) };
+}
+unsafe fn notify(spec: &Spec) -> windows::core::Result<()> {
+    use super::silent_capture_toast as toast;
+    let Some(owner) = spec
+        .owner
+        .filter(|&h| IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool())
+    else {
+        // Tray and background actions have no visible parent. Never displace a
+        // staged capture or its actionable recovery button.
+        if toast::TOAST
+            .with_borrow(|t| t.staged.is_some() || !matches!(t.action, toast::Action::None))
+        {
+            return Err(E_ABORT.into());
+        }
+        return toast::show(
+            spec.owner.unwrap_or_default(),
+            Some(toast::cursor()),
+            if spec.tone == Tone::Info {
+                toast::Tone::Success
+            } else {
+                toast::Tone::Warning
+            },
+            spec.caption.clone(),
+            spec.body.clone(),
+            toast::Action::None,
+            Some(5000),
+        );
+    };
+    let mut feedback = match FEEDBACK.take() {
+        Some(f) if f.owner == owner && f.stack.window().is_some() => f,
+        _ => Feedback {
+            owner,
+            entries: Vec::new(),
+            stack: neuro_mini_ui::NoticeStack::new(owner)?,
+        },
+    };
+    feedback.entries.retain(|n| n.window().is_some());
+    if feedback.entries.len() >= 4 {
+        feedback.entries.remove(0);
+    }
+    let bounded = |s: &str, limit: usize| -> String {
+        s.chars()
+            .filter(|&c| c != '\0')
+            .scan(0, |n, c| {
+                *n += c.len_utf16();
+                (*n <= limit).then_some(c)
+            })
+            .collect()
+    };
+    let notice = feedback.stack.push(
+        &bounded(&spec.caption, 128),
+        &bounded(&spec.body, 2048),
+        ui_text::text("integration-acknowledge"),
+    )?;
+    feedback.entries.push(notice);
+    drop(FEEDBACK.replace(Some(feedback)));
+    Ok(())
+}
 fn message_state(spec: Spec) -> State {
     State {
         spec,
@@ -310,21 +347,7 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     if msg == WM_DRAWITEM && lp.0 != 0 {
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
         let id = item.CtlID as i32;
-        let style = if let Some(v) = state
-            .spec
-            .vision
-            .as_ref()
-            .filter(|_| (VISION_BASE..=VISION_BASE + 3).contains(&id))
-        {
-            match EDGES.get((id - VISION_BASE) as usize) {
-                Some(edge) => Style::Segment {
-                    active: *edge == v.get().max_long_edge,
-                },
-                None => Style::InlineSwitch {
-                    on: v.get().trim_solid_margins,
-                },
-            }
-        } else if id == state.spec.default_id {
+        let style = if id == state.spec.default_id {
             Style::Primary
         } else if state.spec.tone == Tone::Error && (id == IDYES.0 || id == IDOK.0) {
             Style::Danger
@@ -342,30 +365,6 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         let id = (wp.0 & 0xffff) as i32;
         let notify = (wp.0 >> 16) as u32;
         if notify == BN_CLICKED {
-            if let Some(v) = state
-                .spec
-                .vision
-                .as_ref()
-                .filter(|_| (VISION_BASE..=VISION_BASE + 3).contains(&id))
-            {
-                let mut next = v.get();
-                if let Some(edge) = EDGES.get((id - VISION_BASE) as usize) {
-                    next.max_long_edge = *edge;
-                } else {
-                    next.trim_solid_margins = !next.trim_solid_margins;
-                }
-                v.set(next);
-                for id in VISION_BASE..=VISION_BASE + 3 {
-                    if let Ok(button) = GetDlgItem(Some(hwnd), id) {
-                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                            Some(button),
-                            None,
-                            false,
-                        );
-                    }
-                }
-                return 1;
-            }
             if state.spec.buttons.iter().any(|b| b.id == id) {
                 let _ = EndDialog(hwnd, id as isize);
                 return 1;

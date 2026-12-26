@@ -104,71 +104,24 @@ pub(super) unsafe fn start(h: HWND, s: &State, id: usize) -> Result<()> {
     if !s.lifetime.owns(h) || !available(s, bundle) || s.ai_path.borrow().job.is_some() {
         return Err(failure());
     }
-    // Both dialogs pump messages. Bind the click to the same committed image,
-    // policy and clipboard, not whatever happens to be current after consent.
-    let sequence = GetClipboardSequenceNumber();
-    let private = s.force_redaction();
-    let stamp = display_snapshot::Stamp::capture(&s.canvas.borrow(), None);
-    let base = s
-        .canvas
-        .borrow()
-        .image
-        .as_ref()
-        .ok_or_else(failure)?
-        .pixels
-        .downgrade();
-    if private && !super::sensitive_review::confirm(h, s)? {
-        return Ok(());
-    }
-    let mut vision = s.ai_vision_prefs.get();
-    if bundle {
-        if !s.lifetime.owns(h) || private != s.force_redaction() {
-            return Err(failure());
-        }
-        let _modal = super::file_dialog::Guard::begin(&s.file_dialog).ok_or_else(failure)?;
-        let Some(choice) = super::modal_message::confirm_ai_bundle(h, vision, private) else {
-            return Ok(());
-        };
-        vision = choice;
-    }
-    if !s.lifetime.owns(h)
-        || private != s.force_redaction()
-        || sequence != GetClipboardSequenceNumber()
-        || !stamp.matches(&s.canvas.borrow(), None)
-        || !s
-            .canvas
-            .borrow()
-            .image
-            .as_ref()
-            .is_some_and(|im| base.ptr_eq(&im.pixels.downgrade()))
-    {
+    if !super::sensitive_review::output_ready(h, s) {
         return Err(failure());
     }
-    launch_with_vision(
+    let sequence = GetClipboardSequenceNumber();
+    launch(
         h,
         s,
         super::drag_input::profile().map_err(|_| failure())?,
         sequence,
         bundle,
-        vision,
     )
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 unsafe fn start_at(h: HWND, s: &State, root: PathBuf, sequence: u32) -> Result<()> {
     launch(h, s, root, sequence, false)
 }
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 unsafe fn launch(h: HWND, s: &State, root: PathBuf, sequence: u32, bundle: bool) -> Result<()> {
-    launch_with_vision(h, s, root, sequence, bundle, s.ai_vision_prefs.get())
-}
-unsafe fn launch_with_vision(
-    h: HWND,
-    s: &State,
-    root: PathBuf,
-    sequence: u32,
-    bundle: bool,
-    vision: otter_core::wave3_prefs::AiVisionPrefs,
-) -> Result<()> {
+    let vision = s.ai_vision_prefs.get();
     if !s.lifetime.owns(h)
         || !available(s, bundle)
         || s.ai_path.borrow().job.is_some()

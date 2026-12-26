@@ -1,5 +1,5 @@
 //! Background Loom AI flow worker submission (`run_flow_execution` + `plan_batch_groups`)
-//! and compact 1-step privacy redaction confirmation for O2 Spatial AI.
+//! for explicit Send commands from the composer or task panel.
 #[path = "pin_ai_dual_capture.rs"]
 mod capture;
 #[path = "pin_ai_spatial_cleanup.rs"]
@@ -27,7 +27,7 @@ use crate::{
     loom_image_task::{Fault, Target, MAX_SIDE},
 };
 use std::sync::Arc;
-use windows::{core::Result, Win32::Foundation::*};
+use windows::core::Result;
 use zeroize::Zeroizing;
 
 pub(in crate::desktop) type WorkerSlot = Slot<Result<SpatialDelivery>>;
@@ -71,7 +71,7 @@ impl Drop for RunningBatch {
 /// Start one background spatial AI execution batch (either single direct task or smart-grouped batch)
 /// on `state.pin_ai_spatial.worker`. Never blocks the UI message pump.
 pub(in crate::desktop) fn start_spatial_job(
-    owner: HWND,
+    hint_drawn: bool,
     state: &State,
     items: Vec<QueuedExecutionItem>,
     extra_expand: bool,
@@ -89,11 +89,13 @@ pub(in crate::desktop) fn start_spatial_job(
         s.worker.clone()
     };
 
-    let requires_redaction_confirm = state.force_redaction()
+    // Send acknowledges the inline mask cue. A policy change before the cue was
+    // drawn must not fabricate review evidence for Loom; leave the task queued.
+    let private = state.force_redaction()
         || items
             .iter()
             .any(|it| it.references.iter().any(|r| r.private));
-    if requires_redaction_confirm && !confirm_redaction_once(owner) {
+    if private && !hint_drawn {
         return false;
     }
 
@@ -181,7 +183,7 @@ pub(in crate::desktop) fn start_spatial_job(
                     prompt: Zeroizing::new(raw_prompt),
                     preset: plan.preset,
                     polish_enabled,
-                    reviewed: requires_redaction_confirm,
+                    reviewed: private && hint_drawn,
                 };
                 let execution = run_flow_execution(&target, req, &stop, || !stop.is_stopped())?;
                 let task_items = batch_specs
@@ -225,24 +227,5 @@ pub(in crate::desktop) fn start_spatial_job(
             true
         }
         Err(_) => false,
-    }
-}
-
-fn confirm_redaction_once(owner: HWND) -> bool {
-    #[cfg(test)]
-    {
-        let _ = owner;
-        true
-    }
-    #[cfg(not(test))]
-    unsafe {
-        use crate::{desktop::modal_message, ui_text::text as tr};
-        use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_ICONINFORMATION, MB_OKCANCEL};
-        modal_message::show(
-            Some(owner),
-            tr("pin-ai-redaction-confirm"),
-            tr("pin-ai-title"),
-            MB_OKCANCEL | MB_ICONINFORMATION,
-        ) == IDOK
     }
 }

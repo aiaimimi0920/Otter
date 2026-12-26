@@ -387,7 +387,7 @@ fn visible_capture_starts_in_free_mode_without_opening_the_edit_strip() {
     }
 }
 #[test]
-fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_same_entry() {
+fn color_reuse_is_nonfatal_on_copy_failure_and_delete_only_removes_the_clicked_entry() {
     unsafe {
         let environment = Environment::new();
         let mut app = environment.app();
@@ -401,7 +401,6 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_s
                 assert!(current());
                 Err(Error::new(E_FAIL, "injected clipboard failure"))
             },
-            |_| panic!("color must not confirm"),
         );
         assert!(result.is_err());
         assert_eq!(
@@ -418,52 +417,28 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_requires_confirmation_of_s
         app.capture_history.shutdown();
         let view = app.capture_history.view.clone();
         let original_key = view.borrow().data.screenshots[0].key.clone();
-        app.apply_history_with(
-            &origin,
-            Action::Delete(original_key.clone()),
-            |_, _, _| unreachable!(),
-            |_| {
-                // Even identical ID, timestamp and encoded pixels identify a different capture.
-                let mut replacement = view.borrow().data.screenshots[0].clone();
-                replacement.key = Default::default();
-                view.borrow_mut().screenshot(replacement);
-                true
-            },
-        )
-        .unwrap();
-        let key = view.borrow().data.screenshots[0].key.clone();
-        app.apply_history_with(
-            &origin,
-            Action::Delete(original_key),
-            |_, _, _| unreachable!(),
-            |_| panic!("must not confirm a click queued before replacement"),
-        )
-        .unwrap();
-        for approved in [false, true] {
-            app.apply_history_with(
-                &origin,
-                Action::Delete(key.clone()),
-                |_, _, _| panic!("delete must not copy"),
-                |_| approved,
-            )
+        // Even identical ID, timestamp and encoded pixels identify a different capture.
+        let mut replacement = view.borrow().data.screenshots[0].clone();
+        replacement.key = Default::default();
+        let key = replacement.key.clone();
+        view.borrow_mut().screenshot(replacement);
+        app.apply_history(&origin, Action::Delete(original_key))
             .unwrap();
-            assert_eq!(
-                view.borrow().data.screenshots.len(),
-                if approved { 0 } else { 1 }
-            );
-            assert_eq!(app.documents.len(), 2);
-            assert_eq!(
-                app.documents[1]
-                    .state
-                    .canvas
-                    .borrow()
-                    .image
-                    .as_ref()
-                    .unwrap()
-                    .width,
-                480
-            );
-        }
+        assert!(view.borrow().data.by_key(&key).is_some());
+        app.apply_history(&origin, Action::Delete(key)).unwrap();
+        assert!(view.borrow().data.screenshots.is_empty());
+        assert_eq!(app.documents.len(), 2);
+        assert_eq!(
+            app.documents[1]
+                .state
+                .canvas
+                .borrow()
+                .image
+                .as_ref()
+                .unwrap()
+                .width,
+            480
+        );
         app.shutdown();
     }
 }

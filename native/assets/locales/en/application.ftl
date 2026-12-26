@@ -1,10 +1,9 @@
 ## Application-owned actions and status messages.
 app-card-send = Send snapshot to a device…
-app-card-copy = Copy projected text…
+app-card-copy = Copy projected text (may differ from image)
 app-card-changed = The pin, privacy setting, clipboard, or target changed. Please try again.
 app-card-send-confirm = Send this image once to the device below? Later edits will not be sent.
 app-card-plaintext = The PNG will also contain the following copyable text:
-app-card-copy-confirm = Replace your clipboard with the full text below from another device? Review it before pasting. It may differ from the image.
 app-exit-autosave-unavailable = Scene autosave is unavailable. Your content is retained. Save the workspace as a new file before trying to exit again.
 app-exit-operations-pending = The workspace has pending operations. Windows remain open; finish those operations and try exiting again.
 app-exit-workspace-busy = The workspace is busy or Live has no frame to save. Windows remain open; finish the operation and try exiting again.
@@ -148,7 +147,6 @@ app-menu-save-workspace = Save workspace
 app-menu-save-workspace-as = Save workspace as…
 app-menu-workspace-autosave = Autosave the current workspace
 app-menu-exit = Exit Otter
-app-history-delete-confirmation = Delete this screenshot record?
 app-history-preview-unavailable = The screenshot preview is unavailable. The original history record is retained.
 app-batch-state-changed = The state changed. The batch was not resumed.
 app-batch-resuming = Continuing the remaining batch operations…

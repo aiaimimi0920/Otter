@@ -101,7 +101,7 @@ UI 线程在冻结裁剪框与旋转变换后，将所有**可见、非隐私打
 | UI 线程裁剪/旋转几何提取、隐私重叠过滤与实时翻译覆盖采集 | `native/src/desktop/pin_ai_dual_capture.rs` |
 | WIC 干净底图与带标注定位图双平面合成 | `native/src/desktop/pin_palette_source.rs` |
 | 编辑器干净底图快照与保留未消费矢量的原子图层提交 | `native/otter-runtime/src/editor_pin_layers.rs` |
-| 后台任务分发、分批隔离判定与单步脱敏确认 | `native/src/desktop/pin_ai_spatial_exec.rs` |
+| 后台任务分发、分批隔离判定与发送时的原位遮挡提示校验 | `native/src/desktop/pin_ai_spatial_exec.rs` |
 | 落地路由、原位 A/B 审批合成、拒批保护、`一键应用` 与翻译浮层收起 | `native/src/desktop/pin_ai_spatial_cleanup.rs`、`native/src/desktop/pin_ai_spatial_settle.rs` |
 | `Alt+E` 纯图标底部面板、`✦` 提示球、胶囊输入框、`+` 空间拾取与黄色高亮 | `native/src/desktop/pin_ai_spatial*.rs`、`pin_ai_panel_*.rs`、`pin_ai_composer_window.rs`、`pin_ai_orb_window.rs`、`pin_ai_yellow_highlight.rs`、`pin_ai_ab_overlay.rs` |
 | 离线全链路契约与桌面夹具回归测试 | `native/src/ai_flow_tests.rs`、`native/src/ai_flow_semantics_tests.rs`、`native/src/desktop/pin_ai_spatial_tests.rs` |

@@ -46,6 +46,7 @@ pub(super) struct PanelRoute {
     pub hover: Cell<Option<HitPart>>,
     pub pressed: Cell<Option<HitPart>>,
     pub editing_has_text: Cell<bool>,
+    pub mask_hint_drawn: Cell<bool>,
 }
 
 impl PanelRoute {
@@ -87,6 +88,9 @@ pub(in crate::desktop) struct BottomAiPanel {
 }
 
 impl BottomAiPanel {
+    pub(super) fn mask_hint_drawn(&self) -> bool {
+        self.route.mask_hint_drawn.get()
+    }
     pub(in crate::desktop) unsafe fn new(owner: HWND) -> Result<Self> {
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = w!("Otter.Native.BottomAiPanel");
@@ -121,6 +125,7 @@ impl BottomAiPanel {
             hover: Cell::new(None),
             pressed: Cell::new(None),
             editing_has_text: Cell::new(false),
+            mask_hint_drawn: Cell::new(false),
         });
 
         let hwnd = CreateWindowExW(

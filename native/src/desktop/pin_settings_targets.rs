@@ -136,10 +136,7 @@ impl Popup {
             if self.queue.is_empty() {
                 return Ok(false);
             }
-            let Some(consent) = auth::sender::card::authorize(owner, state)? else {
-                return Ok(false);
-            };
-            self.consent = Some(consent);
+            self.consent = Some(auth::sender::card::authorize(owner, state)?);
         }
         Ok(true)
     }

@@ -36,6 +36,7 @@ const TEXT_MAIN: u32 = 0xe6eef8;
 const TEXT_MUTED: u32 = 0x7c8b9e;
 
 pub(in crate::desktop) struct PaintState<'a> {
+    pub mask_hint: bool,
     pub auto_hint: bool,
     pub editor_on_pin: bool,
     pub polish_enabled: bool,
@@ -95,14 +96,14 @@ pub(in crate::desktop) unsafe fn paint_panel(
     layout: &PanelLayout,
     state: &PaintState<'_>,
     dpi: u32,
-) {
+) -> bool {
     let w = (client.right - client.left).max(1);
     let h = (client.bottom - client.top).max(1);
     let s = dpi as f32 / 96.0;
 
     let mem = CreateCompatibleDC(Some(hdc));
     if mem.is_invalid() {
-        return;
+        return false;
     }
     let bmp = CreateCompatibleBitmap(hdc, w, h);
     let old_bmp = SelectObject(mem, bmp.into());
@@ -214,7 +215,15 @@ pub(in crate::desktop) unsafe fn paint_panel(
         let font_bold = make_font(dpi, 12, true, false);
         let font_strike = make_font(dpi, 12, false, true);
         let old_font = SelectObject(mem, font_norm.into());
-
+        if state.mask_hint {
+            let rc = RECT {
+                left: dip_px(186, dpi),
+                right: w - dip_px(4, dpi),
+                top: dip_px(7, dpi),
+                bottom: dip_px(31, dpi),
+            };
+            draw_text_line(mem, tr("pin-ai-mask-send"), rc, 0x9fb1c7, DT_CENTER);
+        }
         for (row_rc, task) in layout.rows.iter().zip(visible_tasks.iter()) {
             paint_task_row_text(
                 mem,
@@ -234,10 +243,11 @@ pub(in crate::desktop) unsafe fn paint_panel(
         let _ = DeleteObject(font_strike.into());
     }
 
-    let _ = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);
+    let painted = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY).is_ok();
     let _ = SelectObject(mem, old_bmp);
     let _ = DeleteObject(bmp.into());
     let _ = DeleteDC(mem);
+    painted && state.mask_hint && !visible_tasks.is_empty()
 }
 
 unsafe fn draw_round_box(

@@ -17,6 +17,28 @@ Repository placement and contribution rules are maintained in
 files. Keep its ownership map and the architecture overview synchronized with
 structural changes; do not duplicate business implementations in shared modules.
 
+## Personal use comes first
+
+Optimize Otter for individuals completing everyday tasks with as few interruptions
+as possible. Apply these rules to new features and existing workflows you change:
+
+- **One clear action is enough.** Remove redundant confirmation dialogs and do
+  not add new ones. Applying, changing or removing a privacy mask or redaction
+  should take effect immediately. Prefer undo or a preview. Keep a second prompt
+  only when a mistake could cause serious, irreversible harm, such as permanently
+  deleting the only copy of a project. Explain the specific loss in the prompt.
+  Required authorization is not a second confirmation.
+- **Recognition assists the workflow; it does not gate it.** If OCR, detection
+  or another recognition step fails, times out or finds nothing, keep the user's
+  selection and edits, skip only work that needs the missing result and continue
+  the rest automatically. For example, if OCR cannot snap a mask to text, use
+  the rectangle the user drew. If manual input is needed, offer it in place.
+  Never require dismissal or a retry, report false success or silently drop a
+  mask the user applied.
+
+When verifying a changed workflow, check that one action works without a second
+click and that a failed recognition step still leaves the next action usable.
+
 ## Mandatory incremental code-size standard
 
 Effective code lines exclude blank lines, comment-only lines, and comment-only

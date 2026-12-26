@@ -57,6 +57,8 @@ pub(super) struct ComposerRoute {
     pub hover: Cell<Option<ComposerHit>>,
     pub hover_chip: Cell<Option<usize>>,
     pub has_text: Cell<bool>,
+    pub mask_hint: Cell<bool>,
+    pub mask_hint_drawn: Cell<bool>,
     pub in_menu: Cell<bool>,
     pub preset: Cell<PresetFlow>,
     pub ref_labels: RefCell<Vec<(String, String)>>,
@@ -67,6 +69,13 @@ pub(in crate::desktop) struct ComposerPopup {
 }
 
 impl ComposerPopup {
+    pub(super) fn set_mask_hint(&self, needed: bool) {
+        self.route.mask_hint.set(needed);
+        self.route.mask_hint_drawn.set(false);
+    }
+    pub(in crate::desktop) fn mask_hint_drawn(&self) -> bool {
+        self.route.mask_hint_drawn.get()
+    }
     pub(in crate::desktop) unsafe fn new(owner: HWND) -> Result<Self> {
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = w!("Otter.Native.SpatialAiComposer");
@@ -100,6 +109,8 @@ impl ComposerPopup {
             hover: Cell::new(None),
             hover_chip: Cell::new(None),
             has_text: Cell::new(false),
+            mask_hint: Cell::new(false),
+            mask_hint_drawn: Cell::new(false),
             in_menu: Cell::new(false),
             preset: Cell::new(PresetFlow::None),
             ref_labels: RefCell::new(Vec::new()),

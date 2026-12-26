@@ -49,7 +49,6 @@ pin-ai-remove = 移除
 pin-ai-back = 返回
 pin-ai-new = 采用为新钉图
 pin-ai-review = 逐图复核
-pin-ai-send = 确认发送…
 pin-ai-next = 已复核，下一张
 pin-ai-compare = A/B 对比
 pin-ai-blink = 闪烁对比
@@ -75,27 +74,11 @@ pin-ai-unknown = 任务状态未知，未重复提交。请在 Loom 中核实。
 pin-ai-stopped = 已停止等待，无法确认上游是否已取消。
 pin-ai-timeout = 等待超时，无法确认上游是否已取消。
 pin-ai-failed = 图像任务失败，未采用。请检查 Loom。
-pin-ai-review-mask = 请复核整张主图与蒙版。青色为可修改区域，完整可见图像都将发送。
-pin-ai-review-one = 请人工确认当前图片不含敏感信息。如有疑问，请返回或取消。
-pin-ai-review-visible = 请核对图片与引用顺序。将发送所选图片的完整可见内容。
 pin-ai-running = 正在等待 Loom。取消可停止等待，但上游仍可能计费。
 pin-ai-generated = 背景由 AI 补全，并非真实还原。请逐层检查，取消则全部放弃。
 pin-ai-ready = 正在原钉图上预览。可切换或闪烁对比，取消不改变钉图。
-pin-ai-private = 已启用强制脱敏。我已逐图复核图片、选区和指令，确认不含敏感信息。
-pin-ai-standard = 未启用强制脱敏。即使有蒙版，也会发送每张所选图片的完整可见内容。
-pin-ai-confirm =
-    确认通过本机 Loom 发送以下钉图的可见内容与指令？
-    网关：{ $gateway }
-    模型：{ $model }
-    操作：{ $operation }
-    { $images }
-    指令：{ $prompt }
-    { $privacy }
-    模型实际支持情况尚未验证。网关可能转发至互联网并产生费用，取消不保证停止计费。
-ai-bundle-copy = 复制 AI 任务包…
-ai-bundle-private = 复制隐私版 AI 任务包…
-ai-bundle-details = 要复制包含本地合成 PNG 路径、尺寸、批注文字和坐标、可用的有效 OCR 原文及截图信息的 JSON 吗？如已记录，应用名和窗口标题也会包含在内。批注文字可能含被遮挡的内容。此操作不上传，请只在愿意分享这些信息时粘贴。
-ai-bundle-private-details = 复制包含已审核合成 PNG 路径和尺寸的本地 JSON？不包含 OCR 原文和批注详情。下方选项仅用于本次复制，不会上传图片。
+ai-bundle-copy = 复制 AI 任务包
+ai-bundle-private = 复制隐私版 AI 任务包
 integration-copy-failed = 复制失败
 integration-copy-retry = 请再次点击文本重试。
 integration-extension-incomplete = 扩展操作未完成

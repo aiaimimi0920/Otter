@@ -109,33 +109,14 @@ pub(in crate::desktop) unsafe fn poll_application(
                     .iter()
                     .find(|d| d.is_alive() && d.state.unit_id == host_state_rc.1)
                 {
-                    if doc.state.force_redaction()
-                        && doc.state.vault_export_prefs.borrow().is_configured()
-                    {
-                        // Review the selected card, never an unrelated resident window.
-                        let mut pin = PreparedDocument::from_image(image, true)?;
-                        pin.capture_origin = Some(origin);
-                        pin.record_history = false;
-                        pin.ordinary_capture = false;
-                        let index = app.documents.len();
-                        app.add_prepared(vec![pin], visible)?;
-                        if let Some(pin) = app
-                            .documents
-                            .get(index)
-                            .filter(|p| p.is_alive() && p.state.force_redaction())
-                        {
-                            crate::desktop::vault_export::start_pin(pin.window.0, &pin.state);
-                        }
-                    } else {
-                        crate::desktop::vault_export::start_image(
-                            doc.window.0,
-                            &doc.state,
-                            image,
-                            origin,
-                            &unit,
-                            meta.as_ref(),
-                        );
-                    }
+                    crate::desktop::vault_export::start_card(
+                        doc.window.0,
+                        &doc.state,
+                        image,
+                        origin,
+                        &unit,
+                        meta.as_ref(),
+                    );
                 }
             }
             DockAction::CopyImage {

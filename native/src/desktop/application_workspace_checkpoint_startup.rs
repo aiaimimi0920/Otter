@@ -154,7 +154,7 @@ impl Application {
                     .unwrap_or(0)
             );
         } else if readonly {
-            crate::desktop::modal_message::show(
+            crate::desktop::modal_message::show_details(
                 self.documents.first().map(|doc| doc.window.0),
                 &windows::core::HSTRING::from(crate::ui_text::text(
                     "app-workspace-default-recovery",

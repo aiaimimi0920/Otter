@@ -1,6 +1,6 @@
 //! Pure-local Knowledge Base (Vault) direct export and Markdown link copy.
 //! Validates fixed-local directory handles, writes atomically with zero overwrite, respects
-//! `force_redaction` confirmation, and formats `{{name}}` / `{{stem}}` into clipboard text.
+//! `force_redaction` policy, and formats `{{name}}` / `{{stem}}` into clipboard text.
 use super::{
     clipboard, display_snapshot,
     export::{self, codec::Format},
@@ -96,29 +96,7 @@ pub(super) unsafe fn start_pin(hwnd: HWND, state: &State) -> bool {
     }
     let sequence = GetClipboardSequenceNumber();
     let private = state.force_redaction();
-    let stamp = display_snapshot::Stamp::capture(&state.canvas.borrow(), None);
-    let base = match state.canvas.borrow().image.as_ref() {
-        Some(im) => im.pixels.downgrade(),
-        None => return false,
-    };
-    if private {
-        match super::sensitive_review::confirm(hwnd, state) {
-            Ok(true) => {}
-            _ => return false,
-        }
-    }
-    if !state.lifetime.owns(hwnd)
-        || private != state.force_redaction()
-        || state.session_end.paused()
-        || prefs != *state.vault_export_prefs.borrow()
-        || !stamp.matches(&state.canvas.borrow(), None)
-        || !state
-            .canvas
-            .borrow()
-            .image
-            .as_ref()
-            .is_some_and(|im| base.ptr_eq(&im.pixels.downgrade()))
-    {
+    if !super::sensitive_review::output_ready(hwnd, state) {
         return false;
     }
     let (image, editor, style, opacity, stem) = {
@@ -152,8 +130,25 @@ pub(super) unsafe fn start_pin(hwnd: HWND, state: &State) -> bool {
     )
 }
 
-/// Export a Quick Access flat image to the configured local Vault folder (still enforces `force_redaction`).
-pub(super) unsafe fn start_image(
+// A protected card still goes through static-pin compositing, but does not
+// create a second window, add a history row or reuse the resident pin's pixels.
+fn card_payload(image: Image, private: bool) -> Option<Payload> {
+    if !private {
+        return Some(Payload::Flat(image));
+    }
+    let pin = super::open_image::PreparedDocument::from_image(image, true).ok()?;
+    let state = State::from_prepared(pin).ok()?;
+    let canvas = state.canvas.borrow();
+    let (image, editor) = display_snapshot::capture(&canvas, None)?;
+    Some(Payload::Pin {
+        image,
+        editor,
+        style: export::style::Snapshot::capture_output(&canvas, None),
+        opacity: canvas.normal_opacity,
+    })
+}
+
+pub(super) unsafe fn start_card(
     hwnd: HWND,
     state: &State,
     image: Image,
@@ -174,9 +169,7 @@ pub(super) unsafe fn start_image(
         return false;
     }
     let sequence = GetClipboardSequenceNumber();
-    if state.force_redaction() {
-        return false;
-    }
+    let private = state.force_redaction();
     let Some(stem) = export_naming::card_stem(state, (image.width, image.height), unit, meta)
     else {
         warn(hwnd, Some(origin), text("toast-vault-failed"));
@@ -186,15 +179,11 @@ pub(super) unsafe fn start_image(
         x: origin.x.saturating_add(image.width as i32 / 2),
         y: origin.y.saturating_add(image.height as i32 / 2),
     };
-    launch(
-        hwnd,
-        prefs,
-        stem,
-        Payload::Flat(image),
-        anchor,
-        sequence,
-        false,
-    )
+    let Some(payload) = card_payload(image, private) else {
+        warn(hwnd, Some(origin), text("toast-vault-failed"));
+        return false;
+    };
+    launch(hwnd, prefs, stem, payload, anchor, sequence, private)
 }
 
 unsafe fn launch(

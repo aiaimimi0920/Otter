@@ -1,9 +1,9 @@
 //! One explicit device, one displayed pin. Never subscribe to clipboard changes
-//! or copy received data until the user has reviewed its complete plaintext.
+//! or copy received data without an explicit Copy command.
 use super::{enabled, Selection};
 use crate::{
     desktop::{
-        canvas::Canvas, clipboard, device_authorization_ui as auth, display_snapshot, file_dialog,
+        canvas::Canvas, clipboard, device_authorization_ui as auth, display_snapshot,
         pin_egress_shortcuts, sensitive_review, State,
     },
     projection_delivery::card::allowed,
@@ -17,8 +17,6 @@ use windows::{
     },
 };
 
-#[path = "device_projection_card_dialog.rs"]
-mod dialog;
 pub(in crate::desktop) const COPY: usize = 0x2367;
 
 #[derive(Clone)]
@@ -115,13 +113,6 @@ fn stale() -> Error {
 unsafe fn receive(hwnd: HWND, state: &State) -> Result<()> {
     let value = text(state, true).ok_or_else(stale)?;
     let sequence = GetClipboardSequenceNumber();
-    let accepted = {
-        let _guard = file_dialog::Guard::begin(&state.file_dialog).ok_or_else(stale)?;
-        dialog::show(hwnd, &value)?
-    };
-    if !accepted {
-        return Ok(());
-    }
     let current = || {
         state.lifetime.owns(hwnd)
             && text(state, true).is_some_and(|current| Arc::ptr_eq(&value, &current))
@@ -150,22 +141,15 @@ pub(in crate::desktop) unsafe fn execute(
     Err(stale())
 }
 
-pub(in crate::desktop) unsafe fn authorize(hwnd: HWND, state: &State) -> Result<Option<Consent>> {
-    if !state.lifetime.owns(hwnd) || !ready(state) {
+pub(in crate::desktop) unsafe fn authorize(hwnd: HWND, state: &State) -> Result<Consent> {
+    if !state.lifetime.owns(hwnd) || !ready(state) || !sensitive_review::output_ready(hwnd, state) {
         return Err(stale());
     }
-    let consent = Consent {
+    Ok(Consent {
         frame: Frame::capture(&state.canvas.borrow()).ok_or_else(stale)?,
         private: state.force_redaction(),
         text: text(state, false),
-    };
-    if consent.private && !sensitive_review::confirm(hwnd, state)? {
-        return Ok(None);
-    }
-    if !state.lifetime.owns(hwnd) || !consent.matches(state) {
-        return Err(stale());
-    }
-    Ok(Some(consent))
+    })
 }
 pub(in crate::desktop) unsafe fn queue_snapshot(
     hwnd: HWND,

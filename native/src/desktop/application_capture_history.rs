@@ -121,28 +121,15 @@ impl Application {
     }
     #[inline(never)]
     unsafe fn apply_history(&mut self, origin: &Origin, action: Action) -> Result<()> {
-        self.apply_history_with(
-            origin,
-            action,
-            |hwnd, hex, current| crate::desktop::clipboard::copy_text_checked(hwnd, hex, current),
-            |hwnd| {
-                crate::desktop::modal_message::show(
-                    Some(hwnd),
-                    &windows::core::HSTRING::from(crate::ui_text::text(
-                        "app-history-delete-confirmation",
-                    )),
-                    w!("Otter"),
-                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-                ) == IDYES
-            },
-        )
+        self.apply_history_with(origin, action, |hwnd, hex, current| {
+            crate::desktop::clipboard::copy_text_checked(hwnd, hex, current)
+        })
     }
     unsafe fn apply_history_with(
         &mut self,
         origin: &Origin,
         action: Action,
         copy: impl FnOnce(HWND, &str, &dyn Fn() -> bool) -> Result<()>,
-        confirm: impl FnOnce(HWND) -> bool,
     ) -> Result<()> {
         let Some(document) = self.history_source(origin) else {
             return Ok(());
@@ -189,35 +176,10 @@ impl Application {
                 crate::desktop::capture_input::recapture(document.window.0, &document.state, last);
             }
             Action::Delete(key) => {
-                if self
-                    .capture_history
-                    .view
-                    .borrow()
-                    .data
-                    .by_key(&key)
-                    .is_none()
-                {
-                    return Ok(());
-                }
-                let Some(_guard) =
-                    crate::desktop::file_dialog::Guard::begin(&document.state.file_dialog)
-                else {
-                    return Ok(());
-                };
-                let parent = self
-                    .history_window
-                    .as_ref()
-                    .and_then(|window| window.handle())
-                    .unwrap_or(hwnd);
-                if !confirm(parent) {
-                    return Ok(());
-                }
-                if self.history_source(origin).is_some() && !self.session_end.paused() {
-                    let mut view = self.capture_history.view.borrow_mut();
-                    // Modal dispatch may replace the row. Revalidate the clicked entry without copying its PNG.
-                    if let Some(id) = view.data.by_key(&key).map(|entry| entry.id.clone()) {
-                        view.remove_screenshot(&id);
-                    }
+                let mut view = self.capture_history.view.borrow_mut();
+                // A queued click must never remove a replacement row with the same ID.
+                if let Some(id) = view.data.by_key(&key).map(|entry| entry.id.clone()) {
+                    view.remove_screenshot(&id);
                 }
             }
         }

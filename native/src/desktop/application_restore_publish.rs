@@ -176,7 +176,7 @@ impl Application {
                 .and_then(|record| record.recovery_path.as_ref())
             {
                 if let Some(document) = self.documents.first() {
-                    crate::desktop::modal_message::show(
+                    crate::desktop::modal_message::show_details(
                         Some(document.window.0),
                         &windows::core::HSTRING::from(crate::ui_text::format1(
                             "app-session-recovered",

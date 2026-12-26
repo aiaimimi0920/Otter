@@ -125,7 +125,10 @@ unsafe fn start(
     let initial = authority(s);
     for pin in &pins {
         let p = &pin.state;
-        if !egress::eligible(p) || IsIconic(pin.window.0).as_bool() {
+        if !egress::eligible(p)
+            || IsIconic(pin.window.0).as_bool()
+            || !super::sensitive_review::output_ready(pin.window.0, p)
+        {
             return Err(E_ABORT.into());
         }
         let (source, proof) = Source::capture_display(p).ok_or_else(|| Error::from(E_ABORT))?;
@@ -135,11 +138,6 @@ unsafe fn start(
             egress::shareable_ocr(p),
             source,
         ));
-    }
-    if let Some(p) = pins.iter().find(|p| p.state.force_redaction()) {
-        if !super::sensitive_review::confirm(p.window.0, &p.state)? {
-            return Ok(());
-        }
     }
     if !valid(docs, &stamps)
         || initial != authority(s)

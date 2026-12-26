@@ -49,7 +49,6 @@ pin-ai-remove = Remove
 pin-ai-back = Back
 pin-ai-new = Adopt as new pin
 pin-ai-review = Review first
-pin-ai-send = Confirm sending…
 pin-ai-next = Checked · next
 pin-ai-compare = A/B
 pin-ai-blink = Blink A/B
@@ -75,27 +74,11 @@ pin-ai-unknown = Task status unknown. No duplicate request was sent. Check Loom.
 pin-ai-stopped = Stopped waiting. Provider cancellation is not confirmed.
 pin-ai-timeout = Timed out. Provider cancellation is not confirmed.
 pin-ai-failed = Image task failed. Check Loom. Nothing was adopted.
-pin-ai-review-mask = Review the full image and mask. Cyan = editable. All visible pixels will be sent.
-pin-ai-review-one = Check this image for sensitive content. Go back or cancel if unsure.
-pin-ai-review-visible = Check the image and its position in the list. All visible content will be sent.
 pin-ai-running = Waiting for Loom. Cancel stops waiting but may not stop provider charges.
 pin-ai-generated = AI-generated background. Inspect each layer before adopting. Cancel discards all.
 pin-ai-ready = Preview on the pin. Switch or blink to compare. Cancel leaves it unchanged.
-pin-ai-private = Forced redaction: I reviewed each image, the selection and instructions for sensitive data.
-pin-ai-standard = Forced redaction is off. Each selected image is sent in full, even with a mask.
-pin-ai-confirm =
-    Send these visible pin images and instructions via local Loom?
-    Gateway: { $gateway }
-    Model: { $model }
-    Operation: { $operation }
-    { $images }
-    Instructions: { $prompt }
-    { $privacy }
-    Model support is unverified. The gateway may forward data to the internet and charge for the request. Cancel may not stop charges.
-ai-bundle-copy = Copy AI context bundle…
-ai-bundle-private = Copy private AI bundle…
-ai-bundle-details = Copy JSON with a local flattened PNG path, size, annotation text and coordinates, verified OCR when available, and capture details including any recorded app name and window title? Annotation text can include covered content. Nothing is uploaded. Only paste it where you intend to share these details.
-ai-bundle-private-details = Copy local JSON with the reviewed PNG path and size, without OCR text or annotation details? The options below apply only to this copy. Nothing is uploaded.
+ai-bundle-copy = Copy AI context bundle
+ai-bundle-private = Copy private AI bundle
 integration-copy-failed = Copy failed
 integration-copy-retry = Click the text again to retry.
 integration-extension-incomplete = Extension action did not complete

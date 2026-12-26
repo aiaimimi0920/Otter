@@ -37,6 +37,28 @@ fn fixture() -> State {
 }
 
 #[test]
+fn empty_mask_scan_leaves_private_pin_ready_for_output_and_manual_edits() {
+    use crate::desktop::{
+        document_window::DocumentWindow, workspace_window_fixture as windows_fixture,
+    };
+    windows_fixture::with_private_input_desktop(|| unsafe {
+        let doc = DocumentWindow::create(windows_fixture::register(), fixture(), false).unwrap();
+        let (h, s) = (doc.window.0, &*doc.state);
+        let mut policy = s.pin_interaction.get();
+        policy.force_redaction = true;
+        s.pin_interaction.set(policy);
+        let before = display_snapshot::Stamp::capture(&s.canvas.borrow(), None);
+        finish(h, s, Vec::new()).unwrap();
+        assert!(before.matches(&s.canvas.borrow(), None));
+        assert!(output_ready(h, s));
+        assert!(commit(s, &[(Point { x: 2., y: 2. }, Point { x: 16., y: 12. })]).unwrap());
+        assert!(!before.matches(&s.canvas.borrow(), None));
+        s.pin_locked.set(true);
+        assert!(!output_ready(h, s));
+    });
+}
+
+#[test]
 fn local_mask_keeps_ink_and_undo_removes_both_masks_only() {
     let s = fixture();
     {

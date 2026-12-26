@@ -205,7 +205,7 @@ pub(super) unsafe fn announce_recovery(
             "recovery",
             source.path().display().to_string(),
         );
-        crate::desktop::modal_message::show(
+        crate::desktop::modal_message::show_details(
             Some(hwnd),
             &HSTRING::from(message),
             &HSTRING::from(crate::ui_text::text("action-settings-recovery-title")),

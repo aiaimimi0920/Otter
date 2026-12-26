@@ -127,8 +127,9 @@ fn ai_vision_handoff_trims_resizes_optimal1568_remaps_callout_and_respects_priva
             max_long_edge: AiMaxLongEdge::Original,
             trim_solid_margins: false,
         };
+        s.ai_vision_prefs.set(temporary);
         let orig_offers = desktop::clipboard::capture_extension_copy(|| {
-            launch_with_vision(h, s, root.0.clone(), 102, true, temporary).unwrap();
+            launch(h, s, root.0.clone(), 102, true).unwrap();
             tests::wait(s);
             finish(h, s, || 102).unwrap();
         });
@@ -139,7 +140,7 @@ fn ai_vision_handoff_trims_resizes_optimal1568_remaps_callout_and_respects_priva
         assert_eq!(orig_data["width"], 2400);
         assert_eq!(orig_data["height"], 1600);
         assert_eq!(orig_data["details"]["solidMarginTrimmed"], false);
-        assert_eq!(s.ai_vision_prefs.get(), AiVisionPrefs::default());
+        assert_eq!(s.ai_vision_prefs.get(), temporary);
         let original =
             desktop::export::decode_png(fs::read(orig_data["pngPath"].as_str().unwrap()).unwrap());
         assert_eq!((original.width, original.height), (2400, 1600));

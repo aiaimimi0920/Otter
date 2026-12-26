@@ -26,6 +26,7 @@ pub(in crate::desktop) unsafe fn upsert_and_route_task_with_flow(
     prompt: Zeroizing<String>,
     preset: PresetFlow,
     references: Vec<DraftRef>,
+    hint_drawn: bool,
 ) {
     let (tid, batch_mode, extra_expand, polish_enabled, prompt_str) = {
         let mut s = state.pin_ai_spatial.borrow_mut();
@@ -75,7 +76,7 @@ pub(in crate::desktop) unsafe fn upsert_and_route_task_with_flow(
 
     if !batch_mode
         && start_spatial_job(
-            owner,
+            hint_drawn,
             state,
             vec![QueuedExecutionItem {
                 task_id: tid,
@@ -121,6 +122,14 @@ pub(in crate::desktop) unsafe fn handle_panel_click(owner: HWND, state: &State, 
                     }
                     ToggleKind::BatchMode => {
                         s.batch_mode = !s.batch_mode;
+                        if let Some(c) = &s.composer {
+                            c.set_mask_hint(
+                                !s.batch_mode
+                                    && (state.force_redaction()
+                                        || s.draft_refs.iter().any(|r| r.private)),
+                            );
+                            let _ = InvalidateRect(Some(c.hwnd()), None, false);
+                        }
                     }
                     ToggleKind::ExtraExpand => {
                         s.extra_expand = !s.extra_expand;
@@ -173,7 +182,13 @@ pub(in crate::desktop) unsafe fn handle_panel_click(owner: HWND, state: &State, 
                 (items, s.extra_expand, s.polish_enabled)
             };
             let ids: Vec<u64> = items.iter().map(|i| i.task_id).collect();
-            if start_spatial_job(owner, state, items, extra_expand, polish_enabled) {
+            let hint_drawn = state
+                .pin_ai_spatial
+                .borrow()
+                .panel
+                .as_ref()
+                .is_some_and(|p| p.mask_hint_drawn());
+            if start_spatial_job(hint_drawn, state, items, extra_expand, polish_enabled) {
                 let mut s = state.pin_ai_spatial.borrow_mut();
                 for t in &mut s.tasks {
                     if ids.contains(&t.id) {

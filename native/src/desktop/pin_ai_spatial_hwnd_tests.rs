@@ -126,6 +126,11 @@ fn spatial_ai_hwnds_yellow_hover_highlight_and_multi_pin_picker_commit_cleanly()
                 .polish_enabled
         );
 
+        let st = &app.documents[0].state;
+        let original = st.pin_interaction.get();
+        let mut private = original;
+        private.force_redaction = true;
+        st.pin_interaction.set(private);
         observe_canvas_selection(hwnd1, &app.documents[0].state, true);
         on_orb_clicked(hwnd1, &app.documents[0].state);
         let mut quit_msg = MSG::default();
@@ -139,6 +144,15 @@ fn spatial_ai_hwnds_yellow_hover_highlight_and_multi_pin_picker_commit_cleanly()
             .unwrap()
             .hwnd();
         assert!(IsWindowVisible(comp_hwnd).as_bool());
+        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(comp_hwnd);
+        assert!(st
+            .pin_ai_spatial
+            .borrow()
+            .composer
+            .as_ref()
+            .unwrap()
+            .mask_hint_drawn());
+        st.pin_interaction.set(original);
         assert_ne!(
             GetWindowLongPtrW(comp_hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0,
             0

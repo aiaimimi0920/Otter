@@ -35,7 +35,7 @@ pub(super) unsafe fn queue(app: &Application, index: usize) {
         GetMenuState(menu.0, card::COPY as _, MF_BYCOMMAND),
         u32::MAX
     );
-    let consent = card::authorize(hwnd, state).unwrap().unwrap();
+    let consent = card::authorize(hwnd, state).unwrap();
     assert!(consent.matches(state));
     assert_eq!(consent.text.as_deref(), Some(TEXT));
     let directory = app

@@ -73,9 +73,10 @@ fn spec_maps_button_combinations_default_slots_and_escape_targets() {
 }
 
 #[test]
-fn bundle_buttons_edit_only_the_local_choice_and_keep_cancel_default() {
-    unsafe {
-        let state = vision_state(HWND::default(), AiVisionPrefs::default(), false);
+fn routine_feedback_returns_without_disabling_owner_and_reclaims_notices() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let state = message_state(build_spec(None, "Panel".into(), "Otter".into(), MB_OK));
         let template = layout::zero_child_template();
         let hwnd = CreateDialogIndirectParamW(
             None,
@@ -85,21 +86,30 @@ fn bundle_buttons_edit_only_the_local_choice_and_keep_cancel_default() {
             LPARAM(&state as *const State as isize),
         )
         .unwrap();
-        let _guard = WindowGuard(hwnd);
-        for i in [0, 1, 2, 3] {
-            let button = GetDlgItem(Some(hwnd), VISION_BASE + i).unwrap();
-            SendMessageW(button, BM_CLICK, None, None);
-            let prefs = state.spec.vision.as_ref().unwrap().get();
-            assert_eq!(prefs.max_long_edge, EDGES[i.min(2) as usize]);
-            assert_eq!(prefs.trim_solid_margins, i != 3);
+        let guard = WindowGuard(hwnd);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let focus = GetFocus();
+        for i in 0..5 {
+            assert_eq!(
+                show(
+                    Some(hwnd),
+                    format!("Unavailable {i}"),
+                    "Otter",
+                    MB_OK | MB_ICONWARNING
+                ),
+                MESSAGEBOX_RESULT(0)
+            );
+            assert!(IsWindowEnabled(hwnd).as_bool());
+            assert_eq!(GetFocus(), focus);
         }
-        assert_eq!(
-            (SendMessageW(hwnd, DM_GETDEFID, None, None).0 & 0xffff) as i32,
-            IDCANCEL.0
-        );
-    }
+        let feedback = FEEDBACK.take().unwrap();
+        assert_eq!(feedback.entries.len(), 4);
+        assert!(feedback.entries.iter().all(|n| n.window().is_some()));
+        drop(guard);
+        assert!(feedback.stack.window().is_none());
+        assert!(feedback.entries.iter().all(|n| n.window().is_none()));
+    });
 }
-
 #[test]
 fn modeless_hwnd_preserves_long_scrollable_body_default_id_and_dark_surface() {
     unsafe {
